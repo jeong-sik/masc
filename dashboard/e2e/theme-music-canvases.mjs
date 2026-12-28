@@ -33,6 +33,12 @@ async function openStudio(base) {
   return { host, close }
 }
 
+export const palettes = [
+  { id: 'a', background: '#071320', panel: '#102030', text: '#a0ecff', accent: '#ffea96', action: '#efdeda' },
+  { id: 'b', background: '#120b13', panel: '#251425', text: '#fff0df', accent: '#eeffb7', action: '#c0e6ff' },
+  { id: 'b', background: '#08180c', panel: '#102514', text: '#d5efda', accent: '#c1faff', action: '#f6ffc8' },
+]
+
 // In the first pixel the roll draws its ruler panel, the track draws
 // its first grid line, and the waveform draws its left selection handle.
 async function cycle({ host }, { selectors, palettes }) {
@@ -86,11 +92,6 @@ export async function checkStudioCanvases(page, url, size, directory) {
       --line-1: var(--palette-text);
       --brass-1: var(--palette-accent);
     }` })
-  const palettes = [
-    { id: 'a', background: '#071320', panel: '#102030', text: '#a0ecff', accent: '#ffea96', action: '#efdeda' },
-    { id: 'b', background: '#120b13', panel: '#251425', text: '#fff0df', accent: '#eeffb7', action: '#c0e6ff' },
-    { id: 'b', background: '#08180c', panel: '#102514', text: '#d5efda', accent: '#c1faff', action: '#f6ffc8' },
-  ]
   const app = await page.evaluateHandle(openStudio, url)
   try {
     const studio = page.locator('.studio-canvas-host')

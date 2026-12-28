@@ -55,7 +55,7 @@ export function findSymbol(beats, bars, x, y, profile, voice) {
   for (const [bar, box] of bars) if (contains(box, x, y)) return { bar, beat: 0, note: 0 }
 }
 
-export function scoreGesture(host, { hit, position, select, mode, moveString, hover }) {
+export function scoreGesture(host, { hit, position, select, mode, moveString, hover, lastBar }) {
   let drag
   function cancel() {
     if (!drag) return
@@ -108,6 +108,14 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
   }
   host.onpointercancel = host.onlostpointercapture = cancel
   host.onclick = e => {
+    if (e.detail === 3 && e.button === 0) {
+      const selected = hit(e)
+      if (selected?.track !== undefined) {
+        const { track, staff } = selected
+        select({ track, staff, bar: lastBar(), anchor: 0, voice: 0, beat: 0, note: 0, unit: 'bars' })
+      }
+      return
+    }
     if (e.detail || e.pointerType) return
     const selected = hit(e)
     if (selected) select({ ...selected, ...startAt(selected, e.shiftKey) })

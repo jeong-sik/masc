@@ -3,7 +3,7 @@
 const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
 const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
-  chosen: new Set(), numbers: true, follow: true })
+  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth' })
 const option = (value, label) => {
   const item = document.createElement('option')
   item.value = String(value)
@@ -18,26 +18,35 @@ export function screenTracks(order, current, { parts, chosen }) {
 
 const identities = tree => tree.order.map(id => tree.parts.get(id))
 
-// Do not let a global TAB profile remove the piano or percussion part.
-// Only the display copy changes. The editor still writes to the original
-// part index even when there are hidden parts in front of it.
+// alphaTab filters the staff's own notation flags by the chosen profile.
+// A profile can be offered for the ensemble even when it skips one staff.
+export function showsStaff(staff, profile) {
+  if (profile === 'score') return staff.showStandardNotation
+  const tab = staff.isStringed && !staff.isPercussion && staff.showTablature
+  if (profile === 'tab') return tab
+  if (profile === 'score-tab') return tab || staff.showStandardNotation || staff.showNumbered || staff.showSlash
+  throw new Error('악보에 표시할 표기를 선택하세요.')
+}
+
 export function screenView(engine, current, index, profile, options) {
   const tracks = screenTracks(identities(current.tree), index, options)
   const horizontal = options.flow === 'row'
   let score = current.score
-  const mixed = profile === 'tab' && tracks.some(i => score.tracks[i].staves.some(s =>
-    s.isPercussion || !s.isStringed || !s.showTablature))
+  const mixed = tracks.some(i => score.tracks[i].staves.some(staff => !showsStaff(staff, profile)))
   if (mixed) {
+    // Keep the source flags and track indices, including hidden tracks.
+    // A staff that would disappear gets standard notation on the display copy.
     const converter = engine.model.JsonConverter
     score = converter.jsObjectToScore(converter.scoreToJsObject(score), new engine.Settings())
     for (const i of tracks) for (const staff of score.tracks[i].staves) {
-      staff.showTablature = staff.isStringed && !staff.isPercussion && staff.showTablature
+      if (profile === 'score-tab' && showsStaff(staff, profile)) continue
+      staff.showTablature = profile === 'tab' && showsStaff(staff, profile)
       staff.showStandardNotation = !staff.showTablature
       staff.showNumbered = staff.showSlash = false
     }
   }
   return {
-    tracks, score, follow: options.follow,
+    tracks, score, follow: options.follow, cursor: options.cursor,
     configure(settings) {
       const display = settings.display
       if (mixed) display.staveProfile = engine.StaveProfile.Default
@@ -80,7 +89,9 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     ui.focus.textContent = on ? '도구 표시' : '악보만'
     ui.paper.focus({ preventScroll: true })
   }
-  ui.focus.onclick = () => focus(!dialog.classList.contains('is-reading'))
+  ui.focus.onclick = () => {
+    if (commit()) focus(!dialog.classList.contains('is-reading'))
+  }
   function exitFocus() {
     if (!dialog.classList.contains('is-reading')) return false
     focus(false)
@@ -120,6 +131,10 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
           <option value="ShowWithBars">빔으로 묶기</option><option value="ShowWithBeams">하나씩 표시</option>
         </select></label>
         <label>마디 번호<input data-view="numbers" type="checkbox"></label>
+        <label>재생 표시<select data-view="cursor">
+          <option value="smooth">부드럽게 이동</option><option value="beat">박마다 이동</option>
+          <option value="bar">마디만</option><option value="none">숨김</option>
+        </select></label>
         <label>재생 위치 따라가기<input data-view="follow" type="checkbox"></label>
         <button data-view="out" aria-label="악보 축소">−</button>
         <button data-view="actual">100%</button>
@@ -136,7 +151,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     el('layout').replaceChildren(...barsPerLine.map(n =>
       option(n, n === 'auto' ? '폭에 맞춤' : n === 'source' ? '파일에 지정한 배치' : n + '마디')))
     el('layout').disabled = state.flow === 'row'
-    for (const key of ['flow', 'layout', 'tabRhythm']) {
+    for (const key of ['flow', 'layout', 'tabRhythm', 'cursor']) {
       el(key).value = state[key]
       el(key).onchange = event => update({ [key]: event.target.value })
     }

@@ -689,11 +689,13 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
              , visibility_of_string vis_str
              , post_kind_opt )
            with
-           | Ok _, Some _, Some (Internal | Public | Unlisted), Some _
-             when Option.is_some s.p_direct_submission -> None
-           | Ok _, Some _, Some Direct, Some (Automation_post | System_post)
-             when Option.is_some s.p_direct_submission -> None
-           | Ok id, Some author, Some visibility, Some post_kind ->
+           | Ok id, Some author, Some visibility, Some post_kind
+             when Option.is_none s.p_direct_submission
+                  || (match visibility, post_kind with
+                      | Direct, Human_post -> true
+                      | Direct, (Automation_post | System_post)
+                      | (Internal | Public | Unlisted),
+                        (Human_post | Automation_post | System_post) -> false) ->
               let post =
                 { id
                 ; author

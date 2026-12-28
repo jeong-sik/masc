@@ -21,7 +21,8 @@ let prepare submission ~confirmed_targets ~ttl_hours (post : post) =
           ~body:post.body ~hearth:post.hearth ~targets
       in
       Ok (Keyed (post, action, receipt))
-    | Direct, _, _ | (Internal | Public | Unlisted), _, _ ->
+    | (Direct | Internal | Public | Unlisted),
+      (Human_post | Automation_post | System_post), _ ->
       Error (Validation_error "Only a confirmed Direct text post can carry a submission.")
 
 type decision = Append of post | Existing of post

@@ -19,6 +19,12 @@ val span : float -> (int, string) result
 val limit : float option -> (int option, string) result
 (** A deadline in clock parts. Reject imprecise instants. *)
 
+val song_fits :
+  Radio_store_copy.song -> requested:bool -> start:int -> finish:int -> until:int option ->
+  tick:float -> (bool, string) result
+(** Recheck the actual selection span after the introduction has already
+    passed its own transition check. An offer keeps its independent expiry. *)
+
 val at_position :
   now:int -> start:int -> until:int option -> tick:float -> seconds:float option ->
   need -> (Radio_retakes_laws.capacity, string) result

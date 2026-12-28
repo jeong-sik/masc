@@ -22,6 +22,19 @@ let span actual =
   let+ measured = Instant.duration "measured piece" actual in
   Int.max (Instant.parts minimum) measured
 
+let within_offer (song : Copy.song) ~tick ~finish =
+  match song.offer with
+  | None -> Ok true
+  | Some offer ->
+    let* deadline = Instant.exact "end of selection" (float_of_int offer.deadline) in
+    let+ last = Instant.advance finish tick in
+    Laws.by_deadline last (Some deadline)
+
+let song_fits (song : Copy.song) ~requested ~start ~finish ~until ~tick =
+  let* tick = Instant.duration "clock tick" tick in
+  let+ promised = within_offer song ~tick ~finish in
+  promised && Laws.song_fits requested start finish until
+
 let fits ~until ~tick need ends =
   match need with
   | Finish deadline ->
@@ -33,14 +46,9 @@ let fits ~until ~tick need ends =
   | Introduction { song; requested } ->
     let* length = Instant.duration "song" (float_of_int song.recording.seconds) in
     let* next = Instant.advance ends tick in
-    let* heard = if requested then Instant.advance ends length else Ok ends in
-    let* promised = match song.offer with
-      | None -> Ok true
-      | Some offer ->
-        let* deadline = Instant.exact "end of selection" (float_of_int offer.deadline) in
-        let+ last = Instant.advance next length in
-        Laws.by_deadline last (Some deadline) in
-    Ok (promised && Laws.room_to_speak next heard until)
+    let* finish = Instant.advance ends length in
+    let+ promised = within_offer song ~tick ~finish in
+    promised && Laws.room_to_speak next (if requested then finish else ends) until
 
 let at_position ~now ~start ~until ~tick ~seconds need =
   let* tick = Instant.duration "clock tick" tick in

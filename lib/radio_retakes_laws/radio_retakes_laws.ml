@@ -142,3 +142,21 @@ let check_booking = function
 
 let check_requests room busy panel =
   if busy then false else (&&) (check_booking room) panel
+
+(** val song_fits : bool -> int -> int -> int option -> bool **)
+
+let song_fits requested start finish limit =
+  room_to_speak start (if requested then finish else start) limit
+
+(** val register_question : bool -> invitation -> bool **)
+
+let register_question scripted = function
+| No_invitation -> false
+| On_start -> if scripted then false else true
+| Prepare_now -> true
+| Missing_route -> false
+
+(** val with_selection : bool -> capacity **)
+
+let with_selection reachable =
+  capacity_for true true reachable

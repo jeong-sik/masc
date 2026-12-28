@@ -35,6 +35,19 @@ val publication :
     inside the same station view. Only [May_read] permits using the
     headline. A private revision keeps its original creation time. *)
 
+val line :
+  Radio_store_database.writing -> Radio_store_clock.context ->
+  feeds:Radio_store_story.feeds -> author:string -> Radio_store_copy.t -> recording ->
+  (Radio_store_admission.admission, string) result
+(** Build the voice row for the exact words, speaker and recording.
+    The caller owns the editorial or immediate admission. *)
+
+val song :
+  Radio_store_database.writing -> Radio_store_clock.context -> speaker:string ->
+  thread:string option -> listen_for:string option -> Radio_store_copy.recording -> (string, string) result
+(** Insert the credit, verified track and listening cue for a standalone
+    pick or the song following an introduction. *)
+
 val enqueue :
   approval -> Radio_store_clock.context ->
   feeds:Radio_store_story.feeds -> desk:Radio_store_script_review.desk -> recording ->

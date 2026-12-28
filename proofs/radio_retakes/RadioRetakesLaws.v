@@ -234,3 +234,67 @@ Theorem omitted_reads_preserve_placement : forall room busy panel cuts,
   place checked (check_requests room checked panel && cuts) room =
   place busy (panel && cuts) room.
 Proof. intros [] [] [] []; reflexivity. Qed.
+(** A plain pick may be cut short at the boundary. A listener's
+    requested track must play to the end. Neither starts at handover. *)
+Definition song_fits (requested : bool) (start finish : nat) (limit : option nat) :=
+  room_to_speak start (if requested then finish else start) limit.
+
+Theorem a_listener_gets_the_entire_song : forall start finish limit,
+    song_fits true start finish (Some limit) = true <->
+    start < limit /\ finish <= limit.
+Proof.
+  intros. unfold song_fits, room_to_speak.
+  rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le. reflexivity.
+Qed.
+
+Theorem an_unrequested_song_still_begins_before_handover : forall start finish limit,
+    song_fits false start finish (Some limit) = true <-> start < limit.
+Proof.
+  intros. unfold song_fits, room_to_speak.
+  rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le. lia.
+Qed.
+
+(** Only a script can supply the guest and prompt again at first play.
+    An immediate question must persist now, even on a shared line. *)
+Definition register_question (scripted : bool) (route : invitation) :=
+  match route with
+  | No_invitation => false
+  | On_start => if scripted then false else true
+  | Prepare_now => true
+  | Missing_route => false
+  end.
+
+Theorem an_immediate_question_survives_the_queue : forall wired,
+    register_question false (announce true false wired) = true.
+Proof. intros []; reflexivity. Qed.
+
+Theorem a_script_can_wait_for_the_shared_line :
+    register_question true (announce true false false) = false.
+Proof. reflexivity. Qed.
+
+Theorem an_unroutable_question_is_never_recorded : forall scripted,
+    register_question scripted Missing_route = false.
+Proof. reflexivity. Qed.
+
+(** The introduction itself fits, but the guest may have moved its
+    song later. An absent or displaced selection is a queue refusal. *)
+Definition with_selection (reachable : bool) := capacity_for true true reachable.
+
+Theorem a_queued_pair_requires_the_song : forall busy cuts reachable,
+    place busy cuts (with_selection reachable) = In_place -> reachable = true.
+Proof. intros busy cuts []; simpl; intro H; [reflexivity | discriminate H]. Qed.
+
+Theorem a_missing_song_never_withdraws_the_approval : forall busy cuts,
+    release_action_for (place busy cuts (with_selection false)) = Postpone_recording.
+Proof. intros. reflexivity. Qed.
+
+Theorem an_intervening_line_cannot_take_the_listeners_time : forall start finish limit,
+    limit < finish -> with_selection (song_fits true start finish (Some limit)) = Wait_for_room.
+Proof.
+  intros start finish limit late.
+  assert (H : song_fits true start finish (Some limit) = false).
+  { destruct (song_fits true start finish (Some limit)) eqn:ok.
+    - apply a_listener_gets_the_entire_song in ok. lia.
+    - reflexivity. }
+  rewrite H. reflexivity.
+Qed.

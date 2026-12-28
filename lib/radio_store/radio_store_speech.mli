@@ -27,6 +27,9 @@ type line = private {
   reflection : Radio_store_copy.reflection option;
 }
 
+val copy : line -> Radio_store_copy.t
+(** The exact introduction and its links, before and after synthesis. *)
+
 type plan = private {
   channel : string;
   programme : string;
@@ -37,9 +40,17 @@ type plan = private {
   speech : line option;
 }
 
+type immediate
+val planned : immediate -> plan
+val use :
+  immediate -> (Radio_store_database.writing -> Radio_store_clock.context -> plan ->
+    ('a, Radio_store_command.trouble) result) -> ('a, Radio_store_command.trouble) result
+(** Consume the turn once in its original writer. *)
+
 type intake =
   | Preview of plan
-  | Immediate of plan
+  | Record of plan
+  | Immediate of immediate
   | Filed of Yojson.Safe.t
   | Repeated of Yojson.Safe.t
 
@@ -54,11 +65,13 @@ val confirm : plan -> plan -> (unit, Radio_store_command.trouble) result
 
 val receive :
   Radio_store_database.writing -> Radio_store_clock.context -> checks:checks -> actor:string option ->
-  desk:Radio_store_script_submission.desk -> installation:string -> mark_effect:(unit -> unit) ->
+  desk:(plan -> Radio_store_script_submission.desk) -> installation:string -> mark_effect:(unit -> unit) ->
   fits:(Yojson.Safe.t -> bool) -> recorded:plan option -> request ->
   (intake, Radio_store_command.trouble) result
-(** Call with [None] before recording and the bound [Some plan] after
+(** Build [desk] for this exact speaker and requested delivery.
+    Call with [None] before recording and the bound [Some plan] after
     synthesis. A new answer during recording can require review at the
-    second call. [Immediate] leaves the microphone, reservations and
-    measured airtime to the caller. [Preview] stages nothing. Only
+    second call. [Record] requests synthesis outside the lock. Only
+    [Immediate] can enter the queue in this writer, subject to the
+    final file and airtime checks. [Preview] stages nothing. Only
     [Filed] asks to wake the sender after commit. *)

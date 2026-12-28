@@ -1,14 +1,14 @@
 """Follow a receipt through the public receiver to its actual public reply."""
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_radio_receiver_version as receiver
-from models import SegmentKind, SegmentStatus
+from models import SegmentKind
 
 ORIGIN = "https://radio.example"
 ADDRESS = {"Host": "radio.example"}

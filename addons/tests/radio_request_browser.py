@@ -5,11 +5,15 @@ The receiver, its SQLite store and all listener names are local to this run.
 """
 import argparse
 import asyncio
-from contextlib import AsyncExitStack
 import json
+import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 
-from test_radio_web import MultiChannelWebReceiverTests, SegmentKind
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+from models import SegmentKind
+from test_radio_web import MultiChannelWebReceiverTests
 
 
 def advance(station: MultiChannelWebReceiverTests, step: str) -> str:
@@ -69,7 +73,7 @@ async def exercise(screens: Path | None) -> None:
             await station.asyncSetUp()
             stack.push_async_callback(station.asyncTearDown)
             stations[width] = station
-            cases.append(dict(width=width, height=height, mobile=width < 1440, origin=station.origin))
+            cases.append({"width": width, "height": height, "mobile": width < 1440, "origin": station.origin})
         browser = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), json.dumps(cases), *([screens] if screens else []),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

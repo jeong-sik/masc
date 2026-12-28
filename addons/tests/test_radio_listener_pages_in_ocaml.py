@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from models import RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
 import search  # noqa: E402
 from store import RadioStore  # noqa: E402
-from store_panel import ListenerReceipt, ListenerSubmission  # noqa: E402
+from store_panel import ListenerReceipt, ListenerSubmission
 import test_radio_asks_in_ocaml as asks  # noqa: E402
 import test_radio_searches_in_ocaml as searches  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402

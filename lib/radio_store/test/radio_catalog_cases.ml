@@ -1,0 +1,66 @@
+(* A link gives the first page. A text search gives the second, including
+   a video that only enters the catalogue once it has won a place. *)
+module Find = Radio_search.Find
+module Services = Radio_search.Services
+module Track = Radio_station.Track
+module Tracks = Radio_store.Tracks
+open Radio_desk_fixture
+
+let station : Find.station =
+  let settings = Radio_assignment_cases.settings "Next" in
+  { country = "KR"; automatic_first = false;
+    access = Radio_store.Recordings.access settings ~current:true;
+    ready = (fun _ -> false); rests = (fun _ _ -> false) }
+
+let by = Some "rin"
+let pages = [ "https://music.apple.com/kr/song/1220001001"; "forest" ]
+
+(* Only service replies are supplied here. Page selection, registration
+   and subsequent reads all use the station's actual database. *)
+let services () =
+  let send (request : Services.request) =
+    let body = match Uri.path (Uri.of_string request.url) with
+      | "/lookup" ->
+        {|{"results":[{"trackId":1220001001,"artistName":"Example A","trackName":"Harbor","trackTimeMillis":217000}]}|}
+      | "/search" ->
+        {|{"results":[{"trackId":1220001002,"artistName":"Example B","trackName":"Forest","trackTimeMillis":194000}]}|}
+      | path -> Alcotest.failf "unexpected request to %s" path in
+    Ok { Services.status = 200; body } in
+  let video _ ~seconds:_ =
+    Ok {|{"id":"otherShow01","title":"Forest","channel":"Example C","duration":183,"artist":"Example C","track":"Forest"}|} in
+  Services.create ~send ~yt_dlp:(Some video) ~now:(fun () -> 100.)
+    ~apple:(fun () -> None) ~spotify:(fun () -> None)
+
+let check_empty db = Alcotest.(check int) "no partial catalogue" 0 (ok (Tracks.count db))
+
+let change db sql =
+  let (_ : int) = write db (fun writer -> Database.change writer sql []) in
+  ()
+
+let rollback db = Eio_mock.Backend.run_full (fun _ ->
+  let search now =
+    Find.songs db (services ()) ~by ~now ~station:(fun () -> Ok station) Find.All ~most:3 pages in
+  (* The diagnostic only fires if both pages already wrote their first rows. *)
+  change db {|
+    CREATE TEMP TRIGGER stop_video BEFORE INSERT ON tracks
+    WHEN NEW.id='otherShow01'
+      AND (SELECT count(*) FROM tracks WHERE id IN ('apple:1220001001','apple:1220001002'))=2
+    BEGIN SELECT RAISE(ABORT, 'video registration refused'); END|};
+  (match search (fun () -> 101.) with
+   | Ok _ -> Alcotest.fail "the second registration must fail"
+   | Error reason -> Alcotest.(check string) "second registration" "video registration refused" reason);
+  check_empty db;
+  change db "DROP TRIGGER stop_video";
+  let ticks = ref 0 in
+  let now () = incr ticks; 101. +. float_of_int !ticks in
+  let results = ok (search now) in
+  Alcotest.(check int) "one timestamp for both registrations" 1 !ticks;
+  let ids (page : Find.found) =
+    List.map (fun (row : Tracks.kept) -> Track.to_string row.id) page.songs |> List.sort String.compare in
+  Alcotest.(check (list (list string))) "retry returns both pages"
+    [ [ "apple:1220001001" ]; [ "apple:1220001002"; "otherShow01" ] ] (List.map ids results);
+  let rows = ok (Tracks.recent db ~most:5 ~without:[] ()) in
+  Alcotest.(check int) "one row per recording" 3 (List.length rows);
+  List.iter (fun (row : Tracks.kept) ->
+    Alcotest.(check (option string)) "original caller" by row.added_by;
+    Alcotest.(check (float 0.)) "writer's timestamp" 102. row.added_at) rows)

@@ -6,12 +6,14 @@ module Db = Addon_database
 module Instant = Radio_store_instant
 module Json = Addon_records.Json
 module Laws = Radio_scripts_laws
+module Mode = Radio_store_mode
 module Panel = Radio_store_panel
 module Piece = Radio_store_piece
 module Playout = Radio_panel_laws
 module Signal = Radio_store_signal
 module Signals = Radio_store_signals
 module Text = Radio_station.Text
+module Unread = Radio_store_unread
 
 open Result.Syntax
 let change db sql values = Result.map (ignore : int -> unit) (Database.change db sql values)
@@ -389,23 +391,29 @@ let restore_invitations db ~installation =
 let post db kept kind ~binding ~key ~at =
   let { Laws.sc_id; sc_revision; _ } = kept.script in
   let payload = [ "script_id", `String sc_id; "revision", `Int sc_revision; "channel", `String kept.channel ] in
-  let* posted =
-    (* None of these goes over a return line. *)
-    Signals.post db ~binding kind payload ~key ~coalesce:(about sc_id) ~returns:(fun _ -> None) ~at () in
-  Ok posted.id
+  (* None of these goes over a return line. *)
+  Signals.post db ~binding kind payload ~key ~coalesce:(about sc_id) ~returns:(fun _ -> None) ~at ()
 
 let version_key kept = Printf.sprintf "%s:%d" kept.script.sc_id kept.script.sc_revision
 
-let invite_the_editor db ~installation kept ?instead_of ~at () =
+let invite_the_editor db ~installation kept ?instead_of ?(recover = false) ~at () =
   let key = version_key kept in
   let* key = match instead_of with
     | None -> Ok key
     | Some message -> Signal.digest [ `String key; `String message ] in
-  let* id = post db kept Radio_signals_laws.Script_review ~binding:the_desk ~key ~at in
+  let* message = post db kept Radio_signals_laws.Script_review ~binding:the_desk ~key ~at in
+  let id = message.id in
   let* event = Signal.event ~installation ~output:the_desk id in
   let* () =
     change db "UPDATE radio_script_versions SET review_event_id = ? WHERE script_id = ? AND revision = ?"
       [ Db.text event; Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] in
+  let* () =
+    if not message.wakes then Ok ()
+    else
+      let* live = if recover then Mode.on_air (Database.reading db) else Ok false in
+      Database.invitations db
+        (Unread.offer ~enabled:recover ~live ~original:(Option.is_none instead_of)
+           ~channel:kept.channel ~message:id ~event kept.script) in
   Ok id
 
 (* A guest has a private line already, and need not be a presenter. *)
@@ -422,7 +430,7 @@ let wired ~outputs host =
 let tell_the_author db kept ~queued ~at =
   let kind = if queued then Radio_signals_laws.Script_queued else Radio_signals_laws.Script_changes in
   let* binding = line_of_the_author kept in
-  Result.map (ignore : string -> unit) (post db kept kind ~binding ~key:(version_key kept) ~at)
+  Result.map ignore (post db kept kind ~binding ~key:(version_key kept) ~at)
 
 let names (signal : Signal.kept) = match List.assoc_opt "revision" signal.payload with
   | Some (`Int revision) ->
@@ -602,6 +610,7 @@ let decide db id ~revision verdict ~by ~event ~at =
   else if not (Laws.decides_anew (says_something verdict) kept.script) then Ok kept
   else
     let* () = note db kept verdict ~by ~at in
+    let* () = Database.invitations db (Unread.remove id) in
     let* () = becomes db script in
     there db id
 
@@ -640,6 +649,43 @@ let invite_again db ~installation id ~revision ~message ~at =
     invite_the_editor db ~installation kept ~instead_of:message ~at ()
   else Error "This review delivery is pending or has changed. Read radio_scripts again."
 
+(* A manual reissue can replace an undeliverable signal. An automatic
+   recovery requires the actual receipt and the unchanged invitation. *)
+let reconsider db ~installation ~outputs ~current ~at (entry : Unread.invitation) =
+  let reading = Database.reading db in
+  let* found = find reading entry.script in
+  match found with
+  | Some kept when kept.script.sc_revision = entry.revision && String.equal kept.channel entry.channel ->
+    let* first = for_the_editor reading kept in
+    let* latest = last_message reading entry.script in
+    (match latest with
+     | None -> Ok None
+     | Some { signal; delivery } ->
+       let* event = Signal.event ~installation ~output:the_desk entry.message in
+       let same = String.equal entry.message signal.id && String.equal event entry.event &&
+                  String.equal signal.binding the_desk &&
+                  signal.signal.sg_call.cl_kind = Radio_signals_laws.Script_review &&
+                  Option.equal String.equal (Some event) kept.version.event &&
+                  Option.equal String.equal (Some event) signal.receipt in
+       let* valid = current kept in
+       if not (Laws.reissue (List.mem the_desk outputs) valid first same delivery) then Ok None
+       else
+         let+ (_ : string) = invite_the_editor db ~installation kept ~instead_of:entry.message ~at () in
+         Some kept.script.sc_programme)
+  | None | Some _ -> Ok None
+
+let recover_unread db ~installation ~channel ~enabled ~outputs ~pending ~current ~at =
+  let* live = Mode.on_air (Database.reading db) in
+  let offered (entry : Unread.invitation) =
+    List.exists (fun kept ->
+      let script = kept.script in
+      String.equal script.sc_id entry.script && Int.equal script.sc_revision entry.revision &&
+      script.sc_state = Laws.In_review && Option.equal String.equal kept.version.event (Some entry.event)) pending in
+  let* requests = Database.edit_invitations db
+      (Unread.take ~channel ~enabled:(enabled && live) ~pending:offered) in
+  let+ changed = Masc_result_list.map (reconsider db ~installation ~outputs ~current ~at) requests in
+  List.filter_map Fun.id changed
+
 let heard (piece : Piece.kept) = Playout.began piece.piece
 
 let give_up db kept ~reason ~at =
@@ -652,6 +698,7 @@ let give_up db kept ~reason ~at =
     let* () =
       change db "UPDATE radio_scripts SET state = ?, cancellation_reason = ? WHERE script_id = ?"
         [ state script.sc_state; Db.text reason; Db.text script.sc_id ] in
+    let* () = Database.invitations db (Unread.remove script.sc_id) in
     let* () = Signals.call_back db ~coalesce:(about script.sc_id) ~at in
     Ok true
 

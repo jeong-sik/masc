@@ -179,6 +179,10 @@ let delivered db id ~receipt ~at =
   match known with
   | Some kept when Laws.settles true kept.signal ->
     let* () = save db { kept with delivered_at = Some at; receipt = Some receipt; stopped = None } in
+    let* () =
+      if kept.signal.sg_call.cl_kind = Laws.Script_review then
+        Database.invitations db (Radio_store_unread.retain ~message:id ~receipt)
+      else Ok () in
     Ok true
   | Some _ | None -> Ok false
 

@@ -22,6 +22,7 @@ type inputs = {
 
 type detail = private {
   kept : Script.kept;
+  reader : string option; (** Identity admitted on this same request. *)
   invited : bool; (** Verified invitation to an editor other than the author. *)
   latest : bool; (** No earlier-version cursor. *)
 }

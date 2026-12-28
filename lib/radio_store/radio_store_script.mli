@@ -139,15 +139,25 @@ val may_still_help : Radio_store_database.t -> string -> until:float -> (bool, s
 (** Whether somebody has that message, or can get it before [until]. *)
 
 val invite_the_editor :
-  Radio_store_database.writing -> installation:string -> kept -> ?instead_of:string -> at:float -> unit ->
+  Radio_store_database.writing -> installation:string -> kept -> ?instead_of:string -> ?recover:bool -> at:float -> unit ->
   (string, string) result
 (** Sends the last version to the editor and gives the id of the signal.
-    [instead_of]: the signal that it takes the place of. *)
+    [instead_of] names a previous signal. [recover] enables watching
+    only a first invitation made on air with current settings. *)
 
 val invite_again :
   Radio_store_database.writing -> installation:string -> string -> revision:int -> message:string -> at:float ->
   (string, string) result
 (** The editor has lost that message, or never got it. *)
+
+val recover_unread :
+  Radio_store_database.writing -> installation:string -> channel:string -> enabled:bool -> outputs:string list ->
+  pending:kept list -> current:(kept -> (bool, string) result) -> at:float -> (string list, string) result
+(** After pruning expired drafts on this channel, recheck invitations
+    confirmed on an earlier controller. [current] checks the programme
+    and resources in the same transaction. A replacement is not watched.
+    Return only the programme keys whose invitation was replaced so a
+    caller can retire the correct presenter's outstanding calls. *)
 
 val tell_the_author :
   Radio_store_database.writing -> kept -> queued:bool -> at:float -> (unit, string) result

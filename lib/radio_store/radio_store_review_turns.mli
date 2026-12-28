@@ -16,3 +16,21 @@ val prepared :
 (** In [Script_pages.context.more], read the answer still queued on
     this programme. Require the same last turn, current sharing and
     a live station. Never search earlier turns after a withdrawal. *)
+
+val controller_ready : Radio_store_database.t -> generation:int -> unit
+(** Observe the host's generation after the authenticated tools reply.
+    This never queries the outbox or starts a delivery. *)
+
+val stop : Radio_store_database.writing -> (unit, string) result
+(** Clear pending observations when leaving live mode. *)
+
+type receipt
+val receipt :
+  Radio_store_script_pages.detail -> passage:Radio_store_briefs.passage option -> receipt option
+(** Prepare an observation during the authorized read, using the
+    actual passage selected for the reply. Preparation is not delivery. *)
+
+val returned : Radio_store_database.t -> generation:int -> receipt -> unit
+(** Only after the complete current revision has been written to the
+    authenticated host. The same generation, revision and event must
+    still be watched. A late reply cannot acknowledge a newer invitation. *)

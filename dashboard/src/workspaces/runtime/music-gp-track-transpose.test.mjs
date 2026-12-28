@@ -360,3 +360,31 @@ it('cancels the entire edit if the reader loses a written pitch, concert pitch, 
   expect(editor.current).toBe(before)
   expect(editor.canUndo).toBe(false)
 })
+
+it('keeps both concert spellings of each ambiguous written B key through a GP edit and undo', () => {
+  const keys = [5, 6, 7, -7, -6, -5]
+  const editor = open(piano + keys.map(() => ':1 c4').join(' | '))
+  editor.edit((tree, score) => {
+    for (const [bar, key] of keys.entries()) setMeasure({ ...at, bar }, { key, minor: bar % 3 === 1 })(tree, score)
+  })
+  const pitches = heard(editor)
+  editor.edit(setTrack(at, { transpose: -1 }))
+  const original = editor.current.bytes.slice()
+  const written = editor.current.score.tracks[0].staves[0]
+  expect(written.bars.map(b => b.keySignature)).toEqual([0, 1, 2, 0, 1, 2])
+  function check(active, expected) {
+    const { bytes, bars } = active.performance({ part: 0 })
+    const changes = midiSourcePattern(importMidiSource(bytes)).events.filter(e => e.kind === 'meta' && e.type === 0x59)
+    expect(changes.map(e => [e.tick, ...e.data])).toEqual(
+      bars.map(({ tick, index }) => [tick, expected[index] & 255, Number(index % 3 === 1)]))
+    expect(heard(active)).toEqual(pitches)
+  }
+  check(saved(editor), keys)
+  editor.edit(setMeasure(at, { key: -7 }))
+  check(saved(editor), [-7, ...keys.slice(1)])
+  editor.undo()
+  expect(editor.current.bytes).toEqual(original)
+  check(editor, keys)
+  editor.redo()
+  check(editor, [-7, ...keys.slice(1)])
+})

@@ -53,7 +53,7 @@ export function gpTree(doc, previousParts) {
   if (root?.localName !== 'GPIF' || doc.doctype || doc.getElementsByTagName('parsererror').length)
     throw new Error('GP 악보의 XML 구조를 읽을 수 없습니다.')
   const tables = new Map(), next = new Map()
-  const diagrams = new Map()
+  const diagrams = new Map(), noteSound = new Map(), drumMix = new Map()
   const masters = children(one(root, 'MasterBars'), 'MasterBar')
   const order = refs(one(root, 'MasterTrack'), 'Tracks')
   if (!masters.length || !order.length) throw new Error('악보에 마디와 트랙이 필요합니다.')
@@ -86,10 +86,12 @@ export function gpTree(doc, previousParts) {
     const entries = table(key), index = next.get(key), id = String(index)
     if (!Number.isSafeInteger(index) || entries.has(id)) throw new Error('새 기호의 번호를 만들 수 없습니다.')
     const node = original ? original.cloneNode(true) : doc.createElement(names[key])
-    if (key === 'Beats' && original) {
-      const from = source?.diagrams ?? (original.ownerDocument === doc ? diagrams : null)
-      const diagram = from?.get(attr(original, 'id'))
-      if (diagram) diagrams.set(id, diagram)
+    if ((key === 'Beats' || key === 'Notes') && original) {
+      const target = key === 'Beats' ? diagrams : noteSound
+      const from = source ? (key === 'Beats' ? source.diagrams : source.noteSound)
+        : original.ownerDocument === doc ? target : null
+      const setting = from?.get(attr(original, 'id'))
+      if (setting) target.set(id, setting)
     }
     node.setAttribute('id', id)
     child(root, key).appendChild(node)
@@ -142,7 +144,8 @@ export function gpTree(doc, previousParts) {
     }
     return copy
   }
-  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, harmony: new WeakMap(), mix: new WeakMap() }
+  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, noteSound, drumMix, interpretation: new Map(),
+    harmony: new WeakMap(), mix: new WeakMap() }
 }
 
 // Resolve all destinations before giving the editor any mutable nodes.

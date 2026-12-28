@@ -109,11 +109,14 @@ let ordinary db inputs ~actor (form : request) =
 
 let stale () = Command.refused "stale_script" "The delivery does not identify a current script revision"
 
-let delivered db inputs ~installation ~actor ~event =
+let delivered db station inputs ~installation ~actor ~event =
   let* editor = Command.failed (Script.brought_to_the_editor db ~event) in
   let* kind, script = match editor with
     | Some _ -> Ok (Laws.Invitation, editor)
     | None ->
+      (* A returned decision points back to the author's ordinary
+         shelf. Only a review invitation can admit an outside reader. *)
+      let* () = Presenters.require_participant station ~by:(Some actor) in
       let+ author = Command.failed (Script.brought_back db ~installation ~event ~author:actor) in
       Laws.Returned, author in
   match script with
@@ -192,7 +195,7 @@ let inspect db station context ~installation ~actor ~fits form =
       Command.failed (detail db context ~invited ~fits form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
-    let* kept, kind = delivered db context.inputs ~installation ~actor ~event:(Command.event event) in
+    let* kept, kind = delivered db station context.inputs ~installation ~actor ~event:(Command.event event) in
     single ~invitation:(kind = Laws.Invitation) kept
   | Some _, None, _ -> stale ()
   | None, _, Some id ->

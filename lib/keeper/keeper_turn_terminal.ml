@@ -64,8 +64,6 @@ let of_failure err =
     of_disposition ~source
       (Keeper_turn_disposition.Effect_review_required
          { reason; code = Keeper_terminal_reason.code_of_core_error err })
-  | Keeper_terminal_reason.Runtime_exhausted ->
-    of_disposition ~source Keeper_turn_disposition.Runtime_attempts_exhausted
   | Keeper_terminal_reason.Config_invalid
   | Keeper_terminal_reason.Authorization_refused
   | Keeper_terminal_reason.Provider_runtime_failure _
@@ -97,7 +95,7 @@ let to_json reason =
     match reason.disposition with
     | Effect_review_required { reason; _ } ->
       [ "effect_review_reason", `String (Keeper_terminal_reason.effect_review_reason_to_wire reason) ]
-    | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+    | Success | Checkpoint | External_cancel | Input_required
     | Provider_error _ | Unknown _ -> []
   in
   `Assoc
@@ -122,7 +120,7 @@ let string_member key = function
    Validate known contradictions without interpreting free-form detail. *)
 let compatible_diagnostic reason wire =
   match Keeper_turn_disposition.of_wire wire with
-  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted -> false
+  | Success | Checkpoint | External_cancel | Input_required -> false
   | Effect_review_required _ | Provider_error _ | Unknown _ ->
     String.trim wire <> ""
     && Option.fold ~none:true ~some:(( = ) reason)

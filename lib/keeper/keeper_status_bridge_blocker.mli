@@ -7,14 +7,12 @@
 
 
 (** What blocks a keeper's runtime, one per [Keeper_registry.failure_reason]
-    arm ([Provider_runtime_error] splits on whether it carries a typed
-    exhaustion reason), and [Blocked_by_sandbox_lane], which no registry arm
-    records: it is read from the lane's own observation
+    arm, and [Blocked_by_sandbox_lane], which no registry arm records: it is
+    read from the lane's own observation
     ({!Keeper_sandbox_remote.lane_standing}). *)
 type runtime_blocker_class =
   | Blocked_by_heartbeat_failures
   | Blocked_by_turn_failures
-  | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
   | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
@@ -103,13 +101,8 @@ type fault_owner =
 
 val owner_of_class : runtime_blocker_class -> fault_owner
 
-(** [true] when the receipt disposition reason means every runtime attempt on
-    the turn was spent ([Reason_runtime_exhausted]). *)
-val reason_spends_the_runtime :
-  Keeper_execution_receipt.operator_disposition_reason -> bool
-
 val receipt_waits_on_person : Keeper_execution_receipt.operator_disposition option -> bool
-(** A verified decision requires operator intervention or has exhausted its runtime. *)
+(** A verified decision requires operator intervention. *)
 
 (** [disposition] is the newest receipt's disposition kind and reason, when
     the receipt names them. A kind only a person resolves, or a reason that

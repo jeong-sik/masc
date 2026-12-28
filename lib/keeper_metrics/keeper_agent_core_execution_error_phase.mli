@@ -3,13 +3,11 @@
 
     Each phase has one producer: [keeper_unified_turn] ([Cycle_failed]),
     [keeper_unified_turn_execution] ([Provider_context_overflow]) and
-    [keeper_unified_turn_terminal_error] ([Runtime_exhausted],
-    [Terminal_non_exhaustion]). [to_label] is exhaustive, so a new phase
-    is a single edit here. *)
+    [keeper_unified_turn_terminal_error] ([Turn_failed]). [to_label] is
+    exhaustive, so a new phase is a single edit here. *)
 
 type t =
-  | Runtime_exhausted
-  | Terminal_non_exhaustion
+  | Turn_failed
   | Cycle_failed
   | Provider_context_overflow
 

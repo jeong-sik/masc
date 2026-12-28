@@ -34,13 +34,11 @@ let rec internal = function
   | Receipt_persistence_failed _ | Gate_replay_repair_required _
   | Incomplete_tool_transcript _
   | Runtime_connection_closed { turn_accepted = true; _ } -> Interrupted, Uncertain
-  | Runtime_connection_closed { turn_accepted = false; _ }
-  | Runtime_exhausted _ -> Unavailable, No_evidence
+  | Runtime_connection_closed { turn_accepted = false; _ } -> Unavailable, No_evidence
   | Provider_paths_waiting _ -> Busy, No_evidence
-  | Resumable_cli_session _ | Host_stopped_turn _ -> Interrupted, No_evidence
+  | Host_stopped_turn _ -> Interrupted, No_evidence
   | Accept_rejected _ -> No_answer, No_evidence
-  | Internal_unhandled_exception _ | Internal_bridge_exception _
-  | Internal_contract_rejected _ -> Unspecified, No_evidence
+  | Internal_unhandled_exception _ | Internal_bridge_exception _ -> Unspecified, No_evidence
 
 let of_request ({ cause } : Keeper_request_failure.t) =
   let reason, prior =

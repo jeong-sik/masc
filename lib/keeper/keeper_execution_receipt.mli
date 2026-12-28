@@ -137,9 +137,8 @@ type operator_disposition_kind =
   (** Returned on two grounds only. A degraded-retry lane is on the receipt:
       the turn took up one an earlier turn deferred, or deferred one itself.
       Or the terminal reason is a fact of one runtime alone, which another
-      runtime does not share: [Reason_runtime_exhausted], and the
-      official-client refusals bound to one candidate. A receipt with neither
-      does not use this kind. *)
+      runtime does not share: the official-client refusals bound to one
+      candidate. A receipt with neither does not use this kind. *)
   | Disp_retry_later
   (** The turn failed; the Keeper remains live and may retry on a later
       keepalive cycle. A provider failure, an internal error and an accept
@@ -169,7 +168,6 @@ val operator_disposition_kind_to_string : operator_disposition_kind -> string
 (** Reason paired with [operator_disposition_kind]. Closed set. *)
 type operator_disposition_reason =
   | Reason_healthy
-  | Reason_runtime_exhausted
   | Reason_config_invalid
   (** A setting the runtime rejected before provider dispatch
       ({!Keeper_terminal_reason.Config_invalid}). Paired with

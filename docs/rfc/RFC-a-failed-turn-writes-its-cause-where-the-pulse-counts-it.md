@@ -92,7 +92,7 @@ type t =
   | Quota_exhausted          (* HardQuota *)
   | Rate_limited             (* RateLimited, RateLimit *)
   | Account_busy             (* Provider_refused Account_busy: 공유 계정 자리가 참. 보통 쉼으로 끝난다 *)
-  | Runtime_exhausted        (* Masc Wire_runtime_exhausted: lane 의 후보를 다 썼다 *)
+  | Runtime_exhausted        (* Masc Provider_paths_waiting: lane 의 후보가 모두 제공사가 밝힌 대기 안에 있다 *)
   | Provider_unavailable     (* Overloaded, CapacityExhausted, ProviderUnavailable, ServerError, Spawn_refused *)
   | Context_overflow         (* ContextOverflow, InputCapacity, StructuredOutputStateError (Truncated_response Context_limit) *)
   | Invalid_request          (* InvalidRequest, NotFound *)

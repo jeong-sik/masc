@@ -123,11 +123,6 @@ let test_trust_blocker_uses_structured_state () =
   let healthy = decide None in
   Alcotest.(check string) "no blocker is healthy" "healthy"
     (Core.disposition_reason_to_wire healthy.disposition_reason);
-  let exhausted =
-    decide (Some Masc.Keeper_status_bridge.Blocked_by_runtime_exhaustion)
-  in
-  Alcotest.(check string) "runtime exhaustion is named" "runtime_exhausted"
-    (Core.disposition_reason_to_wire exhausted.disposition_reason);
   let blocked = decide (Some Masc.Keeper_status_bridge.Blocked_by_unresolved_fiber) in
   Alcotest.(check string) "an unresolved fiber is a critical block"
     "critical_block" (Core.disposition_reason_to_wire blocked.disposition_reason);
@@ -166,7 +161,6 @@ let test_trust_blocker_uses_structured_state () =
          None
          model.receipt_operator_disposition)
     [ "no blocker", healthy
-    ; "exhausted", exhausted
     ; "named blocker", blocked
     ; "turn failures", turn_failures
     ]
@@ -670,13 +664,13 @@ let test_receipt_keeps_heartbeat () =
     (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure)
 ;;
 
-let test_rested_turn_preserves_exhaustion () =
+let test_rested_turn_preserves_a_provider_failure () =
   let failure = Masc.Keeper_registry.Provider_runtime_error
-    { code = "runtime_exhausted_all_providers_failed"; runtime_id = None
-    ; detail = "all providers failed"; agent_core_timeout = None
-    ; reason = Some All_providers_failed; fenced_empty_turn_runtime = None }
+    { code = "provider_error_server:503"; runtime_id = None
+    ; detail = "overloaded"; agent_core_timeout = None
+    ; fenced_empty_turn_runtime = None }
   in
-  with_failure_turn ~failure "rest-after-exhaustion" @@ fun config trace get append finish _ ->
+  with_failure_turn ~failure "rest-after-provider-failure" @@ fun config trace get append finish _ ->
   append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z"
     ~code:"provider_error_account_busy"
     [ "operator_disposition", `String "retry_later"
@@ -689,7 +683,7 @@ let test_rested_turn_preserves_exhaustion () =
     Alcotest.(check bool) "the live report remains visible" true
       (Option.is_some row.last_failure);
     let summary = K.summary_json ~words:true ~config ~meta:entry.meta in
-    Alcotest.(check string) "exhaustion still needs attention" "runtime_exhausted"
+    Alcotest.(check string) "the failure still needs attention" "provider_runtime_error"
       Yojson.Safe.Util.(member "disposition_reason" summary |> to_string)
   in
   check_blocker ();
@@ -3994,8 +3988,8 @@ let () =
             test_decision_conflicts_with_setup_after_failure
         ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
         ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
-        ; Alcotest.test_case "rest cannot clear runtime exhaustion" `Quick
-            test_rested_turn_preserves_exhaustion
+        ; Alcotest.test_case "rest cannot clear a provider failure" `Quick
+            test_rested_turn_preserves_a_provider_failure
         ; Alcotest.test_case "rest does not acknowledge an earlier effect" `Quick
             (test_rested_turn_preserves_effect_review ~failure_code:"terminal_effect_failed"
                ~receipt_code:"api_error_rate_limited")

@@ -62,25 +62,6 @@ val with_last_reported_usage :
     reported usage. Missing usage preserves the three token fields and their
     timestamp as one observation. *)
 
-(** {1 Runtime exhaustion} *)
-
-type runtime_exhaustion_reason = Keeper_internal_error.runtime_exhaustion_reason =
-  | Connection_refused
-  | Dns_failure
-      (** Typed surface for hostname-resolution failure.
-          Closes the dominant Other_detail share (50% live on 5/21,
-          "failed to resolve hostname: ...") by mapping the existing
-          [Llm_provider.Http_error.network_error_kind.Dns_failure] kind
-          directly to a typed runtime reason instead of routing through
-          the substring SSOT. *)
-  | No_providers_available
-  | All_providers_failed
-  | Candidates_filtered_after_cycles
-  | Session_conflict
-      (** The provider session lease is owned by another process. This remains
-          terminal for automatic retry and is never inferred from message text. *)
-  | Other_detail of string
-
 (** {1 Agent runtime state record} *)
 
 type agent_runtime_state = {

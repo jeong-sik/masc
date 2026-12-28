@@ -180,7 +180,7 @@ let classify_blocker (disposition : Receipt.operator_disposition option) : Advic
   | Some { blocker_class = Blocked_by_effect_review; _ } -> Effect
   | Some { blocker_class = Blocked_by_turn_configuration_error; _ } -> Setup
   | Some { blocker_class =
-      (Blocked_by_turn_failures | Blocked_by_heartbeat_failures | Blocked_by_runtime_exhaustion
+      (Blocked_by_turn_failures | Blocked_by_heartbeat_failures
       | Blocked_by_provider_runtime_error
       | Blocked_by_unresolved_fiber | Blocked_by_exception | Blocked_by_operator_interrupt
       | Blocked_by_sandbox_lane); _ }

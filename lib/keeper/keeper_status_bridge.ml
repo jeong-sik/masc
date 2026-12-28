@@ -250,7 +250,7 @@ let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.opera
     | Reason_unmapped_runtime_state ->
       surface Blocked_by_turn_failures
         "The runtime did not identify the outcome. Inspect the execution receipt."
-    | Reason_healthy | Reason_runtime_exhausted | Reason_degraded_retry
+    | Reason_healthy | Reason_degraded_retry
     | Reason_runtime_fallback | Reason_transient_runtime_retry | Reason_internal_error
     | Reason_input_required | Reason_cancelled | Reason_phase_skipped | Reason_accept_rejected -> None
 ;;
@@ -549,12 +549,8 @@ let attention_of_surface_reading
         if not keepalive_running then Some R.Keepalive_stopped else None
       | Attention_blocked _ ->
         (match fault with
-         | Some { blocker_class = Blocked_by_runtime_exhaustion; _ } ->
-           Some R.Runtime_attempts_exhausted
          | Some { blocker_class = Blocked_by_provider_runtime_error; _ } ->
-           if Option.exists (fun (_, reason) -> reason_spends_the_runtime reason) disposition
-           then Some R.Runtime_attempts_exhausted
-           else Some R.Provider_runtime_error
+           Some R.Provider_runtime_error
          | Some { blocker_class = Blocked_by_effect_review; _ } ->
            Some R.Effect_review_required
          | Some { blocker_class = Blocked_by_unresolved_fiber; _ } ->

@@ -488,8 +488,7 @@ let failure_of_agent_core_error ?(on_a_key = false) error =
      purpose rather than fall silently into the undifferentiated refusal. *)
   | Route.Rotate_now
       { rotate =
-          ( Route.Resumable_cli_session | Route.Candidates_filtered
-          | Route.Runtime_exhausted | Route.No_progress_empty
+          ( Route.No_progress_empty
           | Route.No_progress_thinking_only | Route.No_progress_truncated
           | Route.Refusal_body_not_received
           | Route.Admission | Route.Provider_reported_failure

@@ -65,18 +65,12 @@ val extract_input_required
   :  Agent_core.Error.t
   -> Agent_core.Error.input_required option
 
-(** [true] when an error represents terminal runtime exhaustion. *)
-val is_runtime_exhausted_error : Agent_core.Error.t -> bool
-
 (** Why a turn continues on the next runtime of its lane: the label on the
     deferred lane suffix a failed turn leaves for the next one. Closed set;
     producer-side is [keeper_error_classify]. Wire form is the lowercase
     string via [degraded_retry_reason_to_string]. *)
 type degraded_retry_reason =
   | Hard_quota
-  | Resumable_cli_session
-  | Runtime_candidates_filtered
-  | Runtime_exhausted
   | Provider_capacity
   | Rate_limit
   | Server_error

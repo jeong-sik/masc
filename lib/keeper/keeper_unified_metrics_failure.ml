@@ -31,18 +31,10 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
     match core_error with
     | Some err -> (
         match Keeper_internal_error.classify_masc_internal_error err with
-        | Some (Keeper_internal_error.Resumable_cli_session { detail; _ }) ->
-            let trimmed = String.trim detail in
-            if trimmed = "" then reason else trimmed
-        | Some (Keeper_internal_error.Runtime_exhausted _ as err) -> (
-            match Keeper_internal_error.summary_of_masc_internal_error err with
-            | Some summary -> summary
-            | None -> reason)
         | Some
             (( Keeper_internal_error.Accept_rejected _
              | Keeper_internal_error.Internal_unhandled_exception _
              | Keeper_internal_error.Internal_bridge_exception _
-             | Keeper_internal_error.Internal_contract_rejected _
              | Keeper_internal_error.Incomplete_tool_transcript _
              | Keeper_internal_error.Terminal_effect_failed _
              | Keeper_internal_error.Provider_attempt_effect_fenced _

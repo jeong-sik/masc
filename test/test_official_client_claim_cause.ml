@@ -224,7 +224,7 @@ let check_remote_fence () =
   let cause = I.Provider_attempt_effect_fenced
       { runtime_id = "synthetic-runtime"
       ; effect_disposition = Keeper_provider_attempt_effect_core.Effect_attempted
-      ; cause = I.Fenced_masc (I.Internal_contract_rejected { reason = "synthetic" }) } in
+      ; cause = I.Fenced_masc (I.Internal_bridge_exception { caller = "test"; exn_repr = "synthetic" }) } in
   let error = I.core_error_of_masc_internal_error cause in
   Alcotest.(check bool) "remote fence keeps its existing typed cause" true
     (I.classify_masc_internal_error error = Some cause);

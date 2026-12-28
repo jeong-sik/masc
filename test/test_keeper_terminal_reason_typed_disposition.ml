@@ -61,8 +61,6 @@ let pair_from_spelling (receipt : R.t)
   let authorization_refused = is_authorization_refused terminal_reason in
   if String.equal terminal_reason "input_required"
   then R.Disp_pass, R.Reason_input_required
-  else if String.equal terminal_reason "runtime_exhausted"
-  then R.Disp_fail_open_next_runtime, R.Reason_runtime_exhausted
   else if
     String.equal terminal_reason Keeper_internal_error.incomplete_tool_transcript_kind
   then R.Disp_operator_action_required, R.Reason_transcript_corruption
@@ -106,7 +104,6 @@ let pair_from_spelling (receipt : R.t)
     String.equal terminal_reason "internal_error"
     || String.equal terminal_reason "internal_unhandled_exception"
     || String.equal terminal_reason "internal_bridge_exception"
-    || String.equal terminal_reason "internal_contract_rejected"
     || String.equal terminal_reason "host_stopped_turn"
   then (
     (* The reason is the internal error whatever the lanes did; the kind names

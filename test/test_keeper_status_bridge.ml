@@ -440,51 +440,6 @@ let test_a_recreated_keeper_is_read_from_its_own_files () =
         (latest_tool_names ()))
 ;;
 
-(* The arm this reaches is [keeper_status_bridge.ml]'s runtime_attempts_exhausted
-   label, which nothing could reach before: the producer stamped the string
-   "provider_runtime_error" for exhaustion too. *)
-let test_exhaustion_reaches_the_runtime_exhausted_class () =
-  let reason =
-    Keeper_registry.Provider_runtime_error
-      { code = "dns_failure"
-      ; detail = "no such host"
-      ; runtime_id = Some "r1"
-      ; agent_core_timeout = None
-      ; reason = Some Keeper_meta_contract.Dns_failure
-      ; fenced_empty_turn_runtime = None
-      }
-  in
-  match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-      ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) reason with
-  | None -> Alcotest.fail "an exhaustion reason must produce a blocker surface"
-  | Some surface ->
-    Alcotest.(check string)
-      "typed exhaustion is not flattened into provider_runtime_error"
-      "runtime_exhausted"
-      (Keeper_status_bridge.runtime_blocker_class_to_string surface.Keeper_status_bridge.blocker_class)
-
-(* Without the typed reason the same constructor is a plain provider error, so
-   the two must not collapse into one answer. *)
-let test_provider_error_without_reason_stays_provider_error () =
-  let reason =
-    Keeper_registry.Provider_runtime_error
-      { code = "api_error_500"
-      ; detail = "boom"
-      ; runtime_id = None
-      ; agent_core_timeout = None
-      ; reason = None
-      ; fenced_empty_turn_runtime = None
-      }
-  in
-  match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-      ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) reason with
-  | None -> Alcotest.fail "a provider error must produce a blocker surface"
-  | Some surface ->
-    Alcotest.(check string)
-      "a provider error without an exhaustion reason keeps its own class"
-      "provider_runtime_error"
-      (Keeper_status_bridge.runtime_blocker_class_to_string surface.Keeper_status_bridge.blocker_class)
-
 (* The fenced empty assistant turn, end to end through the real write and
    read paths. The write path still holds the typed error, so it marks the
    record; the read path cannot re-derive "empty turn" from the prose
@@ -1057,16 +1012,6 @@ let () =
             `Quick
             test_next_action_path_wire_strings_are_pinned;
         ] );
-    ( "blocker_class_vocabulary"
-    , [ Alcotest.test_case
-          "typed exhaustion reaches runtime_exhausted"
-          `Quick
-          test_exhaustion_reaches_the_runtime_exhausted_class
-      ; Alcotest.test_case
-          "provider error without a reason stays provider_runtime_error"
-          `Quick
-          test_provider_error_without_reason_stays_provider_error
-      ] );
     ( "turn_failures blocker cause"
     , [ Alcotest.test_case
           "summary names the newest failed receipt"

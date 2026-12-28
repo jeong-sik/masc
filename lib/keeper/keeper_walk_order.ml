@@ -57,12 +57,9 @@ let deferred_lane_opens_a_turn (hint : deferred_runtime_lane) =
       | Tool_correction_lost { effect_disposition; _ } ) ->
     Runtime_walk_laws.nothing_to_repeat effect_disposition
   | Some
-      ( Runtime_exhausted _
-      | Resumable_cli_session _
-      | Accept_rejected _
+      ( Accept_rejected _
       | Internal_unhandled_exception _
       | Internal_bridge_exception _
-      | Internal_contract_rejected _
       | Incomplete_tool_transcript _
       | Terminal_effect_failed _
       | Host_stopped_turn _

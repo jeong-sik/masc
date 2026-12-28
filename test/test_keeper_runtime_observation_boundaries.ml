@@ -695,20 +695,18 @@ let test_failed_ticks_preserve_current_runtime_cause () =
   let meta = make_meta "failure-cause-ticks" in
   Fun.protect ~finally:(fun () -> R.For_testing.clear ()) (fun () ->
     ignore (R.For_testing.register ~base_path meta.name meta);
-    let exhausted =
-      Keeper_internal_error.core_error_of_masc_internal_error
-        (Keeper_internal_error.Runtime_exhausted
-           { runtime_id = "runtime.test"; reason = Keeper_internal_error.No_providers_available })
-    in
-    record_failed_turn ~config ~meta exhausted;
+    record_failed_turn ~config ~meta
+      (Agent_core.Error.Provider
+         (Llm_provider.Error.ServerError
+            { provider = "provider"; code = 503; transient = true; detail = "overloaded" }));
     refresh_failure_reason ~base_path ~keeper_name:meta.name;
     (match failure_reason ~base_path ~keeper_name:meta.name with
-     | R.Provider_runtime_error { reason = Some Keeper_meta_contract.No_providers_available; _ } -> ()
-     | reason -> Alcotest.failf "exhaustion cause lost: %s" (R.failure_reason_to_string reason));
+     | R.Provider_runtime_error { agent_core_timeout = None; _ } -> ()
+     | reason -> Alcotest.failf "server error cause lost: %s" (R.failure_reason_to_string reason));
     (match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
         ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt))
              (failure_reason ~base_path ~keeper_name:meta.name) with
-     | Some surface -> Alcotest.(check string) "public blocker" "runtime_exhausted"
+     | Some surface -> Alcotest.(check string) "public blocker" "provider_runtime_error"
         (Masc.Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
      | None -> Alcotest.fail "missing public blocker");
     record_failed_turn ~config ~meta
@@ -718,7 +716,7 @@ let test_failed_ticks_preserve_current_runtime_cause () =
     refresh_failure_reason ~base_path ~keeper_name:meta.name;
     Alcotest.(check int) "both failures counted" 2 (R.get_turn_failures ~base_path meta.name);
     (match failure_reason ~base_path ~keeper_name:meta.name with
-     | R.Provider_runtime_error { reason = None; code; agent_core_timeout; _ } ->
+     | R.Provider_runtime_error { code; agent_core_timeout; _ } ->
        (match KPB.classify_provider_runtime_error_record ?agent_core_timeout ~code () with
         | KPB.Provider_timeout _ -> ()
         | KPB.No_timeout_observed -> Alcotest.fail "new cause is not a timeout")

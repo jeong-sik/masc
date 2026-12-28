@@ -117,7 +117,6 @@ type t =
   | ObservationQueryFailures
   | Agent_coreOnStop
   | InvariantViolations
-  | FsmEdgeTransitions
   | TurnFsmTransitions
   | TurnPhaseDuration
   | LifecycleTransitions
@@ -290,7 +289,6 @@ let to_string = function
   | ObservationQueryFailures -> "masc_keeper_observation_query_failures_total"
   | Agent_coreOnStop -> "masc_keeper_agent_core_on_stop_total"
   | InvariantViolations -> "masc_keeper_invariant_violations_total"
-  | FsmEdgeTransitions -> "masc_keeper_fsm_edge_transitions_total"
   | TurnFsmTransitions -> "masc_keeper_turn_fsm_transitions_total"
   | TurnPhaseDuration -> "masc_keeper_turn_phase_duration_seconds"
   | LifecycleTransitions -> "masc_keeper_lifecycle_transitions_total"
@@ -387,7 +385,7 @@ let collection = function
   | MemoryLaneLatestPending | WriteMetaCycleFailures | MetricsSseFailures | ChatStoreFailures
   | ChatJournalAuditMismatches | ChatTransportFailures
   | KeeperMaterializationFailures | ObservationQueryFailures | Agent_coreOnStop
-  | InvariantViolations | FsmEdgeTransitions | TurnFsmTransitions | TurnPhaseDuration
+  | InvariantViolations | TurnFsmTransitions | TurnPhaseDuration
   | LifecycleTransitions | LifecycleCallbackFailures | EventBusDrain | SupervisorCleanupFailures
   | RegistryUpdateDropped | RegistryOrphanThresholdBreached | RegistryInvalidEntry
   | StimulusObserved | RestartAttempts | RestartOutcomes | RuntimeSelected | ToolUseFailure

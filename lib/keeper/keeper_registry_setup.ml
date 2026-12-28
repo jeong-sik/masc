@@ -1469,15 +1469,6 @@ let set_turn_phase_direct ~observation_token ~base_path name ~event_kind (turn_p
   if changed then broadcast_composite_changed ~name ~ts_unix:now
 ;;
 
-let mark_turn_runtime_exhausted ~observation_token ~base_path name =
-  set_turn_decision_stage ~observation_token ~base_path name Decision_active_tool_policy_selected;
-  set_turn_phase_direct
-    ~observation_token ~base_path
-    name
-    ~event_kind:"runtime_exhausted"
-    (Packed Turn_exhausted)
-;;
-
 let mark_turn_runtime_done ~observation_token ~base_path name =
   set_turn_decision_stage ~observation_token ~base_path name Decision_active_tool_policy_selected;
   set_turn_phase_direct

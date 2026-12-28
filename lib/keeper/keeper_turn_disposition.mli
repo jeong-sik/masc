@@ -24,10 +24,6 @@ type t =
   | Input_required
   (** Agent emitted a typed input request. Not a failure. Operator action:
           provide input or decline. *)
-  | Runtime_attempts_exhausted
-  (** Runtime aggregate outcome: all candidate attempts were exhausted.
-          Operators should inspect per-attempt root causes instead of treating
-          this as the root cause. *)
   | Effect_review_required of
       { reason : Keeper_terminal_reason.effect_review_reason
       ; code : string
@@ -81,7 +77,6 @@ val next_action : t -> string option
     - [Checkpoint] → ["checkpoint"]
     - [Input_required] → ["input_required"]
     - [External_cancel] → ["external_cancel"]
-    - [Runtime_attempts_exhausted] → ["runtime_attempts_exhausted"]
     - [Effect_review_required { code; _ }] → [code] verbatim
     - [Provider_error code] → [Keeper_turn_terminal_code.to_wire code]
     - [Unknown { raw_error }] → [raw_error] verbatim *)

@@ -259,7 +259,7 @@ Keeper       확인된 계정 없음 e
 | `Auth_failed` | 인증 | 계정 막힘(순서 1) |
 | `Request_refused`, `Authorization_refused`, `Model_unavailable` | 요청 거절 | 덧붙이는 말만. 드라이버도 이 실패를 나중 턴의 근거로 보지 않는다(`keeper_turn_driver.ml:1203-1224`). 403 은 드라이버가 usage-read 를 부르고(`:1190-1192`), 창 소진이 밝혀지면 `Hard_quota` 로 바뀌어 사용 창 행을 따른다 |
 | `Empty_completion` | — | 제공사가 답했다. 성공으로 남긴다(드라이버와 같다) |
-| `Connection_not_opened`, `Local_admission_timeout`, `Context_window_exceeded`, `Candidates_filtered`, `Resumable_cli_session`, `Runtime_exhausted`, `No_progress_*`, `Refusal_body_not_received`, `Admission`, `Provider_reported_failure`, `Provider_wire_defect`, `Exhausted_visible_alive _` | — | 남기지 않는다. 그 런타임이 다음 요청에 답할지에 대해 아무것도 말하지 않는다 |
+| `Connection_not_opened`, `Local_admission_timeout`, `Context_window_exceeded`, `No_progress_*`, `Refusal_body_not_received`, `Admission`, `Provider_reported_failure`, `Provider_wire_defect`, `Exhausted_visible_alive _` | — | 남기지 않는다. 그 런타임이 다음 요청에 답할지에 대해 아무것도 말하지 않는다 |
 
 - 표의 「막힘」은 실패 표시를 남기는 Keeper 걸음의 결과다. Exact 걸음, 공식 클라이언트 one-shot, Fusion·vision 호출의 같은 실패는 표시를 남기지 않는다(`keeper_turn_driver.ml:1092`, `runtime_candidate_standing.ml:189-193`). 그 런타임은 확인됨·미확인에 덧붙이는 말로 보인다.
 - 사용자 spend limit 400 은 지금 `Request_refused` 로 온다. 그래서 A5 가 들어오기 전에는 「확인됨 (옛 시각) · 요청 거절 HH:MM」으로 보인다. 확인된 시각이 오래되고 거절이 뒤에 쌓이는 것을 사람이 본다. A5 가 들어오면 이 거절은 `Every_request_refused` 로 남고 순서 1 의 계정 막힘이 된다.

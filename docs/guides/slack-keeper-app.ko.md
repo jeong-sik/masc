@@ -44,6 +44,11 @@ Slack 앱 하나가 Keeper 하나가 됩니다. 앱에 DM을 보내거나 채널
 `im:read`, `channels:read`, `groups:read`, `mpim:read`는 글이 가는 대화를 누가 읽는지 승인 심판에게 알려 줄 때도
 씁니다. 권한이 없으면 심판은 호출에 적힌 것만 보고 정하고, Slack이 거절한 까닭은 서버 로그에 남습니다.
 
+수신 확인 전에 Slack에 정보를 묻는 시간은 `runtime.toml`의 `[slack_events].read_before_ack_sec`로 정합니다.
+메시지나 이모지 반응 한 건의 조회가 이 시간을 함께 씁니다.
+작성자의 소속이나 반응을 받은 원문을 제때 확인하지 못하면 Slack이 다시 보낼 수 있게 수신 확인을 보류합니다.
+표시 이름만 늦으면 알고 있는 이름이나 원래 ID로 전달합니다. 시간 부족으로 건너뛴 이름은 다음 메시지에서 다시 조회할 수 있습니다.
+
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.
 메시지 탭에 보이는 추천 질문은 매니페스트의 `suggested_prompts`에 적힌 문구입니다. 바꾸려면 Slack 앱 설정에서 고치세요.

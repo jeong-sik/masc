@@ -31,6 +31,7 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' |
 }
 import { graphql, useFragment } from 'react-relay'
 import type { PromptsTabCatalogQuery } from '../../__generated__/PromptsTabCatalogQuery.graphql'
+import promptDetailFragment, { type PromptDetail_prompt$key } from '../../__generated__/PromptDetail_prompt.graphql'
 import type {
   PromptsTabCatalog_query$data,
   PromptsTabCatalog_query$key,
@@ -123,6 +124,24 @@ export function usePromptCatalog() {
   const catalog = useFragment(catalogFragment, root)?.prompts ?? null
   useUnnamedReads(() => { if (canAccessMemberWorkspace(authSession.peek())) void promptsRead.refresh('mount') })
   return { opening, catalog }
+}
+
+/** A linked view reads the saved template, never an open editor's draft or
+ *  the first item of a catalog that no longer contains the requested key. */
+export function SavedPromptPreview({ promptKey }: { readonly promptKey: string }) {
+  const { opening, catalog } = usePromptCatalog()
+  const row: PromptDetail_prompt$key | null = catalog?.prompts.find(item => item.key === promptKey) ?? null
+  const prompt = useFragment(promptDetailFragment, row)
+  if (opening.kind === 'not_permitted') return html`<p role="status">이 계정에는 공용 프롬프트를 읽을 권한이 없습니다.</p>`
+  if (opening.kind === 'reading') return html`<p role="status">프롬프트를 읽고 있습니다.</p>`
+  const failure = readFailure(opening)
+  if (failure) return html`<p role="alert">${failure}</p>`
+  if (!prompt || prompt.source === 'MISSING') return html`<p role="alert">${promptKey} 본문이 없습니다.</p>`
+  if (prompt.source === '%future added value') return html`<p role="alert">프롬프트 출처를 확인할 수 없습니다.</p>`
+  return html`
+    <div><${SourceChip} source=${prompt.source} /> 저장된 템플릿 · <code>${prompt.key}</code></div>
+    <pre tabIndex=${0} data-testid="saved-prompt-preview">${prompt.effective}</pre>
+  `
 }
 
 /** `title` is the heading of the settings page. */

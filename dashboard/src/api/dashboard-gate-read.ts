@@ -682,6 +682,7 @@ export interface ScopedDecision {
   readonly source: GateDecisionSource | null
   readonly decision: KeeperResolvedApprovalDecision
   readonly resolvedAt: number
+  readonly evidence?: { readonly slot: string | null; readonly reason: string | null }
 }
 
 export interface ApprovalRoute {
@@ -693,10 +694,31 @@ export interface ApprovalRoute {
   } | null
 }
 
+type ResolvedItem = Extract<
+  DashboardGateQuery['response']['dashboardGate']['recentResolved'],
+  { readonly __typename: 'DashboardGateRecentResolvedReady' }
+>['items'][number]
+
+// The current first choice may differ from the slot that ran. A model that
+// handed off to a person must not be credited with the person's decision.
+function decisionEvidence(item: ResolvedItem, source: GateDecisionSource | null): ScopedDecision['evidence'] {
+  const rejection = item.decisionKind === 'REJECT' ? asNonEmptyString(item.decisionReason) : null
+  if (source !== 'auto_judge') return rejection ? { slot: null, reason: rejection } : undefined
+  const attempt = item.exactAttempt && mapRelayExactAttempt(readRelayExactAttemptData(item.exactAttempt))
+  const slot = attempt?.state === 'bound' && attempt.status === 'completed' && attempt.approval_id === item.approvalId
+    ? attempt.slot_id : null
+  const status = item.summaryStatus && readRelaySummaryStatusData(item.summaryStatus)
+  const summary = status?.__typename === 'DashboardGateSummaryAvailable' ? status.summary : null
+  const agrees = item.decisionKind === 'APPROVE' ? summary?.judgment === 'APPROVE' : summary?.judgment === 'DENY'
+  const reason = (agrees && asNonEmptyString(summary?.rationale)) || rejection
+  return slot || reason ? { slot, reason } : undefined
+}
+
 // Only scoped reviews have a heldTool. A decision identifies a Keeper and
 // an action, never a triggering cable, patch or version of a rule.
 function recentScopedDecisions(
   history: DashboardGateQuery['response']['dashboardGate']['recentResolved'],
+  includeEvidence: boolean,
 ): ApprovalRoute['recent'] {
   if (history?.__typename !== 'DashboardGateRecentResolvedReady') return null
   const byKeeper = new Map<string, ScopedDecision>()
@@ -709,17 +731,18 @@ function recentScopedDecisions(
     if (keeper === null || decision === null || resolvedAt === null) return null
     const last = byKeeper.get(keeper)
     if (!last || last.resolvedAt < resolvedAt) {
-      byKeeper.set(keeper, { tool, decision, resolvedAt, source: mapRelayDecisionSource(item.decisionSource) })
+      const source = mapRelayDecisionSource(item.decisionSource)
+      const evidence = includeEvidence ? decisionEvidence(item, source) : undefined
+      byKeeper.set(keeper, { tool, decision, resolvedAt, source, ...(evidence && { evidence }) })
     }
   }
   return { byKeeper, partial: history.page.truncated || history.page.scanExhausted }
 }
 
 export async function readApprovalRoute(
-  opts: FetchRelaySnapshotOptions = {},
+  { includeEvidence = false, ...opts }: FetchRelaySnapshotOptions & { includeEvidence?: boolean } = {},
 ): Promise<Result<ApprovalRoute, ApiError>> {
-  // The inbox snapshot also holds pending calls. Isolate the read and
-  // let only the route and non-content decision fields reach the rack.
+  // Don't put pending calls, turn text or model inputs in the rack or the Relay store.
   const res = await readDashboardGateRaw({ ...opts, noStore: true })
   if (!res.ok) return res
   const hitl = res.value.hitl
@@ -729,7 +752,7 @@ export async function readApprovalRoute(
   return ok({
     mode: mode?.__typename === 'DashboardGateModeReady' ? mapRelayGateMode(mode.mode) : null,
     lane: hitl.judgeLane ? mapRelayJudgeLaneStrict(hitl.judgeLane) : null,
-    recent: recentScopedDecisions(res.value.recentResolved),
+    recent: recentScopedDecisions(res.value.recentResolved, includeEvidence),
   })
 }
 

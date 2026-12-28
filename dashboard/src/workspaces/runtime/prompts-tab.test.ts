@@ -12,7 +12,7 @@ import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '..
 import { sayYes } from '../../test-support/confirm'
 import { renderInShell } from '../../test-support/relay-shell'
 import { stillClock } from '../../test-support/still-clock'
-import { PromptsTab } from './prompts-tab'
+import { PromptsTab, SavedPromptPreview } from './prompts-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -164,14 +164,42 @@ describe('Runtime → Prompts', () => {
     await flushUi()
   }
 
-  it('opens the linked judge in the editor after the catalog arrives and still allows another selection', async () => {
-    const server = serve([prompt('keeper'), prompt('judge.effect', { category: 'judge', effective: 'review this action' })],
+  it('keeps the saved judge preview when its linked editor has a draft or switches to another prompt', async () => {
+    const server = serve([prompt('keeper'), { ...savedPrompt('judge.effect', 'review this action'), category: 'judge' }],
       () => jsonResponse({}))
-    mount('judge.effect')
+    clock = stillClock()
+    await act(async () => {
+      renderInShell(html`
+        <${PromptsTab} title="공유 프롬프트" linkedPrompt="judge.effect" />
+        <${SavedPromptPreview} promptKey="judge.effect" />
+        <${SavedPromptPreview} promptKey="removed.prompt" />
+      `, { container })
+    })
     await vi.waitFor(() => expect(editor()?.value).toBe('review this action'))
-    await pick('keeper')
+    await act(() => type('draft for the next review'))
+    expect(editor()?.value).toBe('draft for the next review')
+    expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
+    await act(() => pick('keeper'))
     expect(editor()?.value).toBe(DEFAULT_TEXT)
+    expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
     expect(server.writes).toEqual([])
+  })
+
+  it('drops the saved preview and explains lost access without reading the catalog again', async () => {
+    const server = serve([prompt('judge.effect', { effective: 'visible to members' })], () => jsonResponse({}))
+    clock = stillClock()
+    await act(async () => {
+      renderInShell(html`<${SavedPromptPreview} promptKey="judge.effect" />`, { container })
+    })
+    const view = within(container)
+    await vi.waitFor(() => expect(view.getByTestId('saved-prompt-preview').textContent).toBe('visible to members'))
+    await act(async () => {
+      authSession.value = makePlayerSession()
+      bumpSessionEpoch()
+    })
+    await vi.waitFor(() => expect(view.getByRole('status').textContent).toContain('권한'))
+    expect(view.queryByText('visible to members')).toBeNull()
+    expect(server.listReads()).toBe(1)
   })
 
   it('does not open the wrong editor when a prompt link no longer resolves', async () => {

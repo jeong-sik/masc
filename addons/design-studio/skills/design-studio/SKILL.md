@@ -11,7 +11,7 @@ spoil what is there.
 | Step | Call |
 |---|---|
 | See how to write, and your designs | `design_read` without arguments |
-| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `text` or `file` |
+| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `artifact` or `text` |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
@@ -27,16 +27,29 @@ know the screen that they use, and see at once when whoever drew the new one nev
    at the screenshot that came with the request. Take it as full as it is on an ordinary day. With no rows in it,
    a list is the same in every draft, and nobody can say which one reads better.
 2. If you cannot get at it, because there is no address, it wants a sign-in or you have no browser, say so
-   before you draw, and ask for the page as a file or for a screenshot. Do not make up what you could not see.
+   before you draw, and ask for the address, the sign-in or a screenshot. An HTML file cannot be attached to a
+   chat. Do not make up what you could not see.
 3. Bring its page in: `design_import` with `"from": "page"`. The draft that comes of it is the screen as it is,
    and its colours, letters and sizes have names in a foundation. Hold its picture against the screen, and read
    what did not come along. The next family of its list draws for a font that does not come by its name, such as
    that of a brand, until you give its file: `design_draw` with `from` that draft and `fonts`. Which ones come by
-   their name stands in `references/hangul.md`.
+   their name stands in `references/hangul.md`. A picture that the page only points to stands empty. Save its file and
+   send it in `pictures` in the same way, then write `asset:NAME` in its place with `design_edit`.
 4. Go on from that draft with `design_edit`: what nobody asked you to change stays. Put it before the person
    together with the new ones, so that they see what they would give up.
 
-`design_import` takes the whole `text`, or a `file` in the shared folder, of 1 MiB at most:
+`design_import` takes one of three: as `artifact`, the `sha256` of a file that masc keeps, such as a finished download,
+or the id of an attachment; the whole `text`; or a `file` in the shared folder. Do not write out as `text` what is a
+file already: `keeper_artifact_transfer` with `export` gives you the `artifact` of one in your workspace. It can have
+1 MiB, and a picture 32 MiB. Look at the size of a page first, since a larger one is refused only after somebody has
+approved the call.
+
+Pictures and fonts for `design_draw` come in the same two ways, as `artifact` or as `file`:
+`"pictures": [{"name": "loaf.webp", "artifact": "<sha256>"}]`. One call takes 32 MiB of pictures and 32 MiB of fonts.
+The pictures that you send take the place of all that the draft in `from` had, and so do the fonts: send the old ones
+along.
+
+`from` of `design_import` says what the file is:
 
 | `from` | What it is |
 |---|---|
@@ -45,12 +58,10 @@ know the screen that they use, and see at once when whoever drew the new one nev
 | `tokens` | Design tokens as JSON |
 | `tailwind` | A style sheet with a `@theme` |
 | `design.md` | A `DESIGN.md` |
-| `picture` | A photograph, a poster or a screenshot, as a `file`, which can be larger. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
+| `picture` | A photograph, a poster or a screenshot, as an `artifact` or a `file`. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
 
-Take a page as it stands after its scripts. `masc_browser_read` with `mode` `html` gives you that, and leaves out
-the rules of linked style sheets. JavaScript on the page reads those from `document.styleSheets`: `evaluate` in a
-`workflow` of `masc_browser_interact`. Put them into a `<style>` of the same text. A page without styles of its own
-is refused.
+Take a page as it stands after its scripts, with its styles and pictures in one file: `references/existing.md` says
+how, with a script of this skill. A page without styles of its own is refused.
 
 `page` gives you the page again. The next four give a foundation alone, which a page wears: `"foundation":
 "house/1"` in `design_draw`. `design_read` with `"of": "house/1"` and `"what": "losses"` lists all that did not
@@ -185,7 +196,8 @@ was measured and what you saw.
 - Prices, opening hours, addresses, telephone numbers, quotations, numbers of customers: what the
   brief does not say, the page does not say. Ask for it in your message, and draw the page so that it
   holds without it.
-- A picture says things too. A bottle that you draw says that the oil is sold in such a bottle.
+- A picture says things too. A bottle that you draw says that the oil is sold in such a bottle. Where there is a
+  photograph or a logo of the real thing, send that file in `pictures`.
 - Rows for a table or a chart that nobody gave are samples. Say so in `note` and to the person, and choose
   awkward ones: the longest name, a zero, five digits.
 - The words of the brief are mostly the best words for the page.
@@ -205,6 +217,7 @@ was measured and what you saw.
 
 | When | Read |
 |---|---|
+| A screen, a page or a repository is there already, and is to change | `references/existing.md` |
 | A line is refused, or you need a function or a promise | `references/foundation.md` |
 | Directions come out alike, a person turned everything down, or a picture is needed | `references/directions.md` |
 | Before the first drawing of a page that is more than text, and when a drawing is right and still plain | `references/craft.md` |

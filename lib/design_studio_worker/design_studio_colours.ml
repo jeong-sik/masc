@@ -3,11 +3,12 @@ module Kit = Design_studio_kit
 module Lift = Design_studio_lift
 module Reply = Design_studio_reply
 module Shared = Design_studio_shared
+module Tools = Design_studio_tools
 
 open Result.Syntax
 
-let answer (kit : Kit.t) ~design file =
-  let* picture = Shared.file kit file in
+let answer (kit : Kit.t) ~files ~design picture =
+  let* picture = Shared.handed_over kit ~files picture in
   let* bytes = Kit.down (Bytes.put kit.kept picture) in
   match Kit.ask_for_long kit kit.colours (Lift.colours ~bytes) with
   | None -> Error (Reply.Down "The picture is still being read. Send the same call again.")

@@ -5,7 +5,7 @@ A SCREEN THAT EXISTS
 A change to it begins with it. Open it and look. Then bring its page in with design_import: the draft that
 comes of it is the screen as it is. Change that one with design_edit, and what nobody asked you to change
 stays. Take the screen as full as it is on an ordinary day: nobody can judge a list without rows. If you
-cannot get at it, say so before you draw, and ask for the page as a file or for a screenshot.
+cannot get at it, say so before you draw, and ask for its address, a sign-in or a screenshot.
 
 BEFORE THE PAGE
 1. Write down what only this subject has: the place, the material, the hours, what is counted, what the
@@ -20,7 +20,8 @@ BEFORE THE PAGE
 THE PAGE is ordinary HTML: markup and one <style>. It lies on a plain ground without margins, headings
 have no look of their own, and Korean lines break between words. Scripts do not run and nothing outside
 is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
-in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
+in `pictures`. Where the subject has its own photograph or logo, send that and draw nothing in its place.
+What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
 markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
 element of the part, and a <tr> is a row of its table. A part takes only what it has a hole for:
 class="card {class}" lets a place add one. A frame that is only a width has the height of a screen, 844px

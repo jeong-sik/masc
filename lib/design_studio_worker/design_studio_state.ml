@@ -20,15 +20,15 @@ type t = { kit : unit -> Kit.t; questions : Question.t; guide : string; max_repl
 let create kit ~guide ~max_reply_bytes =
   { kit; questions = Question.create (kit ()).Kit.store; guide; max_reply_bytes }
 
-let for_a_keeper kit ~guide ~keeper = function
-  | Tools.Draw (asked, sent) -> Make.draw kit ~keeper (asked, sent)
+let for_a_keeper kit ~guide ~keeper ~files = function
+  | Tools.Draw (asked, sent) -> Make.draw kit ~keeper ~files (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
   | Release asked -> Pack.answer kit ~keeper asked
-  | Import (asked, sent) -> Make.import kit ~keeper (asked, sent)
-  | Colours { design; file } -> Colours.answer kit ~design file
+  | Import (asked, sent) -> Make.import kit ~keeper ~files (asked, sent)
+  | Colours { design; picture } -> Colours.answer kit ~files ~design picture
 
 let wrong why = Error (Reply.Wrong why)
 
@@ -41,7 +41,7 @@ let called kit ~guide arguments = match Lane_addon_call_context.of_json argument
        (match call.principal, Shape.read export.takes "arguments" call.arguments with
         | (Authenticated_agent _ | Host_actor _ | Operator | Anonymous), _ -> wrong "Only a Keeper can use this tool."
         | Keeper _, Error why -> wrong (why ^ ".")
-        | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper asked))
+        | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper ~files:call.files asked))
 
 let answered ?id { questions; guide; max_reply_bytes; _ } (kit : Kit.t) name arguments =
   let arguments = Option.value arguments ~default:(`Assoc []) in

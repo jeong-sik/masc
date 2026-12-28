@@ -40,6 +40,25 @@ let installs_every_package_once () = with_workspace (fun ~base_path ->
         ((installed report).folder = Carried.Already_installed))
     (reports ~host_packages ~base_path ()))
 
+(* The build carries only the kinds of files that it names. One that it leaves
+   out is missed by nobody until a Skill sends a Keeper to read it. *)
+let what_a_skill_sends_a_keeper_to_read_is_carried () =
+  let is_a_file_of_a_skill words =
+    List.exists (fun folder -> String.starts_with ~prefix:folder words) ["references/"; "scripts/"]
+    && not (String.exists (fun letter -> letter = ' ' || letter = '\n') words) in
+  List.iter (fun id ->
+      let carried = List.map (fun (file : Carried.file) -> file.path) (Carried.package_files id) in
+      List.iter (fun (file : Carried.file) ->
+          match String.split_on_char '/' file.path with
+          | "skills" :: skill :: _ when Filename.check_suffix file.path ".md" ->
+              List.iter (fun named ->
+                  check bool (Printf.sprintf "%s: %s sends a Keeper to %s" (Carried.name id) file.path named) true
+                    (List.mem (Printf.sprintf "skills/%s/%s" skill named) carried))
+                (List.filter is_a_file_of_a_skill (String.split_on_char '`' file.contents))
+          | _ -> ())
+        (Carried.package_files id))
+    Carried.all
+
 (* The packages masc-addon-worker runs, which every install writes. *)
 let every_install =
   ["candle-appraiser"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase";
@@ -672,6 +691,8 @@ let () =
           test_case "host packages are written only when asked" `Quick
             host_packages_are_written_only_when_asked;
           test_case "a changed folder is left as it is" `Quick a_changed_folder_is_left_as_it_is;
+          test_case "what a skill sends a Keeper to read is carried" `Quick
+            what_a_skill_sends_a_keeper_to_read_is_carried;
           test_case "declared installs what the declarations name" `Quick
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick

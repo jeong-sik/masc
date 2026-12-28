@@ -434,6 +434,56 @@ let test_a_later_run_gets_the_result_of_a_cut_call () =
     ]
 ;;
 
+(* The next run is told of these calls, so each one must really have been cut: a
+   call that has its result, or whose run ended itself, is not one of them. *)
+let test_the_calls_that_the_end_of_the_process_cut () =
+  let started run_id = Events.Run_started { run_id; thread_id = "keeper:trail" } in
+  let ended run_id = Events.Run_finished { run_id } in
+  let opened id command =
+    [ tool_start id "Execute"
+    ; tool_snapshot id (Yojson.Safe.to_string (`Assoc [ "command", `String command ]))
+    ]
+  in
+  let result id =
+    Events.Tool_result_ready
+      { occurrence = occurrence id
+      ; tool_call_id = Some id
+      ; execution_id = Ids.Execution_id.of_string ("exec-" ^ id)
+      ; is_error = None
+      }
+  in
+  let push = "Execute", Some "git push origin main" in
+  List.iter
+    (fun (name, events, expected) ->
+       Alcotest.(check (list (pair string (option string)))) name expected
+         (List.map
+            (fun (call : Trail.cut_call) -> call.tool, call.subject)
+            (Trail.cut_calls (trail_of (List.concat events)))))
+    [ ( "the call that was running"
+      , [ [ started "run-1" ]; opened "c1" "git status"; [ result "c1" ]
+        ; opened "c2" "git push origin main" ]
+      , [ push ] )
+    ; ( "a call whose arguments had not arrived"
+      , [ [ started "run-1"; tool_start "c1" "Execute" ] ]
+      , [ "Execute", None ] )
+    ; ( "a run that ended itself left nothing cut"
+      , [ [ started "run-1" ]; opened "c1" "git push origin main"; [ ended "run-1" ] ]
+      , [] )
+    ; ( "a later run got the result"
+      , [ [ started "run-1" ]; opened "c1" "git push origin main"
+        ; [ started "run-2"; result "c1" ] ]
+      , [] )
+    ; ( "a run that ended after a cut one does not settle its call"
+      , [ [ started "run-1" ]; opened "c1" "git push origin main"
+        ; [ started "run-2" ]; opened "c2" "git status"; [ ended "run-2" ] ]
+      , [ push ] )
+    ; ( "a request that was cut twice"
+      , [ [ started "run-1" ]; opened "c1" "git push origin main"
+        ; [ started "run-2" ]; opened "c2" "git status" ]
+      , [ push; "Execute", Some "git status" ] )
+    ]
+;;
+
 (* --- result digest ------------------------------------------------------- *)
 
 let () =
@@ -474,6 +524,8 @@ let () =
         ; Alcotest.test_case "executed calls of two runs" `Quick test_executed_calls_of_two_runs
         ; Alcotest.test_case "a later run gets the result of a cut call" `Quick
             test_a_later_run_gets_the_result_of_a_cut_call
+        ; Alcotest.test_case "the calls that the end of the process cut" `Quick
+            test_the_calls_that_the_end_of_the_process_cut
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
         ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row

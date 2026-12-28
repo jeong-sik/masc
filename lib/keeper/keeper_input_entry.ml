@@ -194,8 +194,21 @@ let undelivered_reply (operation : Keeper_chat_operation.t) =
             ; "reason", Keeper_request_failure.sanitize_person_text detail
             ]))
 
-let earlier_run_cut_off () =
+(* JSON quoting ends the subject where it ends and leaves its letters readable. *)
+let cut_call_text (call : Keeper_chat_tool_trail.cut_call) =
+  match call.subject with
+  | None -> call.tool
+  | Some subject -> call.tool ^ " " ^ Yojson.Safe.to_string (`String subject)
+
+let earlier_run_cut_off cut_calls =
   Host_note (host_line Prompt_names.keeper_context_earlier_run_cut_off [])
+  :: (match cut_calls with
+      | [] -> []
+      | _ :: _ ->
+        [ Host_note
+            (host_line Prompt_names.keeper_context_cut_calls
+               [ "calls", String.concat "; " (List.map cut_call_text cut_calls) ])
+        ])
 
 (* The tag and quoted lines open the input, each a host line that opens
    with the turn's marker. A quoted line carries a writer's words after its

@@ -659,12 +659,24 @@ let test_first_chat_answer () =
        First_chat.check_events ~keeper_name ~request_id (List.filter_map data_json (frames wire)))
 ;;
 
+(* The call that was running when the server ended. *)
+let cut_command = "git push origin main"
+
+(* A guest wrote in the conversation before it was cleared. *)
+let earlier_guest = Outside_text_laws.Slack_account (Some "T1", "earlier-guest")
+
 (* What a server that ended in the middle of an answer leaves: the message as
-   the chat route stored it, still running, and the start of the run in the
-   event journal. When the message [waited], a run before it stalled and ended
-   itself, and the end came before the cut run took that wait up. *)
+   the chat route stored it, still running, and in the event journal the start
+   of the run and a call without a result. When the message [waited], that run
+   ended itself, and the end came before the cut run took its wait up. The
+   conversation was cleared before the message is answered. *)
 let leave_a_cut_run ~waited (fx : Masc_test_rbac_fixture.t) (config : Workspace.config) =
   let base_path = config.base_path in
+  let session = Keeper_session_record.place ~base_path ~keeper_name in
+  Masc_test_deps.start_session_record session;
+  require_ok Fun.id (Keeper_session_record.enter session [ earlier_guest ]);
+  Masc_test_deps.clear_session_record session
+    ~next_turn:(Ids.Turn_ref.make ~trace_id:"cleared-trace" ~absolute_turn:1) ~chat_end:0;
   let store_ok result = require_ok Keeper_chat_operation_store.error_to_string result in
   let payload =
     chat_body First_chat.question
@@ -708,12 +720,30 @@ let leave_a_cut_run ~waited (fx : Masc_test_rbac_fixture.t) (config : Workspace.
   store_ok (Keeper_chat_operation_store.close store);
   let run_id = Keeper_chat_operation_batch.run_id operation_id in
   let starts = Keeper_chat_events.Run_started { run_id; thread_id } in
-  let before = if waited then [ starts; Keeper_chat_events.Run_finished { run_id } ] else [] in
+  let occurrence : Keeper_chat_events.tool_stream_occurrence =
+    { stream_scope = 0; provider_message_id = Some "msg-cut"; block_index = 0 }
+  in
+  let tool_call_id = Some "call-cut" in
+  let first_run =
+    [ starts
+    ; Keeper_chat_events.Tool_call_start { occurrence; tool_call_id; tool_call_name = "Execute" }
+    ; Keeper_chat_events.Tool_call_args_snapshot
+        { occurrence; tool_call_id
+        ; snapshot = Yojson.Safe.to_string (`Assoc [ "command", `String cut_command ]) }
+    ]
+  in
   Keeper_chat_event_log.append_batch
     (Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name ~operation_id:request_id ())
     (List.mapi
        (fun seq event -> { Keeper_chat_event_log.seq; ts = 13.; event })
-       (before @ [ starts ]))
+       (first_run
+        @ if waited then [ Keeper_chat_events.Run_finished { run_id }; starts ] else []))
+;;
+
+(* A line as it stands inside a JSON string of a request body. *)
+let inside_json line =
+  let quoted = Yojson.Safe.to_string (`String line) in
+  String.sub quoted 1 (String.length quoted - 2)
 ;;
 
 (* Nobody sends the message again: the next start answers it, and a client
@@ -748,17 +778,26 @@ let test_a_message_that_the_end_of_the_server_cut_is_answered ~waited () =
             match row.role with
             | User | Assistant -> Some (Keeper_chat_store.Role.to_label row.role, row.content)
             | System | Request_failure | Tool -> None));
-       let cut_off =
-         match Keeper_input_entry.earlier_run_cut_off () with
-         | Keeper_input_entry.Host_note line -> line
-         | Speaker_line _ | Written_by _ -> fail "the host writes this line itself"
-       in
        (* A run that takes up a wait goes on from it: the run before it said
           what it had done, and the cut one did nothing. *)
-       check bool "the Keeper hears of a run that was cut in its work" (not waited)
-         (List.exists
-            (fun body -> Option.is_some (String_util.find_substring body cut_off))
-            (Exact_output_fixture.request_bodies provider));
+       List.iter
+         (fun line ->
+            let line = Keeper_input_entry.quoted_text line in
+            check bool ("the Keeper hears of its cut work: " ^ line) (not waited)
+              (List.exists
+                 (fun body -> Option.is_some (String_util.find_substring body (inside_json line)))
+                 (Exact_output_fixture.request_bodies provider)))
+         (Keeper_input_entry.earlier_run_cut_off
+            [ { Keeper_chat_tool_trail.tool = "Execute"; subject = Some cut_command } ]);
+       (* The model wrote the arguments of that call in a turn nobody noted. It
+          can have been one of the conversation that the clear ended. *)
+       check bool "who wrote in the cleared conversation comes back with the call" (not waited)
+         (match
+            Keeper_session_record.record
+              (Keeper_session_record.place ~base_path ~keeper_name)
+          with
+          | Outside_text_laws.Recorded writers -> List.mem earlier_guest writers
+          | Outside_text_laws.Unrecorded -> fail "the session record does not read");
        match
          Keeper_chat_event_log.read_journal
            (Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name

@@ -29,9 +29,16 @@ diff --git a/dist/alphaTab.core.mjs b/dist/alphaTab.core.mjs
 -				for (let s = 1; s <= N; s++) {
 +				for (let s = 1; s <= N; s++) {
 +					if (distinct && (usedStrings & (1 << (s - 1)))) continue;
-@@ -77244,1 +77254,1 @@
+@@ -25029,1 +25039,2 @@
+-	_parseClef(element, bar) {
++	_parseClef(element, bar) {
++		bar.clefOttava = Ottavia.Regular;
+@@ -25049,1 +25060,1 @@
+-				case 2: bar.clefOttava = 4;
++				case 2: bar.clefOttava = Ottavia._15ma;
+@@ -77244,1 +77255,1 @@
 -						if (assigner !== null) assigner.assign(beat);
 +						if (assigner !== null) assigner.assign(beat, !staff.isPercussion && beat.notes.some(note => note.isTieDestination || note.isTieOrigin));
-@@ -77794,1 +77804,1 @@
+@@ -77794,1 +77805,1 @@
 -				tempoAutomation.addElement("Value").innerText = `${automation.value | 0} 2`;
 +				tempoAutomation.addElement("Value").innerText = `${automation.value} 2`;

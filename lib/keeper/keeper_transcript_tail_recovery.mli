@@ -33,9 +33,10 @@ type turn =
   | Turn_ended  (** Its messages became one bundle. *)
   | Turn_left_open
       (** The end of the process cut the run of a chat operation. The operation
-          runs again, so what the cut run saved stays open
+          can run again, so what the cut run saved stays open
           ({!Keeper_turn_log_turn.note_resumable_operation}), the results
-          appended here included. *)
+          appended here included. When it does not run again, the Keeper's next
+          turn closes them. *)
   | Operation_unread of string
       (** Whether a chat operation was cut off is not known. The messages stay
           open: a closed message does not open again. *)

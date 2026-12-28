@@ -35,13 +35,13 @@ module Recorder := Keeper_turn_log_recorder
 type closing =
   | No_open_turn (** The log's last [Opened] is closed, or the log has none. *)
   | Left_open
-  (** The log's last [Opened] is open and a chat operation was running. *)
+  (** The log's last [Opened] is open and a chat operation was cut off. *)
   | Operation_unread of string
-  (** The log's last [Opened] is open. Whether a chat operation was running is
+  (** The log's last [Opened] is open. Whether a chat operation was cut off is
       not known, and a closed message does not open again: nothing was
       closed. *)
   | Closing of Keeper_turn_log_closing.t
-  (** The log's last [Opened] is open and no chat operation was running: the
+  (** The log's last [Opened] is open and no chat operation was cut off: the
       closing save ({!Keeper_turn_log_closing.close_open}) ran. *)
 
 type outcome =

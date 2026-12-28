@@ -27,8 +27,9 @@ type t =
         (* Names each autonomous offer, so the fiber that made one can
            withdraw exactly that offer when it is cancelled. *)
   ; cut_off_at_start : Chat_operation.Operation_id.t option
-        (* The operation the store held as Running when this Owner opened it,
-           whatever the Owner then settled it as. Fixed at start. *)
+        (* The operation whose run the end of a process had cut when this Owner
+           opened the store, whatever the Owner then settled it as. Fixed at
+           start. *)
   ; failed_at_start : Chat_operation.t list
         (* All durable [Failed] operations, including batch
            members and prior starts, so the transcript and event journal can

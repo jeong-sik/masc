@@ -76,6 +76,22 @@ it('keeps the recording silent during the count-in and follows the loop even ins
   expect(read(14)[0]).toEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 0, 1, 2, 3, 0, 1])
 })
 
+it('cuts the backing for every count and resumes at the first sample of the new pass', () => {
+  const { core, play, read } = room()
+  const smf = readSmf(midiFile(ticks, 32, [meter(0, 1, 7)]))
+  // A seek beyond the end of the loop must not land inside the virtual count.
+  play(backing, { countBetween: true, clickVolume: 0, repeat: { startTick: 3, endTick: 7 } }, 12, smf)
+  expect(read(6)).toEqual([[3, 4, 5, 6, 0, 0], [-3, -4, -5, -6, 0, 0]])
+  expect(core.where()).toEqual({ song: 1, frame: 3 })
+  const [left, right] = read(1504)
+  const next = [3, 4, 5, 6]
+  expect(left).toEqual([...Array<number>(748).fill(0), ...next, ...Array<number>(750).fill(0), 3, 4])
+  expect(right).toEqual(left!.map(sample => -sample || 0))
+  expect(core.where()?.backing?.seconds).toBeCloseTo(5 / rate, 9)
+  core.tell({ kind: 'stop' })
+  expect(read(800)[0]?.every(sample => sample === 0)).toBe(true)
+})
+
 it('interpolates sync points by original elapsed time even on the fixed and accelerated clocks', () => {
   const { read, play } = room()
   const smf = readSmf(midiFile(ticks, 32, [tempo(4, 1_000_000)]))

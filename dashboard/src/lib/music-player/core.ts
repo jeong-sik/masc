@@ -3,10 +3,8 @@
 // what has to be prepared: a turn that takes longer than its sound lasts is heard as a gap.
 import {
   musicRules,
-  type Asked,
   type Font,
   type Moment,
-  type Place,
   type Player,
   type Refused,
   type Timeline,
@@ -16,7 +14,8 @@ import { MasterBus, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
 import { backingTime, mixBacking, type BackingAudio } from './backing'
 import { PulseCursor, type ReportPulse } from './pulse'
-import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
+import { FULL_SPEED, MESSAGE, NO_COUNT_IN, type Line, type Practice, type Song } from './song'
+import { betweenPasses, messagesBehind, planOf, SONG, type PlaybackPlan } from './playback-plan'
 
 export type Order =
   | { readonly kind: 'font'; readonly id: string; readonly bytes: Uint8Array }
@@ -30,7 +29,7 @@ export type Order =
   | { readonly kind: 'change'; readonly song: Song }
   | { readonly kind: 'stop' }
 
-/** Where a song is. While a bar is counted, it stands where it will begin, and there is no frame. */
+/** The opening count has no frame. During a repeat count, show the next start. */
 export interface Where {
   readonly song: number
   readonly frame: number | null
@@ -46,15 +45,13 @@ export interface Progress {
 
 interface Training {
   readonly plan: Practice
-  readonly asked: Asked
+  readonly asked: PlaybackPlan
   progress: Progress
 }
 
 type Loading = Extract<Order, { kind: 'font' | 'instrument' }>
 type Playing = Extract<Order, { kind: 'play' | 'change' }> & { readonly restartPulse?: boolean }
 
-/** The line of the song in the answers of the rules. The other one counts it in. */
-const SONG = 1
 /** The rules look at the stages of all notes once in so many frames. */
 const BLOCK = 64
 const SAMPLE = 2
@@ -71,6 +68,7 @@ interface Before {
 
 interface Now {
   readonly timeline: Timeline
+  readonly plan: PlaybackPlan
   readonly song: Song
   /** What holds where the repeated part begins. */
   readonly again: Before | null
@@ -80,18 +78,6 @@ interface Now {
 function accepted<T extends object>(answer: T | Refused): T {
   if ('refused' in answer) throw new Error(answer.refused)
   return answer
-}
-
-/** How many messages come before a frame. */
-function countBefore({ time }: Line, frame: number): number {
-  let low = 0
-  let high = time.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    if (time[middle]! < frame) low = middle + 1
-    else high = middle
-  }
-  return low
 }
 
 /** How many messages two songs begin with alike, each at its frame. */
@@ -104,32 +90,15 @@ function alike(a: Line, b: Line): number {
   return count
 }
 
-/**
- * The song as the rules get it. One more event marks where the repeated part begins, before all
- * that is there. When it comes, the notes and the settings are made what they are at that place.
- */
-function askedOf({ line, countIn, repeat, speed }: Song): Asked {
-  const plain = { countIn, speed }
-  if (repeat === null) return { ...plain, song: line, repeats: false, from: 0, upto: 0 }
-  const mark = countBefore(line, repeat.from)
-  const time = new Int32Array(line.time.length + 1)
-  time.set(line.time.subarray(0, mark))
-  time[mark] = repeat.from
-  time.set(line.time.subarray(mark), mark + 1)
-  return { ...plain, song: { time, end: line.end }, repeats: true, from: repeat.from, upto: repeat.upto }
-}
-
-const markOf = ({ line, repeat }: Song): number => (repeat === null ? Infinity : countBefore(line, repeat.from))
-
-function trainingFor(song: Song, asked: Asked, from: number, previous?: Now): Training | null {
+function trainingFor(song: Song, asked: PlaybackPlan, from: number, previous?: Now): Training | null {
   if (!song.practice) return null
   const plan = song.practice
   const old = previous?.training
-  if (old && old.asked.from === asked.from && old.asked.upto === asked.upto && old.asked.speed === asked.speed
+  if (old && old.asked.from === asked.from && old.asked.finish === asked.finish && old.asked.speed === asked.speed
     && old.plan.step === plan.step && old.plan.repetitions === plan.repetitions && old.plan.target === plan.target) {
     return { plan, asked, progress: old.progress }
   }
-  const partial = from > asked.from && from < asked.upto
+  const partial = from > asked.from && from < asked.finish
   return { plan, asked, progress: { speed: song.speed, pass: partial ? 0 : 1 } }
 }
 
@@ -142,16 +111,9 @@ function completePass(timeline: Timeline, training: Training): void {
   const speed = progress.speed < plan.target
     ? Math.min(plan.target, progress.speed + plan.step)
     : Math.max(plan.target, progress.speed - plan.step)
-  // The timeline has already wrapped. Keep its fractional frame and pending first event.
+  // Change speed at the first frame after the music, preserving the pending click or note.
   accepted(timeline.change({ ...asked, speed })).follow()
   training.progress = { speed, pass: 1 }
-}
-
-/** How many messages of the song lie behind a place, without the mark. */
-function messagesBehind(song: Song, place: Place): number | null {
-  if (place.length === 0) return null
-  const [, , , behind] = place
-  return behind > markOf(song) ? behind - 1 : behind
 }
 
 export class PlayerCore {
@@ -187,14 +149,15 @@ export class PlayerCore {
 
   where(): Where | null {
     if (this.now === null) return null
-    const { song, timeline, training } = this.now
+    const { song, timeline, plan, training } = this.now
     const place = timeline.place()
     if (place.length === 0) return null
     const [line, whole, part] = place
     const audio = this.backing
-    const backing = line === SONG && audio && song.backing?.id === audio.id
+    const counting = betweenPasses(plan, place)
+    const backing = line === SONG && !counting && audio && song.backing?.id === audio.id
       ? { id: audio.id, seconds: backingTime(song.backing, audio.clip, whole + part / FULL_SPEED) } : undefined
-    return { song: song.id, frame: line === SONG ? whole : null,
+    return { song: song.id, frame: line !== SONG ? null : counting ? plan.from : whole,
       ...(backing && { backing }),
       ...(training && { practice: training.progress }) }
   }
@@ -261,12 +224,13 @@ export class PlayerCore {
     const { now } = this
     const frames = left.length
     let done = 0
+    let mastered = 0
     if (now !== null) {
-      const { timeline, training } = now
+      const { timeline, training, plan } = now
       const audio = this.backing
       const pulses = now.song.line.pulses ? this.pulses : null
       const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
-      const songEnd = now.song.repeat?.upto ?? now.song.line.end
+      const songEnd = plan.finish
       let start = 0
       while (start < frames) {
         let length = frames - start
@@ -274,22 +238,22 @@ export class PlayerCore {
         let position: number | null = null
         const speed = training?.progress.speed ?? now.song.speed
         const advancing = training && speed !== training.plan.target
-        if (advancing || path || pulses) {
+        if (advancing || path || pulses || plan.between) {
           const place = timeline.place()
           if (place.length === 0) break
           const [lane, whole, part] = place
-          // Stop the request at the first frame of the next pass. The proved
-          // timeline still places every event and owns the wrap itself.
-          const end = lane === SONG ? songEnd : now.song.countIn.end
+          const between = betweenPasses(plan, place)
+          const end = lane !== SONG ? now.song.countIn.end : between ? plan.upto : songEnd
           const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
           length = Math.min(length, until)
           if (pulses) {
-            pulses.read(now.song.id, lane === SONG ? now.song.line : now.song.countIn, whole, part, speed, start, length)
+            const line = lane !== SONG ? now.song.countIn : between && plan.between ? plan.between : now.song.line
+            pulses.read(now.song.id, line, between ? whole - songEnd : whole, part, speed, start, length)
             if (length === until) pulses.reset()
           }
-          if (lane === SONG) {
+          if (lane === SONG && !between) {
             position = whole + part / FULL_SPEED
-            completed = !!advancing && length === until
+            completed = length === until
           }
         }
         for (const [offset, line, first, last] of timeline.play(length)) {
@@ -303,11 +267,24 @@ export class PlayerCore {
           mixBacking(audio, path, left, right, start, length, position, speed, songEnd)
         }
         start += length
-        if (training && completed) completePass(timeline, training)
+        if (completed && plan.between) {
+          // Finish this piece before silencing held notes and the reverb.
+          // The first click may fall in the very same output block.
+          this.sound(left, right, done, start)
+          done = start
+          if (this.master) {
+            this.master.process(left.subarray(mastered, start), right.subarray(mastered, start))
+            this.master.reset()
+            mastered = start
+          }
+          this.arithmetic.follow(this.rules.stop())
+        }
+        if (completed && training && advancing) completePass(timeline, training)
       }
     }
     this.sound(left, right, done, frames)
-    this.master?.process(left, right)
+    if (mastered) this.master?.process(left.subarray(mastered), right.subarray(mastered))
+    else this.master?.process(left, right)
     if (now === null || now.timeline.place().length > 0) return null
     this.now = null
     this.arithmetic.follow(this.rules.release())
@@ -323,15 +300,18 @@ export class PlayerCore {
     }
   }
 
-  private hear({ song, again }: Now, line: number, first: number, last: number): void {
-    const { messages } = line === SONG ? song.line : song.countIn
-    const mark = line === SONG ? markOf(song) : Infinity
+  private hear({ song, again, plan }: Now, line: number, first: number, last: number): void {
+    // The block is split at the end of the music. No piece straddles the count.
+    const clicks = line === SONG && first >= plan.firstClick ? plan.between : undefined
+    const { messages } = line !== SONG ? song.countIn : clicks ?? song.line
+    const mark = line === SONG ? plan.marker : Infinity
     for (let event = first; event < last; event++) {
       if (event === mark) {
         if (again !== null) this.arithmetic.follow(again.moment.takeUp(true))
         continue
       }
-      const at = MESSAGE * (event > mark ? event - 1 : event)
+      const index = clicks ? event - plan.firstClick : event > mark ? event - 1 : event
+      const at = MESSAGE * index
       this.arithmetic.follow(this.rules.hear(messages[at]!, messages[at + 1]!, messages[at + 2]!, messages[at + 3]!))
     }
   }
@@ -397,25 +377,27 @@ export class PlayerCore {
   }
 
   /** What holds where the repeated part begins. `known` is it already, if as many messages come before. */
-  private *beforeRepeat(song: Song, known: Before | null): Generator<void, Before | null> {
-    if (song.repeat === null) return null
-    const count = countBefore(song.line, song.repeat.from)
+  private *beforeRepeat(line: Line, plan: PlaybackPlan, known: Before | null): Generator<void, Before | null> {
+    if (!plan.repeats) return null
+    const count = plan.marker
     if (known?.count === count) return known
     const moment = this.rules.moment()
-    yield* this.hearSilently(moment, song.line, 0, count)
+    yield* this.hearSilently(moment, line, 0, count)
     return { count, moment }
   }
 
   private *begin(song: Song, from: number): Generator<void, void> {
-    const asked = askedOf(song)
-    const timeline = accepted(musicRules.start(asked, from))
-    const again = yield* this.beforeRepeat(song, null)
-    const behind = messagesBehind(song, timeline.place()) ?? 0
+    const asked = planOf(song)
+    // Positions after the section end belong to the score, never to its virtual count.
+    const start = asked.between && from >= asked.finish ? asked.from : from
+    const timeline = accepted(musicRules.start(asked, start))
+    const again = yield* this.beforeRepeat(song.line, asked, null)
+    const behind = messagesBehind(asked, timeline.place()) ?? 0
     const near = again !== null && again.count <= behind ? again : { count: 0, moment: this.rules.moment() }
     const moment = near.moment.copy()
     yield* this.hearSilently(moment, song.line, near.count, behind)
     this.arithmetic.follow(moment.takeUp(false))
-    this.now = { timeline, song, again, training: trainingFor(song, asked, from) }
+    this.now = { timeline, plan: asked, song, again, training: trainingFor(song, asked, start) }
   }
 
   /** The song that plays is heard until this one is ready, so the place moves on meanwhile. */
@@ -425,15 +407,28 @@ export class PlayerCore {
     if (playing === null) return
     const same = alike(playing.song.line, song.line)
     const known = playing.again !== null && playing.again.count <= same ? playing.again : null
-    const again = yield* this.beforeRepeat(song, known)
-    const asked = askedOf(song)
+    const asked = planOf(song)
+    const again = yield* this.beforeRepeat(song.line, asked, known)
     const preparedSpeed = song.practice && playing.training ? playing.training.progress.speed : song.speed
     const change = accepted(playing.timeline.change({ ...asked, speed: preparedSpeed }))
     let ready: Before | null = null
     for (;;) {
       if (this.now === null) return
-      const heard = messagesBehind(playing.song, playing.timeline.place())
-      const behind = messagesBehind(song, change.place())
+      const previous = playing.timeline.place()
+      const next = change.place()
+      const inCount = betweenPasses(playing.plan, previous)
+      if ((inCount || betweenPasses(asked, next))
+          && (playing.plan.from !== asked.from || playing.plan.finish !== asked.finish || !playing.plan.repeats || !asked.repeats)) {
+        // A different range has no common position inside the count.
+        this.pulses?.reset()
+        this.master?.reset()
+        this.arithmetic.follow(this.rules.stop())
+        this.now = null
+        yield* this.begin({ ...song, countIn: NO_COUNT_IN }, asked.repeats ? asked.from : playing.plan.from)
+        return
+      }
+      const heard = messagesBehind(playing.plan, previous)
+      const behind = messagesBehind(asked, next)
       // What was heard is all that comes before this place, so nothing has to be made up for.
       if (behind === null || (behind === heard && behind <= same)) break
       if (ready === null || ready.count > behind) {
@@ -460,6 +455,6 @@ export class PlayerCore {
     // Preparation can take several blocks. Resetting any earlier lets the
     // still sounding song consume the first pulse of the new display.
     if (!song.line.pulses || restartPulse) this.pulses?.reset()
-    this.now = { timeline: playing.timeline, song, again, training }
+    this.now = { timeline: playing.timeline, plan: asked, song, again, training }
   }
 }

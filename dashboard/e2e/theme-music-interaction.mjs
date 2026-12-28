@@ -331,36 +331,50 @@ export async function checkInteraction(page, app, directory, fonts) {
       await sample(name,set)
       await sample('except '+name,all.filter(i=>!set.includes(i)))
     }
-    const slow=[]
-    const split=async(indices,label)=>{
-      if(!indices.length||results.length>70)return
-      const cost=await sample(label,indices,3)
-      if(cost<2)return
-      if(indices.length===1){slow.push(indices[0]);return}
-      const mid=Math.ceil(indices.length/2)
-      await split(indices.slice(0,mid),label+'a')
-      await split(indices.slice(mid),label+'b')
+    const slow=matching(s=>s.includes('.dtable-wrap:')&&s.includes('tr['))
+    if(slow.length!==1)throw new Error('Expected the selected table row rule')
+    const index=slow[0],original=rules[index][1]
+    const alternatives={
+      disabled:'.unlikely-focus-selector-benchmark',
+      original,
+      inactive:'.dtable-wrap:not(:focus-within)',
+      within:'.dtable-wrap:focus-within',
+      work:'.wk-pane-col:not(:focus-within) .wk-row-btn[data-selected="true"]',
+      roster:'.kp-roster:not(:focus-within) .kp-roster-row[data-selected="true"]',
+      knowledge:'.kn-pane-col:not(:focus-within) .kn-row-btn[data-selected="true"]',
+      timeline:'.ct-grid-events:is(:hover,:focus-within) .ct-axis::after',
+      timelineChild:'.ct-grid-events:focus-within > .ct-axis, .ct-grid-events:hover > .ct-axis',
+      direct:'.dtable-wrap:focus-within > .dtable-scroll',
+      nested:'.dtable-wrap:focus-within .dtable-scroll',
+      negated:'.dtable-wrap:not(:focus-within) .dtable-scroll',
+      oneClass:'.dtable-wrap:focus-within .dtable',
+      plain:'.dtable-wrap .dtable tbody tr[data-selected="true"]',
+      retest:original,
     }
-    await split(all,'group')
-    await sample('except slow',all.filter(i=>!slow.includes(i)),6)
-    await sample('only slow',slow,6)
-    await sample('restore',all,6)
-    window.cssFocusRules=rules
-    window.skipFocusIds=slow
-    return {selectors:rules.map(([r,s])=>s),slow,results}
+    for(const [name,s] of Object.entries(alternatives)){
+      rules[index][1]=s
+      await sample(name,all,6)
+    }
+    const rule=rules[index][0]
+    const originalText=rule.style.cssText
+    rule.style.cssText='--dtable-row-selection:var(--selection-bg-inactive)'
+    rule.selectorText='.dtable-wrap:not(:focus-within)'
+    const sheet=document.createElement('style')
+    document.head.append(sheet)
+    sheet.textContent='.dtable tbody tr[data-selected="true"] { background:var(--dtable-row-selection, var(--selection-bg)); }'
+    window.focusCandidate={rule,originalText,original}
+    return {alternatives,results}
   })
-  for(const [index,s] of variants.selectors.entries())console.info('FOCUS_STYLE',JSON.stringify({index,s}))
+  console.info('FOCUS_VARIANTS',JSON.stringify(variants.alternatives))
   for(const data of variants.results)console.info('FOCUS_SAMPLE',JSON.stringify(data))
-  console.info('FOCUS_EXPENSIVE',JSON.stringify(variants.slow))
-  for(let round=0;round<3;round++){
-    for(const mode of round===1?['slim','full','slim']:['full','slim','full']){
+  for(let round=0;round<4;round++){
+    for(const mode of round%2===1?['local','full','local']:['full','local','full']){
       await summary.click()
       await panel.locator('[data-idea]').first().waitFor({state:'hidden'})
       await page.evaluate(mode=>{
-        for(const index of window.skipFocusIds){
-          const [rule,selector]=window.cssFocusRules[index]
-          rule.selectorText=mode==='slim'?'.unlikely-focus-selector-benchmark':selector
-        }
+        const {rule,originalText,original}=window.focusCandidate
+        rule.style.cssText=mode==='full'?originalText:'--dtable-row-selection:var(--selection-bg-inactive)'
+        rule.selectorText=mode==='full'?original:'.dtable-wrap:not(:focus-within)'
       },mode)
       await summary.click()
       await panel.locator('[data-idea]').first().waitFor()

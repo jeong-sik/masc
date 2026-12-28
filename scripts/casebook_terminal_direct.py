@@ -21,11 +21,14 @@ import subprocess
 import termios
 import threading
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 from dataclasses import dataclass, replace
 
 ROWS, COLS = 55, 185
+SERVER = '127.0.0.1'
+TRIAL_LINK = '127.0.0.2'
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 OSC = re.compile(rb'\x1b\].*?(?:\x07|\x1b\\)', re.S)
 
@@ -132,7 +135,7 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent],
             headers = {k: v for k, v in self.headers.items()
                        if k.lower() not in {'transfer-encoding', 'connection', 'content-length', 'accept-encoding'}}
             headers['Connection'] = 'close'
-            tunnel = http.client.HTTPConnection('127.0.0.1', port, timeout=40)
+            tunnel = http.client.HTTPConnection(SERVER, port, timeout=40)
             try:
                 tunnel.request(self.command, self.path, body=payload or None, headers=headers)
                 reply = tunnel.getresponse()
@@ -183,7 +186,10 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent],
 
         do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = forward
 
-    return http.server.ThreadingHTTPServer(('127.0.0.1', 0), BoardLink)
+    # Server_request_authority checks the port even on loopback. Bind the
+    # link to the same port on its own loopback address. Both clients send
+    # their own Host and Origin unchanged. The server checks both as usual.
+    return http.server.ThreadingHTTPServer((TRIAL_LINK, port), BoardLink)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,10 +201,11 @@ class Trial:
     source: str
     phase: str
     out: Path
+    through_link: bool = False
 
     def get(self, path: str) -> dict[str, object]:
         # Use only the operator minted by 'login' in this private installation.
-        origin = f'http://127.0.0.1:{self.port}'
+        origin = f'http://{TRIAL_LINK if self.through_link else SERVER}:{self.port}'
         local = (self.base / '.masc/auth/local-operator.session').read_text().strip()
         request = urllib.request.Request(origin + path, headers={
             'Cookie': '__Host-masc_session=' + local, 'Accept': 'application/json'})
@@ -326,10 +333,19 @@ def main(trial: Trial) -> None:
     link = missing_reply(trial.port, seen, counts)
     listener = threading.Thread(target=link.serve_forever, daemon=True)
     listener.start()
-    proxied = replace(trial, port=link.server_port)
-    require(proxied.article(number) == trial.article(number), 'wrong Board instance on the trial link')
+    mark('check-link')
+    require(link.server_port == trial.port, 'wrong service port')
+    proxied = replace(trial, through_link=True)
+    try:
+        same_post = proxied.article(number) == trial.article(number)
+    except urllib.error.HTTPError as error:
+        info['checkStatus'] = error.code
+        mark('refused-link')
+        raise
+    require(same_post, 'wrong Board instance on the trial link')
     events.append('same-post-through-trial-link')
-    command = [str(terminal), '--base-path', str(base), '--host', '127.0.0.1',
+    mark('open-terminal')
+    command = [str(terminal), '--base-path', str(base), '--host', TRIAL_LINK,
                '--port', str(link.server_port), '--lang', 'en', '--no-auto-start']
     env = dict(os.environ, TERM='xterm-256color', COLORTERM='truecolor', LANG='C.UTF-8')
     # Exercise the remote terminal path. No operating system clipboard is read.

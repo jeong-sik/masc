@@ -24,10 +24,11 @@
   color: var(--fg-3);
 }
 
-/* A changed paragraph can sit entirely below the old text. Let the browser
-   defer wrapping it while typing. Only the last block can change its height
-   on reveal without shifting a later change under the reader. */
-.kn-diff-body pre > .kn-diff-added:last-child {
+/* While typing, the last change can be entirely below the server text.
+   Restore its full scroll range before the reader uses the pointer or
+   moves focus to the comparison. Earlier blocks anchor later changes. */
+.kn-detail-pad:has(.kn-textarea--editor:focus)
+  .kn-diff-box:not(:hover) .kn-diff-body pre > .kn-diff-added:last-child {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 1lh;
 }

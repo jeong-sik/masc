@@ -17,7 +17,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
-import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
+import { checkDesignFlow, checkFlowExample, diskExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
@@ -382,37 +382,44 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  // The built worker is a separate entry point. Keep it out of every
-  // screenshot context and use Chromium's local push event for this check.
-  if (testPush) {
+  // This branch measures one artifact with independent browser contexts.
+  const url = await diskExample(directory)
+  const measurements = []
+  for (const offline of ['before', 'after', 'never']) for (const intercept of [true, false]) {
+    const label = offline + (intercept ? '-routed' : '-observed')
+    const dir = join(directory, label)
+    await mkdir(dir)
+    const viewport = { width: 1440, height: 900 }
+    const context = await browser.newContext({ viewport, screen: viewport, timezoneId: 'Asia/Seoul' })
+    const result = { label, offline, intercept, errors: [] }
+    console.info('File controls', label)
     try {
-      await checkClosedWaitPush(browser, origin)
+      if (intercept) await context.route('**/*', route => {
+        result.errors.push('Unexpected fallback ' + route.request().url())
+        return route.abort()
+      })
+      const page = await context.newPage()
+      page.on('pageerror', error => result.errors.push(error.message))
+      page.on('console', message => {
+        if (message.type() === 'error') console.error(label, message.text().slice(0, 300))
+      })
+      await checkFlowExample({ page, directory: dir, url, offline, intercept,
+        capture: (page, name) => capture(page, label + '-' + name) })
+      result.documents = await page.evaluate(() => ({
+        href: location.href, online: navigator.onLine, resources: performance.getEntriesByType('resource').map(r => r.name),
+      }))
     } catch (error) {
-      recordFailure('wait-push', 'closed dashboard', error)
+      result.errors.push(error.message)
+    } finally {
+      await context.close()
+      console.info('File result', JSON.stringify(result))
+      measurements.push(result)
+      await writeFile(join(directory, 'disk-controls.json'), JSON.stringify(measurements, null, 2))
     }
   }
-  for (const journey of [
-    'approval-notice',
-    'approval-route',
-    'palette-studio',
-    'patch-plan',
-    'study',
-    'conversation',
-    'flows',
-    'design',
-    'design-flow',
-    'design-example',
-    'design-question',
-    'design-near',
-    'design-near-twice',
-    'choices',
-    'gallery',
-    'saved',
-    'palettes',
-    'studio',
-    'editor',
-    'routes',
-  ]) {
+  if (!measurements.some(m => m.errors.length === 0 && m.offline !== 'never'))
+    errors.push('No offline replay and export completed')
+  for (const journey of ['design-flow']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

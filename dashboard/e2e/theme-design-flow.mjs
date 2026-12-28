@@ -158,20 +158,30 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
 
 /** Open the artifact from disk as documented. A loopback origin would give
  * the example different browser capabilities from a file opened offline. */
-export async function checkFlowExample({ page, directory, capture }) {
-  const url = pathToFileURL(await writeFlowExample(directory)).href
+export async function diskExample(directory) {
+  return pathToFileURL(await writeFlowExample(directory)).href
+}
+
+export async function checkFlowExample({ page, directory, capture, url, offline, intercept }) {
   const unexpected = []
-  await page.context().setOffline(true)
-  await page.route('**/*', route => {
+  if (offline === 'before') await page.context().setOffline(true)
+  const allowed = request => request.url() === url && request.isNavigationRequest()
+  page.on('request', request => {
+    if (!allowed(request)) unexpected.push(request.url())
+  })
+  page.on('requestfailed', request => console.info('Failed disk request', request.url(), request.failure()))
+  if (intercept) await page.route('**/*', route => {
     const request = route.request()
-    if (request.url() === url && request.isNavigationRequest()) return route.continue()
-    unexpected.push(request.url())
+    console.info('Routed disk request', request.url())
+    if (allowed(request)) return route.continue()
     return route.abort()
   })
   await page.goto(url)
+  if (offline === 'after') await page.context().setOffline(true)
   assert.equal(page.url(), url)
   console.info('Flow example from disk', await page.evaluate(() => ({
-    protocol: location.protocol, secure: isSecureContext, digest: typeof globalThis.crypto?.subtle?.digest,
+    protocol: location.protocol, secure: isSecureContext, online: navigator.onLine,
+    digest: typeof globalThis.crypto?.subtle?.digest,
   })))
   const open = label => page.getByLabel('저장한 동작').selectOption({ label })
   const press = name => page.getByRole('button', { name, exact: true }).click()

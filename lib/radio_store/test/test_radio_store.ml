@@ -900,6 +900,18 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "guest decisions", [
+        station "recording requires the invited guest, words and consent" Radio_guest_reply_cases.consent;
+        station "the original private sources still count after the question airs"
+          Radio_guest_reply_cases.recording_crosses_start;
+        case "the invitation and draft survive reopening exactly once" (fun ~state ~file:_ ->
+          let reservation = using state Radio_guest_reply_cases.refuse_draft in
+          let receipt = using state (Radio_guest_reply_cases.submit_draft reservation) in
+          using state (Radio_guest_reply_cases.replay_draft receipt));
+        station "a failed decline leaves the question queued until the guest retries"
+          Radio_guest_reply_cases.decline;
+        station "only the invited guest and current delivered revision can be recorded"
+          Radio_guest_reply_cases.delivered ];
       "presenter turns", [
         station "the answer changes during the recording" Radio_speech_cases.during_recording;
         station "using the same microphone turn twice rolls the question back" Radio_speech_cases.consumed_once;

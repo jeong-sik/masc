@@ -14,6 +14,7 @@ import stat
 import sys
 from threading import Thread
 import tomllib
+from typing import cast
 
 from boot_plan import Refusal, positive, volume_bytes
 from compute_guest import Firecracker, MAX_WIRE_BYTES, Profile
@@ -79,12 +80,12 @@ class Server(socketserver.UnixStreamServer):
 
 class Request(socketserver.StreamRequestHandler):
     timeout = 10
-    server: Server
 
     def handle(self):
         try:
+            server = cast(Server, self.server)
             request = decode(frame(self.rfile).decode("utf-8"))
-            result = dispatch(self.server.jobs, self.server.worker_id, self.server.keepers, request)
+            result = dispatch(server.jobs, server.worker_id, server.keepers, request)
             response = packet({"ok": True, "result": result})
         except Refusal as error:
             response = packet({"ok": False, "error": str(error)})

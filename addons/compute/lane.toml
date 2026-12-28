@@ -14,5 +14,5 @@ export = ["compute_profiles", "compute_submit", "compute_status", "compute_cance
 max_reply_bytes = 4194304
 
 [interface]
-binding_schema = '{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'
+binding_schema = '{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'
 presentation = '{"description":"Keeps Firecracker off until a Keeper submits a compute job. Retains execution results after releasing the VM."}'

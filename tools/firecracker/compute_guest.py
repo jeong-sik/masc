@@ -12,13 +12,15 @@ from pathlib import Path
 import re
 import socket
 import struct
+import subprocess
+import sys
 from threading import Event, Lock
 import time
 from typing import BinaryIO
 
-from boot_plan import Refusal, Volume, validate_plan
+from boot_plan import Refusal, Volume
 from fc_process import check_host
-from fc_runtime import delete_volume, ensure, inspect_guests, stop
+from fc_runtime import delete_volume, inspect_guests, stop
 from fc_store import open_store, private
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -225,7 +227,8 @@ class Firecracker:
         self.shim = shim
         self.identity = identity
         self.store = open_store()
-        self.command = check_host()
+        check_host()
+        self.launcher = [sys.executable, "-I", str(Path(sys.argv[0]).resolve())]
         self.workspace = md5(os.fsencode(state), usedforsecurity=False).hexdigest()
         self.empty_identity = private(state / "empty-identity")
         self.shim_config = state / "shim.conf"
@@ -239,7 +242,7 @@ class Firecracker:
             "base_path_hash": self.workspace, "keeper": name, "network": "none",
             "owner_pid": str(os.getpid()), "started_at": str(time.time()),
         }
-        plan = validate_plan({
+        plan = {
             "name": name, "image": profile.image,
             "labels": {"masc.mcp." + key: val for key, val in labels.items()},
             "uid": os.getuid(), "gid": os.getgid(), "vcpu_count": profile.cpus,
@@ -247,9 +250,25 @@ class Firecracker:
             "shim_path": str(self.shim), "config_path": str(self.shim_config),
             "identity_dir": str(self.empty_identity), "identity_revision": "compute",
             "work_root": "/masc-work/" + name, "dns": None,
-        }, self.store)
-        guest = ensure(self.store, plan, self.command)
-        return {"id": guest["id"], "generation": guest["generation"], "vsock": guest["vsock"]}
+        }
+        # The launcher manages signal masks while spawning Firecracker.
+        # A fresh process has its own main thread and signal disposition.
+        boot = subprocess.run(
+            [*self.launcher, "ensure"], input=json.dumps(plan), text=True,
+            stdout=subprocess.PIPE, check=False,
+        )
+        if boot.returncode != 0:
+            raise Refusal(f"Firecracker launcher exited with status {boot.returncode}")
+        rows = json.loads(boot.stdout)
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise Refusal("Firecracker launcher did not identify one compute guest")
+        guest = rows[0]
+        generation = guest.get("generation")
+        vsock = guest.get("vsock")
+        if (guest.get("id") != name or not isinstance(generation, str)
+                or not isinstance(vsock, str) or not Path(vsock).is_absolute()):
+            raise Refusal("Firecracker launcher answered with a different compute guest")
+        return {"id": name, "generation": generation, "vsock": vsock}
 
     def execute(self, job: str, guest: dict, profile: Profile, request: dict,
                 cancellation: Cancellation) -> tuple[dict, dict[str, bytes]]:
@@ -292,9 +311,12 @@ class Firecracker:
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)
         if rows:
             current = rows[0]
-            if guest is not None and guest["generation"] != current["generation"]:
+            generation = current["generation"]
+            if not isinstance(generation, str):
+                raise Refusal("Firecracker inventory has no compute guest generation")
+            if guest is not None and guest["generation"] != generation:
                 raise Refusal("compute guest generation changed")
-            stop(self.store, self.workspace, name, current["generation"],
+            stop(self.store, self.workspace, name, generation,
                  keeper=name, owner_pid=os.getpid(), delete=True)
             if inspect_guests(self.store, self.workspace, name, keeper=name):
                 raise Refusal("compute guest is still present after release")

@@ -32,7 +32,7 @@ import {
   type PatchbayPatch,
   type PatchbayUtility,
 } from './patchbay-model'
-import { makeFixtureSnapshot, makeUtilities } from '../workspaces/lanes/patchbay-snapshot.test-fixture'
+import { makePatchFixture, makeUtilities } from './patchbay-model.test-fixture'
 
 describe('server jack grammar in the rack', () => {
   it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
@@ -358,7 +358,7 @@ describe('patchbay-model', () => {
     const input: PatchbayUtility = { id: 'ask', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
     const output: PatchbayUtility = { id: 'answer', kind: 'FUSION_OUTPUT', fusionPreset: 'show', branches: [], gate: null }
     const seats = [input, output]
-    const patch = makeFixtureSnapshot({ operatorAuthority: true }).patches[0]!
+    const patch = makePatchFixture({ operatorAuthority: true }).patches[0]!
     const back = { ...patch.cables[0]!, whenFilter: 'any', fromJack: 'fusion:show.out.settled', toJack: 'addon:run1/a.in.refresh' }
     const copy = { ...patch, utilities: seats, mounted: ['fusion:show'], cables: [back] }
     const source = 'addon:run1/a.out.summary'
@@ -513,7 +513,7 @@ describe('patchbay-model', () => {
   })
 
   it('derives concise plain-Korean flow summary chips collapsing 1-to-1 GATE passthroughs', () => {
-    const snap = makeFixtureSnapshot()
+    const snap = makePatchFixture()
     const patch = snap.patches[0]!
     const chips = buildFlowSummaryChips(patch.cables, snap.groups, patch.utilities)
     // submit-to-gate + gate-to-review collapses into one readable end-to-end chip!
@@ -624,7 +624,7 @@ describe('patchbay-model', () => {
   })
 
   it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {
-    const snap = makeFixtureSnapshot()
+    const snap = makePatchFixture()
     const patch = snap.patches[0]!
     expect(classifyCableSignal(patch.cables[0]!, patch.utilities)).toBe('gate')
     expect(classifyCableSignal(patch.cables[3]!, patch.utilities)).toBe('tool')

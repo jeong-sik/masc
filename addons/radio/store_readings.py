@@ -19,6 +19,7 @@ from models import (
     slug,
 )
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
+from replay import AIRING, CREDIT
 
 from store_session import StoreSession
 
@@ -582,9 +583,8 @@ class ReadingsStoreMixin(StoreSession):
         ts = time.time() if now is None else now
         # Bound both indexed streams before combining them. Programme history
         # can outlive the audio by years and is read on every host handoff.
-        rows = self.db.execute(
-            """
-            WITH tracks AS (
+        query = f"""
+            WITH catalogue AS (
                 SELECT *, NULL AS music_at, started_at AS song_start, rowid AS insertion
                 FROM segments WHERE channel = ?1 AND kind = ?2 AND started_at < ?3
                 ORDER BY started_at DESC, track_id, rowid LIMIT ?4
@@ -594,15 +594,24 @@ class ReadingsStoreMixin(StoreSession):
                 WHERE i.music_at <= ?5 AND i.music_at < ?3 AND i.music_at < s.ends_at
                   AND s.channel = ?1 AND s.started_at IS NOT NULL
                 ORDER BY i.music_at DESC, s.track_id, s.rowid LIMIT ?4
+            ), played AS (
+                SELECT * FROM catalogue UNION ALL SELECT * FROM originals
+                ORDER BY song_start DESC, track_id, insertion LIMIT ?4
             )
-            SELECT * FROM tracks UNION ALL SELECT * FROM originals
-            ORDER BY song_start DESC, track_id, insertion LIMIT ?4
-            """,
-            (cid, SegmentKind.TRACK.value, before if before is not None else float("inf"), lim, ts),
-        ).fetchall()
+            SELECT s.*, {CREDIT} FROM played s {AIRING}
+            ORDER BY s.song_start DESC, s.track_id, s.insertion
+            """
+        # Match and load the recordings in the same snapshot. The catalogue
+        # can change between this page and the next listener's request.
+        with self.transaction(snapshot=True):
+            rows = self.db.execute(query, (
+                cid, SegmentKind.TRACK.value, before if before is not None else float("inf"), lim, ts,
+            )).fetchall()
+            recordings = self._track_rows([row["recording_id"] for row in rows if row["recording_id"]])
         songs = []
         for row in rows:
-            item = self._row_to_segment(row)
+            item = self._segment_fields(row)
+            item["track"] = self._row_to_track(recordings.get(item.pop("recording_id")))
             for field in ("song_start", "insertion"):
                 item.pop(field)
             if row["music_at"] is not None:

@@ -1482,7 +1482,8 @@ def build_app(
             items.append({
                 "id": seg["id"],
                 "channel": seg["channel"],
-                "title": seg["title"],
+                "title": seg["song_title"],
+                "performer": seg["performer"],
                 "speaker": seg["speaker_name"],
                 "listen_for": seg["text"],
                 "station_original": seg["music_at"] is not None,

@@ -26,6 +26,9 @@ SPOKEN = """s.kind='voice' AND s.status='finished' AND s.start_seq>0 AND s.start
 # The start survives a catalogue edit. Only matching credits identify a current recording.
 PLAYED_TRACK = "s.kind='track' AND s.status IN ('playing','finished') AND s.start_seq>0 AND s.started_at IS NOT NULL"
 MATCHING_TRACK = "LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title"
+# A station interlude has its own title but no catalogue credit.
+AIRING = f"LEFT JOIN track_air_credits c ON c.segment_id=s.id {MATCHING_TRACK}"
+CREDIT = "COALESCE(c.title, s.title) AS song_title, c.artist AS performer, t.id AS recording_id"
 
 
 @contextmanager
@@ -59,9 +62,9 @@ def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
     """One airing in the order it aired: speech to play, and the songs between."""
     with archive(path) as db:
         rows = db.execute(
-            f"""SELECT s.id, s.kind, s.speaker_name, s.is_panel, s.title, s.text, t.id AS track_id, s.started_at,
+            f"""SELECT s.id, s.kind, s.speaker_name, s.is_panel, s.text, {CREDIT}, s.started_at,
                        s.ends_at - s.started_at AS duration
-                  FROM segments s LEFT JOIN track_air_credits c ON c.segment_id=s.id {MATCHING_TRACK}
+                  FROM segments s {AIRING}
                  WHERE s.channel=:channel AND s.programme_key=:programme AND s.started_at >= :since
                    AND (({PLAYED_TRACK}) OR ({SPOKEN}))
                  ORDER BY s.start_seq""",
@@ -69,15 +72,15 @@ def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
         ).fetchall()
         if not any(row["kind"] == "voice" for row in rows):
             return []
-        tracks = [row["track_id"] for row in rows if row["track_id"]]
+        tracks = [row["recording_id"] for row in rows if row["recording_id"]]
         songs = {track["id"]: public_track({**track, "video": None}) for track in db.execute(
             "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(tracks),))}
     return [{
-        "id": row["id"], "kind": row["kind"], "title": row["title"],
+        "id": row["id"], "kind": row["kind"], "title": row["song_title"],
         "started_at": row["started_at"], "duration": row["duration"],
         **({"speaker": row["speaker_name"], "is_panel": bool(row["is_panel"]), "text": row["text"],
             "audio_url": f"/replays/voice/{row['id']}.mp3"} if row["kind"] == "voice"
-           else {"track": songs.get(row["track_id"])}),
+           else {"performer": row["performer"], "track": songs.get(row["recording_id"])}),
     } for row in rows]
 
 

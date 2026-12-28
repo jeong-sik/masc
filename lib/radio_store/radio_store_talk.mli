@@ -19,6 +19,9 @@ val context_holds : Radio_store_database.t -> string -> now:float -> (bool, stri
 
 val reply_may_air : Radio_store_database.t -> string -> starting:bool -> now:float -> (bool, string) result
 
+val sources_stand : Radio_store_database.t -> string list -> now:float -> (bool, string) result
+(** A missing, withdrawn or expired reply gives [Ok false]. A failed read gives [Error]. *)
+
 val check_sources : Radio_store_database.t -> string list -> now:float -> (unit, string) result
 (** Refuses when a prepared answer that another builds on is gone. *)
 

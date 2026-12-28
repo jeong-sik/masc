@@ -38,10 +38,13 @@ let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
     (match draft with
      | Some row when row.script = kept.script ->
        let* visible = desk.invitation asked in
-       let* () = Command.failed (Radio_store_talk.check_sources db reply.sources ~now:at) in
-       let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
-       let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
-       visible.private_replies, heard
+       let* current = Command.failed (Radio_store_talk.sources_stand db reply.sources ~now:at) in
+       if not current then
+         Command.refused "stale_script" "An earlier reply is no longer available. Read radio_inbox before answering."
+       else
+         let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
+         let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
+         visible.private_replies, heard
      | None | Some _ -> stale ())
   | None | Some _ -> stale ()
 

@@ -11,6 +11,7 @@ type contract = private {
   tool_hooks : Lane_addon_types.tool_hook list;
   max_reply_bytes : int;
   host_requests : bool;
+  selected_exact_outputs : string list;
 }
 val contract : action_tool:string option ->
   tool_invocation:Lane_addon_types.tool_invocation -> exported_tools:string list ->
@@ -18,6 +19,11 @@ val contract : action_tool:string option ->
   host_requests:bool ->
   (contract, error) result
 val contract_of_package : Lane_addon_types.package -> (contract, error) result
+val select_action_schema :
+  contract -> Yojson.Safe.t -> (Yojson.Safe.t option, string) result
+(** Validate an advertised action and resolve its optional Exact dependency.
+    [None] leaves the action unavailable on this connection. *)
+
 val message_offload : Agent_core.Mcp.offload
 (** Where both execution owners parse and print this worker's MCP messages: a
     thread of the system-thread host. An observation can carry a whole screen. *)

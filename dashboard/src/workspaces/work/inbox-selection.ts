@@ -4,34 +4,10 @@
  * last read, until the reader goes on.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { isEpochCurrent } from '../../core/auth'
 import { isEditableTarget } from '../../lib/keyboard'
 import { currentRoute, type ResolvedRoute } from '../../routes/router'
-import { lastInboxRequest } from '../../shell/shell-state'
+import { decisionTarget, lastInboxRequest } from '../../shell/inbox-decisions'
 import type { InboxEntry, OpenInboxRequest } from './types'
-
-// A reply can outlive the component that sent it. Only the reader of this
-// session receives it. No key is kept after delivery: a later request can
-// reuse it, and a list update alone never means that we answered.
-type InboxReceipt = (epoch: number, key: string) => void
-const readers = new Set<InboxReceipt>()
-
-export function useInboxReceipts(epoch: number, receive: (key: string) => void) {
-  useLayoutEffect(() => {
-    const read: InboxReceipt = (owner, key) => {
-      if (owner === epoch) receive(key)
-    }
-    readers.add(read)
-    return () => { readers.delete(read) }
-  })
-
-  return (key: string) => {
-    if (!isEpochCurrent(epoch)) return
-    const left = lastInboxRequest.peek()
-    if (left?.epoch === epoch && left.entry.key === key) lastInboxRequest.value = null
-    for (const read of [...readers]) read(epoch, key)
-  }
-}
 
 export interface InboxSelection {
   readonly selectedKey: string | null
@@ -46,7 +22,7 @@ export interface InboxSelection {
   readonly goOn: (decidedKey: string) => { readonly next: InboxEntry | null } | null
 }
 
-export function useInboxSelection({ route, epoch, canRead, waiting, listed, view, linkedKey, isLinkInView, openLinked }: {
+export function useInboxSelection({ route, epoch, canRead, waiting, listed, isCurrent, view, linkedKey, isLinkInView, openLinked }: {
   /** The address this is drawn for. */
   readonly route: ResolvedRoute
   readonly epoch: number
@@ -55,6 +31,8 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
   readonly waiting: readonly InboxEntry[]
   /** What the filter and the search let through. Null while the screen shows no list. */
   readonly listed: readonly InboxEntry[] | null
+  /** A cached row can be shown while its source is being read again. */
+  readonly isCurrent: (entry: InboxEntry) => boolean
   /** The filter and the search, as the reader set them. */
   readonly view: string
   /** The item that the address names. */
@@ -77,7 +55,11 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
   // The first row stands in for a pick: when nothing was open, and when a filter or a search leaves out what was.
   const isKept = last !== null
     && (listed === null || last.view === view || listed.some((entry) => entry.key === last.entry.key))
-  const selectedKey = linkedKey ?? (isKept ? last.entry.key : listed?.[0]?.key ?? null)
+  // A decision can arrive while the Inbox is closed. Do not remember the first
+  // row of the previous list as a new pick before its replacement arrives.
+  const first = listed?.[0]
+  const automatic = first && isCurrent(first) ? first.key : null
+  const selectedKey = linkedKey ?? (isKept ? last.entry.key : automatic)
 
   const waitingEntry = waiting.find((entry) => entry.key === selectedKey) ?? null
   const asLastRead = last?.entry.key === selectedKey ? last : null
@@ -96,7 +78,7 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
 
   // What is on screen, for an answer that arrives later. A screen that was left stays on display until the next one is
   // ready, so the address tells whether the reader is still here.
-  const drawn = { route, selectedKey, listed, place, pick }
+  const drawn = { route, selectedEntry, listed, place, pick }
   const latest = useRef<typeof drawn | null>(null)
   useLayoutEffect(() => {
     latest.current = drawn
@@ -118,11 +100,11 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
     isHere: () => here() !== null,
     goOn(decidedKey) {
       // The Inbox does not come back to it, also when the reader has left the Inbox or followed an address by now.
-      const unlessDecided = (request: OpenInboxRequest | null) => request?.entry.key === decidedKey ? null : request
+      const unlessDecided = (request: OpenInboxRequest | null) => request && decisionTarget(request.entry) === decidedKey ? null : request
       setOpen((before) => ({ ...before, picked: unlessDecided(before.picked) }))
       const shown = here()
-      if (shown?.selectedKey !== decidedKey) return null
-      const rest = shown.listed?.filter((entry) => entry.key !== decidedKey) ?? []
+      if (!shown?.selectedEntry || decisionTarget(shown.selectedEntry) !== decidedKey) return null
+      const rest = shown.listed?.filter((entry) => decisionTarget(entry) !== decidedKey) ?? []
       const next = rest[Math.min(shown.place, rest.length - 1)] ?? null
       shown.pick(next)
       return { next }

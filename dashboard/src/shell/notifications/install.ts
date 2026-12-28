@@ -9,6 +9,7 @@
  */
 
 import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch, workspaceTargets } from '../../core/auth'
+import { watchDocumentNavigation } from '../../core/document-navigation'
 import { extractObserverTopics, subscribeObserverFrames } from '../../core/observer'
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
@@ -58,31 +59,29 @@ export const NOTIFICATION_TOPIC_FEEDS: Readonly<Record<string, readonly Notifica
   runtime_alerts: ['runtime'],
 }
 
-let engineLoading: Promise<NotificationEngine> | null = null
-
-function loadEngine(): Promise<NotificationEngine> {
-  if (engineLoading === null) {
-    // A chunk that failed to load is retried on the next refresh, not held.
-    engineLoading = import('./engine').catch((error: unknown) => {
-      engineLoading = null
-      throw error
-    })
-  }
-  return engineLoading
-}
+let engine: NotificationEngine | undefined
+let installation = 0
 
 /** Re-reads the requested (or all) feeds and reports what changed. Safe to call often. */
-export function refreshShellNotifications(
+export async function refreshShellNotifications(
   reason: FetchReason,
   opts?: { readonly feeds?: readonly NotificationFeedKey[] },
 ): Promise<void> {
-  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
-  return loadEngine()
-    .then((engine) => engine.refreshNotifications(reason, opts))
-    .catch(() => undefined)
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  if (!engine) {
+    const epoch = sessionEpoch.peek()
+    const owner = installation
+    // Cache only a loaded module. A failed import is retried on the next refresh.
+    engine = await import('./engine').catch(() => undefined)
+    if (owner !== installation || epoch !== sessionEpoch.peek()) return
+  }
+  await engine?.refreshNotifications(reason, opts)
 }
 
 export function installShellNotifications(): () => void {
+  const stopNavigation = watchDocumentNavigation(() => {
+    void engine?.readQueuedNotifications()
+  })
   const stopWorkerOpens = listenForWorkerOpens()
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
@@ -130,9 +129,7 @@ export function installShellNotifications(): () => void {
       debounce = null
     }
     pendingFeeds.clear()
-    void engineLoading
-      ?.then((engine) => engine.resetNotificationEngine({ preserveCurrentEpochQueue: true }))
-      .catch(() => undefined)
+    engine?.resetNotificationEngine({ preserveCurrentEpochQueue: true })
     // A role change can leave the account and workspace unchanged.
     if (!canAccessAdmin(authSession.peek())) clearShellNotifications('runtime')
   })
@@ -170,6 +167,9 @@ export function installShellNotifications(): () => void {
   void refreshShellNotifications('mount')
 
   return () => {
+    installation += 1
+    engine?.releaseNotificationReads()
+    stopNavigation()
     stopWorkerOpens()
     stopLead()
     unsubscribeDevices()

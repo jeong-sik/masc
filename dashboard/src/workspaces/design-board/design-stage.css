@@ -208,6 +208,7 @@
 }
 
 .db-clip {
+  --db-jaw-inset: 8px;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -225,7 +226,6 @@
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
-  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.5)) drop-shadow(0 5px 8px rgb(0 0 0 / 0.45));
   transition: transform var(--t-fast) var(--ease-out);
 }
 
@@ -236,7 +236,17 @@
   z-index: -1;
   inset: 0;
   background: linear-gradient(#59625f 0 2px, #2c3230 2px, var(--db-metal) 60%, #060707);
-  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 8px 100%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--db-jaw-inset)) 100%, var(--db-jaw-inset) 100%);
+}
+
+/* The lower jaw casts the shadow even when the rest of the clip is wider.
+   A filter on a clip outside the stage can erase the top left (WebKit 314999). */
+.db-clip::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 0 var(--db-jaw-inset);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.5), 0 5px 16px rgb(0 0 0 / 0.45);
 }
 
 .db-clip > small {

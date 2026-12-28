@@ -7,6 +7,7 @@ import { decodeImageIssue, type PackagePreview } from './addon-attach'
 import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import { recordFields } from './addon-inputs'
 import { QUIZ_PACKAGE, startingRecords, studyZoneOf, type StudyInstall } from './study-install'
+import { THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
 
@@ -233,6 +234,8 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
     : `package = ${tomlBasicString(input.source.packageName)}`
   const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
+  // Empty grants make both the model action and its results operator-only.
+  const privateStudio = input.source.kind === 'package' && input.source.packageName === THEME_STUDIO_PACKAGE
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,
     `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
@@ -251,6 +254,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     '',
     '[binding]',
     'sources = []',
+    ...(privateStudio ? ['records = []'] : []),
     ...binding,
     '',
   ].join('\n')

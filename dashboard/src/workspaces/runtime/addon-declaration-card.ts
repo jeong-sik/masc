@@ -80,6 +80,7 @@ export interface AddonDeclarationCardProps {
   readonly impactKey?: string | null
   /** True when the selected installation runs the carried `webhook` package. */
   readonly isWebhookPackage?: boolean
+  readonly studyRecords?: boolean
   readonly settingsLink?: boolean
   readonly guided?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
@@ -359,7 +360,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       // An output wire is offered for the run the file named. In another run it would join nothing.
       // Record grants and non-lane_output sources are not scoped to the run's live output candidates.
       const runMoved = isLaneOutputChange(change) && document.runId !== shownRun
-      if (entryMoved || runMoved) {
+      // A change to the package or another grant can alter which records a
+      // quiz is about to read. Re-open the choice against the current file.
+      const studyChanged = props.studyRecords && recordChange && document.sourceRevision !== seen?.document.sourceRevision
+      if (entryMoved || runMoved || studyChanged) {
         setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId}을(를) 고치지 않았습니다. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
         return
       }
@@ -475,6 +479,9 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     && inputRows !== null && inputRows.ok && inputRows.value.length === 0
   const hideBindingRecords = (webhookInventory?.forbidsBindingRecords === true || props.isWebhookPackage === true)
     && recordRows !== null && recordRows.ok && recordRows.value.length === 0
+  const records = recordRows !== null && !hideBindingRecords && html`
+    <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} study=${props.studyRecords} />
+  `
 
   return html`
     <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
@@ -532,6 +539,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           </span>
         </div>
       `}
+      ${props.studyRecords && records}
       <${WiringOptions} guided=${guided}>
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
         <span>현재 그룹 <span className="mono">${runNow ?? '기록 없음'}</span></span>
@@ -570,9 +578,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       ${seen !== null && (hideBindingSources
         ? html`<div className="rack-webhook-route-hint" data-testid="addon-binding-sources-forbidden">이 패키지는 <span className="mono">binding.sources</span> / <span className="mono">binding.records</span> 입력을 사용하지 않고 호스트 Webhook 연결과 Patchbay 케이블로 동작합니다.</div>`
         : html`<${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} visibility=${props.inputs.visibility ?? null} locked=${inputsLocked} onChange=${changeInput} />`)}
-      ${recordRows !== null && !hideBindingRecords && html`
-        <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />
-      `}
+      ${!props.studyRecords && records}
       </${WiringOptions}>
     </section>
   `

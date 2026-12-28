@@ -6,6 +6,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
+import { readDesignArea } from './theme-design-near.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -149,9 +150,14 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const studio = designStudio({ installation, files, pinTarget, designs: [kept] })
   const messages = []
   const goalId = 'weekend-league'
+  // A draft already names its author. Only the roster can say whether a
+  // message may be addressed to them. Exercise both response orders.
+  const roster = Promise.withResolvers()
+  if (size !== 'phone') roster.resolve()
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const request = route.request()
     const op = graphqlOperation(request.url(), { body: request.postData() })
+    if (op === 'KeeperRosterRelayQuery') return roster.promise.then(() => route.fallback())
     if (op === 'LaneAddonsRelayQuery') return route.fulfill({ json: studio.addons() })
     if (op === 'PulseGoalsQuery') return route.fulfill({ json: { data: { goals: {
       __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [{
@@ -350,13 +356,28 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await properties.waitFor({ state: 'hidden' })
   assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
   if (size === 'phone') await press('참고 화면 보기')
-  await press('수정 요청')
-  await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
-  const chooseAuthor = board.getByRole('combobox', { name: '받는 Keeper' })
-  assert.equal(await chooseAuthor.inputValue(), '')
-  assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
-  assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
-  await chooseAuthor.selectOption(owner)
+  const recipient = board.getByRole('combobox', { name: '받는 Keeper' })
+  const author = `option[value="${owner}"]`
+  const chooseAuthor = async () => {
+    // A native option need not be visible while its select is closed.
+    await recipient.locator(author + ':enabled').waitFor({ state: 'attached' })
+    await recipient.selectOption(owner)
+    assert.equal(await recipient.inputValue(), owner)
+  }
+  try {
+    await press('수정 요청')
+    await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
+    assert.equal(await recipient.inputValue(), '')
+    assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
+    assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
+    if (size === 'phone') {
+      assert(await recipient.locator(author).isDisabled(), 'Wait for the roster before offering the author')
+      await capture(page, size + '-design-recipient-pending')
+    }
+  } finally {
+    roster.resolve()
+  }
+  await chooseAuthor()
   await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
   assert.equal(messages.length, 0)
   const margins = await primary.evaluate(pane => {
@@ -406,12 +427,16 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
   await board.getByRole('textbox').fill(brief)
   await board.getByRole('combobox', { name: /관련 Goal/ }).selectOption(goalId)
-  const recipient = board.getByRole('combobox', { name: '받는 Keeper' })
-  await recipient.selectOption(owner)
+  await chooseAuthor()
   assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
   const start = board.locator('.db-start')
   assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  await capture(page, size + '-design-start')
+  const opened = await capture(page, size + '-design-start')
+  if (size === 'phone') {
+    // Opening the form pushes the thumbnail below the viewport. Its shadow
+    // used to cut a hole in the header above the form.
+    readDesignArea(opened, size + '-design-start', page.viewportSize(), await page.evaluate(() => devicePixelRatio))
+  }
   assert.equal(messages.length, 1)
   await press('요청 보내기')
   await board.getByText(/서버가 접수했습니다/).waitFor()
@@ -441,7 +466,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
     '#' + designDraftLink(installation, design, 2))
   await capture(page, size + '-design-change')
-  await recipient.selectOption(owner)
+  await chooseAuthor()
   await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
   assert.equal(messages.length, 2)
   await press('기본 컴포넌트')
@@ -449,7 +474,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const entry = board.getByRole('textbox', { name: /컴포넌트/ })
   assert.equal(await entry.inputValue(), '')
   await entry.fill(parts)
-  await recipient.selectOption(owner)
+  await chooseAuthor()
   assert.equal(messages.length, 2)
   assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
   await capture(page, size + '-design-components')

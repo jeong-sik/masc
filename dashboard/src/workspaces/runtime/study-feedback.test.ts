@@ -227,7 +227,7 @@ it('restricts practice to the chosen topic and reopens an amended result with it
   expect(view.queryByRole('button', { name: '모든 주제 복습' })).toBeNull()
 })
 
-it('opens the cited claim or exact artifact revision and retains the original quote', () => {
+it('opens the shared memory, task and exact artifact from the same explanation and retains their original quotes', () => {
   const snapshot = readStudyRows(rows, address)
   const original = snapshot.answers.find(a => a.askId === 's01-ask')
   if (!original) throw new Error('missing graded attempt')
@@ -235,16 +235,19 @@ it('opens the cited claim or exact artifact revision and retains the original qu
   const report = 'artifact-' + 'a'.repeat(32)
   const data = { ...snapshot, answers: [{ ...original, sources: [
     { kind: 'world_fact', source: '학습 규칙', pin: fact + '@' + 'a'.repeat(64), quote: '검토가 끝나야 채점한다.' },
+    { kind: 'task', source: '최근 작업', pin: 'task-38@' + 'c'.repeat(64), quote: '검토 전까지 채점을 미뤘다.' },
     { kind: 'artifact', source: '구현 보고서', pin: report + '@7', quote: '목록을 다시 확인한다.' },
     { kind: 'repo_file', source: 'https://example.test', pin: 'b'.repeat(40) + ':docs/example.md', quote: '완료 기록' },
   ] }] }
   const leave = vi.fn()
   const view = render(html`<${StudyFeedback} data=${data} askId="s01-ask" onLeave=${leave} />`)
   const links = within(view.container).getAllByRole<HTMLAnchorElement>('link')
-  expect(links).toHaveLength(2)
-  const [memory, document] = links
-  if (!memory || !document) throw new Error('no source links')
+  expect(links).toHaveLength(3)
+  const [memory, task, document] = links
+  if (!memory || !task || !document) throw new Error('no source links')
   expect(readWorldMemoryLocation(resolveRoute(memory.hash))).toEqual({ kind: 'claim', id: fact })
+  expect(resolveRoute(task.hash)).toMatchObject({ workspace: 'work', subroute: 'tasks', entityId: 'task-38' })
+  expect(task.closest('figure')?.querySelector('blockquote')?.textContent).toBe('검토 전까지 채점을 미뤘다.')
   expect(resolveRoute(document.hash)).toMatchObject({
     workspace: 'knowledge', subroute: 'artifacts', entityId: report, query: { revision: '7' },
   })
@@ -252,4 +255,10 @@ it('opens the cited claim or exact artifact revision and retains the original qu
   memory.addEventListener('click', event => event.preventDefault())
   fireEvent.click(memory)
   expect(leave).toHaveBeenCalledTimes(1)
+  fireEvent.click(view.getByRole('button', { name: '전체 기록' }))
+  const search = view.getByRole('searchbox', { name: '풀이 검색' })
+  fireEvent.input(search, { target: { value: '공유 기억' } })
+  expect(view.getByText(original.prompt)).toBeTruthy()
+  fireEvent.input(search, { target: { value: '목표' } })
+  expect(view.queryByText(original.prompt)).toBeNull()
 })

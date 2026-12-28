@@ -12,6 +12,7 @@ import {
   pendingGateApprovals,
   resetShellStateForTests,
   shellToasts,
+  submitFastToolApproval,
   type PendingApprovalItem,
   type PendingGateItem,
 } from '../../shell/shell-state'
@@ -414,6 +415,36 @@ describe('approvals in the Keeper chat', () => {
       await waitFor(() => expect(shellToasts.value.length).toBeGreaterThan(before))
       expect(shellToasts.value.at(-1)!.message).toContain(said)
     }
+  })
+
+  it('keeps the card and the composer from deciding a tool already being answered in the strip', async () => {
+    const item = tool('ap-1', 200)
+    pendingApprovals.value = [item]
+    const { card, type, send } = open()
+    const submitted = () => posts.filter(post => post.path === '/api/v1/keepers/tool-approval')
+    let finish!: (reply: Response) => void
+    const held = new Promise<Response>(resolve => { finish = resolve })
+    answer = () => held
+    let first!: ReturnType<typeof submitFastToolApproval>
+    await act(async () => { first = submitFastToolApproval(item, 'approve') })
+    try {
+      expect(submitted()).toHaveLength(1)
+      expect(button(card(item.approvalId), /^승인/).disabled).toBe(true)
+      expect(button(card(item.approvalId), /^거절/).disabled).toBe(true)
+      skew += 1_000
+      type('/거절')
+      send()
+      await act(async () => { await Promise.resolve() })
+      expect(submitted()).toHaveLength(1)
+      expect(chats()).toHaveLength(0)
+    } finally {
+      await act(async () => {
+        finish(Response.json({ settled: true }))
+        await first
+      })
+    }
+    expect(card(item.approvalId)).toBeNull()
+    expect(submitted().map(post => post.body.decision)).toEqual(['approve'])
   })
 
   it('names its commands on the card, but not while another command is typed', async () => {

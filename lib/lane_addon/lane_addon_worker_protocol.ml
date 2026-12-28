@@ -7,6 +7,7 @@ type contract = {
   tool_hooks : tool_hook list;
   max_reply_bytes : int;
   host_requests : bool;
+  selected_exact_outputs : string list;
 }
 type error = Invalid_contract of string | Protocol_failed of string
   | Host_refusal of Lane_addon_call_context.host_refusal
@@ -54,11 +55,31 @@ let contract ~action_tool ~tool_invocation ~exported_tools ~tool_hooks ~max_repl
     | Host_context, Some tool when String.equal tool Lane_addon_call_context.tool_name ->
         invalid "caller-context control port cannot also be the action port"
     | (Direct | Host_context), (None | Some _) -> Ok () in
-  Ok {action_tool;tool_invocation;exported_tools;tool_hooks;max_reply_bytes;host_requests}
+  Ok {action_tool;tool_invocation;exported_tools;tool_hooks;max_reply_bytes;host_requests;
+      selected_exact_outputs=[]}
 let contract_of_package (package : package) =
-  contract ~action_tool:package.action_tool ~tool_invocation:package.tool_invocation
+  let* base = contract ~action_tool:package.action_tool ~tool_invocation:package.tool_invocation
     ~exported_tools:package.exported_tools ~tool_hooks:package.tool_hooks
-    ~max_reply_bytes:(Lane_addon_types.max_reply_bytes package) ~host_requests:(uses_host_requests package)
+    ~max_reply_bytes:(Lane_addon_types.max_reply_bytes package) ~host_requests:(uses_host_requests package) in
+  Ok {base with selected_exact_outputs =
+    List.map (fun (output : exact_output) -> output.name) package.exact_outputs}
+
+(* A request saved while its Exact output is off could be sent much later.
+   Resolve the dependency before publishing the schema used by manual and
+   scheduled actions. Observation and private reads stay connected. *)
+let select_action_schema contract schema =
+  let marker = Lane_action_wire.required_output_marker in
+  let* enabled, input = match schema with
+    | `Assoc fields when List.mem_assoc marker fields ->
+        let* () = Lane_addon_json.unique fields in
+        (match List.assoc marker fields with
+         | `String name when String.trim name <> "" ->
+             Ok (List.mem name contract.selected_exact_outputs, `Assoc (List.remove_assoc marker fields))
+         | _ -> Error (marker ^ " requires an Exact output name"))
+    | _ -> Ok (true, schema) in
+  let* () = Lane_addon_action.validate_schema input in
+  Ok (if enabled then Some input else None)
+
 let create ~instance_id ~contract ?artifact_store ?sampling_broker () = {
   instance_id;contract;artifact_store;sampling_broker;
   input_history=Lane_addon_machine_history.create ();
@@ -122,9 +143,8 @@ let initialize t client =
             | Some name ->
                 (match List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name = name) tools with
                  | [tool] ->
-                     let* () = Lane_addon_action.validate_schema tool.input_schema
-                       |> Result.map_error (fun detail -> Protocol_failed detail) in
-                     Ok (Some tool.input_schema)
+                     select_action_schema t.contract tool.input_schema
+                     |> Result.map_error (fun detail -> Protocol_failed detail)
                  | _ -> Error (Protocol_failed "package must advertise exactly one configured action tool")) in
           let* () = match t.contract.tool_invocation with
             | Direct -> Ok ()

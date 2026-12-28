@@ -1,0 +1,39 @@
+(include_subdirs no)
+
+(library
+ (name theme_studio_worker)
+ (public_name masc.theme_studio_worker)
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  digestif
+  eio
+  eio.unix
+  masc.addon_database
+  masc.addon_records
+  masc.addon_worker
+  masc.argument_shape
+  masc.json_field
+  masc.lane_action_wire
+  masc.lane_addon_call_context
+  masc.lane_worker_manifest
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.sqlite_file
+  mcp_protocol
+  mcp_protocol.eio
+  unix
+  uucp
+  yojson))
+
+(rule
+ (target theme_studio_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/theme-studio/lane.toml
+  ../../addons/theme-studio/bases.json
+  ../../addons/theme-studio/schemas/palette.json
+  ../../addons/theme-studio/prompts/palette.md)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/theme-studio))))

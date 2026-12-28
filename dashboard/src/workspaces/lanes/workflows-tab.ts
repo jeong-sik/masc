@@ -629,10 +629,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [lookFailure, setLookFailure] = useState<{ readonly look: LookId; readonly why: LookFailure } | null>(null)
   const chosenLook = userPrefs.value.lanesLook
   const wantedLook = chosenLook === 'list' || isMobileViewport.value || !isMember ? null : chosenLook
-  const tooSmall = useTooSmall(rootRef)
+  const addressedView = lanesViewOfQuery(routeQuery)
+  const tooSmall = useTooSmall(rootRef, wantedLook !== null && addressedView === 'flows')
   const lookAway = wantedLook === null ? null : tooSmall ? 'small' : lookFailure?.look === wantedLook ? lookFailure.why : null
   const look = lookAway === null ? wantedLook : null
-  const addressedView = lanesViewOfQuery(routeQuery)
   const viewMode: LanesViewMode = addressedView === 'flows' && look !== null ? 'look' : addressedView
   const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
   const requestedPatchId = viewMode === 'patchbay' && practice === null

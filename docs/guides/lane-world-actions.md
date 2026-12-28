@@ -74,6 +74,15 @@ schema keywords are rejected explicitly; this is not full JSON Schema support.
 Acting workers also receive context in their observation requests. Read-only
 workers retain the ordinary `binding` and `sources` observation request.
 
+When the entire action port needs an Exact output, the worker can add
+`"x-io.github.jeong-sik/masc.requires-exact-output": "palette"` to the root
+of its action input schema. The host consumes this annotation at discovery.
+If the installation did not select the named output, Inspect has no action
+schema and neither direct nor scheduled actions reach the worker. A different
+enabled output or an open operator question port cannot satisfy the dependency.
+Observations and private reads remain available. Existing schedules remain
+registered until their owner cancels them.
+
 One instance UUID identifies one worker lifetime. It is also the incarnation in
 this version. Replacement creates a new identity. In-place machine reset,
 checkpoint restore, and a separate shared machine incarnation are outside this

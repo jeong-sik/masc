@@ -3,12 +3,15 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   createContext, useContext, useEffect, useEffectEvent, useRef, useState,
-  type PointerEvent, type ReactNode, type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 
 interface DialogOverlayProps {
+  /** A side panel leaves the underlying workspace editable. Changing this
+   * in place keeps its fields, selection and pending reads mounted. */
+  modal?: boolean
   labelledBy: string
   describedBy?: string
   onClose: () => void
@@ -33,20 +36,35 @@ const PANEL_BASE =
 
 // React preserves this relationship even when a preview portals to the body.
 const ParentPanel = createContext<RefObject<HTMLElement | null> | null>(null)
-const dialogs: { panel: HTMLElement; parent: HTMLElement | null; opener: HTMLElement | null }[] = []
-let previousOverflow = ''
+const dialogs: { panel: HTMLElement; parent: HTMLElement | null; opener: HTMLElement | null; modal: boolean }[] = []
+let previousOverflow: string | null = null
 
-function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement) {
-  if (!dialogs.length) {
+function topModal() {
+  for (let i = dialogs.length - 1; i >= 0; i--) {
+    const entry = dialogs[i]
+    if (entry?.modal) return entry
+  }
+  return null
+}
+
+function syncScrollLock() {
+  if (topModal()) {
+    if (previousOverflow !== null) return
     previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
+  } else if (previousOverflow !== null) {
+    document.body.style.overflow = previousOverflow
+    previousOverflow = null
   }
+}
+
+function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement) {
   // If both mount in one commit, the child's effect runs first. Insert the
   // parent underneath it and preserve the original external return target.
   const childIndex = dialogs.findIndex(dialog => dialog.parent === panel)
   const child = dialogs[childIndex]
   const opener = child ? child.opener : deepestActiveElement()
-  const entry = { panel, parent, opener: opener instanceof HTMLElement ? opener : null }
+  const entry = { panel, parent, opener: opener instanceof HTMLElement ? opener : null, modal: false }
   if (child) {
     child.opener = initial
     dialogs.splice(childIndex, 0, entry)
@@ -56,22 +74,24 @@ function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial:
   return () => {
     const index = dialogs.indexOf(entry)
     if (index < 0) return
+    const active = topModal() === entry
     dialogs.splice(index, 1)
+    syncScrollLock()
     const next = dialogs[index]
-    if (next) {
-      // An underlying dialog disappeared. Keep focus in the current one.
+    if (next && (next.parent === panel || panel.contains(next.opener))) {
+      // An underlying dialog disappeared. Return through its opener instead.
       next.opener = entry.opener
-      return
     }
 
-    const parent = dialogs.at(-1)?.panel
-    if (!parent) document.body.style.overflow = previousOverflow
+    const parent = topModal()?.panel
+    if (entry.modal ? !active : parent || document.activeElement !== document.body) return
     if (entry.opener?.isConnected && (!parent || parent.contains(entry.opener))) entry.opener.focus()
     if (parent && !parent.contains(document.activeElement)) parent.focus()
   }
 }
 
 export function DialogOverlay({
+  modal = true,
   labelledBy,
   describedBy,
   onClose,
@@ -107,8 +127,11 @@ export function DialogOverlay({
     if (!panel) return
     const unregister = registerDialog(panel, parentPanel?.current ?? null, getInitialFocus() ?? panel)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (dialogs.at(-1)?.panel !== panel || !isDismissEscape(event)) return
+      if (!isDismissEscape(event)) return
       const target = event.target instanceof Element ? event.target : document.activeElement
+      // Escape in another editor belongs to that editor.
+      const top = topModal()
+      if (top ? top.panel !== panel : !panel.contains(target)) return
       const owner = target?.closest('[role="dialog"][aria-modal="true"], dialog[open]')
       if (owner && owner !== panel) return
       event.preventDefault()
@@ -121,11 +144,25 @@ export function DialogOverlay({
     }
   }, [parentPanel])
 
+  // A resize may make a drawer modal while a picker opened later is
+  // still above it. Keep that order and only change the scroll and Tab scope.
+  useEffect(() => {
+    const entry = dialogs.find(dialog => dialog.panel === panelRef.current)
+    if (!entry) return
+    const openingSide = !modal && !entry.modal
+    entry.modal = modal
+    syncScrollLock()
+    if (openingSide && !topModal() && !entry.panel.contains(deepestActiveElement())) {
+      (getInitialFocus() ?? entry.panel).focus()
+    }
+  }, [modal, parentPanel])
+
   // Capture the return target above before the scope moves focus inside.
   useFocusScope({
+    active: modal,
     containerRef: panelRef,
     restoreFocus: false,
-    initialFocus: () => dialogs.at(-1)?.panel === panelRef.current
+    initialFocus: () => topModal()?.panel === panelRef.current && !panelRef.current?.contains(deepestActiveElement())
       ? initialFocusRef?.current ?? panelRef.current
       : null,
   })
@@ -137,23 +174,29 @@ export function DialogOverlay({
   return html`
     <div
       className=${overlayCls}
-      data-dialog-overlay=""
+      data-dialog-overlay=${modal ? '' : undefined}
       data-state=${state}
-      onPointerDown=${(event: PointerEvent) => {
+      onPointerDown=${modal ? (event: PointerEvent) => {
         backdrop.onPointerDown(event)
         // Outside clicks may be declined while saving. Keep focus in the
         // dialog from the initial press, even if no click follows.
         if (event.target === event.currentTarget) event.preventDefault()
-      }}
-      onClick=${backdrop.onClick}
+      } : undefined}
+      onClick=${modal ? backdrop.onClick : undefined}
     >
       <div
         ref=${panelRef}
         className=${panelCls}
         role="dialog"
-        aria-modal="true"
+        aria-modal=${modal ? 'true' : undefined}
         aria-labelledby=${labelledBy}
         aria-describedby=${describedBy}
+        onKeyDown=${modal ? undefined : (event: ReactKeyboardEvent) => {
+          // A side panel has no modal lock. Keys inside it must not move
+          // the background list or decide a pending approval. Keep Escape
+          // with the dialog stack and leave browser shortcuts available.
+          if (event.key !== 'Escape' && !event.ctrlKey && !event.metaKey) event.stopPropagation()
+        }}
         tabIndex=${-1}
         data-state=${state}
       >

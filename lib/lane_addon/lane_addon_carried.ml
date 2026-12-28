@@ -2,7 +2,7 @@ open Result.Syntax
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio
+  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio | Theme_studio
 [@@deriving enumerate]
 
 let all = all_of_id
@@ -10,7 +10,7 @@ let all = all_of_id
 let has_dynamic_ports = function
   | Webhook | Signal_triggers -> true
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Camera | Operator_quiz
-  | Trpg_table | Vst_phrase | Music_studio | Design_studio -> false
+  | Trpg_table | Vst_phrase | Music_studio | Design_studio | Theme_studio -> false
 ;;
 
 type file = { path : string; contents : string }
@@ -41,6 +41,7 @@ let embedded id =
   | Vst_phrase -> Embedded_vst_phrase.(bundle "vst-phrase" Standard file_list read)
   | Music_studio -> Embedded_music_studio.(bundle "music-studio" Standard file_list read)
   | Design_studio -> Embedded_design_studio.(bundle "design-studio" Standard file_list read)
+  | Theme_studio -> Embedded_theme_studio.(bundle "theme-studio" Standard file_list read)
 
 (* Length-prefixed, so no two different file lists encode alike. *)
 let digest files =

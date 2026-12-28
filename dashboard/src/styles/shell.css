@@ -2314,19 +2314,23 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 /* ── Lightweight Shell Toasts ── */
+/* The stage starts below the top bar and the entire approval line, including wrapped actions. */
 .ap-toast-host {
-  position: fixed;
-  top: calc(var(--topbar-h) + var(--sp-2));
-  right: max(var(--sp-4), env(safe-area-inset-right, 0px));
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-4);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
   pointer-events: none;
-  max-width: min(360px, calc(100vw - var(--sp-4)));
+  max-width: min(360px, calc(100% - 2 * var(--sp-4)));
+  max-height: calc(100% - 2 * var(--sp-2));
+  overflow-y: auto;
 }
 
 .ap-toast {
+  flex: none;
   pointer-events: auto;
   display: flex;
   align-items: center;
@@ -2342,7 +2346,11 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   font-size: var(--fs-12);
 }
 
-/* The words give way, not the buttons. */
+.ap-toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ap-toast > button {
   flex: none;
   white-space: nowrap;

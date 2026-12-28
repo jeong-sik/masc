@@ -70,11 +70,17 @@ function jump(tree, score, index) {
     || one(one(tree.masters[index], 'Directions'), 'Target')
 }
 
-function checkConnections(sources) {
+function checkConnections(sources, first, last) {
   const selected = new Set(sources.map(s => s.beat))
   for (const source of sources) for (const head of source.beat.notes) {
-    if (noteLinks.some(key => head[key] && !selected.has(head[key].beat)))
+    for (const key of noteLinks) {
+      const linked = head[key]?.beat
+      if (!linked || selected.has(linked)) continue
+      const bar = linked.voice.bar.index
+      if (first <= bar && bar <= last)
+        problem(source, '못갖춘마디나 자유 박자에 걸친 붙임줄 또는 연결 주법이 있습니다. 연결된 마디를 빼고 선택하세요.')
       problem(source, '붙임줄이나 연결 주법의 양쪽 음을 함께 선택하세요.')
+    }
   }
 }
 
@@ -184,7 +190,7 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
     if (row.fixed) {
       // Links must stay within one movable passage, even when both ends
       // are selected and an intervening free measure contains no notes.
-      checkConnections(sources.slice(segment))
+      checkConnections(sources.slice(segment), first, last)
       segment = sources.length
       rows.push(row)
       startAt = rows.length
@@ -197,7 +203,7 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
   }
   if (rows.every(row => row.fixed))
     throw new Error('못갖춘마디와 자유 박자는 그대로 둡니다. 박자표에 맞춰 정리할 마디도 선택하세요.')
-  checkConnections(segment ? sources.slice(segment) : sources)
+  checkConnections(segment ? sources.slice(segment) : sources, first, last)
   checkFollowingSimile(tree, staffSlot, last)
   let cursor = 0
   for (const [index, source] of sources.entries()) {

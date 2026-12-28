@@ -4,6 +4,8 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
+import { pendingTuning } from '../../../../tools/alphatex/studio-web/gp-tuning-panel.mjs'
+import { tuningLabel, writtenInstrument } from '../../../../tools/alphatex/studio-web/gp-transpose-instrument.mjs'
 import { noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { moveToString, transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 
@@ -14,8 +16,10 @@ function mount(source, anchor = 0) {
   const editor = open(source)
   const host = document.createElement('section')
   document.body.append(host)
-  const apply = vi.fn(change => editor.edit(change))
-  gpInspector(host, 'transpose', editor.current, { ...pos, anchor }, apply)
+  const apply = vi.fn((change, _move, afterWrite) => { editor.edit(change); afterWrite?.() })
+  const previewString = vi.fn()
+  const draw = (position = pos) => gpInspector(host, 'transpose', editor.current, { ...position, anchor }, apply, { previewString })
+  draw()
   const field = key => host.querySelector('[data-gp-field="' + key + '"]')
   const button = key => host.querySelector('[data-gp-action="' + key + '"]')
   function change(key, value) {
@@ -23,7 +27,7 @@ function mount(source, anchor = 0) {
     input.value = String(value)
     input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   }
-  return { editor, field, button, change, apply }
+  return { editor, field, button, change, apply, previewString, draw, host }
 }
 afterEach(() => document.body.replaceChildren())
 
@@ -99,6 +103,79 @@ it('loads a matching preset, resets pending input and accepts notes or MIDI numb
   expect(apply).toHaveBeenCalledTimes(1)
   expect(note(editor, 0)).toMatchObject({ fret: 0, realValue: 39 })
   expect(note(editor, 1)).toMatchObject({ fret: 2, realValue: 69 })
+})
+
+it('keeps an uncommitted tuning by part, hears the capo and writes one reversible edit', () => {
+  const { host, editor, field, change, button, apply, previewString, draw } = mount(
+    String.raw`\track "Main" \instrument 25 :4 0.1 r r r | :1 0.6 \track "Other" \instrument 25 :1 0.1 | :1 0.1`)
+  const dirty = () => pendingTuning(host, editor.current.tree)
+  expect(dirty()).toBe(false)
+  const initial = editor.current
+  change('stringCount', 7)
+  expect(field('tuning-7').value).toBe('')
+  expect(button('hearString-7').disabled).toBe(true)
+  expect(button('transpose').disabled).toBe(true)
+  button('retune').click()
+  expect(apply).not.toHaveBeenCalled()
+  expect(editor.current).toBe(initial)
+  change('tuning-7', 'B1')
+  expect(field('tuningPreset').value).toBe('7현 기타')
+  change('fretCount', 22)
+  change('capo', 2)
+  change('tuningLabel', '연습용 7현')
+  button('hearString-7').click()
+  expect(previewString).toHaveBeenCalledWith(37)
+  change('stringCount', 4)
+  expect(field('tuning-7').disabled).toBe(true)
+  change('stringCount', 7)
+  expect(field('tuning-7').value).toBe('B1')
+  expect(dirty()).toBe(true)
+  draw({ ...pos, track: 1 })
+  expect(field('stringCount').value).toBe('6')
+  expect(button('transpose').disabled).toBe(false)
+  draw({ ...pos, bar: 1 })
+  expect(field('tuningLabel').value).toBe('연습용 7현')
+  expect(field('capo').max).toBe('22')
+  expect(field('tuning-7').value).toBe('B1')
+  button('retunePreview').click()
+  expect(editor.canUndo).toBe(false)
+  button('retune').click()
+  expect(apply).toHaveBeenCalledTimes(1)
+  const copy = open(editor.current.bytes).current
+  expect(writtenInstrument(copy.tree, copy.score, pos)).toEqual({
+    frets: 22, capo: 2, tuning: [64, 59, 55, 50, 45, 40, 35],
+  })
+  expect(tuningLabel(copy.tree, copy.score, pos)).toBe('연습용 7현')
+  expect(noteAt(copy.score, pos).realValue).toBe(64)
+  expect(noteAt(copy.score, { ...pos, bar: 1 }).realValue).toBe(40)
+  expect(copy.score.tracks[1].staves[0].tuning).toHaveLength(6)
+  expect(dirty()).toBe(false)
+  editor.undo()
+  draw()
+  expect(field('stringCount').value).toBe('6')
+  expect(dirty()).toBe(false)
+  expect(editor.canUndo).toBe(false)
+})
+
+it('refuses a fret below the capo and leaves a removed string editable after a failed fingering change', () => {
+  const { editor, host, field, change, button, apply } = mount(':4 0.6 r r r')
+  const original = editor.current
+  change('tuningPreset', 'Bass')
+  change('keep', 'frets')
+  expect(field('stringCount').value).toBe('4')
+  change('capo', 5)
+  change('fretCount', 3)
+  expect(button('hearString-1').disabled).toBe(true)
+  button('retunePreview').click()
+  expect(field('capo').form.querySelector('output.is-error').hidden).toBe(false)
+  change('fretCount', 24)
+  button('retune').click()
+  expect(apply).not.toHaveBeenCalled()
+  expect(editor.current).toBe(original)
+  expect(field('capo').form.querySelector('output.is-error').hidden).toBe(false)
+  button('resetTuning').click()
+  expect(field('tuning-6').value).toBe('E2')
+  expect(pendingTuning(host, editor.current.tree)).toBe(false)
 })
 
 it('keeps an invalid draft editable and uses the selected tuning to preserve sounding pitches by default', () => {

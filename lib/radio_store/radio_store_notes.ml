@@ -1,4 +1,5 @@
 module Db = Addon_database
+module Fields = Radio_store_fields
 module Files = Radio_store_files
 module Instant = Radio_store_instant
 module Json = Addon_records.Json
@@ -83,17 +84,88 @@ let read t ~now f =
         if !active then consult db ~since key else Error "The song notes snapshot is over" in
       Fun.protect ~finally:(fun () -> active := false) (fun () -> f ask)))
 
-let keep t address value ~at =
+type picture = { key : string; mime : string; data : string }
+
+let max_picture_bytes = 400 * 1024
+
+let kind data =
+  let starts prefix = String.starts_with ~prefix data in
+  if String.length data > max_picture_bytes then None
+  else if starts "\xff\xd8\xff" then Some "image/jpeg"
+  else if starts "\x89PNG\r\n\x1a\n" then Some "image/png"
+  else if starts "GIF87a" || starts "GIF89a" then Some "image/gif"
+  else if starts "RIFF" && String.length data >= 12 && String.sub data 8 4 = "WEBP" then Some "image/webp"
+  else None
+
+let cover_url video =
+  let+ id = Text.video_id video in
+  "https://i.ytimg.com/vi/" ^ id ^ "/mqdefault.jpg"
+
+let picture_key url = Digestif.SHA256.(to_hex (digest_string url))
+
+let image ~url data =
+  let+ url = Text.https_url url in
+  Option.map (fun mime ->
+    let key = picture_key url in
+    { key; mime; data }) (kind data)
+
+let picture t ~now key =
+  let* key = Text.sha256 key in
+  let* since = cutoff now in
+  using t (fun db ->
+    let* rows = Db.rows db
+        "SELECT kind,body,kept_at FROM pictures WHERE key=? AND kept_at>? AND length(body)<=?"
+        [ Db.text key; Db.real since; Db.number max_picture_bytes ] (fun row ->
+          let* mime = Db.text_at row 0 in
+          let* data = Db.bytes_at row 1 in
+          let* kept_at = Db.real_at row 2 in
+          let* _ = Instant.exact "age of song picture" kept_at in
+          match kind data with
+          | Some expected when String.equal mime expected ->
+            Ok ({ key; mime; data }, kept_at +. lifetime)
+          | Some _ | None -> Error "The stored song picture does not match its media type") in
+    match rows with
+    | [] -> Ok None
+    | _ :: _ -> Result.map Option.some (Db.only rows))
+
+let reference address value =
+  let key fields = Fields.need Fields.as_text "key" fields in
+  let photo fields = Fields.need (Fields.as_object key) "photo" fields in
+  let about fields = Fields.need (Fields.as_object photo) "about" fields in
+  match address with
+  | Cover video ->
+    let* url = cover_url video in
+    let* stored = Fields.as_text "cover" value in
+    if String.equal stored (picture_key url) then Ok stored
+    else Error "The cover does not belong to this video"
+  | Performer _ -> Fields.as_object about "performer" value
+  | Recording _ | Work _ -> Error "This answer cannot carry a song picture"
+
+let store_image db address value at = function
+  | None -> Ok ()
+  | Some picture ->
+    let* wanted = reference address value in
+    if not (String.equal wanted picture.key) then Error "The picture belongs to a different answer"
+    else
+      let+ _ = Db.change db
+          "INSERT INTO pictures(key,kind,body,kept_at) VALUES(?,?,?,?) \
+           ON CONFLICT(key) DO UPDATE SET kind=excluded.kind,body=excluded.body,kept_at=excluded.kept_at"
+          [ Db.text picture.key; Db.text picture.mime; Db.bytes picture.data; Db.real at ] in
+      ()
+
+let keep ?picture t address value ~at =
   let* _ = Instant.exact "song notes update" at in
   let* label = key address in
   let* encoded = Json.dumps ~ensure_ascii:false ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false value
       |> Result.map_error Json.describe in
   using t (fun db ->
-    let+ _ = Db.change db
-        "INSERT INTO answers(key,body,kept_at) VALUES(?,?,?) \
-         ON CONFLICT(key) DO UPDATE SET body=excluded.body,kept_at=excluded.kept_at"
-        [ Db.text label; Db.text encoded; Db.real at ] in
-    ())
+    Db.within db "BEGIN IMMEDIATE" (fun db ->
+      let* () = store_image db address value at picture in
+      let+ _ = Db.change db
+          "INSERT INTO answers(key,body,kept_at) VALUES(?,?,?) \
+           ON CONFLICT(key) DO UPDATE SET body=excluded.body,kept_at=excluded.kept_at"
+          [ Db.text label; Db.text encoded; Db.real at ] in
+      ()))
 
 let forget t ~now =
   let* since = cutoff now in

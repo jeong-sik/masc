@@ -7,14 +7,9 @@ function controls(page, download) {
   const pick = key => editor.locator('[data-gp=' + key + ']')
   const action = key => editor.locator('[data-gp-action=' + key + 'Voice]')
   const field = key => editor.locator('[data-gp-field=' + key + 'Voice]')
-  // Firefox can stop animation frames in a background tab. Playwright
-  // needs consecutive frames to check that the click target is stable.
-  const activate = async () => {
-    if (await page.evaluate(() => document.hidden)) {
-      await page.bringToFront()
-      assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
-    }
-  }
+  // Both Firefox tabs can report visible and focused. Explicitly activate
+  // the tab receiving the next gestures so it gets animation frames.
+  const activate = () => page.bringToFront()
   const bytes = async () => {
     await pick('format').selectOption('gp')
     return download(page, pick('download'), 'gp')
@@ -125,9 +120,9 @@ async function checkTwoParts(sender, target, directory, size) {
   await target.pick('undo').click()
   assert.deepEqual(await target.bytes(), before)
   await target.pick('undo').click()
+  await sender.activate()
   for (const edit of ['harmonic contact', 'harmonic type', 'bend', 'slide', 'pick stroke', 'accent', 'fret', 'track']) {
     assert(await sender.pick('undo').isEnabled(), edit)
-    await sender.activate()
     await sender.pick('undo').click()
   }
   console.info(size, 'GP mapped two tracks in reverse order, restored both received voices together and kept local names')

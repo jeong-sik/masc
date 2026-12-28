@@ -4,6 +4,7 @@
  * - Read queries travel as `GET /graphql?...` (weak ETag / 304
  *   revalidation via `apiGet`), falling back to
  *   a read-only `POST /graphql` when the encoded URL exceeds GRAPHQL_GET_URL_LIMIT.
+ *   A snapshot with private variables always uses a POST body, even for a short query.
  * - A build names the document by id and sends its text when the server
  *   refuses the id (`./graphql-document`).
  * - Pre-boot `503 server_booting` is handled honestly by `core/transport.ts`
@@ -178,10 +179,6 @@ function fetchImplFromCacheConfig(cacheConfig: CacheConfig): typeof fetch | unde
   return typeof candidate === 'function' ? (candidate as typeof fetch) : undefined
 }
 
-function noStoreFromCacheConfig(cacheConfig: CacheConfig): boolean {
-  return cacheConfig.metadata?.noStore === true
-}
-
 /** `FetchRelayQueryOptions.refusal`, asked about an answer. */
 function refusalOf(cacheConfig: CacheConfig, payload: unknown): ApiError | null {
   const candidate = cacheConfig.metadata?.refusal
@@ -330,12 +327,13 @@ function executeGraphqlOperation(
     // Query callers enforce per-caller deadlines via `fetchRelayQuery`.
     const timeoutMs = isQuery ? undefined : timeoutFromCacheConfig(cacheConfig)
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
-    const noStore = noStoreFromCacheConfig(cacheConfig)
+    const privateVariables = cacheConfig.metadata?.privateVariables === true
+    const noStore = privateVariables || cacheConfig.metadata?.noStore === true
     const operationName = params.name || undefined
 
     const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
     const send = (document: GraphqlDocument) => {
-      if (isQuery) {
+      if (isQuery && !privateVariables) {
         const path = document.kind === 'id'
           ? graphqlGetPath({ documentId: document.documentId }, variables, operationName)
           : buildGraphqlGetPath(document.text, variables, operationName)
@@ -457,6 +455,9 @@ export interface FetchRelaySnapshotOptions extends FetchRelayQueryOptions {
    * revalidates with its ETag (`no-cache`).
    */
   readonly noStore?: boolean
+  /** Keep input such as an unpublished draft out of the URL, including
+   * on document retries. Also isolates the read and disables caching. */
+  readonly privateVariables?: boolean
 }
 
 function abortedError(startEpoch: number): ApiError {
@@ -489,9 +490,10 @@ export function fetchRelaySnapshot<TQuery extends OperationType>(
   variables: TQuery['variables'],
   opts: FetchRelaySnapshotOptions,
 ): Promise<Result<TQuery['response'], ApiError>> {
-  const { noStore = false, environment, ...rest } = opts
-  const snapshotEnvironment = noStore || !environment ? createRelayEnvironment() : environment
-  return runRelayQuery<TQuery>(query, variables, { ...rest, environment: snapshotEnvironment }, noStore)
+  const { noStore, privateVariables, environment, ...rest } = opts
+  const policy = privateVariables ? 'private-input' : noStore ? 'no-store' : 'ordinary'
+  const snapshotEnvironment = policy === 'ordinary' && environment ? environment : createRelayEnvironment()
+  return runRelayQuery<TQuery>(query, variables, { ...rest, environment: snapshotEnvironment }, policy)
 }
 
 /**
@@ -504,14 +506,14 @@ export function fetchRelayQuery<TQuery extends OperationType>(
   variables: TQuery['variables'],
   opts: FetchRelayQueryOptions<TQuery['response']> = {},
 ): Promise<Result<TQuery['response'], ApiError>> {
-  return runRelayQuery<TQuery>(query, variables, opts, false)
+  return runRelayQuery<TQuery>(query, variables, opts, 'ordinary')
 }
 
 function runRelayQuery<TQuery extends OperationType>(
   query: GraphQLTaggedNode,
   variables: TQuery['variables'],
   opts: FetchRelayQueryOptions<TQuery['response']>,
-  noStore: boolean,
+  policy: 'ordinary' | 'no-store' | 'private-input',
 ): Promise<Result<TQuery['response'], ApiError>> {
   const startEpoch = currentSessionEpoch()
   if (opts.signal?.aborted) {
@@ -521,7 +523,8 @@ function runRelayQuery<TQuery extends OperationType>(
   const env = opts.environment ?? getRelayEnvironment()
   const metadata: Record<string, unknown> = {}
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
-  if (noStore) metadata.noStore = true
+  if (policy === 'private-input') metadata.privateVariables = true
+  if (policy === 'no-store') metadata.noStore = true
   if (opts.refusal) metadata.refusal = opts.refusal
 
   return new Promise<Result<TQuery['response'], ApiError>>((resolvePromise) => {

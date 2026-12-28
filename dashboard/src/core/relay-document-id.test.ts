@@ -1,4 +1,4 @@
-import { commitMutation } from 'relay-runtime'
+import { commitMutation, createOperationDescriptor } from 'relay-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import rosterQuery, { type KeeperRosterRelayQuery } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import deleteMutation, { type WebPushDeviceDeleteMutation } from '../__generated__/WebPushDeviceDeleteMutation.graphql'
@@ -6,6 +6,7 @@ import { resetAuthStateForTests } from './auth'
 import {
   compactGraphqlQuery,
   fetchRelayQuery,
+  fetchRelaySnapshot,
   getRelayEnvironment,
   resetRelayEnvironmentForTest,
 } from './relay-environment'
@@ -54,6 +55,29 @@ describe('a tab whose server does not know its document ids', () => {
       { method: 'GET', document: { documentId: `masc-dashboard~${bundleHash}~${rosterQuery.params.id}`, ...rest } },
       { method: 'GET', document: { query: compactGraphqlQuery(rosterQuery.params.text ?? ''), ...rest } },
     ])
+  })
+
+  it('keeps private variables out of both request URLs, the cache and a supplied Relay store', async () => {
+    const server = serverOfAnotherBundle({ keepers: null })
+    const environment = getRelayEnvironment()
+    const variables = { fresh: null, name: 'private input', offset: null }
+    const requests: { search: string, cache: RequestCache | undefined }[] = []
+    const fetchImpl: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://x')
+      requests.push({ search: url.search, cache: init?.cache })
+      return server.fetchImpl(input, init)
+    }
+    const answer = await fetchRelaySnapshot<KeeperRosterRelayQuery>(
+      rosterQuery, variables, { environment, privateVariables: true, fetchImpl },
+    )
+    expect(answer).toMatchObject({ ok: true, value: { keepers: null } })
+    const rest = { variables, operationName: 'KeeperRosterRelayQuery' }
+    expect(server.sent).toEqual([
+      { method: 'POST', document: { documentId: `masc-dashboard~${bundleHash}~${rosterQuery.params.id}`, ...rest } },
+      { method: 'POST', document: { query: rosterQuery.params.text, ...rest } },
+    ])
+    expect(requests).toEqual([{ search: '', cache: 'no-store' }, { search: '', cache: 'no-store' }])
+    expect(environment.check(createOperationDescriptor(rosterQuery, variables)).status).toBe('missing')
   })
 
   it('charges an id refusal and the text retry to the same caller deadline', async () => {

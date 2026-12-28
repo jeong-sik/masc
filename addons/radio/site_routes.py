@@ -21,6 +21,7 @@ _SCRIPTS = (
     "youtube_frame.js",
     "youtube_player.js",
     "mini.js",
+    "studio_watch.js",
     "nacre.js",
     "replay.js",
     "notes.js",
@@ -43,6 +44,7 @@ STATIC_FILES: Mapping[str, tuple[str, str]] = MappingProxyType({
     "/index.html": _PAGE,
     "/dial.css": ("dial.css", "text/css; charset=utf-8"),
     "/live.css": ("live.css", "text/css; charset=utf-8"),
+    "/studio_watch.css": ("studio_watch.css", "text/css; charset=utf-8"),
     **{f"/{name}": (name, "application/javascript; charset=utf-8") for name in _SCRIPTS},
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 })

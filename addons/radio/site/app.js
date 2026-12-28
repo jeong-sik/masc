@@ -366,6 +366,7 @@
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    window.RadioStudioWatch?.configure(null);
     liveRoom?.configure(null, null);
     if (voiceDraftChannel !== null) {
       clearChoice();
@@ -1305,6 +1306,8 @@
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
       liveRoom?.configure(data.continuity ? null : data.capabilities?.live_voice,
         selectedObj?.id === activeChannel ? selectedObj : null);
+      window.RadioStudioWatch?.configure(!isMiniPopup && !data.continuity && data.capabilities?.studio === "/studio"
+        && selectedObj?.id === activeChannel ? activeChannel : null);
       const schedHead = $("schedule-heading");
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");

@@ -26,9 +26,10 @@ type desk = {
   invitation : Ask.kept -> (Transcript.t, Command.trouble) result;
 }
 
-let stale () = Command.refused "stale_script" "Use the current returned revision at the front of your programme"
+let stale_script reason = Command.refused "stale_script" reason
 
 let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
+  let stale () = stale_script "Read radio_inbox again and use the current returned answer to that question" in
   let reader = kept.script.sc_author in
   let* found = Command.failed (Ask.find db reply.ask) in
   match found with
@@ -38,13 +39,11 @@ let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
     (match draft with
      | Some row when row.script = kept.script ->
        let* visible = desk.invitation asked in
-       let* current = Command.failed (Radio_store_talk.sources_stand db reply.sources ~now:at) in
-       if not current then
-         Command.refused "stale_script" "An earlier reply is no longer available. Read radio_inbox before answering."
-       else
-         let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
-         let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
-         visible.private_replies, heard
+       let* valid = Command.failed (Radio_store_talk.sources_stand db reply.sources ~now:at) in
+       let* () = if valid then Ok () else stale () in
+       let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
+       let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
+       visible.private_replies, heard
      | None | Some _ -> stale ())
   | None | Some _ -> stale ()
 
@@ -114,6 +113,7 @@ let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Sc
     Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal updated
 
 let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
+  let stale () = stale_script "Use the current returned revision at the front of your programme" in
   Command.in_one_piece db ~now (fun writer ~now:at ->
     let db = Database.reading writer in
     let* _ = Command.failed (Instant.exact "script revision" at) in

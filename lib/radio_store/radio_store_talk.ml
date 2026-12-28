@@ -53,8 +53,8 @@ let sources_stand db sources ~now =
   List.for_all stands pieces
 
 let check_sources db sources ~now =
-  let* current = sources_stand db sources ~now in
-  if current then Ok ()
+  let* valid = sources_stand db sources ~now in
+  if valid then Ok ()
   else Error "Earlier prepared reply retired. Read radio_inbox again before answering."
 
 let attach_sources db ~reply sources =

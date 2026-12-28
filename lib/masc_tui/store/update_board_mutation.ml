@@ -141,7 +141,7 @@ let direct ~now ~modal_submission_id result (m : Model.t) =
       if uncertain then
         Say.make ~ko:("게시 여부를 모릅니다. 다시 보내기 전에 목록을 확인하세요. " ^ detail)
           ~en:("Post not confirmed. Check the list before sending again. " ^ detail)
-      else Say.make ~ko:("게시 거절 · " ^ detail) ~en:("Post refused · " ^ detail)
+      else Say.make ~ko:("게시하지 않았습니다 · " ^ detail) ~en:("Not posted · " ^ detail)
     in
     let next =
       match current with
@@ -159,7 +159,15 @@ let direct ~now ~modal_submission_id result (m : Model.t) =
         ~for_modal (Ok ()) m
   | Ok (Wire_board.Direct.Refused detail) -> return_to_draft ~uncertain:false detail
   | Ok (Wire_board.Direct.Unconfirmed detail) -> return_to_draft ~uncertain:true detail
-  | Error err -> return_to_draft ~uncertain:true (Msg.http_error_detail err)
+  | Error err ->
+      (* A 2xx GraphQL envelope can itself report errors. An unreadable
+         receipt cannot tell us whether the mutation took effect. *)
+      let uncertain =
+        match Msg.write_outcome err with
+        | Msg.Write_refused -> false
+        | Msg.Write_applied | Msg.Write_unknown -> true
+      in
+      return_to_draft ~uncertain (Msg.http_error_detail err)
 
 (* A close or edit notice may have been lost. Reading the visible post
    never submits a draft on the operator's behalf. *)

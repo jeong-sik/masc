@@ -8,6 +8,8 @@ import { observerConnected, resetObserverStateForTests, stopObserverStream } fro
 import { resourceCache } from '../../core/resource-cache'
 import { resetAppearancePrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { html } from '../../lib/html'
+import type { PictureId } from '../../lib/picture-names'
+import { useDisplayedPicture, WorkspacePictureScope } from '../../lib/workspace-picture'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -30,6 +32,16 @@ const decoded = decodeLaneAddonAsksResponse({ asks: [quiz] }).asks[0]!
 const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: quiz.declaration_id }, stopping: false }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value),
   { status, headers: { 'content-type': 'application/json' } })
+
+function Workspace({ id }: { id: PictureId }) {
+  useDisplayedPicture(id)
+  return null
+}
+const studyInWorkspace = (id?: PictureId) => html`
+  <${WorkspacePictureScope}>
+    <${StudyHost} />
+    ${id && html`<${Workspace} id=${id} />`}
+  <//>`
 
 describe('an operator in another workspace tab', () => {
   const originalFetch = globalThis.fetch
@@ -216,6 +228,16 @@ describe('an operator in another workspace tab', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('keeps the landscape and guide out of other add-on questions', async () => {
+    updateUserPrefs({ theme: 'ink' })
+    open = [{ ...quiz, study: undefined }]
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '답하기' }))
+    const panel = await view.findByRole('dialog')
+    expect(within(panel).getByRole('button', { name: '사실' })).toBeTruthy()
+    expect(panel.querySelector('.study-landscape, .study-guide')).toBeNull()
+  })
+
   it('sends only the typed alternative after switching from a choice, closing and editing again', async () => {
     updateUserPrefs({ theme: 'cult' })
     open = [{ ...quiz, questions: [quiz.questions[0]] }]
@@ -223,7 +245,7 @@ describe('an operator in another workspace tab', () => {
       open = []
       return json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 })
     }
-    const view = render(html`<${StudyHost} />`)
+    const view = render(studyInWorkspace())
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const round = within(await view.findByRole('dialog'))
     const group = round.getByRole('group', { name: '무엇을 기록할까요?' })
@@ -244,12 +266,28 @@ describe('an operator in another workspace tab', () => {
       expect(document.activeElement).toBe(field)
       expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3])
     }
-    act(() => { updateUserPrefs({ contrast: 'high' }) })
+    const landscape = () => view.container.querySelector('.study-landscape')?.getAttribute('data-illustration')
+    view.rerender(studyInWorkspace('metro'))
+    expect(guide()?.getAttribute('data-picture')).toBe('metro')
+    expect(landscape()).toBe('metro')
+    act(() => { updateUserPrefs({ theme: 'dark', contrast: 'high' }) })
+    expect(guide()).toBeNull()
+    expect(landscape()).toBeUndefined()
+    view.rerender(studyInWorkspace('btop'))
     expect(guide()).toBeNull()
     expect(round.getByRole('group', { name: '무엇을 기록할까요?' })).toBe(group)
     expect(document.activeElement).toBe(field)
     act(() => { updateUserPrefs({ contrast: 'normal', reduceMotion: 'on' }) })
     expect(guide()?.getAttribute('data-pose')).toBe('answer')
+    expect(guide()?.getAttribute('data-picture')).toBe('btop')
+    expect(landscape()).toBe('btop')
+    act(() => { updateUserPrefs({ theme: 'dusk' }) })
+    expect(landscape()).toBe('btop')
+    view.rerender(studyInWorkspace())
+    expect(landscape()).toBe('dusk')
+    expect(guide()?.getAttribute('data-picture')).toBe('dusk')
+    expect(document.activeElement).toBe(field)
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['직접 쓴 초안', 1, 3])
     expect(reads).toBe(0)
     expect(sent).toEqual([])
     expect(progressOf(decoded).draft.get('q1')?.choiceIds).toEqual([])
@@ -360,17 +398,33 @@ describe('an operator in another workspace tab', () => {
 
   it('defers only the named installation and drops private drafts at a session change', async () => {
     open = [quiz, { ...quiz, declaration_id: 'study-b', title: '다른 설치' }]
-    const view = render(html`<${StudyHost} />`)
+    updateUserPrefs({ theme: 'glass' })
+    const owner = makeSignedInSession({ accountId: 'first' })
+    authSession.value = owner
+    function AccountScreen() {
+      const session = authSession.value
+      const inChat = session.kind === 'signed_in' && session.accountId === owner.accountId
+      return studyInWorkspace(inChat ? 'ink' : undefined)
+    }
+    const view = render(html`<${AccountScreen} />`)
     fireEvent.click(await view.findByRole('button', { name: '나중에' }))
     expect(view.getByText('다른 설치')).toBeTruthy()
     act(() => openQuestion(decoded))
     const round = within(await view.findByRole('dialog'))
     fireEvent.click(round.getByRole('button', { name: '계획' }))
     expect(progressOf(decoded).draft.size).toBe(1)
+    expect(view.container.querySelector('.study-landscape')?.getAttribute('data-illustration')).toBe('ink')
     act(() => { authSession.value = makeSignedInSession({ role: 'worker' }); bumpSessionEpoch() })
     expect(progressOf(decoded).draft.size).toBe(0)
     expect(studyWindow.value).toBeNull()
     expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.container.querySelector('.study-guide')).toBeNull()
+    open = [quiz]
+    act(() => { authSession.value = makeSignedInSession({ accountId: 'second' }); bumpSessionEpoch() })
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const next = await view.findByRole('dialog')
+    expect(next.querySelector('.study-landscape')?.getAttribute('data-illustration')).toBe('glass')
+    expect(within(next).getByRole('button', { name: '계획', pressed: false })).toBeTruthy()
     expect(sent).toEqual([])
   })
 

@@ -1,3 +1,3 @@
 ### Added
 
-- In Dashboard picture themes, a candle invites operators to a quiz and presents each question. It reacts to choices, written answers, published results and practice. Reduced motion keeps the drawing still. Plain and high-contrast themes keep the text and controls alone.
+- A candle invites operators to a Dashboard quiz and reacts to answers, published results and practice. It follows the picture in a Keeper conversation or a workflow, then returns to the Dashboard theme on leaving that screen. The palette and drafts stay in place. Reduced motion keeps the candle still. High contrast hides the artwork.

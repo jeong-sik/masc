@@ -17,6 +17,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { pictureChoice } from '../../lib/user-prefs'
+import { useDisplayedPicture } from '../../lib/workspace-picture'
 import { isMobileViewport } from '../../shell/shell-state'
 import { callNames } from '../runtime/model-names'
 import type { AssistantStreamHost } from './chat-assistant-stream'
@@ -379,6 +380,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && turn.hasCardContent
 
   const picture = pictureChoice(props.picture?.requested)
+  useDisplayedPicture(picture.artwork)
   const landmark = useChatLandmark(picture.selected, id => chatLandmark(id, {
     items: shown.items, prefs, canReadPrivate,
     activeTurn: !turn.isObserved || !turn.isWorking ? null : isTurnCardShown ? 'live-card' : 'progress',

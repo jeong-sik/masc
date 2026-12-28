@@ -10,6 +10,7 @@ import { useFocusScope } from '../../../lib/use-focus-scope'
 import { sessionEpoch } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { reducedMotion } from '../../../lib/user-prefs'
+import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { asksOnStage, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
 import type { Candle } from '../../../flow-views/candle'
 import { createFaces } from './faces'
@@ -121,6 +122,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
 
   const frameId = useId()
   const { drawing, worn, kept, AskCard, cardStyle } = useWornLook(look, stage, { scene, clock, candles, lit, still: reducedMotion, faces, hand }, onFail)
+  useDisplayedPicture(worn?.id ?? null)
   useLayoutEffect(() => {
     if (!cardStyle) return
     // Keep each look's bundled rules local to its frame without adding selector weight.

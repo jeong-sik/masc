@@ -9,6 +9,7 @@
  */
 
 import { html } from './lib/html'
+import { WorkspacePictureScope } from './lib/workspace-picture'
 import { focusShortcutSearchInput, isDisabledOrHiddenSearchTarget } from './lib/shortcut-search'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { getRelayEnvironment } from './core/relay-environment'
@@ -905,13 +906,15 @@ export function App(): ReactElement {
         <${SkipLink} />
         <${TopBar} />
         <${FastApprovalHost} />
-        <${StudyHost} />
+        <${WorkspacePictureScope}>
+          <${StudyHost} />
 
-        <div className="ap-stage">
-          ${!mobile && html`<${NavRail} />`}
-          <${WorkspaceHost} />
-          <${QuickPeekPart} />
-        </div>
+          <div className="ap-stage">
+            ${!mobile && html`<${NavRail} />`}
+            <${WorkspaceHost} />
+            <${QuickPeekPart} />
+          </div>
+        <//>
 
         ${mobile && !dive && html`<${MobileNav} />`}
         <${ShellToastHost} />

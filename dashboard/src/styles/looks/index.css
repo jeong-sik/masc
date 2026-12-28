@@ -50,37 +50,37 @@
   --look-arrival: dl-brush;
 }
 
-:root[data-dashboard-look="news"], [data-theme-option="news"] {
+:root[data-dashboard-look="news"], [data-theme-option="news"], [data-illustration="news"] {
   --look-panorama: url('./news/panorama.svg?no-inline');
   --look-vignette: url('./news/vignette.svg?no-inline');
   --look-arrival: dl-press;
 }
 
-:root[data-dashboard-look="metro"], [data-theme-option="metro"] {
+:root[data-dashboard-look="metro"], [data-theme-option="metro"], [data-illustration="metro"] {
   --look-panorama: url('./metro/panorama.svg?no-inline');
   --look-vignette: url('./metro/vignette.svg?no-inline');
   --look-arrival: dl-line;
 }
 
-:root[data-dashboard-look="stitch"], [data-theme-option="stitch"] {
+:root[data-dashboard-look="stitch"], [data-theme-option="stitch"], [data-illustration="stitch"] {
   --look-panorama: url('./stitch/panorama.svg?no-inline');
   --look-vignette: url('./stitch/vignette.svg?no-inline');
   --look-arrival: dl-quilt;
 }
 
-:root[data-dashboard-look="najeon"], [data-theme-option="najeon"] {
+:root[data-dashboard-look="najeon"], [data-theme-option="najeon"], [data-illustration="najeon"] {
   --look-panorama: url('./najeon/panorama.svg?no-inline');
   --look-vignette: url('./najeon/vignette.svg?no-inline');
   --look-arrival: dl-lustre;
 }
 
-:root[data-dashboard-look="city"], [data-theme-option="city"] {
+:root[data-dashboard-look="city"], [data-theme-option="city"], [data-illustration="city"] {
   --look-panorama: url('./city/panorama.svg?no-inline');
   --look-vignette: url('./city/vignette.svg?no-inline');
   --look-arrival: dl-lights;
 }
 
-:root[data-dashboard-look="samguk"], [data-theme-option="samguk"] {
+:root[data-dashboard-look="samguk"], [data-theme-option="samguk"], [data-illustration="samguk"] {
   --look-panorama: url('./samguk/panorama.svg?no-inline');
   --look-vignette: url('./samguk/vignette.svg?no-inline');
   --look-arrival: dl-scroll;

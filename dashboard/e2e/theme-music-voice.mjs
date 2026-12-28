@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { importer } from '@coderline/alphatab'
+import { importer, model } from '@coderline/alphatab'
 
 function controls(page, download) {
   const editor = page.locator('.gp-test-host .ms-gp-editor[open]')
@@ -35,6 +35,9 @@ async function checkTwoParts(sender, target, directory, size) {
   await sender.pick('beat').selectOption('0')
   await sender.editor.locator('[data-gp-field=fret]').fill('3')
   await sender.editor.locator('[data-gp-action=move]').click()
+  await sender.editor.locator('[data-panel=effects]').click()
+  await sender.pick('tools').locator('[data-gp-field=Accent]').selectOption('4')
+  await sender.pick('tools').locator('[data-gp-field=PickStroke]').selectOption('Down')
   const from = await sender.bytes()
   assert.deepEqual(attacks(from, 1)[0], [[0, 67], [960, 64]])
   await sender.editor.locator('[data-panel=passage]').click()
@@ -62,6 +65,8 @@ async function checkTwoParts(sender, target, directory, size) {
   await target.editor.locator('[data-receive-track="2"]').selectOption('0')
   await target.action('review').click()
   assert(await target.action('apply').isEnabled(), await status.textContent())
+  assert.match(await status.textContent(), /악센트/)
+  assert.match(await status.textContent(), /피킹/)
   assert.deepEqual(await target.bytes(), before)
   await target.action('apply').scrollIntoViewIfNeeded()
   await target.editor.screenshot({ path: join(directory, size + '-gp-part-transfer.png') })
@@ -71,13 +76,21 @@ async function checkTwoParts(sender, target, directory, size) {
     assert.deepEqual(attacks(saved, track)[0], attacks(before, track)[0])
     assert.deepEqual(attacks(saved, track)[1], attacks(from, 1 - track)[0])
   }
-  assert.equal(importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(saved)).tracks[1].name, 'Local name')
+  const score = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(saved))
+  assert.equal(score.tracks[1].name, 'Local name')
+  const [first, second] = score.tracks[0].staves[0].bars[1].voices[0].beats
+  assert.equal(first.notes[0].accentuated, model.AccentuationType.Heavy)
+  assert.equal(first.pickStroke, model.PickStroke.Down)
+  assert.notEqual(second.notes[0].accentuated, first.notes[0].accentuated)
+  assert.notEqual(second.pickStroke, first.pickStroke)
   assert.deepEqual(await sender.bytes(), from)
   await target.pick('undo').click()
   assert.deepEqual(await target.bytes(), before)
   await target.pick('undo').click()
-  await sender.pick('undo').click()
-  await sender.pick('undo').click()
+  for (const edit of ['pick stroke', 'accent', 'fret', 'track']) {
+    assert(await sender.pick('undo').isEnabled(), edit)
+    await sender.pick('undo').click()
+  }
   console.info(size, 'GP mapped two tracks in reverse order, restored both received voices together and kept local names')
 }
 

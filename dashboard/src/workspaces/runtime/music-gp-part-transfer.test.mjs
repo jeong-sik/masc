@@ -6,6 +6,7 @@ import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.
 import { readPassage, writeParts } from '../../../../tools/alphatex/studio-web/gp-voice-exchange.mjs'
 import { passageData } from '../../../../tools/alphatex/studio-web/gp-voice-data.mjs'
 import { setBeatText, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { addTrack } from '../../../../tools/alphatex/studio-web/gp-track-add.mjs'
@@ -47,6 +48,8 @@ it('copies selected tracks with an internal tie and voice gaps, then restores th
   addThird(source, 0, 1)
   addThird(source, 2, 3)
   source.edit(tieForward({ ...at, beat: 1 }))
+  source.edit(setMark({ ...at, voice: 2 }, 'LeftFingering', 'M'))
+  source.edit(setMark({ ...at, track: 2, bar: 2 }, 'PickStroke', 'Down'))
   source.edit(setBeatText(at, 'Private direction', 'Private lyrics'))
   const sent = source.current.bytes.slice(), text = copy(source)
   const parsed = passageData(text)
@@ -73,6 +76,8 @@ it('copies selected tracks with an internal tie and voice gaps, then restores th
   expect([0, 1, 2, 3].map(bar => notes(result, 1, bar))).toEqual([[45], [45], [45], [45]])
   expect(notes(result, 2, 1, 2)).toEqual([51])
   expect(notes(result, 2, 3, 2)).toEqual([53])
+  expect(beats(result, 2, 1, 2)[0].notes[0].leftHandFinger).toBe(engine.model.Fingers.MiddleFinger)
+  expect(beats(result, 0, 3)[0].pickStroke).toBe(engine.model.PickStroke.Down)
   expect(notes(result, 0, 2, 2)).toEqual([54])
   expect(beats(result, 2, 1)[1].notes[0].tieDestination).toBe(beats(result, 2, 2)[0].notes[0])
   expect(beats(result, 2, 1)[0].lyrics ?? []).toEqual([])

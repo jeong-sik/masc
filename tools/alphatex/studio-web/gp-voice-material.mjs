@@ -5,26 +5,26 @@ import { studioGp } from './gp-staff-input.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { problem } from './gp-transpose-fingering.mjs'
 import { format, version, dynamics } from './gp-voice-data.mjs'
+import { beatArticulation, markLabels, noteArticulation, restoreArticulation } from './gp-voice-marks.mjs'
 
-function transferable({ beat, pos }, staff, tuning, model) {
+function transferable({ beat, pos }, { pulse, heads }, staff, tuning, model) {
   // Text, lyrics, mix events and attached files never enter the packet.
   // Do not turn attacks that depend on an effect into ordinary notes.
   if (beat.graceType || beat.isLegatoOrigin || beat.isLegatoDestination || beat.hasWhammyBar ||
-      beat.deadSlapped || beat.tap || beat.slap || beat.pop || beat.brushType || beat.hasRasgueado ||
-      beat.isTremolo || beat.vibrato || beat.fade || beat.wahPedal || beat.pickStroke)
+      beat.deadSlapped || beat.tap || beat.brushType || beat.hasRasgueado || beat.isTremolo || beat.golpe)
     problem({ pos }, '이 박의 주법은 창 사이에서 옮길 수 없습니다.')
-  const notes = beat.notes.map(note => {
+  const notes = beat.notes.map((note, index) => {
     if (note.hasBend || note.harmonicType || note.isTrill || note.isDead || note.isLetRing ||
         note.slideInType || note.slideOutType || note.isHammerPullOrigin || note.isLeftHandTapped ||
-        note.ornament || note.vibrato || note.accentuated || note.slurOrigin || note.slurDestination)
-      problem({ pos }, '연결 주법이나 음높이·길이·강세가 변하는 음은 옮길 수 없습니다.')
+        note.slurOrigin || note.slurDestination)
+      problem({ pos }, '연결 주법이나 음높이·길이가 변하는 음은 옮길 수 없습니다.')
     const pitch = staff.isPercussion
       ? staff.track.percussionArticulations[note.percussionArticulation]?.outputMidiNumber : note.realValue
     return { pitch, string: tuning.length ? tuning.length + 1 - note.string : 0, fret: tuning.length ? note.fret : 0,
-      from: note.isTieDestination, to: note.isTieOrigin,
+      from: note.isTieDestination, to: note.isTieOrigin, marks: noteArticulation(heads[index]),
       staccato: note.isStaccato, palmMute: note.isPalmMute, ghost: note.isGhost }
   })
-  return { duration: beat.duration, dots: beat.dots,
+  return { duration: beat.duration, dots: beat.dots, marks: beatArticulation(pulse),
     num: beat.hasTuplet ? beat.tupletNumerator : 1, den: beat.hasTuplet ? beat.tupletDenominator : 1,
     dynamic: dynamics.find(name => model.DynamicValue[name] === beat.dynamics), notes }
 }
@@ -41,10 +41,7 @@ export function values(current, start, end, unit, model) {
     if (master.isFreeTime || unit === 'bars' && master.isAnacrusis)
       throw new Error('자유 박자와 못갖춘마디 전체는 다른 창에 옮길 수 없습니다.')
     return { numerator: master.timeSignatureNumerator, denominator: master.timeSignatureDenominator,
-      beats: selected.map(item => {
-        writtenRow(tree, item)
-        return transferable(item, staff, tuning, model)
-      }) }
+      beats: selected.map(item => transferable(item, writtenRow(tree, item), staff, tuning, model)) }
   })
   return { format, version, unit, tuning, capo: strings?.capo ?? 0, drums: staff.isPercussion, bars }
 }
@@ -125,7 +122,9 @@ export function localCopy(data, target, { engine, zip }) {
     for (const row of measure.beats) addBeat(model, voice, data, row, staff)
   }
   score.finish(new engine.Settings())
-  const { current } = openGpArchive(studioGp(engine, zip, score), { engine, zip })
+  const archive = openGpArchive(studioGp(engine, zip, score), { engine, zip })
+  restoreArticulation(archive, data, target)
+  const { current } = archive
   const start = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
   const end = { ...start, bar: data.bars.length - 1, beat: data.bars.at(-1).beats.length - 1 }
   const reopened = values(current, start, end, data.unit, model)
@@ -155,6 +154,8 @@ export function replacements(staff, start, last, data) {
     incoming += beat.notes.length
     if (!beat.notes.length) rests++
   }
+  const marks = markLabels(data)
   return '음표 ' + notes + '개 → ' + incoming + '개' + (rests ? ' · 쉼표 ' + rests + '개' : '') +
+    (marks ? ' · 주법 ' + marks : '') +
     (words ? ' · 이 구간의 가사와 지시문도 지워집니다.' : '')
 }

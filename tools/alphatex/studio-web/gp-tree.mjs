@@ -165,9 +165,13 @@ export function gpTree(doc, previousParts) {
 // Resolve all destinations before giving the editor any mutable nodes.
 // Only at() can change links inside this pass. A range edit can later
 // replace master bars directly, so never keep counts on the document.
-export function editableHeads(tree, score, positions) {
+export function editBatch(tree) {
   const batch = new Map()
-  const indexed = { ...tree, at: (parent, key, i, edit) => tree.at(parent, key, i, edit, batch) }
+  return { ...tree, at: (parent, key, i, edit) => tree.at(parent, key, i, edit, batch) }
+}
+
+export function editableHeads(tree, score, positions) {
+  const indexed = editBatch(tree)
   return positions.map(pos => gpPlace(indexed, score, pos, 'note').head)
 }
 

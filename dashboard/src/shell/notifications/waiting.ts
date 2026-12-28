@@ -14,7 +14,7 @@ import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
-import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { inboxItemPath } from '../../routes/paths'
 import type { ApprovalQueuePhase } from '../../types/gate'
 import {
@@ -66,7 +66,7 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
   return waitingItem(ask.askId, {
     id: `ask:waiting:${ask.askId}`,
     kind: 'ask',
-    title: `새 Keeper 질문 · ${ask.keeper}`,
+    title: { ko: `새 Keeper 질문 · ${ask.keeper}`, en: `Keeper question · ${ask.keeper}` },
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
   }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)
@@ -74,33 +74,49 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
 
 function installationWaiting(ask: LaneAddonAskRow): WaitingItem {
   const key = addonAskKey(ask)
+  const count = ask.questions.length
   return waitingItem(key, {
     id: `ask:addon:${key}`,
     kind: 'ask',
     title: ask.title,
-    body: `질문 ${ask.questions.length}개가 도착했어요.`,
+    body: { ko: `질문 ${count}개가 도착했어요.`, en: count === 1 ? '1 new question' : `${count} new questions` },
     at: ask.asked_at * MS_PER_SECOND,
   }, inboxItemPath('addon_ask', key), true)
 }
 
-/** Names the tool only. The question and the arguments can carry what the call
- *  would send, and a browser notification is shown outside the dashboard. */
+const WAITING_FOR_APPROVAL: BilingualCopy = {
+  ko: '승인이나 거절을 기다립니다.',
+  en: 'Waiting for approval or rejection.',
+}
+
+/** Only the tool name can appear outside the dashboard. Its arguments and
+ * the question can contain what the call would send. */
+function toolDecision(tool: string, message: BilingualCopy): BilingualCopy {
+  return { ko: `${tool} — ${message.ko}`, en: `${tool} — ${message.en}` }
+}
+
 function toolApprovalWaiting(approval: PendingApprovalItem, observedAt: number): WaitingItem {
   return waitingItem(approval.revision, {
     id: `approval:tool:${approval.revision}`,
     kind: 'approval',
-    title: `도구 승인 요청 · ${approval.keeper}`,
-    body: `${approval.tool || approval.toolCallId} — 승인이나 거절을 기다립니다.`,
+    title: { ko: `도구 승인 요청 · ${approval.keeper}`, en: `Tool approval · ${approval.keeper}` },
+    body: toolDecision(approval.tool || approval.toolCallId, WAITING_FOR_APPROVAL),
     at: askedAtMs(approval.askedAt, observedAt),
   }, inboxItemPath('tool_approval', approval.approvalId), approval.pushedToOperator)
 }
 
-function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): string {
+function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): BilingualCopy {
   switch (phase) {
-    case 'queued': return '승인이나 거절을 기다립니다.'
-    case 'human_required': return '자동 판정이 사람에게 넘겼습니다.'
-    case 'blocked': return '자동 판정이 멈췄습니다. 재개하거나 직접 판정하세요.'
-    case null: return `판정 단계를 알 수 없습니다. 「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」에서 확인하세요.`
+    case 'queued': return WAITING_FOR_APPROVAL
+    case 'human_required': return { ko: '자동 판정이 사람에게 넘겼습니다.', en: 'The Auto Judge needs a human decision.' }
+    case 'blocked': return {
+      ko: '자동 판정이 멈췄습니다. 재개하거나 직접 판정하세요.',
+      en: 'The Auto Judge stopped. Resume it or decide yourself.',
+    }
+    case null: return {
+      ko: `판정 단계를 알 수 없습니다. 「${NAV_SUBTAB_COPY.inbox.ko}」에서 확인하세요.`,
+      en: `Approval status unknown. Check the ${NAV_SUBTAB_COPY.inbox.en}.`,
+    }
   }
 }
 
@@ -116,8 +132,8 @@ function gateWaiting(gate: PendingGateItem, observedAt: number): WaitingItem | n
   return waitingItem(key, {
     id: `approval:gate:${key}`,
     kind: 'approval',
-    title: `Gate 승인 요청 · ${gate.keeper}`,
-    body: `${gate.toolName} — ${gatePhaseText(phase)}`,
+    title: { ko: `Gate 승인 요청 · ${gate.keeper}`, en: `Gate approval · ${gate.keeper}` },
+    body: toolDecision(gate.toolName, gatePhaseText(phase)),
     // `requestedAt` is when the row was queued, not when a later phase began.
     at: phase === 'queued' ? askedAtMs(gate.requestedAt, observedAt) : observedAt,
   }, inboxItemPath('channel_gate', gate.id), gate.pushedToOperator)
@@ -127,7 +143,7 @@ function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingI
   return waitingItem(goal.goalId, {
     id: `approval:goal:${goal.goalId}`,
     kind: 'approval',
-    title: 'Goal 완료 확인 요청',
+    title: { ko: 'Goal 완료 확인 요청', en: 'Confirm goal completion' },
     body: clipNotificationText(goal.title),
     at: readInstantMs(goal.updatedAt) ?? observedAt,
   }, inboxItemPath('goal_confirmation', goal.goalId), goal.pushedToOperator)

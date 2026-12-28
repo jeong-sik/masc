@@ -19,7 +19,7 @@ import { signal } from '@preact/signals-react'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { inBrowserOrder } from './browser-order'
-import type { ShellNotificationSeed } from './model'
+import type { ShellNotification } from './model'
 import { leadsWaitNotices } from './notice-lead'
 import {
   DASHBOARD_WORKER_SCOPE,
@@ -79,7 +79,7 @@ export function setPushOpener(open: (href: string) => void): void {
 }
 
 /** Shows one push when permitted. False when it was not shown, for any reason. */
-export function showPushNotification(item: Pick<ShellNotificationSeed, 'id' | 'title' | 'body' | 'href'>): boolean {
+export function showPushNotification(item: Pick<ShellNotification, 'id' | 'title' | 'body' | 'href'>): boolean {
   if (pushPermission.peek() !== 'granted') return false
   const api = notificationApi()
   if (api === null) return false

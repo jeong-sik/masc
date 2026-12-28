@@ -247,7 +247,7 @@ export function BoardPostComposer(props: {
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       ${targets !== null && html`
         <div className="kn-notice kn-inset kn-board-confirm-readers" role="status">
-          <span>수신자 ${targets.map(name => readerLabel(chosen, name)).join(', ')}</span>
+          <span>수신자 ${targets.map(name => readerLabel(name, chosen.find(k => k.engine_name === name))).join(', ')}</span>
           <button type="button" className="btn-primary" disabled=${sending}
             onClick=${() => send('confirm')}>이 수신자에게 게시</button>
         </div>

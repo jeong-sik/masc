@@ -1,5 +1,6 @@
 /** `3 Knowledge > Board`: the list of posts beside the one that is open. */
 
+import { useSignal } from '@preact/signals-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { commitLocalUpdate, type Environment } from 'relay-runtime'
@@ -10,11 +11,12 @@ import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/
 import { createRelayEnvironment } from '../../core/relay-environment'
 import { useLiveQuery } from '../../core/relay-live-query'
 import { html } from '../../lib/html'
-import { boardFeedConnection, type BoardFeedPost } from './board/board-feed'
+import { boardFeedConnection, type BoardFeedPost, type OpenFeedPost } from './board/board-feed'
 import './board/board-audience.css'
 import { BOARD_MOST_ROWS, OPENING_FILTERS, boardQuestion, type BoardFilters } from './board/board-filters'
 import { BoardList, boardListQuery, drawnFeeds } from './board/board-list'
 import { useBoardNotices } from './board/board-notices'
+import { BoardReaderDirectory } from './board/board-personal-readers'
 import { BoardPostPane, boardPostQuery, boardPostQuestion, boardPostRefusal, type OpenPost } from './board/board-post'
 import type { BoardPostInChain } from './board/board-post-chain'
 import type { WorkspaceViewProps } from './types'
@@ -24,14 +26,16 @@ function forgetFeed(environment: Environment, question: BoardListQuery['variable
 }
 
 function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { readonly onDenied: () => void }) {
-  const [open, setOpen] = useState<OpenPost | null>(null)
+  const selection = useSignal<OpenPost | null>(null)
+  const open = selection.value
   const forgetThread = useCallback((environment: Environment, { postId }: BoardPostQuery['variables']) => {
     commitLocalUpdate(environment, store => {
       store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
     })
     // A later retry can fail temporarily. The heading from the list is no longer a preview of this question.
-    setOpen(now => now?.postId === postId ? { ...now, head: null } : now)
-  }, [])
+    const current = selection.peek()
+    if (current?.postId === postId) selection.value = { ...current, head: null }
+  }, [selection])
   const list = useLiveQuery<BoardListQuery>(boardListQuery, {
     mostRows: BOARD_MOST_ROWS, onMissing: forgetFeed, onDenied,
   })
@@ -40,7 +44,6 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
   })
   const [filters, setFilters] = useState(OPENING_FILTERS)
   const asked = useRef(filters)
-  const openId = useRef<string | null>(null)
 
   const filter = (change: Partial<BoardFilters>) => {
     asked.current = { ...asked.current, ...change }
@@ -51,12 +54,16 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
   const { ask: askPost, askBeside: askPostBeside } = post
   const show = useCallback((next: OpenPost) => {
     // Another comment of the open post: the post, and an answer being written to it, stay on the screen.
-    if (openId.current === next.postId) askPostBeside(boardPostQuestion(next))
+    if (selection.peek()?.postId === next.postId) askPostBeside(boardPostQuestion(next))
     else askPost(boardPostQuestion(next))
-    openId.current = next.postId
-    setOpen(next)
-  }, [askPost, askPostBeside])
+    selection.value = next
+  }, [askPost, askPostBeside, selection])
   const openPost = (picked: BoardFeedPost | BoardPostInChain) => show({ postId: picked.postId, commentId: null, head: picked })
+  const openFromFeed: OpenFeedPost = (picked, intent) => {
+    // The reader can choose a row after the feed renders but before its effect runs.
+    if (intent === 'if-empty' && selection.peek() !== null) return
+    openPost(picked)
+  }
 
   const { ask: askList } = list
   useEffect(() => { askList(boardQuestion(OPENING_FILTERS)) }, [askList])
@@ -68,14 +75,15 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
 
   const onChange = useBoardNotices((posts) => {
     void list.reread('notice')
-    if (open !== null && (posts === null || posts.has(open.postId))) void post.reread('notice')
+    const current = selection.peek()
+    if (current !== null && (posts === null || posts.has(current.postId))) void post.reread('notice')
   })
   const { reread: readList } = list
   const { reread: readPost } = post
   const onUncertain = useCallback((postId: string) => {
     void readList('notice')
-    if (openId.current === postId) void readPost('uncertain-write')
-  }, [readList, readPost])
+    if (selection.peek()?.postId === postId) void readPost('uncertain-write')
+  }, [readList, readPost, selection])
 
   return html`
     <${MasterDetail}
@@ -92,7 +100,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
           filters=${filters}
           onFilter=${filter}
           openPostId=${open?.postId ?? null}
-          onOpen=${openPost}
+          onOpen=${openFromFeed}
         />
       `}
       detail=${open && html`
@@ -105,15 +113,13 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
           onOpen=${openPost}
           onWritten=${(commentId: string) => {
             // The answer to a write can come after another post was opened.
-            if (openId.current !== open.postId) return
+            if (selection.peek()?.postId !== open.postId) return
             // The new comment stands at the end of the thread, so the thread is read that far.
             post.rows.current = BOARD_MOST_ROWS
             show({ ...open, commentId })
           }}
           onGone=${() => {
-            if (openId.current !== open.postId) return
-            openId.current = null
-            setOpen(null)
+            if (selection.peek()?.postId === open.postId) selection.value = null
           }}
         />
       `}
@@ -140,7 +146,9 @@ function BoardSession(props: WorkspaceViewProps) {
   }
   return html`
     <${RelayEnvironmentProvider} environment=${environment}>
-      <${BoardScreen} ...${props} onDenied=${onDenied} />
+      <${BoardReaderDirectory}>
+        <${BoardScreen} ...${props} onDenied=${onDenied} />
+      <//>
     <//>
   `
 }

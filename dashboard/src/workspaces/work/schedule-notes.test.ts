@@ -25,9 +25,25 @@ const oldest = { ...latest, has_more_older: false, next_before_note_id: null, no
 const saved = { status: 'ok', note_count: 3, note: added }
 const afterSave = { ...latest, total_count: 3, next_before_note_id: '3', notes: [added] }
 type Call = { readonly name: string; readonly arguments: Record<string, unknown> }
-type Reply = { readonly data: unknown; readonly error?: boolean; readonly failureClass?: string; readonly facts?: unknown }
+type Reply = {
+  readonly data: unknown
+  readonly error?: boolean
+  readonly failureClass?: string
+  readonly facts?: Readonly<Record<string, unknown>>
+}
 let calls: Call[]
 let respond: (call: Call) => Reply | Promise<Reply>
+
+function receipt({ data, error, failureClass, facts }: Reply) {
+  return {
+    ok: !error,
+    message: error ? 'No receipt' : 'Saved',
+    result: {
+      tool_name: 'masc_schedule_note_add', disposition: error ? 'failed' : 'completed',
+      failure_class: failureClass, data, ...facts,
+    },
+  }
+}
 
 beforeEach(() => {
   resetAuthStateForTests()
@@ -35,19 +51,21 @@ beforeEach(() => {
   calls = []
   respond = () => ({ data: latest })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/api/v1/tools/masc_schedule_note_add') && init?.method === 'POST') {
+      const call: Call = { name: 'masc_schedule_note_add', arguments: JSON.parse(String(init.body)) }
+      calls.push(call)
+      const reply = await respond(call)
+      return Response.json(receipt(reply), { status: reply.error ? 400 : 200 })
+    }
     if (!String(input).endsWith('/mcp')) return Response.json({})
     const rpc: { id: string; params: Call } = JSON.parse(String(init?.body))
     calls.push(rpc.params)
-    const { data, error, failureClass, facts } = await respond(rpc.params)
+    const { data, error } = await respond(rpc.params)
     return Response.json({
       jsonrpc: '2.0', id: rpc.id,
       result: {
         isError: error === true,
         content: [{ type: 'text', text: JSON.stringify(data) }],
-        structuredContent: facts,
-        _meta: failureClass && {
-          'com.github.yousleepwhen.masc/call': { tool: rpc.params.name, failure_class: failureClass },
-        },
       },
     })
   }))
@@ -104,7 +122,7 @@ it('keeps a blank note as the page boundary and shows the readable notes on both
   expect(rows[1]?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(recent.created_at * 1000).toISOString())
   expect(view.getByRole('note').closest('article')).toBe(rows[1])
   expect(view.getByText('전체 3건')).toBeTruthy()
-  expect(confirmsScheduleNote({ ...saved, note: blank }, 'meeting', blank.body)).toBe(false)
+  expect(confirmsScheduleNote(receipt({ data: { ...saved, note: blank } }), 'meeting', blank.body)).toBe(false)
   fireEvent.click(view.getByRole('button', { name: '이전 메모 보기' }))
   await view.findByText(earlier.body)
   expect(calls[1]?.arguments).toEqual({ ...target, before_note_id: '2' })
@@ -131,6 +149,9 @@ it('sends one append without claiming an author and rereads only after the match
   fireEvent.submit(form)
   fireEvent.submit(form)
   await waitFor(() => expect(calls).toHaveLength(2))
+  const writes = vi.mocked(fetch).mock.calls.filter(([path]) =>
+    String(path).endsWith('/api/v1/tools/masc_schedule_note_add'))
+  expect(writes).toHaveLength(1)
   expect(calls[1]?.name).toBe('masc_schedule_note_add')
   expect(calls[1]?.arguments).toEqual({ ...target, body: added.body, submission_id: expect.any(String) })
   expect(input.value).toBe('  Next\nstep ')
@@ -142,10 +163,11 @@ it('sends one append without claiming an author and rereads only after the match
 })
 
 it.each([
-  { failureClass: 'policy_rejection', refused: true },
-  { failureClass: 'workflow_rejection', refused: true },
+  { failureClass: 'policy_rejection', facts: { effect_disposition: 'proven_pre_effect' }, refused: true },
+  { failureClass: 'workflow_rejection', refused: false },
   { failureClass: 'runtime_failure', refused: false },
   { failureClass: 'workflow_rejection', facts: { effect_disposition: 'effect_outcome_unknown' }, refused: false },
+  { facts: { effect_disposition: 'proven_post_effect' }, refused: false },
   { facts: { effect_disposition: 'proven_pre_effect' }, refused: true },
 ])('distinguishes a refusal from an unknown outcome with identical error text %#', async ({ refused, ...metadata }) => {
   const view = openPanel()
@@ -163,10 +185,18 @@ it.each([
   await waitFor(() => expect(calls.map(c => c.name)).toEqual([
     'masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list',
   ]))
+  const next = view.getByRole('button', { name: refused ? '메모 남기기' : '같은 번호로 다시 보내기' })
+  await waitFor(() => expect(next.hasAttribute('disabled')).toBe(false))
+  respond = () => ({ data: {}, error: true })
+  fireEvent.click(next)
+  await waitFor(() => expect(calls).toHaveLength(4))
+  expect(calls[3]?.arguments.submission_id === calls[1]?.arguments.submission_id).toBe(!refused)
 })
 
 it.each([
   { data: { error: 'Replaced' }, error: true },
+  { data: saved, facts: { tool_name: 'masc_schedule_create' } },
+  { data: saved, facts: { disposition: 'deferred' } },
   { data: { ...saved, note: { ...added, schedule_id: 'another' } } },
   { data: { ...saved, note: earlier } },
   { data: { status: 'ok', blob: 'out of line' } },
@@ -188,7 +218,10 @@ it('keeps the same submission after a lost reply, a refusal and a fresh read of 
     if (call.name === 'masc_schedule_notes_list') return { data: latest }
     writes.push(call.arguments)
     if (writes.length === 1) return { data: { status: 'ok', note_count: 3 } }
-    if (writes.length === 2) return { data: { error: 'stale' }, error: true, failureClass: 'workflow_rejection' }
+    if (writes.length === 2) return {
+      data: { error: 'stale' }, error: true, failureClass: 'workflow_rejection',
+      facts: { effect_disposition: 'proven_pre_effect' },
+    }
     return { data: saved }
   }
   const first = openPanel()

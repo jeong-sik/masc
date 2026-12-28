@@ -78,6 +78,7 @@ let dashboard_board_tool_routes =
   ; "/api/v1/tools/masc_board_comment_vote"
   ; "/api/v1/tools/masc_goal_transition"
   ; "/api/v1/tools/masc_schedule_create"
+  ; "/api/v1/tools/masc_schedule_note_add"
   ; "/api/v1/tools/masc_schedule_update"
   ; "/api/v1/tools/masc_schedule_lane_act_create"
   ; "/api/v1/tools/masc_schedule_lane_act_update"
@@ -343,6 +344,71 @@ let admit_extra_worker_pat
   with
   | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
   | Error err -> fail (Authz_write.error_to_string err)
+;;
+
+let test_schedule_note_keeps_the_http_author () =
+  with_authenticated_activity_router ~prefix:"schedule-note-http-actor-"
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor
+         ~admin_post ~worker ~worker_actor ->
+  let author : Schedule_domain.actor =
+    { id = admin_actor; kind = Schedule_domain.Human_operator; display_name = None }
+  in
+  let schedule =
+    match
+      Schedule_service.create config ~runner_tick_sec ~now:100.0 ~requested_at:100.0
+        ~requested_by:author ~scheduled_by:author ~due_at:200.0
+        ~payload:(`Assoc
+          [ "kind", `String "consumer.note"; "body", `Assoc [ "text", `String "review" ] ])
+        ~source:Schedule_domain.Operator_request ()
+    with
+    | Ok row -> row
+    | Error err -> fail (Schedule_service.service_error_to_string err)
+  in
+  let schedule_id = schedule.schedule_id and submission_id = Random_id.uuid_v7 () in
+  let post headers instance =
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "schedule_id", `String schedule_id
+           ; "expected_schedule_instance_id", `String instance
+           ; "submission_id", `String submission_id
+           ; "body", `String "Count again"
+           ])
+    in
+    dispatch_json ~router ~headers ~path:"/api/v1/tools/masc_schedule_note_add"
+      ~extra_headers:[] ~body ()
+  in
+  let open Yojson.Safe.Util in
+  let stale_status, stale = post admin_post "another-definition" in
+  check int "different definition refused" 400 stale_status;
+  check string "no write began" "proven_pre_effect"
+    (stale |> member "result" |> member "effect_disposition" |> to_string);
+  let save headers =
+    let status, reply = post headers schedule.schedule_instance_id in
+    check int "read the note receipt" 200 status;
+    check bool "note confirmed" true (reply |> member "ok" |> to_bool);
+    let result = member "result" reply in
+    check string "the completed operation" "completed" (member "disposition" result |> to_string);
+    check string "the note tool" "masc_schedule_note_add" (member "tool_name" result |> to_string);
+    result |> member "data" |> member "note"
+  in
+  let original = save admin_post in
+  check bool "retry returns the original record" true (original = save admin_post);
+  let other = save worker in
+  let id json = member "note_id" json |> to_string in
+  check bool "the same number belongs to each author separately" false
+    (String.equal (id original) (id other));
+  match Schedule_store.read_notes_for_schedule config ~schedule_id with
+  | [ first; second ] ->
+    check string "operator identity" admin_actor first.author_id;
+    check bool "human author" true (first.author_kind = Schedule_domain.Human_operator);
+    check string "worker identity" worker_actor second.author_id;
+    check bool "agent author" true (second.author_kind = Schedule_domain.Automated_actor);
+    check bool "operator receipt matches storage" true
+      (Schedule_domain.schedule_note_to_yojson first = original);
+    check bool "worker receipt matches storage" true
+      (Schedule_domain.schedule_note_to_yojson second = other)
+  | rows -> failf "expected two independent notes, got %d" (List.length rows)
 ;;
 
 let test_schedule_cancel_actor_is_the_authenticated_caller () =
@@ -1473,6 +1539,8 @@ let () =
             test_no_tools_route_drift
         ; test_case "schedule create actor comes from auth" `Quick
             test_schedule_create_actor_comes_from_auth
+        ; test_case "dashboard notes retain the authenticated author on retry" `Quick
+            test_schedule_note_keeps_the_http_author
         ; test_case "Lane action schedule routes record the operator" `Quick
             test_lane_act_schedule_routes_record_the_operator
         ; test_case "schedule create with unreadable credential answers 503" `Quick

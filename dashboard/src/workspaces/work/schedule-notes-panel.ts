@@ -8,7 +8,7 @@ import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { uuidV7 } from '../../lib/uuid'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
-import { confirmsScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
+import { addScheduleNote, confirmsScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
 import { callMcpToolViaCore } from './types'
 
 const authorLabel: Record<ScheduleActorKind, string> = {
@@ -104,8 +104,8 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
       outstanding.value = retry
         ? outstanding.peek().map(entry => entry === retry ? send : entry)
         : [...outstanding.peek(), send]
-      const result = await callMcpToolViaCore('masc_schedule_note_add', { ...target, body, submission_id: send.id })
-      const saved = result.ok && confirmsScheduleNote(result.value.parsed, scheduleId, body)
+      const result = await addScheduleNote({ ...target, body, submission_id: send.id })
+      const saved = result.ok && confirmsScheduleNote(result.value, scheduleId, body)
       // A refusal on a retry says nothing about the first write. A late reply
       // can retire that send even if this panel is no longer mounted.
       const refused = !result.ok && refusedScheduleNote(result.error)

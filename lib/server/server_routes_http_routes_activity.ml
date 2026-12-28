@@ -48,18 +48,21 @@ let activity_result_json_with_tool_result result =
 
 type schedule_write_tool =
   | Schedule_create
+  | Schedule_note_add
   | Schedule_update
   | Schedule_lane_act_create
   | Schedule_lane_act_update
 
 let schedule_write_tool_name = function
   | Schedule_create -> "masc_schedule_create"
+  | Schedule_note_add -> "masc_schedule_note_add"
   | Schedule_update -> "masc_schedule_update"
   | Schedule_lane_act_create -> "masc_schedule_lane_act_create"
   | Schedule_lane_act_update -> "masc_schedule_lane_act_update"
 ;;
 
 let schedule_write_handler = function
+  | Schedule_note_add -> Tool_schedule.handle_note_add
   | Schedule_create ->
     fun ~keeper_caller ~tool_name ~start_time ctx args ->
       Tool_schedule.handle_create ~keeper_caller ~tool_name ~start_time ctx args
@@ -85,10 +88,10 @@ let schedule_failure_status result =
   | None -> `Bad_request
 ;;
 
-(* A create answers 201 and a replacement 200. *)
+(* A note send may return an existing row. Its receipt is the same in both cases. *)
 let schedule_write_success_status = function
   | Schedule_create | Schedule_lane_act_create -> `Created
-  | Schedule_update | Schedule_lane_act_update -> `OK
+  | Schedule_note_add | Schedule_update | Schedule_lane_act_update -> `OK
 ;;
 
 (* Who a schedule route is acting for. [with_tool_actor_auth] admits a
@@ -115,25 +118,34 @@ let handle_schedule_write_request
       body_str
   =
   try
+    let tool_name = schedule_write_tool_name schedule_tool in
+    let start_time = Tool_timing.start () in
     let ( let* ) r f =
       match r with
       | Ok value -> f value
       | Error (Bad_request_detail message) ->
-        respond_json_value_with_cors ~status:`Bad_request request reqd
-          (activity_result_json ~ok:false ~message)
+        let body =
+          match schedule_tool with
+          | Schedule_note_add ->
+            activity_result_json_with_tool_result
+              (Tool_result.make_err ~tool_name ~start_time
+                 ~class_:Tool_result.Workflow_rejection
+                 ~effect_disposition:Tool_result.Proven_pre_effect message)
+          | Schedule_create | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update ->
+            activity_result_json ~ok:false ~message
+        in
+        respond_json_value_with_cors ~status:`Bad_request request reqd body
     in
     let* raw_args =
       try Ok (Yojson.Safe.from_string body_str) with
       | Yojson.Json_error message ->
         Error (Bad_request_detail ("Invalid JSON: " ^ message))
     in
-    let tool_name = schedule_write_tool_name schedule_tool in
     let* args =
       validate_tool_args ~tool_name raw_args
       |> Result.map_error (fun message -> Bad_request_detail message)
     in
     let config = Mcp_server.workspace_config state in
-    let start_time = Tool_timing.start () in
     let keeper_refusal =
       match schedule_tool with
       | Schedule_create ->
@@ -145,7 +157,7 @@ let handle_schedule_write_request
          | Keeper_tool_access.Judged_keeper (_ : Keeper_id.Keeper_name.t)
          | Keeper_tool_access.Judged_timeline (_ : Keeper_tool_access.timeline_target)
          | Keeper_tool_access.No_keeper_named -> None)
-      | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update -> None
+      | Schedule_note_add | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update -> None
     in
     match keeper_refusal with
     | Some refusal ->
@@ -176,14 +188,21 @@ let handle_schedule_write_request
         args
     in
     let ok = Tool_result.is_success result in
-    let message = Tool_result.message result in
     let status =
       if ok
       then schedule_write_success_status schedule_tool
       else schedule_failure_status result
     in
-    respond_json_value_with_cors ~status request reqd
-      (activity_result_json_with_data ~ok ~message ~data:(Tool_result.data result))
+    let body =
+      match schedule_tool with
+      | Schedule_note_add ->
+        (* A refusal and a lost receipt need different retry decisions. *)
+        activity_result_json_with_tool_result result
+      | Schedule_create | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update ->
+        activity_result_json_with_data ~ok ~message:(Tool_result.message result)
+          ~data:(Tool_result.data result)
+    in
+    respond_json_value_with_cors ~status request reqd body
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -514,6 +533,15 @@ let add_routes router =
             let keeper_caller = Server_auth_context.keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_create ~state
+                 ~caller ~keeper_caller ~request reqd))
+  (* A dashboard note names the same authenticated actor as a schedule.
+     MCP calls keep their own caller classification. *)
+  |> Server_route.post (Server_route.Tool_actor { tool_name = schedule_write_tool_name Schedule_note_add })
+       "/api/v1/tools/masc_schedule_note_add" (fun state agent_name request reqd ->
+            let caller = schedule_caller ~agent_name in
+            let keeper_caller = Server_auth_context.keeper_caller () in
+            Http.Request.read_body_async reqd
+              (handle_schedule_write_request ~tool:Schedule_note_add ~state
                  ~caller ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_update" }) "/api/v1/tools/masc_schedule_update" (fun state agent_name request reqd ->
             let caller = schedule_caller ~agent_name in

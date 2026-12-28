@@ -10,8 +10,8 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.ct-document > div[hidden], .ct-conversation-history[hidden] { display: none; }
-.ct-document-head, .ct-data-tools, .ct-plot-tools, .ct-conversation-toggle,
+.ct-document > div[hidden] { display: none; }
+.ct-document-head, .ct-data-tools, .ct-plot-tools,
 .ct-plot-tools button, .ct-picture button, .ct-source {
   display: flex;
   align-items: center;
@@ -40,7 +40,7 @@
 .ct-callout[data-tone="bad"] { --ct-note: var(--err-fg); background: var(--err-soft); }
 .ct-callout strong { color: var(--ct-note); }
 .ct-callout p:first-child { margin: 0; }
-.ct-document-head button, .ct-source, .ct-picture button, .ct-picture a, .ct-conversation-toggle {
+.ct-document-head button, .ct-source, .ct-picture button, .ct-picture a {
   color: var(--info-fg);
   cursor: pointer;
   font-size: var(--fs-13);
@@ -116,15 +116,7 @@
   cursor: pointer;
 }
 .ct-plot-tools button[aria-pressed="true"] { background: var(--bg-2); color: var(--ct-ink); font-weight: 600; }
-.ct-view .ct-conversation { border-top: 1px solid var(--ct-rule); }
-.ct-conversation-toggle { flex-wrap: wrap; margin-inline-start: 5.8rem; padding: var(--sp-1) 0 var(--sp-3); }
-.ct-conversation-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-.ct-conversation-history {
-  margin: 0 0 var(--sp-3) var(--sp-2);
-  border-inline-start: 2px solid var(--ct-rule);
-  padding-inline-start: var(--sp-2);
-}
-.ct-document :is(button, a, input, select, summary):focus-visible, .ct-conversation-toggle:focus-visible {
+.ct-document :is(button, a, input, select, summary):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -132,8 +124,7 @@
 .ct-record-files summary, .ct-document summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
 .ct-cell :is(.ct-document, .ct-record-files),
 .ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files) { grid-column: 1 / -1; }
-.ap-shell[data-mobile="true"] :is(.ct-conversation-toggle, .ct-document button, .ct-data-tools input, .ct-number-order select) { min-height: 44px; }
-.ap-shell[data-mobile="true"] .ct-conversation-toggle { margin-inline-start: 0; }
+.ap-shell[data-mobile="true"] :is(.ct-document button, .ct-data-tools input, .ct-number-order select) { min-height: 44px; }
 @container (max-width: 22rem) {
   .ct-data-tools input { flex: 1; }
   .ct-number-order { flex-basis: 100%; }

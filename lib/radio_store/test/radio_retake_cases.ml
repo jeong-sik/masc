@@ -101,6 +101,7 @@ let during_recording ~sw db =
   let attempt = ref None in
   let clock = ref 111. in
   let now () = !clock in
+  let retry_seconds () = Alcotest.fail "a displaced or settled take needs no retry setting" in
   let compete () =
     let result = Retakes.run station ~now ~retry_seconds original
         (fun _ -> Alcotest.fail "two recordings overlapped") in
@@ -147,6 +148,35 @@ let superseded db =
   Eio_mock.Backend.run_full (fun env ->
     Eio.Time.with_timeout_exn env#clock 1. (fun () ->
       Eio.Switch.run (fun sw -> during_recording ~sw db)))
+
+let during_settings_read db =
+  let station, invitation = start db in
+  let approve at = ignore (accepted (decide station invitation at)) in
+  approve 110.;
+  let clock = ref 111. and reads = ref 0 in
+  let settings () =
+    incr reads;
+    clock := 112.;
+    approve !clock;
+    retry_seconds () in
+  let first = only station !clock in
+  let run = Retakes.run station ~now:(fun () -> !clock) ~retry_seconds:settings first
+      (fun _ -> Ok (Retakes.Retry "before reapproval")) in
+  Alcotest.(check bool) "nothing queued" false (ok run);
+  Alcotest.(check int) "one settings read" 1 !reads;
+  let fresh = only station !clock in
+  refusal "the old failure did not delay the new approval" station fresh None;
+  (* Repeating an approval without feedback keeps the original decision.
+     Readiness is observable by claiming it again before the delay ends. *)
+  Alcotest.(check bool) "the stored approval was not rewritten" true
+    (first.version = fresh.version);
+  let again = Retakes.run station ~now:(fun () -> !clock) ~retry_seconds:settings fresh
+      (fun active ->
+        let current = ok (Database.snapshot db (Retakes.current active)) in
+        Alcotest.(check bool) "the retry owns the approved script" true current;
+        Ok Retakes.Settled) in
+  Alcotest.(check bool) "immediately recordable" true (ok again);
+  Alcotest.(check int) "no delay needed after settling" 1 !reads
 
 let before_reopen db =
   let station, invitation = start db in

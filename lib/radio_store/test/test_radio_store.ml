@@ -858,6 +858,12 @@ let () =
         case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
           using state (Radio_curation_cases.recommend ~home:state)) ];
       "invitation", [
+        station "a guest who received the preview is not invited again" Radio_invitation_cases.preview_received;
+        station "a pending preview moves to the cue only once" Radio_invitation_cases.preview_moved;
+        station "no connected output preserves the original guest" Radio_invitation_cases.no_line;
+        station "a guest declined before the question aired" Radio_invitation_cases.early_decline;
+        station "a different speaker cannot be announced as the guest" Radio_invitation_cases.changed_speaker;
+        station "the answer and its notice commit together" Radio_invitation_cases.guest_answer;
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
@@ -878,6 +884,7 @@ let () =
       "approved recordings", [
         station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
         station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;
+        station "a decision changed during the settings read" Radio_retake_cases.during_settings_read;
         case "reopening the station retains approval but not the retry delay" (fun ~state ~file:_ ->
           using state Radio_retake_cases.before_reopen;
           using state Radio_retake_cases.reopened);

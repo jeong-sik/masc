@@ -883,6 +883,33 @@ disable new calls. End existing calls in the browser.
    local monitor. The microphone stays closed. Neither speaker can send
    requests, queue a segment or interrupt the station.
 
+### Following a listener request
+
+Open **My requests** on the receiver that sent the request. Each channel
+has its own list. The station checks the actual reply or recording linked
+to each receipt. A different listener's request for the same song stays
+separate. Queued pieces can be withdrawn, and a song that started can
+still be interrupted. The list refreshes while it is open and visible.
+
+**Replay this reply** opens just the finished public line. **Back to live**
+returns to the channel. The station rechecks publication and the recording
+when you open it. A withdrawn line, news bulletin, song, expired recording
+or off-air answer has no replay button. The OCaml listener can report the
+airing but does not offer a recording until it serves the replay routes.
+
+An unconfirmed entry means the browser saved the attempt but cannot
+confirm acceptance. Refreshing the list cannot send a request. Only
+attempts saved by this receiver version appear. **Clear history** removes
+this channel's list in this browser. It leaves submitted requests at the
+station and unresolved retry IDs in the form.
+
+The browser keeps random submission IDs, a keyed channel lookup and local
+attempt times in IndexedDB. Treat submission IDs as private. Anyone with
+access to this browser profile may read the list. Use HTTPS or loopback.
+`POST /request/status` accepts a channel and up to 100 submission IDs in
+the JSON body. A missing or wrong-channel ID gives a null entry. The
+response omits IDs used for access, listener names and messages.
+
 ### Retrying a listener request
 
 Before sending, the receiver reserves a random submission ID in IndexedDB.

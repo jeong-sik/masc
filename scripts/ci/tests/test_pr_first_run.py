@@ -256,7 +256,7 @@ class CompiledRunTests(unittest.TestCase):
     built = {**job(name="type-check"), "steps": [compiler, publish]}
     upload = {"name": file, "expired": False, "digest": digest}
 
-    def source(self, *, peer: int = 7, extra_runs: int = 0, extra_jobs: int = 0,
+    def source(self, *, peer: int = 7, radio: bool = False, extra_runs: int = 0, extra_jobs: int = 0,
                extra_artifacts: int = 0, attributes: Mapping[str, object] | None = None,
                jobs: list[dict[str, object]] | None = None,
                artifacts: list[dict[str, object]] | None = None) -> str:
@@ -278,7 +278,8 @@ class CompiledRunTests(unittest.TestCase):
             path = Path(tmp, self.file)
             path.write_bytes(self.data)
             args = [str(SCRIPT), "--merge", MERGE, "--run-number", "8", "--repo", REPO,
-                    "--ref", REF, "--since", SINCE, "--head", self.head, "--compiled", str(path)]
+                    "--ref", REF, "--since", SINCE, "--head", self.head, "--compiled", str(path),
+                    "--radio-programs", "true" if radio else "false"]
             output = StringIO()
             with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(page)),
                   patch("subprocess.check_output", side_effect=api), redirect_stdout(output)):
@@ -291,6 +292,24 @@ class CompiledRunTests(unittest.TestCase):
         self.assertEqual(self.source(attributes=run(7, "completed", "success")), "107")
         marker = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
         self.assertEqual(self.source(jobs=[selected("skipped"), marker, self.built]), "107")
+
+    def test_radio_requires_the_program_tests_in_the_same_completed_build(self) -> None:
+        programs = job(name="Run the radio add-on's tests with this commit's programs")
+        steps = [self.compiler, self.publish]
+        tested = {**self.built, "steps": [*steps, programs]}
+        records = [selected(), job(), tested]
+        self.assertEqual(self.source(radio=True, jobs=records), "107")
+        self.assertEqual(self.source(radio=True, peer=9, jobs=records), "109")
+        self.assertEqual(self.source(radio=True, jobs=records,
+                                     artifacts=[{**self.upload, "digest": "sha256:other"}]), "")
+        for unproven in ([], [programs, programs], [{**programs, "conclusion": "skipped"}],
+                         [{**programs, "status": "in_progress", "conclusion": None}],
+                         [{**programs, "conclusion": "failure"}], [{**programs, "conclusion": "cancelled"}],
+                         [job(name="Run the radio add-on web tests")]):
+            with self.subTest(steps=unproven):
+                build = {**self.built, "steps": [*steps, *unproven]}
+                self.assertEqual(self.source(radio=True, jobs=[selected(), job(), build]), "")
+        self.assertEqual(self.source(radio=True, jobs=[selected(), job(), {**tested, "run_attempt": 2}]), "")
 
     def test_wrong_source_and_incomplete_pages_require_compiling(self) -> None:
         for attributes in ({"head_sha": OTHER_MERGE}, {"head_repository": {"full_name": "fork/repo"}},

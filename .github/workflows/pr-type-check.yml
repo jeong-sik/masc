@@ -742,6 +742,18 @@ jobs:
         with:
           install-flags: --with-test
 
+      # A pinned version can have several wheels. Record the one pip installed
+      # before comparing the inputs of two builds of the same stack.
+      - name: Install the radio program test dependencies
+        if: needs.changes.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          "$RUNNER_TEMP/radio-venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --report "$RUNNER_TEMP/radio-install.json" \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+
       # A second job still installs its own dependencies. A new runner
       # image, different packages, lookup errors or a failed build all
       # require the actual compiler. Never share a queued type-check.
@@ -753,6 +765,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ needs.changes.outputs.suite_since }}
+          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_web }}
         shell: bash
         run: |
           set -euo pipefail
@@ -766,6 +779,17 @@ jobs:
             opam list --installed --short --columns=package,source-hash,vc-ref --color=never
             opam exec -- ocamlc -config
             opam exec -- dune --version
+            if [[ "$RADIO_PROGRAMS" == true ]]; then
+              python3 -VV
+              jq -ces '
+                if length != 1 then error("Expected one pip report") else .[0] end |
+                {python: .environment.python_full_version, pip: .pip_version,
+                 wheels: ([.install[].download_info.archive_info.hashes.sha256] | sort)} |
+                if ([.python, .pip] | all(type == "string" and length > 0)) and
+                   (.wheels | length > 0 and all(type == "string" and test("^[0-9a-f]{64}$")))
+                then . else error("Incomplete radio dependencies") end
+              ' "$RUNNER_TEMP/radio-install.json"
+            fi
           } > "$inventory"
           sha256sum < "$inventory" > "$RUNNER_TEMP/stack-dune-inputs.sha256"
 
@@ -777,6 +801,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ needs.changes.outputs.suite_since }}
+          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_web }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -784,10 +809,14 @@ jobs:
           peer="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
             | python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
               --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" --head "$HEAD_SHA" \
-              --compiled "$RUNNER_TEMP/stack-dune-inputs.sha256")"
+              --compiled "$RUNNER_TEMP/stack-dune-inputs.sha256" --radio-programs "$RADIO_PROGRAMS")"
           if [[ "$peer" =~ ^[1-9][0-9]*$ ]]; then
             printf 'Verified the completed `dune build @check` for `%s` and these dependencies in %s/%s/actions/runs/%s.\n' \
               "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$peer" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$RADIO_PROGRAMS" == true ]]; then
+              echo "The same build passed the radio program tests with matching Python and wheel inputs." >> "$GITHUB_STEP_SUMMARY"
+              echo "radio_verified=true" >> "$GITHUB_OUTPUT"
+            fi
             echo "verified=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -822,7 +851,7 @@ jobs:
       # they ask whichever program is installed. A skip fails the step, as it
       # does for the radio web tests in `changes`.
       - name: Run the radio add-on's tests with this commit's programs
-        if: needs.changes.outputs.radio_web == 'true'
+        if: needs.changes.outputs.radio_web == 'true' && (steps.compiled.outcome != 'success' || steps.compiled.outputs.radio_verified != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -833,11 +862,7 @@ jobs:
           ln -s "$PWD/_build/default/bin/masc_addon_worker.exe" "$RUNNER_TEMP/radio-bin/masc-addon-worker"
           ln -s "$PWD/_build/default/lib/radio_store/test/radio_store_driver.exe" "$RUNNER_TEMP/radio-bin/radio-store-driver"
           export PATH="$RUNNER_TEMP/radio-bin:$PATH"
-          python3 -m venv "$RUNNER_TEMP/radio-venv"
-          python="$RUNNER_TEMP/radio-venv/bin/python"
-          "$python" -m pip install --quiet --disable-pip-version-check \
-            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          bash scripts/ci/run-radio-tests.sh programs "$python"
+          bash scripts/ci/run-radio-tests.sh programs "$RUNNER_TEMP/radio-venv/bin/python"
 
   rocq-proofs:
     needs: [changes]

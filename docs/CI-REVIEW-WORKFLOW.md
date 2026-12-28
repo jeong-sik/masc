@@ -278,8 +278,14 @@ with those of the job that finished first. GitHub reports the digest of
 the single uncompressed input file. The job reads only artifact metadata.
 
 Both the earlier job and its actual `dune build @check` step must have
-succeeded. The second job links that run in its summary and can omit only
-the repeated compilation. It still runs any selected radio program tests.
+succeeded. The second job links that run in its summary. When the PR
+selects the radio program tests, each job first installs the pinned wheels.
+The jobs also compare Python and pip versions and the sorted hashes of the
+wheels that pip installed. Only the same completed build with one successful
+radio program test step can supply both results. A missing, skipped or
+unfinished step means the second job compiles and runs the tests itself.
+The radio web tests in `changes` still run separately.
+
 An incomplete lookup, a missing or different input file, a retry, or a
 third run means compiling again. A reused check cannot supply another
 result. A failed build or a runner with different system packages can

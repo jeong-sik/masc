@@ -42,7 +42,7 @@ export function BoardAudience(props: {
       return html`
         ${names.map(({ address, label }) => html`<span key=${address}
           className="kn-badge kn-badge--info kn-board-reader">${label}</span>`)}
-        ${props.lookup && html`<${BoardReaderLookup} matched=${names.some(n => readers?.has(n.address))} />`}
+        ${props.lookup && html`<${BoardReaderLookup} targets=${audience.targets} />`}
       `
     }
     case 'BoardAudienceBroadcast':

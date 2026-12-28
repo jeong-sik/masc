@@ -91,15 +91,18 @@ let lookup shelf db ~now ~activity ~whole id =
     Some (item, details)
 
 let recent shelf db ~channel ~now ~activity =
-  (* Limit starts first. A missing credit must not move the third
-     song into the conversation. Never use a changed catalogue credit
-     to describe what the listener heard. *)
+  (* A missing catalogue entry leaves the start in place with a null
+     track_id. Choose the starts before either join can discard a song. *)
   let* rows = Database.rows db
-      ("SELECT " ^ columns ^ ",s.started_at,c.artist,c.title FROM segments s \
-        JOIN tracks t ON t.id=s.track_id " ^ links ^
+      ("WITH recent AS (\
+          SELECT id,track_id,started_at,start_seq FROM segments \
+          WHERE channel=? AND kind='track' AND status IN ('finished','playing') \
+            AND started_at BETWEEN ? AND ? AND start_seq>0 \
+          ORDER BY start_seq DESC LIMIT 2) \
+        SELECT " ^ columns ^ ",s.started_at,c.artist,c.title \
+        FROM recent s JOIN tracks t ON t.id=s.track_id " ^ links ^
        "LEFT JOIN track_air_credits c ON c.segment_id=s.id \
-        WHERE s.channel=? AND s.kind='track' AND s.status IN ('finished','playing') \
-          AND s.started_at BETWEEN ? AND ? AND s.start_seq>0 ORDER BY s.start_seq DESC LIMIT 2")
+        ORDER BY s.start_seq DESC")
       [ Db.text channel; Db.real (now -. 3600.); Db.real now ] (fun row ->
         let* item = track row in
         let* started = Db.real_at row 5 in

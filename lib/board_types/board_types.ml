@@ -307,6 +307,17 @@ type post = {
   attachment_ids: string list; (* Canonical att_<64hex> ids; absent key on read = [] *)
 }
 
+let supports_direct_submission (post : post) =
+  match post.visibility with
+  | Public | Internal | Unlisted -> false
+  | Direct ->
+    match post.post_kind with
+    | System_post | Automation_post -> false
+    | Human_post ->
+      match post.audience with
+      | Some (Targets (_ :: _)) -> true
+      | Some (Targets [] | Thread_participants | Broadcast | Discoverable) | None -> false
+
 let record_author_change post =
   { post with author_change_id = Some (Author_change_id.generate ()) }
 

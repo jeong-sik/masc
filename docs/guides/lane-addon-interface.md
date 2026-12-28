@@ -125,6 +125,7 @@ The three-field `ask` variant remains supported for existing workers.
 | Inspect automation | List `outlets` on the catalogue with each output's `port` and `label`. **연결과 설정 → 연결 확인** traces saved cables from this installation and run. The last signal is for a cable. Check the individual run for delivery. |
 | Read a reference | Set `library.reader` to `masc.lane.workshop.reference.v1`. Resolve an exact key on the worker's public index and return plain text over `workshop_reference_v1`. |
 | Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. The question also works with submission off when `dry` is true and the service and upload are both disabled. |
+| Ask for new approaches after writing feedback | Offer the private replan capability on the paused proposal. A person reviews the text and the cost separately. Reopening an existing pair stays free. |
 | Review a finished page | Associate its `ask_id` and preview revision with the run. Keep a publication question separate from the plan. Display the current checks and submission receipt independently of past findings. |
 | Compare readings and request a change | Give the run a journal pointer and explicitly allowed controls. `workshop_journal_v1` reads one revision. `workshop_followup_v1` checks the observed sequence again before doing work. |
 
@@ -134,6 +135,29 @@ The generic action form omits these commands. Use another name for an unrelated 
 
 The private reads use the authenticated operator endpoint and require an administrator in the same origin.
 They are loaded on demand. Keep the first reader's answers, handoff details and image bytes out of shared observation rows.
+
+### A written response to a proposal
+
+Writing closes the card. An installation can offer replanning on a `planning` run with an unselected pair,
+an unchanged catalogue, `written_reply: "save_and_pause"`, `opinion_saved: true`, and `show_plans` in the controls.
+While the decision is paused, omit the card IDs and advertise
+`replan: {schema: "masc.lane.workshop.replan.v1", sequence, scope: "external_review_planning"}`.
+The sequence must match the controls. Keep the actual feedback private.
+
+All three operations use the same authenticated operator port and current instance.
+
+1. Opening the editor calls `workshop_journal_v1` with `operation: "plan_opinion"`, `run` and `expected_seq`.
+   Return the saved `opinion` with the journal schema, run and sequence. This is a read.
+2. Only an explicit planning decision calls `workshop_replan_v1` with `operation: "request"`, `run`, `expected_seq`,
+   `request_id`, edited `note` and `confirm: "external_review_planning"`. Check the sequence and record the request
+   ID with its effect. The response carries the replan schema, run, expected sequence, request ID and `stage: "brief"`.
+   Return new proposals to the human for a separate production choice.
+3. If delivery is uncertain, read the same tool with `operation: "receipt"` and only the three identifiers.
+   The lookup cannot launch work. Missing evidence leaves the outcome uncertain. Both reads should declare the
+   `reads_only` observation effect.
+
+### Revising a finished page
+
 Only a revision or resume requests new production. A fresh confirmation describes its model and submission scope.
 If the submission setting changes, the dashboard keeps the worker's other actions available, including stop.
 A newer observation invalidates the confirmation. The operator can reopen an unsent revision and review its text again.

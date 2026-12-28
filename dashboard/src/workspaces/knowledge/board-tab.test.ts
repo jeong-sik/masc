@@ -2290,6 +2290,49 @@ describe('a new post', () => {
     expect(submissionId(2)).not.toBe(submissionId(0))
   })
 
+  it.each(['confirmed', 'lost'] as const)('recovers the first Direct send after a second reply is %s', async secondReply => {
+    await composeDirect()
+    write(destination(), 'ops')
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const first = board.posts[0]
+    const firstId = submissionId(0)
+
+    if (secondReply === 'confirmed') board.instead.delete(direct)
+    write(title(), 'Second @a-team')
+    board.directRecipients = ['bob', 'carol']
+    press(checkReaders())
+    press(await confirm())
+    if (secondReply === 'lost') {
+      await recover()
+      board.instead.delete(direct)
+    } else {
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(body(), '@bob review these counts')
+      write(destination(), 'ops')
+    }
+
+    write(title(), 'For @a-team')
+    const check = await recover()
+    press(check)
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.variablesOf(preview)).toHaveLength(2)
+    expect(board.variablesOf(direct)).toHaveLength(3)
+    expect(board.variablesOf(direct)[2]).toEqual({ input: {
+      title: 'For @a-team', body: '@bob review these counts', hearth: 'ops', confirmedTargets: ['alice', 'bob'],
+      submission: { id: firstId, mode: 'RECOVER' },
+    } })
+    expect(board.posts).toHaveLength(3)
+    expect(board.posts).toContain(first)
+  })
+
   it('keeps recovery read-only until a missing post is explicitly started over', async () => {
     await composeDirect()
     board.instead.set(direct, () => failing())

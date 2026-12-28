@@ -140,7 +140,7 @@ export function BoardPostComposer(props: {
       if (error !== undefined) return uncertain(error)
       switch (answer.__typename) {
         case 'BoardPostCreated':
-          direct.forget()
+          if (recovery) direct.forget(recovery.input.submission.id)
           pushShellToast(recovery ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
           if (revision.current === submitted) {
             setDraft(null)
@@ -258,7 +258,7 @@ export function BoardPostComposer(props: {
       ${recovery && html`
         <${DirectRecovery} recovery=${recovery} busy=${sending} check=${() => send('recover')}
           startOver=${() => {
-            direct.forget()
+            direct.forget(recovery.input.submission.id)
             change({ readers: unchecked(chosen) })
           }} />
       `}

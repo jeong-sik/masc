@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { resizeDashboard } from './theme-inspection.mjs'
+import { checkWorkspace } from './theme-music-workspace.mjs'
+import { checkPassages } from './theme-music-passage.mjs'
+import { checkVoiceWindows } from './theme-music-voice.mjs'
+import { checkEngraving } from './theme-music-engraving.mjs'
+import { checkPerformance } from './theme-music-performance.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -37,22 +42,31 @@ function openGp(modules) {
   document.body.append(host)
   const results = { imports: 0 }
   const drawnWidths = new WeakMap()
+  const transport = {}
+  const comparisons = { projects: [], opened: [] }
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
     score: load, encode, remember(id) { modules.opened = id }, recall() {},
     createPlayer(listener) {
       return {
-        async play(make, wish) {
+        setMastering(settings) { results.master = settings },
+        async play(make, wish, tick) {
+          transport.place = listener.place
+          transport.tick = tick
+          transport.loop = wish.repeat
+          transport.countIn = wish.countIn
           const output = midiSourcePattern(importMidiSource(await make()))
+          transport.previewPitches = output.notes.map(note => note.pitch)
           results.attacks = output.notes.length
           if (wish.repeat) results.loop = wish.repeat
+          if (wish.practice) results.training = { from: wish.speed, ...wish.practice, repeat: wish.repeat }
           listener.began()
         },
         stop() {}, change() {}, move() {}, close() {},
       }
     },
-    drawScore(target, score, index, profile, visit, fragment) {
+    drawScore(target, score, index, profile, visit, fragment, view) {
       const settings = new engine.Settings()
       settings.core.engine = 'svg'
       settings.core.useWorkers = false
@@ -61,7 +75,8 @@ function openGp(modules) {
         profile === 'score' ? engine.StaveProfile.Score : engine.StaveProfile.ScoreTab
       settings.display.scale = 0.9
       settings.display.stretchForce = 0.9
-      if (visit) settings.display.justifyLastSystem = true
+      if (visit) settings.display.lastSystemFillThreshold = 0
+      view?.configure(settings)
       const palette = getComputedStyle(target)
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
       for (const [role, variable] of Object.entries({
@@ -89,7 +104,7 @@ function openGp(modules) {
       renderer.partialRenderFinished.on(draw)
       renderer.renderFinished.on(draw)
       try {
-        renderer.renderScore(score, [index])
+        renderer.renderScore(score, view?.tracks ?? [index])
         for (const bar of score.masterBars) {
           const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
           if (!bounds) continue
@@ -101,8 +116,13 @@ function openGp(modules) {
       } finally { renderer.destroy() }
     },
     async command(request) {
-      if (request.op === 'list') return { projects: [song] }
-      if (request.op === 'open') return song
+      if (request.op === 'list') return { projects: [song, ...comparisons.projects.map(({ id, title, kind }) => ({ id, title, kind }))] }
+      if (request.op === 'open') {
+        const match = comparisons.projects.find(item => item.id === request.id)
+        if (!match) return song
+        comparisons.opened.push(match.id)
+        return match
+      }
       if (request.op !== 'import') throw new Error('Unexpected command ' + request.op)
       if (request.gpCopy !== true) throw new Error('Missing project copy title')
       const saved = load(Uint8Array.from(atob(request.data), ch => ch.charCodeAt(0)))
@@ -114,7 +134,7 @@ function openGp(modules) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, drawnWidths, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  return { host, close, results, drawnWidths, transport, comparisons, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {
@@ -313,21 +333,152 @@ async function checkSheetResize(page, app, selector) {
   console.info('GP sheet widths', selector, widths)
 }
 
-export async function checkGpEditor(page, url, directory, size) {
+// Send a constant half-scale signal through the browser's Web Audio graph.
+// Only the device provider is replaced. No real capture request is made.
+async function checkLineInput(page, dialog, path) {
+  const input = await page.evaluateHandle(() => {
+    const prior = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const context = new AudioContext()
+    const out = context.createMediaStreamDestination()
+    const signal = context.createConstantSource()
+    signal.offset.value = 0.5
+    signal.connect(out)
+    signal.start()
+    const devices = Object.assign(new EventTarget(), {
+      enumerateDevices: async () => [],
+      async getUserMedia() {
+        await context.resume()
+        return out.stream
+      },
+    })
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices })
+    const track = out.stream.getAudioTracks()[0]
+    return { track, async close() {
+      if (prior) Object.defineProperty(navigator, 'mediaDevices', prior)
+      else delete navigator.mediaDevices
+      signal.stop()
+      track.stop()
+      await context.close()
+    } }
+  })
+  try {
+    await dialog.locator('[data-mix-mode=input]').click()
+    await dialog.locator('[data-line=connect]').click()
+    await page.waitForFunction(() => {
+      const level = document.querySelector('.ms-gp-editor [data-line=level]')
+      return level && Math.abs(level.value - 20 * Math.log10(0.5)) < 0.1
+    }, undefined, { timeout: 8000 })
+    assert.equal(await dialog.locator('[data-line=monitor]').getAttribute('aria-pressed'), 'false')
+    await dialog.locator('[data-line=freeze]').click()
+    await dialog.screenshot({ path })
+    await dialog.locator('[data-mix-mode=automation]').click()
+    assert.equal(await input.evaluate(({ track }) => track.readyState), 'ended')
+    assert.equal(await dialog.locator('[data-line=monitor]').count(), 0)
+  } finally {
+    await input.evaluate(handle => handle.close())
+    await input.dispose()
+  }
+}
+
+async function checkMixer(page, app, dialog, pick, directory, size) {
+  const curve = key => dialog.locator('[data-curve="' + key + '"]')
+  await dialog.locator('[data-panel=mix]').click()
+  const handle = pick('divider')
+  await handle.focus()
+  await page.waitForFunction(() => document.querySelector('.ms-gp-editor [data-gp=divider]').hasAttribute('aria-valuenow'))
+  const height = Number(await handle.getAttribute('aria-valuenow'))
+  const panelHeight = (await pick('mix').boundingBox()).height
+  const scoreHeight = (await pick('paper').boundingBox()).height
+  await handle.press('Shift+ArrowUp')
+  assert(Number(await handle.getAttribute('aria-valuenow')) > height)
+  assert((await pick('mix').boundingBox()).height > panelHeight)
+  assert((await pick('paper').boundingBox()).height < scoreHeight)
+  await curve('value').fill('32')
+  await curve('linear').selectOption('ramp')
+  await curve('apply').click()
+  await curve('point').selectOption('')
+  await curve('value').fill('112')
+  await curve('position').fill('75')
+  await curve('apply').click()
+  const dot = curve('graph').locator('[data-mix-point="1"]')
+  assert.equal(await curve('point').locator('option').count(), 3)
+  if (size === 'desktop') {
+    await dot.scrollIntoViewIfNeeded()
+    const geometry = await dot.boundingBox()
+    const chart = await curve('graph').boundingBox()
+    await page.mouse.move(geometry.x + geometry.width / 2, geometry.y + geometry.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(chart.x + chart.width / 2, chart.y + chart.height / 2, { steps: 6 })
+    await page.mouse.up()
+    assert(Math.abs(Number(await curve('position').inputValue()) - 50) < 1)
+    assert(Math.abs(Number(await curve('value').inputValue()) - 64) < 2)
+  }
+  await dialog.screenshot({ path: join(directory, size + '-gp-mixer.png') })
+  await curve('kind').selectOption('sound')
+  await curve('position').fill('50')
+  await curve('program').selectOption('27')
+  await curve('apply').click()
+  assert.equal(await curve('point').locator('option').count(), 2)
+  await curve('kind').selectOption('pan')
+  await curve('position').fill('25')
+  await curve('value').fill('32')
+  await curve('apply').click()
+  await checkLineInput(page, dialog, join(directory, size + '-gp-input.png'))
+  const edits = size === 'desktop' ? 5 : 4
+  for (let i = 0; i < edits; i++) await pick('undo').click()
+  assert.equal(await pick('undo').isDisabled(), true)
+  await dialog.locator('[data-panel=practice]').click()
+  const practice = key => pick('practice').locator('[data-practice="' + key + '"]')
+  await pick('paper').press('Control+a')
+  await practice('from').fill('45')
+  await practice('target').fill('95')
+  await practice('step').fill('10')
+  await practice('times').fill('3')
+  await practice('run').click()
+  await page.waitForFunction(({ results }) => !!results.training, app)
+  assert.deepEqual(await app.evaluate(({ results }) => results.training), {
+    from: 45, target: 95, step: 10, repetitions: 3, repeat: { startTick: 0, endTick: 7680 },
+  })
+  await dialog.screenshot({ path: join(directory, size + '-gp-practice.png') })
+  await pick('repeat').click()
+  console.info(size, 'GP splitter, control points, instrument change, line input dismissal and speed training passed')
+}
+
+async function openStudy(page, url) {
   const modules = await page.evaluateHandle(gpModules, url)
   let app
-  const studio = page.locator('.gp-test-host')
-  const pick = name => studio.locator('[data-gp="' + name + '"]')
-  const action = name => studio.locator('[data-gp-action="' + name + '"]')
-  const control = name => studio.locator('[data-gp-field="' + name + '"]')
+  async function close() {
+    try {
+      if (app) await app.evaluate(({ close }) => close())
+    } finally {
+      await modules.evaluate(({ host }) => host?.remove())
+      await app?.dispose()
+      await modules.dispose()
+    }
+  }
   try {
     app = await modules.evaluateHandle(openGp)
-    await page.waitForFunction(({ host, opened }) => {
+    const ready = await page.waitForFunction(({ host, opened }) => {
       const message = host.querySelector('[data-el=message]').textContent
       if (opened === 'original' && host.querySelector('[data-el=score] svg')) return true
       if (message) throw new Error('Opening Study.gp: ' + message)
       return false
     }, modules)
+    await ready.dispose()
+    return { app, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+export async function checkGpEditor(page, url, directory, size, { prefix, serveScore }) {
+  const { app, close } = await openStudy(page, url)
+  const studio = page.locator('.gp-test-host')
+  const pick = name => studio.locator('[data-gp="' + name + '"]')
+  const action = name => studio.locator('[data-gp-action="' + name + '"]')
+  const control = name => studio.locator('[data-gp-field="' + name + '"]')
+  try {
     await checkSheetResize(page, app, '[data-el=score]')
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
@@ -340,6 +491,7 @@ export async function checkGpEditor(page, url, directory, size) {
       const title = await dialog.locator('header strong').boundingBox()
       assert(title.y >= button.y && title.y < button.y + button.height)
     }
+    await checkVoiceWindows(page, { url, prefix, serveScore, openStudy, download, directory, size })
     for (const index of [1, 0]) {
       // Read the painted symbol, independently of the editor's hit boxes.
       const target = await app.evaluate(({ blackHead, host }, i) => {
@@ -390,6 +542,12 @@ export async function checkGpEditor(page, url, directory, size) {
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
+    await checkPassages(page, app, dialog, pick, action, control, directory, size,
+      async () => importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), 'gp'))))
+    await checkEngraving(page, app, studio, dialog, pick, action, control, download, directory, size)
+    await checkPerformance(page, url, dialog, pick, action, control, download, directory, size)
+    await checkMixer(page, app, dialog, pick, directory, size)
+    await checkWorkspace(page, app, dialog, pick, action, control, download, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()
@@ -398,13 +556,5 @@ export async function checkGpEditor(page, url, directory, size) {
     for (const type of ['svg', 'png']) await download(page, studio.locator('[data-print=' + type + ']'), type)
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
-  } finally {
-    try {
-      if (app) await app.evaluate(({ close }) => close())
-    } finally {
-      await modules.evaluate(({ host }) => host?.remove())
-      await app?.dispose()
-      await modules.dispose()
-    }
-  }
+  } finally { await close() }
 }

@@ -1,6 +1,7 @@
 // Both timelines use source ticks. Playheads are DOM overlays so transport
 // updates leave the note canvases, keyboard focus and pointer captures alone.
 import { shifted } from './note-edits.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 const ROWS = 25
 const RULER = 25
@@ -99,14 +100,6 @@ function paint(canvas) {
   ctx.clearRect(0, 0, width, height)
   ctx.font = '10px "SFMono-Regular", Consolas, monospace'
   return { ctx, width, height }
-}
-// Sets an element's text in the text node it has. With a new node Chrome lays out
-// the whole page again, and beside a band's score that takes 30 ms: the song that
-// plays then runs out of sound.
-export function write(element, text) {
-  const node = element.firstChild
-  if (!node) element.append(text)
-  else if (node.data !== text) node.data = text
 }
 function button(text, label, fn) {
   const b = document.createElement('button')
@@ -320,8 +313,8 @@ export function arrangementView(root, ruler, palette, actions) {
       live.add(t.id)
       if (gridChanged || item.index !== index || item.track.notes !== t.notes) changed.push(item)
       Object.assign(item, { track: t, index })
-      write(item.number, String(index + 1).padStart(2, '0'))
-      write(item.select, t.name)
+      writeLabel(item.number, String(index + 1).padStart(2, '0'))
+      writeLabel(item.select, t.name)
       item.select.setAttribute('aria-label', t.name)
       item.mute.title = t.name + ' 음소거'
       item.mute.setAttribute('aria-label', item.mute.title)

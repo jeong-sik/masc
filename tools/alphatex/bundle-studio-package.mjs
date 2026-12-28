@@ -35,7 +35,10 @@ const notices = await Promise.all([...packages].map(async folder => {
   const { name, version, license } = JSON.parse(await readFile(join(folder, 'package.json'), 'utf8'))
   const notice = (await readdir(folder)).find(file => /^licen[cs]e(\.(md|txt))?$/i.test(file))
   const text = notice ? await readFile(join(folder, notice), 'utf8') : 'The package has no notice file.\n'
-  return `${name} ${version} (${license})\nhttps://www.npmjs.com/package/${name}/v/${version}\n\n${text.trim()}\n`
+  const change = name === '@coderline/alphatab'
+    ? '\nStudio change to the package above (MPL-2.0):\n' + await readFile(join(here, 'alphatab-studio.patch'), 'utf8')
+    : ''
+  return `${name} ${version} (${license})\nhttps://www.npmjs.com/package/${name}/v/${version}\n\n${text.trim()}\n${change}`
 }))
 files.push({ path: 'LICENSES.txt', contents: notices.sort().join(`\n${'-'.repeat(72)}\n\n`) })
 

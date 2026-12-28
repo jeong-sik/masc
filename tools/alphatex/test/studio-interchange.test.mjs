@@ -7,6 +7,9 @@ import { studioCommand } from '../studio-command.mjs'
 import { readScore } from '../score-reader.mjs'
 import { exporter } from '@coderline/alphatab'
 import { zip } from './zip-fixture.mjs'
+import { mixPath } from '../score-mix.mjs'
+import { midiSourcePattern } from '../midi-source.mjs'
+import { withScoreFiles } from '../score-archive.mjs'
 
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -17,6 +20,26 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
     <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><type>whole</type></note>
   </measure></part>
 </score-partwise>`
+
+test('reopening a Studio GP copy restores actual MIDI controller changes from its archive', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'masc-gp-mixer-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const { score } = readScore(':4 0.1 r 0.1 r')
+  const file = Buffer.from(new exporter.Gp7Exporter().export(score))
+  const name = 'Content/score.gpif'
+  const text = await withScoreFiles(file, read => read(name))
+  const row = { track: 0, bar: 0, position: 0.5, value: 31, linear: false, kind: 'pan' }
+  const payload = points => zip([{ name, text }, { name: mixPath, text: JSON.stringify(points) }]).toString('base64')
+  const create = data => studioCommand(root, { op: 'import', name: 'Mix.gp', gpCopy: true, data })
+  await assert.rejects(create(payload([{ ...row, bar: 2 }])))
+  const data = payload([row])
+  const { id } = await create(data)
+  const result = await studioCommand(root, { op: 'open', id })
+  assert.equal(result.source.data, data)
+  const events = midiSourcePattern(result.midi).events
+  assert.ok(events.some(e => e.tick === 1920 && e.kind === 'channel'
+    && (e.bytes[0] & 0xf0) === 0xb0 && e.bytes[1] === 10 && e.bytes[2] === 31))
+})
 
 test('only a GP copy accepts written harmony and maps the choice onto every performance', async t => {
   const root = await mkdtemp(join(tmpdir(), 'masc-gp-harmony-'))
@@ -31,15 +54,17 @@ test('only a GP copy accepts written harmony and maps the choice onto every perf
   const row = { index: 1, ...choice }
   const save = { ...original, gpCopy: true, gpHarmony: [row] }
   await assert.rejects(run({ ...original, gpHarmony: [row] }))
-  for (const gpHarmony of [[row, row], [{ ...row, index: 4 }], [{ ...row, chord: 'unknown' }]])
+  for (const gpHarmony of [[row, row], [{ ...row, index: 4 }], [{ ...row, chord: 'unknown' }], [{ ...row, scale: '1 5 4' }]])
     await assert.rejects(run({ ...save, gpHarmony }))
   assert.equal((await run({ op: 'list' })).projects.length, 0)
-  const { id } = await run(save)
-  const project = await run({ op: 'open', id })
-  assert.deepEqual(project.bars.map(bar => bar.index), [0, 1, 0, 1])
-  assert.deepEqual(project.sheet.sections, project.bars.filter(bar => bar.index === 1)
-    .map(bar => ({ startTick: bar.tick, endTick: bar.end, ...choice })))
-  assert.equal(project.source.data, data)
+  for (const harmony of [choice, { ...choice, scale: '1 2 b3 4 5 b7' }]) {
+    const { id } = await run({ ...save, gpHarmony: [{ index: row.index, ...harmony }] })
+    const project = await run({ op: 'open', id })
+    assert.deepEqual(project.bars.map(bar => bar.index), [0, 1, 0, 1])
+    assert.deepEqual(project.sheet.sections, project.bars.filter(bar => bar.index === row.index)
+      .map(bar => ({ startTick: bar.tick, endTick: bar.end, ...harmony })))
+    assert.equal(project.source.data, data)
+  }
 })
 
 test('the library can reopen each saved GP copy by its own title without renaming the score', async t => {

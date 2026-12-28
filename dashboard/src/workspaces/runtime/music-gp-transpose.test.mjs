@@ -97,6 +97,18 @@ it('changes a whole staff from a single selected bar, either retaining frets or 
   expect(heard(pitch)).toEqual(original)
 })
 
+it('keeps a sounding note within a shorter string set, including the exact last fret', () => {
+  const editor = guitar(':4 0.1 r r r')
+  const original = heard(editor)
+  const settings = { tuning: tunings.Bass, capo: 1, frets: 21, keep: 'pitch' }
+  editor.edit(retuneStaff(at, settings))
+  const copy = reopen(editor)
+  expect(tab(copy)).toEqual({ tuning: tunings.Bass, capo: 1, frets: 21 })
+  expect(heard(copy)).toEqual(original)
+  expect(note(copy)).toMatchObject({ string: 4, fret: 20, realValue: 64 })
+  expect(() => copy.edit(retuneStaff(at, { ...settings, frets: 20 }))).toThrow(/1마디/)
+})
+
 it('does not change the other staff when a track has two independent tunings', () => {
   const editor = open(String.raw`\track "Pair" {instrument 25}
     \staff {score tabs} \tuning (E4 B3 G3 D3 A2 E2) :4 0.6 r r r |
@@ -224,7 +236,7 @@ it('refuses incomplete edits, invalid settings, disconnected repeat marks and pe
   for (const anchor of [-1, 2]) expect(() => editor.edit(transposeWritten({ ...at, anchor }, 1))).toThrow()
   expect(() => editor.edit(transposeWritten({ ...at, bar: 1 }, 1))).toThrow()
   const original = { tuning: tunings.Guitar, capo: 0, keep: 'pitch' }
-  for (const change of [{}, { keep: 'wrong' }, { capo: -1 }, { tuning: tunings.Bass }, { capo: 128 }])
+  for (const change of [{}, { keep: 'wrong' }, { capo: -1 }, { tuning: [64, 59] }, { capo: 128 }])
     expect(() => editor.edit(retuneStaff(at, { ...original, ...change }))).toThrow()
   expect(editor.current).toBe(before)
   editor.edit((tree, score) => { field(gpPlace(tree, score, { ...at, bar: 1 }, 'bar').measure, 'SimileMark', 'Simple') })

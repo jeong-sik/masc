@@ -19,7 +19,7 @@ function changesText(source, { song, changes }, id) {
       ' → ' + row.to + ' + ' + row.length)].join('\n')
 }
 
-export function openMidiScore(host, { bridge, current, edit, closed }) {
+export function openMidiScore(host, { bridge, zip, current, edit, closed }) {
   const { ui, dialog } = midiScoreLayout(host)
   const view = host.ownerDocument.defaultView, engine = bridge.notationEngine
   let disposed = false, revision = 0, pending, width
@@ -123,7 +123,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
       try {
         const plan = controls.plan()
         const result = transcribeMidi(source, plan)
-        const { bytes, score } = writeGpScore(engine, result.song)
+        const { bytes, score } = writeGpScore({ engine, zip }, result.song)
         const index = result.song.tracks.findIndex(t => t.id === target.id)
         if (index < 0) throw new Error('미리 볼 악기를 선택하세요.')
         preview = { ...result, bytes, score, index, id: target.id, plan, opening: 0 }

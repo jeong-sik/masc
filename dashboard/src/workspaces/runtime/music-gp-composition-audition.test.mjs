@@ -20,7 +20,7 @@ const attacks = clip => clip.notes.map(n => [n.start, n.pitch])
 const channels = clip => clip.events.filter(e => e.kind === 'channel').map(e => e.bytes)
 function idea(current, pos = at) {
   const music = writtenMusic(current)
-  return music.insert(pos, { pitch: 66, string: 1, tick: music.state(pos).range.endTick })
+  return music.insert(pos, { pitch: 66, string: 1, tick: music.state(pos).nextTick })
 }
 
 it('auditions one note at the written tempo and duration with the active program and channel strip', async () => {
@@ -34,11 +34,11 @@ it('auditions one note at the written tempo and duration with the active program
   archive.edit(setAutomation(at, 'Tempo', 0, 75))
   archive.edit(setAutomation(second, 'Tempo', 0, 120))
   const { current } = archive, state = writtenMusic(current).state(at)
-  const here = heard(await writtenNote(current, at, { pitch: 67, tick: 0 }, state))
+  const here = heard(await writtenNote(current, at, { pitch: 67, tick: 0 }, state, archive))
   expect(here.notes).toMatchObject([{ pitch: 67, start: 0, duration: q / 2, velocity: 96 }])
   expect(here.events.map(tempoEvent).find(Boolean).micros).toBe(800000)
   expect(channels(here)).toEqual(expect.arrayContaining([[0xc0, 27], [0xb0, 7, 96], [0xb0, 10, 32]]))
-  const next = heard(await writtenNote(current, at, { pitch: 66, tick: state.range.endTick }, state))
+  const next = heard(await writtenNote(current, at, { pitch: 66, tick: state.nextTick }, state, archive))
   expect(next.notes).toMatchObject([{ pitch: 66, start: 0, duration: q }])
   expect(next.events.map(tempoEvent).find(Boolean).micros).toBe(500000)
   expect(channels(next)).toContainEqual([0xc0, 48])
@@ -133,7 +133,7 @@ it('sounds a proposed chord tone together with the existing note and leaves the 
 it('keeps percussion available as a passage without previewing a pitched suggestion on it', async () => {
   const archive = openGpArchive(String.raw`\track "Kit" \instrument percussion :4 38 r r r`, deps)
   const { current } = archive, state = writtenMusic(current).state(at)
-  await expect(writtenNote(current, at, { pitch: 66, tick: 0 }, state)).rejects.toThrow()
+  await expect(writtenNote(current, at, { pitch: 66, tick: 0 }, state, archive)).rejects.toThrow()
   const clip = heard(await writtenPassage(archive, at))
   expect(clip.notes).toMatchObject([{ start: 0, channel: 9, pitch: 38 }])
 })
@@ -143,8 +143,8 @@ it('rejects a displaced candidate, invalid note, changed selection and stale arc
   const { current } = archive, plan = idea(current), state = writtenMusic(current).state(at)
   const proposed = { tick: plan.tick, pitch: plan.pitch }
   for (const invalid of [{ pitch: 128 }, { tick: q }, { tick: plan.tick + 1 }, { tick: -1 }])
-    await expect(writtenNote(current, at, { ...proposed, ...invalid }, state)).rejects.toThrow()
-  await expect(writtenNote(current, second, proposed, state)).rejects.toThrow()
+    await expect(writtenNote(current, at, { ...proposed, ...invalid }, state, archive)).rejects.toThrow()
+  await expect(writtenNote(current, second, proposed, state, archive)).rejects.toThrow()
   await expect(writtenPassage(archive, { ...at, anchor: 2 })).rejects.toThrow()
   for (const invalid of [{ pitch: 67 }, { tick: 0 }, { move: at }, { change() {} }])
     await expect(writtenTransition(current, at, { ...plan, ...invalid }, deps)).rejects.toThrow()
@@ -153,7 +153,7 @@ it('rejects a displaced candidate, invalid note, changed selection and stale arc
   const other = openGpArchive(current.bytes, deps)
   archive.edit(setTrack(at, { volume: 12 }))
   for (const changed of [archive.current, other.current]) {
-    await expect(writtenNote(changed, at, proposed, state)).rejects.toThrow()
+    await expect(writtenNote(changed, at, proposed, state, archive)).rejects.toThrow()
     await expect(writtenTransition(changed, at, plan, deps)).rejects.toThrow()
   }
   expect(other.canUndo).toBe(false)

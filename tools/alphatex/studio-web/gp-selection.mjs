@@ -1,5 +1,7 @@
 import { copyWritten, deleteWritten, moveWritten, pasteWritten } from './gp-range.mjs'
 import { fillWritten, writtenCapacity } from './gp-capacity.mjs'
+import { maxCopies, pasteParts } from './gp-paste-options.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 export function selectedBars({ bar, anchor = bar }) {
   return { first: Math.min(bar, anchor), last: Math.max(bar, anchor) }
@@ -23,16 +25,17 @@ const labels = {
 }
 export function beatCount(node, score, pos) {
   const info = writtenCapacity(score, pos)
-  node.dataset.meter = info.status
-  node.textContent = info.usedText + ' / ' + info.capacityText + '박 · ' + labels[info.status]
-  node.title = '4분음표를 한 박으로 셉니다. ' + (info.reason || '성부의 박자와 구간 편집')
+  if (node.dataset.meter !== info.status) node.dataset.meter = info.status
+  writeLabel(node, info.usedText + ' / ' + info.capacityText + '박 · ' + labels[info.status])
+  const title = '4분음표를 한 박으로 셉니다. ' + (info.reason || '성부의 박자와 구간 편집')
+  if (node.title !== title) node.title = title
 }
 
-const rows = (first, length) => ({ anchor: first, bar: first + length - 1, beat: 0, note: 0 })
+const rows = (first, length) => ({ unit: 'bars', anchor: first, bar: first + length - 1, beat: 0, note: 0 })
 
 export function writtenTools({ archive, position, select, report, fail, apply, refresh }) {
   let block
-  function command(name, before) {
+  function command(name, before, options = { times: 1, exclude: [] }) {
     const pos = position()
     const { first, last } = selectedBars(pos)
     const length = last - first + 1
@@ -56,7 +59,7 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
         }
         case 'pasteBars':
           if (!block) throw new Error('같은 악보에서 먼저 마디를 복사하세요.')
-          apply(pasteWritten(block, destination), rows(destination, block.length))
+          apply(pasteWritten(block, destination, options), rows(destination, block.length * options.times))
           break
         case 'moveBars':
           apply(moveWritten(first, last, destination), rows(destination > last ? destination - length : destination, length))
@@ -97,6 +100,12 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
         <button data-gp-action="dropBars">삭제</button>
         <label>삽입할 위치<input data-gp-field="beforeBar" type="number" min="1"></label>
         <p data-selection="hint"></p>
+        <details data-selection="paste">
+          <summary>붙여넣을 내용과 횟수</summary>
+          <label>횟수<input data-gp-field="copies" type="number" min="1" max="${maxCopies}" value="1"></label>
+          ${Object.entries(pasteParts).map(([key, label]) =>
+            '<label>' + label + '<input type="checkbox" checked data-include="' + key + '"></label>').join('')}
+        </details>
         <button data-gp-action="pasteBars">붙여넣기</button>
         <button data-gp-action="moveBars">선택 구간 이동</button>
       </fieldset>
@@ -126,10 +135,14 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
       }
       select(rows(a - 1, b - a + 1))
     }
-    action('onlyBar').onclick = () => select({ bar: pos.bar })
+    action('onlyBar').onclick = () => select({ bar: pos.bar, unit: 'bars' })
     action('allBars').onclick = () => select(rows(0, count))
-    for (const name of ['copyBars', 'cutBars', 'pasteBars', 'moveBars', 'dropBars', 'doubleBars', 'fillBars'])
+    for (const name of ['copyBars', 'cutBars', 'moveBars', 'dropBars', 'doubleBars', 'fillBars'])
       action(name).onclick = () => command(name, before.valueAsNumber - 1)
+    action('pasteBars').onclick = () => command('pasteBars', before.valueAsNumber - 1, {
+      times: field('copies').valueAsNumber,
+      exclude: [...host.querySelectorAll('[data-include]:not(:checked)')].map(input => input.dataset.include),
+    })
     action('dropBars').disabled = action('cutBars').disabled = action('moveBars').disabled = last - first + 1 === count
     action('pasteBars').disabled = !block
     if (block) action('pasteBars').textContent = block.length + '마디 붙여넣기'
@@ -151,5 +164,9 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
     action('fillBars').disabled = !changes || blocked
     host.scrollTop = scroll
   }
-  return { command, draw, hasCopy: () => !!block }
+  function showPaste(host) {
+    host.querySelector('[data-selection=paste]').open = true
+    host.querySelector('[data-gp-field=copies]').focus()
+  }
+  return { command, draw, showPaste, hasCopy: () => !!block }
 }

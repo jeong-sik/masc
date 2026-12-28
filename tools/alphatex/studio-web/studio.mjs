@@ -1,11 +1,12 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
-import { chordMidi, noteMidi, plainly } from './note-midi.mjs'
+import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
-import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
@@ -15,7 +16,10 @@ import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
-import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { GpBinarySource, gpBinaryFile, isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { choosePowerTabBar } from './powertab-dialog.mjs'
+import { readStudioScore } from './gp-staff-input.mjs'
+import { openGpText } from './gp-text.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
@@ -31,6 +35,10 @@ import { watchScoreWidth } from './score-width.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+// PTB stays the original for downloads and revision comparison. The
+// notation engine, editor and embedded backing all read its GP copy.
+const notationFile = project => project.gpSource ?? project.source
+const gpArchive = project => project.kind === 'gp' && notationFile(project)?.name.toLowerCase().endsWith('.gp')
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
@@ -96,9 +104,10 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
+        <button data-el="gpTextCopy" aria-haspopup="dialog" hidden>원본 문자셋 바꿔 다시 가져오기</button>
         <button data-el="scoreFromProject" aria-haspopup="dialog" hidden>연주를 악보로 옮기기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
-        <button data-el="exportWave" aria-haspopup="dialog" hidden>WAV 내보내기</button>
+        <button data-el="exportWave" aria-haspopup="dialog" hidden>오디오 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
@@ -216,6 +225,9 @@ export function mountStudio(host, bridge) {
     score,
     view = 'roll'
   let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
+  // Only beat copies can travel between projects opened by this Studio.
+  // Closing the workspace releases its clipboard without a storage write.
+  const gpClipboard = {}
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -330,7 +342,7 @@ export function mountStudio(host, bridge) {
     }
   }
   const message = (text) => {
-    if (active()) write(ui.message, text)
+    if (active()) writeLabel(ui.message, text)
   }
   function fail(error) {
     message(error?.message ?? String(error))
@@ -382,8 +394,8 @@ export function mountStudio(host, bridge) {
     const gp = song.bars?.findLast((b) => b.tick <= tick)
     const tempo = timing.tempos.findLast((t) => t.tick <= tick)
     const meter = timing.meters.findLast((m) => m.tick <= tick)
-    write(ui.time, String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0'))
-    write(ui.meter, Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator)
+    writeLabel(ui.time, String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0'))
+    writeLabel(ui.meter, Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator)
     if (view === 'source' && scoreCursor && !range && mode !== 'playing') {
       scoreCursor.hidden = true
       lastBar = null
@@ -456,7 +468,7 @@ export function mountStudio(host, bridge) {
       lastBar = null
       scoreCursor.hidden = true
     }
-    write(ui.play, { idle: '재생', loading: '준비 취소', playing: '일시정지' }[mode])
+    writeLabel(ui.play, { idle: '재생', loading: '준비 취소', playing: '일시정지' }[mode])
     if (wasPlaying !== (mode === 'playing') && song && song.kind !== 'audio' && !disposed) drawNotation()
   }
   // What plays: the range that repeats, or the whole song.
@@ -514,7 +526,7 @@ export function mountStudio(host, bridge) {
   const backing = backingTrack(ui, {
     player, adjust, fail, state: () => ({ song, timing, tick, maxTick }),
     archive: async () => {
-      const source = song.source
+      const source = notationFile(song)
       const zip = await bridge.loadScoreArchive()
       return { engine: bridge.notationEngine, zip, source: decode(source.data) }
     },
@@ -710,6 +722,13 @@ export function mountStudio(host, bridge) {
       if (ids.length) previewNote(lead())
     },
     preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
+    listenScale(pitches) {
+      const t = track()
+      if (!t || !audibleTrackIds().includes(t.id)) return message('음계를 들을 트랙의 음소거와 솔로를 확인하세요.')
+      const { tick, velocity } = insertionPoint()
+      const bytes = scaleMidi(timing, { pitches, channel: t.channel, tick, velocity }, soundAt(t, t, tick))
+      samples.listen(() => bytes, '음계 듣는 중')
+    },
     transition({ tick, pitch }) {
       if (busy || !writable()) return
       const song = timing, snapshot = draft, t = track(), mix = audibleTrackIds()
@@ -980,8 +999,8 @@ export function mountStudio(host, bridge) {
   }
   function drawSoundText() {
     const side = Number(ui.pan.value) - neutralSound.pan
-    write(ui.levelText, ui.level.value)
-    write(ui.panText, side === 0 ? '가운데' : (side < 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(side))
+    writeLabel(ui.levelText, ui.level.value)
+    writeLabel(ui.panText, side === 0 ? '가운데' : (side < 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(side))
   }
   function insertionPoint() {
     return entry ?? { tick, pitch: Math.min(high, 60), velocity: 96 }
@@ -1216,7 +1235,7 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(timing, v),
     })
     const at = n ?? insertionPoint(), chosen = pickedNotes()
-    write(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
+    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
     ui.pitch.value = at.pitch
     ui.tick.value = at.tick / song.ppq
     ui.velocity.value = at.velocity
@@ -1387,15 +1406,16 @@ export function mountStudio(host, bridge) {
       inputs.update(null)
     }
     if (!song) return
-    write(ui.name, song.title)
-    write(ui.saved, dirty() ? '편집 중' : '저장됨')
+    writeLabel(ui.name, song.title)
+    writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
-    ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
-    ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
-    ui.scoreFromProject.hidden = !canTranscribe || ui.exportGp.hidden
+    ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)
+    ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
+    ui.gpEditor.hidden = !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden)
+    ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden
     ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
-    write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
+    writeLabel(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
       return
@@ -1406,10 +1426,10 @@ export function mountStudio(host, bridge) {
     }
     timing = scoreSong(song, draft)
     keepPicked()
-    write(ui.trackName, track()?.name ?? '')
+    writeLabel(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
     drawSound()
-    write(ui.count, String(all().length))
+    writeLabel(ui.count, String(all().length))
     ui.rollTools.hidden = view === 'source'
     ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length
@@ -1464,7 +1484,11 @@ export function mountStudio(host, bridge) {
     }
     return { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: named(n) })) }
   })
+  let scoreArchive
   function install(s) {
+    // A stem export requests each track separately. End it before the
+    // next track could be read from another project or revision.
+    waveExport?.destroy()
     notePlayer.stop()
     stop(false)
     backing.project(s.id, s.source?.data)
@@ -1511,11 +1535,16 @@ export function mountStudio(host, bridge) {
     scoreCursor = null
     barBoxes.clear()
     ui.score.replaceChildren()
-    if (song.kind === 'gp' && song.source) {
+    const file = notationFile(song)
+    if (song.kind === 'gp' && file) {
       try {
-        const input = scoreSource(song.source.name, decode(song.source.data))
-        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
-        if (bridge.loadScoreArchive && song.source.name.toLowerCase().endsWith('.gp')) backing.source(score)
+        const input = scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding })
+        if (input instanceof GpBinarySource) score = input.read(bridge.notationEngine).score
+        else score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
+          : scoreArchive && gpArchive(song)
+            ? readStudioScore(bridge.notationEngine, scoreArchive, input, new bridge.notationEngine.Settings())
+            : bridge.score(input)
+        if (bridge.loadScoreArchive && gpArchive(song)) backing.source(score)
         for (const part of draft.tracks) {
           const mix = score.tracks[part.index]?.playbackInfo
           if (mix?.isMute) mute.add(part.id)
@@ -1814,6 +1843,12 @@ export function mountStudio(host, bridge) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
     const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
+    if (gpArchive(result) && bridge.notationEngine && bridge.loadScoreArchive && !scoreArchive) {
+      // Read Studio's keyboard staff table on the first display as well as
+      // in the GP editor. MIDI and audio sessions do not need the ZIP reader.
+      scoreArchive = await bridge.loadScoreArchive()
+      if (!active() || signal?.aborted) return
+    }
     if (result.kind === 'audio' && !waveEditor) {
       const { audioEditor } = await import('./audio-editor.mjs')
       if (!active() || signal?.aborted) return
@@ -1901,7 +1936,7 @@ export function mountStudio(host, bridge) {
       const zip = await bridge.loadScoreArchive()
       if (!active()) return
       midiScore = openMidiScore(host.firstElementChild, {
-        bridge, current: project && (() => currentMidiScore(project.song, project.draft)),
+        bridge, zip, current: project && (() => currentMidiScore(project.song, project.draft)),
         edit(file) {
           if (!active() || gpEditor) return
           gpEditor = showGpEditor(host.firstElementChild, {
@@ -1938,7 +1973,13 @@ export function mountStudio(host, bridge) {
     ui.textTab.hidden = false
     listen(ui.textTab, () => { if (!busy) readTab('') })
   }
+  const fileLifetime = new AbortController()
   let batch
+  function closeImports() {
+    fileLifetime.abort()
+    batch?.destroy()
+  }
+  bridge.signal.addEventListener('abort', closeImports, { once: true })
   if (bridge.notationEngine && bridge.loadScoreArchive) {
     ui.batch.hidden = false
     listen(ui.batch, () => {
@@ -2034,10 +2075,22 @@ export function mountStudio(host, bridge) {
     if (missed) void catchUp()
   })
   listen(ui.cprImport, pickFile)
+  async function importGpText(name, bytes, previous) {
+    if (!active()) return
+    stop(false)
+    notePlayer.stop()
+    const textImport = openGpText(host.firstElementChild, {
+      engine: bridge.notationEngine, signal: fileLifetime.signal, name, bytes, previous,
+      accept: gpEncoding => open({ op: 'import', name, data: bridge.encode(bytes), gpEncoding }, { signal: fileLifetime.signal }),
+    })
+    await textImport.closed
+  }
+  listen(ui.gpTextCopy, () => operation(() => importGpText(song.source.name, decode(song.source.data), song.source)))
   ui.file.onchange = () => {
     const file = ui.file.files[0]
     ui.file.value = ''
     if (!file) return
+    let cancelled = false
     void operation(async () => {
       if (/\.(?:txt|tab)$/iu.test(file.name)) {
         if (!bridge.notationEngine) throw new Error('텍스트 TAB은 악보를 표시할 수 있는 Dashboard에서 여세요.')
@@ -2061,14 +2114,28 @@ export function mountStudio(host, bridge) {
       } else {
         try {
           const bytes = new Uint8Array(await file.arrayBuffer())
-          await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
+          if (!active()) return
+          if (bridge.notationEngine && gpBinaryFile(file.name)) return importGpText(file.name, bytes)
+          const command = { op: 'import', name: file.name }
+          const powerTab = isPowerTab(file.name)
+          if (powerTab) {
+            const question = powerTabPreview(bridge.notationEngine, bytes)
+            if (question) {
+              const firstBar = await choosePowerTabBar(host.firstElementChild, { ...question, path: file.name },
+                { signal: fileLifetime.signal })
+              if (!active()) return
+              if (!firstBar) { cancelled = true; return }
+              command.firstBar = firstBar
+            }
+          }
+          await open({ ...command, data: bridge.encode(bytes) }, powerTab ? { signal: fileLifetime.signal } : undefined)
         } catch (error) {
           if (error.status === 413 && /\.wave?$/i.test(file.name))
             throw new Error('WAV가 서버 업로드 한도를 넘었습니다. TUI의 /music에서 WAV를 연 뒤 이 라이브러리에서 다시 여세요.')
           throw error
         }
       }
-    })
+    }).then(() => { if (cancelled && active()) ui.import.focus({ preventScroll: true }) })
   }
   listen(ui.reload, () => {
     if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
@@ -2123,6 +2190,7 @@ export function mountStudio(host, bridge) {
     if (waveExport || busy || !song || song.kind === 'audio') return
     stop(false)
     notePlayer.stop()
+    const original = draft
     const ranges = []
     function add(label, { startTick, endTick }) {
       ranges.push({ label, ticks: () => ({ startTick, endTick }) })
@@ -2130,8 +2198,9 @@ export function mountStudio(host, bridge) {
     if (range) add('선택 ' + range.firstBar + '–' + range.lastBar + '마디', range)
     if (loop) add('반복 A–B', loop)
     waveExport = openWaveExport(host.firstElementChild, {
-      bridge, title: song.title, tracks: all(), ranges,
+      bridge, title: song.title, tracks: all(), ranges, backing: backing.mix(),
       async performance(id) {
+        if (original !== draft) throw new Error('편집 중인 악보가 바뀌었습니다. 구간과 트랙을 다시 고르세요.')
         return { bytes: await (id === undefined ? songMidi() : prepareMidi([id])) }
       },
       closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },
@@ -2159,12 +2228,12 @@ export function mountStudio(host, bridge) {
     const quarters = (at - (written?.tick ?? timingBar.barStart)) / song.ppq
     const [zip, file] = await Promise.all([
       bridge.loadScoreArchive(),
-      source ? song.source : bridge.command({ op: 'export', format: 'gp', ...body() }),
+      source ? notationFile(song) : bridge.command({ op: 'export', format: 'gp', ...body() }),
     ])
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
-      bridge: { ...bridge, arrangements }, zip, project: source ? song : null,
-      bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
+      bridge: { ...bridge, arrangements }, zip, clipboard: gpClipboard, project: source ? song : null,
+      bytes: scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding }), title: song.title, profile: ui.profile.value,
       position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },
       closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },
@@ -2374,7 +2443,8 @@ export function mountStudio(host, bridge) {
     inputs.destroy()
     waveExport?.destroy()
     tabImport?.destroy()
-    batch?.destroy()
+    bridge.signal.removeEventListener('abort', closeImports)
+    closeImports()
     gpEditor?.destroy()
     midiScore?.destroy()
     printing.destroy()

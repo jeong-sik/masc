@@ -2,7 +2,9 @@ import { playbackStates, programRestriction, setTrack, stripSteps, trackFields }
 import { copyTrack } from './gp-track-copy.mjs'
 import { addTrack, trackKinds, trackNotations } from './gp-track-add.mjs'
 import { moveTrack, removeTrack } from './gp-track-order.mjs'
+import { allowedNotation, notationBits } from './gp-track-views.mjs'
 import { instrumentOptions } from './instruments.mjs'
+import { pitchControls } from './gp-pitch-panel.mjs'
 
 function add(parent, tag, text) {
   const node = document.createElement(tag)
@@ -131,6 +133,35 @@ function arrangementTools({ host, score, pos, apply }, pending) {
   }
 }
 
+function notationControls(form, track, current) {
+  const area = group(form, 'GP에 저장할 표기')
+  const allowed = allowedNotation(track)
+  const initial = current & allowed
+  add(area, 'small', track.staves.length > 1
+    ? '선택한 트랙의 모든 보표에 같은 조합을 적용합니다.'
+    : '한 트랙에 여러 표기를 함께 표시할 수 있습니다.')
+  const boxes = [
+    ['trackStandard', '오선보', notationBits.standard],
+    ['trackTab', 'TAB', notationBits.tab],
+    ['trackSlash', '리듬 슬래시', notationBits.slash],
+    ['trackNumbered', '숫자보 (Jianpu)', notationBits.numbered],
+  ].map(([key, title, bit]) => {
+    const box = control(area, key, title, 'checkbox', bit)
+    box.disabled = !(allowed & bit)
+    box.checked = Boolean(initial & bit)
+    return { box, bit }
+  })
+  const warning = add(area, 'small', '표기를 하나 이상 선택하세요.')
+  warning.className = 'is-error'
+  warning.setAttribute('role', 'alert')
+  return () => {
+    let flags = 0
+    for (const { box, bit } of boxes) if (box.checked && !box.disabled) flags |= bit
+    warning.hidden = flags !== 0
+    return flags !== 0 && flags === initial ? undefined : flags
+  }
+}
+
 export function trackTools(context) {
   const { host, place, score, pos, apply } = context
   const current = trackFields(place)
@@ -141,6 +172,8 @@ export function trackTools(context) {
   const shortName = control(label, 'trackShortName', '약칭', 'text', current.shortName)
   shortName.placeholder = '이름에서 자동 생성'
   const color = control(label, 'trackColor', '트랙 색', 'color', current.color)
+  const notation = notationControls(form, place.staff.track, current.notation)
+  const pitch = pitchControls(form, context)
 
   const mix = group(form, '연주 설정')
   const state = control(mix, 'trackState', '재생', 'select')
@@ -157,10 +190,15 @@ export function trackTools(context) {
     controls.program = program
     add(mix, 'small', '첫 음색을 쓰는 구간의 MIDI 악기를 바꿉니다. RSE 음색은 유지합니다.')
   }
-  button(mix, 'setTrack', '트랙 설정 적용').className = 'ms-primary'
+  const submit = button(mix, 'setTrack', '트랙 설정 적용')
+  submit.className = 'ms-primary'
 
   function changes() {
     const patch = {}
+    const flags = notation()
+    if (flags !== undefined) patch.notation = flags
+    const transpose = pitch()
+    if (transpose !== undefined) patch.transpose = transpose
     for (const [key, node] of Object.entries(controls)) {
       const value = typeof current[key] === 'number' ? (node.value === '' ? NaN : Number(node.value)) : node.value
       if (value !== current[key]) patch[key] = value
@@ -170,7 +208,7 @@ export function trackTools(context) {
   form.onsubmit = event => {
     event.preventDefault()
     const patch = changes()
-    if (Object.keys(patch).length) apply(setTrack(pos, patch))
+    if (patch.notation !== 0 && Object.keys(patch).length) apply(setTrack(pos, patch))
   }
 
   const hint = add(mix, 'small', '트랙 구성을 바꾸려면 변경한 설정을 먼저 적용하세요.')
@@ -188,7 +226,9 @@ export function trackTools(context) {
   const duplicate = button(area, 'duplicateTrack', '트랙 복제', () => append(false))
   const empty = button(area, 'emptyTrack', '빈 트랙 추가', () => append(true))
   function pending() {
-    const changed = Object.keys(changes()).length > 0
+    const patch = changes()
+    const changed = Object.keys(patch).length > 0
+    submit.disabled = patch.notation === 0
     duplicate.disabled = empty.disabled = changed
     order(changed)
     create(changed)

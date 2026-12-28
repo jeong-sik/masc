@@ -1,4 +1,4 @@
-import { gpTree, textOf } from './gp-tree.mjs'
+import { gpTree, sameGpXml, textOf } from './gp-tree.mjs'
 
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const encoder = new TextEncoder()
@@ -105,7 +105,7 @@ export function packGp(bundle, zip, limit, assetPath, audio) {
   // attachment can produce a one-code distance tree alphaTab cannot read.
   const copy = zip.zipSync({ ...files, [path]: [xml, { level: 6 }], [assetPath]: audio }, { level: 0 })
   const saved = unpackGp(copy, zip, limit)
-  if (saved.path !== path || !saved.tree.root.isEqualNode(tree.root))
+  if (saved.path !== path || !sameGpXml(saved.tree.root, tree.root))
     throw new Error('반주를 넣은 뒤 GP 기보가 달라 사본을 만들지 않았습니다.')
   for (const [name, original] of Object.entries(files)) {
     if (name !== path && !sameBytes(original, saved.files[name]))

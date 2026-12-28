@@ -60,16 +60,16 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
 let decision_to_string = function
   | Choice.Use volume -> "use " ^ volume
   | Choice.Make volume -> "make " ^ volume
-  | Choice.Gone volume -> "gone " ^ volume
+  | Choice.Ask (Choice.Missing { volume }) -> "missing " ^ volume
   | Choice.Unknown _ -> "unknown"
   | Choice.Ask (Choice.Shared { volume; others }) ->
     Printf.sprintf "shared %s with %s" volume (String.concat "," others)
   | Choice.Ask (Choice.Moved { volume; from }) -> Printf.sprintf "moved %s from %s" volume from
   | Choice.Ask (Choice.Removed_keeper { volume; must_copy }) ->
     Printf.sprintf "removed keeper's %s, must copy %b" volume must_copy
-  | Choice.Ask (Choice.Copy_unfinished { source; source_present; can_keep }) ->
-    Printf.sprintf "copy of %s unfinished, present %b, can keep %b" source source_present
-      can_keep
+  | Choice.Ask (Choice.Copy_unfinished { source; copy; source_present; can_keep }) ->
+    Printf.sprintf "copy of %s to %s unfinished, present %b, can keep %b" source copy
+      source_present can_keep
 ;;
 
 let no_claims () = Alcotest.fail "the marker was read when nothing depends on it"
@@ -123,7 +123,7 @@ let test_the_recorded_volume_is_the_one () =
     check ~here ~record:(on copy) ~listed:[ copy; own; legacy ] "a finished copy"
       (Choice.Use copy);
     check ~here ~record:(on copy) ~listed:[ own; legacy ] "it does not fall back to another"
-      (Choice.Gone copy);
+      (Choice.Ask (Choice.Missing { volume = copy }));
     check ~here ~record:(on legacy) ~listed:[ own; legacy ] ~legacy_claims:(claims [ here; other ])
       "the marker is read again on every boot"
       (Choice.Ask (Choice.Shared { volume = legacy; others = [ other ] }));
@@ -145,7 +145,7 @@ let test_a_moved_or_copied_folder () =
     check ~here ~record:(was ~at:gone old) ~listed:[ old; legacy ] "a moved folder asks"
       (moved old);
     check ~here ~record:(was ~at:gone old) ~listed:[ legacy ] "its volume is gone"
-      (Choice.Gone old);
+      (Choice.Ask (Choice.Missing { volume = old }));
     check ~here ~record:(was ~at:gone ~copying_to:(copy ~base_path:gone 1) old)
       ~listed:[ old; copy ~base_path:gone 1 ]
       "it was copying: the original, not half a copy" (moved old);
@@ -168,7 +168,7 @@ let test_an_unfinished_copy_or_a_new_volume () =
     let own = own ~base_path:here and copy = copy ~base_path:here 1 in
     let copying = record ?used:(used legacy) ~copying_to:copy here in
     let unfinished ~source_present =
-      Choice.Ask (Choice.Copy_unfinished { source = legacy; source_present; can_keep = true })
+      Choice.Ask (Choice.Copy_unfinished { source = legacy; copy; source_present; can_keep = true })
     in
     check ~here ~record:copying ~listed:[ legacy; copy ] "a copy is not started on by being there"
       (unfinished ~source_present:true);
@@ -205,7 +205,7 @@ let test_after_a_keeper_was_removed () =
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
       ~listed:[ own_here ] "its removal stopped, and it is still here" (Choice.Use own_here);
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
-      ~listed:[ legacy ] "its removal stopped after its volume was deleted" (Choice.Gone own_here);
+      ~listed:[ legacy ] "its removal stopped after its volume was deleted" (Choice.Ask (Choice.Missing { volume = own_here }));
     check ~here
       ~record:
         (record ?used:(used ~keeper_created_at:earlier own_here) ~removal:Record.Unfinished here)
@@ -231,15 +231,41 @@ let test_the_answers_that_are_offered () =
   check "a moved folder does not stay on a volume named by its old path"
     [ Record.Copy; Record.Start_empty ]
     (Choice.Moved { volume = legacy; from = "/old" });
+  check "a volume that is gone" [ Record.Start_empty ] (Choice.Missing { volume = legacy });
   check "nor on a removed Keeper's" [ Record.Copy; Record.Start_empty ]
     (Choice.Removed_keeper { volume = legacy; must_copy = true });
   check "a removed Keeper's volume here" [ Record.Keep; Record.Start_empty ]
     (Choice.Removed_keeper { volume = legacy; must_copy = false });
   check "without the original only an empty volume is left" [ Record.Start_empty ]
-    (Choice.Copy_unfinished { source = legacy; source_present = false; can_keep = true })
+    (Choice.Copy_unfinished
+       { source = legacy; copy = copy ~base_path:"/here" 1; source_present = false; can_keep = true })
 ;;
 
 (* A server of the version before writes and reads this file too. *)
+let test_work_volume_before_and_after_use () =
+  with_folders (fun ~here ~other ~gone:_ ->
+    let volume = own ~base_path:here in
+    let read () = ok (Record.load ~base_path:here ~keeper_name) in
+    let stored () =
+      match read () with
+      | Some record -> record
+      | None -> Alcotest.fail "the work-volume record disappeared"
+    in
+    let last = Record.last_in_use ~base_path:here in
+    Alcotest.(check (option string)) "fresh workspace" None (last (read ()));
+    ok (Record.note_making ~base_path:here ~keeper_name ~created_at ~volume);
+    let making = stored () in
+    Alcotest.(check (option string)) "creation is pending" None (last (Some making));
+    check ~here ~record:making ~listed:[] "creation can continue" (Choice.Make volume);
+    ok (Record.note_in_use ~base_path:here ~keeper_name ~created_at ~volume);
+    let used = stored () in
+    Alcotest.(check (option string)) "recorded use" (Some volume) (last (Some used));
+    check ~here ~record:used ~listed:[] "loss needs an answer"
+      (Choice.Ask (Choice.Missing { volume }));
+    Alcotest.(check (option string)) "a copy of another workspace does not own this history"
+      None (Record.last_in_use ~base_path:other (Some used)))
+;;
+
 let test_the_record_file () =
   with_folders (fun ~here ~other:_ ~gone:_ ->
     let path = Record.path ~base_path:here ~keeper_name in
@@ -362,7 +388,8 @@ let () =
             test_the_answers_that_are_offered
         ] )
     ; ( "record"
-      , [ Alcotest.test_case "the file" `Quick test_the_record_file
+      , [ Alcotest.test_case "before and after first use" `Quick test_work_volume_before_and_after_use
+        ; Alcotest.test_case "the file" `Quick test_the_record_file
         ; Alcotest.test_case "a version without copies ran in between" `Quick
             test_a_version_without_copies_ran_in_between
         ] )

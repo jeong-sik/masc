@@ -1,5 +1,6 @@
 import { tag, escapeXml, spelling, drumKey, partDivisions, writeBeat } from './musicxml-note.mjs'
 import { barName, measureRepeats, repeatStyle } from './musicxml-repeat.mjs'
+import { instrumentInterval } from './harmony.mjs'
 
 function partInfo({ track, part, repeats }) {
   const info = track.playbackInfo, drums = new Set()
@@ -24,6 +25,20 @@ function partInfo({ track, part, repeats }) {
 }
 
 const numbered = (staff, multi) => multi ? ' number="' + (staff.index + 1) + '"' : ''
+function keySignature(staff, index, { model, multi }) {
+  const bar = staff.bars[index], prior = staff.bars[index - 1]
+  if (prior && bar.keySignature === prior.keySignature && bar.keySignatureType === prior.keySignatureType) return ''
+  return '<key' + numbered(staff, multi) + '>' + tag('fifths', bar.keySignature) +
+    tag('mode', bar.keySignatureType === model.KeySignatureType.Minor ? 'minor' : 'major') + '</key>'
+}
+
+function transpose(staff, multi) {
+  if (staff.isPercussion || staff.displayTranspositionPitch === 0) return ''
+  const { diatonic, chromatic, octaves } = instrumentInterval(staff.displayTranspositionPitch)
+  return '<transpose' + numbered(staff, multi) + '>' + tag('diatonic', diatonic) + tag('chromatic', chromatic) +
+    (octaves ? tag('octave-change', octaves) : '') + '</transpose>'
+}
+
 function clef(staff, index, { model, multi }) {
   const bar = staff.bars[index], prior = staff.bars[index - 1]
   if (prior && bar.clef === prior.clef && bar.clefOttava === prior.clefOttava) return ''
@@ -32,31 +47,33 @@ function clef(staff, index, { model, multi }) {
   if (sign === 'percussion' || sign === 'TAB') text = tag('sign', sign)
   else if (['C3', 'C4', 'F4', 'G2'].includes(sign)) text = tag('sign', sign[0]) + tag('line', sign[1])
   else throw new Error('음자리표를 MusicXML로 옮길 수 없습니다. ' + (index + 1) + '마디')
+  const change = model.Ottavia.Regular - bar.clefOttava
+  if (change) text += tag('clef-octave-change', change)
   return '<clef' + numbered(staff, multi) + '>' + text + '</clef>'
 }
 function staffInfo(staff, multi) {
   if (!staff.isStringed || staff.isPercussion) return ''
   const tunings = [...staff.tuning].reverse().map((value, index) =>
-    '<staff-tuning line="' + (index + 1) + '">' + spelling(value, 0, 'tuning-') + '</staff-tuning>')
+    '<staff-tuning line="' + (index + 1) + '">' + spelling(value - staff.transpositionPitch, 0, 'tuning-') + '</staff-tuning>')
   return '<staff-details' + numbered(staff, multi) + '>' + tag('staff-lines', tunings.length) +
     tunings.join('') + (staff.capo ? tag('capo', staff.capo) : '') + '</staff-details>'
 }
 function attributes(master, context) {
-  const { track, model, multi, divisions } = context
+  const { track, multi, divisions } = context
   const index = master.index, first = index === 0
   const prev = track.score.masterBars[index - 1]
-  const bar = track.staves[0].bars[index], prior = track.staves[0].bars[index - 1]
   let body = first ? tag('divisions', divisions) : ''
-  if (!prior || bar.keySignature !== prior.keySignature || bar.keySignatureType !== prior.keySignatureType)
-    body += '<key>' + tag('fifths', bar.keySignature) +
-      tag('mode', bar.keySignatureType === model.KeySignatureType.Minor ? 'minor' : 'major') + '</key>'
+  for (const staff of track.staves) body += keySignature(staff, index, context)
   if (!prev || prev.timeSignatureDenominator !== master.timeSignatureDenominator ||
     prev.timeSignatureNumerator !== master.timeSignatureNumerator || prev.isFreeTime !== master.isFreeTime)
     body += master.isFreeTime ? '<time><senza-misura/></time>' :
       '<time>' + tag('beats', master.timeSignatureNumerator) + tag('beat-type', master.timeSignatureDenominator) + '</time>'
   if (first && multi) body += tag('staves', track.staves.length)
   for (const staff of track.staves) body += clef(staff, index, context)
-  if (first) for (const staff of track.staves) body += staffInfo(staff, multi)
+  if (first) {
+    for (const staff of track.staves) body += staffInfo(staff, multi)
+    for (const staff of track.staves) body += transpose(staff, multi)
+  }
   for (const staff of track.staves) body += repeatStyle(staff, index, context.repeats)
   return body ? '<attributes>' + body + '</attributes>' : ''
 }

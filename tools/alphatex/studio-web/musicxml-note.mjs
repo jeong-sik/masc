@@ -1,18 +1,21 @@
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { writtenPitch } from './gp-pitch-spelling.mjs'
 
-// All pitches use sounding MIDI octaves. MusicXML numbers strings from
-// the treble side and tuning lines from the bass side.
+// MusicXML numbers strings from the treble side and tuning lines from the bass side.
 export const escapeXml = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 export const tag = (key, value) => value == null || value === '' ? '' : '<' + key + '>' + escapeXml(value) + '</' + key + '>'
 const types = new Map([[-4, 'long'], [-2, 'breve'], [1, 'whole'], [2, 'half'], [4, 'quarter'], [8, 'eighth'],
   [16, '16th'], [32, '32nd'], [64, '64th'], [128, '128th'], [256, '256th']])
-const sharps = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
-const flats = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
-export function spelling(midi, key, prefix = '') {
-  if (!Number.isInteger(midi) || midi < 12 || midi > 127) throw new Error('MusicXML에 적을 수 없는 음높이입니다. MIDI ' + midi)
-  const name = (key < 0 ? flats : sharps)[midi % 12]
-  return tag(prefix + 'step', name[0]) + (name.length > 1 ? tag(prefix + 'alter', name[1] === '#' ? 1 : -1) : '') +
-    tag(prefix + 'octave', Math.floor(midi / 12) - 1)
+const alterations = new Map([
+  ['ForceDoubleFlat', -2], ['ForceFlat', -1], ['ForceNatural', 0], ['ForceSharp', 1], ['ForceDoubleSharp', 2],
+])
+export function spelling(value, key, prefix = '', mode) {
+  if (!Number.isSafeInteger(value)) throw new Error('MusicXML에 적을 수 없는 음높이입니다.')
+  // The written octave can cross C when the key uses B-sharp or C-flat.
+  const { step, alter, octave } = writtenPitch(value, key, alterations.get(mode))
+  if (octave < 0 || octave > 9)
+    throw new Error('MusicXML에 적을 수 없는 음높이입니다. 기보 옥타브 ' + octave + ' (0~9)')
+  return tag(prefix + 'step', step) + (alter ? tag(prefix + 'alter', alter) : '') + tag(prefix + 'octave', octave)
 }
 const wrap = (key, value) => value ? '<' + key + '>' + value + '</' + key + '>' : ''
 
@@ -132,7 +135,9 @@ export function writeBeat(beat, context) {
       pitch = '<unpitched/>'
       instrument = '<instrument id="' + part + '-D' + drumKey(note) + '"/>'
     } else {
-      pitch = wrap('pitch', spelling(note.realValueWithoutHarmonic, beat.voice.bar.keySignature))
+      const bar = beat.voice.bar
+      const written = note.realValueWithoutHarmonic - bar.staff.displayTranspositionPitch
+      pitch = wrap('pitch', spelling(written, bar.keySignature, '', model.NoteAccidentalMode[note.accidentalMode]))
       if (note.isDead) head = '<notehead>x</notehead>'
       else if (note.isGhost) head = '<notehead parentheses="yes">normal</notehead>'
     }

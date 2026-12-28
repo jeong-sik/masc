@@ -3,6 +3,8 @@
  *
  * - `readDashboardGateQueue`: lightweight `DashboardGateQueueQuery` for Shell
  *   (`shell-state.ts`) reading only `approvalQueue`.
+ * - `readApprovalRoute`: the workspace mode, shared judge and recent scoped decisions
+ *   from the same snapshot as the Work Inbox.
  * - `readDashboardGateRaw`: full `DashboardGateQuery($force, $limit, $windowMinutes)`
  *   behind the Work Inbox (`workspaces/work/inbox-tab.ts`), which maps its rows itself.
  *
@@ -673,6 +675,62 @@ export function mapRelayDashboardGateQueue(
       }
     }
   }
+}
+
+export interface ScopedDecision {
+  readonly tool: string
+  readonly source: GateDecisionSource | null
+  readonly decision: KeeperResolvedApprovalDecision
+  readonly resolvedAt: number
+}
+
+export interface ApprovalRoute {
+  readonly mode: GateMode | null
+  readonly lane: GateJudgeLane | null
+  readonly recent: {
+    readonly byKeeper: ReadonlyMap<string, ScopedDecision>
+    readonly partial: boolean
+  } | null
+}
+
+// Only scoped reviews have a heldTool. A decision identifies a Keeper and
+// an action, never a triggering cable, patch or version of a rule.
+function recentScopedDecisions(
+  history: DashboardGateQuery['response']['dashboardGate']['recentResolved'],
+): ApprovalRoute['recent'] {
+  if (history?.__typename !== 'DashboardGateRecentResolvedReady') return null
+  const byKeeper = new Map<string, ScopedDecision>()
+  for (const item of history.items) {
+    const tool = asNonEmptyString(item.heldTool)
+    if (tool === null) continue
+    const keeper = asNonEmptyString(item.keeperName)
+    const decision = mapRelayDecisionKind(item.decisionKind)
+    const resolvedAt = asFiniteNumber(item.resolvedAt)
+    if (keeper === null || decision === null || resolvedAt === null) return null
+    const last = byKeeper.get(keeper)
+    if (!last || last.resolvedAt < resolvedAt) {
+      byKeeper.set(keeper, { tool, decision, resolvedAt, source: mapRelayDecisionSource(item.decisionSource) })
+    }
+  }
+  return { byKeeper, partial: history.page.truncated || history.page.scanExhausted }
+}
+
+export async function readApprovalRoute(
+  opts: FetchRelaySnapshotOptions = {},
+): Promise<Result<ApprovalRoute, ApiError>> {
+  // The inbox snapshot also holds pending calls. Isolate the read and
+  // let only the route and non-content decision fields reach the rack.
+  const res = await readDashboardGateRaw({ ...opts, noStore: true })
+  if (!res.ok) return res
+  const hitl = res.value.hitl
+  if (!hitl) return err(decodeFailed('도구 승인 방식을 읽지 못했습니다.'))
+  // Invalid modes also carry a recovery value. Only a ready mode is a setting.
+  const mode = hitl.gateMode && readRelayModeStatusData(hitl.gateMode)
+  return ok({
+    mode: mode?.__typename === 'DashboardGateModeReady' ? mapRelayGateMode(mode.mode) : null,
+    lane: hitl.judgeLane ? mapRelayJudgeLaneStrict(hitl.judgeLane) : null,
+    recent: recentScopedDecisions(res.value.recentResolved),
+  })
 }
 
 export async function readDashboardGateQueue(

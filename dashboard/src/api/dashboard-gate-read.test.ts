@@ -17,14 +17,17 @@ import {
   mapRelayPreWorkerUnavailableCode,
   mapRelayQuarantineCause,
   mapRelaySummaryAttemptDisposition,
+  readApprovalRoute,
   readDashboardGateQueue,
   readDashboardGateRaw,
 } from './dashboard-gate-read'
 import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
+  gqlDashboardGateHitl,
   gqlDashboardGateQueueData,
   gqlDashboardGateQueueUnavailableData,
+  gqlDashboardGateResolvedItem,
 } from '../test-support/gate-graphql'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -172,6 +175,44 @@ describe('Query.dashboardGate Relay contract', () => {
         error: 'gate store locked',
       })
     }
+  })
+
+  it('reads the latest scoped decision per Keeper and never uses a recovery mode as a setting', async () => {
+    const lane = { __typename: 'DashboardGateJudgeLaneAvailable', laneId: 'judge-order', slots: ['first', 'next'] }
+    const posted = { keeperName: 'desk', heldTool: 'post', decisionSource: 'AUTO_JUDGE', resolvedAt: 1_800_000_080 }
+    const recentResolved = {
+      __typename: 'DashboardGateRecentResolvedReady',
+      items: [
+        gqlDashboardGateResolvedItem({ ...posted, resolvedAt: posted.resolvedAt - 1, decisionKind: 'REJECT' }),
+        gqlDashboardGateResolvedItem(posted),
+        gqlDashboardGateResolvedItem({ ...posted, resolvedAt: posted.resolvedAt + 1, heldTool: null, decisionKind: 'REJECT' }),
+        gqlDashboardGateResolvedItem({ ...posted, keeperName: 'other', decisionSource: 'HUMAN_OPERATOR' }),
+      ],
+      page: { returned: 4, matched: 5, limit: 4, windowMinutes: 1440, truncated: true, scanExhausted: false },
+    }
+    const read = (gateMode: unknown, judgeLane: unknown = lane) => readApprovalRoute({
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
+        data: gqlDashboardGateData({ hitl: gqlDashboardGateHitl({ gateMode, judgeLane }), recentResolved }),
+      })),
+    })
+    const ready = { __typename: 'DashboardGateModeReady', mode: 'ALWAYS_ALLOW', configured: true }
+    expect(await read(ready)).toEqual({ ok: true, value: {
+      mode: 'always_allow', lane: { status: 'available', lane_id: lane.laneId, slots: lane.slots },
+      recent: { partial: true, byKeeper: new Map([
+        ['desk', { tool: 'post', decision: 'approve', source: 'auto_judge', resolvedAt: posted.resolvedAt }],
+        ['other', { tool: 'post', decision: 'approve', source: 'human_operator', resolvedAt: posted.resolvedAt }],
+      ]) },
+    } })
+
+    for (const gateMode of [
+      { __typename: 'DashboardGateModeInvalid', mode: 'MANUAL', configured: true, readError: 'invalid' },
+      { __typename: 'DashboardGateModeUnavailable', mode: 'AUTO_JUDGE', configured: true, readError: 'offline' },
+      { ...ready, mode: 'FUTURE' },
+    ]) {
+      expect(await read(gateMode)).toMatchObject({ ok: true, value: { mode: null } })
+    }
+    expect(await read(ready, { __typename: 'DashboardGateJudgeLaneUnavailable', laneId: lane.laneId, reason: 'offline' }))
+      .toMatchObject({ ok: true, value: { lane: { status: 'unavailable', reason: 'offline' } } })
   })
 
   it('forwards the force, limit, and windowMinutes variables', async () => {

@@ -2,7 +2,8 @@ import { useId, type ReactElement } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEME_LABEL, THEMES, isPictureTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { paletteKey, paletteLabel, type LocalPalette } from '../lib/local-palettes'
+import { paletteKey, paletteLabel, paletteVariables } from '../lib/local-palettes'
+import type { LocalPalette } from '../lib/palette-format'
 import { contrastHidesArtwork, resolveThemePreset, updateUserPrefs, userPrefs, type AccentId } from '../lib/user-prefs'
 import { AppearanceOptions, type PickerControls } from './appearance-picker'
 
@@ -23,13 +24,9 @@ function preview(theme: ThemePreset, accent: AccentId, palette?: LocalPalette): 
   if (!palette && theme === 'dark') {
     return html`<span className="dl-print dl-thumbnail" ...${sample}></span>`
   }
-  const colours = palette && {
-    '--bg-0': palette.background,
-    '--fg-1': palette.text,
-    '--theme-accent': palette.accent,
-  }
+  const colours = palette && paletteVariables(palette)
   return html`
-    <span className="up-swatch-preview" ...${sample} style=${colours}>
+    <span className="up-swatch-preview" ...${sample} data-palette-sample=${palette ? true : undefined} style=${colours}>
       <span className="up-swatch-bar" />
       <span className="up-swatch-bar up-swatch-bar--short" />
     </span>

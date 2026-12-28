@@ -174,6 +174,12 @@ async function scenario(origin, mobile, journey) {
     await dawn.waitFor()
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
+    if (journey === 'palettes') {
+      // Start without toast notifications or saved files from the route tour.
+      const folder = join(directory, 'routes', size)
+      await mkdir(folder, { recursive: true })
+      return await checkCustomPalettes(page, choose, size, capture, folder)
+    }
     if (journey === 'conversation') {
       await checkConversations({ page, mobile, size, visit, choose, capture })
       return
@@ -274,7 +280,6 @@ async function scenario(origin, mobile, journey) {
       await checkWorkshop({ page, size, capture, fixtures })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
-    await checkCustomPalettes(page, choose, size, capture)
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)
@@ -306,7 +311,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'palettes', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkMadePalette, draftPalette } from './theme-palette-maker.mjs'
 import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
 async function download(page, button) {
@@ -135,9 +136,10 @@ async function checkPaletteFiles(page, profile, details, first, size, capture) {
   }
 }
 
-export async function checkCustomPalettes(page, choose, size, capture) {
+export async function checkCustomPalettes(page, choose, size, capture, directory) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
   const { dialog, example } = await galleryExample(page)
+  const draft = await draftPalette({ page, dialog, directory, size, capture })
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await visit(ROUTE.accountProfile)
@@ -145,6 +147,8 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   const details = profile.locator('.dl-files')
   const button = name => details.getByRole('button', { name, exact: true })
   await details.locator('summary').click()
+  await upload(details, draft.data)
+  await checkMadePalette(page, details, draft, name => capture(page, size + '-palette-' + name))
   const palette = tide(example)
   const swatch = profile.locator('[data-theme-option="palette:tide"]')
   await upload(details, palette)

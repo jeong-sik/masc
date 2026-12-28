@@ -1,30 +1,33 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useId, useRef, useState, type ChangeEvent } from 'react'
 import { resolveCopy, type BilingualCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { paletteKey, paletteLabel, type LocalPalette, type PaletteError } from '../lib/local-palettes'
-import { samePaletteFile, type PaletteFile } from '../lib/palette-storage'
+import { parseUniqueJson } from '../lib/json-unique'
+import { paletteKey, paletteLabel } from '../lib/local-palettes'
+import { PALETTE_EXAMPLES, PALETTE_FILE_BYTES, paletteSchema, type LocalPalette, type PaletteIssue } from '../lib/palette-format'
+import { samePaletteFile, type PaletteFile, type PaletteStorageError } from '../lib/palette-storage'
+import { PaletteMaker, paletteIssue } from './palette-maker'
 import {
   installPalette, paletteStorageAvailable, removePalette, unreadablePalettes, userPrefs, userPrefsSaved,
 } from '../lib/user-prefs'
 
-const EXAMPLE: LocalPalette = {
-  id: 'lagoon', name: '산호초', base: 'glass', background: '#071d22', panel: '#0d3036',
-  text: '#e5fff7', accent: '#7cf6e7', action: '#ffc98a',
-}
+type FileError = PaletteStorageError | 'read' | 'size'
+type PaletteError = PaletteIssue | FileError
 
-const ERRORS: Record<PaletteError, BilingualCopy> = {
-  format: { ko: '예제 파일의 항목과 여섯 자리 색상 코드(#RRGGBB)를 확인하세요.', en: 'Check the example fields and use six-digit hex colours (#RRGGBB).' },
-  contrast: { ko: '글자와 강조색이 배경이나 패널에 묻힙니다. 밝기 차이와 바탕 테마를 확인하세요.', en: 'Check the base theme and the contrast on both surfaces.' },
+const ERRORS: Record<FileError, BilingualCopy> = {
   duplicate: { ko: '같은 ID의 저장본이 있습니다. 아래 목록을 확인하거나 파일의 ID를 바꾸세요.', en: 'This ID is in use. Check the saved files below or change the ID in the file.' },
   read: { ko: '파일을 읽을 수 없습니다.', en: 'Cannot read this file.' },
   storage: { ko: '팔레트를 저장하거나 삭제하지 못했습니다. 브라우저의 저장 공간과 권한을 확인하세요.', en: 'Could not change the saved palette. Check browser storage and permissions.' },
   changed: { ko: '다른 탭에서 이 팔레트를 바꿨습니다. 목록을 다시 확인하세요.', en: 'This palette changed in another tab. Check the list again.' },
-  size: { ko: '16 KB 이하의 JSON 파일을 선택하세요.', en: 'Choose a JSON file up to 16 KB.' },
+  size: { ko: `${PALETTE_FILE_BYTES / 1024} KB 이하의 JSON 파일을 선택하세요.`, en: `Choose a JSON file up to ${PALETTE_FILE_BYTES / 1024} KB.` },
 }
 
-// The schema carries only a name, an identifier and six short strings. Limit
-// the file before decoding it so choosing a large attachment cannot block UI.
-const MAX_FILE_BYTES = 16 * 1024
+function describeError(reason: PaletteError): string {
+  switch (reason) {
+    case 'read': case 'size': case 'duplicate': case 'changed': case 'storage':
+      return resolveCopy(ERRORS[reason])
+    default: return paletteIssue(reason)
+  }
+}
 
 function label(file: PaletteFile): string {
   if ('name' in file) return paletteLabel(file)
@@ -49,17 +52,23 @@ function notice(feedback: Feedback | null, files: readonly PaletteFile[]): strin
   return ''
 }
 
-function download(palette: PaletteFile): void {
-  const text = 'original' in palette ? palette.original : JSON.stringify(palette, null, 2)
+function downloadJson(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = 'original' in palette ? 'masc-unreadable.json' : `masc-${palette.id}.json`
+  link.download = name
   link.click()
   URL.revokeObjectURL(url)
 }
 
+function download(palette: PaletteFile): void {
+  if ('original' in palette) downloadJson('masc-unreadable.json', palette.original)
+  else downloadJson(`masc-${palette.id}.json`, JSON.stringify(palette, null, 2))
+}
+
 export function PaletteFiles() {
+  const maker = useId()
+  const [creating, setCreating] = useState<boolean | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const report = (reason: PaletteError) => setFeedback({ kind: 'error', reason })
   const [remove, setRemove] = useState<PaletteFile | null>(null)
@@ -69,6 +78,14 @@ export function PaletteFiles() {
   const unreadable = unreadablePalettes.value
   const files = [...palettes, ...unreadable]
   const pick = resolveCopy({ ko: '팔레트 가져오기', en: 'Import palette' })
+  function install(raw: unknown, select: boolean) {
+    pending.current = null
+    setRemove(null)
+    const result = installPalette(raw, select)
+    if (!result.ok) return report(result.error)
+    setFeedback({ kind: 'added', palette: result.value })
+  }
+
   async function read(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget
     const file = input.files?.[0]
@@ -78,7 +95,7 @@ export function PaletteFiles() {
     pending.current = file
     setFeedback(null)
     setRemove(null)
-    if (file.size > MAX_FILE_BYTES) {
+    if (file.size > PALETTE_FILE_BYTES) {
       pending.current = null
       return report('size')
     }
@@ -96,14 +113,11 @@ export function PaletteFiles() {
     pending.current = null
     let raw: unknown
     try {
-      raw = JSON.parse(contents)
+      raw = parseUniqueJson(contents)
     } catch {
       return report('format')
     }
-    const select = userPrefs.peek().theme === initial
-    const result = installPalette(raw, select)
-    if (!result.ok) return report(result.error)
-    setFeedback({ kind: 'added', palette: result.value })
+    install(raw, userPrefs.peek().theme === initial)
   }
 
   const discard = (palette: PaletteFile) => {
@@ -152,15 +166,24 @@ export function PaletteFiles() {
         <label>${pick}
           <input type="file" ref=${fileInput} accept=".json,application/json" onChange=${read} />
         </label>
-        <button type="button" className="btn-ghost" onClick=${() => download(EXAMPLE)}>
+        <button type="button" className="btn-ghost" onClick=${() => download(PALETTE_EXAMPLES.dark)}>
           ${resolveCopy({ ko: '예제 받기', en: 'Download example' })}
         </button>
+        <button type="button" className="btn-ghost" aria-expanded=${creating ?? false} aria-controls=${maker}
+          onClick=${() => setCreating(open => !open)}>
+          ${resolveCopy({ ko: '직접 만들기', en: 'Create palette' })}
+        </button>
+      </div>
+      <div id=${maker} hidden=${!creating}>
+        ${creating !== null && html`<${PaletteMaker} files=${files}
+          onInstall=${(value: LocalPalette) => install(value, true)} onDownload=${download}
+          onSchema=${() => downloadJson('masc-palette-v1.schema.json', JSON.stringify(paletteSchema(), null, 2))} />`}
       </div>
       <p className="ap-muted">${resolveCopy({
-        ko: '예제 JSON의 이름과 색을 바꿔 불러오세요. 이 브라우저에만 저장합니다.',
-        en: 'Edit the name and colours in the example JSON. Palettes stay in this browser.',
+        ko: '직접 만들거나 JSON 파일을 가져오세요. 팔레트는 이 브라우저에만 저장합니다.',
+        en: 'Create a palette or import a JSON file. Palettes stay in this browser.',
       })}</p>
-      ${feedback?.kind === 'error' && html`<p role="alert" className="ap-error">${resolveCopy(ERRORS[feedback.reason])}</p>`}
+      ${feedback?.kind === 'error' && html`<p role="alert" className="ap-error">${describeError(feedback.reason)}</p>`}
       ${!paletteStorageAvailable.value && html`<p role="alert" className="ap-error">${resolveCopy({
         ko: '이 브라우저에서 저장한 팔레트를 읽을 수 없습니다.',
         en: 'Cannot read saved palettes in this browser.',

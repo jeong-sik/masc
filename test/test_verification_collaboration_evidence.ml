@@ -733,8 +733,7 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
 let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
-  let png = Base64.decode_exn
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=" in
+  let png = Goal_image_limit_cases.one_pixel 'g' in
   let store = Attachment_store.create ~base_path:config.base_path in
   let image = Attachment_store.put ~origin:Attachment_store.User_upload
       ~created_by:"producer" ~retention:Attachment_store.Durable store ~bytes:png
@@ -868,6 +867,8 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
     (fun () -> with_fixture Goal_image_limit_cases.at_capacity);
   test_case "an oversized or ephemeral image cannot enter a Goal proof" `Quick
     (fun () -> with_fixture Goal_image_limit_cases.refused_images);
+  test_case "a truncated image refuses the whole selection before filing" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.incomplete_images);
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;

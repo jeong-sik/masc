@@ -5,12 +5,15 @@ module A = Attachment_store
 module Evidence = Verification_collaboration_evidence
 module Store = Workspace_verification_store
 
+let one_pixel seed =
+  match Rgb_png.encode ~width:1 ~height:1 ~rgb:(String.make 3 seed) with
+  | Ok bytes -> bytes
+  | Error why -> fail why
+
 (* Insert a distinct tEXt chunk before IEND. The image remains a complete
    PNG at the byte boundary, without padding after the end of the file. *)
 let png ~size seed =
-  let source = match Rgb_png.encode ~width:1 ~height:1 ~rgb:(String.make 3 seed) with
-    | Ok source -> source
-    | Error why -> fail why in
+  let source = one_pixel seed in
   let chunk_header_and_crc = 12 in
   let ending = String.length source - chunk_header_and_crc in
   let length = size - String.length source - chunk_header_and_crc in
@@ -28,23 +31,47 @@ let png ~size seed =
   check bool "complete PNG chunks" true (Rgb_png.has_complete_chunks bytes);
   bytes
 
-let post config ~retention ~size seed =
-  let bytes = png ~size seed in
+let post_bytes config ~retention ~content bytes =
   let store = A.create ~base_path:config.Workspace.base_path in
   let image = match A.put ~origin:A.User_upload ~created_by:"producer" ~retention store ~bytes with
     | Ok image -> image
     | Error why -> fail (A.put_error_to_string why) in
   let post = match Board_dispatch.create_post ~author:"producer" ~post_kind:Board.System_post
-      ~content:(Printf.sprintf "Image %c" seed) ~visibility:Board.Internal
+      ~content ~visibility:Board.Internal
       ~attachment_ids:[image.id] ~ttl_hours:0 () with
     | Ok post -> post
     | Error why -> fail (Board.Post_publication_failure.to_string why) in
   let id = Board.Post_id.to_string post.id in
   "board:" ^ id, "board-image:" ^ id ^ ":" ^ image.id, bytes
 
-let capture config images =
+let post config ~retention ~size seed =
+  post_bytes config ~retention ~content:(Printf.sprintf "Image %c" seed) (png ~size seed)
+
+let capture ?(request_id = Random_id.hex ~bytes:16) config images =
   let references = List.concat_map (fun (source, image, _) -> [source; image]) images in
-  Evidence.capture_goal ~config ~request_id:(Random_id.hex ~bytes:16) ~references
+  Evidence.capture_goal ~config ~request_id ~references
+
+let incomplete_images config =
+  let post = post_bytes config ~retention:Durable in
+  let intact = post ~content:"Complete image" (one_pixel 'n') in
+  let reject content bytes =
+    check (option (pair int int)) "the header still carries dimensions"
+      (Some (1, 1)) (A.detect_image_dimensions bytes);
+    let ((_, reference, _) as broken) = post ~content bytes in
+    let request_id = Random_id.hex ~bytes:16 in
+    (match capture ~request_id config [intact; broken] with
+     | Error { source_reference; cause = Invalid_request _ } ->
+       check (option string) "the broken image is identified" (Some reference) source_reference
+     | Error failure -> fail (Evidence.capture_error_to_string failure)
+     | Ok _ -> failf "%s was accepted for review" content);
+    let base = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
+    let request = Filename.concat (Filename.concat base Store.evidence_body_directory) request_id in
+    check bool "neither selected image was filed" false (Sys.file_exists request)
+  in
+  let png = one_pixel 'p' in
+  reject "PNG missing the last IEND byte" (String.sub png 0 (String.length png - 1));
+  (* A one-component JPEG frame header, truncated before the first scan. *)
+  reject "JPEG without an end marker" "\xff\xd8\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00"
 
 let at_capacity config =
   let size = Store.verification_evidence_max_bytes in

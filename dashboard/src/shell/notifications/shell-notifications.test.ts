@@ -383,7 +383,7 @@ describe('shell notifications · feeds to badge to panel', () => {
       expect(ui.getByRole('group', { name: 'Notification types' })).toBeTruthy()
       expect(ui.queryByRole('button', { name: /Runtime/ })).toBeNull()
       expect(ui.getByTestId('notifications-push-state').textContent).toContain('blocked')
-      fireEvent.click(ui.getByRole('button', { name: /Approvals/ }))
+      fireEvent.click(ui.getByRole('button', { name: /Approvals/, pressed: false }))
       expect(ui.getAllByTestId('notification-item')).toHaveLength(1)
       expect(ui.getByTestId('notification-item').getAttribute('aria-label')).toContain('unread')
       fireEvent.click(ui.getByRole('button', { name: 'Mark all as read' }))

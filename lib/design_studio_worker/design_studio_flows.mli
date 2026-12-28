@@ -13,9 +13,13 @@ type outcome =
   | Changed of int
   | No_frame of int
   | Denied
+  | Too_large
 
-val save : Store.t -> keeper:string option -> now:float -> save -> (outcome, string) result
-(** [None] is the operator. A Keeper's access is checked in the write transaction. *)
+val save :
+  Store.t -> keeper:string option -> now:float -> fits:(Yojson.Safe.t -> bool) ->
+  save -> (outcome, string) result
+(** [None] is the operator. A Keeper's access is checked in the write transaction.
+    [fits] checks the actual read response before committing a revision. *)
 
 val index : Store.db -> design:string -> draft:int -> (Yojson.Safe.t, string) result
 val revision :

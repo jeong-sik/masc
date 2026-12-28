@@ -414,13 +414,22 @@ let read kit = function
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
   | Check_case { design; frame; side; case } -> check_case kit design frame side case
 
-let act kit = function
+let reply does status result =
+  let does = Lane_addon_call_context.operator_effect does in
+  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
+
+let fits_read ~max_reply_bytes result =
+  Lane_worker_reply.bytes (reply Lane_addon_call_context.Reads_only "confirmed" result) <= max_reply_bytes
+
+let act kit ~max_reply_bytes = function
   | Save_flow change ->
-    let* outcome = was_written (Flows.save kit.Kit.store ~keeper:None ~now:(kit.now ()) change) in
+    let* outcome = was_written (Flows.save kit.Kit.store ~keeper:None ~now:(kit.now ())
+                                   ~fits:(fits_read ~max_reply_bytes) change) in
     (match outcome with
      | Flows.Saved revision -> Ok (`Assoc [ "revision", `Int revision ])
      | Changed current -> refused Invalid (Printf.sprintf "이미 %d판이 있습니다. 최신판을 열거나 다른 이름으로 저장하세요." current)
      | No_frame n -> refused Missing (Printf.sprintf "시안 %d에서 이 화면 크기를 찾지 못했습니다." n)
+     | Too_large -> refused Invalid "한 번에 읽을 수 있는 크기를 넘었습니다. 동작을 나눠 저장하세요."
      | Denied -> refused Invalid "이 디자인의 동작을 저장할 수 없습니다.")
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
@@ -430,10 +439,6 @@ let act kit = function
     set_sources kit ~design ~place ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
-
-let reply does status result =
-  let does = Lane_addon_call_context.operator_effect does in
-  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
 
 (* A refusal has changed nothing. *)
 let not_done { code; message } =
@@ -449,7 +454,7 @@ let answer ?id ~max_reply_bytes kit arguments =
   | Error why ->
     prerr_endline ("Design Studio cannot read what the board asks: " ^ why);
     not_done { code = Invalid; message = "부탁을 읽지 못했습니다." }
-  | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit asked)
+  | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit ~max_reply_bytes asked)
   | Ok (Read asked) ->
     let answer = done_ Lane_addon_call_context.Reads_only (read kit asked) in
     if Lane_worker_reply.bytes ?id answer <= max_reply_bytes then answer

@@ -63,3 +63,11 @@ type mailing =
 val announce : bool -> bool -> bool option -> mailing
 
 val calendar : bool -> bool -> bool -> bool option -> decision
+
+type invitation =
+| No_call
+| Preview
+| Direct
+| Shared
+
+val invite : bool -> bool -> bool -> bool -> bool -> invitation

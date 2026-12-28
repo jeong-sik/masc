@@ -344,3 +344,39 @@ Proof.
   intros fresh intended enabled [[|]|].
   all: destruct fresh, intended, enabled; cbn; intuition discriminate.
 Qed.
+
+(** Reserve the guest's own line when a live question has no outlet.
+    While a question is still private it can only use a wired panel
+    line. An earlier receipt is checked before posting a live call. *)
+Inductive invitation := No_call | Preview | Direct | Shared.
+
+Definition invite (current aired early direct cue : bool) : invitation :=
+  if current then
+    if aired then
+      if negb direct && cue then Shared else Direct
+    else if early && direct then Preview else No_call
+  else No_call.
+
+Theorem no_stale_invitation : forall aired early direct cue,
+    invite false aired early direct cue = No_call.
+Proof. reflexivity. Qed.
+
+Theorem an_early_invitation_is_private :
+  forall current aired early direct cue,
+    invite current aired early direct cue = Preview ->
+    current = true /\ aired = false /\ early = true /\ direct = true.
+Proof.
+  intros [] [] [] [] []; simpl; intros; try discriminate; auto.
+Qed.
+
+Theorem shared_invitations_are_already_public :
+  forall current aired early direct cue,
+    invite current aired early direct cue = Shared ->
+    current = true /\ aired = true /\ direct = false /\ cue = true.
+Proof.
+  intros [] [] [] [] []; simpl; intros; try discriminate; auto.
+Qed.
+
+Theorem an_unwired_live_call_keeps_its_owner :
+  forall early, invite true true early false false = Direct.
+Proof. reflexivity. Qed.

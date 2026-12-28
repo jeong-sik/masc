@@ -38,3 +38,7 @@ Print Assumptions a_calendar_waits_for_readable_settings.
 Print Assumptions a_calendar_waits_for_its_first_forecast.
 Print Assumptions a_reassigned_desk_does_not_inherit_a_calendar.
 Print Assumptions only_the_current_forecast_can_be_delivered.
+Print Assumptions no_stale_invitation.
+Print Assumptions an_early_invitation_is_private.
+Print Assumptions shared_invitations_are_already_public.
+Print Assumptions an_unwired_live_call_keeps_its_owner.

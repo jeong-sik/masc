@@ -205,7 +205,7 @@ type observer_id = unit ref
     root registers the real telemetry — it just emits nothing.
 
     Registered once at server startup via [set_span_wrapper Tool_telemetry.with_span]
-    (see [Server_bootstrap_maintenance.start_background_maintenance]). Monomorphic
+    (see [Server_bootstrap_maintenance.start]). Monomorphic
     in [Tool_result.result option] for the shared dispatch boundary. *)
 type trace_id = string
 

@@ -1463,7 +1463,7 @@ let all =
       ~env_name:Env_config_runtime_services.Timeouts.repo_sync_interval_env
       ~toml_key:Env_config_runtime_services.Timeouts.repo_sync_interval_toml_key
       ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
+      ~consumers:[ "Server_repo_sync_loop" ]
       ~category:Maintenance
       "Seconds between two passes that sync the auto_sync repositories whose own interval has passed"
   ; shipped_file_setting
@@ -1508,7 +1508,7 @@ let all =
       ~env_name:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_env
       ~toml_key:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_toml_key
       ~value_kind:(Integer Number_unit.Days)
-      ~consumers:[ "Server_bootstrap_maintenance" ]
+      ~consumers:[ "Server_schedule_runner_loop" ]
       ~category:Maintenance
       "Days a finished schedule stays in the ledger after the wake that ended it"
   ; file_setting File_setting.task_archive_retention_days (Integer Number_unit.Days) display_int
@@ -1523,7 +1523,7 @@ let all =
       "Past checkpoints of a session kept beside the current one; 0 keeps none"
   ; file_setting File_setting.webhook_retention_days (Integer Number_unit.Days) display_int
       ~range:(int_range ~min:1 ())
-      ~consumers:[ "Server_bootstrap_maintenance" ]
+      ~consumers:[ "Server_retention" ]
       ~category:Maintenance
       "Days a received webhook stays in the inbox"
   ; file_setting File_setting.cleanup_interval_sec (Float Number_unit.Seconds) display_file_float

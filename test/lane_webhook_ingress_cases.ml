@@ -431,7 +431,7 @@ let two_days_later config ~keeper_name =
     Fs_compat.mkdir_p (Filename.dirname earlier);
     Sys.rename today earlier
   end;
-  Server_bootstrap_maintenance.prune_webhook_inbox config
+  Server_retention.prune_webhook_inbox config
 
 let check_cloud ~config ~send ~url ~key ~admin ~await ~queued ~keeper_name =
   let open Yojson.Safe.Util in
@@ -565,7 +565,7 @@ let check_event_key ~config ~installation ~send ~url ~key ~admin ~await ~queued 
   two_days_later config ~keeper_name;
   ignore (get ("/api/v1/lane-webhook-receipts/" ^ paid));
   end_turn config ~keeper_name;
-  Server_bootstrap_maintenance.prune_webhook_inbox config;
+  Server_retention.prune_webhook_inbox config;
   check (pair string string) "a removed notice is received again" (paid, "retained")
     (post (notice ~sent:4 "paid"));
   await all_handed_over;

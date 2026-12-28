@@ -1312,7 +1312,7 @@ let mutation_authority ctx =
 ;;
 
 (* TEL-OK: schedule tools return [Tool_result.t] through the shared
-   [Tool_dispatch] paths; [Server_bootstrap_maintenance] installs the canonical
+   [Tool_dispatch] paths; [Server_tool_metrics_recording] installs the canonical
    dispatch observer that records tool telemetry and metrics once for keeper and
    MCP calls. *)
 type write_action =

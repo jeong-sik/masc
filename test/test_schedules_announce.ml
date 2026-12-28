@@ -126,15 +126,15 @@ let test_a_tick_that_changes_nothing_is_not_announced () =
     Schedule_runner_status.reset_for_test ();
     Fun.protect ~finally:Schedule_runner_status.reset_for_test (fun () ->
       let tick state =
-        Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:Unix.gettimeofday
+        Server_schedule_runner_loop.run_tick ~clock:Unix.gettimeofday
           config ~state
       in
-      let first = tick Server_bootstrap_maintenance.initial_schedule_runner_state in
+      let first = tick Server_schedule_runner_loop.initial_state in
       (* Lets a store write of the first tick be announced before listening. *)
       Eio.Time.sleep clock 0.05;
       observing (fun stream ->
         let heard = ref [] in
-        ignore (tick first : Server_bootstrap_maintenance.schedule_runner_state);
+        ignore (tick first : Server_schedule_runner_loop.state);
         (* Lets a store write of this tick be announced too. *)
         Eio.Time.sleep clock 0.05;
         hear stream ~read:(fun () -> listed_ids config) heard;

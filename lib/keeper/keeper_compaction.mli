@@ -207,10 +207,8 @@ val inspect_stats
 
     Returns [Error (Sqlite_error _)] when [vacuum_pages <= 0], when the file
     or companion cannot be inspected/opened, or when writer lock contention
-    exceeds the 5s [busy_timeout] (or another SQLite error occurs). Periodic
-    maintenance callers treat errors best-effort, logging at [debug] and
-    continuing with sibling keepers. Returns [Error (Schema_not_current _)]
-    for pre-hard-cut schemas whose [user_version] is not current. *)
+    exceeds the 5s [busy_timeout] (or another SQLite error occurs), and
+    [Error (Schema_not_current _)] when its [user_version] is not current. *)
 val maintain
   :  keepers_dir:string
   -> keeper_id:string

@@ -72,7 +72,35 @@ def answer(runs: list[dict[str, object]], run_number: int,
     return result["ocaml"] or ""
 
 
+def expected(**shared: object) -> dict[str, object]:
+    return {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None,
+            "binary_free": None, **shared}
+
+
 class FirstRunTests(unittest.TestCase):
+    def test_binary_free_needs_a_real_python_job_on_the_same_checkout_and_base(self) -> None:
+        marker = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        name = "binary-free / python assertions without a built binary"
+        for state in ("queued", "in_progress", "completed"):
+            python = job(state, "success" if state == "completed" else None, name=name)
+            for current, peer in ((7, 8), (8, 7)):
+                with self.subTest(state=state, current=current):
+                    actual = coverage([run(7), run(8)], current, [marker, python], peer=peer)
+                    self.assertEqual(actual, expected(binary_free=run(peer)["html_url"]))
+
+        done = job(name=name)
+        for rows in ([marker], [done], [job(since=OTHER_MERGE), done], [marker, done, done],
+                     [marker, job(name=name, attempt=2)], [marker, job(name="binary-free", conclusion="skipped")],
+                     [marker, job(name=name, conclusion="skipped")], [marker, job(name=name, conclusion="failure")],
+                     [marker, job(name=name, conclusion="cancelled")]):
+            with self.subTest(rows=rows):
+                self.assertIsNone(coverage([run(7)], 8, rows)["binary_free"])
+        for peer_run in (run(7, merge=OTHER_MERGE), run(7, ref="refs/pull/43/merge"), run(7, attempt=2)):
+            self.assertIsNone(coverage([peer_run], 8, [marker, done])["binary_free"])
+        self.assertIsNone(coverage([run(7)], 8, [marker, done], incomplete=True)["binary_free"])
+        pending = [job("in_progress", None, name="changes")]
+        self.assertIsNone(coverage([run(7)], 8, [marker, done], selections=pending)["binary_free"])
+
     def test_only_a_real_full_stack_job_can_cover_the_alphatex_tests(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
         name = "alphatex-stack / Compile and run the alphatex native harnesses"
@@ -80,7 +108,7 @@ class FirstRunTests(unittest.TestCase):
             with self.subTest(state=state):
                 native = job(state, "success" if state == "completed" else None, name=name)
                 result = coverage([run(8), run(7)], 7, [caller, native], peer=8)
-                self.assertEqual(result, {"ocaml": None, "dashboard": None, "alphatex": run(8)["html_url"], "design_engine": None})
+                self.assertEqual(result, expected(alphatex=run(8)["html_url"]))
 
         full = job(name=name)
         browser = job(name="alphatex-native / Compile and run the alphatex native harnesses")
@@ -99,7 +127,7 @@ class FirstRunTests(unittest.TestCase):
             with self.subTest(state=state):
                 dashboard = job(state, "success" if state == "completed" else None, name="dashboard")
                 self.assertEqual(coverage([run(8), run(7)], 8, [caller, dashboard]),
-                                 {"ocaml": None, "dashboard": run(7)["html_url"], "alphatex": None, "design_engine": None})
+                                 expected(dashboard=run(7)["html_url"]))
 
     def test_design_engine_without_dune_suites_can_be_shared_from_one_real_job(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
@@ -107,7 +135,7 @@ class FirstRunTests(unittest.TestCase):
             with self.subTest(state=state):
                 engine = job(state, "success" if state == "completed" else None, name="design-engine")
                 self.assertEqual(coverage([run(8), run(7)], 8, [caller, engine]),
-                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": run(7)["html_url"]})
+                                 expected(design_engine=run(7)["html_url"]))
         for rows in (
             [caller, job(name="design-engine (duplicate)")],
             [caller, job(name="design-engine", conclusion="failure")],
@@ -123,11 +151,11 @@ class FirstRunTests(unittest.TestCase):
         for conclusion in ("cancelled", "failure", "skipped", "timed_out"):
             with self.subTest(conclusion=conclusion):
                 self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard", conclusion=conclusion)]),
-                                 {"ocaml": url, "dashboard": None, "alphatex": None, "design_engine": None})
+                                 expected(ocaml=url))
                 self.assertEqual(coverage([run(7)], 8, [job(conclusion=conclusion), job(name="dashboard")]),
-                                 {"ocaml": None, "dashboard": url, "alphatex": None, "design_engine": None})
+                                 expected(dashboard=url))
         self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard")]),
-                         {"ocaml": url, "dashboard": url, "alphatex": None, "design_engine": None})
+                         expected(ocaml=url, dashboard=url))
 
     def test_dashboard_needs_one_actual_job_and_an_unambiguous_base(self) -> None:
         dashboard = job(name="dashboard")
@@ -140,7 +168,7 @@ class FirstRunTests(unittest.TestCase):
 
     def test_reruns_other_refs_incomplete_pages_and_failed_runs_do_not_cover_either_job(self) -> None:
         jobs = [job(), job(name="dashboard")]
-        neither = {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None}
+        neither = expected()
         for candidate in (run(7, attempt=2), run(7, ref="refs/pull/43/merge"), run(7, merge=OTHER_MERGE),
                           run(7, "completed", "failure"), run(7, "completed", "cancelled"),
                           run(7, "unknown"), run(7, "queued", "cancelled"), run(8)):
@@ -171,9 +199,9 @@ class FirstRunTests(unittest.TestCase):
         tests = [job("queued", None), job("in_progress", None, name="dashboard")]
         selecting = [job("in_progress", None, name="changes")]
         self.assertEqual(coverage(runs, 8, [], selections=selecting),
-                         {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
+                         expected())
         self.assertEqual(coverage(runs, 7, tests, peer=8),
-                         {"ocaml": run(8)["html_url"], "dashboard": run(8)["html_url"], "alphatex": None, "design_engine": None})
+                         expected(ocaml=run(8)["html_url"], dashboard=run(8)["html_url"]))
 
     def test_a_peer_must_have_finished_its_own_selection(self) -> None:
         tests = [job("queued", None), job("queued", None, name="dashboard")]
@@ -183,22 +211,22 @@ class FirstRunTests(unittest.TestCase):
                            [job(name="changes", conclusion="failure")]):
             with self.subTest(selections=selections):
                 self.assertEqual(coverage([run(8), run(7)], 7, tests, peer=8, selections=selections),
-                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
+                                 expected())
 
     def test_queued_failure_report_cannot_replace_a_real_test(self) -> None:
         tests = [job("queued", None), job(name="dashboard")]
         for selection in (selected("skipped"), selected("failure"), job(name="changes")):
             with self.subTest(selection=selection):
                 self.assertEqual(coverage([run(8)], 7, tests, peer=8, selections=[selection]),
-                                 {"ocaml": None, "dashboard": run(8)["html_url"], "alphatex": None, "design_engine": None})
+                                 expected(dashboard=run(8)["html_url"]))
 
     def test_missing_and_unsettled_jobs_do_not_cover_a_reversed_pair(self) -> None:
         for state in ("pending", "waiting"):
             with self.subTest(state=state):
                 jobs = [job(state, None), job(state, None, name="dashboard")]
                 self.assertEqual(coverage([run(8)], 7, jobs, peer=8),
-                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
-        self.assertEqual(coverage([run(8)], 7, [], peer=8), {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
+                                 expected())
+        self.assertEqual(coverage([run(8)], 7, [], peer=8), expected())
 
     def test_a_first_run_that_ended_without_success_leaves_nothing_to_rely_on(self):
         for conclusion in ("failure", "cancelled", "timed_out", "startup_failure"):

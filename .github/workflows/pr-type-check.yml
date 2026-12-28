@@ -193,6 +193,16 @@ jobs:
     # Leave the original five minutes for required checks, plus time for
     # checkout and selection. A stalled optional step ends on its own.
     timeout-minutes: 9
+    env:
+      # Only a restack can send the two updates this lookup is meant for.
+      PYTHON_STACK_UPDATE: >-
+        ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && !startsWith(github.head_ref, 'release/')
+            && github.event.pull_request.stack.number
+            && github.event.pull_request.stack.position > 0
+            && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+            && github.event.pull_request.stack.base.ref == 'main' }}
     permissions:
       contents: read
       # Look up other jobs for optional tests and lower-layer cleanup.
@@ -225,7 +235,9 @@ jobs:
       design_engine: ${{ steps.filter.outputs.design_engine }}
       design_engine_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.design_engine_elsewhere == 'true' }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
-      binary_free: ${{ steps.filter.outputs.binary_free }}
+      binary_free: >-
+        ${{ steps.filter.outputs.binary_free == 'true' &&
+            (steps.share.outcome != 'success' || steps.share.outputs.binary_free_elsewhere != 'true') }}
       suite_since: ${{ steps.filter.outputs.suite_since }}
       suites: ${{ steps.select.outcome == 'success' && steps.select.outputs.suites || '' }}
       # A failed selection must fail the optional test job. A successful
@@ -567,6 +579,7 @@ jobs:
           steps.select.outcome == 'success' && github.run_attempt == '1'
           && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != ''
               || steps.filter.outputs.design_engine == 'true'
+              || (env.PYTHON_STACK_UPDATE == 'true' && steps.filter.outputs.binary_free == 'true')
               || (steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number))
         continue-on-error: true
         timeout-minutes: 2
@@ -575,6 +588,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ steps.filter.outputs.suite_since }}
           HAS_SUITES: ${{ steps.select.outputs.suites != '' }}
+          BINARY_FREE: ${{ env.PYTHON_STACK_UPDATE == 'true' && steps.filter.outputs.binary_free == 'true' }}
           ALPHATEX_STACK: ${{ steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number != null }}
           DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
           DESIGN_ENGINE: ${{ steps.filter.outputs.design_engine }}
@@ -589,6 +603,11 @@ jobs:
             dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
             alphatex="$(jq -r '.alphatex // ""' <<< "$coverage")"
             design_engine="$(jq -r '.design_engine // ""' <<< "$coverage")"
+            binary_free="$(jq -r '.binary_free // ""' <<< "$coverage")"
+            if [ -n "$binary_free" ] && [ "$BINARY_FREE" = true ]; then
+              printf 'The binary-free Python tests from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$binary_free" >> "$GITHUB_STEP_SUMMARY"
+              echo "binary_free_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
             if [ -n "$alphatex" ] && [ "$ALPHATEX_STACK" = true ]; then
               printf 'The Alphatex stack tests from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$alphatex" >> "$GITHUB_STEP_SUMMARY"
               echo "alphatex_elsewhere=true" >> "$GITHUB_OUTPUT"

@@ -258,10 +258,31 @@ let what_went_out_comes_with_its_files ~sw folder =
   let _, _, designs, _ = reads run Board.front "board" [] in
   texts "the design has the newest" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1" ] designs;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
+  let rejects kind fields =
+    let status, _, does_ = operates run (action kind fields) in
+    check "no bytes returned" "failed_before_effect" status;
+    is "nothing changed" true (does_ = Some Call.Reads_only) in
+  let private_page = ok (Bytes.put run.kit.kept page) in
+  rejects "release_files" (show [ "tar", string private_page ]);
+  rejects "picture" [ "sha", string private_page; "most", `Int 1 ];
   List.iter (fun (_, (tar, bytes)) ->
       let files = in_pieces run "picture" [ "sha", string tar ] tar
           ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
-      is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)))) releases
+      is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)));
+      rejects "release_files" [ "design", string "ferry-ticket"; "tar", string tar ];
+      let indexed, entries = reads run Board.release_files "release_files" (show [ "tar", string tar ]) in
+      check "this release" tar indexed;
+      let offset, length, sha, plain = List.assoc "page.html" entries in
+      is "the page contains binary data" false plain;
+      check "the original file" (text_of longer_than_a_piece) sha;
+      check "the whole file at this offset" sha (Bytes.name (String.sub files offset length));
+      let start, size, _, text = List.assoc "release.json" entries in
+      is "the manifest can be read" true text;
+      let fields most = [ "sha", string tar; "from", `Int start; "most", `Int most ] in
+      rejects "picture" (fields 0);
+      let selected = reads run Board.piece "picture" (fields size) in
+      check "no header, padding or next file" (String.sub files start size) (Base64.decode_exn selected.base64);
+      is "offsets stay relative to the tar" true (selected.from = start && selected.next = Some (start + size))) releases
 
 let looks_without_leaving_words ~sw folder =
   let run = two_drafts ~sw folder in

@@ -109,6 +109,14 @@ let release = closed (
     let chosen = Option.value chosen ~default:"nobody" in
     Printf.sprintf "%s %s, draft %d by %s, chosen by %s" version kind draft who chosen, (tar, bytes))
 
+let release_files = closed (
+    let file = closed (
+        let+ path = need "path" text and+ offset = need "from" from_one and+ length = need "bytes" count
+        and+ sha = need "sha" Words.sha and+ plain = need "text" flag in
+        path, (offset, length, sha, plain)) in
+    let+ tar = need "tar" Words.sha and+ files = need "files" (many file) in
+    tar, files)
+
 let readers = need "readers" (many any_text)
 
 type story = {

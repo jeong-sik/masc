@@ -73,10 +73,12 @@ async function inspectShelf(page, shelf, button, capture, name) {
       }
     }
     return { width: innerWidth, list: body.clientWidth, gutter: body.offsetWidth - body.clientWidth,
+      content: shelf.closest('.dl-gallery-content').offsetWidth,
       overflow: body.scrollWidth - body.clientWidth, buttons, hits }
   })
   console.info(name, layout)
   assert.equal(layout.overflow, 0)
+  assert.equal(layout.content, layout.list, 'The list and its padding must fit beside the scroll track')
   assert(layout.buttons.length > 0 && layout.buttons.every(Boolean))
   assert(layout.hits.length && layout.hits.every(Boolean), 'Keep the visible samples and controls above the workspace')
   assert(await button.evaluate(control => {

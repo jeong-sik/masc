@@ -1,0 +1,47 @@
+id = "theme-studio"
+revision = "1.0.0"
+title = "Theme Studio"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["derive", "act"]
+command = ["masc-addon-worker", "theme-studio", "--state-dir", "{state_dir}"]
+
+[world]
+exact_protocol = 1
+host_request_pages = true
+
+[world.actions]
+tool = "lane_act"
+
+[world.state]
+mode = "persistent"
+
+[world.exact_outputs.palette]
+description = "원하는 분위기를 바탕으로 대시보드 팔레트를 한 가지 만듭니다."
+schema = "schemas/palette.json"
+
+[world.outputs.themes]
+lanes = ["themes/palettes", "themes/status"]
+
+[resources]
+max_reply_bytes = 65536
+
+[interface]
+binding_schema = '''{
+  "type": "object", "additionalProperties": false,
+  "required": ["sources"],
+  "properties": {
+    "sources": {"type": "array", "maxItems": 0,
+      "items": {"type": "object", "properties": {}, "additionalProperties": false}}
+  }
+}'''
+presentation = '''{
+  "description": "요청하거나 예약한 시간에 모델이 팔레트를 만듭니다. 색상과 글자 대비를 확인한 뒤 목록에 추가합니다. 적용할 팔레트는 직접 고릅니다.",
+  "readings": [
+    {"lane_id": "themes/status", "path": ["state"], "label": "최근 작업 상태", "format": "text"},
+    {"lane_id": "themes/status", "path": ["pending"], "label": "응답을 기다리는 요청", "unit": "건", "format": "number"},
+    {"lane_id": "themes/status", "path": ["total"], "label": "저장한 팔레트", "unit": "개", "format": "number"},
+    {"lane_id": "themes/status", "path": ["reason"], "label": "저장하지 못한 이유", "format": "json"},
+    {"lane_id": "themes/palettes", "path": ["palette", "name"], "label": "팔레트 이름", "format": "text"}
+  ]
+}'''

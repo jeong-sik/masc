@@ -82,9 +82,12 @@ it('reaches a requested step in order and resumes only after its destination is 
   const { result } = renderHook(() => useFlowPlayer(1, [open, go, open], vi.fn()))
   act(() => result.current.ready(shown))
   act(() => result.current.setSpeed(2))
-  act(() => result.current.seek(2))
+  act(() => result.current.play())
+  act(() => result.current.seek(1))
   act(() => { vi.advanceTimersByTime(750) })
   expect(shown.doc.querySelector('details')?.open).toBe(true)
+  expect(result.current.mode).toBe('paused')
+  act(() => result.current.play())
   act(() => result.current.play())
   act(() => { vi.advanceTimersByTime(3000) })
   expect(result.current.cursor).toBe(1)
@@ -115,6 +118,9 @@ it('stops at the last successful step on a mismatched state, invisible control o
   expect(result.current.cursor).toBe(1)
   expect(shown.doc.querySelector('details')?.open).toBe(true)
   expect(press(shown.doc, 'b'.repeat(64), go).ok).toBe(false)
+  shown.doc.body.style.opacity = '0'
+  expect(press(shown.doc, page, go).ok).toBe(false)
+  shown.doc.body.style.opacity = '1'
   shown.doc.querySelector('a')?.setAttribute('inert', '')
   expect(press(shown.doc, page, go).ok).toBe(false)
 })

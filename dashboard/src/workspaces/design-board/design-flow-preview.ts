@@ -110,7 +110,12 @@ function Sheet({ text, preview }: { text: string; preview: Preview }) {
           return html`<button key=${i} type="button" className="db-flow-hit" aria-label=${label} title=${label}
             disabled=${disabled} data-hint=${hint && sameTarget(control.target, hint.target) || undefined}
             onClick=${() => select(control)}
-            style=${{ left: box.left * scale, top: box.top * scale, width: box.width * scale, height: box.height * scale }} />`
+            style=${{ left: box.left * scale, top: box.top * scale, width: box.width * scale, height: box.height * scale }}>
+            ${control.also.map((other, part) => html`<span key=${part} aria-hidden="true" style=${{
+              position: 'absolute', left: (other.left - box.left) * scale, top: (other.top - box.top) * scale,
+              width: other.width * scale, height: other.height * scale,
+            }} />`)}
+          </button>`
         })}
       </div>
       ${doc && !buttons.length && html`<p className="db-flow-blank">이 화면에 누를 수 있는 요소가 없습니다.</p>`}

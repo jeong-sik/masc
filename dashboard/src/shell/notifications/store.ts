@@ -6,15 +6,27 @@
  * or account change. Rows are de-duplicated by id, capped, and newest first.
  */
 
-import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
+import { computed, signal, untracked, type ReadonlySignal } from '@preact/signals-react'
+import { currentUiLang, type UiLang } from '../../lib/copy'
 import type { ShellNotification, ShellNotificationKind, ShellNotificationSeed } from './model'
 import type { WaitSource } from './wait-notice'
 
 export const MAX_SHELL_NOTIFICATIONS = 100
 
-const items = signal<readonly ShellNotification[]>([])
+type StoredNotification = ShellNotificationSeed & { readonly read: boolean }
+const items = signal<readonly StoredNotification[]>([])
 
-export const shellNotifications: ReadonlySignal<readonly ShellNotification[]> = items
+function present(rows: readonly StoredNotification[], lang: UiLang): readonly ShellNotification[] {
+  return rows.map(item => ({
+    ...item,
+    title: typeof item.title === 'string' ? item.title : item.title[lang],
+    body: typeof item.body === 'string' ? item.body : item.body[lang],
+  }))
+}
+
+export const shellNotifications: ReadonlySignal<readonly ShellNotification[]> = computed(
+  () => present(items.value, currentUiLang()),
+)
 
 export const unreadNotificationCount = computed<number>(
   () => items.value.filter((item) => !item.read).length,
@@ -36,7 +48,7 @@ export function addShellNotifications(seeds: readonly ShellNotificationSeed[]): 
   const known = new Set<string>()
   for (const item of items.peek()) known.add(item.id)
   const panelOpen = isPanelOpen()
-  const fresh: ShellNotification[] = []
+  const fresh: StoredNotification[] = []
   for (const seed of seeds) {
     if (known.has(seed.id)) continue
     known.add(seed.id)
@@ -47,7 +59,9 @@ export function addShellNotifications(seeds: readonly ShellNotificationSeed[]): 
   // Event time, not arrival: a late read of an older event lists where it happened.
   merged.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))
   items.value = merged.slice(0, MAX_SHELL_NOTIFICATIONS)
-  return fresh
+  // Only the panel follows language changes. Deliver once, without making
+  // the language a dependency of the effects that watch the Inbox lists.
+  return present(fresh, untracked(currentUiLang))
 }
 
 export function markShellNotificationRead(id: string): void {

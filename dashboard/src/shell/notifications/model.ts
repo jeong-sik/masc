@@ -9,6 +9,7 @@
  * written back to them.
  */
 
+import type { BilingualCopy } from '../../lib/copy'
 import type { WaitSource } from './wait-notice'
 
 export type ShellNotificationKind = 'board' | 'task' | 'ask' | 'approval' | 'schedule' | 'runtime'
@@ -17,13 +18,13 @@ export const SHELL_NOTIFICATION_KINDS: readonly ShellNotificationKind[] = [
   'board', 'task', 'ask', 'approval', 'schedule', 'runtime',
 ]
 
-export const SHELL_NOTIFICATION_KIND_LABELS: Readonly<Record<ShellNotificationKind, string>> = {
-  board: 'Board',
-  task: 'Task',
-  ask: '질문',
-  approval: '승인',
-  schedule: '예약',
-  runtime: '런타임',
+export const SHELL_NOTIFICATION_KIND_LABELS: Readonly<Record<ShellNotificationKind, BilingualCopy>> = {
+  board: { ko: 'Board', en: 'Board' },
+  task: { ko: 'Task', en: 'Tasks' },
+  ask: { ko: '질문', en: 'Questions' },
+  approval: { ko: '승인', en: 'Approvals' },
+  schedule: { ko: '예약', en: 'Schedules' },
+  runtime: { ko: '런타임', en: 'Runtime' },
 }
 
 /** One event before the store assigns its read state. */
@@ -33,8 +34,9 @@ export interface ShellNotificationSeed {
   readonly kind: ShellNotificationKind
   /** Keeper and installation questions share one filter but have different readers. */
   readonly waitSource?: WaitSource
-  readonly title: string
-  readonly body: string
+  /** Keep the person's words as given. Only the dashboard's own words vary. */
+  readonly title: string | BilingualCopy
+  readonly body: string | BilingualCopy
   /** Epoch milliseconds. The source's own timestamp when it has one. */
   readonly at: number
   /** In-app path a click opens; null when there is nothing more precise than a list. */
@@ -42,6 +44,8 @@ export interface ShellNotificationSeed {
 }
 
 export interface ShellNotification extends ShellNotificationSeed {
+  readonly title: string
+  readonly body: string
   readonly read: boolean
 }
 

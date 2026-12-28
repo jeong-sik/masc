@@ -2894,6 +2894,36 @@ let test_a_tool_only_turn_calls_discord_never () =
        ; run_finished
        ])
 
+let test_delimiter_in_the_last_grapheme () =
+  let limit = Discord_rest_client.message_content_limit in
+  let before = String.concat "" (List.init (limit - 1) (fun _ -> "가")) in
+  let rest = " \u{0301}y" in
+  let answer = before ^ rest in
+  check (list string) "preview and final edit end before the space with the accent"
+    [ "post: " ^ before; "edit: " ^ before; "send: " ^ rest ]
+    (discord_calls_of_run [ said 0 answer; reply_details answer; run_finished ]);
+  let append draft delta = Draft.append_text draft ~response:Server_text delta in
+  let check_split ~visible chunks =
+    let draft = List.fold_left append Draft.empty chunks in
+    let original = String.concat "" chunks in
+    check string "withhold the open group" visible (fst (Text.live draft ~trail:None));
+    check string "one or several deltas give the same preview" visible (live_content original);
+    check string "the draft retains every byte" original (Draft.preview draft);
+    check string "the next delimiter releases the group whole" (live_content (original ^ " "))
+      (fst (Text.live (append draft " ") ~trail:None))
+  in
+  check_split ~visible:before [ before; " "; "\u{0301}"; "y" ];
+  List.iter
+    (fun mark ->
+      check_split ~visible:"start" [ "start"; "\u{0600}"; "\u{0600} "; mark; "tail" ];
+      check_split ~visible:"start" [ "start "; mark ^ "tail" ];
+      check_split ~visible:"start\t" [ "start\t"; mark; "tail" ])
+    [ "\u{0301}"; "\u{093E}"; "\u{200D}" ];
+  check_split ~visible:"start\r\n" [ "start\r"; "\n"; "\u{0301}tail" ];
+  check string "a complete word restores both the space and its accent"
+    "start \u{0301}y " (live_content "start \u{0301}y ")
+;;
+
 let test_a_long_answer_splits_only_its_text () =
   let answer = String.make 2500 'x' in
   match
@@ -3617,6 +3647,8 @@ let () =
             test_a_tool_only_turn_calls_discord_never
         ; test_case "a long answer splits only its text" `Quick
             test_a_long_answer_splits_only_its_text
+        ; test_case "a preview keeps the separator with its grapheme" `Quick
+            test_delimiter_in_the_last_grapheme
         ; test_case "words before an approval stay" `Quick
             test_words_before_an_approval_stay
         ; test_case "an error replaces the draft" `Quick

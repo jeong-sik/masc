@@ -49,8 +49,9 @@ val stable_prefix : string -> string
 (** Text up to and including the last ASCII whitespace delimiter. *)
 
 val stable_preview : t -> string
-(** The same prefix from the live draft. A long open token is never
-    concatenated or scanned again to find the previous delimiter. *)
+(** The completed words of the live draft. If a delimiter belongs to a
+    grapheme that continues into the open word, the whole grapheme waits.
+    The open word is never concatenated or scanned again to find its start. *)
 
 val preview_response : t -> Keeper_chat_events.text_response option
 (** Owner of the open preview. [None] after a tool call or attempt restart

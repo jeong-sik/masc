@@ -116,12 +116,19 @@ let song = of_presenter (fun about -> about.song)
 let request = of_presenter (fun about -> about.request)
 let follows = of_presenter (fun about -> about.follows)
 let report = of_presenter (fun about -> about.report)
+let excerpt = of_presenter (fun about -> about.excerpt)
+
+let guest = of_presenter (fun about -> about.invites)
+
+let thread = function
+  | Presents { about; _ } -> about.thread
+  | Answers { about; _ } -> Some about.in_thread
+  | Reads _ -> None
 
 let invitation copy =
-  Option.bind (presenter copy) (fun about ->
-      match about.thread, about.invites with
-      | Some thread, Some invitation -> Some (thread, invitation)
-      | None, _ | _, None -> None)
+  match thread copy, guest copy with
+  | Some thread, Some invitation -> Some (thread, invitation)
+  | None, _ | _, None -> None
 
 let story = function
   | Reads { story; _ } -> Some story

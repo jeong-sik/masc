@@ -100,6 +100,10 @@ val requests_kept :
   Radio_store_database.t -> channel:string -> ?request:string -> unit -> (kept list, string) result
 (** Those that answer a listener's request, or this one. *)
 
+val promised : kept -> (string * Radio_store_piece.kept) option
+(** Which request these queued words or their song answer. Only a pair's
+    song is its answer. A script still in review has no such piece. *)
+
 val next_song_kept :
   Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> unit -> (bool, string) result
 (** Whether an outstanding script has the next song. [but]: one that does not

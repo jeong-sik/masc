@@ -907,3 +907,48 @@ Proof.
   rewrite forallb_forall in H. specialize (H editor here). cbn beta iota in H.
   rewrite String.eqb_refl in H. discriminate.
 Qed.
+
+(** The first question has no thread yet. At admission alone the
+    station allocates one, shared by the voice and its optional song.
+    An answer or a return always carries the existing thread. *)
+Inductive conversation :=
+| No_thread
+| Start_thread
+| Stay_in (id : string).
+
+Definition conversation_for (asks : bool) (thread : option string) :=
+  match thread with
+  | Some id => Stay_in id
+  | None => if asks then Start_thread else No_thread
+  end.
+
+Theorem only_an_opening_question_starts_a_thread : forall asks thread,
+    conversation_for asks thread = Start_thread <-> asks = true /\ thread = None.
+Proof. intros [] [id |]; simpl; intuition congruence. Qed.
+
+Theorem a_conversation_keeps_its_id : forall asks thread id,
+    conversation_for asks thread = Stay_in id <-> thread = Some id.
+Proof. intros [] [prior |] id; simpl; split; congruence. Qed.
+
+(** Recording may take long enough for new curators to join or for the
+    programme or its material to change. Apply the editorial conditions
+    again on the same decision before admitting the voice. *)
+Definition release (s : script) (verdict : decision)
+    (readable explained_now independent_song : bool) : bool :=
+  to_record s && accepts verdict && readable && explained_now && independent_song.
+
+Theorem release_keeps_the_approval : forall s d readable note song,
+    release s d readable note song = true ->
+    to_record s = true /\ d = Approve.
+Proof.
+  intros s d readable note song H. unfold release in H.
+  repeat rewrite andb_true_iff in H. destruct d; simpl in H; intuition congruence.
+Qed.
+
+Theorem release_rechecks_the_material : forall s d readable note song,
+    release s d readable note song = true ->
+    readable = true /\ note = true /\ song = true.
+Proof.
+  intros s d readable note song H. unfold release in H.
+  repeat rewrite andb_true_iff in H. tauto.
+Qed.

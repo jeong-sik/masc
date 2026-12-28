@@ -497,3 +497,21 @@ let confirms d cited = function
 
 let other_picker editor curators =
   forallb (fun who -> negb ((=) editor who)) curators
+
+type conversation =
+| No_thread
+| Start_thread
+| Stay_in of string
+
+(** val conversation_for : bool -> string option -> conversation **)
+
+let conversation_for asks = function
+| Some id -> Stay_in id
+| None -> if asks then Start_thread else No_thread
+
+(** val release : script -> decision -> bool -> bool -> bool -> bool **)
+
+let release s verdict readable explained_now independent_song =
+  (&&)
+    ((&&) ((&&) ((&&) (to_record s) (accepts verdict)) readable) explained_now)
+    independent_song

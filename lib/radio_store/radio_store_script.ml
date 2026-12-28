@@ -280,6 +280,15 @@ let requests_kept db ~channel ?request () =
   Result.map (List.filter (fun kept -> wanted kept && Laws.keeps_request kept.script (place kept)))
     (at_work db ~channel)
 
+let promised kept =
+  let owner = match Copy.song kept.version.copy, kept.song with
+    | None, None -> kept.voice
+    | Some _, song | None, (Some _ as song) -> song in
+  match kept.script.sc_state, Copy.request kept.version.copy, owner with
+  | Laws.Queued, Some id, Some line when waits line && String.equal kept.channel line.piece.pc_channel ->
+    Some (id, line)
+  | (In_review | Sent_back | Queued | Cancelled), _, _ -> None
+
 let next_song_kept db ~channel ?but ~stand_in () =
   let another kept = not (Option.equal String.equal but (Some kept.script.sc_id)) in
   let keeps kept =
@@ -305,9 +314,9 @@ let follows_a_song db piece =
 
 let invitations db =
   let* there = found db "s.state = 'queued' AND voice.status = 'queued' ORDER BY s.rowid" [] in
-  let invited kept = match kept.version.copy, kept.voice with
-    | Copy.Presents { about = { invites = Some invitation; _ }; _ }, Some piece -> Some (invitation, piece)
-    | (Copy.Presents _ | Copy.Answers _ | Copy.Reads _), _ -> None in
+  let invited kept = match Copy.guest kept.version.copy, kept.voice with
+    | Some invitation, Some piece -> Some (invitation, piece)
+    | None, _ | _, None -> None in
   Ok (List.filter_map invited there)
 
 let news_of_the_desk =

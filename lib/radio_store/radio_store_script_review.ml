@@ -71,8 +71,8 @@ let verdict copy request =
       | Some text -> Result.map Option.some (Form.spoken copy text) in
     Script.Wants_changes { other_song = request.decision = Reselect; feedback; suggestion }
 
-let needs_note ~prepared = function
-  | Copy.Presents { about; _ } -> Laws.needs_note false (Option.is_some about.invites) prepared
+let needs_note ~prepared copy = match copy with
+  | Copy.Presents _ -> Laws.needs_note false (Option.is_some (Copy.guest copy)) prepared
   | Copy.Answers _ -> Laws.needs_note true false prepared
   | Copy.Reads _ -> false
 
@@ -89,9 +89,7 @@ let explain desk (kept : Script.kept) request =
   else Ok ()
 
 let excerpt desk (kept : Script.kept) ~editor request =
-  let cited = match kept.version.copy with
-    | Presents { about; _ } -> about.excerpt
-    | Answers _ | Reads _ -> None in
+  let cited = Copy.excerpt kept.version.copy in
   if not (Laws.confirms request.decision cited request.confirmed) then
     Command.refused "excerpt_check" "Confirm the exact excerpt only when approving the script"
   else
@@ -104,15 +102,18 @@ let excerpt desk (kept : Script.kept) ~editor request =
 
 (* Follow links to the same recording, including offers made since
    submission. The final attribution must be checked again at queue time. *)
+let independent ~editor offer =
+  let curators = match offer with
+    | None -> []
+    | Some (offer : Copy.offer) -> List.map (fun (p : Copy.proposal) -> p.curator) offer.proposals in
+  Laws.other_picker editor curators
+
 let selection desk (kept : Script.kept) ~editor =
   match Copy.song kept.version.copy with
   | None -> Ok ()
   | Some song ->
     let* offer = Command.failed (desk.origin kept song) in
-    let curators = match offer with
-      | None -> []
-      | Some offer -> List.map (fun (p : Copy.proposal) -> p.curator) offer.proposals in
-    if Laws.other_picker editor curators then Ok ()
+    if independent ~editor offer then Ok ()
     else Command.refused "own_selection" "A curator cannot judge their own selection"
 
 let assess db desk ~editor request =

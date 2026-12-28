@@ -46,3 +46,7 @@ Print Assumptions a_source_check_only_goes_with_a_report.
 Print Assumptions approval_confirms_the_exact_passage.
 Print Assumptions a_return_cannot_confirm_a_passage.
 Print Assumptions no_picker_judges_the_song.
+Print Assumptions only_an_opening_question_starts_a_thread.
+Print Assumptions a_conversation_keeps_its_id.
+Print Assumptions release_keeps_the_approval.
+Print Assumptions release_rechecks_the_material.

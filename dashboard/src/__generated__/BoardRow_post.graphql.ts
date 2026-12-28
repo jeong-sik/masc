@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e87e0835523ffc863ef713a0637538ec>>
+ * @generated SignedSource<<fe7c1e30dfa1d6e40be38b71881316ae>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
+export type BoardVisibility = "DIRECT" | "INTERNAL" | "PUBLIC" | "UNLISTED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type BoardRow_post$data = {
   readonly attachmentCount: number;
@@ -21,6 +22,7 @@ export type BoardRow_post$data = {
   readonly replyCount: number;
   readonly title: string;
   readonly updatedAtIso: string;
+  readonly visibility: BoardVisibility;
   readonly votes: number;
   readonly " $fragmentType": "BoardRow_post";
 };
@@ -47,6 +49,13 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "author",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "visibility",
       "storageKey": null
     },
     {
@@ -119,6 +128,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "68f0f805b6fbcfb53e3a11e5e82af27d";
+(node as any).hash = "c927d5f9a359b5ba026274f956cfe80a";
 
 export default node;

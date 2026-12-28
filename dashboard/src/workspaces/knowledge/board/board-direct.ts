@@ -58,11 +58,16 @@ interface Recovery {
 
 export function useDirectPost() {
   const [commit, sending] = useMutation<BoardDirectCreateMutation>(publish)
-  const [last, setLast] = useState<Recovery | null>(null)
+  const [recoveries, setRecoveries] = useState<readonly Recovery[]>([])
   const recoveryFor = ({ title, body, hearth }: Draft) =>
-    last && last.input.title === title && last.input.body === body && last.input.hearth === hearth ? last : null
+    recoveries.find(({ input }) => input.title === title && input.body === body && input.hearth === hearth) ?? null
   const remember = (input: Attempt, refused: boolean) => {
-    setLast({ input: { ...input, submission: { id: input.submission.id, mode: 'RECOVER' } }, refused })
+    const id = input.submission.id
+    const recovery: Recovery = { input: { ...input, submission: { id, mode: 'RECOVER' } }, refused }
+    setRecoveries(previous => [...previous.filter(entry => entry.input.submission.id !== id), recovery])
+  }
+  const forget = (id: string) => {
+    setRecoveries(previous => previous.filter(entry => entry.input.submission.id !== id))
   }
   const [checking, setChecking] = useState(false)
   // A spelling can now belong to a different Keeper. Always ask the server.

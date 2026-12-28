@@ -184,9 +184,47 @@ it('paginates only on demand and does not show a rejected model reply as a new t
   expect(userPrefs.value.palettes).toHaveLength(0)
 })
 
-it('discards an outstanding page on sign-out and makes no read for a non-operator', async () => {
+function delayedPage() {
   let reply!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { reply = resolve })
+  const deliver = () => reply(Response.json({ kind: 'palette_page', palettes: [older], next_before: null }))
+  return { pending, deliver }
+}
+
+it('keeps an in-flight cursor and a rename on its older page until the reader chooses new arrivals', async () => {
+  const arrived = { ...latest, id: 'harbour', name: '밤 항구', base: 'city' } as const
+  const newest = { ...latest, id: 'quilt', name: '밤 이불', base: 'stitch' } as const
+  const existing = { ...latest, id: older.id }
+  expect(installPalette(existing).ok).toBe(true)
+  let data = snapshot([latest], { next_before: latest.id, total: 2 })
+  const { pending, deliver } = delayedPage()
+  const operator = vi.fn(() => pending)
+  open(() => data, operator)
+  await expand()
+  await group(latest)
+  fireEvent.click(screen.getByRole('button', { name: '다음' }))
+  await waitFor(() => expect(operator).toHaveBeenCalledOnce())
+  data = snapshot([arrived, latest], { next_before: latest.id, total: 3 })
+  act(() => resourceCache.invalidateTopic('lane_addon'))
+  await screen.findByRole('button', { name: '새 팔레트 1개 보기' })
+  await act(async () => { deliver() })
+  const input = within(await group(older)).getByRole<HTMLInputElement>('textbox')
+  fireEvent.input(input, { target: { value: 'my-ripple' } })
+  data = snapshot([newest, arrived, latest, older])
+  act(() => resourceCache.invalidateTopic('lane_addon'))
+  const reveal = await screen.findByRole('button', { name: '새 팔레트 2개 보기' })
+  expect(within(await group(older)).getByRole('textbox')).toBe(input)
+  expect(input.value).toBe('my-ripple')
+  expect(screen.queryByRole('group', { name: paletteLabel(newest) })).toBeNull()
+  fireEvent.click(reveal)
+  await group(newest)
+  expect(screen.queryByRole('button', { name: /새 팔레트/ })).toBeNull()
+  expect(operator).toHaveBeenCalledOnce()
+  expect(userPrefs.value.palettes).toEqual([existing])
+})
+
+it('discards an outstanding page on sign-out and makes no read for a non-operator', async () => {
+  const { pending, deliver } = delayedPage()
   const requests: RequestInit[] = []
   open(() => snapshot([latest], { next_before: latest.id, total: 2 }), async init => {
     if (init) requests.push(init)
@@ -199,7 +237,7 @@ it('discards an outstanding page on sign-out and makes no read for a non-operato
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'other' })
     bumpSessionEpoch()
   })
-  await act(async () => { reply(Response.json({ kind: 'palette_page', palettes: [older], next_before: null })) })
+  await act(async () => { deliver() })
   expect(requests[0]?.signal?.aborted).toBe(true)
   expect(screen.queryByText(/에이전트 팔레트/)).toBeNull()
   expect(userPrefs.value.palettes).toHaveLength(0)

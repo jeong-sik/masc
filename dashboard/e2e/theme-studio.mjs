@@ -6,6 +6,29 @@ import { checkStudioSetup } from './theme-studio-setup.mjs'
 const dawn = { ...PALETTE_EXAMPLES.dark, id: 'dawn-sea-1', name: '첫 배가 떠난 바다', base: 'najeon' }
 const sand = { ...PALETTE_EXAMPLES.light, id: 'sunlit-sand-3', name: '햇살 머문 모래' }
 
+async function checkLivePage({ page, shelf, choose, offer, publish, size, capture }) {
+  const previous = ['stitch', 'glass', 'cult', 'btop', 'lodge'].map((base, index) =>
+    ({ ...dawn, base, name: '바다의 밤 ' + (index + 1), id: 'sea-night-' + base }))
+  const arrival = { ...dawn, base: 'city', name: '항구의 불빛', id: 'harbour-lights' }
+  const next = shelf.getByRole('button', { name: '다음', exact: true })
+  await publish([...previous, sand, dawn])
+  await next.click()
+  await choose.waitFor()
+  await publish([arrival, ...previous, sand, dawn])
+  const reveal = shelf.getByRole('button', { name: '새 팔레트 1개 보기' })
+  await reveal.waitFor()
+  assert(await choose.isVisible())
+  assert.equal(await offer(arrival).count(), 0)
+  await inspectShelf(page, shelf, reveal, capture, size + '-palette-arrival')
+  if (size === 'phone') await reveal.tap()
+  else await reveal.click()
+  await offer(arrival).waitFor()
+  assert.equal(await reveal.count(), 0)
+  await next.click()
+  await choose.waitFor()
+  assert.deepEqual(await library(page), [])
+}
+
 async function library(page) {
   return page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('masc:palette:v1:'))
     .map(key => JSON.parse(localStorage.getItem(key))))
@@ -78,8 +101,11 @@ export async function checkStudioPalettes({ page, size, capture, origin, notify 
   if (phone) {
     await resizeDashboard(page, { width: 320, height: 568 })
     await inspectShelf(page, shelf, choose, capture, 'small-palette-suggestions')
-    await choose.tap()
-  } else await choose.click()
+  }
+  await checkLivePage({ page, shelf, choose, offer, publish, size, capture })
+  assert.deepEqual(await appearance(page), original)
+  if (phone) await choose.tap()
+  else await choose.click()
   await picker.waitFor({ state: 'detached' })
   await page.locator('html[data-local-palette="' + dawn.id + '"]').waitFor()
   assert(await trigger.evaluate(el => el === document.activeElement))

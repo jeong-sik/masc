@@ -90,22 +90,40 @@ function Offer({ palette, epoch, onChoose }: PaletteOfferProps & { palette: Loca
 const PAGE_SIZE = 6
 const rackTopics: ReadonlySet<string> = new Set(LANE_ADDONS_CACHE_OPTIONS.topics)
 
+interface Browsing {
+  readonly page: PalettePage
+  readonly total: number
+  readonly starts: readonly number[]
+  readonly index: number
+}
+
 function Offers({ studio, epoch, onChoose }: LiveProps) {
   const { collection, address } = studio
-  const [loaded, setLoaded] = useState<PalettePage | null>(null)
-  const [{ starts, index }, navigate] = useState({ starts: [0], index: 0 })
-  const offset = starts[index]!
+  const [browsing, navigate] = useState<Browsing | null>(null)
   const [fetching, setFetching] = useState<'ready' | 'loading' | 'failed'>('ready')
   const request = useRef<AbortController | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => () => { request.current?.abort() }, [])
   if (!collection) return null
-  const page = loaded ?? collection
+  // Follow live arrivals until the reader asks for older palettes. The
+  // worker appends at the front, so an older cursor keeps its original total.
+  const { page, total, starts, index } = browsing ?? {
+    page: collection, total: collection.total, starts: [0], index: 0,
+  }
+  const offset = starts[index]!
+  const arrivals = collection.total - total
   // A byte-limited reply may end partway through a grid. Keep every visited
   // boundary so going back never borrows items from the following reply.
   const end = starts[index + 1] ?? Math.min(page.palettes.length, offset + PAGE_SIZE)
-  const move = (next: number) => {
-    navigate({ starts: next === starts.length ? [...starts, end] : starts, index: next })
+  const move = (next: number, loaded: PalettePage = page) => {
+    navigate({ page: loaded, total, starts: next === starts.length ? [...starts, end] : starts, index: next })
+    setFetching('ready')
+    panel.current?.focus()
+  }
+  const showLatest = () => {
+    request.current?.abort()
+    request.current = null
+    navigate(null)
     setFetching('ready')
     panel.current?.focus()
   }
@@ -115,16 +133,16 @@ function Offers({ studio, epoch, onChoose }: LiveProps) {
     if (page.before === null) return
     const controller = new AbortController()
     request.current = controller
+    navigate({ page, total, starts, index })
     setFetching('loading')
     const response = await askOperator(epoch, address, {
       mode: 'invoke', arguments: { kind: 'palette_page', before: page.before },
     }, controller.signal)
     if (controller.signal.aborted) return
     request.current = null
-    const next = response?.ok && appendOlder(page, collection.total, response.value)
+    const next = response?.ok && appendOlder(page, total, response.value)
     if (!next) return setFetching('failed')
-    setLoaded(next)
-    move(index + 1)
+    move(index + 1, next)
   }
   return html`
     <div className="ts-pages" ref=${panel} tabIndex=${-1}>
@@ -133,14 +151,21 @@ function Offers({ studio, epoch, onChoose }: LiveProps) {
           <${Offer} key=${palette.id} palette=${palette} epoch=${epoch} onChoose=${onChoose} />
         `)}
       </div>
-      ${(offset > 0 || end < collection.total) && html`
+      ${(offset > 0 || end < total) && html`
         <div className="ts-actions">
           <button type="button" className="btn-ghost" disabled=${!offset || fetching === 'loading'}
             onClick=${() => move(index - 1)}>${resolveCopy({ ko: '이전', en: 'Previous' })}</button>
-          <span role="status">${offset + 1}–${end} / ${collection.total}</span>
-          <button type="button" className="btn-ghost" disabled=${end === collection.total || fetching === 'loading'}
+          <span role="status">${offset + 1}–${end} / ${total}</span>
+          <button type="button" className="btn-ghost" disabled=${end === total || fetching === 'loading'}
             onClick=${more}>${resolveCopy(fetching === 'failed' ? { ko: '다시 읽기', en: 'Retry' }
               : { ko: '다음', en: 'Next' })}</button>
+        </div>
+      `}
+      ${arrivals > 0 && html`
+        <div className="ts-actions" aria-live="polite">
+          <button type="button" className="btn-ghost" onClick=${showLatest}>
+            ${resolveCopy({ ko: `새 팔레트 ${arrivals}개 보기`, en: arrivals === 1 ? 'Show 1 new palette' : `Show ${arrivals} new palettes` })}
+          </button>
         </div>
       `}
       ${fetching === 'failed' && html`<p role="alert" className="ap-error">
@@ -176,7 +201,7 @@ function Shelf(props: LiveProps) {
               ? { ko: '생성이 끝나면 여기에 팔레트가 쌓입니다.', en: 'Generated palettes will appear here.' }
               : { ko: '고른 팔레트만 이 브라우저에 저장합니다.', en: 'Only palettes you choose are saved in this browser.' })}
         </p>
-        ${latest && html`<${Offers} ...${props} key=${JSON.stringify([latest.id, collection.total, collection.before])} />`}
+        ${latest && html`<${Offers} ...${props} />`}
       `)}
     </details>
   `

@@ -235,12 +235,33 @@ export async function checkInteraction(page, app, directory, fonts) {
   const paper = el('paper')
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
+  await page.evaluate(()=>{
+    window.marks = []
+    window.stamp = (name)=>window.marks.push([name,performance.now()])
+    for (const name of ['pointerdown','pointerup','click']) {
+      window.addEventListener(name,()=>window.stamp('in_'+name),true)
+      window.addEventListener(name,()=>window.stamp('out_'+name))
+    }
+    const resume=AudioContext.prototype.resume
+    AudioContext.prototype.resume = function() {
+      window.stamp('resume_'+this.state)
+      const p = resume.call(this)
+      window.stamp('resumed')
+      return p
+    }
+  })
+  const record=async (mode,i)=>{
+    const data=await page.evaluate(()=>window.marks.splice(0))
+    const picked=data.map(([name,time],k)=>[name,+((time-(data[k-1]?.[1]??time)).toFixed(3))])
+    console.info('FOCUS_COST',JSON.stringify({mode,i,picked}))
+  }
   assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
   const clicks = []
   for (const index of [0, 1, 2, 3, 0]) {
     const note = notes.nth(index)
     const id = await note.getAttribute('data-note-id')
     clicks.push(await sample(app, () => note.click()))
+    await record('cold',clicks.length)
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
   assert.equal(await el('copyNotes').isEnabled(), true)
@@ -253,6 +274,7 @@ export async function checkInteraction(page, app, directory, fonts) {
     const note = notes.nth(index)
     const id = await note.getAttribute('data-note-id')
     const result = await sample(app, () => note.click())
+    await record('first',compose.length)
     assert.equal(await paper.locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
     assert.equal(result.harmony, result.scope)
     assert.equal(await panel.locator('[data-compose=next]').textContent(), (index < 2 ? '2' : '3') + '마디 첫 음')
@@ -261,6 +283,46 @@ export async function checkInteraction(page, app, directory, fonts) {
     compose.push(result)
   }
   console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
+  for(let round=0;round<3;round++) {
+    const modes=['standard','settled','prefocused','skip','surface','layout','paint','noEffects','choices','standard']
+    if (round===1) modes.reverse()
+    for(const mode of modes) {
+      await summary.click()
+      await panel.locator('[data-idea]').first().waitFor({state:'hidden'})
+      await page.evaluate(mode=>{
+        window.variant=mode
+        let style=document.getElementById('measure-style')
+        if(!style) {
+          style=document.createElement('style')
+          style.id='measure-style'
+          document.head.append(style)
+        }
+        style.textContent=({
+          surface:'.ms-score-surface {contain:strict!important}',
+          layout:'.music-studio .ms-composition {contain:layout style!important}',
+          paint:'.music-studio .ms-composition {contain:content!important}',
+          noEffects:'.music-studio * {transition:none!important;animation:none!important;box-shadow:none!important;filter:none!important}',
+          choices:'.ms-fretboard {contain:layout paint style!important}',
+        })[mode]??''
+      },mode)
+      await summary.click()
+      await panel.locator('[data-idea]').first().waitFor()
+      await page.evaluate(async()=>{
+        window.marks=[]
+        if(window.variant==='settled') for(let j=0;j<9;j++)await new Promise(requestAnimationFrame)
+        if(window.variant==='prefocused') {
+          window.stamp('beforeFocus')
+          document.querySelector('.ms-score-surface').focus({preventScroll:true})
+          window.stamp('preFocused')
+        }
+      })
+      const note=notes.nth((round+1)%4)
+      await sample(app,()=>note.click())
+      await record(mode,round)
+    }
+  }
+  await page.evaluate(()=>{window.variant='standard';document.getElementById('measure-style')?.remove()})
+  await notes.first().click()
   for (const row of compose) {
     assert.deepEqual(row.composer, { elements: 0, labels: 0 })
     assert.deepEqual([row.source, row.paper, row.lanes], [0, 0, 0])

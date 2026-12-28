@@ -715,10 +715,15 @@ export function mountStudio(host, bridge) {
       picked = ids
       entry = null
       markRange(selectedTrack, startTick, startTick)
+      window.stamp?.('range')
       updateTime(at)
+      window.stamp?.('time')
       player.move(songMidi, wish(), standing())
+      window.stamp?.('movePlayer')
       drawRoll()
+      window.stamp?.('roll')
       if (ids.length) previewNote(lead())
+      window.stamp?.('preview')
     },
     selectRange: (from, to) => {
       picked = []
@@ -887,7 +892,9 @@ export function mountStudio(host, bridge) {
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
     notation.draw(state)
+    window.stamp?.('notation')
     inputs.update(state)
+    window.stamp?.('inputs')
   }
   function duplicateTrack() {
     const t = track(), notes = [], strings = stringsFor(draft.sheet, t), copied = new Map()
@@ -2381,7 +2388,7 @@ export function mountStudio(host, bridge) {
   // Space presses the button that the keyboard went to. One that was clicked can hold the focus too,
   // and there Space plays. Which it was shows only as the focus comes: a key makes any focus visible.
   let byKeyboard = false
-  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
+  const focused = (e) => { window.stamp?.('focusIn'); byKeyboard = e.target.matches(':focus-visible'); window.stamp?.('focusChecked') }
   host.addEventListener('focusin', focused)
   function keys(e) {
     // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:

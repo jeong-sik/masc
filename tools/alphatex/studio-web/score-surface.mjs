@@ -230,6 +230,7 @@ export function scoreSurface(host, actions) {
 
   on('pointerdown', e => {
     if (e.button !== 0 || !state || state.busy || drag) return
+    window.stamp?.('start')
     if (e.target === host) {
       // Let a native scrollbar own its pointer all the way through a drag.
       const rect = host.getBoundingClientRect()
@@ -237,9 +238,12 @@ export function scoreSurface(host, actions) {
           host.clientHeight && e.clientY - rect.top - host.clientTop >= host.clientHeight) return
     }
     scroll()
+    window.stamp?.('scroll')
     const p = point(e)
+    window.stamp?.('point')
     if (!p) return
-    host.focus({ preventScroll: true })
+    if (window.variant !== 'skip') host.focus({ preventScroll: true })
+    window.stamp?.('focus')
     e.preventDefault()
     typed = click = undefined
     const hit = e.target.closest('[data-note-id]')
@@ -251,7 +255,9 @@ export function scoreSurface(host, actions) {
     const ids = selected ? [...state.picked].filter(id => id !== note.id).concat(note.id) : members.map(n => n.id)
     drag = { ...p, part: hit?.dataset.part ?? p.part, note, notes, ids, members, selected,
       id: e.pointerId, x: e.clientX, y: e.clientY, shift: e.shiftKey, multi: e.metaKey || e.ctrlKey || e.shiftKey }
+    window.stamp?.('hit')
     host.setPointerCapture(e.pointerId)
+    window.stamp?.('capture')
   })
   on('pointermove', e => {
     if (!drag || drag.id !== e.pointerId) return
@@ -268,9 +274,11 @@ export function scoreSurface(host, actions) {
   })
   on('pointerup', e => {
     if (!drag || drag.id !== e.pointerId) return
+    window.stamp?.('up')
     const start = drag, movedAway = start.moved || moved(e)
     const at = movedAway ? point(e) : start
     cancel()
+    window.stamp?.('cancel')
     if (start.part !== 'ruler' && !start.margin) activePart = start.part
     if (movedAway && start.note) {
       if (state.writable) actions.move(start.ids, scoreMove(page, state, start, at))
@@ -288,7 +296,9 @@ export function scoreSurface(host, actions) {
       }
       if (start.note) {
         if (!start.multi) {
+          window.stamp?.('beforePick')
           actions.pickAt({ ids: start.members.map(n => n.id), startTick: start.bar.startTick, tick: start.note.tick })
+          window.stamp?.('afterPick')
           return
         }
         const picked = new Set(state.picked)

@@ -714,7 +714,9 @@ let mark_proof_pending ?request_id ?submitted_evidence config ~goal_id ~criterio
         | None when same_criterion ->
           List.filter (function
             | Workspace_verification_store.Evidence_artifact_binary _ -> false
-            | _ -> true) current.submitted_evidence
+            | Evidence_invalid_reference | Evidence_note _ | Evidence_artifact _
+            | Evidence_artifact_body _ | Evidence_artifact_unreadable _
+            | Evidence_check _ | Evidence_collaboration _ -> true) current.submitted_evidence
         | None -> [] in
       let request_id = match request_id with Some id -> id | None -> Random_id.hex ~bytes:16 in
       Ok { current with submitted_evidence; completion = Proof_pending

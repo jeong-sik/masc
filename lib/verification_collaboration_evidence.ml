@@ -215,7 +215,7 @@ let board_image_reference reference =
   | [ "board-image"; post_id; attachment_id ] ->
     (match Board.Post_id.of_string post_id, Attachment_store.parse_id attachment_id with
      | Ok _, Ok digest -> Some (post_id, attachment_id, digest)
-     | _ -> None)
+     | Error _, (Ok _ | Error _) | Ok _, Error _ -> None)
   | _ -> None
 
 let capture_goal ~config ~request_id ~references =
@@ -256,10 +256,13 @@ let capture_goal ~config ~request_id ~references =
     let* data = Attachment_store.get_bytes_by_sha256 store ~sha256 |> storage in
     let* data = Option.to_result data ~none:(Source_unavailable "Board image is missing") in
     let* format =
-      match Attachment_store.sniff_mime data with
-      | Some Attachment_store.Image_png -> Ok Workspace_verification_snapshot.Bmp_png
-      | Some Attachment_store.Image_jpeg -> Ok Workspace_verification_snapshot.Bmp_jpeg
-      | _ -> Error (Invalid_request "Goal proof images require PNG or JPEG originals") in
+      let detected = Option.map Attachment_store.mime_to_string (Attachment_store.sniff_mime data) in
+      let extension = match detected with
+        | Some "image/png" -> Some "png"
+        | Some "image/jpeg" -> Some "jpeg"
+        | Some _ | None -> None in
+      Option.to_result (Option.bind extension Store.binary_format_of_string)
+        ~none:(Invalid_request "Goal proof images require PNG or JPEG originals") in
     Ok (reference, data, meta.bytes, sha256, format) in
   let rec read_all captured = function
     | [] -> Ok (List.rev captured)

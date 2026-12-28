@@ -144,7 +144,7 @@ let test_retained_review_delivers_only_its_filed_image () =
       let item = Evidence.Evidence_artifact_binary {
         reference="board-image:fixture:attachment"; bytes=String.length png;
         sha256=Agent_core_sha256.digest_string png;
-        format=Workspace_verification_snapshot.Bmp_png; body } in
+        format=Option.get (Evidence.binary_format_of_string "png"); body } in
       ignore (stored (Goal_store.transact_goal config ~goal_id:goal.id (fun goal ->
         Result.map (fun record -> goal, record) (Goal_verification.mark_proof_pending
           ~request_id ~submitted_evidence:[item] config ~goal_id:goal.id

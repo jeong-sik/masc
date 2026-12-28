@@ -951,14 +951,18 @@ let preserve_pending_evidence config evidence_refs (record : Goal_verification.r
     "the active proof request has different evidence; its earlier review may still be active") in
   let has_image = List.exists (function
     | Workspace_verification_store.Evidence_artifact_binary _ -> true
-    | _ -> false) record.submitted_evidence in
+    | Evidence_invalid_reference | Evidence_note _ | Evidence_artifact _
+    | Evidence_artifact_body _ | Evidence_artifact_unreadable _
+    | Evidence_check _ | Evidence_collaboration _ -> false) record.submitted_evidence in
   match evidence_refs with
   | None -> Ok ()
   | Some refs when has_image ->
     let recorded_refs = List.filter_map (function
       | Workspace_verification_store.Evidence_collaboration { reference; _ }
       | Evidence_artifact_binary { reference; _ } -> Some reference
-      | _ -> None) record.submitted_evidence in
+      | Evidence_invalid_reference | Evidence_note _ | Evidence_artifact _
+      | Evidence_artifact_body _ | Evidence_artifact_unreadable _
+      | Evidence_check _ -> None) record.submitted_evidence in
     if List.sort_uniq String.compare refs = List.sort String.compare recorded_refs
     then Ok () else different ()
   | Some refs when List.exists (fun reference -> Option.is_some

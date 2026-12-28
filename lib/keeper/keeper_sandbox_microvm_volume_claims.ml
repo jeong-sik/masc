@@ -271,6 +271,7 @@ let leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claim
 type apple_volume_claim_release =
   | Kept_for_claimants of string list
   | Kept_for_containers of string list
+  | Kept_unclaimed
   | Skipped_unverified of string
 
 (* Release one workspace's claim and always keep the volumes. The last
@@ -287,10 +288,10 @@ type apple_volume_claim_release =
    keep the marker naming it forever. A helper failure does not prove that
    the release took effect. One helper reads the marker, filters our claim
    out and rewrites it: the read and the write are one container, so no
-   other helper can land a claim between them. When ours was the last
-   recorded claim the helper removes the marker; the volumes stay, and the
-   outcome reports the observation. *)
-let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant
+   other helper can land a claim between them. It also writes on the volume
+   that this workspace left. When ours was the last recorded claim the helper
+   removes the marker and the volumes stay: the operator can delete them. *)
+let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant ~at
   : apple_volume_claim_release
   =
   let skipped detail = Skipped_unverified detail in
@@ -303,7 +304,7 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
   else
     let status, stdout, stderr =
       run ~timeout_sec
-        (apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant)
+        (apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant ~at)
     in
     let report = volume_claim_helper_report_of_output stdout in
     match apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name with
@@ -363,13 +364,7 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
        | Unix.WEXITED 0, Kept_with_claimants claimants -> Kept_for_claimants claimants
        | Unix.WEXITED 0, Released_last_claim ->
          (match owners with
-          | [] ->
-            skipped
-              "microvm_volume_ownership_unprovable: the last recorded claim was \
-               released and no owner container was observed, but a legacy, \
-               adopted, or paused-unrecorded owner in another workspace cannot \
-               be excluded and a concurrent boot is not fenced; the work and \
-               build volumes are kept"
+          | [] -> Kept_unclaimed
           | _ :: _ -> Kept_for_containers owners)
        | Unix.WEXITED 0, Report_unrecognized word ->
          skipped

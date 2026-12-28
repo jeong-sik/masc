@@ -45,7 +45,7 @@
   display: inline-block;
   width: 20px;
   margin-inline-end: var(--sp-1);
-  border-block-start: 2px solid var(--pb-green);
+  border-block-start: 2px solid currentColor;
   vertical-align: middle;
   content: '';
 }

@@ -44,7 +44,7 @@ export function useSignalPreview(input: {
   readonly mountedRef: RefObject<boolean>
 }): SignalPreview {
   const { epoch, practice, presetId, walkthroughId, patchId: shownPatchId, cables, mountedRef } = input
-  const assumeUnknown = practice !== null || presetId !== null || walkthroughId !== null
+  const assumeUnknown = presetId !== null
   const waveIdRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scope = useMemo(
@@ -127,8 +127,11 @@ export function useRequestPreview(input: {
     if (progress !== null && !progress.allDone) {
       const passed = wave.hops.filter((hop) => hop.gateState === 'open')
       onPulsed(passed.map((hop) => hop.cableId))
-      if (wave.hops.some((hop) => hop.gateState === 'closed')) {
-        pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
+      const conditions = [...wave.hops.map((hop) => hop.gateState), ...wave.stoppedUtilities.values()]
+      if (conditions.includes('closed')) {
+        pushShellToast('신호가 멈췄습니다. 케이블이나 제어 모듈의 통과 조건을 확인하세요.', 'info')
+      } else if (conditions.includes('dynamic')) {
+        pushShellToast('이 조건은 실제 사건에서 확인할 수 있습니다. 실습을 계속하려면 통과 조건을 바꿔 보세요.', 'info')
       }
     }
     return wave

@@ -50,7 +50,7 @@ export interface SignalWave {
 export interface TraceSignalOptions {
   readonly waveId?: number
   readonly gateContext?: GateEvalContext
-  /** Presets and lessons can show the shape of a route through unassigned inputs. */
+  /** Preset examples show the shape of a route through unassigned inputs. */
   readonly assumeUnknown?: boolean
   /** Continue simulated wave out of reached async modules (`group:`, `keeper:`, `addon:`). */
   readonly crossAsyncBoundaries?: boolean

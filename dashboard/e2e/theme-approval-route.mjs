@@ -221,13 +221,14 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await page.getByRole('button', { name: '한 가닥 잇기' }).click()
   const start = page.getByTestId('pb-jack-domain:tasks.out.task_submitted')
   const end = page.getByTestId('pb-jack-' + toJack)
-  if (phone) {
-    await start.tap()
-    await end.tap()
-  } else {
-    await start.press('Enter')
-    await end.press('Enter')
-  }
+  if (phone) await start.tap()
+  else await start.press('Enter')
+  const guide = page.getByRole('region', { name: '한 가닥 잇기' })
+  await guide.getByRole('button', { name: '케이블 내려놓기' }).waitFor()
+  await reveal(guide)
+  await capture(page, size + '-guided-first-cable')
+  if (phone) await end.tap()
+  else await end.press('Enter')
   const cable = page.getByTestId('patchbay-cable-strip')
   await cable.getByTestId('pb-cable-gate-kind').selectOption('always_closed')
   await cable.getByTestId('pb-cable-pulse').click()

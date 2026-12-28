@@ -53,59 +53,206 @@ permissions:
 jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}
-    runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
-    # Keep the full set of animated desktop routes on Playwright WebKit.
-    timeout-minutes: ${{ startsWith(inputs.dashboard_browser, 'webkit') && 60 || 30 }}
+    name: Read the product tour on GitHub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     env:
-      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser == 'webkit-macos' && 'webkit' || inputs.dashboard_browser }}
+      CANDIDATE: ${{ inputs.candidate_sha }}
+      IMAGE_LIST: '{"README.md":{"desktop":["keeper-chat.png","models-first-connection.png","workflows-quiet.png","workflows-lodge.png","patchbay-practice-example.png","patchbay-practice-it-studio.png","models-screen.png","design-studio.png","operator-quiz.png"],"phone":"keeper-chat-phone.png"},"README.ko.md":{"desktop":["keeper-chat.ko.png","models-first-connection.ko.png","workflows-quiet.png","workflows-lodge.png","patchbay-practice-example.png","patchbay-practice-it-studio.png","models-screen.ko.png","design-studio.png","operator-quiz.png"],"phone":"keeper-chat-phone.ko.png"}}'
+      EXPECTED_SHA256: '{"keeper-chat.png":"283171391329e83630186ee70dd0ea029db250c9e2e020cbbbaded29a5a811ad","keeper-chat.ko.png":"caa7fa94dd1689be9fd81e7d09432b34b413bc0119b991945a3be3662aaf1d00","keeper-chat-phone.png":"e83e9a633b542d2380c5951285d880d91e6359e7defa1ba45b67a4be6c6a4104","keeper-chat-phone.ko.png":"ecd7ac3e8b8135f89a4e619f3faad738e9d70267abdf3cb83f96f3bbbec6152d","models-first-connection.png":"5cb03d6e3143f44eab2fc72365d0237a409f6379dbcc307d46c806d2adb405bc","models-first-connection.ko.png":"4f4e81dc6d30fd13008de10c83d3dda411fb6df22d9f9f848bddcadaa0c138a6","workflows-quiet.png":"bfaa9594573fac1d52633e7ce2266f478e3cabf94a7d6a8db4d2467855d6ec88","workflows-lodge.png":"d82ba72d4babc06fc9c47c6cbd1e739043ec1c8aa913b549941027a38906d8b5","models-screen.png":"7df73cf4c63e46f7c9e44931db7dbc5695ecd24d016e9355ed0c9c163bc08037","models-screen.ko.png":"798dea067df09937efe84a9c7413b4bb261d557d3821193e4cb6dd3a1b76e9d1","patchbay-practice-example.png":"cfdf193214665aa217f05a89c9b8e4ac5b0c679ae84e363249220ef9b1d78dc3","patchbay-practice-it-studio.png":"c85b79248c264ceee0cdd0be7751191eab4ac82c830018660f26e3e8111a7fda","design-studio.png":"00f3176b3511ee178788c0f38ca582a446365e732f4359319b09278bc2a27878","operator-quiz.png":"6b3f892069cb46d532591c5ec4570095321c74f719dec2179d0f5807b5e46e24"}'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - name: Build the dashboard and install the selected browser
-        working-directory: dashboard
+      - name: Follow links in GitHub-rendered articles at this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          case "$DASHBOARD_BROWSER" in
-            chromium|firefox|webkit) ;;
-            *) echo 'Choose chromium, firefox or webkit' >&2; exit 2 ;;
-          esac
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm build
-          if [ "$RUNNER_OS" = Linux ]; then
-            pnpm exec playwright install --with-deps "$DASHBOARD_BROWSER"
-          else
-            pnpm exec playwright install "$DASHBOARD_BROWSER"
-          fi
-      - name: Provide Korean fonts for the screenshots
-        if: runner.os == 'Linux'
-        working-directory: ${{ runner.temp }}
-        run: |
-          apt-get download fonts-noto-cjk
-          dpkg-deb -x fonts-noto-cjk_*.deb noto
-          mkdir -p "$HOME/.local/share/fonts"
-          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
-          fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
-        working-directory: dashboard
-        run: |
-          gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER")
-          if [ "$DASHBOARD_BROWSER" = firefox ]; then
-            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
-          else
-            "${gallery[@]}"
-          fi
-      - name: Upload the views reached before success or failure
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import hashlib, json, os, posixpath, subprocess
+          from urllib.parse import unquote, urlsplit, quote
+
+          class Article(HTMLParser):
+              def __init__(self, html):
+                  super().__init__()
+                  self.links, self.anchors = [],set()
+                  self.feed(html)
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  for k in ('name', 'id'):
+                      if k in a and a[k]:
+                          self.anchors.add(a[k].removeprefix('user-content-'))
+                  attr = {'img':'src','source':'srcset','a':'href'}.get(tag)
+                  if attr in a and a.get(attr) and a.get('class') != 'anchor':
+                      self.links.append((tag,a[attr]))
+
+          commit = os.environ['CANDIDATE']
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == commit
+          target = Path('checks')
+          target.mkdir(exist_ok=True)
+          cache={}
+          def rendered(f):
+              if f not in cache:
+                  url='repos/'+os.environ['GITHUB_REPOSITORY']+'/contents/'+quote(f)+'?ref='+commit
+                  html=subprocess.check_output(['gh','api','-H','Accept: application/vnd.github.html+json',url],text=True)
+                  cache[f]=Article(html)
+              return cache[f]
+
+          pictures=json.loads(os.environ["EXPECTED_SHA256"])
+          for name,digest in pictures.items():
+              data=(Path("docs/assets")/name).read_bytes()
+              assert hashlib.sha256(data).hexdigest()==digest, name
+          print('Unmodified dashboard screenshots',len(pictures))
+          evidence=[]
+          bad=[]
+          for source in ['README.md','README.ko.md','docs/INSTALL.md']:
+              links=rendered(source).links
+              n=len(evidence)
+              for tag,url in links:
+                  u=urlsplit(url)
+                  if u.scheme or u.netloc or not url:
+                      continue
+                  file=posixpath.normpath(posixpath.join(posixpath.dirname(source),unquote(u.path))) if u.path else source
+                  anchor=unquote(u.fragment)
+                  kind='anchor' if anchor else ('image' if tag in ('img','source') else 'file')
+                  if not Path(file).exists():
+                      bad.append([source,file,'missing file'])
+                  elif anchor and anchor not in rendered(file).anchors:
+                      bad.append([source,url,'missing target',file,anchor])
+                  else:
+                      evidence.append([source,kind,file,anchor])
+              print('Article',source,len(evidence)-n,'relative references reached')
+          result={'commit':commit,'resolved':evidence,'broken':bad}
+          (target/'links.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print('Links',len(evidence),'targets',len({tuple(t[2:]) for t in evidence}),'section links',sum(t[1]=='anchor' for t in evidence),'broken',bad)
+          if bad:
+              raise ValueError('Review unresolved references')
+          PY
+      - name: Install only the Playwright client and the missing Korean fonts
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        run: |
+          set -euo pipefail
+          mkdir -p checks "$RUNNER_TEMP/docs"
+          version="$(node -p 'require("./dashboard/package.json").devDependencies.playwright')"
+          npm install --prefix "$RUNNER_TEMP/docs" --no-audit --ignore-scripts --no-fund "playwright-core@$version"
+          if ! fc-list :lang=ko | grep . > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -q -y --no-install-recommends fonts-noto-cjk
+          fi
+          google-chrome --version
+      - name: Read both product tours and inspect the selected pictures
+        if: ${{ !cancelled() }}
+        run: |
+          export SCREEN_DIR="$GITHUB_WORKSPACE/checks"
+          cd "$RUNNER_TEMP/docs"
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core'
+          import {writeFile,mkdir} from 'node:fs/promises'
+          import assert from 'node:assert/strict'
+          const {GITHUB_REPOSITORY,CANDIDATE,SCREEN_DIR} = process.env
+          const browser=await chromium.launch({channel:'chrome',headless:true})
+          console.log('Browser',browser.version(),CANDIDATE)
+          const errors=[]
+          const reports=[]
+          await mkdir(SCREEN_DIR,{recursive:true})
+          try{
+          for(const name of ['README.md','README.ko.md']){
+            const ctx=await browser.newContext({viewport:{width:1280,height:960},reducedMotion:'reduce',deviceScaleFactor:1})
+            const page=await ctx.newPage()
+            const jump=name==='README.md'?'themes-and-palettes':'테마와-팔레트'
+            const url='https://github.com/'+GITHUB_REPOSITORY+'/blob/'+CANDIDATE+'/'+name
+            try{
+              const res=await page.goto(url,{waitUntil:'domcontentloaded'})
+              console.log('Page',name,res.status(),await page.title())
+              assert(res.ok())
+              const row=page.locator('.markdown-body p[align="center"]').filter({has:page.locator('img[src*="quiet/panorama.svg"]')}).first()
+              await row.waitFor({state:'visible'})
+              const link=page.locator('.markdown-body table a[href]').filter({visible:true})
+              const which=await link.evaluateAll((items,id)=>items.findIndex(a=>decodeURIComponent(a.hash.slice(1))===id),jump)
+              assert(which>=0,'Dashboard link')
+              await link.nth(which).click()
+              await page.waitForFunction(key=>decodeURIComponent(location.hash.slice(1))===key,jump)
+              for(const [width,height] of [[1280,960],[390,844],[320,700]]){
+                await page.setViewportSize({width,height})
+                await page.waitForFunction(w=>innerWidth===w,width)
+                const r=await row.evaluate(async el=>{
+                  await document.fonts.ready
+                  const imgs=[...el.querySelectorAll('img')]
+                  el.scrollIntoView({block:'center',behavior:'instant'})
+                  await Promise.all(imgs.map(item=>item.decode()))
+                  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+                  const row=el.getBoundingClientRect()
+                  const boxes=imgs.map(el=>el.getBoundingClientRect())
+                  return {
+                    width:innerWidth,available:row.width,images:imgs.map((im,i)=>[im.naturalWidth,im.naturalHeight,boxes[i].width,boxes[i].height]),
+                    alt:imgs.every(im=>im.alt.trim().length>0),
+                    inside:boxes.every(b=>b.width>0&&b.height>0&&b.left>=Math.max(0,row.left)&&b.right<=Math.min(row.right,innerWidth)),
+                    sideBySide:boxes.every((b,i)=>i===0||boxes[i-1].right<=b.left&&boxes[i-1].bottom>b.top&&boxes[i-1].top<b.bottom),
+                    overflow:el.scrollWidth-el.clientWidth,
+                  }
+                })
+                reports.push({name,...r})
+                console.log('Readme',name,JSON.stringify(r))
+                await page.screenshot({path:SCREEN_DIR+'/'+name+'-'+width+'.png',animations:'disabled'})
+                const article=page.locator('.markdown-body').filter({has:page.locator('img[src*="docs/assets/keeper-chat"]')}).first()
+                const product=article.locator('img[src*="docs/assets/"][src*=".png"]')
+                await article.locator('details').evaluateAll(items=>{for(const el of items)el.open=false})
+                const hero=product.first()
+                await hero.scrollIntoViewIfNeeded()
+                await hero.evaluate(async img=>{await img.decode();await document.fonts.ready})
+                await article.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}))
+                await page.screenshot({path:SCREEN_DIR+'/'+name+'-'+width+'-intro.png',animations:'disabled'})
+                await hero.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+                await page.screenshot({path:SCREEN_DIR+'/'+name+'-'+width+'-hero.png',animations:'disabled'})
+                const intro=article.locator('pre').first()
+                await intro.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+                await page.screenshot({path:SCREEN_DIR+'/'+name+'-'+width+'-install.png',animations:'disabled'})
+                const covers=await article.locator('details>summary').count()
+                await article.locator('details').evaluateAll(items=>{for(const el of items)el.open=true})
+                const shots=[]
+                for(const img of await product.all()){
+                  await img.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+                  const record=await img.evaluate(async el=>{
+                    await el.decode()
+                    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+                    const a=el.closest('.markdown-body'),pic=el.getBoundingClientRect(),box=a.getBoundingClientRect()
+                    const within=pic.left>=Math.max(0,box.left)&&pic.right<=Math.min(innerWidth,box.right)
+                    const height=el.naturalHeight*(pic.width/el.naturalWidth)
+                    return {file:new URL(el.src).pathname.split('/').pop(),selected:new URL(el.currentSrc).pathname.split('/').pop(),alt:!!el.alt.trim(),pixels:[el.naturalWidth,el.naturalHeight],rect:[pic.width,pic.height],within,scaled:Math.abs(height-pic.height)<1,overflow:a.scrollWidth-a.clientWidth}
+                  })
+                  if(record.pixels.some(x=>x<=0)||record.rect.some(x=>x<=0)||!record.within||!record.alt||!record.scaled||record.overflow)errors.push([name,width,record])
+                  shots.push(record)
+                  if(width===1280)await page.screenshot({path:SCREEN_DIR+'/'+name+'-view-'+record.file,animations:'disabled'})
+                }
+                const files=shots.map(s=>s.file)
+                const {desktop:expected,phone}=JSON.parse(process.env.IMAGE_LIST)[name]
+                const expectedHero=width<=500?phone:files[0]
+                if(shots[0].selected!==expectedHero)errors.push([name,width,'unexpected hero selection',shots[0].selected,expectedHero])
+                console.log('Selected',name,width,shots[0].selected,shots[0].pixels,shots[0].rect)
+                assert.deepEqual(files.slice().sort(),expected.slice().sort())
+                console.log('Pictures',name,width,shots.length,'images',covers,'details',shots.every(p=>p.alt&&p.within&&p.scaled&&!p.overflow))
+                reports.at(-1).photos=shots
+                if(!r.images.length||!r.inside||!r.alt||!r.sideBySide||r.overflow)errors.push([name,width,r])
+              }
+            }catch(e){
+              console.log('Could not read',name,e.message)
+              errors.push([name,e.message])
+              await page.screenshot({path:SCREEN_DIR+'/'+name+'-error.png'}).catch(()=>{})
+            }finally{await ctx.close()}
+          }
+          }finally{await browser.close()}
+          await writeFile(SCREEN_DIR+'/geometry.json',JSON.stringify({reports,errors},null,2))
+          assert.deepEqual(errors,[])
+          JS
+      - name: Publish measured links and views
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: dashboard-looks-${{ github.sha }}${{ inputs.dashboard_browser != 'chromium' && format('-{0}', inputs.dashboard_browser) || '' }}
-          path: artifacts/dashboard/looks/
-          if-no-files-found: warn
+          name: readme-layout-${{ inputs.candidate_sha }}
+          path: checks/
 
   exec-shim-probe:
     if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'

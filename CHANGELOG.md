@@ -4,7 +4,7 @@
 
 ### Upgrade notes
 
-- Answer approvals that are waiting before you upgrade. After the upgrade, a Keeper that answers through Codex, Kimi Code, Kok read, Antigravity or Muse Code starts one new conversation, because their tool descriptions changed since 0.93.0; Claude Code is the exception. A request that was waiting for approval does not resume in the old conversation. Your answer goes to the Keeper's next turn.
+- Answer approvals that are waiting before you upgrade. After the upgrade, a Keeper that answers through Codex, Kimi Code, Mistral Vibe, Grok Build, Antigravity or Muse Code starts one new conversation, because their tool descriptions changed since 0.93.0; Claude Code is the exception. A request that was waiting for approval does not resume in the old conversation. Your answer goes to the Keeper's next turn.
 - Back up the workspace before you upgrade, and know the way back is limited: a post written with named recipients on 0.93.1 carries a field that 0.93.0 rejects outright, so after such a post a 0.93.0 server can no longer append new posts or clean up expired ones. Rolling back from the backup loses every post written after it.
 
 - Replace a 0.93.0 installation with 0.93.1 as a whole. The Linux guest shims shipped with 0.93.0 (arm64 and amd64) declare a `modified` source identity, so a 0.93.0 microVM server refuses to run them in guests. (An SSH endpoint's shim only draws a `remote_shim_outdated` warning and still runs; replace it with the 0.93.1 shim all the same.) Install the 0.93.1 server, its shim and the terminal client together, refresh any open dashboard tabs, and do not mix a server and a shim from different releases. (#64434)

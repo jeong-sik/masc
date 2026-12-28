@@ -16,6 +16,7 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-entry
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -41,6 +42,89 @@ permissions:
   contents: read
 
 jobs:
+  radio-entry:
+    if: inputs.target == 'radio-entry'
+    name: Check the local Add-on link and private receiver in Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 7
+      - name: Require the product tree under the proof
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github/workflows/linux-x64-probe.yml' ':(exclude)dashboard/e2e/radio-entry.mjs' ':(exclude)dashboard/e2e/radio-entry.py'
+          mkdir -p artifacts/dashboard/looks
+          git rev-parse HEAD HEAD^ > artifacts/dashboard/looks/source.txt
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          umask 077
+          python3 scripts/changelog-fragments.py check-files changelog.d/radio-receiver-entry.md
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Build the dashboard and install Chromium
+        working-directory: dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm exec playwright install --with-deps chromium
+      - name: Provide Korean fonts for the screenshots
+        working-directory: ${{ runner.temp }}
+        run: |
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Run the station and open it from the production dashboard bundle
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          umask 077
+          "$RUNNER_TEMP/radio/bin/python" -B dashboard/e2e/radio-entry.py
+      - name: Compare diagnostics for the edited Python files against the parent
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/analysis"
+          "$RUNNER_TEMP/analysis/bin/pip" -q install ruff pyright
+          out="$PWD/artifacts/dashboard/looks"
+          git worktree add -q --detach "$RUNNER_TEMP/before" HEAD~6
+          files=(addons/radio/web.py addons/radio/receiver_version.py addons/tests/test_radio_receiver_version.py)
+          for name in before after; do
+            if [[ "$name" == before ]]; then cd "$RUNNER_TEMP/before"; else cd "$GITHUB_WORKSPACE"; fi
+            "$RUNNER_TEMP/analysis/bin/ruff" check --output-format json "${files[@]}" > "$out/$name-ruff.json" || test "$?" -eq 1
+            "$RUNNER_TEMP/analysis/bin/pyright" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
+          done
+          cd "$out"
+          python3 - <<'PY'
+          import json, collections
+          def issues(stage, tool):
+              raw=json.load(open(stage+'-'+tool+'.json'))
+              if tool=='ruff':
+                  return collections.Counter((row['filename'].split('/')[-1],row['code'],row['message']) for row in raw)
+              return collections.Counter((row['file'].split('/')[-1],row['rule'] if 'rule' in row else None,row['message']) for row in raw['generalDiagnostics'])
+          for tool in ['ruff','pyright']:
+              before,after=issues('before',tool),issues('after',tool)
+              delta=after-before
+              print(tool, before.total(), after.total(), 'new:',delta.total())
+              for issue in delta: print(str(issue)[:260])
+          PY
+      - name: Upload the views reached before success or failure
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: radio-entry-${{ github.sha }}
+          path: artifacts/dashboard/looks/
+          if-no-files-found: warn
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in Chromium

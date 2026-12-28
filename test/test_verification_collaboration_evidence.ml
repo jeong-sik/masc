@@ -769,8 +769,9 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
   let request_id = match captured.completion with
     | Goal_verification.Proof_pending {request_id; _} -> request_id
     | _ -> fail "proof did not enter pending state" in
-  (match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
-       (restored captured.submitted_evidence) with
+  let check_image items =
+    match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (restored items) with
    | [Store.Evidence_artifact_binary {reference; bytes; body; _} as item] ->
      check string "exact image locator" (image_ref image_post) reference;
      check int "exact byte count" (String.length png) bytes;
@@ -779,9 +780,40 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
      check string "stored original bytes" png
        (Store.read_binary_body_base64 ~base_path:config.base_path item
         |> require "filed image" |> Base64.decode_exn)
-   | _ -> fail "expected exactly one filed image");
+   | _ -> fail "expected exactly one filed image" in
+  check_image captured.submitted_evidence;
+  let question () =
+    VAT.create_goal_review ~config ~goal_id |> require "pending Goal review"
+    |> VAT.goal_review_question_binding in
+  let read_thread items =
+    let surface = VAT.create_goal_proof ~config ~submitted_evidence:items
+      |> require "Goal proof surface" in
+    read surface "masc_board_post_get" (post_args image_post) in
+  let first_question = question () in
+  let original = read_thread captured.submitted_evidence in
+  let post_id = Board.Post_id.to_string image_post.id in
+  ignore (Board_dispatch.update_post ~post_id ~editor:"producer" ~content:"Later text" ()
+    |> require "edit the submitted post");
+  ignore (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+    ~post_id ~author:"peer" ~content:"Later comment" ~ttl_hours:0 ()
+    |> require "reply after submission");
+  let live = capture config Evidence.Goal_workspace [board_ref image_post] in
+  check bool "a fresh read sees the edited thread" false (read_thread live = original);
   complete (submit goal_id (List.rev refs));
-  check bool "repeat retains the original capture" true (captured = record goal_id);
+  let retried = record goal_id in
+  check bool "repeat retains the original capture" true (captured = retried);
+  check string "repeat keeps the original proof question" first_question (question ());
+  check bool "the reviewer still reads the submitted thread" true
+    (read_thread retried.submitted_evidence = original);
+  let changed = submit goal_id [board_ref image_post] in
+  check bool "a retry cannot drop its selected image" false (Tool_result.is_success changed);
+  check string "changing the selection conflicts with the pending proof" "conflict"
+    Yojson.Safe.Util.(Tool_result.message changed |> Yojson.Safe.from_string
+      |> member "error_code" |> to_string);
+  let after_refusal = record goal_id in
+  check bool "a refused change keeps the pending request" true (after_refusal = captured);
+  check_image after_refusal.submitted_evidence;
+  check string "a refused change leaves the original question" first_question (question ());
   let other = make_goal "Unselected image proof" in
   (match submit other [board_ref empty_post; image_ref empty_post] with
    | Tool_result.Failed _ -> ()

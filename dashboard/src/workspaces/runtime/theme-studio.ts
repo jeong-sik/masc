@@ -1,9 +1,12 @@
 import { Suspense, useId, type SyntheticEvent } from 'react'
+import { readInstantMs } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { ShellPart } from '../../shell/shell-part'
+import type { ScheduleRow } from '../work/schedule-observation'
+import { chosenWhen, nextRuns, type WhenEdit } from '../work/schedule-when'
 import { studyJobs } from './study-model-orders'
 import { THEME_BRIEF_LIMIT, THEME_STUDIO_OUTPUT } from './theme-studio-contract'
 
@@ -16,17 +19,17 @@ const copy = {
 export function PaletteModels({ installationId, outputs }: { installationId: string; outputs: unknown }) {
   const jobs = isRecord(outputs) && Object.hasOwn(outputs, THEME_STUDIO_OUTPUT)
     ? studyJobs(installationId, { [THEME_STUDIO_OUTPUT]: outputs[THEME_STUDIO_OUTPUT] }) : null
+  if (jobs === null) return html`
+    <p className="la-notice" role="alert">이 설치에서는 팔레트를 요청할 수 없습니다. 기존 예약은 확인하거나 취소할 수 있습니다.</p>`
   return html`
     <section className="ap-card study-control" aria-label="팔레트 만들기">
       <h2 className="ap-card-title">팔레트 만들기</h2>
       <p>한 번에 팔레트 하나를 요청합니다. 완성된 팔레트는 테마에서 직접 골라 적용하세요.</p>
-      ${jobs === null ? html`<p role="alert">이 설치의 팔레트 모델 작업을 확인할 수 없습니다.</p>` : html`
-        <${ShellPart} name=${copy.title} resetKey=${installationId}>
-          <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
-            <${ModelSetup} jobs=${jobs} copy=${copy} />
-          <//>
+      <${ShellPart} name=${copy.title} resetKey=${installationId}>
+        <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
+          <${ModelSetup} jobs=${jobs} copy=${copy} />
         <//>
-      `}
+      <//>
     </section>
   `
 }
@@ -48,6 +51,33 @@ export function readPaletteAction(raw: unknown): Result<PaletteAction, string> {
     return err('이 설치에서는 팔레트 설명으로만 제작을 요청할 수 있습니다.')
   }
   return paletteAction(raw.brief)
+}
+
+/** A lost reply can be confirmed only by the same operator's unchanged
+ * request. The first run also carries the start date of a calendar rule. */
+export function matchesPaletteSchedule(
+  row: ScheduleRow, operator: string, body: Readonly<Record<string, unknown>>, time: WhenEdit,
+): boolean {
+  const { definition, repeat } = row
+  if (row.scheduleId !== body.schedule_id || !row.scheduleInstanceId || row.editedAt !== null
+    || row.expiresAt !== null || row.expiresAtUnix !== null || (row.status !== 'scheduled' && row.status !== 'due')
+    || row.requestedByKind !== 'human_operator' || row.requestedBy !== operator
+    || definition?.kind !== 'lane' || definition.installation !== body.installation_id
+    || !repeat || repeat.kind !== body.recurrence_kind) return false
+  const stored = readPaletteAction(definition.action)
+  const sent = readPaletteAction(body.action)
+  if (!stored.ok || !sent.ok || stored.value.brief !== sent.value.brief) return false
+  const at = readInstantMs(row.requestedAt)
+  const due = typeof body.due_at_iso === 'string' ? readInstantMs(body.due_at_iso)
+    : at === null ? null : nextRuns(chosenWhen(time.draft), at, 1)?.[0]
+  if (due == null || readInstantMs(row.dueAt) !== Math.floor(due / 1000) * 1000) return false
+  switch (repeat.kind) {
+    case 'one_shot': return true
+    case 'interval': return repeat.seconds === body.recurrence_interval_sec
+    case 'daily': return repeat.zone === body.recurrence_timezone && repeat.hour === body.recurrence_hour
+      && repeat.minute === body.recurrence_minute && repeat.second === body.recurrence_second
+    case 'cron': return repeat.zone === body.recurrence_timezone && repeat.expression === body.recurrence_cron
+  }
 }
 
 export function PaletteBriefField({ brief, disabled, onChange }: {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse as parseToml } from 'smol-toml'
+import { isUuid } from '../src/lib/uuid.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -147,14 +148,14 @@ function sample(notify) {
       due.setUTCHours(body.recurrence_hour, body.recurrence_minute, body.recurrence_second, 0)
       if (due.getTime() <= Date.now()) due.setUTCDate(due.getUTCDate() + 1)
       schedules.push(gqlScheduleRequestFromRest({
-        schedule_id: 'sunrise', schedule_instance_id: 'first-request', status: 'scheduled',
+        schedule_id: body.schedule_id, schedule_instance_id: 'first-request', status: 'scheduled',
         requested_by: { kind: 'human_operator', id: 'example' },
         next_due_at_iso: due.toISOString(), due_at_iso: due.toISOString(), next_due_at: due.getTime() / 1000,
         recurrence_kind: body.recurrence_kind, recurrence: { kind: body.recurrence_kind,
           timezone: body.recurrence_timezone, hour: body.recurrence_hour, minute: body.recurrence_minute, second: body.recurrence_second },
         payload_target: 'lane:' + body.installation_id, payload: { kind: 'masc.lane_act', body },
       }))
-      return reply({ ok: true, data: { schedule_id: 'sunrise' } })
+      return route.fulfill({ status: 201, json: { ok: true, data: { schedule_id: body.schedule_id } } })
     }
     return route.fulfill({ status: 400, json: { error: 'Unexpected write to the preview' } })
   }
@@ -247,7 +248,10 @@ export async function checkStudioSetup({ page, origin, size, capture, notify }) 
   assert.deepEqual(writes, [installed, connected])
   await save.click()
   const saved = schedule.getByTestId('addon-schedule-row')
-  const edit = saved.getByRole('button', { name: 'sunrise 수정' })
+  await saved.waitFor()
+  const scheduleId = await saved.getAttribute('data-schedule-id')
+  assert(isUuid(scheduleId), 'Keep the client-generated schedule id on the stored row')
+  const edit = saved.getByRole('button', { name: scheduleId + ' 수정' })
   await edit.waitFor()
   await saved.getByText(brief, { exact: true }).waitFor()
   await show(page, capture, size + '-palette-saved', saved, saved)
@@ -257,7 +261,7 @@ export async function checkStudioSetup({ page, origin, size, capture, notify }) 
   await editor.getByRole('button', { name: '매일', exact: true, pressed: true }).waitFor()
   await editor.getByRole('button', { name: '닫기', exact: true }).click()
   const scheduled = { path: scheduleSave, body: {
-    installation_id: installation, action: { kind: 'compose', brief },
+    schedule_id: scheduleId, installation_id: installation, action: { kind: 'compose', brief },
     recurrence_kind: 'daily', recurrence_timezone: 'UTC', recurrence_hour: 9, recurrence_minute: 0, recurrence_second: 0,
   } }
   const checkWrites = () => assert.deepEqual(writes, [installed, connected, scheduled])

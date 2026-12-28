@@ -72,7 +72,7 @@ import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields,
 import { StudyControl, studyInstallation } from './study-control'
 import { StudyInvite } from './study-invite'
 import { PaletteModels, readPaletteAction } from './theme-studio'
-import { isLivePaletteStudio, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
+import { canComposePalette, isLivePaletteStudio, isPrivatePaletteSource, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -135,6 +135,7 @@ import { MachineSpectator, machineStreamSources, type MachineStreamSource } from
 import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
 import type {
+  LaneAddonDeclaration,
   LaneAddonInstanceRow,
   LaneAddonsPayload,
   WorkspaceViewProps,
@@ -149,6 +150,10 @@ const addonPatchTargets = createPreloadableLazy(async () => (await import('./add
 
 function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] {
   return payload.packages.filter(entry => entry.imageIssue === null)
+}
+
+function privateStudio(declaration: LaneAddonDeclaration): boolean {
+  return declaration.package?.id === THEME_STUDIO_PACKAGE && isPrivatePaletteSource(declaration)
 }
 
 /**
@@ -592,7 +597,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     || pickedModule.instance?.instance_id === addressedInstanceId
   // A settings link names the declaration. Its last worker can be in history,
   // and a deleted installation must never fall through to another file.
-  const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
+  // An inactive private installation can still have a paid schedule to cancel.
+  const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained
+    && !(canAdminAddons && addressedDeclaration && privateStudio(addressedDeclaration)))
   useShortcutSearchTarget(rootRef, canUseAddons && !showPast)
   const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
   const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
@@ -946,9 +953,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return { kind: 'refused', reason: '실행할 Add-on이 바뀌었습니다. 목록에서 대상을 다시 확인하세요.' }
     }
     if (inst.addon_id === THEME_STUDIO_PACKAGE) {
-      if (!hasAdminAddonAccess() || paletteOperator === undefined) {
+      if (!hasAdminAddonAccess() || !paletteSchedule) {
         return { kind: 'refused', reason: '운영자 전용 설치에서만 팔레트를 요청할 수 있습니다.' }
       }
+      if (!paletteSchedule.canCompose) return { kind: 'refused', reason: '이 설치에서는 팔레트를 요청할 수 없습니다.' }
       const request = readPaletteAction(action)
       if (!request.ok) return { kind: 'refused', reason: request.error }
     }
@@ -1472,9 +1480,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && owner?.id === inspected.id && owner.revision === target.desired_revision
   const serving = linkedWorker && isServingWorker(selectedInstance)
   const palettePackage = inspected?.package?.id === THEME_STUDIO_PACKAGE || selectedInstance?.addon_id === THEME_STUDIO_PACKAGE
-  const paletteOperator = playerTarget && canAdminAddons && session.kind === 'signed_in'
-    && inspected && selectedInstance && isLivePaletteStudio(inspected, selectedInstance)
-    ? session.accountId : undefined
+  const paletteSchedule = canAdminAddons && session.kind === 'signed_in' && inspected && privateStudio(inspected)
+    ? { operator: session.accountId, canCompose: playerTarget && selectedSchema !== null && selectedInstance !== null
+      && isLivePaletteStudio(inspected, selectedInstance) && canComposePalette(selectedInstance) }
+    : undefined
+  const canSendCommand = !palettePackage || paletteSchedule?.canCompose
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
   // Replace the panel when the installation or its live page changes. A peer
@@ -1551,7 +1561,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const examples = advancedSchema && selectedInstance && actionVariants(advancedSchema)
     ?.map(actionTitle).filter(title => title !== null).slice(0, 3)
-  const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && (!palettePackage || paletteOperator !== undefined) && html`
+  const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && canSendCommand && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '기존 작업의 배정과 검수를 관리하거나 세부 조건으로 의뢰합니다.'
         : examples?.length ? examples.join(' · ') : 'Add-on에 보낼 요청을 작성합니다.'}>
@@ -1565,14 +1575,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // keep the installation details visible for diagnosis.
   const studying = study?.kind === 'study' && serving
   const inWorkshopSettings = workshopVisible && !!guide
-  const guided = studying || paletteOperator !== undefined
+  const guided = studying || paletteSchedule !== undefined
   const infoInSettings = inWorkshopSettings || (guided && !!guide)
   const openGuidedSettings = guided && settingsFirst
   const schedules = study?.kind !== 'study' && !rackError && selectionMatches && selectedModule?.installationId
-    && (!palettePackage || paletteOperator !== undefined) && html`
+    && (!palettePackage || paletteSchedule !== undefined) && html`
       <div className="la-schedule">
-        <${AddonSchedulesCard} key=${JSON.stringify(['schedules', epoch, selectedModule.installationId, paletteOperator])}
-          installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} paletteOperator=${paletteOperator}
+        <${AddonSchedulesCard} key=${JSON.stringify(['schedules', epoch, selectedModule.installationId, paletteSchedule?.operator])}
+          installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} paletteSchedule=${paletteSchedule}
           onChanged=${refreshImpact} />
       </div>
     `
@@ -2106,13 +2116,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${!queueInSettings && queue}
       `}
       ${openGuidedSettings && preferences}
-      ${palettePackage && canAdminAddons && playerTarget && (manual || serving) && paletteOperator === undefined && html`
+      ${palettePackage && canAdminAddons && playerTarget && (manual || serving) && !paletteSchedule && html`
         <p className="la-notice" role="alert">운영자 전용 설치를 확인할 수 없습니다.
           등록 설정의 <code>[binding]</code>에 <code>sources = []</code>와 <code>records = []</code>를 모두 적어 주세요.</p>
       `}
-      ${paletteOperator !== undefined && inspected && selectedInstance && html`
+      ${paletteSchedule && inspected && html`
         <${PaletteModels} key=${JSON.stringify([epoch, inspected.id, inspected.applied_revision])}
-          installationId=${inspected.id} outputs=${selectedInstance.package?.exact_outputs} />
+          installationId=${inspected.id} outputs=${paletteSchedule.canCompose ? selectedInstance?.package?.exact_outputs : undefined} />
         ${schedules}
       `}
       ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
@@ -2198,7 +2208,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${unsupportedConsent && !routesThroughHost && html`<p className="la-notice" role="alert">
         외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
       </p>`}
-      ${!offer && workshopTarget && selectedInstance && advancedSchema && html`
+      ${!offer && workshopTarget && selectedInstance && advancedSchema && canSendCommand && html`
         <${InstallationRowActions} study=${study} key=${`rows:${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}`}
           instance=${selectedInstance} schema=${advancedSchema} rows=${rows}
           unavailable=${rackError ? '연결 상태를 새로 읽지 못했습니다. 목록을 새로고침하세요.' : commandUnavailable}

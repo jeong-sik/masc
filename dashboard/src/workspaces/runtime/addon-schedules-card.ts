@@ -10,7 +10,9 @@
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { apiMutate, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
+import { accessLost } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { randomUuid } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
@@ -35,7 +37,7 @@ import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '.
 import { hereZone } from '../work/schedule-zone'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
 import { describePlan, storedPlan, studyAction, StudyPlanFields, studyTime, type StudyPlan } from './study-plan'
-import { paletteAction, PaletteBriefField, readPaletteAction } from './theme-studio'
+import { matchesPaletteSchedule, paletteAction, PaletteBriefField, readPaletteAction } from './theme-studio'
 import { isRecord } from '../../lib/type-guards'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
@@ -141,8 +143,8 @@ export type AddonSchedulesCardProps = {
   readonly canAdmin: boolean
   readonly onChanged?: () => void
 } & (
-  | { readonly studySchedule?: StudySchedule; readonly paletteOperator?: never }
-  | { readonly paletteOperator: string; readonly studySchedule?: never }
+  | { readonly studySchedule?: StudySchedule; readonly paletteSchedule?: never }
+  | { readonly paletteSchedule: { readonly operator: string; readonly canCompose: boolean }; readonly studySchedule?: never }
 )
 
 const INPUT_STYLE = {
@@ -152,9 +154,10 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 } as const
 
-export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, paletteOperator, onChanged }: AddonSchedulesCardProps) {
+export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, paletteSchedule, onChanged }: AddonSchedulesCardProps) {
   const study = studySchedule !== undefined
-  const palette = paletteOperator !== undefined
+  const palette = paletteSchedule !== undefined
+  const canCompose = !palette || paletteSchedule.canCompose
   const guided = study || palette
   // The creator of an imported schedule can differ from the requester.
   // Offer a new operator request here and link to the original for inspection.
@@ -198,11 +201,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
   const paletteUnread = palette && (read.kind !== 'value' || read.stale || projection?.state !== 'available')
   const canOpen = canAdmin && !busy && !paletteUnread && (!guided || form === null)
   const proposal = studySchedule && studyAction(studySchedule.plan)
-  const canCreate = canOpen && (!proposal || proposal.ok)
+  const canCreate = canOpen && canCompose && (!proposal || proposal.ok)
   const openCreate = () => {
     if (!canCreate) return
     setFormError(null)
-    setScheduleId('')
+    // The ledger rejects a second create with this id, even after a lost reply.
+    setScheduleId(palette ? randomUuid() : '')
     // Keep a snapshot. Later edits to the instant round cannot alter this request.
     const draft: ActionDraft = study ? { kind: 'study', plan: studySchedule.plan }
       : palette ? { kind: 'palette', brief: '' } : { kind: 'json', text: '{}' }
@@ -211,7 +215,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
   }
 
   const openEdit = (row: ScheduleRow) => {
-    if (!canOpen || checkOwner(row) || row.definition?.kind !== 'lane') return
+    if (!canOpen || !canCompose || checkOwner(row) || row.definition?.kind !== 'lane') return
     setFormError(null)
     const { action } = row.definition
     const time = storedWhenEdit(row, Date.now())
@@ -254,40 +258,55 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
     successToast: string,
     cancelScheduleId: string | null = null,
   ) => {
-    if (!canAdmin || mutationInFlightRef.current || !isEpochCurrent(epoch)) return
-    const session = authSession.peek()
-    if (palette && (!canManageWorkspaceContent(session) || session.kind !== 'signed_in' || session.accountId !== paletteOperator)) return
+    if (!canAdmin || mutationInFlightRef.current || !isEpochCurrent(epoch) || (!canCompose && path !== SCHEDULE_CANCEL_TOOL_PATH)) return
+    const authorized = () => {
+      const session = authSession.peek()
+      return !palette || (canManageWorkspaceContent(session) && session.kind === 'signed_in' && session.accountId === paletteSchedule.operator)
+    }
+    if (!authorized()) return
     const startEpoch = currentSessionEpoch()
     const reqId = mutationReqIdRef.current + 1
+    const current = () => mountedRef.current && isEpochCurrent(startEpoch) && mutationReqIdRef.current === reqId && authorized()
+    const creating = paletteSchedule && form?.kind === 'create' && path === SCHEDULE_CREATE_TOOL_PATH
+      ? { operator: paletteSchedule.operator, time: form.time } : null
     mutationReqIdRef.current = reqId
     mutationInFlightRef.current = true
     setBusy(true)
     setFormError(null)
     try {
       const res = await apiMutate<unknown>('POST', path, body)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || mutationReqIdRef.current !== reqId) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        const message = cancelScheduleId !== null
-          ? scheduleCancelFailure(res.error, cancelScheduleId)
-          : res.error.message
-        setFormError(message)
-        return
-      }
-      if (!isRecord(res.value) || res.value.ok !== true) {
-        const detail = isRecord(res.value) && typeof res.value.message === 'string' && res.value.message.trim() !== ''
-          ? res.value.message
-          : '원장이 반환한 저장 결과를 확인할 수 없습니다.'
-        setFormError(detail)
-        return
+      if (!current() || (!res.ok && (res.error.kind === 'epoch_stale' || (res.error.kind === 'aborted' && !creating)))) return
+      const receipt = res.ok && isRecord(res.value) ? res.value : null
+      const accepted = receipt?.ok === true && (!creating || (isRecord(receipt.data) && receipt.data.schedule_id === body.schedule_id))
+      if (!accepted) {
+        let confirmed = false
+        if (creating && (res.ok || (!accessLost(res.error) && res.error.kind !== 'csrf_rejected'))) {
+          // A duplicate refusal can be the second answer to a successful first save.
+          resourceCache.invalidateTopic('schedules')
+          const fresh = await loadSchedulePage(url, 'manual')
+          if (!current()) return
+          if (fresh?.kind === 'value' && !fresh.stale && fresh.data.state === 'available') {
+            confirmed = fresh.data.rows.some(row => matchesPaletteSchedule(row, creating.operator, body, creating.time))
+          }
+        }
+        if (!confirmed) {
+          const detail = !res.ok
+            ? cancelScheduleId !== null ? scheduleCancelFailure(res.error, cancelScheduleId) : res.error.message
+            : typeof receipt?.message === 'string' && receipt.message.trim() ? receipt.message
+            : '원장이 반환한 저장 결과를 확인할 수 없습니다.'
+          setFormError(creating && !res.ok && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(res.error.kind)
+            ? '예약 저장을 확인하지 못했습니다. 이 창에서 다시 시도하면 같은 예약 번호를 씁니다.'
+            : detail)
+          return
+        }
       }
       setForm(null)
       setFormError(null)
       setCancelReason('')
-      pushShellToast(successToast, 'success')
-      resourceCache.invalidateTopic('schedules')
+      pushShellToast(accepted ? successToast : '예약 목록에서 같은 팔레트 예약을 확인했습니다.', 'success')
+      if (accepted) resourceCache.invalidateTopic('schedules')
       onChanged?.()
-      void loadSchedulePage(url, 'manual')
+      if (accepted) void loadSchedulePage(url, 'manual')
     } finally {
       if (mutationReqIdRef.current === reqId) {
         mutationInFlightRef.current = false
@@ -300,7 +319,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
   // A lane read can also contain schedules created by other actors. Keep
   // their requests out of the operator's palette editor and its summaries.
   const availableRows = palette ? pageRows.filter(row => row.requestedByKind === 'human_operator'
-    && row.requestedBy === paletteOperator && row.definition?.kind === 'lane'
+    && row.requestedBy === paletteSchedule.operator && row.definition?.kind === 'lane'
     && row.definition.installation === installationId) : pageRows
   const draft = form && form.kind !== 'cancel' ? form.draft : null
   const plan = draft?.kind === 'study' ? draft.plan : null
@@ -314,7 +333,9 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
     && !availableRows.some(row => row.scheduleId === existing.scheduleId
       && row.scheduleInstanceId === existing.scheduleInstanceId && row.editedAt === existing.editedAt
       && (form?.kind === 'edit' ? canEditLaneSchedule(row) && !checkOwner(row) : row.status === 'scheduled' || row.status === 'due'))
-  const unavailable = paletteUnread || (existing !== null && (read.kind !== 'value' || read.stale || projection?.state !== 'available' || changed))
+  const alreadySaved = palette && form?.kind === 'create' && pageRows.some(row => row.scheduleId === scheduleId)
+  const unavailable = paletteUnread || alreadySaved || (!canCompose && form?.kind !== 'cancel')
+    || (existing !== null && (read.kind !== 'value' || read.stale || projection?.state !== 'available' || changed))
 
   const submitForm = () => {
     if (!canAdmin || busy || unavailable || form === null) return
@@ -456,6 +477,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
           </div>
 
           ${changed && html`<p role="alert">예약이 바뀌었습니다. 편집을 닫고 목록에서 현재 예약을 다시 선택하세요.</p>`}
+          ${alreadySaved && !busy && html`<p role="alert">같은 번호의 예약이 이미 있습니다. 새 예약 창을 닫고 기존 예약을 확인하세요.</p>`}
           ${canAdmin && form !== null && (form.kind === 'create' || form.kind === 'edit') && html`
             <form
               key=${form.kind === 'edit' ? form.row.scheduleId : 'new'}
@@ -467,7 +489,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)' }}
             >
               <div className="wka-h">
-                <span style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
+                <span style=${{ fontSize: 'var(--fs-12)', fontWeight: 600, overflowWrap: 'anywhere' }}>
                   ${form.kind === 'create' ? '새 예약 추가' : `예약 수정 · ${form.row.scheduleId}`}
                 </span>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${closeForm}>닫기</button>
@@ -490,7 +512,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                 </details>
               `}
               ${draft?.kind === 'palette' && html`
-                <${PaletteBriefField} brief=${draft.brief} disabled=${busy}
+                <${PaletteBriefField} brief=${draft.brief} disabled=${busy || !canCompose}
                   onChange=${(brief: string) => editDraft({ kind: 'palette', brief })} />
               `}
               ${draft?.kind === 'json' && scheduleIdField}
@@ -510,7 +532,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               ${form.time === null
                 ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>`
                 : html`
-                  <${ScheduleWhenEditor} edit=${form.time} disabled=${busy}
+                  <${ScheduleWhenEditor} edit=${form.time} disabled=${busy || !canCompose}
                     onChange=${(time: WhenEdit) => {
                       setFormError(null)
                       setForm({ ...form, time })
@@ -541,7 +563,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--err-fg)' }}
             >
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-                예약 취소 · <span className="mono">${form.row.scheduleId}</span>
+                예약 취소 · <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${form.row.scheduleId}</span>
               </div>
               <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
                 <span>취소 이유 (필수)</span>
@@ -605,7 +627,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               ${availableRows.map((row) => {
                 const [statusLabel, statusTone] = scheduleStatus(row.status)
-                const due = row.nextDueAt ?? row.dueAt
+                const due = row.nextDueAt
                 const lastRun = row.lastWake === null ? null : runStatus(row.lastWake, row.queueStatus)
                 const saved = study && row.definition?.kind === 'lane' ? storedPlan(row.definition.action) : null
                 const request = palette && row.definition?.kind === 'lane' ? readPaletteAction(row.definition.action) : null
@@ -634,7 +656,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                         >
                           ${statusLabel}
                         </span>
-                        <span className="mono" style=${{ fontSize: 'var(--fs-11)' }}>${row.scheduleId}</span>
+                        <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${row.scheduleId}</span>
                         ${repeat && html`<span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>· ${repeat}</span>`}
                       </div>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
@@ -681,7 +703,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                             className="btn-ghost"
                             data-testid="addon-schedule-edit-btn"
                             aria-label=${`${row.scheduleId} 수정`}
-                            disabled=${!canOpen}
+                            disabled=${!canOpen || !canCompose}
                             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
                             onClick=${() => openEdit(row)}
                           >

@@ -37,6 +37,7 @@ type kept = {
 
 val state_to_string : Laws.state -> string
 val decision_to_string : Laws.decision -> string
+val decision_of_string : string -> Laws.decision option
 
 (** {1 Questions} *)
 
@@ -208,6 +209,10 @@ val revise :
 type verdict =
   | Accepts of { feedback : string option }
   | Wants_changes of { other_song : bool; feedback : string; suggestion : string option }
+
+val assess : kept -> verdict -> by:string -> event:string -> (Laws.script, string) result
+(** The decision this editor could make on this copy. [decide] also
+    checks the revision and its place in the programme under the writer. *)
 
 val decide :
   Radio_store_database.writing -> string -> revision:int -> verdict -> by:string -> event:string -> at:float ->

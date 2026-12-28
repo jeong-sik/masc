@@ -157,3 +157,13 @@ val read_copy :
 val may_change : string option -> int -> script -> bool
 
 val may_redispatch : bool -> bool -> bool -> bool
+
+val needs_note : bool -> bool -> bool -> bool
+
+val explained : bool -> bool -> bool -> bool
+
+val source_checked : decision -> bool -> bool -> bool -> bool
+
+val confirms : decision -> string option -> string option -> bool
+
+val other_picker : string -> string list -> bool

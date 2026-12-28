@@ -20,9 +20,7 @@ type 'a form = {
 
 type request = Command.delivery form
 
-let optional read fields name =
-  if List.mem_assoc name fields then Result.map Option.some (Fields.need read name fields)
-  else Ok None
+let optional = Radio_store_script_form.optional
 
 let parse fields =
   let* () = Fields.only [ "channel"; "script_id"; "include_closed"; "before";
@@ -55,6 +53,11 @@ type inputs = {
 
 let summary db ~refusal kept =
   Result.map (fun fields -> `Assoc fields) (Summary.summary db ~refusal kept)
+
+let after_change db ~fits ~refusal kept =
+  let* page = Command.failed (summary db ~refusal kept) in
+  if fits page then Ok page
+  else Error (Command.Failed "The script summary exceeds the reply limit")
 
 let correction = Summary.correction
 
@@ -105,25 +108,38 @@ let ordinary db inputs ~actor (form : request) =
 
 let stale () = Command.refused "stale_script" "The delivery does not identify a current script revision"
 
-let delivered db station inputs ~installation ~actor ~event =
+let eligible db inputs kind ~actor (kept : Script.kept) =
+  let s = kept.script in
+  let* first = match s.sc_state with
+    | In_review | Sent_back -> Command.failed (Script.at_the_head db kept)
+    | Queued | Cancelled -> Ok false in
+  let* current = Command.failed (inputs.usable kept) in
+  if Laws.open_notice kind actor current first s then Ok () else stale ()
+
+let invitation db inputs ~actor delivery =
+  let event = Command.event delivery in
   let* editor = Command.failed (Script.brought_to_the_editor db ~event) in
-  let* kind, script = match editor with
-    | Some _ -> Ok (Laws.Invitation, editor)
-    | None ->
-      (* A returned decision points back to the author's ordinary
-         shelf. Only a review invitation can admit an outside reader. *)
-      let* () = Presenters.require_participant station ~by:(Some actor) in
-      let+ author = Command.failed (Script.brought_back db ~installation ~event ~author:actor) in
-      Laws.Returned, author in
-  match script with
-  | None -> stale ()
+  match editor with
+  | None -> Ok None
   | Some kept ->
-    let s = kept.script in
-    let* first = match s.sc_state with
-      | In_review | Sent_back -> Command.failed (Script.at_the_head db kept)
-      | Queued | Cancelled -> Ok false in
-    let* eligible = Command.failed (inputs.usable kept) in
-    if Laws.open_notice kind actor eligible first s then Ok (kept, kind) else stale ()
+    let+ () = eligible db inputs Laws.Invitation ~actor kept in
+    Some kept
+
+let delivered db station inputs ~installation ~actor ~delivery =
+  let* editor = invitation db inputs ~actor delivery in
+  match editor with
+  | Some kept -> Ok (kept, Laws.Invitation)
+  | None ->
+    (* A returned decision points back to the author's ordinary
+       shelf. Only a review invitation can admit an outside reader. *)
+    let* () = Presenters.require_participant station ~by:(Some actor) in
+    let event = Command.event delivery in
+    let* author = Command.failed (Script.brought_back db ~installation ~event ~author:actor) in
+    match author with
+    | None -> stale ()
+    | Some kept ->
+      let+ () = eligible db inputs Laws.Returned ~actor kept in
+      kept, Laws.Returned
 
 let by_id db ~actor id =
   let* visible = Command.failed (Script.belongs db ~channel:None ~author:actor id) in
@@ -192,7 +208,7 @@ let inspect db station context ~installation ~actor ~fits form =
       Command.failed (detail db context ~actor ~invited ~fits form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
-    let* kept, kind = delivered db station context.inputs ~installation ~actor ~event:(Command.event event) in
+    let* kept, kind = delivered db station context.inputs ~installation ~actor ~delivery:event in
     single ~invitation:(kind = Laws.Invitation) kept
   | Some _, None, _ -> stale ()
   | None, _, Some id ->

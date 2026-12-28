@@ -83,7 +83,8 @@ gh() {
 
 
 class TypeCheckTargetTests(unittest.TestCase):
-    def identify(self, **changes: str) -> tuple[int, bytes | None]:
+    def identify(self, *, wheels: tuple[str, ...] | None = None, python: str = "3.12.3",
+                 **changes: str) -> tuple[int, bytes | None]:
         runner = """
 git() { echo "$CHECKOUT"; }
 dpkg-query() { echo "$SYSTEM"; }
@@ -101,8 +102,18 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
                 "GITHUB_REF": "refs/pull/11/merge", "CHECKOUT": "merge", "GITHUB_SHA": "merge",
                 "HEAD_SHA": "head", "SINCE": "base", "ImageOS": "ubuntu24", "ImageVersion": "v1",
                 "RUNNER_ARCH": "X64", "DUNE_JOBS": "4", "PACKAGES": "dune.1", "SYSTEM": "gcc 14",
-                "OPAM_STATUS": "0", **changes,
+                "OPAM_STATUS": "0", "RADIO_PROGRAMS": "true" if wheels is not None else "false", **changes,
             }
+            if wheels is not None:
+                report = {
+                    "pip_version": "24.0",
+                    "environment": {"python_full_version": python},
+                    "install": [
+                        {"download_info": {"archive_info": {"hashes": {"sha256": digest}}}}
+                        for digest in wheels
+                    ],
+                }
+                Path(tmp, "radio-install.json").write_text(json.dumps(report), encoding="utf-8")
             result = subprocess.run(["bash", "-c", runner + step_command("Identify the stack type-check inputs")],
                                     env=env, capture_output=True, text=True)
             path = Path(tmp, "stack-dune-inputs.sha256")
@@ -127,6 +138,26 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
             code, actual = self.identify(**change)
             self.assertNotEqual(code, 0)
             self.assertIsNone(actual)
+
+    def test_radio_compares_the_installed_wheels_and_interpreter(self) -> None:
+        first, second = "a" * 64, "b" * 64
+        wheels = (first, second)
+        status, expected = self.identify(wheels=wheels)
+        self.assertEqual(status, 0)
+        self.assertIsNotNone(expected)
+        self.assertEqual(self.identify(wheels=(second, first)), (0, expected))
+        for actual in (self.identify(), self.identify(wheels=(first,)),
+                       self.identify(wheels=(first, "c" * 64)),
+                       self.identify(wheels=wheels, python="3.12.4")):
+            self.assertEqual(actual[0], 0)
+            self.assertNotEqual(actual[1], expected)
+
+    def test_partial_radio_installations_cannot_publish_inputs(self) -> None:
+        for wheels in (None, (), ("a" * 64, ""), ("invalid",)):
+            with self.subTest(wheels=wheels):
+                status, digest = self.identify(wheels=wheels, RADIO_PROGRAMS="true")
+                self.assertNotEqual(status, 0)
+                self.assertIsNone(digest)
 
     def test_a_restored_main_checkout_cannot_supply_a_release_only_check(self) -> None:
         command = step_command("Type-check the tree (dune build @check)")

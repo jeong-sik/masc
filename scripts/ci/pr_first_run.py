@@ -171,8 +171,8 @@ class Artifact(TypedDict):
 
 
 def compiled_run(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
-                 since: str, head: str, inputs: Path) -> int | None:
-    """Only a real, completed compilation can satisfy a matching second job."""
+                 since: str, head: str, inputs: Path, *, radio_programs: bool) -> int | None:
+    """Require a completed compilation and every program test the second job needs."""
     if (len(runs) != 2 or len({r["id"] for r in runs}) != 2
             or sum(r["run_number"] == run_number for r in runs) != 1):
         return None
@@ -189,6 +189,8 @@ def compiled_run(runs: list[Run], merge: str, run_number: int, repo: str, ref: s
     if (not build or build["status"] != "completed" or build["conclusion"] != "success"
             or not passed_step(build, "Type-check the tree (dune build @check)")
             or not passed_step(build, "Publish the stack type-check inputs")):
+        return None
+    if radio_programs and not passed_step(build, "Run the radio add-on's tests with this commit's programs"):
         return None
 
     # GitHub hashes the unarchived file. Never download or execute the peer's files.
@@ -214,15 +216,18 @@ def main() -> None:
     parser.add_argument("--since", required=True, help="the base used for suite selection")
     parser.add_argument("--compiled", type=Path, help="compare a completed type-check with this input file")
     parser.add_argument("--head", help="the PR head for --compiled")
+    parser.add_argument("--radio-programs", choices=("true", "false"),
+                        help="whether --compiled must also verify the radio program tests")
     args = parser.parse_args()
     page = json.load(sys.stdin)
     runs: list[Run] = page["workflow_runs"]
     if args.compiled is not None:
-        if not args.head:
-            parser.error("--compiled needs --head")
+        if not args.head or args.radio_programs is None:
+            parser.error("--compiled needs --head and --radio-programs")
         if len(runs) == page["total_count"]:
             run_id = compiled_run(runs, args.merge, args.run_number, args.repo, args.ref,
-                                  args.since, args.head, args.compiled)
+                                  args.since, args.head, args.compiled,
+                                  radio_programs=args.radio_programs == "true")
             if run_id is not None:
                 print(run_id)
         return

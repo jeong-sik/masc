@@ -1006,7 +1006,9 @@ describe('WikiTab Relay index', () => {
     })
   })
 
-  it.each(['finish', 'unavailable', 'cancel', 'same text', 'another revision'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
+  it.each([
+    'finish', 'unavailable', 'cancel', 'same text', 'another revision', 'single line', 'back to one line',
+  ])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
     const jobs: Array<{ pair: WikiComparisonRequest; finish: () => void; fail: () => void }> = []
     const terminate = vi.fn()
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
@@ -1054,13 +1056,28 @@ describe('WikiTab Relay index', () => {
     click('편집')
     const editor = view.getByLabelText('Markdown 본문 편집기')
     const fill = (value: string) => fireEvent.input(editor, { target: { value } })
-    fill('First attempt')
+    const firstText = mode === 'single line' ? '한 줄 초안' : 'First attempt\nSecond line'
+    fill(firstText)
     click('저장')
     await settle()
     const comparison = view.getByRole('region', { name: '초안으로 바뀌는 내용' })
     const retry = /내 수정본 저장/
     const server = 'Body of page-001'
-    const latest = mode === 'same text' ? server : 'Last changes'
+    if (mode === 'single line') {
+      expect(jobs).toHaveLength(0)
+      const oneLine = '고친 한 줄\n'
+      fill(oneLine)
+      expect(comparison.textContent).toContain(server)
+      expect(comparison.textContent).toContain(oneLine)
+      expect(jobs).toHaveLength(0)
+      click(retry)
+      await settle()
+      expect(inputs).toHaveLength(2)
+      expect(inputs[1]).toMatchObject({ body: oneLine, expectedRevision: 2, expectedSha256: 'sha-other' })
+      return
+    }
+    const latest = mode === 'same text' ? server
+      : mode === 'back to one line' ? '한 줄로 정리' : 'Last changes\nSecond line'
     const [first] = jobs
     if (!first) throw new Error('missing first comparison')
     if (mode === 'another revision') {
@@ -1085,13 +1102,14 @@ describe('WikiTab Relay index', () => {
       expect(current().scrollTop).toBe(0)
       expect(document.activeElement).toBe(current())
       expect(current().textContent).toContain('Changed title')
-      expect(view.getByDisplayValue(latest)).toBe(editor)
+      expect(view.getByLabelText('Markdown 본문 편집기')).toBe(editor)
+      expect(editor).toHaveProperty('value', latest)
       click('취소')
       return
     }
-    fill('Skip this intermediate version')
+    fill('Skip this intermediate version\nSecond line')
     fill(latest)
-    expect(jobs.map(job => job.pair)).toEqual([{ server, draft: 'First attempt' }])
+    expect(jobs.map(job => job.pair)).toEqual([{ server, draft: firstText }])
     if (mode === 'cancel') {
       click('취소')
       act(first.finish)
@@ -1100,16 +1118,20 @@ describe('WikiTab Relay index', () => {
       expect(inputs).toHaveLength(1)
       return
     }
-    if (mode === 'same text') {
+    if (mode === 'same text' || mode === 'back to one line') {
       act(first.finish)
       expect(jobs).toHaveLength(1)
+      if (mode === 'back to one line') {
+        expect(comparison.textContent).toContain(latest)
+        expect(comparison.textContent).not.toContain(firstText)
+      }
     } else {
       expect(comparison.getAttribute('aria-busy')).toBe('true')
       click(retry)
       expect(inputs).toHaveLength(1)
       act(first.finish)
       expect(comparison.textContent).not.toContain('First attempt')
-      expect(jobs.map(job => job.pair.draft)).toEqual(['First attempt', latest])
+      expect(jobs.map(job => job.pair.draft)).toEqual([firstText, latest])
       click(retry)
       expect(inputs).toHaveLength(1)
       const next = jobs[1]
@@ -1120,7 +1142,7 @@ describe('WikiTab Relay index', () => {
         click(retry)
         expect(inputs).toHaveLength(1)
         // A new edit can supersede the reply before the browser paints it.
-        fill('Changed before paint')
+        fill('Changed before paint\nSecond line')
         fill(latest)
         act(() => { vi.advanceTimersToNextFrame() })
         expect(comparison.getAttribute('aria-busy')).toBe('true')

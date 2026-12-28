@@ -161,8 +161,11 @@ type deleted_conversation = {
 (** {1 Exact Request Encoders} *)
 
 val encode_make_keeper :
-  keeper_id:string -> instructions:Instructions.t option -> Yojson.Safe.t
-(** With [None], send only [keeper_id] so the server chooses the default. *)
+  keeper_id:string -> instructions:Instructions.t option -> activation:Activation.t ->
+  Yojson.Safe.t
+(** Send the selected mode even for on-demand creation. The server checks
+    this against existing definitions only if the field is present.
+    [instructions = None] requests the server's default role. *)
 
 val encode_assign_keeper :
   keeper_id:string -> runtime_id:string -> Yojson.Safe.t

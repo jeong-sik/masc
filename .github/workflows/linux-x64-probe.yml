@@ -1,560 +1,180 @@
-name: Manual probe artifacts
-
+name: Check lightweight Dune selection
+run-name: Compare sparse and full Dune selection for the eight paths in 64255
 on:
-  workflow_dispatch:
-    inputs:
-      target:
-        description: Artifact to build (no provider calls)
-        type: choice
-        required: true
-        default: linux-x64
-        options:
-          - linux-x64
-          - macos-arm64
-          - exec-shim-linux-arm64
-          - exec-shim-linux-amd64
-          - ego-runtime-macos-arm64
-          - installable-runtime-macos-arm64
-          - dashboard-looks
-
-      candidate_sha:
-        description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
-        type: string
-        default: ""
-
-      capture_item_http:
-        description: Exercise Item TUI and isolated HTTP routes with the compiled binaries and production dashboard
-        type: boolean
-        default: false
-
-      capture_patchbay_http:
-        description: A12 two isolated installed server and dashboard preset journeys (Linux/macOS runtime target)
-        type: boolean
-        default: false
-
-      exec_shim_notices:
-        description: Exec shim targets only. Also write its license notice archive as the release build does (the candidate's build-shim.sh must accept --notices)
-        type: boolean
-        default: false
-
+  workflow_dispatch: {}
 permissions:
   contents: read
-
+  actions: read
 jobs:
-  dashboard-looks:
-    if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in Chromium
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - name: Build the dashboard and install Chromium
-        working-directory: dashboard
+      - name: Use the eight paths in 52215908669
+        id: filter
         run: |
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm build
-          pnpm exec playwright install --with-deps chromium
-      - name: Provide Korean fonts for the screenshots
-        working-directory: ${{ runner.temp }}
-        run: |
-          apt-get download fonts-noto-cjk
-          dpkg-deb -x fonts-noto-cjk_*.deb noto
-          mkdir -p "$HOME/.local/share/fonts"
-          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
-          fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
-        working-directory: dashboard
-        run: pnpm exec tsx e2e/theme-gallery.mjs --built
-      - name: Upload the views reached before success or failure
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dashboard-looks-${{ github.sha }}
-          path: artifacts/dashboard/looks/
-          if-no-files-found: warn
-
-  exec-shim-probe:
-    if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'
-    name: Build and exercise exact-source static exec shim
-    runs-on: ${{ inputs.target == 'exec-shim-linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    env:
-      SHIM_ARCH: ${{ inputs.target == 'exec-shim-linux-arm64' && 'arm64' || 'amd64' }}
-      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-      SHIM_NOTICES: ${{ inputs.exec_shim_notices }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Validate immutable candidate identity
-        run: |
-          python3 - <<'PY'
-          import os, re
-          if re.fullmatch(r'[0-9a-f]{40}', os.environ['CANDIDATE_SHA']) is None:
-              raise SystemExit('exec shim candidate_sha must be a full lowercase commit SHA')
-          PY
-      - name: Check out candidate source
+          set -euo pipefail
+          printf '%s\0' changelog.d/notification-panel-read-state.md dashboard/src/shell/notifications-overlay.ts dashboard/src/shell/notifications/engine.ts dashboard/src/shell/notifications/install.ts dashboard/src/shell/notifications/push.ts dashboard/src/shell/notifications/shell-notifications.test.ts dashboard/src/shell/notifications/store.test.ts dashboard/src/shell/notifications/store.ts > "$RUNNER_TEMP/pr-paths"
+          echo "suite_since=a51df9c94f216f00c1fb3330abcd4aca9bb26589" >> "$GITHUB_OUTPUT"
+          echo "src=false" >> "$GITHUB_OUTPUT"
+          echo "radio_web=false" >> "$GITHUB_OUTPUT"
+      - name: Read Dune declarations for non-build changes
+        id: declarations
+        if: >-
+          steps.filter.outputs.suite_since != '' && steps.filter.outputs.src == 'false'
+          && steps.filter.outputs.radio_web == 'false'
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.candidate_sha }}
+          path: suite-declarations
           persist-credentials: false
-      - name: Check out probe driver
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: probe-driver
-          persist-credentials: false
-          # A full nested repository gives Dune two definitions of masc.
-          # Only this workflow-owned driver is an input to the candidate build.
-          sparse-checkout: /scripts/remote-ssh/probe-shim-artifact.py
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/prepare-shim-builder
-        with:
-          arch: ${{ env.SHIM_ARCH }}
-      - name: Build and verify native static candidate
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          git diff --exit-code HEAD --
-          notices=()
-          if [ "$SHIM_NOTICES" = true ]; then
-            notices=(--notices)
-          fi
-          scripts/remote-ssh/build-shim.sh --arch "$SHIM_ARCH" --out dist/remote-ssh-probe "${notices[@]}"
-          python3 probe-driver/scripts/remote-ssh/probe-shim-artifact.py \
-            --shim "dist/remote-ssh-probe/masc-exec-shim-linux-$SHIM_ARCH" \
-            --source-commit "$CANDIDATE_SHA" --arch "$SHIM_ARCH" \
-            --output dist/remote-ssh-probe/build-receipt.json
-          git diff --exit-code HEAD --
-          (cd dist/remote-ssh-probe && sha256sum masc-exec-shim-* build-receipt.json > SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: exec-shim-linux-${{ env.SHIM_ARCH }}-${{ inputs.candidate_sha }}-attempt-${{ github.run_attempt }}
-          path: dist/remote-ssh-probe/
-          if-no-files-found: error
-          retention-days: 7
+          sparse-checkout: |
+            dune
+            *.inc
+            /scripts/ci/
 
-  linux-x64-probe:
-    if: inputs.target == 'linux-x64' || (inputs.target == 'macos-arm64' && (inputs.capture_item_http || inputs.capture_patchbay_http))
-    name: Build ${{ inputs.target }} runtime probe
-    runs-on: ${{ inputs.target == 'macos-arm64' && 'macos-26' || 'ubuntu-24.04' }}
-    timeout-minutes: 90
-    env:
-      PROBE_OUT: ${{ github.workspace }}/artifacts/runtime-probe
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup OCaml for macOS runtime probe
-        if: runner.os == 'macOS'
-        uses: ./.github/actions/setup-ocaml-toolchain
-
-      - name: Install native macOS release dependencies
-        if: runner.os == 'macOS'
-        run: |
-          brew install flock gmp libpq openssl@3 zstd ripgrep poppler ffmpeg
-          openssl_prefix="$(brew --prefix openssl@3)"
-          libpq_prefix="$(brew --prefix libpq)"
-          {
-            echo "$libpq_prefix/bin"
-            echo "$openssl_prefix/bin"
-          } >> "$GITHUB_PATH"
-          {
-            echo "PKG_CONFIG_PATH=$openssl_prefix/lib/pkgconfig:$libpq_prefix/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-            echo "CPATH=$openssl_prefix/include:${CPATH:-}"
-            echo "LIBRARY_PATH=$openssl_prefix/lib:${LIBRARY_PATH:-}"
-            echo "CPPFLAGS=-I$openssl_prefix/include ${CPPFLAGS:-}"
-            echo "LDFLAGS=-L$openssl_prefix/lib ${LDFLAGS:-}"
-          } >> "$GITHUB_ENV"
-
-      - name: Install OCaml release dependencies for macOS
-        if: runner.os == 'macOS'
-        run: |
-          scripts/opam-pin-external-deps.sh --with-compact-protocol --with-bisect
-          opam install ./masc.opam --deps-only --with-test --yes
-
-      - name: Build release binaries for macOS arm64
-        if: runner.os == 'macOS'
-        run: |
-          opam exec -- dune build --release bin/main_eio.exe bin/masc_tui.exe \
-            bin/deployment_preflight_helper.exe
-          mkdir -p "$PROBE_OUT"
-          cp _build/default/bin/{main_eio,masc_tui,deployment_preflight_helper}.exe "$PROBE_OUT/"
-          test "$("$PROBE_OUT/main_eio.exe" build-commit)" = "$GITHUB_SHA"
-          test "$("$PROBE_OUT/masc_tui.exe" --build-commit)" = "$GITHUB_SHA"
-          otool -L "$PROBE_OUT/main_eio.exe" > "$PROBE_OUT/native-dependencies.txt"
-
-      - name: Build release binaries for Linux x64
-        if: runner.os == 'Linux'
-        run: |
-          chmod +x scripts/build-linux-release.sh
-          scripts/build-linux-release.sh --out "$PROBE_OUT"
-
-      - name: Write and verify SHA-256 manifest
-        run: |
-          set -euo pipefail
-          cd "$PROBE_OUT"
-          shasum -a 256 deployment_preflight_helper.exe main_eio.exe masc_tui.exe > SHA256SUMS
-          shasum -a 256 --check SHA256SUMS
-
-      - name: Upload runtime probe
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.target == 'macos-arm64' && 'macos-arm64-item' || inputs.target }}-probe-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ env.PROBE_OUT }}/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Set up Node for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-
-      - name: Build exact-source production dashboard for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
-        working-directory: dashboard
-        run: |
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm build
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            pnpm exec playwright install --with-deps chromium
-          else
-            pnpm exec playwright install chromium
-          fi
-
-      - name: Exercise A12 twice with independently installed server and dashboard
-        if: inputs.capture_patchbay_http
-        env:
-          SOURCE_SHA: ${{ github.sha }}
-        run: |
-          python3 scripts/patchbay-installed-acceptance.py \
-            --binary "$PROBE_OUT/main_eio.exe" \
-            --dashboard assets/dashboard --source-sha "$SOURCE_SHA" \
-            --browser-cache "$RUNNER_TEMP/probe-playwright-browsers" \
-            --output "$RUNNER_TEMP/patchbay-installed-acceptance"
-
-      - name: Upload A12 public evidence only
-        if: always() && inputs.capture_patchbay_http
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: a12-installed-${{ inputs.target }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/patchbay-installed-acceptance/evidence/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Exercise isolated Item HTTP routes
-        if: inputs.capture_item_http
-        env:
-          SOURCE_SHA: ${{ github.sha }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
-        run: |
-          python3 scripts/item-http-acceptance.py \
-            --binary "$PROBE_OUT/main_eio.exe" \
-            --dashboard assets/dashboard --source-sha "$SOURCE_SHA" \
-            --output "$RUNNER_TEMP/item-http-evidence" --capture-browser
-
-      - name: Upload Item HTTP evidence without workspace credentials
-        if: always() && inputs.capture_item_http
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: item-http-${{ inputs.target }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/item-http-evidence/browser-evidence.json
-            ${{ runner.temp }}/item-http-evidence/item-server-*.png
-            ${{ runner.temp }}/item-http-evidence/http-evidence.json
-            ${{ runner.temp }}/item-http-evidence/tool-calls.json
-            ${{ runner.temp }}/item-http-evidence/paid-account*.json
-            ${{ runner.temp }}/item-http-evidence/paid-portrait*.png
-            ${{ runner.temp }}/item-http-evidence/ledger-*.jsonl
-            ${{ runner.temp }}/item-http-evidence/account.json
-            ${{ runner.temp }}/item-http-evidence/account-after.json
-            ${{ runner.temp }}/item-http-evidence/account-before-restart.json
-            ${{ runner.temp }}/item-http-evidence/account-restarted.json
-            ${{ runner.temp }}/item-http-evidence/portrait.png
-            ${{ runner.temp }}/item-http-evidence/portrait-equipped.png
-            ${{ runner.temp }}/item-http-evidence/portrait-restarted.png
-            ${{ runner.temp }}/item-http-evidence/server.log
-          if-no-files-found: error
-          retention-days: 14
-
-
-  macos-arm64-probe:
-    if: inputs.target == 'macos-arm64'
-    name: Build manual macOS arm64 runtime probe
-    runs-on: macos-26
-    timeout-minutes: 90
-    defaults:
-      run:
+      - name: Check whether declarations rule out all Dune suites
+        id: probe
+        if: steps.declarations.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        working-directory: suite-declarations
         shell: bash
-    steps:
-      - name: Select immutable runtime source
-        id: candidate
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
-          python3 - <<'PYCODE'
-          import os, re
-          candidate = os.environ['CANDIDATE_SHA'] or os.environ['GITHUB_SHA']
-          if re.fullmatch(r'[0-9a-f]{40}', candidate) is None:
-              raise SystemExit('macOS runtime source must be a full candidate SHA')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('sha=' + candidate + '\n')
-          PYCODE
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          result="$(python3 scripts/ci/pr_targeted_suites.py --probe-empty < "$RUNNER_TEMP/pr-paths")"
+          if [[ "$result" == empty=true ]]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out the merge tree for suite selection and the radio tests
+        id: source
+        if: >-
+          steps.filter.outputs.radio_web == 'true' ||
+          (steps.filter.outputs.suite_since != '' &&
+            (steps.probe.outcome != 'success' || steps.probe.outputs.empty != 'true'))
+        continue-on-error: ${{ steps.filter.outputs.radio_web != 'true' }}
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.candidate.outputs.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
-      - name: Set isolated probe directories
+      - name: Select Dune suites
+        id: select
+        if: steps.filter.outputs.suite_since != ''
+        continue-on-error: true
+        timeout-minutes: 2
         env:
-          SOURCE_SHA: ${{ steps.candidate.outputs.sha }}
-        run: |
-          {
-            echo "SOURCE_SHA=$SOURCE_SHA"
-            echo "PROBE_OUT=$RUNNER_TEMP/masc-macos-arm64-probe"
-            echo "PROBE_STAGE=$RUNNER_TEMP/masc-macos-arm64-stage"
-          } >> "$GITHUB_ENV"
-      - name: Install native build dependencies
-        run: |
-          brew install flock gmp libpq openssl@3 zstd
-          libpq_prefix="$(brew --prefix libpq)"
-          openssl_prefix="$(brew --prefix openssl@3)"
-          {
-            echo "$libpq_prefix/bin"
-            echo "$openssl_prefix/bin"
-          } >> "$GITHUB_PATH"
-          {
-            echo "PKG_CONFIG_PATH=$openssl_prefix/lib/pkgconfig:$libpq_prefix/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-            echo "CPATH=$openssl_prefix/include:${CPATH:-}"
-            echo "LIBRARY_PATH=$openssl_prefix/lib:${LIBRARY_PATH:-}"
-            echo "CPPFLAGS=-I$openssl_prefix/include ${CPPFLAGS:-}"
-            echo "LDFLAGS=-L$openssl_prefix/lib ${LDFLAGS:-}"
-          } >> "$GITHUB_ENV"
-      - name: Pin and install OCaml dependencies
-        run: |
-          scripts/opam-pin-external-deps.sh --with-compact-protocol --with-bisect
-          opam install ./masc.opam --deps-only --locked --with-test --yes
-      - name: Build runtime companions
-        run: |
-          set -euo pipefail
-          git diff --exit-code HEAD --
-          test "$(uname -m)" = arm64
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          scripts/check-version-truth.sh
-          dune_target_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')"
-          test -n "$dune_target_list"
-          dune_targets=()
-          while IFS= read -r target; do
-            [ -n "$target" ] && dune_targets+=("$target")
-          done <<< "$dune_target_list"
-          test "${#dune_targets[@]}" -gt 0
-          opam exec -- dune build --release "${dune_targets[@]}"
-          (cd tools/result-filter && rustup toolchain install && cargo build --release --locked)
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --exit-code HEAD --
-      - name: Bundle relocatable runtime with release filenames
-        run: |
-          python3 - <<'PY'
-          import json, os, shutil
-          from pathlib import Path
-          out = Path(os.environ['PROBE_OUT'])
-          out.mkdir(parents=True, exist_ok=True)
-          manifest = json.loads(Path('scripts/release-companions.json').read_text(encoding='utf-8'))
-          for entry in manifest['executables']:
-              target = entry['build_target']
-              src = Path('_build/default') / target if entry['builder'] == 'dune' else Path(target)
-              shutil.copy2(src, out / f"{entry['asset_name']}-macos-arm64")
-          PY
-          python3 scripts/package-macos-runtime.py --dist "$PROBE_OUT" \
-            --stage "$PROBE_STAGE" --platform macos-arm64 --source-commit "$SOURCE_SHA" \
-            --without-ocaml-notices
-      - name: Validate packaged identity and record dependencies
-        run: |
-          set -euo pipefail
-          # Identity flags exit before opening a TTY or contacting a server.
-          "$PROBE_STAGE/masc-tui" --version | tee "$PROBE_OUT/tui-version.txt"
-          "$PROBE_STAGE/masc-tui" --build-commit | tee "$PROBE_OUT/tui-build-commit.txt"
-          test "$(cat "$PROBE_OUT/tui-build-commit.txt")" = "$SOURCE_SHA"
-          test -s "$PROBE_OUT/tui-version.txt"
-          # Both companions use the same linked dune-build-info version; masc-tui
-          # also appends the embedded 8-char commit SHA.
-          "$PROBE_STAGE/masc" --version > "$PROBE_OUT/server-version.txt"
-          test -s "$PROBE_OUT/server-version.txt"
-          test "$(cat "$PROBE_OUT/tui-version.txt")" = "$(cat "$PROBE_OUT/server-version.txt") (${SOURCE_SHA:0:8})"
-          test "$("$PROBE_STAGE/masc" build-commit)" = "$SOURCE_SHA"
-          "$PROBE_STAGE/masc-exec-ssh-bootstrap" --help > "$PROBE_OUT/ssh-bootstrap-help.txt"
-          grep -q -- '--endpoint' "$PROBE_OUT/ssh-bootstrap-help.txt"
-          grep -q -- '--keeper' "$PROBE_OUT/ssh-bootstrap-help.txt"
-          cp "$PROBE_STAGE/runtime-provenance.json" "$PROBE_OUT/"
-          otool_bin_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["otool_checked"]))')"
-          test -n "$otool_bin_list"
-          otool_bins=()
-          while IFS= read -r name; do
-            [ -n "$name" ] && otool_bins+=("$PROBE_STAGE/$name")
-          done <<< "$otool_bin_list"
-          test "${#otool_bins[@]}" -gt 0
-          {
-            uname -a
-            opam exec -- ocamlc -version
-            opam list --installed --columns=name,version
-            brew list --versions
-            for binary in "${otool_bins[@]}" "$PROBE_STAGE"/lib/*; do
-              otool -L "$binary"
-            done
-          } > "$PROBE_OUT/dependencies.txt"
-          python3 - <<'PYCODE'
-          import json, os, subprocess
-          from pathlib import Path
-          source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-          if source != os.environ['SOURCE_SHA']:
-              raise SystemExit('Packaged source identity changed')
-          receipt = dict(source_commit=source,
-                         source_tree=subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip(),
-                         workflow_head=os.environ['GITHUB_SHA'], platform='macos-arm64',
-                         run_id=os.environ['GITHUB_RUN_ID'], run_attempt=os.environ['GITHUB_RUN_ATTEMPT'],
-                         release_verified=False, published=False)
-          (Path(os.environ['PROBE_OUT']) / 'probe.json').write_text(json.dumps(receipt, indent=2) + '\n')
-          PYCODE
-          cd "$PROBE_OUT"
-          shasum -a 256 ./* > SHA256SUMS
-          shasum -a 256 --check SHA256SUMS
-      - name: Upload macOS arm64 runtime probe
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-arm64-probe-${{ steps.candidate.outputs.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/masc-macos-arm64-probe/
-          if-no-files-found: error
-          retention-days: 7
-
-  ego-runtime-probe:
-    if: inputs.target == 'ego-runtime-macos-arm64' || inputs.target == 'installable-runtime-macos-arm64'
-    name: Build exact-source ${{ inputs.target }}
-    runs-on: macos-26
-    timeout-minutes: 90
-    defaults:
-      run:
+          PROVEN_EMPTY: ${{ steps.probe.outcome == 'success' && steps.probe.outputs.empty == 'true' }}
+          SOURCE_OUTCOME: ${{ steps.source.outcome }}
         shell: bash
-    steps:
-      - name: Validate explicit source identity
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-        run: |
-          python3 - <<'PY'
-          import os, re
-          if re.fullmatch(r'[0-9a-f]{40}', os.environ['CANDIDATE_SHA']) is None:
-              raise SystemExit('candidate_sha must be a full lowercase commit SHA')
-          PY
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate_sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
-      - name: Install native build dependencies
-        run: |
-          brew install flock gmp libpq openssl@3 zstd
-          libpq_prefix="$(brew --prefix libpq)"
-          openssl_prefix="$(brew --prefix openssl@3)"
-          {
-            echo "PKG_CONFIG_PATH=$openssl_prefix/lib/pkgconfig:$libpq_prefix/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-            echo "CPATH=$openssl_prefix/include:${CPATH:-}"
-            echo "LIBRARY_PATH=$openssl_prefix/lib:${LIBRARY_PATH:-}"
-            echo "CPPFLAGS=-I$openssl_prefix/include ${CPPFLAGS:-}"
-            echo "LDFLAGS=-L$openssl_prefix/lib ${LDFLAGS:-}"
-          } >> "$GITHUB_ENV"
-      - name: Pin and install candidate dependencies
         run: |
           set -euo pipefail
-          scripts/opam-pin-external-deps.sh --with-compact-protocol --with-bisect
-          opam install ./masc.opam --deps-only --locked --with-test --yes
-      - name: Build the actual Ego runtime path
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          ARTIFACT_TARGET: ${{ inputs.target }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ego-runtime-probe"
-          test "$(uname -m)" = arm64
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          git diff --exit-code HEAD --
-          if [ "$ARTIFACT_TARGET" = installable-runtime-macos-arm64 ]; then
-            # This candidate must include the installer's read-only export and
-            # packaging helper. Never mix a newer installer with older binaries.
-            bash scripts/install-local-build.sh --print-build-targets > "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
-            targets=()
-            while IFS= read -r target; do targets+=("$target"); done < "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
-            scripts/dune-local.sh build --root "$PWD" "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/ego-runtime-probe/build.log"
+          if [[ "$PROVEN_EMPTY" == true ]]; then
+            echo "Dune declarations select no suites."
+            suites=""
           else
-            targets=(bin/main_eio.exe bin/masc_browser_addon_worker.exe bin/masc_native_addon_launcher.exe)
-            printf '%s\n' "${targets[@]}" > "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
-            opam exec -- dune build --release "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/ego-runtime-probe/build.log"
+            test "$SOURCE_OUTCOME" = success
+            suites="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
           fi
-          git diff --exit-code HEAD --
-      - name: Record exact candidate bytes and dependencies
+          printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
+      - name: Confirm that no full source tree was needed
         env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          PROBE_OUT: ${{ runner.temp }}/ego-runtime-probe
-          WORKFLOW_HEAD: ${{ github.sha }}
-          ARTIFACT_TARGET: ${{ inputs.target }}
+          SPARSE: ${{ steps.declarations.outcome }}
+          PROBE: ${{ steps.probe.outputs.empty }}
+          FULL: ${{ steps.source.outcome }}
+          SELECTION: ${{ steps.select.outcome }}
+          SUITES: ${{ steps.select.outputs.suites }}
         run: |
           set -euo pipefail
-          test "$("_build/default/bin/main_eio.exe" build-commit)" = "$CANDIDATE_SHA"
-          binaries=()
-          while IFS= read -r target; do binaries+=("_build/default/${target#./}"); done < "$PROBE_OUT/build-targets.txt"
-          {
-            uname -a
-            opam exec -- ocamlc -version
-            opam list --installed --columns=name,version
-            brew list --versions
-            otool -L "${binaries[@]}"
-          } > "$PROBE_OUT/dependencies.txt"
-          if [ "$ARTIFACT_TARGET" = installable-runtime-macos-arm64 ]; then
-            bundle="$RUNNER_TEMP/masc-installable-runtime"
-            python3 scripts/ci/runtime-install-artifact.py pack --repo "$PWD" --records "$PROBE_OUT" \
-              --directory "$bundle" --source "$CANDIDATE_SHA" --workflow-head "$WORKFLOW_HEAD" \
-              --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
-            cp "$bundle/build-receipt.json" "$PROBE_OUT/build-receipt.json"
-            # Actions ZIP downloads discard executable permissions; retain the
-            # canonical installer and .exe inputs in a mode-preserving archive.
-            tar -czf "$PROBE_OUT/installable-runtime.tar.gz" -C "$bundle" .
-            (cd "$PROBE_OUT" && shasum -a 256 installable-runtime.tar.gz build-receipt.json > SHA256SUMS)
-            exit 0
-          fi
-          cp _build/default/bin/main_eio.exe "$PROBE_OUT/masc"
-          cp _build/default/bin/masc_browser_addon_worker.exe "$PROBE_OUT/masc-browser-addon-worker"
-          cp _build/default/bin/masc_native_addon_launcher.exe "$PROBE_OUT/masc-native-addon-launcher"
+          printf 'sparse=%s proof=%s full=%s selection=%s suites=%s\n' "$SPARSE" "$PROBE" "$FULL" "$SELECTION" "$SUITES"
+          test "$SPARSE" = success
+          test "$PROBE" = true
+          test "$FULL" = skipped
+          test "$SELECTION" = success
+          test -z "$SUITES"
+          cd suite-declarations
+          test -f scripts/ci/pr_first_run.py
+          test -f test/dune
+          test ! -e test/test_graphql_models.ml
           python3 - <<'PY'
-          import hashlib, json, os, subprocess
-          from pathlib import Path
-          root = Path(os.environ['PROBE_OUT'])
-          source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-          if source != os.environ['CANDIDATE_SHA']:
-              raise SystemExit('candidate source identity changed')
-          names = ('masc', 'masc-browser-addon-worker', 'masc-native-addon-launcher')
-          binaries = {name: {'bytes': (root / name).stat().st_size,
-                            'sha256': hashlib.sha256((root / name).read_bytes()).hexdigest()}
-                      for name in names}
-          receipt = dict(source_commit=source,
-              source_tree=subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip(),
-              workflow_head=os.environ['WORKFLOW_HEAD'], run_id=os.environ['GITHUB_RUN_ID'],
-              run_attempt=os.environ['GITHUB_RUN_ATTEMPT'], platform='macos-arm64', binaries=binaries,
-              build_targets=(root / 'build-targets.txt').read_text().splitlines(),
-              behavior_executed=False, installed=False, release_verified=False,
-              relocatable_runtime_verified=False)
-          (root / 'build-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+          import os, subprocess
+          paths = subprocess.check_output(["git", "ls-files", "-z", "-t"]).split(b"\0")[:-1]
+          files = [item[2:] for item in paths if item.startswith(b"H ")]
+          print("sparse working files", len(files), "of", len(paths))
+          print("working file bytes", sum(os.lstat(f).st_size for f in files))
           PY
-      - name: Preserve candidate or failed-build evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          printf '%s\0' test/test_graphql_models.ml > "$RUNNER_TEMP/source-paths"
+          result="$(python3 scripts/ci/pr_targeted_suites.py --probe-empty < "$RUNNER_TEMP/source-paths")"
+          test -z "$result"
+          echo "Changed OCaml source still requires a full checkout"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: ${{ inputs.target }}-${{ inputs.candidate_sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ego-runtime-probe/
-          if-no-files-found: ignore
-          retention-days: 7
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Compare the old full checkout and the new one
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f test/test_graphql_models.ml
+          prior="$RUNNER_TEMP/pre-notice"
+          mkdir "$prior"
+          git archive a51df9c94f216f00c1fb3330abcd4aca9bb26589 | tar -xf - -C "$prior"
+          result="$(cd "$prior" && python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          test -z "$result"
+          result="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          test -z "$result"
+          result="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/source-paths")"
+          [[ ",$result," == *,test_graphql_models,* ]]
+          echo 'Full selection matched on notice files and selected test_graphql_models on its own driver.'
+      - name: Exercise missing declarations, changed paths and a failed checkout
+        if: ${{ !cancelled() }}
+        working-directory: scripts/ci/tests
+        run: |
+          python3 -m unittest -v test_pr_targeted_suites.SelectorTests.test_only_complete_declarations_can_rule_out_the_full_checkout test_pr_type_check_target.SuiteSelectionTests
+      - name: Verify the exact PR scripts and both workflow files
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 636cb0a742f7652d6125a065be376c89e2402bc1
+          git diff --exit-code HEAD^ HEAD -- scripts/ci scripts/review .github/workflows/{pr-type-check,pr-python-bin-free}.yml
+          python3 --version
+          curl -fsSL 'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz' -o "$RUNNER_TEMP/lint.tar.gz"
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  '"$RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          base=b108114647419c86425511e96a78c616a2387442
+          mkdir -p "$RUNNER_TEMP/before"
+          git archive "$base" scripts/ci scripts/review .github/workflows/{pr-type-check,pr-python-bin-free}.yml | tar -C "$RUNNER_TEMP/before" -xf -
+          lint() {
+            local exit_code=0
+            "$RUNNER_TEMP/actionlint" -oneline .github/workflows/{pr-type-check,pr-python-bin-free}.yml > "$1" || exit_code=$?
+            [ "$exit_code" -le 1 ] || return "$exit_code"
+            cat "$1"
+            sed -E 's/:[0-9]+:[0-9]+: /: /' "$1" | LC_ALL=C sort > "$1.sorted"
+          }
+          (cd "$RUNNER_TEMP/before" && lint "$RUNNER_TEMP/base.report")
+          lint "$RUNNER_TEMP/pr.report"
+          test -s "$RUNNER_TEMP/base.report"
+          diff -u "$RUNNER_TEMP/base.report.sorted" "$RUNNER_TEMP/pr.report.sorted"
+          echo "Identical findings on base and candidate with actionlint 1.7.12."
+      - name: Check the selector and the new tests under Python 3.12
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" -q install --disable-pip-version-check ruff==0.14.8 pyright==1.1.407 PyYAML==6.0.3
+          files=(scripts/ci/pr_targeted_suites.py scripts/ci/tests/test_pr_targeted_suites.py scripts/ci/tests/test_pr_type_check_target.py)
+          for where in base candidate; do
+            go="$PWD"
+            if [ "$where" = base ]; then go="$RUNNER_TEMP/before"; fi
+            (cd "$go" && "$RUNNER_TEMP/lint/bin/ruff" check --output-format=json "${files[@]}" > "$RUNNER_TEMP/$where.ruff" || [ "$?" = 1 ])
+            (cd "$go" && "$RUNNER_TEMP/lint/bin/pyright" --pythonplatform Linux --pythonversion 3.12 --outputjson "${files[@]}" > "$RUNNER_TEMP/$where.pyright" || [ "$?" = 1 ])
+            jq -r '.[]|[(.filename|split("/")|last), .code, .message]|@json' "$RUNNER_TEMP/$where.ruff" | sort > "$RUNNER_TEMP/$where.ruff.txt"
+            jq -r '.generalDiagnostics[]|[(.file|split("/")|last), .rule, .message]|@json' "$RUNNER_TEMP/$where.pyright" | sort > "$RUNNER_TEMP/$where.pyright.txt"
+          done
+          for checker in ruff pyright; do
+            wc -l "$RUNNER_TEMP"/{base,candidate}."$checker".txt
+            cut -c1-160 "$RUNNER_TEMP/candidate.$checker.txt"
+            comm -13 "$RUNNER_TEMP/base.$checker.txt" "$RUNNER_TEMP/candidate.$checker.txt" | tee "$RUNNER_TEMP/added"
+            test ! -s "$RUNNER_TEMP/added"
+          done

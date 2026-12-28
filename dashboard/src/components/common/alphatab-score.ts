@@ -293,10 +293,13 @@ export function layoutScore(
   renderer.width = Math.max(width, MIN_SCORE_WIDTH_PX)
 
   const parts: AlphaTabNs.rendering.RenderFinishedEventArgs[] = []
+  // AlphaTab 1.9 sends a new event for each painted system. Its layout
+  // event keeps geometry only. Release the SVG as soon as it is adopted.
+  const rendered = new Map<string, string>()
   let renderError: Error | null = null
   renderer.partialLayoutFinished.on(ev => { parts.push(ev) })
-  renderer.renderFinished.on((ev) => {
-    if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) parts.push(ev)
+  renderer.partialRenderFinished.on(ev => {
+    if (typeof ev.renderResult === 'string') rendered.set(ev.id, ev.renderResult)
   })
   renderer.error.on((e) => {
     renderError = e
@@ -322,10 +325,12 @@ export function layoutScore(
   return {
     parts,
     svg(part: AlphaTabNs.rendering.RenderFinishedEventArgs): string {
-      if (part.renderResult == null) renderer.renderResult(part.id)
+      renderer.renderResult(part.id)
       if (renderError) throw renderError
-      if (typeof part.renderResult !== 'string' || !part.renderResult) throw new Error('악보를 그리지 못했습니다.')
-      return part.renderResult
+      const svg = rendered.get(part.id)
+      rendered.delete(part.id)
+      if (!svg) throw new Error('악보를 그리지 못했습니다.')
+      return svg
     },
     destroy: () => renderer.destroy(),
   }

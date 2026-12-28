@@ -58,9 +58,7 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
     for (const { target } of entries) {
       if (!(target instanceof HTMLElement)) continue
-      const score = active.get(target)
-      if (!target.isConnected) score?.close()
-      else score?.reveal()
+      active.get(target)?.reveal()
     }
   })
   signal.addEventListener('abort', () => {
@@ -85,6 +83,7 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
     try {
       const next = pendingScore(target, sheet, onFragment)
       const remaining = next.reveal(!resize)
+      const first = next.page.firstElementChild
       active.get(target)?.close()
       target.replaceChildren(next.page)
       if (remaining && resize) {
@@ -95,6 +94,12 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
           sheet.destroy()
         }
         const reveal = () => {
+          // Loading a project with no written score clears the same host.
+          // No new draw call follows to retire the previous renderer.
+          if (!target.isConnected || first?.parentElement !== target) {
+            close()
+            return
+          }
           try {
             if (!next.reveal()) close()
           } catch (error) {

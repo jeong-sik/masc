@@ -112,6 +112,27 @@ it('shows more bars on resize and releases previous pages on a redraw, close or 
   }
 })
 
+it('retires an unfinished sheet when a project without notation clears the host', () => {
+  const { host, draw, score, resize } = setup()
+  const bars = drawWrittenScore(host, draw, score, 0, 'tab')
+  const render = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderResult')
+  host.replaceChildren()
+  resize()
+  jump(host, bars.get(measures - 1))
+  expect(render).not.toHaveBeenCalled()
+  expect(host.childElementCount).toBe(0)
+})
+
+it('keeps a working sheet if the replacement delivers no SVG for its first system', () => {
+  const { host, draw, score } = setup()
+  drawWrittenScore(host, draw, score, 0, 'tab')
+  const ink = host.querySelector('svg text')
+  expect(ink).not.toBeNull()
+  vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderResult').mockImplementationOnce(() => {})
+  expect(() => drawWrittenScore(host, draw, score, 0, 'score-tab')).toThrow()
+  expect(host.querySelector('svg text')).toBe(ink)
+})
+
 it('reports a deferred engraving failure and stops the broken page', () => {
   const { host, draw, score } = setup()
   const bars = drawWrittenScore(host, draw, score, 0, 'tab')

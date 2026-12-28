@@ -66,6 +66,7 @@ jobs:
     env:
       CANDIDATE: ${{ inputs.candidate_sha }}
       BASE: ${{ inputs.radio_base }}
+      PROBE_ENGINE: ${{ inputs.dashboard_browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,7 +93,11 @@ jobs:
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium firefox webkit
+          if [[ "$PROBE_ENGINE" == webkit ]]; then
+            pnpm exec playwright install --with-deps webkit
+          else
+            pnpm exec playwright install --with-deps chromium firefox webkit
+          fi
       - name: Provide Korean fonts for the screenshots
         working-directory: ${{ runner.temp }}
         run: |
@@ -101,7 +106,84 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
+      - name: Trace the real clicks in separate WebKit contexts
+        if: inputs.dashboard_browser == 'webkit'
+        run: |
+          set -euo pipefail
+          cd addons/tests
+          cp radio_studio_browser.py radio_studio_probe.py
+          cat >"$RUNNER_TEMP/cut-probe.cjs" <<'JS'
+          async function probe(browser, mode) {
+            const context = await browser.newContext({ viewport: {width:1920,height:1080}, locale:"ko-KR" });
+            const events = [];
+            context.setDefaultTimeout(6000);
+            await context.route("**/*", r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+            const page = await context.newPage();
+            page.on("websocket", s=>events.push('ws:'+s.url()));
+            page.on("pageerror",e=>events.push(String(e)));
+            page.on("console",m=>{if (m.text().startsWith("trace")) events.push(m.text())});
+            await page.addInitScript(() => {
+              const report=(tag,e) => {
+                const b=document.getElementById("toggle");
+                console.log("trace "+Math.round(performance.now())+" "+tag+" target="+(e?.target?.id||e?.target?.nodeName||"")+" focus="+document.hasFocus()+" hidden="+document.hidden+" active="+document.activeElement?.id+" enabled="+!b?.disabled+" y="+b?.getBoundingClientRect().top)
+              };
+              for(const e of ["pointerdown","pointerup","click","focus","blur","visibilitychange"]) window.addEventListener(e,event=>report(e,event),true);
+              window.addEventListener("load",()=>{
+                const button = document.getElementById('toggle');
+                new MutationObserver(()=>report("control-mutated")).observe(button,{attributes:true,childList:true});
+              });
+            });
+            try {
+              await page.goto(origin+"/studio?ch=main");
+              await page.click("#auto-toggle");
+              await page.setViewportSize({width:320,height:568});
+              await page.screenshot({fullPage:true});
+              await page.setViewportSize({width:1440,height:1050});
+              await page.screenshot({fullPage:true});
+              if(mode!=="without-popup"){
+                const opened=context.waitForEvent("page");
+                await page.click("#program-screen");
+                const output=await opened;
+                await output.waitForSelector("#picture[aria-label]");
+                await output.screenshot({fullPage:true});
+                await page.bringToFront();
+              }
+              if(mode==="focused") await page.waitForFunction(()=>document.hasFocus()&&!document.hidden);
+              if(mode==="holding"){
+                const control = page.locator("#toggle");
+                await control.hover();
+                await page.mouse.down();
+                const last=await page.waitForResponse(r=>new URL(r.url()).pathname==="/studio/status");
+                await last.finished();
+                await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+                await page.mouse.up();
+              } else if(mode==="key"){
+                await page.locator("#toggle").press("Enter");
+              } else await page.click("#toggle");
+              await page.waitForSelector("body[data-sending]",{timeout:4000});
+              await page.click("#toggle");
+              console.log("probe",mode,"connected",JSON.stringify(events));
+            } catch(e) {
+              console.log("probe",mode,"FAILED",String(e).slice(0,260),JSON.stringify(events));
+            } finally {
+              await context.close();
+            }
+          }
+          JS
+          python3 - "$RUNNER_TEMP/cut-probe.cjs" <<'PY'
+          import sys
+          from pathlib import Path
+          src=Path("radio_studio_browser.cjs").read_text()
+          code=Path(sys.argv[1]).read_text()
+          src=src.replace('async function run() {',code+'\nasync function run() {')
+          src=src.replace('    await autoScenes({ browser, origin, capture });','    for (const mode of ["without-popup", "popup", "holding", "focused", "popup", "key", "holding", "popup"]) await probe(browser, mode);\n    await autoScenes({ browser, origin, capture });')
+          Path("radio_studio_probe.cjs").write_text(src)
+          PY
+          target="$GITHUB_WORKSPACE/artifacts/views"
+          timeout 210 "$RUNNER_TEMP/radio/bin/python" -B radio_studio_probe.py --browser webkit --screens "$target" 2>&1 | tee "$target/results.txt"
+          git diff --exit-code -- ../../addons/radio
       - name: Exercise disposable SQLite station and independent browser contexts
+        if: inputs.dashboard_browser != 'webkit'
         run: |
           set -euo pipefail
           umask 077
@@ -118,7 +200,7 @@ jobs:
           done
           exit "$result"
       - name: Compare Python diagnostics before and after the feature
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.dashboard_browser != 'webkit' }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/analysis"

@@ -1254,3 +1254,97 @@ Theorem no_other_participant_reads_the_presenters_return :
     reads_return current own available = true <->
     current = true /\ own = true /\ available = true.
 Proof. intros. unfold reads_return. rewrite !andb_true_iff. tauto. Qed.
+
+(** The addressed guest can prepare a reply before the presenter is heard.
+    A turn number orders invitations. It cannot tell whether an answer
+    caught up with its question in the playout.
+    Walk the queue once. Collect the candidates nearest the target first
+    so that the reader can stop as soon as its window of lines is full. *)
+Fixpoint before_question (target : string) (seen waiting : list string)
+    : option (list string) :=
+  match waiting with
+  | [] => None
+  | id :: rest =>
+      if String.eqb id target then Some seen
+      else before_question target (id :: seen) rest
+  end.
+
+Theorem the_prefix_ends_at_the_question : forall target waiting seen prior,
+  before_question target seen waiting = Some prior ->
+  exists earlier later, waiting = List.app earlier (target :: later) /\
+    prior = List.app (List.rev earlier) seen.
+Proof.
+  intros target waiting. induction waiting as [| id rest IH]; intros seen prior H.
+  - discriminate.
+  - cbn [before_question] in H. destruct (String.eqb id target) eqn:E.
+    + apply String.eqb_eq in E. subst id. injection H as H. subst prior.
+      exists [], rest. split; reflexivity.
+    + destruct (IH (id :: seen) prior H) as [earlier [later [L R]]].
+      exists (id :: earlier), later. split.
+      * simpl. now rewrite L.
+      * simpl. rewrite <- List.app_assoc. exact R.
+Qed.
+
+Definition preview_for (guest : option string) (e : exchange) :=
+  named guest (ak_guest (ex_ask e)) && undecided (ak_state (ex_ask e)) &&
+  match question e with
+  | Some q => named (ak_question (ex_ask e)) (pc_id q) &&
+              queued q && negb (began q)
+  | None => false
+  end.
+
+Theorem only_the_invited_guest_previews : forall guest e,
+  preview_for guest e = true -> guest = Some (ak_guest (ex_ask e)).
+Proof.
+  intros [who |] e H; [| discriminate].
+  unfold preview_for in H. rewrite !andb_true_iff in H.
+  destruct H as [[N _] _]. unfold named in N.
+  apply String.eqb_eq in N. now rewrite N.
+Qed.
+
+Definition own_turn (current earlier : ask) :=
+  String.eqb (ak_channel earlier) (ak_channel current) &&
+  String.eqb (ak_thread earlier) (ak_thread current) &&
+  String.eqb (ak_host earlier) (ak_host current) &&
+  String.eqb (ak_guest earlier) (ak_guest current) &&
+  (ak_turn earlier <? ak_turn current) && answered (ak_state earlier).
+
+Theorem a_private_answer_is_earlier_and_has_the_same_speakers :
+  forall current earlier, own_turn current earlier = true ->
+    ak_host earlier = ak_host current /\ ak_guest earlier = ak_guest current /\
+    ak_turn earlier < ak_turn current.
+Proof.
+  intros current earlier H. unfold own_turn in H.
+  rewrite !andb_true_iff, !String.eqb_eq, Nat.ltb_lt in H. tauto.
+Qed.
+
+Inductive preview := Omit | Only_answer | Both_lines.
+
+Definition prepared_lines (current : ask) (programme : option string)
+    (e : exchange) (question_ready answer_ready : bool) :=
+  if own_turn current (ex_ask e) && answer_ready then
+    match question e, reply e with
+    | Some q, Some r =>
+        if named (ak_question (ex_ask e)) (pc_id q) &&
+           named (ak_reply (ex_ask e)) (pc_id r) &&
+           both_named (pc_programme q) programme &&
+           both_named (pc_programme r) programme && queued r && negb (began r)
+        then if began q then if on_air q then Only_answer else Omit
+             else if queued q && question_ready then Both_lines else Omit
+        else Omit
+    | _, _ => Omit
+    end
+  else Omit.
+
+Theorem an_unavailable_answer_hides_its_question : forall a key e ready,
+  prepared_lines a key e ready false = Omit.
+Proof.
+  intros. unfold prepared_lines. rewrite andb_false_r. reflexivity.
+Qed.
+
+Theorem a_different_guests_answer_stays_private : forall a key e q r,
+  ak_guest (ex_ask e) <> ak_guest a -> prepared_lines a key e q r = Omit.
+Proof.
+  intros a key e q r H. apply String.eqb_neq in H.
+  unfold prepared_lines, own_turn. rewrite H, andb_false_r. reflexivity.
+Qed.

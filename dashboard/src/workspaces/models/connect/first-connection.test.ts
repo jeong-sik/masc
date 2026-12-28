@@ -2,10 +2,12 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../../lib/html'
 import { ok } from '../../../lib/result'
-import { makeAccount, makeExample, makeService, makeSettings } from '../../../test-support/model-settings'
+import { makeAccount, makeExample, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
 import { Body } from '../models-body'
+import { modelsLine } from '../models-read'
 import { ModelsContext, useModelsView } from '../models-view'
 import type { Connections } from './connections-read'
+import * as catalogue from './listed-models'
 
 const { server } = await vi.hoisted(async () => {
   const { fakeLineServer } = await import('../../../test-support/model-line')
@@ -22,11 +24,20 @@ vi.mock('./connections-read', async (original) => ({
 }))
 
 beforeEach(() => {
+  modelsLine.clear()
   Element.prototype.scrollIntoView = vi.fn()
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ models: [] }), { headers: { 'Content-Type': 'application/json' } })))
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, document.baseURI)
+    switch (pathname) {
+      case '/api/v1/setup/host-accounts/unused': return Response.json({ accounts: [] })
+      case '/api/v1/runtime/models/listed': return Response.json({ models: [] })
+      default: throw new Error(`Unexpected request to ${pathname}`)
+    }
+  }))
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -56,11 +67,83 @@ it('has what there is to connect on the page of a workspace without a model, unt
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '모델 계정 연결' }))
 })
 
-it('opens the form of the first order where only the connected server knows its models', () => {
-  const own = makeService('desk', [makeAccount('desk', 0, { billing: 'LOCAL', listsModels: true })], { kind: 'API' })
-  server.begin({ ...withoutModel, services: [own] })
-  render(html`<${Scene} />`)
-  expect(screen.getByTestId('models-new-order')).toBeTruthy()
+const own = makeService('desk', [makeAccount('desk', 0, { billing: 'LOCAL', listsModels: true })], { kind: 'API' })
+
+async function openOwnServer(service = own) {
+  server.begin({ ...withoutModel, services: [service] })
+  await act(async () => { render(html`<${Scene} />`) })
+  return within(screen.getByTestId('models-new-order'))
+}
+
+it('asks the account on demand, then saves the first order after a failed lookup and a retry', async () => {
+  const list = vi.spyOn(catalogue, 'listModels')
+    .mockResolvedValueOnce({ kind: 'failed', message: 'server busy' })
+    .mockResolvedValueOnce({ kind: 'listed', models: [
+      { model: 'nova', window: 128_000, takesTools: true, takesImages: false, efforts: [], thinkingSwitch: false },
+    ] })
+  const form = await openOwnServer()
+  const more = () => form.getByRole('option', { name: /계정에서 더 찾기/ })
+  const noMatch = () => form.queryByText('맞는 모델이 없습니다.')
+  expect(list).not.toHaveBeenCalled()
+  expect(noMatch()).toBeNull()
+  fireEvent.click(more())
+  expect(list).toHaveBeenCalledWith('desk', expect.any(AbortSignal))
+  expect(noMatch()).toBeNull()
+  await within(form.getByRole('listbox')).findByText('server busy')
+  expect(noMatch()).toBeNull()
+  expect(server.sent).toHaveLength(0)
+
+  fireEvent.click(more())
+  fireEvent.click(await form.findByRole('option', { name: /^nova/ }))
+  expect(list).toHaveBeenCalledTimes(2)
+  await saveFirstOrder(own)
+})
+
+async function saveFirstOrder(service: typeof own) {
+  const form = within(screen.getByTestId('models-new-order'))
+  const nova = makeOffer('nova', { window: 128_000, takesImages: false, efforts: [], described: true })
+  server.saves(makeSettings({
+    revision: 'r2',
+    services: [{ ...service, offers: [nova] }],
+    orders: [makeOrder('main', [makeStep('desk', 'nova', { window: nova.window })], { answersNow: { step: 0, account: 'desk' } })],
+  }))
+  await act(async () => { fireEvent.click(form.getByRole('button', { name: /^만들기/ })) })
+  expect(server.sent).toMatchObject([{ changes: [
+    { change: 'describe_model', service: 'desk', model: 'nova', max_context: 128_000 },
+    { change: 'set_order', order: 'main', steps: [{ service: 'desk', model: 'nova' }] },
+    { change: 'set_default', order: 'main' },
+  ] }])
+}
+
+it('shows an empty list only when the account returns one and still accepts a typed model', async () => {
+  const form = await openOwnServer()
+  fireEvent.click(form.getByRole('option', { name: /계정에서 더 찾기/ }))
+  await within(form.getByRole('listbox')).findByText('이 계정에서 받은 모델 목록이 비어 있습니다.')
+  expect(form.queryByText('맞는 모델이 없습니다.')).toBeNull()
+  expect(form.queryAllByRole('option')).toHaveLength(0)
+  fireEvent.change(form.getByRole('combobox'), { target: { value: 'nova' } })
+  expect(form.getByRole('option', { name: /desk/ })).toBeTruthy()
+  expect(server.sent).toHaveLength(0)
+})
+
+it('saves a typed name and context without asking a server that has no catalogue', async () => {
+  const list = vi.spyOn(catalogue, 'listModels')
+  const manual = makeService('desk', [
+    makeAccount('desk', 0, { billing: 'LOCAL', listsModels: false }),
+  ], { kind: 'API' })
+  const form = await openOwnServer(manual)
+  expect(form.queryAllByRole('option')).toHaveLength(0)
+  expect(form.queryByText('맞는 모델이 없습니다.')).toBeNull()
+  const input = form.getByRole('combobox')
+  fireEvent.change(input, { target: { value: 'nova' } })
+  expect(form.getByRole('option', { name: /desk/ })).toBeTruthy()
+  fireEvent.change(input, { target: { value: '' } })
+  expect(form.queryAllByRole('option')).toHaveLength(0)
+  expect(server.sent).toHaveLength(0)
+  fireEvent.change(input, { target: { value: 'nova 128k' } })
+  fireEvent.click(form.getByRole('option', { name: /desk/ }))
+  await saveFirstOrder(manual)
+  expect(list).not.toHaveBeenCalled()
 })
 
 it('offers nothing to connect to somebody who may not change anything', () => {

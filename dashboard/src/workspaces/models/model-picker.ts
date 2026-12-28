@@ -7,7 +7,7 @@ import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { connectRefusalWords } from './connect/connect-refusals'
 import { useListings } from './listings'
-import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import { groupsFor, indexModels, readTyped, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
 import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
 import type { ModelRef, Wanted } from './step-draft'
@@ -193,7 +193,11 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
         ${unfit.map(({ name, label }) => html`
           <p key=${name} className="mdl-options-none">${say(`${label} 제공자의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
         `)}
-        ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && !groups.some(({ id }) => id === NOT_TAKEN) && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
+        ${groups.length === 0 && unfit.length === 0 && html`
+          <p className="mdl-options-none">${services.length > 0 && query.trim() === ''
+            ? say('사용할 모델 이름을 직접 입력하세요.', 'Enter the name of the model to use.')
+            : say('맞는 모델이 없습니다.', 'No model matches.')}</p>
+        `}
       </div>
       <div className="sr-only" role="status">${told.map((line) => html`<p key=${line}>${line}</p>`)}</div>
     </div>

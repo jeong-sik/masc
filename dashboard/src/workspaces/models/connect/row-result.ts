@@ -59,7 +59,10 @@ function elsewhereWords({ orders }: ModelSettings, plan: CallPlan, hasModel: boo
   // Only the server knows its models, and the list to pick one from is on the screen behind.
   if (hasModel || plan.kind !== 'left_out') return null
   if (orders.length === 0) {
-    return say('「새 순서」에서 이 서버의 모델을 고르세요. 모든 Keeper가 그 모델로 응답합니다.', 'Choose a model of this server under “New order”. Every Keeper will answer with it.')
+    return say(
+      '「새 순서」에서 모델 이름을 입력하세요. 「계정에서 더 찾기」가 보이면 목록에서 골라도 됩니다. 순서를 만들면 모든 Keeper가 그 모델을 씁니다.',
+      'Enter a model name under “New order”. If you see “Find more”, you can pick one from the list. Once you create the order, every Keeper will use it.',
+    )
   }
   return say('여기를 닫고 순서 카드에서 이 서버의 모델을 더하세요.', 'Close this, and add a model of this server on the card of an order.')
 }

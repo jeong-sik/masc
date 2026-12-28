@@ -6,6 +6,7 @@ module Channels = Radio_store_channels
 module Stage = Radio_store_stage
 module Programmes = Radio_store_programmes
 module Tracks = Radio_store_tracks
+module Song = Radio_store_song
 module Recordings = Radio_store_recordings
 module Search = Radio_store_search
 module Seed = Radio_store_seed

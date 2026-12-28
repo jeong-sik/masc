@@ -188,3 +188,33 @@ let chart_song =
 let rec numbered place = function
 | [] -> []
 | item :: tail -> (place, item) :: (numbered (Stdlib.Int.succ place) tail)
+
+(** val candidates : bool -> 'a1 list -> 'a1 list **)
+
+let candidates pair songs =
+  firstn
+    (if pair
+     then Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+     else Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0))))) songs
+
+(** val alternating : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let rec alternating first second =
+  match first with
+  | [] -> second
+  | x :: xs ->
+    (match second with
+     | [] -> first
+     | y :: ys -> x :: (y :: (alternating xs ys)))
+
+(** val unchanged : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let unchanged identity artist title duration file =
+  (&&) ((&&) ((&&) ((&&) identity artist) title) duration) file
+
+(** val same_queue : bool -> bool -> bool **)
+
+let same_queue specified equal =
+  (||) (negb specified) equal

@@ -193,8 +193,10 @@ type batch = {
   pages : heard list;
 }
 
+let page_limit = 20
+
 let collect db services ~by (station : station) wanted ~most texts =
-  if most < 1 || most > 20 then Error "Choose from one to twenty songs"
+  if most < 1 || most > page_limit then Error (Printf.sprintf "Choose from one to %d songs" page_limit)
   else
     let+ pages =
       Masc_result_list.map Fun.id (Eio.Fiber.List.map (hear db services station wanted ~most) texts) in
@@ -223,15 +225,21 @@ let register writer ~by ~at (station : station) batch =
     let+ songs = Tracks.by_ids db page in
     { songs; unanswered = missed; unregistered = untaken }) (List.combine batch.pages saved)
 
+let verify batch db ~by (station : station) =
+  if db != batch.origin || not (Option.equal String.equal batch.by by) then
+    Error (Command.Failed "Search results belong to their original catalogue and caller")
+  else if not (String.equal batch.market station.country) then
+    Command.refused "station_changed" "The station's country changed during search"
+  else Ok ()
+
 let publish batch ~now ~authorize =
   Command.in_one_piece batch.origin ~now (fun writer ~now:at ->
-    let* (station : station) = authorize (Database.reading writer) ~by:batch.by ~at in
-    if not (String.equal batch.market station.country) then
-      Command.refused "station_changed" "The station's country changed during search"
-    else
-      (* An authorization refusal precedes all writes. A later failure
-         must abort the transaction, including the first page. *)
-      Command.failed (register writer ~by:batch.by ~at station batch))
+    let db = Database.reading writer in
+    let* station = authorize db ~by:batch.by ~at in
+    let* () = verify batch db ~by:batch.by station in
+    (* An authorization refusal precedes all writes. A later failure
+       must abort the transaction, including the first page. *)
+    Command.failed (register writer ~by:batch.by ~at station batch))
 
 let songs db services ~by ~now ~station wanted ~most texts =
   let* before = station () in

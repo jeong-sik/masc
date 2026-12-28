@@ -869,6 +869,11 @@ let () =
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
+      "returned scripts", [
+        station "refuse a retired source but report a broken read" Radio_revision_cases.guest_reply;
+        station "only the author can retry and the editor can recover an unread revision" Radio_revision_cases.resubmit;
+        station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
+        station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;

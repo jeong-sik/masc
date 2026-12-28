@@ -27,9 +27,10 @@ type desk = {
   invitation : Ask.kept -> (Transcript.t, Command.trouble) result;
 }
 
-let stale () = Command.refused "stale_script" "Use the current returned revision at the front of your programme"
+let stale_script reason = Command.refused "stale_script" reason
 
 let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
+  let stale () = stale_script "Read radio_inbox again and use the current returned answer to that question" in
   let reader = kept.script.sc_author in
   let* found = Command.failed (Ask.find db reply.ask) in
   match found with
@@ -79,6 +80,7 @@ let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Sc
     Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal updated
 
 let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
+  let stale () = stale_script "Use the current returned revision at the front of your programme" in
   Command.in_one_piece db ~now (fun writer ~now:at ->
     let db = Database.reading writer in
     let* _ = Command.failed (Instant.exact "script revision" at) in

@@ -240,6 +240,16 @@ const storedPrefs = signal<UserPrefs>(typeof window === 'undefined'
 
 export const userPrefs = computed(() => ({ ...storedPrefs.value, palettes: library.value.palettes }))
 
+/** The screen can reflect a change that did not reach storage. A worker
+ * should only inherit the saved language. Let its caller handle denied reads. */
+export function savedUiLanguage(): UiLang | null {
+  const raw = window.localStorage.getItem(USER_PREFS_STORAGE_KEY)
+  return readPersistedValue<UiLang | null>(raw, null, text => {
+    const value: unknown = JSON.parse(text)
+    return isRecord(value) && typeof value.language === 'string' ? parseUiLang(value.language) : null
+  })
+}
+
 function receivePreferences(event: StorageEvent): void {
   if (event.key !== null && event.key !== USER_PREFS_STORAGE_KEY && !isPaletteFile(event.key)) return
   batch(() => {

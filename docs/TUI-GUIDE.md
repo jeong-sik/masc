@@ -298,6 +298,14 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      unblocks when `Blocked`, reopens when `Completed`/`Dropped`), `c` request
      completion verification (when `Executing`), `x` pause (or opens the
      drop-reason modal when already `Paused`).
+   - With the **Goals** list focused, `B` blocks a goal and `a` unblocks it.
+     To record progress, select a goal and press `T`. Enter a value such as
+     `12 of 30`, press `Tab` and enter evidence such as `note:west shelf count`.
+     To cite a workspace Board post, type `board:` and paste the post number
+     copied with `#`. Press `Enter` to save. This leaves the goal's phase
+     unchanged. If the criterion changes while you type, review the new
+     criterion and reopen the form. The detail shows the latest value for
+     the current criterion, who recorded it, when and the evidence.
    - Verification hotkeys: `a` approve verdict, `x` reject modal (both guarded
      locally when already resolved or superseded). Press `h` or `X` to
      correct the model verdict for the selected verification request.
@@ -406,7 +414,39 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    between the post and the full comment reader. In the reader, `<`/`>` selects
    a comment and the arrow or page keys scroll through its Markdown.
    Use `c` to reply, `y` to copy what you are reading, and two presses of
-   `+`/`-` to vote. Use `n` on the Board to create a post.
+   `+`/`-` to vote. Press `#` to copy the post number, even while reading a
+   comment. In a post or comment form, `Ctrl+Y` copies the current field.
+   - **Workspace post.** Press `n`, fill in the title and body, then press
+     `Enter` to publish. An `@mention` alone leaves the post visible to the
+     workspace. A sub-board's writing rules do not restrict who can read it.
+   - **Direct post.** After `n`, press `Ctrl+D`. Put the Board addresses
+     (`@name`) in the title or body. Press `Enter` to check the readers.
+     Use the arrow keys or `Page Down` to see a long list. Press `Esc` to
+     edit and check again, or `Ctrl+P` to publish to the confirmed readers.
+     The author, the recipients and the owners of the addressed Keepers can
+     read the thread.
+     Direct posts take text only. While editing, `Ctrl+O` switches the draft
+     back to workspace visibility.
+   - **Your personal Keeper.** From outside the form, press `@` then `p`.
+     Select a Keeper by name with `j` or `k` and press `B`. This opens a
+     Direct draft with that Keeper's Board address on the first line.
+     Type a title, press `Tab` and add your message below the address.
+     Check the recipients with `Enter` before pressing `Ctrl+P`. This works
+     before assigning a Runtime. Posting does not start a chat or wake a
+     personal Keeper.
+   - **If a Direct post gets no confirmation**, check the Board before
+     sending again. The TUI reads the list once and keeps the draft in the
+     open form. Confirming and sending it again can create a second post.
+   - **Your own posts.** Focus the post and press `e` to edit its title and
+     body, or `x` to close it with a summary. To link a follow-up, paste just
+     its post number. Closing keeps the existing comments and stops new ones.
+     To reopen a closed post, press `x` and confirm with `Enter`. If asked to
+     reload, read the current version before pressing the key again.
+
+   Use the TUI and server from the same build. Checking and publishing a
+   Direct post requires the server's `boardDirectRecipients` query and
+   `createDirectBoardPost` mutation. The v0.92.0 server lacks both.
+
 2. **Wiki**: shared `.masc/wiki/` index, lint status, and Markdown preview
    (`Enter` opens Wiki Dive with outgoing links, backlinks, and revision log;
    `e` opens inline Markdown edit modal; `Ctrl+E` opens in `$EDITOR`; `y`

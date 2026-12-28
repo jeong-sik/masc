@@ -43,6 +43,9 @@
 .dl-gallery-body {
   min-height: 0;
   overflow: auto;
+  /* Expanding a section can introduce a vertical scrollbar. Keep the same
+     inline space for the options when the list grows or shrinks again. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: var(--sp-2) var(--ws-pad) var(--ws-pad);
   scroll-padding: var(--sp-2);

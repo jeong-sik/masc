@@ -12,6 +12,8 @@ async function checkLivePage({ page, shelf, choose, offer, publish, size, captur
   const arrival = { ...dawn, base: 'city', name: '항구의 불빛', id: 'harbour-lights' }
   const next = shelf.getByRole('button', { name: '다음', exact: true })
   await publish([...previous, sand, dawn])
+  await next.waitFor()
+  const full = await shelf.evaluate(el => el.closest('.dl-gallery-body').clientWidth)
   await next.click()
   await choose.waitFor()
   await publish([arrival, ...previous, sand, dawn])
@@ -19,7 +21,8 @@ async function checkLivePage({ page, shelf, choose, offer, publish, size, captur
   await reveal.waitFor()
   assert(await choose.isVisible())
   assert.equal(await offer(arrival).count(), 0)
-  await inspectShelf(page, shelf, reveal, capture, size + '-palette-arrival')
+  const last = await inspectShelf(page, shelf, reveal, capture, size + '-palette-arrival')
+  assert.equal(last, full, 'Changing pages and receiving a new offer must keep the list width')
   if (size === 'phone') await reveal.tap()
   else await reveal.click()
   await offer(arrival).waitFor()
@@ -52,12 +55,14 @@ async function inspectShelf(page, shelf, button, capture, name) {
   const layout = await shelf.evaluate(async shelf => {
     await document.fonts.ready
     const body = shelf.closest('.dl-gallery-body')
+    const view = body.getBoundingClientRect()
+    const left = view.left + body.clientLeft
     const buttons = Array.from(shelf.querySelectorAll('button'), control => {
       const r = control.getBoundingClientRect()
-      return r.left >= 0 && r.right <= innerWidth && r.width > 0 && r.height > 0
+      return r.left >= Math.max(0, left) && r.right <= Math.min(innerWidth, left + body.clientWidth)
+        && r.width > 0 && r.height > 0
     })
     const panel = body.closest('[role=dialog]')
-    const view = body.getBoundingClientRect()
     const hits = []
     for (const sample of shelf.querySelectorAll('[data-palette-sample], button')) {
       const r = sample.getBoundingClientRect()
@@ -67,8 +72,10 @@ async function inspectShelf(page, shelf, button, capture, name) {
         hits.push(panel.contains(document.elementFromPoint(r.left + r.width * part, (top + bottom) / 2)))
       }
     }
-    return { width: innerWidth, overflow: body.scrollWidth - body.clientWidth, buttons, hits }
+    return { width: innerWidth, list: body.clientWidth, gutter: body.offsetWidth - body.clientWidth,
+      overflow: body.scrollWidth - body.clientWidth, buttons, hits }
   })
+  console.info(name, layout)
   assert.equal(layout.overflow, 0)
   assert(layout.buttons.length > 0 && layout.buttons.every(Boolean))
   assert(layout.hits.length && layout.hits.every(Boolean), 'Keep the visible samples and controls above the workspace')
@@ -76,8 +83,8 @@ async function inspectShelf(page, shelf, button, capture, name) {
     const r = control.getBoundingClientRect()
     return control.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
   }), 'The selected palette can be reached through the open gallery')
-  console.info(name, layout)
   await capture(page, name)
+  return layout.list
 }
 
 export async function checkStudioPalettes({ page, size, capture, origin, notify }) {
@@ -108,6 +115,7 @@ export async function checkStudioPalettes({ page, size, capture, origin, notify 
     console.info('Theme picker over save receipt', point)
     assert(point.stillThere && point.pickerFirst, 'The open picker must take taps over a live receipt')
   }
+  const closed = await picker.locator('.dl-gallery-body').evaluate(body => body.clientWidth)
   await shelf.locator('summary').click()
   await shelf.getByText(/생성이 끝나면/).waitFor()
   await publish([dawn])
@@ -120,7 +128,8 @@ export async function checkStudioPalettes({ page, size, capture, origin, notify 
   const sample = offer(dawn).locator('[data-palette-sample]')
   assert.equal(await sample.locator('[data-illustration]').getAttribute('data-illustration'), dawn.base)
   assert.equal(await sample.evaluate(node => getComputedStyle(node).getPropertyValue('--bg-0').trim()), dawn.background)
-  await inspectShelf(page, shelf, choose, capture, size + '-palette-suggestions')
+  const opened = await inspectShelf(page, shelf, choose, capture, size + '-palette-suggestions')
+  assert.equal(opened, closed, 'Opening the offers must keep the theme grid in place')
   await setContrast(page, 'more')
   await sample.waitFor({ state: 'detached' })
   assert.equal(await shelf.getByRole('group').count(), 2)

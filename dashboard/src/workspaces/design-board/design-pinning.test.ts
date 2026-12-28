@@ -47,6 +47,7 @@ beforeEach(() => {
   studio = designStudio({
     designs: [bread],
     installation: board,
+    pinTarget: () => ({ on: '느린빵' }),
     between: (path, body) => between(path, body),
   })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -328,7 +329,7 @@ it('looks whether a word is there before it is sent once more', async () => {
   await screen.findByText(/아직 남기지 못했습니다/)
   await press('다시 보내기')
 
-  await screen.findByText('「매일 아침 7시」')
+  await screen.findByText('「느린빵」')
   expect(sentPins()).toHaveLength(1)
 })
 

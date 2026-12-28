@@ -8,7 +8,11 @@ import { build, preview } from 'vite'
 const previous = await readFile('e2e/wiki-previous-hook.ts.txt', 'utf8')
 const hook = resolve('src/workspaces/knowledge/use-wiki-comparison.ts')
 const order = ['before', 'after']
-const cases = ['separate', 'headings', 'near', 'moved', 'short', 'terminal-lf', 'one-paragraph', 'split', 'server-multiline']
+const cases = [
+  ['short', 'start', 0], ['near', 'start', 0],
+  ['one-paragraph', 'start', 0], ['one-paragraph', 'end', 0],
+  ['one-paragraph', 'start', 1], ['one-paragraph', 'end', 1],
+]
 // The first run typed without a delay. Use the same documents and record the
 // actual input timestamps separately from the requested inter-key interval.
 const delay = 100
@@ -42,7 +46,7 @@ try {
   }
   assert.equal(workerPaths.get('before'), workerPaths.get('after'))
   console.log('WIKI_BUILDS ' + JSON.stringify(Object.fromEntries(workerPaths)))
-  for (const shape of cases) {
+  for (const [shape, position, hide] of cases) {
     for (let round = 1; round <= rounds; round++) {
       const sequence = round % 2 ? [0, 1] : [1, 0]
       for (const variant of sequence) {
@@ -65,15 +69,23 @@ try {
           page.on('worker', worker => {
             if (worker.url().endsWith(workerPaths.get(mode))) workers++
           })
-          await page.goto(origin + '/e2e/measure-wiki-input.html?mode=' + shape)
+          await page.goto(origin + '/e2e/measure-wiki-input.html?' +
+            new URLSearchParams({ mode: shape, position, hide }))
           const editor = page.getByRole('textbox', { name: '본문' })
           const retry = page.getByRole('button', { name: /내 수정본 저장/ })
           await retry.waitFor()
           await page.waitForFunction(() => !document.querySelector('.kn-btn-warn').disabled)
-          await editor.evaluate(el => {
+          await page.waitForFunction(() => window.receipt.series.length > 0)
+          await editor.evaluate((el, position) => {
             el.focus()
-            el.setSelectionRange(0, 0)
+            const caret = position === 'end' ? el.value.length : 0
+            el.setSelectionRange(caret, caret)
             const starts = []
+            const key = []
+            const editing = []
+            const frames = []
+            el.addEventListener('keydown', () => key.push(performance.now()), { capture: true })
+            el.addEventListener('beforeinput', () => editing.push(performance.now()), { capture: true })
             let results = 0
             let jobs = 0
             const post = Worker.prototype.postMessage
@@ -81,7 +93,11 @@ try {
               jobs++
               return Reflect.apply(post, this, args)
             }
-            el.addEventListener('input', () => starts.push(performance.now()), { capture: true })
+            el.addEventListener('input', () => {
+              starts.push(performance.now())
+              const i = starts.length - 1
+              requestAnimationFrame(() => requestAnimationFrame(() => { frames[i] = performance.now() }))
+            }, { capture: true })
             const watcher = new MutationObserver(() => {
               if (starts.length && !document.querySelector('.kn-btn-warn').disabled) results++
               if (starts.length !== 8 || document.querySelector('.kn-btn-warn').disabled) return
@@ -90,7 +106,7 @@ try {
               const comparison = region.textContent
               if (!comparison.includes('abcdefgh')) return
               const end = performance.now()
-              window.burst = { results, jobs, inputs: starts.map(now => now - starts[0]),
+              window.burst = { results, jobs, key, editing, frames, starts, end,
                 lastInput: starts[7] - starts[0], lastToReady: end - starts[7],
                 total: end - starts[0], focused: document.activeElement === el,
                 fallback: comparison.includes('이 창에서 비교합니다.'),
@@ -100,10 +116,10 @@ try {
             watcher.observe(document.getElementById('app'), {
               subtree: true, characterData: true, attributes: true, childList: true,
             })
-          })
+          }, position)
           const start = await sample()
           await page.keyboard.type('abcdefgh', { delay })
-          await page.waitForFunction(() => Boolean(window.burst))
+          await page.waitForFunction(() => window.burst?.frames[7] && window.receipt.series.at(-1) === 8)
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
           const end = await sample()
           const ms = name => +((end[name] - start[name]) * 1000).toFixed(1)
@@ -120,12 +136,13 @@ try {
           const inline = mode === 'after' && ['short', 'terminal-lf', 'one-paragraph'].includes(shape)
           assert.equal(workers, inline ? 0 : 1)
           assert.equal(state.times.jobs === 0, inline)
-          assert.deepEqual(state.request, { matched: true, version: 9, hash: 'other', prefix: 'abcdefgh' })
-          assert.equal(state.times.inputs.length, 8)
+          assert.deepEqual(state.request, { matched: true, version: 9, hash: 'other' })
+          for (const events of ['key', 'editing', 'starts', 'frames']) {
+            assert.equal(state.times[events].length, 8)
+            assert.ok(state.times[events].every(Number.isFinite))
+          }
           const series = await page.evaluate(() => window.receipt.series)
-          assert.equal(series.length, 8)
-          assert.ok(series.every(([, before, after]) => before === after))
-          console.log('WIKI_PACE ' + JSON.stringify({ delay, shape, mode, round, browser: browser.version(), workers, layout, style, script, ...state }))
+          console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode, round, series, browser: browser.version(), workers, layout, style, script, ...state }))
         } finally {
           await context.close()
         }

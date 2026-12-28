@@ -218,6 +218,15 @@ let board_image_reference reference =
      | Error _, (Ok _ | Error _) | Ok _, Error _ -> None)
   | _ -> None
 
+let goal_image_format bytes =
+  match Keeper_raster_payload.detect bytes with
+  | Some Attachment_store.Image_png -> Store.binary_format_of_string "png"
+  | Some Image_jpeg -> Store.binary_format_of_string "jpeg"
+  | Some (Image_webp | Image_gif | Document _ | Text _ | Audio_mpeg | Audio_wav
+         | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm | Video_mp4
+         | Video_webm | Video_quicktime)
+  | None -> None
+
 let capture_goal ~config ~request_id ~references =
   let images, sources = List.sort_uniq String.compare references
     |> List.partition (fun reference -> Option.is_some (board_image_reference reference)) in
@@ -255,15 +264,12 @@ let capture_goal ~config ~request_id ~references =
       then Ok () else Error (Invalid_request "Board image exceeds the evidence byte limit") in
     let* data = Attachment_store.get_bytes_by_sha256 store ~sha256 |> storage in
     let* data = Option.to_result data ~none:(Source_unavailable "Board image is missing") in
-    let* format =
-      let detected = Option.map Attachment_store.mime_to_string (Attachment_store.sniff_mime data) in
-      let extension = match detected with
-        | Some "image/png" -> Some "png"
-        | Some "image/jpeg" -> Some "jpeg"
-        | Some _ | None -> None in
-      Option.to_result (Option.bind extension Store.binary_format_of_string)
-        ~none:(Invalid_request "Goal proof images require PNG or JPEG originals") in
-    Ok (reference, data, meta.bytes, sha256, format) in
+    let bytes = String.length data in
+    let* () = if bytes = meta.bytes then Ok ()
+      else Error (Storage_failed "Board image byte count differs from the attachment record") in
+    let* format = Option.to_result (goal_image_format data)
+        ~none:(Invalid_request "Goal proof images require complete PNG or JPEG originals") in
+    Ok (reference, data, bytes, sha256, format) in
   let rec read_all captured = function
     | [] -> Ok (List.rev captured)
     | reference :: rest ->

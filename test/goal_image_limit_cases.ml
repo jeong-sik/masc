@@ -51,6 +51,10 @@ let capture ?(request_id = Random_id.hex ~bytes:16) config images =
   let references = List.concat_map (fun (source, image, _) -> [source; image]) images in
   Evidence.capture_goal ~config ~request_id ~references
 
+let request_path config request_id =
+  let base = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
+  Filename.concat (Filename.concat base Store.evidence_body_directory) request_id
+
 let incomplete_images config =
   let post = post_bytes config ~retention:Durable in
   let intact = post ~content:"Complete image" (one_pixel 'n') in
@@ -64,14 +68,33 @@ let incomplete_images config =
        check (option string) "the broken image is identified" (Some reference) source_reference
      | Error failure -> fail (Evidence.capture_error_to_string failure)
      | Ok _ -> failf "%s was accepted for review" content);
-    let base = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
-    let request = Filename.concat (Filename.concat base Store.evidence_body_directory) request_id in
-    check bool "neither selected image was filed" false (Sys.file_exists request)
+    check bool "neither selected image was filed" false
+      (Sys.file_exists (request_path config request_id))
   in
   let png = one_pixel 'p' in
   reject "PNG missing the last IEND byte" (String.sub png 0 (String.length png - 1));
   (* A one-component JPEG frame header, truncated before the first scan. *)
   reject "JPEG without an end marker" "\xff\xd8\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00"
+
+let wrong_byte_count config =
+  let bytes = one_pixel 'q' in
+  let ((_, reference, _) as image) =
+    post_bytes config ~retention:Durable ~content:"Changed size" bytes in
+  let store = A.create ~base_path:config.Workspace.base_path in
+  let hex = Agent_core_sha256.(to_hex (digest_string bytes)) in
+  let path = List.fold_left Filename.concat (A.root_dir store)
+      ["meta"; String.sub hex 0 2; hex ^ ".json"] in
+  let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
+  Yojson.Safe.to_file path
+    (`Assoc (("bytes", `Int (String.length bytes - 1)) :: List.remove_assoc "bytes" fields));
+  let request_id = Random_id.hex ~bytes:16 in
+  match capture ~request_id config [image] with
+  | Error { source_reference; cause = Storage_failed _ } ->
+    check (option string) "the mismatched image is identified" (Some reference) source_reference;
+    check bool "incorrect byte count never enters the manifest" false
+      (Sys.file_exists (request_path config request_id))
+  | Error failure -> fail (Evidence.capture_error_to_string failure)
+  | Ok _ -> fail "the byte count in the attachment record was trusted over the original"
 
 let at_capacity config =
   let size = Store.verification_evidence_max_bytes in

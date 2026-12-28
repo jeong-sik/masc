@@ -130,7 +130,7 @@ let carried_fields ~studio_arguments (id : Lane_addon_carried.id) =
    | Trpg_table -> registration []
    | Music_studio -> registration (Lazy.force studio_arguments)
    | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
-   | Operator_quiz | Signal_triggers | Vst_phrase | Design_studio -> [])
+   | Operator_quiz | Signal_triggers | Vst_phrase | Design_studio | Theme_studio -> [])
 
 let to_json ~studio_arguments snapshot =
   let nullable = function None -> `Null | Some s -> `String s in

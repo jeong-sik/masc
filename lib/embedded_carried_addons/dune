@@ -14,7 +14,8 @@
   embedded_trpg_table
   embedded_vst_phrase
   embedded_music_studio
-  embedded_design_studio)
+  embedded_design_studio
+  embedded_theme_studio)
  (wrapped false))
 
 ; The Lane Add-on packages this server carries, written into the binary the
@@ -112,6 +113,17 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/operator-quiz))))
+
+(rule
+ (target embedded_theme_studio.ml)
+ (deps
+  (sandbox always)
+  ../../addons/theme-studio/lane.toml
+  (glob_files ../../addons/theme-studio/schemas/*.json))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/theme-studio))))
 
 ; The signal-triggers package runs on the host as `masc-addon-worker
 ; signal-triggers`. Its manifest is the whole package; the README stays out.

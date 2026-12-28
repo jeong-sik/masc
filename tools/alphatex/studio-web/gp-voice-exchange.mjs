@@ -158,6 +158,21 @@ function sameValues(a, b) {
   return keys.length === Object.keys(b).length && keys.every(key => sameValues(a[key], b[key]))
 }
 
+function replacements(staff, start, last, data) {
+  let notes = 0, words = false, incoming = 0
+  for (let bar = start.bar; bar <= last.bar; bar++) {
+    const beats = staff.bars[bar].voices[start.voice]?.beats ?? []
+    const first = bar === start.bar ? start.beat : 0
+    const limit = bar === last.bar && last.beat !== undefined ? last.beat + 1 : beats.length
+    for (const beat of beats.slice(first, limit)) {
+      notes += beat.notes.length
+      if (beat.text || beat.lyrics?.some(Boolean)) words = true
+    }
+  }
+  for (const bar of data.bars) for (const beat of bar.beats) incoming += beat.notes.length
+  return '음표 ' + notes + '개 → ' + incoming + '개' + (words ? ' · 이 구간의 가사와 지시문도 지워집니다.' : '')
+}
+
 export function readPassage(text, current, pos, deps) {
   if (!pos || pos.selected === false) throw new Error('받을 위치를 선택하세요.')
   const data = passageData(text)
@@ -175,7 +190,7 @@ export function readPassage(text, current, pos, deps) {
     ...(!whole && { anchorBeat: start.beat }) }
   const paste = whole ? pasteVoiceBars(clip, start) : pasteBeats(clip, start, { mode: 'replace' })
   return { move, description: (pos.track + 1) + '번 트랙 · ' + (pos.staff + 1) + '번 보표 · ' +
-    (pos.voice + 1) + '성부 · ' + passageName(move) + ' 교체 · ' + count + '개 박',
+    (pos.voice + 1) + '성부 · ' + passageName(move) + ' 교체 · ' + count + '개 박 · ' + replacements(staff, start, last, data),
     change(tree, score, ...rest) {
       if (score !== current.score) throw new Error('악보가 바뀌었습니다. 받을 위치를 다시 확인하세요.')
       return paste(tree, score, ...rest)

@@ -31,6 +31,8 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
     }
     function reset() {
       revision++
+      input.parentElement.hidden = false
+      review.hidden = false
       apply.disabled = true
       apply.onclick = null
       review.disabled = !draft
@@ -75,7 +77,8 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
         const raw = input.value
         const { change, move, description } = readPassage(raw, current, pos, { engine, zip })
         const accept = archive.prepare(change)
-        message(description + '. 이 구간의 기존 음표와 쉼표를 바꿉니다.')
+        input.parentElement.hidden = review.hidden = true
+        message(description)
         apply.disabled = false
         apply.onclick = () => {
           if (!live() || input.value !== raw || draft !== raw) {

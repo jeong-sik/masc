@@ -153,6 +153,7 @@
 .ms-gp-editor .ms-score { user-select:none; -webkit-user-select:none }
 .ms-gp-main [data-selection=meters] { display:grid; gap:4px; width:100% }
 .ms-gp-main [data-passage=exchange] label { grid-template-columns:minmax(0,1fr) }
+.ms-gp-main [data-passage=exchange] [hidden] { display:none }
 .ms-gp-main [data-passage=exchange] output { flex-basis:100%; overflow-wrap:anywhere; color:var(--brass-1) }
 .ms-gp-main [data-passage=exchange] output.is-error { color:var(--err-fg) }
 .ms-gp-main [data-passage=exchange] output:empty { display:none }

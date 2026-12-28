@@ -5,6 +5,7 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { voiceExchange } from '../../../../tools/alphatex/studio-web/gp-voice-panel.mjs'
 import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { readPassage, writePassage } from '../../../../tools/alphatex/studio-web/gp-voice-exchange.mjs'
 
 const deps = { engine, zip }
@@ -121,6 +122,21 @@ it('refuses a prepared change after an edit or an undo back to the same contents
   expect(accept).toThrow()
   expect(target.canRedo).toBe(true)
   expect(target.canUndo).toBe(false)
+})
+
+it('warns before removing words and keeps the pasted values off the confirmation screen', () => {
+  const target = guitar(':1 0.5')
+  target.edit(setBeatText(at, 'memo', '가'))
+  const { action, output, field, paste } = mount(target)
+  const original = target.current
+  paste(writePassage(guitar(':1 r').current, at, deps))
+  action('review').click()
+  expect(output().textContent).toMatch(/음표 1개 → 0개.*가사와 지시문/)
+  expect(field('incoming').parentElement.hidden).toBe(true)
+  action('cancel').click()
+  expect(field('incoming').parentElement.hidden).toBe(false)
+  expect(field('incoming').value).toBe('')
+  expect(target.current).toBe(original)
 })
 
 it('keeps the text when the destination has a different meter, then discards it on request', () => {

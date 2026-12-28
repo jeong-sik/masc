@@ -173,7 +173,7 @@ export interface PatchbayTransport {
   readonly planner?: PatchPlanner
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** Shared Gate policy, independent of the patch document and its editable cables. */
-  readonly approvalRoute?: (signal: AbortSignal) => Promise<Result<ApprovalRoute, ApiError>>
+  readonly approvalRoute?: (signal: AbortSignal, isAdmin: boolean) => Promise<Result<ApprovalRoute, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
   readonly savePatch: (id: string, toml: string, createOnly: boolean, expectedRevision?: string) => Promise<Result<SavePatchOutcome, ApiError>>
@@ -1246,7 +1246,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
 
 export const defaultPatchbayTransport: PatchbayTransport = {
   planner: patchPlanner,
-  approvalRoute: signal => readApprovalRoute({ signal }),
+  approvalRoute: (signal, isAdmin) => readApprovalRoute({ signal, includeEvidence: isAdmin }),
   async loadSnapshot(signal) {
     const res = await fetchRelayQuery<PatchbayRelayQuery>(
       patchbayRelayQuery,

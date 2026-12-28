@@ -179,7 +179,17 @@ describe('Query.dashboardGate Relay contract', () => {
 
   it('reads the latest scoped decision per Keeper and never uses a recovery mode as a setting', async () => {
     const lane = { __typename: 'DashboardGateJudgeLaneAvailable', laneId: 'judge-order', slots: ['first', 'next'] }
-    const posted = { keeperName: 'desk', heldTool: 'post', decisionSource: 'AUTO_JUDGE', resolvedAt: 1_800_000_080 }
+    const posted = {
+      keeperName: 'desk', heldTool: 'post', decisionSource: 'AUTO_JUDGE', resolvedAt: 1_800_000_080,
+      approvalId: boundAttempt.approvalId, exactAttempt: boundAttempt,
+      summaryStatus: {
+        __typename: 'DashboardGateSummaryAvailable',
+        summary: {
+          summaryVersion: 1, generatedAt: 1_800_000_079, modelRunId: 'run',
+          contextSummary: 'not for the rack', keyQuestions: [], judgment: 'APPROVE', rationale: 'permitted here',
+        },
+      },
+    }
     const recentResolved = {
       __typename: 'DashboardGateRecentResolvedReady',
       items: [
@@ -190,7 +200,8 @@ describe('Query.dashboardGate Relay contract', () => {
       ],
       page: { returned: 4, matched: 5, limit: 4, windowMinutes: 1440, truncated: true, scanExhausted: false },
     }
-    const read = (gateMode: unknown, judgeLane: unknown = lane) => readApprovalRoute({
+    const read = (gateMode: unknown, judgeLane: unknown = lane, includeEvidence = false) => readApprovalRoute({
+      includeEvidence,
       fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
         data: gqlDashboardGateData({ hitl: gqlDashboardGateHitl({ gateMode, judgeLane }), recentResolved }),
       })),
@@ -203,6 +214,16 @@ describe('Query.dashboardGate Relay contract', () => {
         ['other', { tool: 'post', decision: 'approve', source: 'human_operator', resolvedAt: posted.resolvedAt }],
       ]) },
     } })
+    const admin = await read(ready, lane, true)
+    if (!admin.ok) throw new Error(admin.error.message)
+    const decisions = admin.value.recent?.byKeeper
+    expect(decisions?.get('desk')?.evidence).toEqual({ slot: boundAttempt.slotId, reason: 'permitted here' })
+    expect(decisions?.get('other')?.evidence).toBeUndefined()
+    const replaced = { ...posted, approvalId: 'different', summaryStatus: { __typename: 'DashboardGateSummaryPending', pending: true } }
+    recentResolved.items[1] = gqlDashboardGateResolvedItem(replaced)
+    const retry = await read(ready, lane, true)
+    if (!retry.ok) throw new Error(retry.error.message)
+    expect(retry.value.recent?.byKeeper.get('desk')?.evidence).toBeUndefined()
 
     for (const gateMode of [
       { __typename: 'DashboardGateModeInvalid', mode: 'MANUAL', configured: true, readError: 'invalid' },

@@ -1,9 +1,14 @@
+import type { PatchbayRelayPatch_patch$data } from '../__generated__/PatchbayRelayPatch_patch.graphql'
 import {
   renderPatchToml,
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayUtility,
 } from './patchbay-model'
+
+// Relay adds the fragment marker locally. All selected patch fields, even
+// nullable ones, belong in a successful response from the server.
+export type PatchResponse = Omit<PatchbayRelayPatch_patch$data, ' $fragmentType'>
 
 export function makeUtilities(): readonly PatchbayUtility[] {
   return [

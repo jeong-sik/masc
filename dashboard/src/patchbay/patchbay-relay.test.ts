@@ -1,16 +1,12 @@
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PatchbayRelayPatch_patch$data } from '../__generated__/PatchbayRelayPatch_patch.graphql'
 import { ok } from '../lib/result'
 import { resetAuthStateForTests } from '../core/auth'
 import { resourceCache } from '../core/resource-cache'
 import { renderPatchToml, wakeOptionsFor, type PatchbayGroupCheck } from './patchbay-model'
+import type { PatchResponse } from './patchbay-model.test-fixture'
 import { defaultPatchbayTransport } from './patchbay-relay'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
-
-// Relay adds the fragment marker locally. All selected patch fields, even
-// nullable ones, belong in a successful response from the server.
-type PatchResponse = Omit<PatchbayRelayPatch_patch$data, ' $fragmentType'>
 
 describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)', () => {
   beforeEach(() => {

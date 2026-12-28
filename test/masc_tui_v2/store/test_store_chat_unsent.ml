@@ -7,8 +7,7 @@ open Test_store_fixture
 let check = Alcotest.check
 let keeper = "alpha"
 
-let in_chat () =
-  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
+let open_chat (m : Model.t) =
   let fleet =
     Fleet_roster.apply_keepers ~observed_at:t0
       [ sample_keeper keeper; sample_keeper "beta" ]
@@ -16,6 +15,9 @@ let in_chat () =
   in
   let m = in_alpha_chat { m with fleet } in
   { m with drafts = m.drafts |> Drafts.set_active_keeper keeper |> Drafts.set_focus true }
+
+let in_chat () =
+  open_chat (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 ())
 
 let written (m : Model.t) = Drafts.draft_for ~keeper m.drafts
 let write text (m : Model.t) = { m with drafts = Drafts.insert_text text m.drafts }
@@ -110,6 +112,44 @@ let test_an_unsent_message_goes_out_again_as_the_same_request () =
   check Alcotest.string "with the same words" first.message again.message;
   check Alcotest.bool "and the same files" true
     (List.equal Wire_attachment.equal first.attachments again.attachments)
+
+let test_return_is_private_to_the_sender () =
+  let reconnect id (m : Model.t) =
+    let who : Wire_common.auth_whoami =
+      { principal = { kind = Rbac.Human; id }; role = Rbac.Admin;
+        binding = { kind = Rbac.Session; id = id ^ "-session" } }
+    in
+    let health = Msg.Server_health_result { epoch = m.epoch; result = Ok (sample_health ()) } in
+    let probing, _ = Update.step ~now:t1 m health in
+    let reply = Msg.Reply_auth_whoami (Ok who) in
+    let next, _ = Update.step ~now:t2 probing (Msg.Http_reply { epoch = probing.epoch; reply }) in
+    open_chat next
+  in
+  let failed, first =
+    Model.initial ~cols:120 ~rows:36 () |> reconnect "one" |> attach picture
+    |> write "for my eyes" |> unsent
+  in
+  let _, retry = failed |> reconnect "one" |> up |> send in
+  check Alcotest.bool "the sender retries the same request" true (same_request first retry);
+  check Alcotest.bool "with the same file" true
+    (List.equal Wire_attachment.equal [ picture ] retry.attachments);
+  let after_switch (old : Model.t) =
+    let uploading = { old with drafts = Drafts.inc_uploading ~keeper old.drafts } in
+    let next = reconnect "two" uploading in
+    let late =
+      Msg.Attachment_uploaded
+        { epoch = old.epoch; target = Cmd.Upload_for_keeper keeper;
+          filename = picture.filename; result = Ok picture }
+    in
+    let current = fst (Update.step ~now:t2 next late) |> up in
+    check Alcotest.string "the previous sender's words cannot be restored" "" (written current).text;
+    let _, fresh = send (write "for my eyes" current) in
+    check Alcotest.int "neither the old file nor a late upload was sent" 0
+      (List.length fresh.attachments);
+    check Alcotest.bool "this is a different request" false (same_request first fresh)
+  in
+  after_switch failed;
+  after_switch (up failed)
 
 let test_only_a_message_that_did_not_go_comes_back () =
   let starting =
@@ -270,6 +310,8 @@ let suites =
       [
         Alcotest.test_case "sent again unchanged, it is the same request" `Quick
           test_an_unsent_message_goes_out_again_as_the_same_request;
+        Alcotest.test_case "only the sender can recover a message and its files" `Quick
+          test_return_is_private_to_the_sender;
         Alcotest.test_case "only a refused message comes back" `Quick
           test_only_a_message_that_did_not_go_comes_back;
         Alcotest.test_case "other words are another request" `Quick

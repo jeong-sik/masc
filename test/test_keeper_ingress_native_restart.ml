@@ -388,22 +388,22 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
           if not runs_again then (
             check int "the tool that finished before it is not asked for again" 1
               (List.length (results_of load_id));
-            (* The host sends an approved request again with the outcome after
-               it: the run answers that one, not the one that was asked first. *)
-            let asked = List.filter_map (fun message ->
-              match Yojson.Safe.Util.(member "role" message, member "content" message) with
-              | `String "user", `String text when String.starts_with ~prefix:goal text -> Some text
+            (* A run that goes on after an approval opens on the outcome of the
+               approval. The request came before that, and the compaction anchor
+               quotes it. Without an approval the request is a message itself. *)
+            let user_contents = List.filter_map (fun message ->
+              match Yojson.Safe.Util.member "role" message with
+              | `String "user" ->
+                Some (Yojson.Safe.to_string (Yojson.Safe.Util.member "content" message))
               | _ -> None) messages in
-            (match asked with
-             | [text] when approved = not (String.equal text goal) -> ()
-             | _ ->
-               let user_messages = List.filter_map (fun message ->
-                 match Yojson.Safe.Util.member "role" message with
-                 | `String "user" -> Some (Yojson.Safe.Util.member "content" message)
-                 | _ -> None) messages in
-               fail (Printf.sprintf
-                 "expected one request with the appropriate approval outcome (approved=%b); user content: %s"
-                 approved (Yojson.Safe.to_string (`List user_messages))));
+            let sent_once what text =
+              match List.filter (fun content ->
+                  Option.is_some (String_util.find_substring content text)) user_contents with
+              | [_] -> ()
+              | found -> fail (Printf.sprintf "%s is in %d user messages, not one: %s"
+                  what (List.length found) (String.concat "\n" user_contents)) in
+            sent_once "the request being answered" goal;
+            if approved then sent_once "the outcome of its approval" (read (approval_path root));
             let proof = match !resumed_proof with
               | Some proof -> proof
               | None -> fail "provider ran before canonical recovery evidence was checked" in

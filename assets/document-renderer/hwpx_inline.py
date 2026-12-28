@@ -14,11 +14,16 @@ import zipfile
 
 
 @dataclass(frozen=True, slots=True)
+class Link:
+    command: str
+
+
+@dataclass(frozen=True, slots=True)
 class Run:
     text: str
     bold: bool
     italic: bool
-    href: str | None
+    link: Link | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,12 +33,13 @@ class Target:
     runs: tuple[Run, ...]
 
 
-def parse_run(value: object) -> Run:
+def parse_run(value: object, links: tuple[Link, ...]) -> Run:
     match value:
-        case {"text": str(text), "bold": bool(bold), "italic": bool(italic), "href": href} if (
-            text and (href is None or isinstance(href, str))
-        ):
-            return Run(text, bold, italic, href)
+        case {"text": str(text), "bold": bool(bold), "italic": bool(italic), "link": link} if text:
+            if link is None:
+                return Run(text, bold, italic, None)
+            if type(link) is int and 0 <= link < len(links):
+                return Run(text, bold, italic, links[link])
     raise ValueError("invalid HWPX text run")
 
 
@@ -44,9 +50,12 @@ def prepare(scaffold: dict[str, object]) -> tuple[dict[str, object], tuple[Targe
     def text(value: object, index: int, cell: tuple[int, int] | None = None) -> str:
         if isinstance(value, str):
             return value
-        if not isinstance(value, list) or not value:
-            raise ValueError("expected HWPX text or a nonempty list of runs")
-        runs = tuple(parse_run(run) for run in value)
+        match value:
+            case {"runs": list(items), "links": list(urls)} if items:
+                links = tuple(Link(web_command(url)) for url in urls)
+                runs = tuple(parse_run(run, links) for run in items)
+            case _:
+                raise ValueError("expected HWPX text or a nonempty list of runs")
         targets.append(Target(index, cell, runs))
         return "".join(run.text for run in runs)
 
@@ -110,7 +119,7 @@ class Faces:
             raise ValueError("missing HWPX base character style")
         bold = run.bold and not children(base, "hh:bold")
         italic = run.italic and not children(base, "hh:italic")
-        link = run.href is not None
+        link = run.link is not None
         if not (bold or italic or link):
             return original
         key = original, bold, italic, link
@@ -132,9 +141,11 @@ class Faces:
         return self.variants[key]
 
 
-def web_command(url: str) -> str:
+def web_command(url: object) -> str:
     # Match rhwp's web_command grammar. The XML writer separately escapes
     # the text node. Never feed an arbitrary string to a HWP command field.
+    if not isinstance(url, str):
+        raise ValueError("expected HWPX web address")
     scheme, _, tail = url.partition("://")
     authority = re.split(r"[/#?]", tail, maxsplit=1)[0]
     if (
@@ -150,9 +161,9 @@ def web_command(url: str) -> str:
     return command
 
 
-def field(doc: xml.Document, number: int, url: str | None) -> xml.Element:
+def field(doc: xml.Document, number: int, link: Link | None) -> xml.Element:
     control = doc.createElement("hp:ctrl")
-    if url is None:
+    if link is None:
         end = doc.createElement("hp:fieldEnd")
         end.setAttribute("beginIDRef", str(number))
         control.appendChild(end)
@@ -163,7 +174,7 @@ def field(doc: xml.Document, number: int, url: str | None) -> xml.Element:
         parameters = doc.createElement("hp:parameters")
         command = doc.createElement("hp:stringParam")
         command.setAttribute("name", "Command")
-        command.appendChild(doc.createTextNode(web_command(url)))
+        command.appendChild(doc.createTextNode(link.command))
         parameters.appendChild(command)
         begin.appendChild(parameters)
         control.appendChild(begin)
@@ -178,6 +189,12 @@ def displayed(node: xml.Node) -> str:
             return "\t"
         if node.tagName == "hp:lineBreak":
             return "\n"
+        if node.tagName == "hp:fwSpace":
+            return "\u2007"
+        if node.tagName == "hp:nbSpace":
+            return "\u00a0"
+        if node.tagName == "hp:hypen":
+            return "\u00ad"
     raise ValueError("unexpected HWPX text control")
 
 
@@ -185,8 +202,12 @@ def apply_runs(doc: xml.Document, paragraph: xml.Element, runs: tuple[Run, ...],
                faces: Faces, ids: Iterator[int]) -> None:
     index = offset = 0
     link_id: int | None = None
-    for original in children(paragraph, "hp:run"):
-        if not children(original, "hp:t"):
+    # Appending preserves the order of controls and layout nodes without
+    # looking up the insertion point for every new text fragment.
+    updated = clone(paragraph, deep=False)
+    for original in paragraph.childNodes:
+        if not isinstance(original, xml.Element) or original.tagName != "hp:run" or not children(original, "hp:t"):
+            updated.appendChild(original.cloneNode(True))
             continue
         base = original.getAttribute("charPrIDRef")
         for child_node in list(original.childNodes):
@@ -197,7 +218,7 @@ def apply_runs(doc: xml.Document, paragraph: xml.Element, runs: tuple[Run, ...],
                 # their original order, even when they share a run with text.
                 extra = clone(original, deep=False)
                 extra.appendChild(clone(child_node, deep=True))
-                paragraph.insertBefore(extra, original)
+                updated.appendChild(extra)
                 continue
             for token in child_node.childNodes:
                 text = displayed(token)
@@ -212,9 +233,9 @@ def apply_runs(doc: xml.Document, paragraph: xml.Element, runs: tuple[Run, ...],
                         raise ValueError("HWPX text and draft disagree")
                     new = clone(original, deep=False)
                     new.setAttribute("charPrIDRef", faces.reference(base, part))
-                    if part.href is not None and link_id is None:
+                    if part.link is not None and link_id is None:
                         link_id = next(ids)
-                        new.appendChild(field(doc, link_id, part.href))
+                        new.appendChild(field(doc, link_id, part.link))
                     content = clone(child_node, deep=False)
                     if isinstance(token, xml.Text):
                         content.appendChild(doc.createTextNode(chunk))
@@ -226,13 +247,13 @@ def apply_runs(doc: xml.Document, paragraph: xml.Element, runs: tuple[Run, ...],
                     if offset == len(part.text):
                         index += 1
                         offset = 0
-                        if link_id is not None and (index == len(runs) or runs[index].href != part.href):
+                        if link_id is not None and (index == len(runs) or runs[index].link is not part.link):
                             new.appendChild(field(doc, link_id, None))
                             link_id = None
-                    paragraph.insertBefore(new, original)
-        paragraph.removeChild(original)
+                    updated.appendChild(new)
     if index != len(runs):
         raise ValueError("missing text in HWPX paragraph")
+    paragraph.parentNode.replaceChild(updated, paragraph)
 
 
 def table_cells(paragraph: xml.Element) -> dict[tuple[int, int], xml.Element]:

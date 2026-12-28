@@ -1,6 +1,7 @@
 import { checkRhythm } from './gp-beat-check.mjs'
 import { beatIn, isBeatRange, passageName } from './gp-beat-selection.mjs'
 import { entryStep } from './gp-entry-edit.mjs'
+import { insertActions, insertAtCursor } from './gp-insert-actions.mjs'
 import { beatMarks, noteMarks, readMark, setMark, stringMark } from './gp-marks.mjs'
 import { measureFields, setMeasure } from './gp-measures.mjs'
 import { address, beatBatch } from './gp-notation-beats.mjs'
@@ -222,8 +223,9 @@ export function paletteActions(current, pos, { engine, select, apply: write, ope
 
   group('현재 마디')
   const measure = measureFields(here)
-  for (const [id, title, op] of [['insertBar', '다음에 빈 마디 추가', 'insert'],
-    ['copyBar', '현재 마디 복제', 'duplicate'], ['deleteBar', '현재 마디 삭제', 'remove']]) {
+  for (const action of insertActions)
+    add(action.id, action.label + ' · 모든 트랙', () => insertAtCursor(action, pos.bar, apply))
+  for (const [id, title, op] of [['copyBar', '현재 마디 복제', 'duplicate'], ['deleteBar', '현재 마디 삭제', 'remove']]) {
     const count = score.masterBars.length
     const move = op === 'remove' ? Math.min(count - 2, pos.bar) : pos.bar + 1
     add(id, title + ' · 모든 트랙', () => apply(editMeasure(pos.bar, op), { bar: move, beat: 0, note: 0 }),

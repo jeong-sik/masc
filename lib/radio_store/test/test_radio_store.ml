@@ -888,6 +888,7 @@ let () =
             let request = using state Radio_release_cases.failed in
             using state (Radio_release_cases.retry request);
             using state (Radio_release_cases.reopened request));
+        station "a handled withdrawal failure still rolls back" Radio_release_cases.failed_withdrawal;
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;

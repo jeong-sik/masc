@@ -146,5 +146,7 @@ let publish (approval : Release.approval) ctx ~desk ~feeds booth audio =
   | Ok queued -> Ok (Published queued)
   | Error (Later reason) -> Ok (Postponed reason)
   | Error No_airtime ->
-    let* removed = Script.withdraw writer approval.kept.script.sc_id ~reason:"no_airtime" ~at:approval.at in
-    if removed then Ok Withdrawn else Error "The approval could not be withdrawn"
+    let* result = Database.trial writer (fun () ->
+      let* removed = Script.withdraw writer approval.kept.script.sc_id ~reason:"no_airtime" ~at:approval.at in
+      if removed then Ok (Ok Withdrawn) else Error "The approval could not be withdrawn") in
+    result

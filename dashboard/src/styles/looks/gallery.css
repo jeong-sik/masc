@@ -62,7 +62,13 @@
 .up-theme-grid {
   display: grid;
   gap: var(--sp-3);
+}
+
+.dl-pictures {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* The thumbnail height follows its column width. With auto rows WebKit
+     can retain the previous height after a scrollbar appears or a resize. */
+  grid-auto-rows: max-content;
 }
 
 .up-theme-grid {

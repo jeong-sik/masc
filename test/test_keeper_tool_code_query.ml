@@ -81,6 +81,28 @@ let test_the_definition_offers_four_questions () =
      |> List.map to_string)
 ;;
 
+let test_positions_are_one_based_at_admission () =
+  let admitted input =
+    match
+      Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
+        ~tool_name:"keeper_code_query" ~input
+    with
+    | Some result -> Result.is_ok result
+    | None -> Alcotest.fail "the code query descriptor did not resolve"
+  in
+  let at line occurrence =
+    let fields = List.remove_assoc "line" (Yojson.Safe.Util.to_assoc args) in
+    `Assoc (("line", `Int line) :: ("occurrence", `Int occurrence) :: fields)
+  in
+  let check = Alcotest.(check bool) in
+  check "a first match" true (admitted (at 1 1));
+  check "an omitted occurrence" true (admitted args);
+  check "a file outline" true
+    (admitted (`Assoc [ "question", `String "symbols"; "path", `String "a.ml" ]));
+  check "zero line" false (admitted (at 0 1));
+  check "negative occurrence" false (admitted (at 1 (-1)))
+;;
+
 (* A Docker sandbox has no stdio session, and the server does not run on the
    host in its place (RFC keeper-lsp-runs-inside-the-sandbox D1, D6): the
    refusal comes before any endpoint, Gate or server. *)
@@ -149,6 +171,10 @@ let () =
             "four questions are offered"
             `Quick
             test_the_definition_offers_four_questions
+        ; Alcotest.test_case
+            "only 1-based positions reach the handler"
+            `Quick
+            test_positions_are_one_based_at_admission
         ] )
     ; ( "dispatch"
       , [ Alcotest.test_case

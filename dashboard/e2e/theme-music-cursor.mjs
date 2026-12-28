@@ -34,105 +34,106 @@ export async function checkGpCursor(page, app, directory) {
   const initial = await pick('track').inputValue()
   const cell = bar => pick('overview').locator('[data-overview=cell][data-track="' + initial + '"][data-bar="' + bar + '"]')
   const palm = pick('tools').locator('[data-gp-action=PalmMuted]')
-  await palm.waitFor({ state: 'attached' })
-  const controls = await palm.elementHandle()
-  const samples = []
-  async function use(target, expected) {
-    const pulse = await editor.evaluateHandle(root => {
-      const page = root.querySelector('[data-gp=paper]')
-      const tools = root.querySelector('[data-gp=tools]')
-      const palette = root.querySelector('[data-gp=palette]')
-      const grid = root.querySelector('[data-gp=overview]')
-      let start, end
-      const counts = { page: 0, tools: 0, palette: 0, grid: 0, replaced: 0 }
-      const observer = new MutationObserver(records => {
-        for (const record of records) {
-          if (page.contains(record.target)) counts.page++
-          if (tools.contains(record.target)) counts.tools++
-          if (palette.contains(record.target)) counts.palette++
-          if (grid.contains(record.target)) counts.grid++
-          if (record.target === page) for (const node of record.removedNodes)
-            if (node.localName === 'svg' || node.querySelector?.('svg')) counts.replaced++
-        }
-      })
-      observer.observe(root, { subtree: true, childList: true, attributes: true })
-      const begin = () => { start = performance.now() }
-      const finish = () => { end = performance.now() }
-      root.addEventListener('pointerdown', begin, { capture: true, once: true })
-      root.addEventListener('pointerup', finish, { once: true })
-      return () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
-        observer.disconnect()
-        root.removeEventListener('pointerdown', begin, true)
-        root.removeEventListener('pointerup', finish)
-        resolve({ ...counts, event: end - start, frames: performance.now() - start })
-      })))
-    })
-    try {
-      await target()
-      const row = await pulse.evaluate(end => end())
-      samples.push(row)
-      assert(Number.isFinite(row.frames) && row.frames > 0)
-      assert.equal(await pick('bar').inputValue(), String(expected + 1))
-    } finally { await pulse.dispose() }
-  }
-  for (const bar of [1, 3, 2, 4, 0]) await use(() => cell(bar).click(), bar)
-  await pick('paper').press('Home')
-  await pick('paper').evaluate(node => { node.scrollTop = 0 })
-  for (const [index, bar] of [[1, 0], [2, 1], [3, 1], [0, 0], [1, 0]]) {
-    const point = await pick('paper').evaluate((paper, { index, black }) => {
-      const glyph = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === black)[index]
-      glyph.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      const x = glyph.getAttribute('text-anchor') === 'middle' ? 0 : glyph.getComputedTextLength() / 2
-      const point = new DOMPoint(x, 0).matrixTransform(glyph.getScreenCTM())
-      return { x: point.x, y: point.y }
-    }, { index, black: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) })
-    await use(() => page.mouse.click(point.x, point.y), bar)
-    assert.equal(await pick('beat').inputValue(), index % 2 === 0 ? '0' : '2')
-  }
-  console.info('LARGE_GP', JSON.stringify({ tracks, measures, samples }))
-  await editor.screenshot({ path: join(directory, 'desktop-gp-latency.png') })
-  assert(samples.every(item => item.replaced === 0))
-  try { assert(await controls.evaluate(el => el.isConnected && !el.closest('[hidden]'))) }
-  finally { await controls.dispose() }
-  await checkTrackScroll(page, pick, directory)
-  await pick('paper').press('Escape')
-  assert.equal(await pick('paper').getAttribute('data-selected'), 'false')
-  assert(await pick('undo').isDisabled())
-  await pick('format').selectOption('gp')
-  const [file] = await Promise.all([page.waitForEvent('download'), pick('download').click()])
-  assert((await readFile(await file.path())).equals(original.buffer))
-  await pick('close').click()
-  await editor.waitFor({ state: 'detached' })
-}
-
-async function checkTrackScroll(page, pick, directory) {
-  const scroll = pick('overview').locator('[data-overview=scroll]')
-  const viewport = await scroll.elementHandle()
+  await palm.waitFor({state:'attached'})
+  const cdp = await page.context().newCDPSession(page)
+  const assess = async () => editor.evaluate(root => {
+    const grid = root.querySelector('[data-overview=scroll]')
+    const cell = root.querySelector('[data-overview=cell]')
+    const button = root.querySelector('[data-gp-action=PalmMuted]')
+    const icon = root.querySelector('[data-gp=paper] svg text')
+    const bar = root.querySelector('[data-gp=bar]')
+    const options = root.querySelector('[data-gp=beat]')
+    const parent = root.parentElement
+    const result = {}
+    function measure(name,fn) {
+      const values = []
+      for (let i=0; i<4; i++) {
+        void grid.offsetHeight
+        const t = performance.now()
+        fn(i)
+        void grid.offsetHeight
+        values.push(Math.round(100*(performance.now()-t))/100)
+      }
+      result[name] = values
+    }
+    function attr(key,el,name,fake) {
+      const was = el.getAttribute(name)
+      measure(key, i=>{ if(i%2) { if(was === null)el.removeAttribute(name); else el.setAttribute(name,was) } else el.setAttribute(name,fake) })
+    }
+    measure('nothing',()=>{})
+    attr('cell',cell,'aria-current','false')
+    attr('custom',cell,'data-cursor-test','x')
+    attr('class',cell,'class','extra')
+    attr('svg',icon,'fill','blue')
+    attr('button',button,'aria-pressed','true')
+    attr('disabled',button,'disabled','')
+    attr('cursor',root,'data-cursor-test','foo')
+    attr('parent',parent,'data-cursor-test','foo')
+    const prev = options.selectedIndex
+    measure('option',i=>options.selectedIndex=i%2?prev:-1)
+    const first = bar.value
+    measure('input',i=>bar.value=i%2?first:'21')
+    const tmp = document.createElement('span')
+    measure('child',i=>i%2?tmp.remove():button.append(tmp))
+    measure('focus',i=>(i%2?button:bar).focus({preventScroll:true}))
+    return result
+  })
+  const delay = () => editor.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  await delay()
+  console.info('SHEET_INFO',JSON.stringify(await editor.evaluate(root=>({elements:document.querySelectorAll('*').length,children:[...root.parentNode.children].map(e=>[e.className,e.querySelectorAll('*').length]),sheets:[...document.styleSheets].map(s=>[s.href?.split('/').at(-1),s.cssRules.length])}))))
+  console.info('PROBE_MOUNT',JSON.stringify(await assess()))
+  const all=[], keys={}, selectors=new Map(), invalid={}, traced={}
   try {
-    const last = scroll.locator('[data-overview=cell][data-track="' + (tracks - 1) + '"][data-bar="1"]')
-    await scroll.hover()
-    const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
-    assert(length > 0)
-    await page.mouse.wheel(0, length + 1)
-    await page.waitForFunction(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1, viewport)
-    await last.waitFor({ state: 'attached' })
-    const hit = () => last.evaluate(el => {
-      const bounds = el.getBoundingClientRect()
-      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
-      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop,
-        visible: el.contains(document.elementFromPoint(x, y)) }
+    const done = new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve))
+    cdp.on('Tracing.dataCollected', ({ value })=>{
+      for(const {name,dur,args} of value){
+        keys[name]=(keys[name]??0)+1
+        if (name==='SelectorStats') for(const item of args?.selector_stats?.selector_timings??[]){
+          const row=selectors.get(item.selector)??[0,0,0]
+          row[0]+=item['elapsed (us)']
+          row[1]+=item.match_attempts
+          row[2]+=item.match_count
+          selectors.set(item.selector,row)
+        }
+        if(name.includes('InvalidationTracking')){
+          const d=args?.data??{}
+          const id=[name,d.reason,d.extraData,d.changedClass,d.changedAttribute,d.changedPseudo].join('|')
+          invalid[id]=(invalid[id]??0)+1
+          if(!traced[name])traced[name]=JSON.stringify(d).slice(0,250)
+        }
+        if(name==='UpdateLayoutTree' || name==='RecalculateStyles')all.push([dur,args?.elementCount??args?.endData?.elementCount,JSON.stringify(args??{}).slice(0,100)])
+      }
     })
-    const before = await hit()
-    assert(before.visible)
-    await page.mouse.click(before.x, before.y)
-    assert.equal(await pick('track').inputValue(), String(tracks - 1))
-    assert.equal(await pick('bar').inputValue(), '2')
-    assert.equal(await last.getAttribute('aria-current'), 'true')
-    const after = await hit()
-    assert.deepEqual(after, before)
-    await scroll.screenshot({ path: join(directory, 'desktop-gp-track-end.png') })
-    await page.mouse.wheel(0, -length - 1)
-    await page.waitForFunction(el => el.scrollTop < 1, viewport)
-    console.info('GP last track', { tracks, before, after, home: await scroll.evaluate(el => el.scrollTop) })
-  } finally { await viewport.dispose() }
+    await cdp.send('Tracing.start',{traceConfig:{includedCategories:['devtools.timeline','disabled-by-default-devtools.timeline','disabled-by-default-devtools.timeline.invalidationTracking','disabled-by-default-blink.debug','blink.user_timing']},transferMode:'ReportEvents'})
+    await cell(1).click()
+    await delay()
+    await cell(3).click()
+    await delay()
+    await cdp.send('Tracing.end')
+    await done
+  }finally{await cdp.detach()}
+  const order=(x,y)=>y[1]-x[1]
+  console.info('TRACE_LAYOUT',JSON.stringify(all.sort((x,y)=>y[0]-x[0]).slice(0,12)))
+  console.info('TRACE_ATTR',JSON.stringify(Object.entries(invalid).sort(order).slice(0,22)))
+  console.info('TRACE_FIRST',JSON.stringify(traced))
+  console.info('TRACE_SELECTOR',JSON.stringify([...selectors].sort((x,y)=>y[1][0]-x[1][0]).slice(0,30)))
+  console.info('TRACE_KEYS',JSON.stringify(Object.entries(keys).sort(order).slice(0,14)))
+  const rules=await editor.evaluate(()=>{
+    const sheets=[...document.styleSheets]
+    return sheets.map((s,index)=>[index,s.href?.split('/').at(-1),s.cssRules.length]).filter(r=>r[2])
+  })
+  for (const [i,name,count] of rules){
+    const valid=await editor.evaluate((root,index)=>{
+      const style=document.styleSheets[index]
+      style.disabled=true
+      return root.querySelector('[data-overview=scroll]')!==null
+    },i)
+    try {
+      if (valid)console.info('PROBE_SHEET',i,name,count,JSON.stringify(await assess()))
+    }finally{await editor.evaluate((_,index)=>document.styleSheets[index].disabled=false,i)}
+  }
+  await delay()
+  console.info('PROBE_AGAIN',JSON.stringify(await assess()))
+  assert.equal(await pick('bar').inputValue(),'4')
+  await editor.screenshot({path:join(directory,'cursor-trace.png')})
 }

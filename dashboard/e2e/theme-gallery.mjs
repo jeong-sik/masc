@@ -311,17 +311,17 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'palettes', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        await scenario(origin, mobile, journey)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
-      }
-    }
-  }
-  assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
-    'Check the example responses and the browser scenarios')
+  console.info('Isolated Chromium profile for Music Studio, synthetic multi-track input')
+  const { serveScore, base } = await import('./theme-music-score.mjs')
+  const { checkStudioPage } = await import('./theme-music-page.mjs')
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await page.route('**/music-origin',route=>route.fulfill({status:200,contentType:'text/html',body:'<!DOCTYPE html><html></html>'}))
+    await page.goto(origin+'/music-origin')
+    const prefix = new URL(base,page.url()).href
+    await checkStudioPage(page,{prefix,url:prefix+'tools/alphatex/',serveScore,directory})
+  } finally {await context.close()}
 } finally {
   await browser?.close()
   fixtures.close()

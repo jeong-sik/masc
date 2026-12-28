@@ -86,10 +86,16 @@ let replay (case : Cases.case) history (active : Toml.patch_doc) (step : Cases.t
   | Wiring patch ->
       List.iter (exercise_example case) patch.cables;
       let change = Patchbay_cable_changes.between ~before:active.cables ~after:patch.cables in
-      let remove = List.map (fun (c : Patchbay_signal.cable) -> `String c.id) change.removed in
+      let ids cables = List.map (fun (c : Patchbay_signal.cable) -> `String c.id) cables in
+      let original (c : Patchbay_signal.cable) =
+        List.exists (fun (old : Patchbay_signal.cable) ->
+            String.equal c.id old.id && Patchbay_cable_changes.same_route old c) case.initial.cables
+      in
+      let restore, fresh = List.partition original change.added in
       let sources = [U.member "id" (U.index 0 lines) |> U.to_string] in
       Client.expect "reference edit" true
-        (Client.propose tools ~sources ~remove (List.map add change.added));
+        (Client.propose tools ~sources ~remove:(ids change.removed) ~restore:(ids restore)
+           (List.map add fresh));
       Ok ""
   | Reply_only _ ->
       List.iter (fun jack ->
@@ -123,6 +129,7 @@ let scenario suite name () =
           match unwrap (Plan.ask ~read ~check ~turn ~plan:step.request edit) with
           | Proposed {proposal; _} -> Cases.Proposed proposal.draft, proposal.explanation, Some proposal.draft
           | Replied text -> Cases.Replied (text, Unreviewed), text, preview
+          | Restored text -> Cases.Proposed case.initial, text, None
         in
         let history = history @ [{Plan.request = step.request; answer = shown}] in
         answer :: play history next rest

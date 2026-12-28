@@ -57,6 +57,8 @@ async function fixtures(page, origin) {
     proposal(more, '일치하지 않는 응답', { added: ['unknown'], removed: [] }, finalLinks),
     proposal(more, '제출 검토를 유지하고 완료 알림과 시작 알림을 추가했습니다.',
       { added: [second.id, extra.id], removed: [] }, finalLinks),
+    { kind: 'restored', message: '제출 검토와 두 알림을 모두 거두었습니다.' },
+    { kind: 'reply', message: '새 알림을 받을 사람을 골라 주세요.' },
   ]
   const local = path => url => url.origin === origin && url.pathname === path
   await page.route(local('/api/v1/auth/patch-plans/runtimes'), route =>
@@ -353,6 +355,25 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('addition', all)
   await all.click()
   await shot('review', apply)
+  const undo = '제안한 연결을 전부 빼고 원래대로 돌아가 줘.'
+  await answer.fill(undo)
+  await next.click()
+  await changes.waitFor({ state: 'detached' })
+  const back = button('직전 제안 보기')
+  await back.waitFor()
+  assert.equal(await apply.count(), 0)
+  assert.equal(saves.length, 0)
+  await shot('restored', back)
+  await answer.fill('새 알림을 하나 추가하고 싶어요.')
+  await next.click()
+  await back.waitFor({ state: 'detached' })
+  const afterReset = requests.at(-1)
+  assert.equal(afterReset.follow_up.proposal_toml, null)
+  assert.equal(afterReset.follow_up.history.at(-1).request, undo)
+  assert.equal(afterReset.draft_toml, requests[0].draft_toml)
+  await sheet.getByRole('button', { name: /대화 기록/ }).click()
+  await earlier.last().click()
+  await changes.getByText(extra.toJack, { exact: false }).waitFor()
   const openChoices = sheet.getByRole('button', { name: /계획 대조/ })
   await openChoices.click()
   const inspect = button('선택 검사')
@@ -367,7 +388,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await reuse.click()
   assert.equal(await answer.inputValue(), weekly)
   assert(await apply.isDisabled())
-  assert.equal(requests.length, 5)
+  assert.equal(requests.at(-1), afterReset)
   await answer.fill('')
   await openChoices.click()
   await unwanted.uncheck()
@@ -415,7 +436,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
       sample: { from: i === 0 ? extra.fromJack : second.fromJack, actor: null, goal_id: null },
     })
   }
-  assert.equal(requests.length, 5)
+  assert.equal(requests.at(-1), afterReset)
   assert.equal(saves.length, 0)
   console.info('Patch selection tested', name, { checks: reviews.length, kept: revised.cables.length })
   await apply.click()

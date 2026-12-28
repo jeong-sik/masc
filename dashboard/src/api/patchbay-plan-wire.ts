@@ -80,6 +80,7 @@ export interface ReviewedSelection extends PlanDocument {
 
 export type PlanAnswer =
   | { readonly kind: 'reply'; readonly message: string }
+  | { readonly kind: 'restored'; readonly message: string }
   | PlanDocument & {
       readonly kind: 'proposed'
       readonly explanation: string
@@ -166,7 +167,10 @@ function readEvidence(raw: unknown) {
 export function readPlanAnswer(raw: unknown): PlanAnswer {
   const row = expectWireRecord(raw, context)
   const kind = required(row, 'kind')
-  if (kind === 'reply') return { kind, message: required(row, 'message') }
+  if (kind === 'reply' || kind === 'restored') {
+    if ('toml' in row) throw new Error('제안과 답변이 섞여 있어 이전 연결을 유지합니다.')
+    return { kind, message: required(row, 'message') }
+  }
   if (kind !== 'proposed') throw new Error('제안 형식을 확인할 수 없습니다.')
   return {
     kind, ...documentOf(row),

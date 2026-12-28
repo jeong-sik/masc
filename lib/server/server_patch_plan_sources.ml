@@ -39,20 +39,19 @@ let read lines input =
   | `List (_ :: _ as ids) -> collect [] ids
   | _ -> bad
 
-let resolve ~lines ~previous ~added ~removed (changes : Changes.t) =
+let resolve ~lines ~(previous : Changes.t) ~added ~removed (changes : Changes.t) =
   (* A validated proposal has at most one new copy of a route. Existing
      cables keep the editor's ids. No textual address matching. *)
-  let prior = Option.value ~default:[] previous in
   let addition (c : Signal.cable) =
     let same = Changes.same_route c in
     match List.find_opt (fun (route, _) -> same route) added with
     | Some (_, sources) -> Some (Cited sources)
-    | None -> Option.map (fun (route : Signal.cable) -> Carried route.id) (List.find_opt same prior)
+    | None -> Option.map (fun (route : Signal.cable) -> Carried route.id) (List.find_opt same previous.added)
   in
   let removal (c : Signal.cable) =
     match List.assoc_opt c.id removed with
     | Some sources -> Some (Cited sources)
-    | None when Option.is_some previous && not (List.exists (Changes.same_route c) prior) ->
+    | None when List.exists (fun (old : Signal.cable) -> String.equal old.id c.id) previous.removed ->
         Some (Carried c.id)
     | None -> None
   in

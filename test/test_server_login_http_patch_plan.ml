@@ -132,16 +132,16 @@ let previous_turns prompt =
 let cite refs row =
   `Assoc (("sources", `List (List.map (fun id -> `String id) refs)) :: U.to_assoc row)
 
-let changes ?(sources=["1.1"]) ?(remove=[]) ?(extra=[]) add =
+let changes ?(sources=["1.1"]) ?(remove=[]) ?(restore=[]) ?(extra=[]) add =
   let cited row = match U.member "sources" row with
     | `Null -> cite sources row
     | _ -> row in
-  let drop id = cited (`Assoc ["id", id]) in
-  `Assoc (["add", `List (List.map cited add); "remove", `List (List.map drop remove);
+  let ids items = `List (List.map (fun id -> cited (`Assoc ["id", id])) items) in
+  `Assoc (["add", `List (List.map cited add); "remove", ids remove; "restore", ids restore;
            "explanation", `String "제출 시 알림"] @ extra)
 
-let propose tools ?sources ?remove ?extra add =
-  call tools "patchbay_propose" (changes ?sources ?remove ?extra add)
+let propose tools ?sources ?remove ?restore ?extra add =
+  call tools "patchbay_propose" (changes ?sources ?remove ?restore ?extra add)
 
 let save_patch router writer toml =
   M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
@@ -333,7 +333,7 @@ to = "keeper:desk.in.inbox"
       let keep (c : Patchbay_signal.cable) = String.equal c.id "mention" in
       Alcotest.(check bool) "keep the chosen channels, authority and all other fields" true
         (proposal.draft = {base with cables = List.filter keep base.cables})
-  | Replied _ -> Alcotest.fail "the permitted removal was lost"
+  | Replied _ | Restored _ -> Alcotest.fail "the permitted removal was lost"
 
 let private_addons () =
   let setup t router me csrf mine =
@@ -536,6 +536,27 @@ let schedule_targets () =
       Alcotest.(check string) "use the scheduled Keeper" "alice" (recipient catalog);
       Alcotest.(check string) "resolve a reassigned schedule at trial time" "bob"
         (recipient {catalog with schedules = ["digest", Some "bob"]});
+      let active = ref catalog in
+      let read () = Ok !active in
+      let history = [{Plan.request = "예약 알림을 빼 줘"; answer = "제거했습니다."}] in
+      let edit = get_ok (Plan.resume ~read ~check:Result.ok ~history ~preview:(Some []) proposal.draft) in
+      let id = match removal.removed with
+        | [c] -> `String c.id
+        | _ -> Alcotest.fail "expected the scheduled route"
+      in
+      let restore tools = propose tools ~sources:["2.1"] ~restore:[id] [] in
+      let ask turn = Plan.ask ~read ~check:Result.ok ~turn ~plan:"원래대로 복구해 줘" edit in
+      let shifted = ask (fun ~prompt:_ ~tools ->
+        expect "restore the scheduled recipient" true (restore tools);
+        active := {catalog with schedules = ["digest", Some "bob"]};
+        Ok "") in
+      Alcotest.(check bool) "recheck the schedule even when the net edit is empty" true
+        (Result.is_error shifted);
+      let _ = get_ok (ask (fun ~prompt ~tools ->
+        Alcotest.(check bool) "do not offer an unavailable original" true
+          (U.member "restorable_cables" (Yojson.Safe.from_string prompt) = `List []);
+        expect "a known id cannot restore a reassigned schedule" false (restore tools);
+        Ok "예약 대상이 변경되었습니다.")) in
       List.iter (fun unavailable ->
         check "no untestable choice" [] (available unavailable proposal.draft proposal.changes);
         check "removed sources must still be available" [] (available unavailable initial removal);
@@ -545,7 +566,7 @@ let schedule_targets () =
          {catalog with schedules = ["digest", None]};
          {catalog with schedules = ["digest", Some "hidden"]};
          {catalog with at = (fun addr -> if F.equal_module_addr addr schedule then None else at addr)}]
-  | Replied _ -> Alcotest.fail "expected the repaired proposal"
+  | Replied _ | Restored _ -> Alcotest.fail "expected the repaired proposal"
 
 let proposal () =
   with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
@@ -620,6 +641,120 @@ to = "keeper:missing.in.inbox"
       (fun ~prompt:_ ~tools:_ -> Alcotest.fail "do not spend a turn on an unavailable preview") in
     Alcotest.(check bool) "recheck the previous destination before calling" true (rejected.status = R.Bad_request_400);
     Alcotest.(check bool) "no save" false (Sys.file_exists file))
+
+(* A saved/imported document can have distinct cable ids with the same
+   routing semantics. The planner removes a specific id, not a route count. *)
+let parallel_removal ~remove ~keep ~continue_after () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
+    let cable id = Printf.sprintf {|[[cables]]
+id = "%s"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:%s.in.inbox"
+|} id keeper in
+    let draft_toml = draft ^ cable "a" ^ cable "b" in
+    let message = Printf.sprintf "제출 알림 중 %s만 빼고 %s는 남겨 줘." remove keep in
+    let require_proposal (answer : R.answer) =
+      if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
+      let json = Yojson.Safe.from_string answer.body in
+      let toml = U.member "toml" json |> U.to_string in
+      let doc = get_ok (P.parse_toml ~id:patch_id toml) in
+      Alcotest.(check (list string)) "remove exactly the requested id" [remove]
+        (U.member "removed" json |> U.to_list |> List.map U.to_string);
+      let alert (c : Patchbay_signal.cable) =
+        if String.equal (Patchbay_first_class.out_jack_to_string c.from_jack)
+            "domain:tasks.out.task_submitted" then Some c.id else None
+      in
+      Alcotest.(check (list string)) "the other alert retains its identity"
+        [keep] (List.filter_map alert doc.cables);
+      Alcotest.(check bool) "proposals never save" false (Sys.file_exists file);
+      json, toml
+    in
+    let answer = plan ~draft_toml ~message (fun ~prompt:_ ~tools ->
+      expect "remove an existing cable" true (propose tools ~remove:[`String remove] []);
+      Ok "") in
+    let first, toml = require_proposal answer in
+    if continue_after then begin
+      let history = [{Server_patch_plan.request = message;
+                      answer = U.member "explanation" first |> U.to_string}] in
+      let follow_up = {Http_plan.history; proposal_toml = Some toml} in
+      let next = plan ~draft_toml ~follow_up ~message:"완료 알림도 추가해 줘."
+        (fun ~prompt ~tools ->
+          let line = Yojson.Safe.from_string prompt |> U.member "plan" |> U.index 0 |> U.member "id" in
+          expect "add an independent completion alert" true
+            (propose tools ~sources:[U.to_string line] [addition ~source:"domain:tasks.out.task_done" keeper]);
+          Ok "") in
+      let second, _ = require_proposal next in
+      let links = U.member "evidence" second |> U.member "links" |> U.to_list in
+      Alcotest.(check bool) "carry the original removal through the next turn" true
+        (List.exists (fun row -> U.member "id" row = `String remove
+                             && U.member "previous_id" row = `String remove) links)
+    end)
+
+let restore_original () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
+    (* Neither turn names the original wake, filter, gate or exclusion. *)
+    let draft_toml = draft ^ Printf.sprintf {|[[cables]]
+id = "log"
+from = "domain:tasks.out.task_started"
+to = "keeper:%s.in.inbox"
+wake = "at_tick"
+when = "has_ref:goal"
+gate = "approval_clear"
+exclude_actor = true
+|} keeper in
+    let read (answer : R.answer) =
+      if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
+      Yojson.Safe.from_string answer.body
+    in
+    let message = "시작 기록은 빼고, 완료할 때 알림을 추가해 줘." in
+    let first = read (plan ~message ~draft_toml (fun ~prompt:_ ~tools ->
+      expect "cannot restore a cable already in the editor" false
+        (propose tools ~restore:[`String "log"] []);
+      expect "replace the existing rule" true
+        (propose tools ~remove:[`String "log"] [addition ~source:"domain:tasks.out.task_done" keeper]);
+      Ok "")) in
+    let preview = U.member "toml" first |> U.to_string in
+    let history = [{Server_patch_plan.request = message; answer = U.member "explanation" first |> U.to_string}] in
+    let follow_up = {Http_plan.history; proposal_toml = Some preview} in
+    let original = get_ok (P.parse_toml ~id:patch_id draft_toml) in
+    let restore ~also_remove ~prompt ~tools =
+      let input = Yojson.Safe.from_string prompt in
+      let row = match U.member "restorable_cables" input with
+        | `List [row] -> row
+        | _ -> Alcotest.fail "offer only the missing original cable"
+      in
+      let id = U.member "id" row in
+      Alcotest.(check bool) "offer the editor identity and settings" true
+        (id = `String "log" && U.member "wake" row = `String "at_tick"
+         && U.member "when" row = `String "has_ref:goal" && U.member "exclude_actor" row = `Bool true
+         && U.member "gate" row = `String "approval_clear");
+      let sources = [U.member "plan" input |> U.index 0 |> U.member "id" |> U.to_string] in
+      let current = U.member "current_cables" input |> U.index 0 |> U.member "id" in
+      expect "a provisional id has no original" false (propose tools ~sources ~restore:[current] []);
+      expect "restore once" false (propose tools ~sources ~restore:[id; id] []);
+      expect "cite the request even on a restore" false (propose tools ~sources:[] ~restore:[id] []);
+      let altered = cite sources (`Assoc ["id", id; "wake", `String "now"]) in
+      let fields = List.remove_assoc "restore" (U.to_assoc (changes [])) in
+      expect "cannot overwrite original settings" false
+        (call tools "patchbay_propose" (`Assoc (("restore", `List [altered]) :: fields)));
+      let remove = if also_remove then [current] else [] in
+      expect "copy from the original by id" true (propose tools ~sources ~remove ~restore:[id] []);
+      Ok ""
+    in
+    let partial = read (plan ~message:"시작 기록도 원래대로 살려 줘." ~draft_toml ~follow_up
+        (restore ~also_remove:false)) in
+    let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" partial |> U.to_string)) in
+    let log (c : Patchbay_signal.cable) = String.equal c.id "log" in
+    Alcotest.(check bool) "exact original plus the other pending change" true
+      (List.filter log doc.cables = original.cables
+       && List.filter (fun c -> not (log c)) doc.cables = (get_ok (P.parse_toml ~id:patch_id preview)).cables
+       && U.member "removed" partial = `List []
+       && U.member "added" (U.member "since_previous" partial) = `List [`String "log"]);
+    let reset = read (plan ~message:"원래대로 돌리고 완료 알림도 취소해 줘." ~draft_toml ~follow_up
+        (restore ~also_remove:true)) in
+    Alcotest.(check bool) "return to the editor without an empty proposal or a write" true
+      (U.member "kind" reset = `String "restored" && U.member "toml" reset = `Null
+       && not (Sys.file_exists file)))
 
 let review_sources () =
   with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
@@ -859,6 +994,11 @@ let suites =
       Alcotest.test_case "saved elsewhere while resuming" `Quick (interrupted_preview `Save);
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;
+      Alcotest.test_case "remove the first of two identical alerts by id" `Quick
+        (parallel_removal ~remove:"a" ~keep:"b" ~continue_after:false);
+      Alcotest.test_case "keep the second alert removed across a follow-up" `Quick
+        (parallel_removal ~remove:"b" ~keep:"a" ~continue_after:true);
+      Alcotest.test_case "restore original settings or undo the entire proposal" `Quick restore_original;
       Alcotest.test_case "relate validated changes to the actual user's lines" `Quick review_sources;
       Alcotest.test_case "recheck a selection without invoking a client or publishing" `Quick review_selection;
       Alcotest.test_case "compare with both the displayed suggestion and the editor" `Quick proposal_comparison;

@@ -623,6 +623,39 @@ describe('planning a patch', () => {
     await waitFor(() => expect(savePatch).toHaveBeenCalledWith(saved.id, updated.toml, false, saved.revision))
   })
 
+  it('starts from the editor after a full reversal, including across a later clarification', async () => {
+    const reset = readPlanAnswer({ kind: 'restored', message: '원래대로 되돌렸습니다.' })
+    const replies: PlanAnswer[] = [proposal, reset, { kind: 'reply', message: '어느 그룹인가요?' }]
+    const props = inputs(async () => ok(replies.shift() ?? proposal))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    await requestRevision(view, '모두 취소해 줘')
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '직전 제안 보기' }))
+    expect(view.getByRole('button', { name: '초안에 반영' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '최신으로 돌아가기' }))
+    await requestRevision(view, '다른 그룹에 보내 줘')
+    await requestRevision(view, '리뷰 그룹')
+    for (const [, request] of vi.mocked(props.planner.ask).mock.calls.slice(2)) {
+      expect(request.followUp?.proposalToml).toBeNull()
+      expect(request.followUp?.history[1]?.request).toBe('모두 취소해 줘')
+      expect(request.draftToml).toBe(renderPatchToml(editor))
+    }
+    expect(props.planner.ask).toHaveBeenCalledTimes(4)
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('refuses a reset without a pending suggestion and keeps the request', async () => {
+    const props = inputs(async () => ok({ kind: 'restored', message: '취소' }))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', requestLine.text)
+    expect(props.apply).not.toHaveBeenCalled()
+    expect(() => readPlanAnswer({ kind: 'restored', message: '취소', toml: proposal.toml })).toThrow()
+  })
+
   it('restarts from an earlier suggestion without another call or a hidden later question', async () => {
     const props = inputs(async (_, request) => request.followUp
       ? ok({ kind: 'reply', message: '나중 질문' }) : ok(proposal))

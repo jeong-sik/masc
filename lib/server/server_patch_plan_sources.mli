@@ -10,10 +10,12 @@ val citation_schema : Yojson.Safe.t
 val read : line list -> Yojson.Safe.t -> (citations, string) result
 
 (** Attach the model's citations to the validated, renumbered changes.
-    A surviving earlier edit instead names the id in the previous view. *)
+    [previous] is the prior displayed edit relative to the same original
+    draft, empty before the first proposal. Additions follow a route
+    across renumbering. Removals refer to a specific original id. *)
 val resolve :
   lines:line list ->
-  previous:Patchbay_signal.cable list option ->
+  previous:Patchbay_cable_changes.t ->
   added:(Patchbay_signal.cable * citations) list ->
   removed:(string * citations) list ->
   Patchbay_cable_changes.t -> (t, string) result

@@ -245,7 +245,9 @@ function PlanSheet(props: SheetProps) {
         if (!answer.ok) {
           reject(answer.error)
           return
-        } else if (answer.value.kind === 'reply') {
+        } else if (answer.value.kind === 'restored' && !previous) {
+          reject('취소할 제안이 없습니다. 작성한 글은 남아 있습니다.')
+        } else if (answer.value.kind !== 'proposed') {
           accept({ request: text, ...answer.value })
         } else {
           const checked = await readCheckedPlan(props.view, base, answer.value, previous, controller.signal)

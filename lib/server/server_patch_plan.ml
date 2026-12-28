@@ -24,7 +24,10 @@ type proposal = {
   evidence : Sources.t;
 }
 
-type answer = Proposed of { proposal : proposal; note : string option; catalog : catalog } | Replied of string
+type answer =
+  | Proposed of { proposal : proposal; note : string option; catalog : catalog }
+  | Replied of string
+  | Restored of string
 
 type exchange = { request : string; answer : string }
 
@@ -63,7 +66,7 @@ let route_json (c : Signal.cable) =
     "managed", `Bool (managed c)
   ]
 
-let prompt plan edit =
+let prompt plan edit ~restorable =
   (* Number the user's actual lines. Model replies, document metadata
      and instructions are never citable. *)
   let lines = List.mapi (fun index {request; _} ->
@@ -77,7 +80,8 @@ let prompt plan edit =
   in
   let input = `Assoc ([
     "plan", Sources.lines_json current;
-    "current_cables", `List (List.map route_json (working edit).cables)
+    "current_cables", `List (List.map route_json (working edit).cables);
+    "restorable_cables", `List (List.map route_json restorable)
   ] @ history) in
   Yojson.Safe.to_string input, List.concat (lines @ [current])
 
@@ -167,7 +171,7 @@ let addition ~id json =
       Ok { Signal.id; from_jack; to_jack; wake; filter; exclude_actor; gate }
   | _ -> Error "A connection requires from, to, wake, when, exclude_actor and gate."
 
-let revise (draft : Toml.patch_doc) ~add ~remove =
+let revise (draft : Toml.patch_doc) ~add ~remove ~restore =
   let rec without cables = function
     | [] -> Ok cables
     | id :: ids ->
@@ -177,9 +181,12 @@ let revise (draft : Toml.patch_doc) ~add ~remove =
          | Some _ -> without (List.filter (fun (c : Signal.cable) -> not (String.equal id c.id)) cables) ids)
   in
   let* kept = without draft.cables remove in
+  (* Only original cables resolved on the server can rejoin another
+     identical route. Reserve their ids before assigning provisional ones. *)
+  let kept = kept @ restore in
   (* Allocate against the original too. A newly proposed route must not
      inherit the identity of one removed in this same change. *)
-  let taken = List.map (fun (c : Signal.cable) -> c.id) draft.cables in
+  let taken = List.map (fun (c : Signal.cable) -> c.id) (draft.cables @ restore) in
   let rec append taken added = function
     | [] ->
         let additions = List.rev added in
@@ -196,11 +203,11 @@ let revise (draft : Toml.patch_doc) ~add ~remove =
   let* revised, additions = append taken [] add in
   let changes = Changes.between ~before:draft.cables ~after:revised.cables in
   if Changes.is_empty changes then Error "The proposed connections are unchanged."
-  else if List.length changes.added <> List.length add then
+  else if List.length changes.added <> List.length add + List.length restore then
     Error "Leave unchanged connections in place. Do not remove and recreate them."
   else Ok (revised, additions)
 
-let tool_edit ~lines draft ~add ~remove =
+let tool_edit ~lines ~restorable draft ~add ~remove ~restore =
   let rec read_rows decode acc = function
     | [] -> Ok (List.rev acc)
     | `Assoc row :: rest ->
@@ -213,41 +220,60 @@ let tool_edit ~lines draft ~add ~remove =
         read_rows decode ((value, sources) :: acc) rest
     | _ -> Error "Each change must be an object."
   in
-  let* removed = read_rows (function
+  let cable_id = function
     | ["id", `String id] -> Ok id
-    | _ -> Error "Remove by existing cable id.") [] remove in
+    | _ -> Error "Supply only a cable id and sources."
+  in
+  let* removed = read_rows cable_id [] remove in
+  let* requested = read_rows cable_id [] restore in
+  let rec originals available acc = function
+    | [] -> Ok (List.rev acc)
+    | (id, _) :: rest ->
+        match List.partition (fun (c : Signal.cable) -> String.equal c.id id) available with
+        | [original], remaining -> originals remaining (original :: acc) rest
+        | _ -> Error "Restore a distinct id from restorable_cables."
+  in
+  let* restored = originals restorable [] requested in
   let* additions = read_rows (fun row -> Ok (fun ~id -> addition ~id (`Assoc row))) [] add in
-  let* revised, added = revise draft ~remove:(List.map fst removed) ~add:additions in
-  Ok (revised, added, removed)
+  let* revised, added = revise draft ~remove:(List.map fst removed) ~add:additions ~restore:restored in
+  Ok (revised, added, removed, restored)
+
+let rec check_routes catalog = function
+  | [] -> Ok ()
+  | cable :: rest ->
+      let* () = offered catalog cable in
+      check_routes catalog rest
 
 (* A proposed route is not yet a published identity. Rebuild the net edit
    against the actual editor document, preserving its metadata and ids even
    when a later turn restores a route removed by an earlier suggestion.
    Previous proposals from the browser go through exactly the same checks. *)
-let validate ?(keep_ids=false) ~read ~check (base : Toml.patch_doc) cables =
+type validation = Suggestion | Revision | Selection
+
+let validate ~purpose ~read ~check (base : Toml.patch_doc) cables =
   let* catalog = read () in
   let changes = Changes.between ~before:base.cables ~after:cables in
-  let rec verify = function
-    | [] -> Ok ()
-    | cable :: rest -> let* () = offered catalog cable in verify rest
+  let* () = check_routes catalog changes.added in
+  let* draft = match purpose with
+    | Revision when Changes.is_empty changes -> Ok base
+    | Suggestion | Revision | Selection ->
+        let remove = List.map (fun (c : Signal.cable) -> c.id) changes.removed in
+        let add = List.map (fun (c : Signal.cable) ->
+          (fun ~id -> Ok (if purpose = Selection then c else {c with id})), ()) changes.added in
+        revise base ~add ~remove ~restore:[] |> Result.map fst
   in
-  let* () = verify changes.added in
-  let remove = List.map (fun (c : Signal.cable) -> c.id) changes.removed in
-  let add = List.map (fun (c : Signal.cable) ->
-    (fun ~id -> Ok (if keep_ids then c else {c with id})), ()) changes.added in
-  let* draft, _ = revise base ~add ~remove in
   let* (checked : Toml.patch_doc) = check draft in
   Ok (checked, Changes.between ~before:base.cables ~after:checked.cables, catalog)
 
 let review_selection ~read ~check base cables =
-  let* draft, changes, _ = validate ~keep_ids:true ~read ~check base cables in
+  let* draft, changes, _ = validate ~purpose:Selection ~read ~check base cables in
   Ok (draft, changes)
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
   let* preview = match preview with
     | None -> Ok None
     | Some shown ->
-        let* checked, _, _ = validate ~read ~check original shown in
+        let* checked, _, _ = validate ~purpose:Suggestion ~read ~check original shown in
         Ok (Some {shown; checked})
   in
   Ok {original; preview; history}
@@ -286,11 +312,26 @@ let tool name description input_schema respond : Tool.dynamic_tool =
 
 let ask ~read ~check ~turn ~plan edit =
   let active = working edit in
-  let prompt, lines = prompt plan edit in
+  let previous = match edit.preview with
+    | None -> Changes.empty
+    | Some preview -> Changes.between ~before:edit.original.cables ~after:preview.shown
+  in
+  let* restorable = match previous.removed with
+    | [] -> Ok []
+    | missing ->
+        let* catalog = read () in
+        Ok (List.filter (fun cable -> Result.is_ok (offered catalog cable)) missing)
+  in
+  let prompt, lines = prompt plan edit ~restorable in
   let sources = Sources.citation_schema in
-  let previous = Option.map (fun preview -> preview.shown) edit.preview in
-  let review (draft : Toml.patch_doc) =
-    validate ~read ~check edit.original draft.cables
+  let by_id = array_schema (all_fields ["id", string_schema; "sources", sources]) in
+  let review ~restored (draft : Toml.patch_doc) =
+    let purpose = match edit.preview with None -> Suggestion | Some _ -> Revision in
+    let* checked, changes, catalog = validate ~purpose ~read ~check edit.original draft.cables in
+    (* A restored cable cancels a removal in the cumulative diff. It
+       therefore needs its own port check, including at final handoff. *)
+    let* () = check_routes catalog restored in
+    Ok (checked, changes, catalog)
   in
   let catalog =
     tool "patchbay_catalog"
@@ -309,42 +350,52 @@ let ask ~read ~check ~turn ~plan edit =
   let accepted = ref None in
   let propose =
     tool "patchbay_propose"
-      "Propose changes relative to current_cables. Remove by cable id. Validation only. Retry after a rejection."
+      "Edit current_cables. Remove by current id. Restore by id from restorable_cables to keep all original settings. Use empty arrays for unused operations. Validation only."
       (all_fields ["add", array_schema (cable_schema sources);
-                   "remove", array_schema (all_fields ["id", string_schema; "sources", sources]);
+                   "remove", by_id; "restore", by_id;
                    "explanation", string_schema])
       (fun input ->
         (* A rejected revision must not silently offer an earlier proposal. *)
         accepted := None;
         match fields input with
-        | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
+        | Some ["add", `List add; "explanation", `String explanation;
+                "remove", `List remove; "restore", `List restore]
           when not (String.equal (String.trim explanation) "") ->
-            let* draft, added, removed = tool_edit ~lines active ~add ~remove in
-            let* checked, cumulative, _ = review draft in
+            let* draft, added, removed, restored =
+              tool_edit ~lines ~restorable active ~add ~remove ~restore in
+            let* () =
+              if List.exists (fun (c, _) -> List.exists (Changes.same_route c) previous.removed) added
+              then Error "Use restore with the original id for a removed connection."
+              else Ok ()
+            in
+            let* checked, cumulative, _ = review ~restored draft in
             (* A tool removing a provisional route must see that removal,
                under the same id that appeared in current_cables. *)
             let step = match edit.preview with
               | None -> cumulative
               | Some _ -> Changes.between ~before:active.cables ~after:checked.cables
             in
-            accepted := Some (checked, explanation, added, removed);
+            accepted := Some (checked, explanation, added, removed, restored);
             Ok (`Assoc ["added", `List (List.map route_json step.added);
                         "removed", `List (List.map route_json step.removed)])
-        | _ -> Error "Supply add, remove and a nonempty explanation.")
+        | _ -> Error "Supply add, remove, restore and a nonempty explanation.")
   in
   let* reply = turn ~prompt ~tools:[catalog; propose] in
   match !accepted with
-  | Some (candidate, explanation, added, removed) ->
-      let* draft, changes, catalog = review candidate in
-      let* evidence = Sources.resolve ~lines ~previous ~added ~removed changes in
-      let since_previous = Option.map (fun previous ->
-        Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
-      in
+  | Some (candidate, explanation, added, removed, restored) ->
+      let* draft, changes, catalog = review ~restored candidate in
       let text = String.trim reply in
       let note =
         if String.equal text "" || String.equal text (String.trim explanation) then None
         else Some text
       in
-      Ok (Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note; catalog})
+      if Changes.is_empty changes then
+        Ok (Restored (String.concat "\n\n" (explanation :: Option.to_list note)))
+      else
+        let* evidence = Sources.resolve ~lines ~previous ~added ~removed changes in
+        let since_previous = Option.map (fun previous ->
+          Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
+        in
+        Ok (Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note; catalog})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

@@ -1,7 +1,7 @@
 /** The pin always points to the same spot. Looking at a parent changes only
  *  the highlighted box and its measurements. */
 import { signal } from '@preact/signals-react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
@@ -64,7 +64,7 @@ export function SelectionBox({ item, shot }: { item: MeasuredElement; shot: Shot
   }}></span>`
 }
 
-function nameOf(item: MeasuredElement) {
+export function nameOf(item: MeasuredElement) {
   if (item.label) return item.label
   if (item.part) return item.part
   switch (item.tag) {
@@ -115,7 +115,9 @@ function paint(name: string, value: string | undefined) {
   </div>`
 }
 
-export function ElementProperties({ inspection }: { inspection: Inspection }) {
+export function ElementProperties({ inspection, compact, children }: {
+  inspection: Inspection; compact?: boolean; children?: ReactNode
+}) {
   if (!inspection) return null
   if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
   if (inspection.kind === 'reading') return html`<p className="db-inspect" role="status">요소를 찾고 있습니다.</p>`
@@ -131,11 +133,12 @@ export function ElementProperties({ inspection }: { inspection: Inspection }) {
         ${path.map((box, index) => html`
           <span key=${box.mark}>
             ${index > 0 && html`<span aria-hidden="true">›</span>`}
-            <button type="button" aria-pressed=${box === item} title=${nameOf(box)}
+            <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${compact}
               onClick=${() => choose(box)}>${nameOf(box)}</button>
           </span>`)}
+        ${children}
       </div>
-      <dl className="db-properties" aria-live="polite">
+      ${!compact && html`<dl className="db-properties" aria-live="polite">
         ${font && html`
           <div><dt>지정 글꼴${font.style && ' · ' + (font.style === 'italic' ? '기울임' : font.style)}</dt><dd>${font.family}</dd></div>
           <div><dt>글자 크기</dt><dd>${font.size}px</dd></div>
@@ -146,7 +149,7 @@ export function ElementProperties({ inspection }: { inspection: Inspection }) {
         ${!font && paint('배경색', ground)}
         <div className="db-dimensions"><dt>요소 크기</dt><dd>${item.width} × ${item.height} px</dd></div>
         ${item.part && html`<div><dt>컴포넌트</dt><dd>${item.part}</dd></div>`}
-      </dl>
+      </dl>`}
       ${leaf && item !== leaf && html`<p>메모 위치 · ${nameOf(leaf)}</p>`}
     </section>`
 }

@@ -101,10 +101,14 @@ it('keeps the unsent text but requires a new position after the same draft is re
   await screen.findByRole('region', { name: '요소 속성' })
   const entry = screen.getByLabelText('직접 쓰기')
   fireEvent.input(entry, { target: { value: '제목을 줄여 주세요' } })
+  await press('배치·부품 제안')
+  fireEvent.keyDown(screen.getByRole('button', { name: '선택한 요소 이동' }), { key: 'ArrowDown' })
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '제안 남기기' }).disabled).toBe(false)
   drafts[0] = aDraft(4, shot(5))
   act(rereadMountedViews)
   await screen.findByText(/위치를 다시 골라/)
   expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
   expect(box()).toBeNull()
   expect(readings).toHaveLength(1)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '남기기' }).disabled).toBe(true)
@@ -115,6 +119,60 @@ it('keeps the unsent text but requires a new position after the same draft is re
   await press('남기기')
   await waitFor(() => expect(sentPins()).toMatchObject([{ say: '제목을 줄여 주세요', picture: shot(5)[0]!.picture }]))
   expect(readings).toMatchObject([{ action: { picture: shot(4)[0]!.picture } }, { action: { picture: shot(5)[0]!.picture } }])
+})
+
+it('keeps a group move separate from the original pin and discards a cancelled child proposal', async () => {
+  const readings = openDraft()
+  await press('그림에 말 남기기')
+  await press('배치·부품 제안')
+  const grip = () => screen.getByRole('button', { name: '선택한 요소 이동' })
+  const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: '제안 남기기' })
+  expect(submit().disabled).toBe(true)
+  fireEvent.keyDown(grip(), { key: 'ArrowDown' })
+  fireEvent.click(screen.getByRole('checkbox', { name: '이 부품 재사용' }))
+  fireEvent.input(screen.getByLabelText('직접 쓰기'), { target: { value: '여백을 두세요' } })
+  await press('제안 취소')
+  expect(sentPins()).toHaveLength(0)
+  await press('화면')
+  await press('배치·부품 제안')
+  expect(screen.queryByRole('combobox', { name: '그룹과 겹치는 순서' })).toBeNull()
+  expect(submit().disabled).toBe(true)
+  // Only twelve drawing pixels of space remain on the right. The bottom is already clipped.
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowDown']) fireEvent.keyDown(grip(), { key, shiftKey: true })
+  fireEvent.click(screen.getByRole('checkbox', { name: '부품으로 만들기' }))
+  expect(sentPins()).toHaveLength(0)
+  await press('제안 남기기')
+  await waitFor(() => expect(sentPins()).toMatchObject([{
+    draft: 4, frame: '390', picture: shot(4)[0]!.picture, x: 195, y: 550,
+    say: '「화면」 오른쪽 12px · 다시 쓸 수 있는 부품으로 만들기\n여백을 두세요',
+  }]))
+  expect(readings).toHaveLength(1)
+  expect(studio.answers).toHaveLength(0)
+})
+
+it('distinguishes an existing part from its containers and requests a change without editing the drawing', async () => {
+  const source = drafts[0]
+  const group = { mark: 'e3', tag: 'section', label: '메뉴', x: 20, y: 530, width: 350, height: 80 }
+  const [root, title] = answers.inspect.path.map(item => ({ ...item, y: item.y + 510 }))
+  between = async (_, body) => kindOf(body) === 'inspect'
+    ? Response.json({ status: 'confirmed', result: { path: [root, group, title] } })
+    : undefined
+  openQuestion()
+  await press('그림에 말 남기기')
+  await press('배치·부품 제안')
+  fireEvent.click(screen.getByRole('checkbox', { name: '이 부품 재사용' }))
+  const placement = screen.getByRole('combobox', { name: '그룹과 겹치는 순서' })
+  fireEvent.change(placement, { target: { value: 'front' } })
+  fireEvent.change(placement, { target: { value: 'lift' } })
+  fireEvent.keyDown(screen.getByRole('button', { name: '선택한 요소 이동' }), { key: 'ArrowUp' })
+  expect(sentPins()).toHaveLength(0)
+  await press('제안 남기기')
+  await waitFor(() => expect(sentPins()).toMatchObject([{
+    draft: 4, picture: shot(4)[0]!.picture, x: 195, y: 550,
+    say: '「화면 › 메뉴 › 느린빵」 위 1px · 그룹 밖으로 꺼내 그 그룹 바로 다음에 배치 · 「shop-title」 부품 재사용',
+  }]))
+  expect(bread.drafts[0]).toBe(source)
+  expect(studio.answers).toHaveLength(0)
 })
 
 it('never uses a replacement picture to explain a saved or unverified note', async () => {
@@ -226,6 +284,7 @@ it('keeps comments usable if the exact drawing is no longer measurable', async (
   await press('그림에 말 남기기')
   await screen.findByText(/그림이 바뀌었습니다/)
   expect(box()).toBeNull()
+  expect(screen.queryByRole('button', { name: '배치·부품 제안' })).toBeNull()
   await press('더 작게')
   await waitFor(() => expect(sentPins()).toMatchObject([{ say: '더 작게', draft: 4 }]))
 })

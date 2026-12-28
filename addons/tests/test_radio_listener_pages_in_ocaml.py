@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from models import SignalKind, TrackSource  # noqa: E402
+from models import SegmentKind, SignalKind, TrackSource  # noqa: E402
 import search  # noqa: E402
 from store import RadioStore  # noqa: E402
 import test_radio_asks_in_ocaml as asks  # noqa: E402
@@ -249,6 +249,49 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(answer.pop("error"))
         self.assertEqual(answers[0], answers[1], (page, body))
         return ours.status, answers[0]
+
+    async def test_song_notes_follow_the_broadcast_when_the_clock_and_catalogue_change(self) -> None:
+        first, intro, target, waiting = (letter * 64 for letter in "bcde")
+        earlier = pages.NOW + 30
+
+        def prepare(store: RadioStore) -> None:
+            def play(segment: str, at: float, *, words: str | None = None) -> None:
+                store.enqueue_segment(
+                    channel="night", kind=SegmentKind.TRACK if words is None else SegmentKind.VOICE,
+                    seg_id=segment, track_id=pages.LOCAL if words is None else None, duration=5,
+                    speaker="ben", speaker_name="Ben", text=words, programme_key="f" * 64,
+                    audio_file=None if words is None else "intro.mp3", now=at)
+                store.start_segment(segment, at)
+                store.finish_segment(segment, now=at + 5)
+
+            # Each start is later in the playout but earlier on the wall clock.
+            play(first, earlier)
+            play(intro, pages.NOW + 20, words="The second title.")
+            store.db.execute("UPDATE tracks SET title=? WHERE id=?", ("Second", pages.LOCAL))
+            play(target, pages.NOW + 10)
+            store.attach_intro(target, intro)
+            store.db.execute("UPDATE tracks SET artist=? WHERE id=?", ("Another", pages.LOCAL))
+            store.enqueue_segment(channel="night", seg_id=waiting, kind=SegmentKind.TRACK,
+                                  track_id=pages.LOCAL, duration=5, now=pages.NOW)
+
+        async with self.stations(prepare=prepare, replies=()) as both:
+            playlist = await both.both("GET", "/playlist?ch=night")
+            self.assertEqual(playlist.status, 200)
+            items = {item["id"]: item for item in json.loads(playlist.body)["items"]}
+            self.assertEqual(set(items), {first, target})
+            self.assertIsNone(items[target]["track"])
+            reply = await both.both("GET", f"/notes/{target}")
+            self.assertEqual(reply.status, 200)
+            body = json.loads(reply.body)
+            self.assertEqual((body["segment"], body["performer"], body["title"]), (target, "한 사람", "Second"))
+            for key in ("performer", "title"):
+                self.assertEqual(body[key], items[target][key])
+            self.assertEqual(body["story"], {"speaker": "Ben", "text": "The second title."})
+            self.assertEqual(body["plays"], {"count": 1, "recent": [{"title": "첫차", "started_at": earlier}]})
+            self.assertIsNone(body["artist"])
+            self.assertIsNone(body["cover"])
+            for unavailable in (intro, waiting):
+                self.assertEqual((await both.both("GET", f"/notes/{unavailable}")).status, 404)
 
     async def test_a_listener_looks_for_a_song(self) -> None:
         async with self.stations() as both:

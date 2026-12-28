@@ -246,6 +246,7 @@ export function mountStudio(host, bridge) {
     loop = null,
     // What the player does: it is idle, it is loading a song, or it is playing it.
     mode = 'idle',
+    pausedTick = null,
     // The song as the player gets it, until an edit changes it.
     made = null
   ui.fileMenu.onclick = (e) => {
@@ -476,6 +477,7 @@ export function mountStudio(host, bridge) {
   // The page can stand before the range that repeats, or at the end, where nothing begins any more.
   const standing = () => clamp(tick, played().startTick, played().endTick - 1)
   function seek(value, follow = true) {
+    pausedTick = null
     entry = null
     const page = first
     updateTime(value, follow)
@@ -483,6 +485,7 @@ export function mountStudio(host, bridge) {
     if (!picked.length && (view !== 'roll' || first === page)) drawRoll()
   }
   function stop(reset = true) {
+    pausedTick = null
     stopTake()
     player.stop()
     practice.stopped()
@@ -539,6 +542,7 @@ export function mountStudio(host, bridge) {
     ui.loopB.value = song.meters[0].numerator * 4 / song.meters[0].denominator
   }
   function setLoop(range) {
+    pausedTick = null
     const previous = loop?.endTick
     loop = range
     practice.loop(range)
@@ -560,13 +564,21 @@ export function mountStudio(host, bridge) {
   }
   function play() {
     if (!song || busy) return
-    if (mode !== 'idle') return stop(false)
+    if (mode !== 'idle') {
+      const paused = mode === 'playing' ? tick : null
+      stop(false)
+      pausedTick = paused
+      return
+    }
     stopTake()
     notePlayer.stop()
     // With nothing left to play it starts over.
     if (tick >= played().endTick) seek(played().startTick)
     enter('loading')
-    player.play(songMidi, wish(), standing())
+    const settings = wish()
+    const resume = pausedTick === tick
+    pausedTick = null
+    player.play(songMidi, resume ? { ...settings, countIn: false } : settings, standing())
   }
   // When a soloed track is taken away, the others are heard again.
   const soloed = () => new Set(all().map((t) => t.id).filter((id) => solo.has(id)))

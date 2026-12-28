@@ -253,6 +253,68 @@ describe('a song in the audio thread', () => {
     expect(onsets(60)).toEqual([48_000, 96_000, 120_000])
   })
 
+  it.each([0, 65])('counts full bars between fractional passes without moving the onsets at volume %s', clickVolume => {
+    const room = new Room()
+    const song = songIn(120, [meter(0, 1, 7), ...note(1, 2, 60), ...note(5, 5, 64)], {
+      repeat: { startTick: 1, endTick: 5 }, countBetween: true, countInBars: 2, visualMetronome: true,
+      speed: 73, clickVolume,
+    })
+    expect(song.countIn.end).toBe(0)
+    expect(instrumentsOf(song).some(({ bank }) => bank === 128)).toBe(clickVolume !== 0)
+    room.play(song, 1)
+    const start = begun(room)
+    // Four ticks take 200 frames. Two bars of 1/128 take 2 × 750 frames.
+    // Round the total elapsed time only once, as if playing one long line.
+    const at = (pass: number, offset: number) => start + Math.ceil((pass * 1700 + offset) * 100 / 73)
+    const passes = Array.from({ length: 10 }, (_, index) => index)
+    while (room.ear.frame < at(9, 950) + 1) room.turn()
+    const attacks = passes.map(n => at(n, 0))
+    const counts = passes.flatMap(n => [at(n, 200), at(n, 950)])
+    expect(room.struck().filter(([key]) => key !== 33)).toEqual(attacks.map(t => [60, t]))
+    expect(room.struck().filter(([key]) => key === 33)).toEqual(clickVolume ? counts.map(t => [33, t]) : [])
+    expect(room.pulses.filter(p => !p.value.counting).map(p => p.at)).toEqual(attacks)
+    expect(room.pulses.filter(p => p.value.counting).map(p => p.at)).toEqual(counts)
+    expect(room.core.where()?.frame).toBe(FRAMES_IN_TICK)
+  })
+
+  it('takes the next training speed before the first click, starting from a partial pass', () => {
+    const room = new Room()
+    room.play(songIn(160, [meter(0, 1, 7), ...note(0, 1, 60), meter(10, 2, 6)], {
+      repeat: { startTick: 0, endTick: 20 }, countBetween: true, speed: 50,
+      practice: { target: 100, step: 50, repetitions: 1 }, visualMetronome: true,
+    }, 10), 10)
+    const start = begun(room)
+    // A half pass takes 1000 frames at 50%, then 1500 to count and 2000 to play.
+    // Only now does the next count run at 100%, taking 750 frames.
+    while (room.ear.frame < start + 5300) room.turn()
+    expect(room.struck().map(([key, frame]) => [key, frame - start])).toEqual([
+      [33, 1000], [60, 2500], [33, 4500], [60, 5250],
+    ])
+    expect(room.pulses.filter(p => p.value.counting).map(p => [p.at - start, p.value.beats]))
+      .toEqual([[1000, 1], [4500, 1]])
+    expect(room.core.where()?.practice).toEqual({ speed: 100, pass: 1 })
+  })
+
+  it('silences held notes and remembers the musical start when the loop is removed during a count', () => {
+    const room = new Room()
+    const events = [meter(0, 1, 7), ...note(2, 30, 66), ...note(8, 5, 72)]
+    room.play(songIn(60, events, {
+      repeat: { startTick: 2, endTick: 6 }, countBetween: true, clickVolume: 0,
+    }), 2)
+    const start = begun(room)
+    expect(room.ear.keys()).toEqual(['0/66/100'])
+    room.turn()
+    expect(room.ear.keys()).toEqual([])
+    expect(room.core.where()?.frame).toBe(100)
+    room.core.tell({ kind: 'change', song: songIn(60, events) })
+    room.settle()
+    expect(room.ear.keys()).toEqual(['0/66/100'])
+    const [, resume] = room.struck()[1]!
+    expect(resume).toBeGreaterThanOrEqual(start + 200)
+    while (room.ear.frame < resume + 320) room.turn()
+    expect(room.struck()).toEqual([[66, start], [66, resume], [72, resume + 300]])
+  })
+
   it('goes back to the start of the repeated part, and makes it what it was there', () => {
     const room = new Room()
     room.play(songIn(100, [

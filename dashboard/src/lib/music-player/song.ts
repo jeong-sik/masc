@@ -42,7 +42,7 @@ export interface Song {
   readonly line: Line
   /** What is heard before the song begins. */
   readonly countIn: Line
-  readonly repeat: { readonly from: number; readonly upto: number } | null
+  readonly repeat: { readonly from: number; readonly upto: number; readonly between?: Line } | null
   /** In percent. */
   readonly speed: number
   readonly practice?: Practice
@@ -65,6 +65,8 @@ export interface Wish {
   readonly metronome: boolean
   /** Count before the song begins. */
   readonly countIn: boolean
+  /** Count at the tempo of the next pass, independently of starting or resuming. */
+  readonly countBetween?: boolean
   /** Percent of the normal click velocity, including the count-in. */
   readonly clickVolume?: number
   readonly countInBars?: number
@@ -208,18 +210,19 @@ const FULL_VOLUME = 100
 const MAX_COUNT_IN_BARS = 4
 
 type Clicks = Pick<Wish, 'metronome' | 'countIn'>
-type LiveClicks = Clicks & Pick<Wish, 'clickVolume' | 'countInBars' | 'visualMetronome'>
+type LiveClicks = Clicks & Pick<Wish, 'clickVolume' | 'countInBars' | 'visualMetronome' | 'countBetween'>
 
 function clickSettings(smf: Smf, { clickVolume = FULL_VOLUME, countInBars = 1, visualMetronome = false,
-  metronome, countIn }: LiveClicks) {
+  metronome, countIn, countBetween = false }: LiveClicks) {
   if (!Number.isInteger(clickVolume) || clickVolume < 0 || clickVolume > FULL_VOLUME)
     throw new Error('클릭 음량은 0~100%의 정수로 입력하세요.')
   if (!Number.isInteger(countInBars) || countInBars < 1 || countInBars > MAX_COUNT_IN_BARS)
     throw new Error('준비 박은 1~4마디로 입력하세요.')
+  if (typeof countBetween !== 'boolean') throw new Error('반복 준비 박 설정을 확인하세요.')
   if (typeof visualMetronome !== 'boolean') throw new Error('박 표시 설정을 확인하세요.')
   const musical = smf.clock.kind === 'quarter'
   const velocity = musical ? Math.round(LOUDEST * clickVolume / FULL_VOLUME) : 0
-  const port = velocity && (metronome || countIn) ? clickPort(smf.messages) : 0
+  const port = velocity && (metronome || countIn || countBetween) ? clickPort(smf.messages) : 0
   return { velocity, port, bars: countInBars, visual: musical && visualMetronome }
 }
 type ClickSettings = ReturnType<typeof clickSettings>
@@ -316,8 +319,8 @@ export function excerptClocks(song: Song) {
   }
 }
 
-function linesOf(smf: Smf, map: TempoMap, wish: LiveClicks, tick: number, excerpt: boolean) {
-  const settings = clickSettings(smf, wish)
+function linesOf(smf: Smf, map: TempoMap, wish: LiveClicks, tick: number, excerpt: boolean,
+  settings = clickSettings(smf, wish)) {
   const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
   const sound = wish.metronome && settings.velocity > 0 ? settings : null
   const pulses: PulseMark[] | undefined = settings.visual ? [] : undefined
@@ -353,23 +356,31 @@ export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: nu
       throw new Error('연습 시작과 목표 빠르기, 변화 폭, 반복 횟수를 확인하세요.')
     }
   }
-  const from = wish.repeat && map.frameAt(wish.repeat.startTick)
+  const settings = clickSettings(smf, wish.repeat ? wish : { ...wish, countBetween: false })
+  let repeat: Song['repeat'] = null
+  if (wish.repeat) {
+    const { startTick, endTick } = wish.repeat
+    const from = map.frameAt(startTick)
+    // A tick can be shorter than a frame.
+    const upto = Math.max(from + 1, map.frameAt(endTick))
+    const between = wish.countBetween && countIn(smf, map, settings, startTick, true)
+    repeat = between && between.end ? { from, upto, between } : { from, upto }
+  }
   return {
     id,
-    ...linesOf(smf, map, wish, tick, false),
-    // A tick can be shorter than a frame.
-    repeat: wish.repeat && from !== null ? { from, upto: Math.max(from + 1, map.frameAt(wish.repeat.endTick)) } : null,
+    ...linesOf(smf, map, wish, tick, false, settings),
+    repeat,
     speed,
     ...(practice && { practice }),
   }
 }
 
 /** All instruments that a song asks for, each once. */
-export function instrumentsOf({ line, countIn: before }: Song): Instrument[] {
+export function instrumentsOf({ line, repeat, countIn: before }: Song): Instrument[] {
   const uses = musicRules.uses()
   // A channel asks for the same instrument until something else is said to it, so of its notes in a row one is enough.
   const asked = new Set<number>()
-  for (const { messages } of [before, line]) {
+  for (const { messages } of repeat?.between ? [before, line, repeat.between] : [before, line]) {
     for (let at = 0; at < messages.length; at += MESSAGE) {
       const [port, status, first, second] = [messages[at]!, messages[at + 1]!, messages[at + 2]!, messages[at + 3]!]
       const channel = port * 256 + (status & 15)

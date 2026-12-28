@@ -115,6 +115,7 @@ export function writtenPractice(host, { adjust, start, fail }) {
   }
   const controls = practiceControls(ui, {
     embedded: true,
+    adjustCount: change,
     adjust() { clear(); change() },
     start() {
       if (disposed) return

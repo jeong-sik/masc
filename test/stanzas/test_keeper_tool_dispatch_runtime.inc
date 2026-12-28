@@ -8,6 +8,7 @@
    test_keeper_tool_dispatch_runtime_frozen
    test_keeper_tool_dispatch_runtime_gate
    test_keeper_tool_dispatch_runtime_publication
+   test_keeper_tool_dispatch_runtime_storage
    test_keeper_tool_dispatch_runtime_surfaces
    test_keeper_tool_dispatch_runtime_turns)
  (deps

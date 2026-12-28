@@ -228,7 +228,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const reader = useMemo(() => ({ canReadPrivate, isAdmin }), [canReadPrivate, isAdmin])
 
   const shellRef = useRef<HTMLDivElement>(null)
-  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const scroll = useTranscriptScroll()
+  const { composerRef } = scroll
   const approvalsRef = useRef<KeeperChatApprovalsHandle>(null)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [operations] = useState(createChatOperations)
@@ -251,7 +252,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const autonomous = useAutonomousTurns(keeperName, epoch, prefs.internal === 'shown' && canReadChat)
   const liveTurn = useLiveTurn(keeper, props.turnSnapshot)
   const { turn } = liveTurn
-  const scroll = useTranscriptScroll()
   const toolResults = useToolResults(keeper, scope, canReadPrivate)
   const streamHost = useMemo<AssistantStreamHost>(() => ({
     ownership: keeper.ownership,

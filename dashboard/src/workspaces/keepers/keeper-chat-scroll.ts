@@ -13,6 +13,7 @@ function atEnd(list: HTMLElement): boolean {
 export interface TranscriptScroll {
   readonly listRef: RefObject<HTMLDivElement | null>
   readonly feedRef: RefObject<HTMLDivElement | null>
+  readonly composerRef: RefObject<HTMLTextAreaElement | null>
   readonly latest: { readonly hasUnseen: boolean; readonly go: () => void } | null
   readonly onScroll: () => void
   /** The next draw goes to the end, wherever the reader is. */
@@ -34,6 +35,7 @@ interface TranscriptTail {
 export function useTranscriptScroll(): TranscriptScroll {
   const listRef = useRef<HTMLDivElement>(null)
   const feedRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   // A bookmark and the next streamed fragment can arrive in the same frame.
   // The scroll handler and the rendered control share one synchronous state.
   const reading = useSignal<Reading>('following')
@@ -91,6 +93,28 @@ export function useTranscriptScroll(): TranscriptScroll {
     }
   }, [reading])
 
+  // Replacing a selection can briefly shrink a content-sized textarea.
+  // The list gets taller, clamps its offset, then shrinks again before
+  // scroll or ResizeObserver runs. Read any pending user move first.
+  useEffect(() => {
+    const field = composerRef.current
+    if (!field) return
+    const beforeEdit = () => {
+      if (!heldPlace.current) onScroll()
+    }
+    const afterEdit = () => {
+      const list = listRef.current
+      if (!list || heldPlace.current || reading.peek() !== 'following') return
+      if (list.clientHeight > 0 && list.scrollTop !== followedTop.current) toBottom()
+    }
+    field.addEventListener('beforeinput', beforeEdit)
+    field.addEventListener('input', afterEdit)
+    return () => {
+      field.removeEventListener('beforeinput', beforeEdit)
+      field.removeEventListener('input', afterEdit)
+    }
+  }, [onScroll, reading, toBottom])
+
   const forceBottom = useCallback(() => {
     forced.current = true
   }, [])
@@ -140,7 +164,7 @@ export function useTranscriptScroll(): TranscriptScroll {
   }, [reading, toBottom])
 
   const latest = reading.value === 'following' ? null : { hasUnseen: reading.value === 'unseen', go }
-  return { listRef, feedRef, latest, onScroll, forceBottom, holdPlace, releasePlace, reset, follow }
+  return { listRef, feedRef, composerRef, latest, onScroll, forceBottom, holdPlace, releasePlace, reset, follow }
 }
 
 export function useFollowTail({ follow }: TranscriptScroll, { signature, rowCount, isLoading }: TranscriptTail): void {

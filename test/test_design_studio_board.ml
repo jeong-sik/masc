@@ -551,6 +551,62 @@ let private_element_sources ~sw folder =
   clean (does run "design_read" private_button).text;
   is "parent retained" true (links restarted 1 "e1" = parent)
 
+let private_flows ~sw folder =
+  let run = two_drafts ~sw folder in
+  let target = `Assoc [ "kind", string "id"; "id", string "menu" ] in
+  let name = "메뉴 선택" and words = "이 화면에 가격도 적어 주세요" in
+  let body destination comment =
+    `Assoc [ "format", string "masc.design-flow/v1"; "design", string "slow-bread";
+             "draft", `Int 1; "frame", string "390"; "name", string name;
+             "steps", `List [
+               `Assoc [ "kind", string "open"; "target", target; "label", string "펼치기" ];
+               `Assoc [ "kind", string "go"; "target", target; "label", string "고르기";
+                        "to", `Int destination; "motion", string "slide"; "comment", string comment ] ] ] in
+  let change previous flow = [ "previous", `Int previous; "flow", flow ] in
+  let save previous flow =
+    let result = confirms Call.May_change run Argument_shape.anything "save_flow" (change previous flow) in
+    get "revision" result in
+  let refused fields =
+    let status, _, effect = operates run (action "save_flow" fields) in
+    check "rejected" "failed_before_effect" status;
+    is "no effect" true (effect = Some Call.Reads_only) in
+  let first = body 2 words and second = body 2 "가격은 이미 나옵니다" in
+  refused (change 0 (body 3 words));
+  refused (change 0 (`Assoc [ "format", string "other" ]));
+  is "new" true (save 0 first = `Int 1);
+  is "same change after a lost answer" true (save 0 first = `Int 1);
+  refused (change 0 second);
+  let reader enabled =
+    ignore (changes run Argument_shape.(closed Board.readers) "reader"
+              [ "keeper", string "sign-painter"; "enabled", `Bool enabled ] : string list) in
+  let read address = [ "of", string address; "what", string "flows" ] in
+  let as_guest () = call ~keeper:"sign-painter" run "design_read" (read "slow-bread/1") in
+  let as_writer () = call ~keeper:"sign-painter" run "design_flow" (change 1 second) in
+  is "closed" true (as_guest ()).refused;
+  is "cannot change" true (as_writer ()).refused;
+  reader true;
+  has (as_guest ()).text words;
+  is "shared Keeper can save" false (as_writer ()).refused;
+  reader false;
+  is "revoked" true (as_guest ()).refused;
+  is "even a retry needs access" true (as_writer ()).refused;
+  refused (change 0 first);
+  let again = start ~sw folder in
+  let index draft =
+    reads again Argument_shape.anything "flows" (show [ "draft", `Int draft ]) |> get "entries" |> list_of in
+  is "another draft" true (index 2 = []);
+  is "no writes from refusals or retries" true (List.map (get "revision") (index 1) = [ `Int 2; `Int 1 ]);
+  let one revision =
+    reads again Argument_shape.anything "flow"
+      (show [ "draft", `Int 1; "name", string name; "revision", `Int revision ]) |> get "flow" in
+  is "both revisions survive restart" true (one 1 = first && one 2 = second);
+  let public = does again "design_release" [ "draft", string "slow-bread/1" ] in
+  List.iter (fun (_, bytes) -> is "no comments in release" false
+      (String_util.contains_substring bytes words)) public.files;
+  List.iter (fun fields ->
+      is "release does not reveal flows" true (call ~keeper:"stranger" again "design_read" fields).refused)
+    [ read "slow-bread@1.0.0"; ("find", string words) :: read "slow-bread@1.0.0" ]
+
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
@@ -607,4 +663,5 @@ let () =
       test "can write a lot" the_longest_words_have_room;
       test "shares an implementation on one draft" implementation_belongs_to_one_draft;
       test "keeps product code links with their private element" private_element_sources;
+      test "records private flow versions between the board and Keepers" private_flows;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

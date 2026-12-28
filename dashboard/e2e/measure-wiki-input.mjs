@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright'
-import { build, preview } from 'vite'
+import { build, loadConfigFromFile, preview } from 'vite'
 
 const previous = await readFile('e2e/wiki-previous-hook.ts.txt', 'utf8')
 const hook = resolve('src/workspaces/knowledge/use-wiki-comparison.ts')
@@ -32,10 +32,12 @@ try {
       }
     }
     const outDir = await mkdtemp(join(tmpdir(), 'wiki-edit-'))
-    const config = { configFile: false, publicDir: false, logLevel: 'error', build: {
+    const settings = await loadConfigFromFile({ command: 'build', mode: 'test' }, resolve('vitest.config.ts'))
+    assert.ok(settings?.config.define && settings.config.plugins)
+    const config = { configFile: false, publicDir: false, logLevel: 'error', define: settings.config.define, build: {
       outDir, target: 'es2022', rollupOptions: { input: resolve('e2e/measure-wiki-input.html') },
     } }
-    await build({ ...config, plugins: [source] })
+    await build({ ...config, plugins: [source, ...settings.config.plugins] })
     assert.equal(replaced, mode === 'before')
     const assets = await readdir(join(outDir, 'assets'))
     const worker = assets.find(name => name.startsWith('wiki-diff-worker-'))
@@ -65,7 +67,10 @@ try {
           }
           const errors = []
           let workers = 0
-          page.on('pageerror', error => errors.push(error.name))
+          page.on('pageerror', error => {
+            errors.push(error.name)
+            console.error('Wiki page error', error.message, error.stack?.slice(0, 512))
+          })
           page.on('worker', worker => {
             if (worker.url().endsWith(workerPaths.get(mode))) workers++
           })
@@ -143,6 +148,9 @@ try {
           }
           const series = await page.evaluate(() => window.receipt.series)
           console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode, round, series, browser: browser.version(), workers, layout, style, script, ...state }))
+        } catch (error) {
+          console.error('Wiki probe input', { shape, mode, position, hide, round })
+          throw error
         } finally {
           await context.close()
         }

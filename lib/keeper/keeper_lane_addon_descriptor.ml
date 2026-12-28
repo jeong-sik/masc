@@ -21,6 +21,15 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   let tool = export.tool in
   let id = "lane-addon:" ^ Agent_core_sha256.(to_hex (digest_string
     (Yojson.Safe.to_string (`List [`String export.instance_id; `String tool.name])))) in
+  (* The mark of a stored file is for masc. A provider may refuse a whole request
+     for one word of a schema that it does not know, so what a model reads of a
+     marked tool goes without it. A worker whose marks are wrong was never
+     started. *)
+  let input_schema =
+    match Lane_addon_stored_file.of_input_schema tool.input_schema with
+    | Ok (_ :: _, unmarked) -> unmarked
+    | Ok ([], (_ : Yojson.Safe.t)) | Error (_ : string) -> tool.input_schema
+  in
   let descriptor = { id
   ; capability_id = id
   ; keeper_model_projection = Preferred_public_name
@@ -28,8 +37,8 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   ; public_name = tool.name
   ; internal_name = tool.name
   ; description = Option.value ~default:"" tool.description
-  ; input_schema = tool.input_schema
-  ; schema_check = check_input_schema ~tool_name:tool.name tool.input_schema
+  ; input_schema
+  ; schema_check = check_input_schema ~tool_name:tool.name input_schema
   ; model_output_projection = Tool_output.default_model_projection
   ; execution = Ordinary Serial
   ; policy = { readonly_of_input = (fun _ -> None); readonly_hint = None;

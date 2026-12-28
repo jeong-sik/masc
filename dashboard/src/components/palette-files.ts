@@ -173,7 +173,7 @@ export function PaletteFiles() {
         ko: '브라우저에 화면 설정을 저장하지 못했습니다. 새로고침하면 선택이 사라집니다.',
         en: 'Could not save your appearance settings. Your selection will be lost on reload.',
       })}</p>`}
-      <span className="dl-file-notice" role="status">${notice(feedback, files)}</span>
+      <span className="dl-file-notice" aria-live="polite" aria-atomic="true">${notice(feedback, files)}</span>
       ${files.map(fileRow)}
     </details>
   `

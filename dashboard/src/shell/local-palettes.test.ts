@@ -177,7 +177,9 @@ describe('local palettes', () => {
     render(h(AppearancePanel, {}))
     fireEvent.click(screen.getByText('내 팔레트'))
     const input = screen.getByLabelText('팔레트 가져오기')
-    const library = within(input.closest('details')!)
+    const details = input.closest('details')!
+    const library = within(details)
+    const status = details.querySelector('[aria-live="polite"]')!
     const current = () => library.getByRole('group', { current: true })
     const ocean = current()
     const file = { size: 240, text: async () => JSON.stringify(twin) }
@@ -185,7 +187,6 @@ describe('local palettes', () => {
     const paper = await library.findByRole('group', { name: '심해 · paper', current: true })
     expect(current()).toBe(paper)
     expect(root.dataset.localPalette).toBe(day.id)
-    const status = library.getByRole('status')
     const added = status.textContent
     expect(added).toContain(twin.id)
     fireEvent.click(screen.getByRole('button', { name: '심해 · ocean', pressed: false }))
@@ -220,20 +221,22 @@ describe('local palettes', () => {
     render(h(AppearancePanel, {}))
     fireEvent.click(screen.getByText('내 팔레트'))
     const input = screen.getByLabelText('팔레트 가져오기')
-    const library = within(input.closest('details')!)
+    const details = input.closest('details')!
+    const library = within(details)
+    const status = details.querySelector('[aria-live="polite"]')!
     const file = { size: 240, text: async () => JSON.stringify(night) }
     fireEvent.change(input, { target: { files: [file] } })
     const row = await library.findByRole('group', { name: '심해 · ocean', current: true })
     fireEvent.click(within(row).getByRole('button', { name: '삭제' }))
     expect(within(row).getByRole('button', { name: '삭제 확인' })).toBeTruthy()
-    expect(library.getByRole('status').textContent).toContain(night.id)
+    expect(status.textContent).toContain(night.id)
     const replacement = { ...day, name: night.name, id: night.id }
     act(() => {
       localStorage.setItem('masc:palette:v1:ocean', JSON.stringify(replacement))
       window.dispatchEvent(new StorageEvent('storage', { key: 'masc:palette:v1:ocean' }))
     })
     expect(library.queryByRole('button', { name: '삭제 확인' })).toBeNull()
-    expect(library.getByRole('status').textContent).toBe('')
+    expect(status.textContent).toBe('')
     expect(library.getByRole('group', { name: '심해 · ocean', current: true })).toBe(row)
     expect(root.dataset.dashboardLook).toBe(replacement.base)
     expect(saved().palettes).toEqual([replacement])

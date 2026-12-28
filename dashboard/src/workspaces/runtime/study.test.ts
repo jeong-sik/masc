@@ -249,12 +249,13 @@ describe('an operator in another workspace tab', () => {
   it('keeps the same written answer, selection and working document through pinning, focus and a phone resize', async () => {
     open = [{ ...quiz, questions: [quiz.questions[1]] }]
     const view = render(html`<${StudyHost}><textarea aria-label="작업 메모" /><//>`)
-    const note = view.getByRole<HTMLTextAreaElement>('textbox', { name: '작업 메모' })
+    const note = view.getByRole('textbox', { name: '작업 메모' })
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error('Missing workspace note')
     fireEvent.click(await view.findByRole('button', { name: '나중에' }))
     fireEvent.click(view.getByRole('button', { name: '미룬 퀴즈 열기' }))
     const panel = await view.findByRole('dialog')
     const quizView = within(panel)
-    const press = (name: string) => fireEvent.click(quizView.getByRole('button', { name, exact: true }))
+    const press = (name: string) => fireEvent.click(quizView.getByRole('button', { name }))
     const text = quizView.getByRole<HTMLTextAreaElement>('textbox')
     expect(panel.hasAttribute('aria-modal')).toBe(false)
     fireEvent.input(text, { target: { value: '기억과 작업을 연결' } })

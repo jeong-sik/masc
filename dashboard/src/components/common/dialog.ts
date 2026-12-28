@@ -36,19 +36,35 @@ const PANEL_BASE =
 
 // React preserves this relationship even when a preview portals to the body.
 const ParentPanel = createContext<RefObject<HTMLElement | null> | null>(null)
-const dialogs: { panel: HTMLElement; parent: HTMLElement | null; opener: HTMLElement | null }[] = []
-let previousOverflow = ''
+const dialogs: { panel: HTMLElement; parent: HTMLElement | null; opener: HTMLElement | null; modal: boolean }[] = []
+let previousOverflow: string | null = null
 
-function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement, origin: HTMLElement | null) {
-  if (!dialogs.length) {
+function topModal() {
+  for (let i = dialogs.length - 1; i >= 0; i--) {
+    const entry = dialogs[i]
+    if (entry?.modal) return entry
+  }
+  return null
+}
+
+function syncScrollLock() {
+  if (topModal()) {
+    if (previousOverflow !== null) return
     previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
+  } else if (previousOverflow !== null) {
+    document.body.style.overflow = previousOverflow
+    previousOverflow = null
   }
+}
+
+function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement) {
   // If both mount in one commit, the child's effect runs first. Insert the
   // parent underneath it and preserve the original external return target.
   const childIndex = dialogs.findIndex(dialog => dialog.parent === panel)
   const child = dialogs[childIndex]
-  const entry = { panel, parent, opener: child ? child.opener : origin }
+  const opener = child ? child.opener : deepestActiveElement()
+  const entry = { panel, parent, opener: opener instanceof HTMLElement ? opener : null, modal: false }
   if (child) {
     child.opener = initial
     dialogs.splice(childIndex, 0, entry)
@@ -58,18 +74,17 @@ function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial:
   return () => {
     const index = dialogs.indexOf(entry)
     if (index < 0) return
+    const active = topModal() === entry
     dialogs.splice(index, 1)
+    syncScrollLock()
     const next = dialogs[index]
-    if (next) {
-      // An underlying dialog disappeared. Keep focus in the current one.
+    if (next && (next.parent === panel || panel.contains(next.opener))) {
+      // An underlying dialog disappeared. Return through its opener instead.
       next.opener = entry.opener
-      return
     }
 
-    const parent = dialogs.at(-1)?.panel
-    if (!parent) document.body.style.overflow = previousOverflow
-    // Switching back to a side panel is not a dismissal.
-    if (panel.isConnected && !panel.hasAttribute('aria-modal')) return
+    const parent = topModal()?.panel
+    if (entry.modal ? !active : parent || document.activeElement !== document.body) return
     if (entry.opener?.isConnected && (!parent || parent.contains(entry.opener))) entry.opener.focus()
     if (parent && !parent.contains(document.activeElement)) parent.focus()
   }
@@ -87,7 +102,6 @@ export function DialogOverlay({
 }: DialogOverlayProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const parentPanel = useContext(ParentPanel)
-  const opener = useRef<HTMLElement | null>(null)
 
   // closed→open transition on mount. Without this dance the dialog
   // mounts at `open` and the consumer's transition has no `from` state.
@@ -111,17 +125,13 @@ export function DialogOverlay({
   useEffect(() => {
     const panel = panelRef.current
     if (!panel) return
-    const active = deepestActiveElement()
-    const alreadyInside = panel.contains(active)
-    if (!alreadyInside && active instanceof HTMLElement) opener.current = active
-    const initial = getInitialFocus() ?? panel
-    const unregister = modal ? registerDialog(panel, parentPanel?.current ?? null, initial, opener.current) : null
-    if (!modal && !alreadyInside && !dialogs.length) initial.focus()
+    const unregister = registerDialog(panel, parentPanel?.current ?? null, getInitialFocus() ?? panel)
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isDismissEscape(event)) return
       const target = event.target instanceof Element ? event.target : document.activeElement
       // Escape in another editor belongs to that editor.
-      if (modal ? dialogs.at(-1)?.panel !== panel : dialogs.length > 0 || !panel.contains(target)) return
+      const top = topModal()
+      if (top ? top.panel !== panel : !panel.contains(target)) return
       const owner = target?.closest('[role="dialog"][aria-modal="true"], dialog[open]')
       if (owner && owner !== panel) return
       event.preventDefault()
@@ -130,19 +140,29 @@ export function DialogOverlay({
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      if (unregister) unregister()
-      else if (!panel.isConnected && document.activeElement === document.body && !dialogs.length) {
-        opener.current?.focus()
-      }
+      unregister()
     }
-  }, [parentPanel, modal])
+  }, [parentPanel])
+
+  // A resize may make a drawer modal while a picker opened later is
+  // still above it. Keep that order and only change the scroll and Tab scope.
+  useEffect(() => {
+    const entry = dialogs.find(dialog => dialog.panel === panelRef.current)
+    if (!entry) return
+    const openingSide = !modal && !entry.modal
+    entry.modal = modal
+    syncScrollLock()
+    if (openingSide && !topModal() && !entry.panel.contains(deepestActiveElement())) {
+      (getInitialFocus() ?? entry.panel).focus()
+    }
+  }, [modal, parentPanel])
 
   // Capture the return target above before the scope moves focus inside.
   useFocusScope({
     active: modal,
     containerRef: panelRef,
     restoreFocus: false,
-    initialFocus: () => dialogs.at(-1)?.panel === panelRef.current && !panelRef.current?.contains(deepestActiveElement())
+    initialFocus: () => topModal()?.panel === panelRef.current && !panelRef.current?.contains(deepestActiveElement())
       ? initialFocusRef?.current ?? panelRef.current
       : null,
   })
@@ -174,7 +194,7 @@ export function DialogOverlay({
         tabIndex=${-1}
         data-state=${state}
       >
-        <${ParentPanel.Provider} value=${modal ? panelRef : parentPanel}>${children}<//>
+        <${ParentPanel.Provider} value=${panelRef}>${children}<//>
       </div>
     </div>
   `

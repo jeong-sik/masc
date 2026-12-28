@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { waitForColours } from './theme-inspection.mjs'
+import { resizeDashboard, waitForColours } from './theme-inspection.mjs'
 
 async function geometry(panel) {
   await waitForColours(panel)
@@ -47,6 +47,20 @@ export async function checkStudyLayout({ page, mobile, panel, picked, filter, ca
     const restored = await geometry(panel)
     assert.equal(restored.workWidth, pinned.workWidth)
     await press('고정 풀기')
+    // The picker is a separate portal. Resizing the panel underneath it
+    // should not take the next keystroke or re-open the workspace early.
+    const desktop = page.viewportSize()
+    await page.locator('.dl-trigger').click()
+    const picker = page.locator('.dl-gallery')
+    await picker.locator(':focus').waitFor()
+    await resizeDashboard(page, { width: 390, height: 844 })
+    await panel.getByRole('button', { name: '퀴즈 크게 보기' }).waitFor()
+    assert(await picker.evaluate(el => el.contains(document.activeElement)))
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'detached' })
+    assert(await panel.evaluate(el => el.contains(document.activeElement)))
+    await resizeDashboard(page, desktop)
+    await panel.getByRole('button', { name: '사이드바에 고정' }).waitFor()
   }
   assert.deepEqual(await geometry(panel), first)
   assert(await picked.evaluate((el, prior) => el === prior && el.getAttribute('aria-pressed') === 'true', original))

@@ -195,6 +195,43 @@ describe('DialogOverlay behavior', () => {
     inner.remove()
   })
 
+  it('does not move a resized side panel above an independent picker', () => {
+    const closePanel = vi.fn()
+    const closePicker = vi.fn()
+    const side = (modal: boolean) => html`
+      <${DialogOverlay} modal=${modal} labelledBy="side" onClose=${closePanel}>
+        <h2 id="side">Study</h2><textarea aria-label="Draft" />
+      <//>
+    `
+    outsideButton.focus()
+    const view = render(side(false), { container })
+    const draft = view.getByLabelText('Draft')
+    outsideButton.focus()
+    const picker = render(html`
+      <${DialogOverlay} labelledBy="look" onClose=${closePicker}>
+        <h2 id="look">Picture</h2><button>Ink</button>
+      <//>
+    `)
+    const ink = picker.getByRole('button', { name: 'Ink' })
+    ink.focus()
+    view.rerender(side(true))
+    expect(document.activeElement).toBe(ink)
+    fireEvent.keyDown(ink, { key: 'Escape' })
+    expect(closePicker).toHaveBeenCalledTimes(1)
+    expect(closePanel).not.toHaveBeenCalled()
+    picker.unmount()
+    expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    expect(document.body.style.overflow).toBe('hidden')
+    draft.focus()
+    view.rerender(side(false))
+    expect(document.body.style.overflow).toBe('')
+    expect(document.activeElement).toBe(draft)
+    fireEvent.keyDown(draft, { key: 'Escape' })
+    expect(closePanel).toHaveBeenCalledTimes(1)
+    view.rerender(null)
+    expect(document.activeElement).toBe(outsideButton)
+  })
+
   it('dismisses only the newest dialog even when its parent receives new props', async () => {
     const oldClose = vi.fn()
     const newClose = vi.fn()

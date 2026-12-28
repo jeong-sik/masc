@@ -718,10 +718,12 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     const select = 'World Memory 공유 항목 선택'
     fireEvent.click(await view.findByRole('button', { name: select }))
     expect(view.queryByRole('button', { name: 'Task 선택' })).toBeNull()
-    const kind = view.getByRole<HTMLSelectElement>('combobox', { name: '기록 권한 종류' })
+    const kind = view.getByRole('combobox', { name: '기록 권한 종류' })
+    const source = view.getByLabelText('기록 권한 id')
+    if (!(kind instanceof HTMLSelectElement && source instanceof HTMLInputElement)) throw new Error('Missing grant fields')
     expect(document.activeElement).toBe(kind)
     expect(kind.value).toBe('world_memory')
-    expect(view.getByLabelText<HTMLInputElement>('기록 권한 id').value).toBe(grant.source_id)
+    expect(source.value).toBe(grant.source_id)
     expect(posts).toEqual([])
     revision = 'changed'
     const save = view.getByRole('button', { name: '권한 추가' })

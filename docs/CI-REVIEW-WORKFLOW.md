@@ -94,6 +94,21 @@ lower layers. The payload's `stack.base.sha` can also predate this merge and
 remains the comparison point for other or unnamed targets. Lower layers
 skip selection and execution. A layer split out for independent delivery
 needs a fresh selection against its own base to obtain a standalone result.
+
+GitHub can open several PRs before it registers their stack. On the first
+attempt of a same-repository opening against a feature branch, the selector
+can look up the PR once. If the head and base still match and the PR is now
+the top of a stack targeting main, it checks the complete merge history
+above. A plain two-parent PR merge directly onto its base keeps its own diff.
+
+An opening without stack metadata still selects its own checks. A lower
+layer only shares the top's type, proof, dashboard, engine, OCaml test and
+AlphaTex jobs when the top's `changes` job has succeeded for the same ordered
+list of layer heads. The job summary links to that run. The top can still
+fail its checks. Review its final result before merging the stack. Missing
+evidence, an API error, a changed layer or a retry leaves the local selection
+in place. A new bottom PR against main still uses ordinary PR selection.
+
 The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
 workflow inputs selected by `pr_source_changes.py`. They also support manual

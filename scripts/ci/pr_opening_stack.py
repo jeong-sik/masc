@@ -145,7 +145,7 @@ def coverage(env: Mapping[str, str], number: int, read_api: Read) -> int | None:
     if len(jobs) != natural(listing.get("total_count")) or len(selected) != 1:
         return None
     job = selected[0]
-    if (job.get("status"), job.get("conclusion")) not in (("in_progress", None), ("completed", "success")):
+    if job.get("status") != "completed" or job.get("conclusion") != "success":
         return None
     name = f"Compared stack {selection_key(number, tips)}"
     if any(step.get("name") == name and step.get("status") == "completed"

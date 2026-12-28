@@ -10,8 +10,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT))
-from scripts.ci import pr_opening_stack as opening  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts"))
+from ci import pr_opening_stack as opening  # noqa: E402
 
 REPO = "example/project"
 STACK = 17
@@ -114,7 +114,8 @@ class Opening(unittest.TestCase):
         }
         key = opening.selection_key(STACK, [BOTTOM, MIDDLE, TIP])
         self.step: opening.Row = {"name": "Compared stack " + key, "status": "completed", "conclusion": "success"}
-        self.job: opening.Row = {"name": "changes", "status": "in_progress", "steps": [self.step]}
+        self.job: opening.Row = {"name": "changes", "status": "completed", "conclusion": "success",
+                                 "steps": [self.step]}
 
     def read(self, endpoint: str) -> opening.Row:
         if endpoint == "stacks/17":
@@ -136,7 +137,11 @@ class Opening(unittest.TestCase):
 
     def test_only_a_successful_comparison_for_these_heads_covers_the_lower_layer(self) -> None:
         self.assertEqual(opening.coverage(self.env, STACK, self.read), RUN)
-        self.job = {**self.job, "status": "completed", "conclusion": "success"}
+        successful = self.job
+        for state, result in (("in_progress", None), ("completed", "failure"), ("completed", "cancelled")):
+            self.job = {**successful, "status": state, "conclusion": result}
+            self.assertIsNone(opening.coverage(self.env, STACK, self.read))
+        self.job = successful
         self.run_row = {**self.run_row, "status": "completed", "conclusion": "success"}
         self.assertEqual(opening.coverage(self.env, STACK, self.read), RUN)
         for change in ({"name": "Compared stack " + opening.selection_key(STACK, [MIDDLE, BOTTOM, TIP])},
@@ -160,6 +165,10 @@ class Opening(unittest.TestCase):
         for segment in ("stacks/", "actions/workflows/", "actions/runs/"):
             self.assertIsNone(opening.coverage(self.env, STACK,
                                                lambda path: {} if path.startswith(segment) else self.read(path)))
+        for segment in ("actions/workflows/", "actions/runs/"):
+            self.assertIsNone(opening.coverage(
+                self.env, STACK, lambda path: {**self.read(path), "total_count": 150}
+                if path.startswith(segment) else self.read(path)))
 
 
 if __name__ == "__main__":

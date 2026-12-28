@@ -69,6 +69,7 @@ max_reply_bytes = 524288
 [interface]
 presentation = '''{"description":"방송을 듣고 신청곡과 사연을 보냅니다. 채널별 편성과 송출 상태를 확인합니다.","readings":[
   {"lane_id":"radio/air","path":["receiver_url"],"label":"이 기기에서 라디오 열기","format":"url"},
+  {"lane_id":"radio/air","path":["studio_url"],"label":"방송국 콘솔 열기","format":"url"},
   {"lane_id":"radio/air","path":["mode"],"label":"Mode","format":"text"},
   {"lane_id":"radio/air","path":["channels_active"],"label":"Active channels","format":"number"},
   {"lane_id":"radio/air","path":["playing_segments"],"label":"On air","format":"number"},

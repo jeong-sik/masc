@@ -1,0 +1,32 @@
+#studio-tools {
+  margin-top: 12px;
+  padding: 10px 0;
+  border-block: 1px solid var(--line);
+  font-size: .88rem;
+}
+#studio-tools > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  justify-content: space-between;
+}
+#studio-screen {
+  display: block;
+  border-radius: 9px;
+  width: 100%;
+  height: auto;
+  margin-bottom: 10px;
+  background: var(--sunken);
+}
+#studio-watch {
+  min-height: 42px;
+  color: var(--accent);
+}
+#studio-watch[aria-pressed="true"] { border-color: currentColor; }
+#studio-link {
+  padding: 9px 0;
+  color: var(--text);
+  text-underline-offset: 4px;
+}
+#studio-message { margin: 6px 0 0; color: var(--muted); }

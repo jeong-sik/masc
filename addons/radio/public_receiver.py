@@ -493,6 +493,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
 
         headers = [(k, v) for k, v in req.headers.items() if k.lower() in REQUEST_HEADERS]
         headers.append(("Host", authority))
+        # Even when this relay has a loopback address, it is not a direct
+        # studio or voice browser. Only the relay can supply this header.
+        headers.append(("X-Forwarded-Host", authority))
         body = None
         if req.can_read_body:
             try:

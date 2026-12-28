@@ -52,10 +52,11 @@ from models import (
     spotify_track_uri,
     video_id,
 )
-from receiver_version import PAGE_HEADER, ReceiverWatch, package_headers, site_digest
+from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
 import replay
 import request_inbox
 import song_notes
+import studio
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
 from song_rotation import expand
@@ -314,6 +315,7 @@ def build_app(
     interval_checks: IntervalChecks | None = None,
     receiver: ReceiverWatch | None = None,
     notes: song_notes.NotesShelf | None = None,
+    studio_enabled: bool = True,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
     # The page this package serves. A public receiver holding its own copy
@@ -523,8 +525,11 @@ def build_app(
 
     app = web.Application(middlewares=[security_middleware], client_max_size=MAX_JSON_BODY)
     broadcaster = EventBroadcaster(max_subscribers=MAX_SSE_SUBSCRIBERS, max_per_client=MAX_SSE_PER_IP)
+    studios: studio.Studios | None = None
 
     def _on_air_change(ch_id: str | None, reason: str, category: str = "playback", data: dict | None = None) -> None:
+        if studios is not None:
+            studios.changed(ch_id)
         broadcaster.publish(ch_id, reason, category=category, data=data, now=float(air.clock()))
 
     air.add_change_listener(_on_air_change)
@@ -600,6 +605,22 @@ def build_app(
                     "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP",
                 )))
 
+    def studio_receiver(request: web.Request) -> bool:
+        # A browser using a loopback alias cannot open a socket for the
+        # configured origin. Offer the console only at that origin.
+        return direct_receiver(request) and request.host.lower() == parsed_allowed.netloc
+
+    def studio_programme(cid: str) -> studio.Programme:
+        resolve_channel_id(cid, require_enabled=True)
+        return studio.programme(config.station.name, cid, air.public_on_air(cid), _public_stage_cue(cid))
+
+    if local_live and studio_enabled:
+        studios = studio.install(
+            app, origin=origin_norm, direct=studio_receiver, read=studio_programme,
+            file=_read_static_safe, resolve=lambda raw: resolve_channel_id(raw, require_enabled=True),
+            clock=lambda: float(air.clock()),
+        )
+
     async def handle_live_session(request: web.Request) -> web.Response:
         if not direct_receiver(request):
             raise web.HTTPNotFound()
@@ -629,6 +650,8 @@ def build_app(
 
     async def handle_station(request: web.Request) -> web.Response:
         local_features: dict[str, str] = {}
+        if studios is not None and studio_receiver(request):
+            local_features["studio"] = STUDIO_PATH
         if direct_receiver(request):
             voice = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
             if isinstance(voice, live_voice.Settings):
@@ -1978,6 +2001,7 @@ async def start_web_servers(
             store, config, search, air,
             allowed_origin=origin,
             local_only=parsed_origin.hostname in (LOOPBACK, "localhost", "::1"),
+            studio_enabled=not local_port or local_port == port,
             hub=hub,
             apple_token_file=apple_token_file,
             spotify=spotify,

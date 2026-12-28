@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/dial.css">
   <link rel="stylesheet" href="/request_inbox.css">
   <link rel="stylesheet" href="/live.css">
+  <link rel="stylesheet" href="/studio_watch.css">
 </head>
 <body>
   <main class="shell">
@@ -33,6 +34,15 @@
           </header>
 
           <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
+
+          <div id="studio-tools" hidden>
+            <canvas id="studio-screen" width="960" height="540" hidden></canvas>
+            <div>
+              <button id="studio-watch" type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Watch video</button>
+              <a id="studio-link" target="_blank" rel="noopener noreferrer">Station studio ↗</a>
+            </div>
+            <p id="studio-message" role="status" hidden></p>
+          </div>
 
           <div class="now-playing">
             <div class="np-meta">
@@ -466,6 +476,7 @@
   <script src="/youtube_frame.js" defer></script>
   <script src="/youtube_player.js" defer></script>
   <script src="/mini.js" defer></script>
+  <script src="/studio_watch.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/report.js" defer></script>
   <script src="/nacre.js" defer></script>

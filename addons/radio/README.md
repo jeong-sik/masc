@@ -808,6 +808,42 @@ for wording or `reselect` with feedback to return a presenter's song. To replace
 `radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
 and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
 
+## Live video on the station computer
+
+Open **Lanes → Add-on → Radio → 방송국 콘솔 열기** in MASC on the
+station computer. You can also choose **Station studio** in the local
+receiver. The studio is available on the station's private browser origin
+while its HTTP server is listening. The public receiver does not relay it.
+
+1. Select a channel and a scene. Preview draws a rainy city, a coast at
+   sunrise or a turntable with the station's current public title and speaker.
+   **Make a 10s clip** records the preview canvas locally. Keep this tab
+   visible until **Download video** appears. The browser chooses WebM or MP4.
+   Changing channels cancels the export. File export needs MediaRecorder.
+2. **Start local video** sends that scene to receivers on this computer.
+   A second console can preview but cannot take over an active output.
+   Selecting another scene changes only the preview. **Switch to preview**
+   puts the selection on the output.
+3. **Open receiving window** opens a separate receiver. Another browser
+   on this computer can use **Watch video** on the same channel. The console
+   counts a screen after it draws a picture. Audio stays under **Tune In**
+   and **Stop** in each receiver. **Audio only** closes that screen's video.
+4. **Stop video**, choosing another channel in the console or closing the
+   console ends this video feed. Restart it explicitly after a disconnect.
+   These actions never queue, skip, or pause a radio segment.
+
+The Python worker serves `/studio` and `/studio/status` locally.
+`/studio/publish` and `/studio/watch` require same-origin WebSockets.
+The browser draws and encodes a silent 960 × 540 JPEG sequence. The worker
+asks for one picture at a time, up to 12 per second, and retains only the
+current frame in memory. Slow screens skip old frames. A playout change
+invalidates a pending picture. This path does not capture the microphone,
+camera, player media or screen. It uses no external generation service.
+
+For a disposable station and two isolated browser profiles, install the
+radio web test dependencies and dashboard Playwright with Chromium. Run
+`python3 -B addons/tests/radio_studio_browser.py --screens <directory>`.
+
 ## Private voice on the local receiver
 
 On the Mac running the station, open the local MASC Dashboard. Choose

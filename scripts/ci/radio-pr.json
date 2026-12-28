@@ -7,7 +7,8 @@
     "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_song_notes.py",
     "addons/tests/test_radio_song_cards.py",
-    "addons/tests/test_radio_show_songs.py"
+    "addons/tests/test_radio_show_songs.py",
+    "addons/tests/test_radio_studio.py"
   ],
   "programs": [
     "addons/tests/test_radio_recording_decider.py",

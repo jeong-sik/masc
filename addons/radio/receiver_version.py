@@ -18,6 +18,7 @@ from types import ModuleType
 from typing import Literal
 
 LOG = logging.getLogger("radio.receiver_version")
+STUDIO_PATH = "/studio"
 # The worker names the page it serves on each schedule answer, so a
 # receiver holding its own copy can follow a publish.
 PAGE_HEADER = "X-Radio-Site"
@@ -180,7 +181,9 @@ class ReceiverWatch:
         self.last = (report, page, own)
 
     def fields(self, now: float) -> dict[str, str | int]:
-        page = {"receiver_url": self.local_page} if self.local_page is not None else {}
+        page = ({"receiver_url": self.local_page,
+                 "studio_url": self.local_page.removesuffix("/") + STUDIO_PATH}
+                if self.local_page is not None else {})
         return {**page, **self._relay_fields(now)}
 
     def _relay_fields(self, now: float) -> dict[str, Match | int]:

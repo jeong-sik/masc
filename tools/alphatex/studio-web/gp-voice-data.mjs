@@ -1,15 +1,18 @@
 import { meter, checkTuning } from './ascii-tab-values.mjs'
 import { durations } from './gp-rhythm.mjs'
-import { integer } from './gp-tree.mjs'
+import { integer, scoreText } from './gp-tree.mjs'
 import { minStrings, maxStrings } from './gp-transpose-instrument.mjs'
 import { slideNeedsTarget, writtenDuration } from './gp-beat-check.mjs'
 import { checkArticulation } from './gp-voice-marks.mjs'
+import { checkedBpm, tempoUnits } from './gp-measures.mjs'
+import { offsetIn } from '../score-mix.mjs'
 
 // This is an explicitly pasted text fragment. Bound the input before
 // parsing it or expanding a beat into score objects and GPIF rows.
 export const maxPassageText = 1024 * 1024
 export const format = 'masc.gp.voice'
 export const partsFormat = 'masc.gp.parts'
+export const partsVersion = 3
 export const version = 2
 const lengths = new Set(Object.keys(durations).map(writtenDuration))
 export const dynamics = ['PPP', 'PP', 'P', 'MP', 'MF', 'F', 'FF', 'FFF']
@@ -98,10 +101,51 @@ function voice(data) {
   return data
 }
 
+function checkSections(sections, length) {
+  if (sections === null) return
+  list(sections, length, length)
+  for (const section of sections) {
+    if (section === null) continue
+    fields(section, ['label', 'section'])
+    if (scoreText(section.label) !== section.label || scoreText(section.section) !== section.section)
+      throw new Error('구간 기호와 이름의 줄바꿈을 확인하세요.')
+    if (!section.label && !section.section) throw new Error('빈 구간 표기를 확인하세요.')
+  }
+}
+
+function checkTempos(tempo, length, meters) {
+  if (tempo === null) return
+  list(tempo, length, length)
+  let last
+  for (const [index, bar] of tempo.entries()) {
+    fields(bar, ['numerator', 'denominator', 'duration', 'points'])
+    meter(bar.numerator, bar.denominator)
+    integer(bar.duration, 1, Number.MAX_SAFE_INTEGER, '빠르기를 옮길 마디 길이')
+    const voice = meters.get(index)
+    if (voice && (bar.numerator !== voice.numerator || bar.denominator !== voice.denominator))
+      throw new Error('빠르기와 성부의 박자표가 다릅니다.')
+    list(bar.points, index === 0 ? 1 : 0)
+    let tick = -1
+    for (const point of bar.points) {
+      fields(point, ['position', 'bpm', 'unit', 'linear'])
+      checkedBpm(point.bpm)
+      if (!Number.isFinite(point.position) || point.position < 0 || point.position >= 1 ||
+          typeof point.unit !== 'string' || !Object.hasOwn(tempoUnits, point.unit) || typeof point.linear !== 'boolean')
+        throw new Error('복사한 빠르기의 값과 위치, 기준 음표를 확인하세요.')
+      const at = offsetIn({ tick: 0, end: bar.duration }, point.position)
+      if (at <= tick) throw new Error('빠르기 지점이 겹치거나 순서가 바뀌었습니다.')
+      tick = at
+      last = point
+    }
+  }
+  if (tempo[0].points[0].position !== 0 || last.linear)
+    throw new Error('빠르기 변화의 시작과 끝을 함께 복사하세요.')
+}
+
 function check(data) {
   if (data?.format !== partsFormat) return voice(data)
-  fields(data, ['format', 'version', 'length', 'tracks'])
-  if (data.version !== version) throw new Error('여러 트랙을 복사한 버전을 확인하세요.')
+  if (data.version !== partsVersion) throw new Error('여러 트랙을 복사한 버전이 다릅니다. 보낼 창에서 다시 복사하세요.')
+  fields(data, ['format', 'version', 'length', 'tracks', 'sections', 'tempo'])
   integer(data.length, 1, Number.MAX_SAFE_INTEGER, '마디 수')
   list(data.tracks, 1)
   let previous = 0
@@ -128,6 +172,8 @@ function check(data) {
       }
     }
   }
+  checkSections(data.sections, data.length)
+  checkTempos(data.tempo, data.length, meters)
   return data
 }
 

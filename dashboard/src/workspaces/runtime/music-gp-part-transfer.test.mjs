@@ -21,7 +21,7 @@ const dest = () => open(part('One', ':1 r | 0.3 | 0.4 | 0.5') +
   part('Two', ':1 0.5 | 0.5 | 0.5 | 0.5') + part('Three', ':1 0.3 | 0.2 | 0.1 | r'))
 const copy = editor => writeParts(editor.current, { ...at, anchor: 2, beat: 1, anchorBeat: 0 }, [2, 0], deps)
 const receive = (editor, text, targets) =>
-  readPassage(text, editor.current, { ...at, bar: 1, anchor: 1 }, deps, () => targets)
+  readPassage(text, editor.current, { ...at, bar: 1, anchor: 1 }, deps, () => ({ targets }))
 const beats = (editor, track, bar, voice = 0, staff = 0) =>
   editor.current.score.tracks[track].staves[staff].bars[bar].voices[voice].beats
 const notes = (editor, track, bar, voice = 0) =>
@@ -144,7 +144,7 @@ it('maps a keyboard part and drum kit by destination and keeps the receiving ins
   addKit(target)
   const names = target.current.score.tracks.map(t => t.name)
   const data = writeParts(source.current, at, [0, 1], deps)
-  const plan = readPassage(data, target.current, at, deps, () => [0, 1])
+  const plan = readPassage(data, target.current, at, deps, () => ({ targets: [0, 1] }))
   target.edit(plan.change)
   const result = open(target.current.bytes)
   expect(notes(result, 0, 0)).toEqual([60])

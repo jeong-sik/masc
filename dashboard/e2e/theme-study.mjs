@@ -176,6 +176,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   const images = new Map()
   let upcoming = []
   let reads = 0
+  let published = mobile
   let graded = false
   const paged = gradedStudy(at)
   const onPages = url => url.pathname === '/api/v1/lane-addons/operator'
@@ -190,7 +191,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   })
   await page.route(onResults, route => {
     reads++
-    return route.fulfill({ json: { instances: [instance], rows: graded ? paged.summary : feedback(false, at) } })
+    return route.fulfill({ json: { instances: [instance], rows: !published ? [] : graded ? paged.summary : feedback(false, at) } })
   })
   try {
     await choose('cult')
@@ -333,6 +334,16 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await reachable(panel.getByRole('button', { name: '제출하고 풀이 보기' }))
     await capture(page, size + '-study-writing')
     await press('제출하고 풀이 보기')
+    if (!mobile) {
+      // A grade can arrive after the operator returned to the workspace.
+      await press('오답 복습 0')
+      await filter.fill('dawn')
+      published = true
+      notify({ dataset: 'lane_addons', instance_id: address.instance_id })
+      await panel.locator('.study-recall .study-options').waitFor()
+      assert(await filter.evaluate(el => document.activeElement === el), 'A late practice card took focus')
+      await press('이번 풀이')
+    }
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
     await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
     await capture(page, size + '-study-waiting')
@@ -356,7 +367,14 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await miss.waitFor({ state: 'detached' })
     assert.equal(await panel.locator('details[data-verdict=correct]').count(), 1)
     await press('복습할 문제')
-    await press('조건 지우기')
+    const reset = panel.getByRole('button', { name: '조건 지우기' })
+    await reset.press('Enter')
+    await reset.waitFor({ state: 'detached' })
+    assert(await search.evaluate(el => document.activeElement === el), 'The search lost focus when the reset disappeared')
+    await page.keyboard.press('y')
+    await page.keyboard.press('n')
+    assert.equal(await search.inputValue(), 'yn')
+    await search.fill('')
     await press('복습할 문제')
     await miss.waitFor()
     assert.equal(await panel.locator('details[data-verdict]').count(), 1)
@@ -408,7 +426,14 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert.equal(await progress.evaluate(el => el.value), 1)
     await practice.locator('.study-guide[data-pose=done]').waitFor()
     await capture(page, size + '-study-done')
-    await press('닫기')
+    if (mobile) await press('닫기')
+    else {
+      await press('전체 기록')
+      await search.fill('기록에 없는 주제')
+      await reset.press('Enter')
+      await reset.waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+    }
     await panel.waitFor({ state: 'detached' })
     assert.equal(page.url(), location)
     assert.equal(await filter.inputValue(), 'dawn')

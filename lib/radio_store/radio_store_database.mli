@@ -49,6 +49,11 @@ val transaction : t -> (writing -> ('a, string) result) -> ('a, string) result
 val reading : writing -> t
 (** The file, for the questions of a transaction itself. *)
 
+val trial : writing -> (unit -> (('a, 'b) result, string) result) -> (('a, 'b) result, string) result
+(** Inside [transaction], stage a recording and its receipts. An inner
+    [Error] undoes just this attempt, leaving the writer usable for
+    withdrawal. An outer [Error] or exception aborts the transaction. *)
+
 val rows :
   t -> string -> Addon_database.value list -> (Addon_database.row -> ('a, string) result) -> ('a list, string) result
 

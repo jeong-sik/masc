@@ -64,8 +64,12 @@ let place db (ctx : Clock.context) ~handoff ~tick ~voice need order =
       else
         let need = if line.piece.pc_panel then Window.Conversation else need in
         let* room = Window.at_position ~now ~start ~until ~tick ~seconds:(Some line.duration) need in
-        let* busy = booked db ctx line ~start ~finish in
-        let+ lost = if line.piece.pc_panel then cuts_request db ~channel ~until ~start ~finish tail
+        (* Read only the facts that [place] can still consult. A broken
+           later request cannot turn an impossible slot into a retry. *)
+        let* busy = if Laws.check_booking room then booked db ctx line ~start ~finish else Ok false in
+        let+ lost =
+          if Laws.check_requests room busy line.piece.pc_panel then
+            cuts_request db ~channel ~until ~start ~finish tail
           else Ok false in
         Laws.place busy lost room in
   if first < now then Error "The handoff is in the past"

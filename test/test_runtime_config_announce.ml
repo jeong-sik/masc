@@ -34,6 +34,55 @@ let signal_wait_s = 5.0
 (* Long enough for a woken daemon to have sent what it was going to send. *)
 let quiet_wait_s = 0.3
 
+(* Keep the signal clock still across real file saves. Only the configuration
+   changes, not the time of arrival, the Keeper or its own wake interval. *)
+let pending_ticks ~root ~path ~expect_change =
+  let module Signal = Keeper_keepalive_signal in
+  let keeper_name = "waiting" in
+  let elsewhere = Filename.concat root "other-workspace" in
+  let tick text =
+    let body = runtime_toml () ^ Printf.sprintf "[heartbeat]\nturn_tick_sec = %S\n" text in
+    match Runtime_config_commit.save_config_text ~runtime_config_path:path body with
+    | Ok _ -> expect_change ("turn tick " ^ text)
+    | Error detail -> failf "save turn tick: %s" detail
+  in
+  let deadline base_path = Signal.at_tick_deadline_opt ~base_path ~keeper_name in
+  let clear base_path = Signal.clear_at_tick_pending ~base_path ~keeper_name in
+  let clock = Eio_mock.Clock.make () in
+  tick "600";
+  (* Start on a boundary so that the next one is a full interval away. *)
+  let now = Signal.next_turn_tick ~now:1000. ~keeper_name in
+  Eio_mock.Clock.set_time clock now;
+  Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+  Fun.protect ~finally:(fun () ->
+    Time_compat.clear_clock ();
+    clear root;
+    clear elsewhere) @@ fun () ->
+  let enqueue base_path = Signal.notify_at_tick_pending ~base_path ~keeper_name ~now () in
+  enqueue root;
+  enqueue elsewhere;
+  let original = deadline root in
+  check (option (float 0.)) "old grid" (Some (now +. 600.)) original;
+  tick "off";
+  check bool "a waiting input wakes when the saved tick is off" true
+    (Signal.at_tick_due ~base_path:root ~keeper_name ~now);
+  check (option (float 0.)) "the same name in another workspace" original (deadline elsewhere);
+  tick "600";
+  check bool "already due work stays due" true
+    (Signal.at_tick_due ~base_path:root ~keeper_name ~now);
+  clear root;
+  enqueue root;
+  tick "30";
+  let earlier = now +. 30. in
+  check (option (float 0.)) "advance to the new grid" (Some earlier) (deadline root);
+  check bool "no immediate turn on a shorter tick" false
+    (Signal.at_tick_due ~base_path:root ~keeper_name ~now);
+  tick "600";
+  check (option (float 0.)) "keep the earliest wake" (Some earlier) (deadline root);
+  clear root;
+  tick "off";
+  check (option (float 0.)) "a save does not manufacture work" None (deadline root)
+
 let test_committed_text_announces_and_publications_do_not () =
   Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
@@ -143,6 +192,7 @@ let test_committed_text_announces_and_publications_do_not () =
   check string "Discord keeps the policy it had" "mention_only"
     Yojson.Safe.Util.(
       Channel_gate_discord_state.status_json () |> member "trigger_policy" |> to_string);
+  pending_ticks ~root ~path ~expect_change;
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
   expect_quiet "setup-required writes no text"
 

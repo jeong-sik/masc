@@ -1126,11 +1126,18 @@ let test_board_closes_during_reply () =
   Alcotest.(check (list string)) "a second Enter shares the pending read" [] (thread_reads second);
   Alcotest.(check bool) "no write while waiting" false
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) second);
-  let failed = Observed.failure ~reason:"post unavailable" ~retryable:false ~at:t2 in
-  let refused_thread = Observed.settle (Observed.answer_failed failed) waiting.knowledge.active_thread in
-  let still_closed = { waiting with knowledge = { waiting.knowledge with active_thread = refused_thread } } in
+  let answer (m : Model.t) result =
+    Update.step ~now:t2 m (Msg.Http_reply {
+      epoch = m.epoch; reply = Msg.Reply_board_thread { post_id = closed.id; result } })
+  in
+  let reply m post = answer m (Ok (post, [parent])) in
+  let unavailable = Msg.Http_error { status = 404; body = ""; api_error = None } in
+  let still_closed, _ = answer waiting (Error unavailable) in
+  let _, refused_cmds = send still_closed in
   Alcotest.(check (list string)) "a permanent refusal is not retried" []
-    (thread_reads (snd (send still_closed)));
+    (thread_reads refused_cmds);
+  Alcotest.(check bool) "an unreadable post does not fall back to the open feed" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) refused_cmds);
   (match stopped.inline_modal with
    | None -> Alcotest.fail "lost the draft"
    | Some form ->
@@ -1152,12 +1159,7 @@ let test_board_closes_during_reply () =
   Alcotest.(check (list (triple string (option string) string)))
     "a new feed permits sending to the same comment"
     [("topic", Some "parent", "ok")] (sends_original (feed t2 [reopened] stopped));
-  let reread, result =
-    Update.step ~now:t2 waiting (Msg.Http_reply {
-      epoch = waiting.epoch;
-      reply = Msg.Reply_board_thread { post_id = closed.id; result = Ok (reopened, [parent]) };
-    })
-  in
+  let reread, result = reply waiting reopened in
   Alcotest.(check (list (triple string (option string) string)))
     "reading a reopened post never sends a draft" [] (comments result);
   (match reread.inline_modal with
@@ -1175,18 +1177,50 @@ let test_board_closes_during_reply () =
     Update.step ~now:t2 m (Msg.Http_reply {
       epoch = posted.epoch; reply = board_form_reply post_cmds (Error error) })
   in
-  let reply m post =
-    Update.step ~now:t2 m (Msg.Http_reply {
-      epoch = posted.epoch;
-      reply = Msg.Reply_board_thread { post_id = closed.id; result = Ok (post, [parent]) } })
-  in
   let check_comments = Alcotest.(check (list (triple string (option string) string))) in
   let reason = Msg.Decode_error "generic refusal" in
   let declined, reads = reject posted reason in
   Alcotest.(check (list string)) "a refused reply reads its own post once"
     [closed.id] (thread_reads reads);
   check_comments "the failed send is never replayed" [] (comments reads);
-  let now_closed, closed_cmds = reply declined closed in
+  let impatient, during = send declined in
+  check_comments "Enter before readback cannot resend" [] (comments during);
+  Alcotest.(check (list string)) "Enter shares the read after failure" [] (thread_reads during);
+  let prior_read =
+    Cmd.read_of_get ~epoch:posted.epoch ~now:t2 (Cmd.Get_board_thread { post_id = closed.id })
+  in
+  let already_reading =
+    { posted with knowledge = Knowledge_board_store.reserve_thread
+        ~post_id:closed.id ~read:prior_read posted.knowledge }
+  in
+  let lost, follow_up = reject already_reading (Msg.Transport (Health.Other_io "lost response")) in
+  Alcotest.(check (list string)) "the earlier read cannot stand in for a later write"
+    [closed.id] (thread_reads follow_up);
+  check_comments "a lost response does not replay the write" [] (comments follow_up);
+  let lost_read = Error (Msg.Transport (Health.Other_io "lost read")) in
+  let missed, _ = answer lost lost_read in
+  check_comments "an old failed read cannot enable a second write" [] (sends_original missed);
+  let failed_again, _ = answer missed lost_read in
+  let retrying, retry_cmds = send failed_again in
+  check_comments "a failed follow-up permits a read only" [] (comments retry_cmds);
+  Alcotest.(check (list string)) "retry the post read, not the comment"
+    [closed.id] (thread_reads retry_cmds);
+  let missing, _ = answer retrying (Error unavailable) in
+  let _, missing_cmds = send missing in
+  check_comments "missing post cannot be sent to" [] (comments missing_cmds);
+  Alcotest.(check (list string)) "no retry when the post is gone" [] (thread_reads missing_cmds);
+  let recovered, _ = reply retrying reopened in
+  check_comments "after a successful retry, Enter sends the original draft"
+    [("topic", Some "parent", "ok")] (sends_original recovered);
+  let older, _ = reply lost open_post in
+  check_comments "the older open post cannot enable a second write" [] (sends_original older);
+  let newer, after = reply older closed in
+  check_comments "the later reply never writes" [] (comments after);
+  check_comments "the later closure takes effect" [] (sends_original newer);
+  let unchanged, _ = reply older open_post in
+  check_comments "a new read can also confirm the post is still open"
+    [("topic", Some "parent", "ok")] (sends_original unchanged);
+  let now_closed, closed_cmds = reply impatient closed in
   check_comments "observing the closure does not post" [] (comments closed_cmds);
   (match now_closed.inline_modal with
    | None -> Alcotest.fail "the failed send lost the reply"

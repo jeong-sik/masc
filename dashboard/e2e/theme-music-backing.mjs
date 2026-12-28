@@ -77,9 +77,11 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
   await play.click()
   await field('cursor').evaluate(node => new Promise((resolve, reject) => {
     const limit = performance.now() + 15000
+    let farthest = 0
     function frame() {
       if (node.getAttribute('visibility') === 'visible' && Number(node.getAttribute('x1')) > 85) return resolve()
-      if (performance.now() >= limit) return reject(new Error('No audio position from the real backing worklet'))
+      farthest = Math.max(farthest, Number(node.getAttribute('x1')))
+      if (performance.now() >= limit) return reject(new Error('MUSIC_SOUND ' + JSON.stringify({ farthest, connected: node.isConnected, node: node.outerHTML, visibility: document.visibilityState, play: document.querySelector('[data-el=play]').dataset.mode, contexts: window.testAudio.map(context => [context.state,context.currentTime,context.sampleRate]) })))
       requestAnimationFrame(frame)
     }
     frame()

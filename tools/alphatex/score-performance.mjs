@@ -235,24 +235,29 @@ function selected(tracks, count) {
 
 // Standard MIDI carries one conductor key. Undo each staff's written
 // transposition in fifths and write only an unambiguous concert key.
-function concertKeys(score, bars, sounds) {
+function concertKeys(score, bars, sounds, concertKeyAtBar) {
   const staves = score.tracks.flatMap((track, i) => sounds(i) ? track.staves.filter(s => !s.isPercussion) : [])
   if (!staves.length) return []
+  // A written C on a B instrument admits B or C flat as the sounding
+  // key. Keep the master spelling, then prefer a staff in concert pitch.
+  const octave = 12, fifthsPerSemitone = 7, limit = 7
+  const direct = staves.find(staff => staff.displayTranspositionPitch % octave === 0)
   const events = []
   let previous = { fifths: 0, minor: 0 }
   for (const { tick, index } of bars) {
-    let key
+    const original = concertKeyAtBar?.(index)
+    let key = original
     for (const staff of staves) {
       const bar = staff.bars[index], shift = staff.displayTranspositionPitch
       if (!bar || !Number.isInteger(shift) || !Number.isInteger(bar.keySignature) ||
-          Math.abs(bar.keySignature) > 7 || ![0, 1].includes(bar.keySignatureType)) return []
+          Math.abs(bar.keySignature) > limit || ![0, 1].includes(bar.keySignatureType)) return []
       // Seven fifths are one semitone modulo an octave. Keep the source
       // spelling (e.g. C flat) when only the octave changes.
-      let fifths = bar.keySignature + 7 * (shift % 12)
-      if (Math.abs(fifths) > 7) fifths -= Math.round(fifths / 12) * 12
+      let fifths = bar.keySignature + fifthsPerSemitone * (shift % octave)
+      if (Math.abs(fifths) > limit) fifths -= Math.round(fifths / octave) * octave
       const minor = bar.keySignatureType
-      if (key && ((key.fifths - fifths) % 12 !== 0 || key.minor !== minor)) return []
-      key ??= { fifths, minor }
+      if (key && ((key.fifths - fifths) % octave !== 0 || key.minor !== minor)) return []
+      if (!key || !original && staff === direct) key = { fifths, minor }
     }
     if (previous.fifths !== key.fifths || previous.minor !== key.minor)
       events.push(meta(tick, 0x59, [key.fifths & 0xff, key.minor]))
@@ -331,7 +336,7 @@ function automate(played, score, mix) {
 
 // The score with its MIDI source document, and its bars in the order they play.
 export function scorePerformance(alphaTab, { score, settings }, {
-  tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [], expression,
+  tracks, notation, concertKeyAtBar, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [], expression,
 } = {}) {
   // An explicitly silent ensemble can still provide the conductor and
   // repeat timeline for a local recording. Ordinary audio needs a part.
@@ -397,7 +402,7 @@ export function scorePerformance(alphaTab, { score, settings }, {
       onTabAttack({ track, ...routes[track][index], tick: on, pitch: key }, position)
     }
   }
-  lists[0] = [...played.conductor, ...concertKeys(score, played.bars, sounds), ...lists[0]].sort((a, b) => a.tick - b.tick)
+  lists[0] = [...played.conductor, ...concertKeys(score, played.bars, sounds, concertKeyAtBar), ...lists[0]].sort((a, b) => a.tick - b.tick)
   let end = played.end
   for (const groups of lanes) for (const notes of groups) for (const note of notes) end = Math.max(end, note.off)
   const midi = midiSourceFromTracks(lists.map((events, index) => {

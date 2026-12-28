@@ -1,6 +1,7 @@
 import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
 import { refreshTimers } from './gp-notation-timer.mjs'
 import { measureKeys } from './gp-backing-time.mjs'
+import { concertSignature } from './gp-concert-key.mjs'
 import { gpTree, sameGpXml } from './gp-tree.mjs'
 import { editPitched, writePitched } from './gp-pitched-xml.mjs'
 import { inputPath, restorePitched, studioGp } from './gp-staff-input.mjs'
@@ -228,6 +229,10 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       }
       const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, {
         preserveSilentTracks: true, tracks, mix: state.mix, expression: state.expression,
+        concertKeyAtBar(index) {
+          const value = concertSignature(state.tree.masters[index])
+          return value && { fifths: value.fifths, minor: Number(value.key.scale === 'minor') }
+        },
         onTickLookup(table, shift) { lookup = { table, shift } },
       })
       return { bars, bytes: exportMidiSource(midi), lookup }

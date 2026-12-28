@@ -46,6 +46,25 @@ test('written D on a B-flat instrument agrees with concert C, but conflicting st
   assert.deepEqual(keys(), [])
 })
 
+test('a B part in front of a concert part cannot respell its key in the MIDI conductor', () => {
+  for (const wind of [0, 1]) {
+    const source = readScore(String.raw`\track "First" \instrument 25 :1 r | 0.1 | r \track "Second" \instrument 25 :1 0.1 | r | 0.1`)
+    for (const [index, track] of source.score.tracks.entries()) {
+      const staff = track.staves[0]
+      staff.displayTranspositionPitch = index === wind ? -1 : -12
+      for (const bar of staff.bars) {
+        bar.keySignature = bar.index + (index === wind ? 0 : 5)
+        bar.keySignatureType = bar.index === 1 ? 1 : 0
+      }
+    }
+    const { midi, bars } = render(source)
+    const changes = events(midi).filter(metaKey)
+    assert.deepEqual(changes.map(e => [e.tick, ...e.data]),
+      bars.map(({ tick, index }) => [tick, 5 + index, index === 1 ? 1 : 0]))
+    assert.deepEqual(midiSourcePattern(midi).notes.map(n => n.pitch), [64, 64, 64])
+  }
+})
+
 test('number entry follows section, MIDI signature and shifted conductor events, including upper and lower octaves', () => {
   const midi = midiSourceFromEvents([meta(0, 0x59, 253, 0), meta(960, 0x59, 0, 1), meta(1920, 0x2f)], { ppq: 480 })
   const changes = midiSourcePattern(midi).events.filter(metaKey)

@@ -76,6 +76,22 @@ let choice_of_json ~index json =
   Result.map_error Keeper_ask.invalid_choice_to_string
     (Keeper_ask.choice ~choice_id ~label ?description ())
 
+(* A person tells the choices apart by their labels, and the answer comes back to the
+   Keeper with a label. The secrets are masked before this, and two labels can differ in
+   nothing else. A question on record is read with [Keeper_ask.question], which lets old
+   ones pass. *)
+let rec each_label_once = function
+  | [] -> Ok ()
+  | { Keeper_ask.label; _ } :: rest ->
+      if List.exists (fun (other : Keeper_ask.choice) -> String.equal other.label label) rest
+      then
+        Error
+          (Printf.sprintf
+             "two choices read the same: %s. Give each its own label. A secret does not tell \
+              them apart, since [REDACTED] stands in its place wherever the question is shown"
+             label)
+      else each_label_once rest
+
 let mode_of_string = function
   | "single" -> Ok Keeper_ask.Single
   | "multi" -> Ok Keeper_ask.Multi
@@ -89,6 +105,7 @@ let question_of_json ~index json =
   let* mode = mode_of_string mode_label in
   let* choice_items = list_field "choices" json in
   let* choices = mapi_results choice_of_json choice_items in
+  let* () = each_label_once choices in
   let free_text =
     if bool_field "free_text" json then
       Keeper_ask.Free_text_allowed { hint = string_option_field "free_text_hint" json }

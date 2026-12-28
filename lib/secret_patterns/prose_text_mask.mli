@@ -1,33 +1,30 @@
 (** Masks a text that a person or a model reads and nothing runs: a question, an answer,
     a file, a message for a reviewer.
 
-    {!Secret_patterns.redact_text} is made for logs and takes a sensitive header to the
-    end of its line, and a private key with no end to the end of the text. The words
-    behind the secret go with it, and a question loses what it asks. *)
+    {!Secret_patterns.redact_text} is made for logs. It hides a header to the end of its
+    line, and a private key with no end to the end of the text, so a question loses the
+    words that ask it. Here the words around a secret stay. *)
 
 val redact : string -> string
-(** The text with [[REDACTED]] for each secret that {!Secret_patterns.redact_text} finds,
-    and the words around it as they were.
+(** The text with [[REDACTED]] for each secret in it.
 
-    In the place of a header value every word with a letter or a digit of ASCII goes, for
-    that is what such a value is written with, and words next to each other go as one:
-    [Cookie: a=b; c=d] becomes [Cookie: [REDACTED]]. The value ends with the quoted text
-    or the argument it is in ([curl -H X-Api-Key:x h.test/v1]), or else with its line. In
-    doubt it ends later.
+    Behind the name of a header the value goes, and the sentence goes on:
+    [Authorization: Bearer x1, then call /v2] becomes
+    [Authorization: Bearer [REDACTED], then call /v2]. In quotes the value is all of the
+    quoted text: [-H 'Cookie: a=b; c=d'] becomes [-H 'Cookie: [REDACTED]']. The token of a
+    [Bearer x1] goes with no header name too, and so do a private key, a token of a known
+    shape, and the user and the password in a URL.
 
-    These stay in that place:
-    - a word of another script, as in [Cookie: 작은 파일];
-    - the name of a scheme, as in [Authorization: Bearer [REDACTED]];
-    - what only names a value: [$TOKEN], [${{ secrets.TOKEN }}], [<token>], [{token}],
-      [%TOKEN%], and a mask.
+    What only names a value is no secret and stays: [$TOKEN], [<token>], [{token}], [%s],
+    [$(cat t)], the [Bearer] itself, and a name that is made of words, as [sk-prod].
 
-    Of a URL's password the same names stay ([https://bot:$TOKEN@h]). A private key goes
-    from the line that starts it to the one that ends it. With no such end it goes to the
-    end of the text. Where no key stands between or behind them, the lines are only named
-    and stay.
-
-    A text in which [redact_text] finds nothing comes back whole, and so does a text that
-    is masked already. *)
+    With no quotes the word behind a header name can also be the next one of the sentence, as
+    in [Cookie: see https://h.test/v1] and [Authorization: 401]. So it goes when it holds a
+    letter and a digit, and these secrets stay in view:
+    - a key of letters only: [X-Api-Key: hunter];
+    - a short one behind another word: [X-Api-Key: is pw12];
+    - one in a header that is not written as [Name: value]: [HTTP_COOKIE=a=b],
+      [{"name":"Cookie","value":"a=b"}] and [{Authorization: a || 'x1'}]. *)
 
 val redact_named : names_secret:(string -> bool) -> string -> string
 (** The text with [[REDACTED]] for each value behind a name that [names_secret] says is one
@@ -48,59 +45,100 @@ val redact_named : names_secret:(string -> bool) -> string -> string
     A key of many lines goes only as far as the line of its name, and a secret that is known
     by its value can go in part. So {!redact} and that value come first. *)
 
-(** {1 For {!Approval_text_mask}} *)
+(** {1 For {!Approval_text_mask} and {!Command_secret_mask}}
+
+    A place is an offset in the text. A run goes from [first] to [past], the place behind
+    its last character. *)
 
 val starts_at : string -> int -> string -> bool
 
 val skip : string -> int -> stop:int -> (char -> bool) -> int
 (** The first place from there up to [stop] whose character is not one of these. *)
 
-val slashes_before : string -> int -> int
-(** Where the backslashes start that end there. *)
+val holds : string -> int -> stop:int -> (char -> bool) -> bool
+(** Whether a character from there up to [stop] is one of these. *)
 
-val past_written_line_ends : string -> int -> stop:int -> int
-(** The end of the line ends that are written there as [\n] or [\r], as in printed JSON.
-    The place itself when none is. *)
+val line_past : string -> int -> stop:int -> int
+(** The end of the line that goes on there, or [stop]. A [\n] and a [\r] as they are written
+    in printed JSON end it too. *)
+
+val is_behind_a_line_end : string -> int -> bool
+(** Whether a line end that is written in this way ends there. *)
 
 val offsets : Re.re -> string -> (int * int) list
 
 val cover : string -> (int * int) list -> string
-(** The text with a mask over each of these places, which are in order. One that starts in
+(** The text with a mask over each of these runs, which are in order. One that starts in
     another is left out. *)
 
 type header =
   { name : int
   ; name_stop : int
   ; value : int  (** behind the colon and the blanks around it *)
+  ; is_closed : bool  (** a quote sign ends the name, as in [{"Cookie": "a=b"}] *)
   }
+
+val opening_sign : string -> int -> stop:int -> (int * int) option
+(** The quote sign that opens a text there, with its slashes: where it starts and ends. *)
+
+val sign_letters : string
+(** Up to two of these can stand in front of it in a program, as in [rb"x"]. *)
 
 val headers : string -> header list
 (** The names of {!Secret_patterns.sensitive_header_names} that have a colon. *)
 
+val header_words : string -> (int * int) list
+(** The words that {!redact} hides behind the names of headers. *)
+
 val names_scheme : string -> bool
 (** [Bearer], [Basic] and the like, in any case. *)
 
-val header_words : string -> (int * int) list
-(** What {!redact} masks for the headers of the text. *)
+val name_past : string -> int -> stop:int -> int option
+(** The end of what only names a value there: [$TOKEN], [<token>], [%s]. *)
 
-val shortest_quoted_past : string -> int -> stop:int -> sign:string -> around:char list -> int
-(** The end of the shell word whose quoted text goes on there, in front of the sign that
-    closes it: a shell joins the parts of ['a'\''b'"c"]. [sign] is the quote sign that
-    opened it, with the backslashes in front of it. [around] are the signs of the texts it
-    is in, and one of these behind it ends it. When it is not known whether a backslash
-    takes the meaning of [sign] away, the nearer end. *)
+val equals_at : string -> int -> stop:int -> int option
+(** The [=] of the [name=] that starts there. *)
 
-val around : string -> char list -> char list
-(** The open quote signs without this one. *)
+val holds_a_value : string -> first:int -> past:int -> bool
+(** Whether the first word of the run holds more than what only names a value, as
+    [$TOKEN] does. *)
 
-val word_at : string -> int -> stop:int -> int * bool
-(** The end of the word there, and whether more than such names is in it. *)
+val is_identifier : string -> first:int -> past:int -> bool
+(** Whether a person writes the run in a program, as [authHeader] and [K8S_TOKEN]. *)
+
+val is_credential : string -> first:int -> past:int -> bool
+(** Whether the run looks as if a machine made it: letters behind digits, or a long one
+    with a digit. *)
+
+type bearer =
+  { scheme : int
+  ; token : int
+  ; token_past : int
+  }
+
+val bearers : string -> bearer list
+(** Each {!Secret_patterns.bearer_token_re} in the text. *)
+
+val is_token : string -> bearer -> bool
+(** Whether it is a token, and not a path or a version behind the word [bearer]. *)
+
+val sk_names : string -> int list
+(** Where the names start that {!Secret_patterns.redact_text} takes for a key, for their
+    [sk-], and that are made of words: [sk-prod]. *)
 
 val key_begin : Re.re
 val key_end : Re.re
 
+val key_end_past : string -> int -> int option
+(** The end of the line that ends a private key, when that line starts there. *)
+
 val key_line : int
 (** The characters that a line of a private key has at least, all but the last one. *)
+
+val key_part : int
+(** Fewer are enough for the last line, and for a token behind another value. *)
+
+val is_key_char : char -> bool
 
 val is_path : string -> first:int -> past:int -> bool
 (** Whether a run of the characters of a key is the path of a file. *)

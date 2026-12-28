@@ -1,5 +1,5 @@
 (** Masks the secret values a shell command is given, for a person who has to
-    judge the command.
+    judge the command, and reads its quotes for {!Approval_text_mask}.
 
     {!Secret_patterns.redact_text} finds a secret by its own shape. A password
     has none: it is known by the flag or the variable it is given to. This module
@@ -7,65 +7,25 @@
     on logs and prose, where [token=] starts no assignment.
 
     The reader decides on what the command does, so what may be code is shown. A
-    mask covers one run of characters that holds no space, no line end and no
-    shell sign ([; & | < > ( )] and the backtick). These are shown too:
-    - a value in quotes that holds one of those, as [ssh host deploy --password
-      'a; run'] runs [run];
-    - the name of a file ([TOKEN=/tmp/run.sh]);
-    - a value that holds [*], a comma or a [\\], as [password=.*] in a search and
-      [--secret id=key,src=/path];
-    - a value that holds [$], as [$PASS] and [TOKEN=run$IFS/tmp/x];
-    - the word after a line end, unless a [\\] carries the line on;
-    - the word after a flag that is no word of its own, as in [> --password run],
-      or that stands right behind a quote sign, unless that sign is the first of
-      the text and starts a word: [eval A="--password run"] runs [run].
+    mask covers one run of characters behind the name of a secret. The run holds no
+    space, no line end and no shell sign ([; & | < > ( )] and the backtick), and is
+    where the name says: behind a flag or a [=] at once, behind a [name:] only where
+    no program can stand.
 
-    Of [name: value] and [{"name":"value"}] the value goes when the name is one of
-    a secret. These are shown:
-    - a value that is what runs or code, as in [sudo -p password: run],
-      [> password: run], [A=password: run] and [if token: run], also in a quoted
-      text that a shell can read again;
-    - a value behind a flag, as in [tool -n password: x], for the flag may take the
-      name. The [-n], [-e] and [-E] of [echo] take none, so in
-      [echo -n password: x] the value goes. It is shown there too when [echo] is
-      not the first word of a command ([sudo echo -n password: x]), behind [!], [if],
-      [A=1] or the [a)] of a [case], and behind a [<<], or a [$(] or a backtick in
-      double quotes;
-    - a name with no quote sign and no space behind it, as in
-      [docker run token:v1];
-    - an object, a list, and a value that starts with [%], or with [-] or [.]
-      when it has no quote sign;
-    - a value of more than one part, as in [echo password: 'v1'abc]. Behind a flag or
-      a [=] all parts go: [--password 'v1'"v2"v3];
-    - a value in a word that can name another before it, as in
-      ['A=a\npassword: run'];
-    - a text in [$'x'] that has another escape than [\n], [\t], [\\] and those of
-      the quote signs: [\x3e] is a [>];
-    - a name behind [<<] or behind a [$(] in double quotes, when only its quote
-      sign says that a text starts there, or when its quote signs are not one on
-      each side.
+    So a secret stays in view:
+    - with one of these signs in it, as in [--password 'a; b'], or with a [*], a
+      comma, a [\\] or a [$], for [password=.*] is a search and [TOKEN=x$IFS/tmp/run]
+      runs something;
+    - when it is written as the name of a file or starts with a [-];
+    - behind a [name:] that a program can take, as in [sudo -p password: run] and
+      [tool -n password: x], and where the quotes are not known ({!type-reading});
+    - behind a flag that does not say so: [-p x], [-u me:x].
 
-    The name of a header that is itself such a value stays, and what is behind its
-    colon goes: in [token: Authorization: Basic x], {!Secret_patterns.redact_text}
-    finds [Basic x] by that name, also when it is the next argument.
-
-    What this does not find is still a secret in view: a value like the ones
-    above, a value given to a flag of another name ([-p x]), and a value that
-    starts with [-]. And one plain word can be what runs, which this does not
-    see: [TOKEN=run; $TOKEN], [TOKEN=run.sh; sh $TOKEN], a word after a flag that
-    takes no value ([dropdb --password production]) or that is a value itself
-    ([exec -a --password run], [eval '>' --password run]), and the second name of
-    an [alias a=b token=run]. Nor does it know a program that takes one argument
-    and runs the next ([flock password: run]), or what a shell does with a word: a
-    text behind [A=] can be the command of [bash -c] ([bash -c A="token: run"]),
-    a [$(a)] can give no word ([sudo -p $(a) "password": run]), and [echo] can be a
-    function that runs what it is given. Words can also become a part of another
-    command: the texts that [eval] joins ([eval sudo -p 'password: run']), what a
-    [$(b)] prints ([sudo -p $(echo password: run)]) and an array
-    ([A=(password: run); "${A[@]:1}"]), and [echo -n password: run] in these places. A
-    [>|] with a [\\] and a line end between its two signs is not seen as a redirect.
-    Behind a [$(] in double quotes the quotes are not known, so a redirect can be
-    missed: [sudo -p > "$(a) " "password": run]. *)
+    And a program is hidden when it is one plain word and stands where a secret does:
+    behind a flag that takes no value ([dropdb --password production]), in a variable
+    ([TOKEN=run; $TOKEN]), behind a program that takes one argument and runs the next
+    ([flock password: run]), and in words that another command puts together or runs
+    ([bash -c A="token: run"], [eval sudo -p 'password: run']). *)
 
 val is_secret_flag : string -> bool
 (** Whether the word after this one is a secret: [--password], [--db-password],
@@ -82,27 +42,64 @@ val redact_command : string -> string
     {!Secret_patterns.sensitive_cli_assignment_markers}, or ends in a word
     {!Secret_patterns.is_sensitive_key} knows (plus [signing_key] and
     [encryption_key]). [--no-password], [--ask-password] and [--show-password]
-    take no value. *)
+    take no value.
+
+    The name of a header that is itself such a value stays, and what is behind its
+    colon goes: in [token: Authorization: Basic x], {!Secret_patterns.redact_text}
+    finds [Basic x] by that name, also when it is the next argument. *)
+
+(** {1 The quotes of a command} *)
 
 type reading
-(** A command with its quotes read as a shell reads them. *)
+(** A command with its quotes read as a shell reads them: ['a'\''b'], [$'a'], ["$(a "b")"],
+    backticks, comments and the text behind a [<<]. Where the reading does not know what a
+    shell does, it stops: at a [case] in a [$(], and at a [$'a\'b'], which dash reads in
+    another way than bash. The quotes behind that place are guessed, and only for the names
+    of headers and for a [Bearer]. *)
 
 val read_quotes : string -> reading
 
-val starts_a_text : reading -> int -> bool
-(** Whether the word that starts there is a value the command is given, and the word behind
-    it is one too: in [echo Cookie: x] and in the quoted text of [send "Bearer x"] both
-    are. In [sudo -p Cookie: run], [> Cookie: run] and [A=Cookie: run] the second word is
-    what runs. Where the quotes are not known the answer can be [false] for a value. *)
+(** Where the value of a header stands. It says what is behind the value, and that can be
+    what runs. *)
+type place =
+  | Text of int
+  (** The rest of a quoted text, or of a line that starts with the name, up to there. *)
+  | Next_word of { can_run : bool }
+  (** With no quotes around the name, the word behind it. [echo Cookie: x] runs none. In
+      [flock Cookie: x] the program can take the name alone and run the [x]. *)
+  | Glued
+  (** The rest of the word, which can also be no header at all: [docker run cookie:v2]. Or the
+      word behind a line end that is written: for a shell that runs the text, the [\n] in
+      [bash -c 'flock \nCookie: run'] is a letter. *)
+  | Prose of int
+  (** The rest of a line, up to there, in a text behind a [<<] that no shell can run: a quote
+      in it opens a text that has no end, as the one of [don't] in a program text. *)
 
-val sent_arguments : string -> (int * int) list
-(** The places of the words that a command [curl] is given, with their quote signs. It
-    sends them, so nothing in such a word runs. None when the text also names [curl] in
-    another place, for there it can say what the name runs: [curl() { eval "$2"; }]. None
-    behind a [$(], a [${] or a backtick in double quotes, and behind a [<<]. A redirect
-    target behind [<] or [>] and a word with an unquoted [$] or [{] are left out, for the
-    shell writes that path, expands the word into more words, or runs a command behind
-    it. *)
+val past_sign_letters : string -> int -> int
+(** The quote sign behind the letters of [f"x"], which a program knows and a shell does not. *)
+
+val value_places : reading -> (int * int) list -> place option list
+(** For each header the place of its value. A header is given as the places where its name
+    and its value start, in the order of the text. None when the value is what runs, as in
+    [sudo -p Cookie: run], [> Cookie: run] and [A=Cookie: run], when the quotes end in front
+    of it, as in [flock 'Cookie': 'run'], and behind a name that the text gives a meaning of
+    its own, as [alias Cookie:=''] does. *)
+
+(** What the word behind a [Bearer] is. *)
+type token_place =
+  | Given  (** a value, as in ["Authorization: Bearer x"] and [echo Bearer x] *)
+  | Can_run
+  (** The command can take the [Bearer] alone and run the word behind it: [ssh Bearer x]. *)
+
+val token_place : reading -> int -> token_place option
+(** For the place of the [Bearer]. None when a shell runs it or what is behind it, as in
+    [A=Bearer run] and in a text that says what [Bearer] is ([Bearer() { "$@"; }]). Never
+    {!Given} where the quotes are guessed. *)
+
+val defines_no_name : reading -> bool
+(** Whether the text gives no name a meaning of its own: it has no function and no [alias]. *)
+
+(** {1 JSON} *)
 
 val names_command : string -> bool
 (** Whether the value of a JSON key is what runs: [command], [cmd], [argv], [args],

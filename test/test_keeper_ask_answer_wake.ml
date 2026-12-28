@@ -855,6 +855,30 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
   run ~labels:[] ~answered_by:[ "choices", `List []; "free_text", `Bool true ]
 ;;
 
+(* The secrets are masked before the question is on record, and two choices that differ in
+   nothing else cannot be told apart by the person who answers or by the Keeper. *)
+let test_two_choices_that_read_the_same_are_refused () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let ask labels =
+    ask_call_in_turn ~config ~keeper_name:"alpha"
+      ~questions:
+        [ `Assoc
+            [ "header", `String "login"; "prompt", `String "Which login?"; "mode", `String "single"
+            ; "choices", `List (List.map (fun label -> `Assoc [ "label", `String label ]) labels)
+            ]
+        ]
+      ()
+  in
+  check bool "the question is refused" false
+    (Tool_result.is_success (ask [ "Bearer fake7secret8"; "Bearer fake7secret9" ]));
+  check int "nothing is on record" 0
+    (Keeper_ask_store.open_ask_count ~base_path:config.Workspace.base_path ~keeper_name:"alpha");
+  check bool "it is recorded without the secrets" true
+    (Tool_result.is_success (ask [ "the old login"; "the new login" ]))
+;;
+
 let test_slack_fallback_needs_the_current_owner_and_workspace () =
   let run change =
     with_slack_owner @@ fun _clock config fixture link ->
@@ -1976,6 +2000,8 @@ let () =
             test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
         ; test_case "a question hides its secret and nothing around it" `Quick
             test_a_question_hides_its_secret_and_nothing_around_it
+        ; test_case "two choices that read the same are refused" `Quick
+            test_two_choices_that_read_the_same_are_refused
         ; test_case "dashboard fallback verifies the owner and workspace after approval" `Quick
             test_slack_fallback_needs_the_current_owner_and_workspace
         ; test_case "a long Slack question says that it goes on" `Quick

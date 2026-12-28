@@ -709,6 +709,11 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "listener count", [
+        case "a report crossing an hour can retry after rollback" (fun ~state ~file ->
+          using state (Radio_tally_cases.retry ~change:(change_file file));
+          using state Radio_tally_cases.reopened);
+        station "the sampler and operator see both waiting reports" Radio_tally_cases.concurrent ];
       "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
       "stage", [ case "the active cue and the public vault inventory" test_stage_view;
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);

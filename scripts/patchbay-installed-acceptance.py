@@ -13,7 +13,9 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
+import tomllib
 import traceback
 import urllib.request
 
@@ -33,13 +35,20 @@ parser.add_argument('--dashboard', required=True, type=Path)
 parser.add_argument('--source-sha', required=True)
 parser.add_argument('--browser-cache', required=True, type=Path)
 parser.add_argument('--output', required=True, type=Path)
+parser.add_argument('--scenario', choices=('board', 'notes'))
 args = parser.parse_args()
+if args.scenario is None:
+    # Both suites install the same build. Their Keeper settings differ.
+    for name in ('notes', 'board'):
+        subprocess.run([sys.executable, __file__, *sys.argv[1:], '--scenario', name], check=True)
+    raise SystemExit(0)
+notes = args.scenario == 'notes'
 repo = Path(__file__).resolve().parents[1]
-output = args.output.resolve()
+output = args.output.resolve() if notes else args.output.resolve() / 'board'
 output.mkdir(parents=True, exist_ok=False)
 private = output / 'private'
 private.mkdir(mode=0o700)
-evidence = output / 'evidence'
+evidence = output / 'evidence' if notes else args.output.resolve() / 'evidence/board'
 evidence.mkdir()
 binary = args.binary.resolve()
 dashboard = args.dashboard.resolve()
@@ -51,6 +60,7 @@ require(identities == {f'{args.source_sha}/clean'.encode()}, 'binary is not the 
 # Refuse edited drivers: the evidence names the actual committed inputs.
 report_script = 'scripts/patchbay_installed_report.py'
 inputs = ['scripts/patchbay-installed-acceptance.py', report_script,
+          'scripts/casebook_terminal_direct.py',
           'dashboard/e2e/patchbay-installed.mjs',
           'scripts/lib/install-dashboard-beside-binary.sh', 'test/fixtures/item-http/runtime.toml']
 manifest = {'source_sha': args.source_sha, 'binary_sha256': digest(binary),
@@ -199,7 +209,7 @@ try:
             value.mkdir(parents=True, exist_ok=True)
             env[key] = str(value)
         env.update(MASC_HOST='127.0.0.1',
-                   MASC_KEEPER_AUTONOMOUS_ENABLED='0', MASC_OTEL_ENABLED='0',
+                   MASC_KEEPER_AUTONOMOUS_ENABLED='1' if notes else '0', MASC_OTEL_ENABLED='0',
                    PLAYWRIGHT_BROWSERS_PATH=str(args.browser_cache.resolve()))
         for relative in inputs:
             committed = run_owned(['git', '-C', str(repo), 'show',
@@ -227,14 +237,36 @@ try:
         # Reuse the established HTTP fixture's inert loopback provider; no host credentials.
         runtime.write_text((repo / 'test/fixtures/item-http/runtime.toml').read_text()
                            + '\n[transport]\nhost = \"127.0.0.1\"\nhttps_port = 0\n'
-                           + '\n[autonomous]\nenabled = false\n[reactive]\nenabled = false\n')
-        # A UI configuration test has no running Keepers or connector declarations.
+                           + f'\n[autonomous]\nenabled = {str(notes).lower()}\n[reactive]\nenabled = false\n')
+        # Only the on-demand operator created by the browser is admitted.
+        # Saving a declaration with bootstrap off does not register a target.
         for keeper in (config / 'keepers').glob('*.toml'):
             keeper.unlink()
         env['MASC_CONFIG_BOOTSTRAP'] = 'skip'
+        if notes:
+            # One real image in this GitHub-hosted Linux job, two separately
+            # initialized catalogs. Never use a tag or settings from the host Mac.
+            require(os.environ.get('RUNNER_OS') == 'Linux'
+                    and os.environ.get('GITHUB_ACTIONS') == 'true',
+                    'the manual probe runs on GitHub Actions for Linux')
+            image = 'masc-schedule-notes:' + args.source_sha
+            if number == 1:
+                manifest['stage'] = 'build-base'
+                run_owned([str(installed), 'sandbox-image', '--tag', image], cwd=run, env=env)
+            manifest['stage'] = 'promote-base'
+            run_owned([str(installed), 'sandbox-image', 'promote', '--base-path', str(workspace),
+                       'base', image], cwd=run, env=env)
+            catalog = tomllib.loads((config / 'sandbox-image-builds.toml').read_text())
+            require(catalog['images']['base']['docker']['reference'] == image,
+                    'the registered Docker build differs')
+            image_id = run_owned(['docker', 'image', 'inspect', '--format', '{{.Id}}', image],
+                                 cwd=run, env=env, text=True, capture_output=True).stdout.strip()
+            require(re.fullmatch(r'sha256:[0-9a-f]{64}', image_id), 'missing local image digest')
+            require(manifest.setdefault('base_image', image_id) == image_id, 'the two images differ')
         result_dir = evidence / f'run-{number}'
         result_dir.mkdir()
         record = {'run': number, 'private_home': str(home), 'private_prefix': str(prefix),
+                  'base_promoted': notes,
                   'isolated_environment': {key: env[key] for key in ('HOME', 'XDG_CONFIG_HOME',
                       'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'TMPDIR')},
                   'binary_sha256': digest(installed), 'server_exits': [], 'passed': False}
@@ -282,7 +314,8 @@ try:
                             raise RuntimeError('listener belongs to another process; no credentials sent')
                         require(time.monotonic() < deadline, 'owned server readiness deadline exceeded')
                         time.sleep(0.2)
-                    request = {'origin': origin, 'workspace': str(workspace), 'output': str(result_dir),
+                    request = {'scenario': args.scenario, 'origin': origin,
+                               'workspace': str(workspace), 'output': str(result_dir),
                                'phase': phase, 'sourceSha': args.source_sha,
                                'controls': controls, 'invalidSources': invalid_sources}
                     manifest['stage'] = f'{phase}-browser'
@@ -292,6 +325,16 @@ try:
                         run_owned(['node', str(repo / 'dashboard/e2e/patchbay-installed.mjs')],
                                   input=json.dumps(request), text=True, cwd=run, env=env,
                                   stdout=browser_log, stderr=subprocess.STDOUT)
+                    if not notes:
+                        manifest['stage'] = f'{phase}-terminal'
+                        with (run / f'{phase}-terminal.log').open('w') as private_log:
+                            run_owned(['python3', '-I', str(repo / 'scripts/casebook_terminal_direct.py'),
+                                       '--base', str(workspace), '--port', str(port),
+                                       '--runtime', str(installed), '--source', args.source_sha,
+                                       '--terminal', str(binary.with_name('masc_tui.exe')),
+                                       '--phase', phase, '--out', str(result_dir)],
+                                      timeout=215, cwd=run, env=env, stdout=private_log,
+                                      stderr=subprocess.STDOUT)
                 finally:
                     stop_owned(server)
                     record['server_exits'].append({'phase': phase, 'code': server.returncode,

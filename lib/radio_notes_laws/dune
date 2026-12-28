@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; The status and visibility of radio song notes. Extracted from proofs/radio_notes.
+(library
+ (name masc_radio_notes_laws)
+ (public_name masc.radio_notes_laws)
+ (wrapped false))

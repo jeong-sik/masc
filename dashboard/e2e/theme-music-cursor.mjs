@@ -44,9 +44,14 @@ export async function checkGpCursor(page, app, directory) {
       const palette = root.querySelector('[data-gp=palette]')
       const grid = root.querySelector('[data-gp=overview]')
       let start, end
-      const counts = { page: 0, tools: 0, palette: 0, grid: 0, replaced: 0 }
+      const counts = { page: 0, tools: 0, palette: 0, grid: 0, replaced: 0, labelReplacements: 0, structural: 0 }
       const observer = new MutationObserver(records => {
         for (const record of records) {
+          if (record.type === 'childList') {
+            counts.structural++
+            if (record.target.matches('[data-gp=entry],[data-gp=meter],[data-gp=repeat],[data-gp=play],.ms-gp-readout span'))
+              counts.labelReplacements++
+          }
           if (page.contains(record.target)) counts.page++
           if (tools.contains(record.target)) counts.tools++
           if (palette.contains(record.target)) counts.palette++
@@ -73,6 +78,8 @@ export async function checkGpCursor(page, app, directory) {
       samples.push(row)
       assert(Number.isFinite(row.frames) && row.frames > 0)
       assert.equal(await pick('bar').inputValue(), String(expected + 1))
+      assert.equal(await editor.locator('[data-transport=bar]').innerText(), (expected + 1) + '/' + measures)
+      assert.equal(row.labelReplacements, 0)
     } finally { await pulse.dispose() }
   }
   for (const bar of [1, 3, 2, 4, 0]) await use(() => cell(bar).click(), bar)

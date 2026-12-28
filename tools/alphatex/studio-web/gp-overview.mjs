@@ -192,8 +192,10 @@ export function trackOverview(host, { select, clear, apply, mix, openPanel, comm
       if (snapshot !== current || pos !== position) cancel()
       current = snapshot
       pos = position
-      up.disabled = pos.selected === false || pos.track === 0
-      down.disabled = pos.selected === false || pos.track + 1 === current.score.tracks.length
+      const first = pos.selected === false || pos.track === 0
+      const last = pos.selected === false || pos.track + 1 === current.score.tracks.length
+      if (up.disabled !== first) up.disabled = first
+      if (down.disabled !== last) down.disabled = last
       grid.update(current, pos, area)
     },
     play: grid.play,

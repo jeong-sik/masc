@@ -62,6 +62,7 @@ function setup(body = twoBars) {
 
 it('shows the written cursor before making MIDI, then tracks original time across meter, tempo and speed changes', () => {
   const t = setup(String.raw`:4 0.1 r r r | \ts 3 4 :4 0.1 r r`)
+  const labels = ['bar', 'time', 'meter', 'tempo'].map(key => t.field(key).firstChild)
   t.archive.edit(tempo(1, 60))
   t.move({ bar: 1 })
   expect(t.prepare).not.toHaveBeenCalled()
@@ -80,6 +81,8 @@ it('shows the written cursor before making MIDI, then tracks original time acros
   t.heard(4800)
   t.move({ bar: 0 })
   expect(t.field('time').textContent).toBe('00:03 / 00:05')
+  expect(labels.map(text => text.data)).toEqual(['2/2', '00:03 / 00:05', '3/4', '♩60'])
+  expect(labels.every(text => text.isConnected)).toBe(true)
   expect(t.field('bar').textContent).toBe('2/2')
   expect(t.field('meter').textContent).toBe('3/4')
   t.ended()

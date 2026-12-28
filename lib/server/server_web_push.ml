@@ -42,15 +42,23 @@ let request_timeout_seconds = 10.
    it, so a longer one is not kept. *)
 let response_body_limit = 4096
 
-(* The longest prefix of [text] of at most [bytes] octets that does not split
-   a UTF-8 character. *)
-let utf8_continuation_mask = 0xC0
-let utf8_continuation_bits = 0x80
-
-let utf8_prefix text bytes =
-  let continues at = Char.code text.[at] land utf8_continuation_mask = utf8_continuation_bits in
-  let rec boundary length = if length > 0 && continues length then boundary (length - 1) else length in
-  if bytes >= String.length text then text else String.sub text 0 (boundary (max 0 bytes))
+(* Only a long message needs segmentation. Measure each cluster with the
+   same JSON writer as the envelope, excluding the two string delimiters.
+   Once a cluster will not fit, a shorter one later cannot extend a prefix. *)
+let body_prefix ~bytes text =
+  let encoded = Buffer.create bytes in
+  let delimiters = String.length (Yojson.Safe.to_string (`String "")) in
+  let add ((left, kept) as acc) cluster =
+    if left = 0
+    then acc
+    else (
+      Buffer.clear encoded;
+      Yojson.Safe.to_buffer encoded (`String cluster);
+      let cost = Buffer.length encoded - delimiters in
+      if cost > left then 0, kept else left - cost, kept + String.length cluster)
+  in
+  let _, kept = Uuseg_string.fold_utf_8 `Grapheme_cluster add (bytes, 0) text in
+  String.sub text 0 kept
 ;;
 
 let plaintext item =
@@ -61,20 +69,25 @@ let plaintext item =
       (`Assoc
           [ "source", `String source; "path", `String path; "title", `String title; "body", `String body ])
   in
-  (* Each octet cut from the body takes at least one octet off the JSON, so
-     one cut usually fits; each round is shorter than the one before. *)
-  let rec fit body =
-    match Web_push_encryption.plaintext (encode body) with
+  let limit = Web_push_encryption.max_plaintext_bytes in
+  (* JSON never shortens a UTF-8 string. Look one scalar past the limit so
+     the sample cannot introduce a grapheme boundary at a possible cut. *)
+  let sample = String_util.utf8_prefix ~max_bytes:(limit + Uchar.max_utf_8_decode_length) body in
+  let json = encode sample in
+  if not (String.is_valid_utf_8 json)
+  then Error "the notice contains invalid UTF-8"
+  else
+    match Web_push_encryption.plaintext json with
     | Ok plaintext -> Ok plaintext
-    | Error (Web_push_encryption.Too_long { length }) ->
-      if String.equal body ""
-      then Error (Printf.sprintf "the notice is %d octets with an empty body" length)
+    | Error (Web_push_encryption.Too_long _) ->
+      let fixed = String.length (encode "") in
+      if fixed > limit
+      then Error (Printf.sprintf "the notice is %d octets with an empty body" fixed)
       else
-        fit
-          (utf8_prefix body
-             (String.length body - (length - Web_push_encryption.max_plaintext_bytes)))
-  in
-  fit body
+        let prefix = body_prefix ~bytes:(limit - fixed) sample in
+        Web_push_encryption.plaintext (encode prefix)
+        |> Result.map_error (fun (Web_push_encryption.Too_long { length }) ->
+          Printf.sprintf "the shortened notice is %d octets" length)
 ;;
 
 let origin (subscription : Subscription.t) =

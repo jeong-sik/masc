@@ -280,24 +280,77 @@ let test_a_token_is_reused_until_an_hour_is_left () =
     (String.equal first (authorization_after ((11. *. 3600.) +. 1.)))
 ;;
 
-let test_a_long_body_is_cut_on_a_character () =
+let push_question ~keeper_name prompt =
+  Waiting.Question { ask_id = "ask-2"; keeper_name; prompts = [ prompt ] }
+;;
+
+let with_body_budget run_case =
   in_dir
   @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
   let (_ : Web_push_subscription.t) = save ~dir () in
-  (* Three octets a character: 6000 octets, over one push. *)
-  let prompt = String.concat "" (List.init 2000 (fun (_ : int) -> "가")) in
-  let long = Waiting.Question { ask_id = "ask-2"; keeper_name = "keeper-a"; prompts = [ prompt ] } in
-  let requests, post = recording () in
-  teller ~dir post (Waiting.Began long);
-  let text = decrypt (List.hd !requests).body in
-  Alcotest.(check bool) "fits one push" true (String.length text <= Web_push_encryption.max_plaintext_bytes);
-  (* A cut lands at most two octets short: the rest of a three-octet character. *)
-  Alcotest.(check bool) "cut no shorter than it must be" true
-    (String.length text >= Web_push_encryption.max_plaintext_bytes - 2);
-  let body = Yojson.Safe.Util.(to_string (member "body" (Yojson.Safe.from_string text))) in
-  Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 body);
-  Alcotest.(check bool) "a prefix of the question" true (String.starts_with ~prefix:body prompt);
-  Alcotest.(check bool) "cut" true (String.length body < String.length prompt)
+  let send prompt =
+    let item = push_question ~keeper_name:"keeper-a" prompt in
+    let requests, post = recording () in
+    teller ~dir post (Waiting.Began item);
+    match !requests with
+    | [ request ] ->
+      let text = decrypt request.body in
+      let size = String.length text in
+      Alcotest.(check bool) "fits one push" true (size <= Web_push_encryption.max_plaintext_bytes);
+      let json = Yojson.Safe.from_string text in
+      let field name = Yojson.Safe.Util.(to_string (member name json)) in
+      Alcotest.(check string) "source" "asks" (field "source");
+      Alcotest.(check string) "path" "/work/inbox/ask-2" (field "path");
+      Alcotest.(check string) "title" "Question from keeper-a" (field "title");
+      size, field "body"
+    | sent -> Alcotest.failf "%d requests, expected one" (List.length sent)
+  in
+  let overhead, empty = send "" in
+  Alcotest.(check string) "empty" "" empty;
+  let expect label prompt expected =
+    let _, body = send prompt in
+    Alcotest.(check bool) (label ^ " is valid UTF-8") true (String.is_valid_utf_8 body);
+    Alcotest.(check bool) label true (String.equal expected body)
+  in
+  run_case ~bytes:(Web_push_encryption.max_plaintext_bytes - overhead) expect
+;;
+
+let test_json_escapes () =
+  with_body_budget
+  @@ fun ~bytes expect ->
+  (* RFC 8259 section 7. Even a body made entirely of quotes can fill
+     nearly all the available space, although each quote takes two bytes. *)
+  List.iter
+    (fun (ch, width) ->
+      let fits = String.make (bytes / width) ch in
+      expect "longest escaped prefix" (String.make bytes ch) fits;
+      let exact = fits ^ String.make (bytes mod width) 'a' in
+      expect "exact escaped fit" exact exact;
+      expect "one more byte" (exact ^ "b") exact)
+    [ '"', 2; '\\', 2; '\n', 2; '\001', 6 ]
+;;
+
+let test_a_long_body_is_cut_on_a_character () =
+  with_body_budget
+  @@ fun ~bytes expect ->
+  let hangul n = String.concat "" (List.init n (fun (_ : int) -> "가")) in
+  expect "precomposed Hangul" (hangul bytes) (hangul (bytes / String.length "가"));
+  List.iter
+    (fun (first, cluster) ->
+      let before = String.make (bytes - String.length first) 'a' in
+      expect "cut before the whole cluster" (before ^ cluster ^ "b") before;
+      let exact = String.make (bytes - String.length cluster) 'a' ^ cluster in
+      expect "last complete cluster fits" (exact ^ "b") exact)
+    [ "ᄒ", "한"; "e", "e\u{0301}"; "👩", "👩🏽‍💻"; "🇰", "🇰🇷" ]
+;;
+
+let test_unusable_notice () =
+  let refused label item =
+    Alcotest.(check bool) label true (Result.is_error (Server_web_push.plaintext item))
+  in
+  let oversized = String.make Web_push_encryption.max_plaintext_bytes 'a' in
+  refused "do not clip a title" (push_question ~keeper_name:oversized "hello");
+  refused "do not replace invalid UTF-8" (push_question ~keeper_name:"keeper-a" "a\xffb")
 ;;
 
 let test_a_local_endpoint_is_never_connected () =
@@ -334,6 +387,8 @@ let () =
             test_a_token_is_reused_until_an_hour_is_left
         ; Alcotest.test_case "a long body is cut on a character" `Quick
             test_a_long_body_is_cut_on_a_character
+        ; Alcotest.test_case "escaped text fills the available space" `Quick test_json_escapes
+        ; Alcotest.test_case "unusable notices are refused" `Quick test_unusable_notice
         ] )
     ; ( "http"
       , [ Alcotest.test_case "a local endpoint is never connected" `Quick

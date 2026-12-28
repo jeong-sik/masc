@@ -1,28 +1,29 @@
+// @vitest-environment node
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { runToolSeriesBatch } from './tool-series-batch.mjs'
+import { onTestFinished, test } from 'vitest'
+import { runToolSeriesBatch, SEOUL_OFFSET_MIN } from '../../e2e/tool-series-batch.mjs'
+import { toolSeriesStreamBody } from './tool-series-graphql.ts'
 
-async function temporary(t) {
+async function temporary() {
   const path = await mkdtemp(join(tmpdir(), 'tool series '))
-  t.after(() => rm(path, { recursive: true, force: true }))
+  onTestFinished(() => rm(path, { recursive: true, force: true }))
   return path
 }
 
-test('one browser, isolated serial contexts, no duplicate replay, and a failure still fails the batch', async t => {
-  const dir = await temporary(t)
+test('one browser, isolated serial contexts, no duplicate replay, and a failure still fails the batch', async () => {
+  const dir = await temporary()
   const first = join(dir, 'first.json')
   const alias = join(dir, 'first link.json')
   const second = join(dir, 'second.json')
-  await writeFile(first, JSON.stringify({ buckets: [1], total: { calls: 1 } }))
+  await writeFile(first, JSON.stringify(toolSeriesStreamBody(SEOUL_OFFSET_MIN, 1, 0)))
   await symlink(first, alias)
-  await writeFile(second, JSON.stringify({ buckets: [2], total: { calls: 2 } }))
+  await writeFile(second, JSON.stringify(toolSeriesStreamBody(SEOUL_OFFSET_MIN, 2, 30)))
 
   let launches = 0
   let open = 0
@@ -45,19 +46,23 @@ test('one browser, isolated serial contexts, no duplicate replay, and a failure 
       assert.deepEqual(context.cookies, [])
       context.cookies.push('private')
       const path = join(folder, 'point')
-      await writeFile(path, String(input.total.calls), { flag: 'wx' })
+      await writeFile(path, String(input.total.call_count), { flag: 'wx' })
       evidence.push(path)
-      if (input.total.calls === 1) throw new Error('first recording failed')
+      if (input.total.call_count === 1) throw new Error('first recording failed')
     }), error => error instanceof AggregateError && error.errors.length === 1)
   assert.equal(launches, 1)
   assert.equal(closed, 1)
   assert.deepEqual(await Promise.all(evidence.map(file => readFile(file, 'utf8'))), ['1', '2'])
 })
 
-test('invalid input fails before launch, and no recording keeps the single synthetic case', async t => {
-  const dir = await temporary(t)
+test('invalid input fails before launch, and no recording keeps the single synthetic case', async () => {
+  const dir = await temporary()
+  const valid = join(dir, 'valid.json')
   const invalid = join(dir, 'bad.json')
-  await writeFile(invalid, 'null')
+  const sample = toolSeriesStreamBody(SEOUL_OFFSET_MIN, 1, 0)
+  await writeFile(valid, JSON.stringify(sample))
+  sample.total.call_count++
+  await writeFile(invalid, JSON.stringify(sample))
   let launches = 0
   let closed = false
   const chromium = {
@@ -69,7 +74,7 @@ test('invalid input fails before launch, and no recording keeps the single synth
       }
     },
   }
-  await assert.rejects(runToolSeriesBatch(chromium, [invalid], dir, assert.fail))
+  await assert.rejects(runToolSeriesBatch(chromium, [valid, invalid], dir, assert.fail))
   assert.equal(launches, 0)
   let visits = 0
   await runToolSeriesBatch(chromium, [], dir, async (_context, recording, folder) => {
@@ -82,13 +87,13 @@ test('invalid input fails before launch, and no recording keeps the single synth
   assert.equal(closed, true)
 })
 
-test('a busy host stops the harness before pnpm or Vite starts', async t => {
-  const home = await temporary(t)
+test('a busy host stops the harness before pnpm or Vite starts', async () => {
+  const home = await temporary()
   const bin = join(home, '.local/bin')
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, 'agent-check'), '#!/bin/sh\nexit 75\n', { mode: 0o700 })
   await writeFile(join(bin, 'pnpm'), '#!/bin/sh\ntouch started\nexit 17\n', { mode: 0o700 })
-  const script = fileURLToPath(new URL('../../scripts/harness_dashboard_tool_series_e2e.sh', import.meta.url))
+  const script = join(dirname(fileURLToPath(import.meta.url)), '../../../scripts/harness_dashboard_tool_series_e2e.sh')
   await assert.rejects(promisify(execFile)('bash', [script], {
     cwd: home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
   }), { code: 75 })

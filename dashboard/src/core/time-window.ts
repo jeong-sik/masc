@@ -3,7 +3,7 @@
  */
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
-import { SECONDS_PER_DAY } from '../lib/format-time'
+import { SECONDS_PER_DAY } from '../lib/format-time.ts'
 
 export type TimeWindow = '24h' | '7d' | '30d'
 

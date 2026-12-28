@@ -1,7 +1,7 @@
-import { failureClasses, type FailureClass } from './tool-failure'
-import { timeWindowSeconds, type TimeWindow } from '../core/time-window'
-import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time'
-import { isCount, isRecord } from './type-guards'
+import { failureClasses, type FailureClass } from './tool-failure.ts'
+import { timeWindowSeconds, type TimeWindow } from '../core/time-window.ts'
+import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time.ts'
+import { isCount, isRecord } from './type-guards.ts'
 
 export interface ToolCallCounts {
   readonly call_count: number

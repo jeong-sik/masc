@@ -1,5 +1,9 @@
 import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { matchesToolSeries, toolSeriesWindow } from '../src/lib/tool-series.ts'
+
+export const SEOUL_OFFSET_MIN = 540
+const window24h = toolSeriesWindow('24h', SEOUL_OFFSET_MIN)
 
 // A recording is local to one context. Share only the browser process.
 export async function runToolSeriesBatch(chromium, paths, output, exercise) {
@@ -10,8 +14,8 @@ export async function runToolSeriesBatch(chromium, paths, output, exercise) {
     if (seen.has(file)) continue
     seen.add(file)
     const recording = JSON.parse(await readFile(file, 'utf8'))
-    if (!recording?.buckets?.length || !recording.total) {
-      throw new Error('A recording needs tool series buckets and a total')
+    if (!matchesToolSeries(window24h, recording)) {
+      throw new Error(`Invalid 24h Asia/Seoul tool series recording: ${file}`)
     }
     cases.push(recording)
   }

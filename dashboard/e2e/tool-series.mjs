@@ -5,7 +5,7 @@
 import { chromium } from 'playwright'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { toolSeriesGqlBody, toolSeriesStreamBody } from '../src/test-support/tool-series-graphql.ts'
-import { runToolSeriesBatch } from './tool-series-batch.mjs'
+import { runToolSeriesBatch, SEOUL_OFFSET_MIN } from './tool-series-batch.mjs'
 import { createServer } from 'node:http'
 import { once, EventEmitter } from 'node:events'
 import { legendValueText } from '../src/components/primitives/uplot-legend.ts'
@@ -18,7 +18,6 @@ const paths = process.argv.slice(2)
 if (recordedPath && paths.length) throw new Error('Choose one source of tool series recordings')
 if (recordedPath) paths.push(recordedPath)
 
-const SEOUL_OFFSET_MIN = 540
 const OBSERVER_INSTANCE = observerHeaders['x-masc-sse-instance-id']
 
 await runToolSeriesBatch(chromium, paths, artifactDir, exercise)
@@ -33,6 +32,7 @@ async function exercise(context, recorded, artifactDir) {
   // Only the snapshot uses GraphQL. The 24h stream carries the native snake-case
   // series, including when replaying a response captured from a running server.
   const snapshots = new Map()
+  const events = new EventEmitter()
   function answerGraphql(route) {
     const params = new URL(route.request().url()).searchParams
     const operation = params.get('operationName')
@@ -44,6 +44,13 @@ async function exercise(context, recorded, artifactDir) {
     if (operation === 'KeeperGroupsQuery') {
       return json(route, { data: { keeperGroups: {
         __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: [],
+      } } })
+    }
+    if (operation === 'ToolQualityQuery') {
+      return json(route, { data: { toolQuality: {
+        byKeeper: [], byRuntime: [], byTool: [], failureCategories: [],
+        generatedAt: new Date(liveMetrics.generated_at * 1000).toISOString(), sampling: 'WINDOW_HOURS',
+        total: 0, success: 0, failure: 0, deferred: 0, unsettled: 0, malformed: 0, successRate: 0,
       } } })
     }
     if (operation !== 'RuntimeToolSeriesQuery') {
@@ -59,6 +66,7 @@ async function exercise(context, recorded, artifactDir) {
     const until = sinceHours === 24 ? liveMetrics.generated_at - 1 : undefined
     const response = toolSeriesGqlBody(variables, 24, failures, 2, 10, until)
     snapshots.set(sinceHours, response.data.toolSeries)
+    events.emit(`snapshot-${sinceHours}`)
     return json(route, response)
   }
 
@@ -73,7 +81,6 @@ async function exercise(context, recorded, artifactDir) {
     })
     response.flushHeaders()
   }
-  const connections = new EventEmitter()
   const active = new Set()
   const streamServer = createServer((request, response) => {
     const url = new URL(request.url, 'http://stream-server')
@@ -88,12 +95,13 @@ async function exercise(context, recorded, artifactDir) {
       requests.push({ transport: 'stream', ...Object.fromEntries(url.searchParams) })
       active.add(response)
       response.once('close', () => active.delete(response))
-      connections.emit('connected')
+      events.emit('connected')
     } else {
       response.writeHead(404).end()
     }
   })
-  await new Promise(resolve => streamServer.listen(0, '127.0.0.1', resolve))
+  streamServer.listen(0, '127.0.0.1')
+  await once(streamServer, 'listening')
   const streamOrigin = `http://127.0.0.1:${streamServer.address().port}`
   const toStreamServer = route => {
     const url = new URL(route.request().url())
@@ -129,7 +137,8 @@ async function exercise(context, recorded, artifactDir) {
 
     const toolsHash = '#/observability/tools'
     await page.goto(`${appUrl}${toolsHash}`)
-    const chart = page.getByRole('region', { name: '시간별 호출과 실패' })
+    const panel = page.getByTestId('tool-calls-panel')
+    const chart = panel.locator('.uplot-host')
     const canvas = chart.locator('canvas')
     const badge = live => page.locator(`[data-testid="tools-stream-badge"][data-live="${live}"]`)
     const shot = name => chart.screenshot({ path: `${artifactDir}/${name}.png` })
@@ -144,8 +153,13 @@ async function exercise(context, recorded, artifactDir) {
 
     // Read uPlot's actual point. The subtitle comes from a different path
     // and could advance even when setData never updates the chart.
-    async function waitForMetrics(failures, callsAtStart, failuresAtStart) {
-      await chart.getByText(new RegExp(`실패 ${failures} · p95`)).waitFor({ timeout: 20_000 })
+    async function waitForMetrics(calls, callsAtStart, failuresAtStart) {
+      // A recorded idle window replaces the chart with the empty-state message.
+      if (calls === 0) {
+        await chart.getByRole('status').waitFor({ timeout: 20_000 })
+        await canvas.waitFor({ state: 'detached', timeout: 20_000 })
+        return
+      }
       await canvas.waitFor({ timeout: 20_000 })
       await page.mouse.move(0, 0)
       await chart.locator('.u-over').hover({ position: { x: 1, y: 1 } })
@@ -158,10 +172,14 @@ async function exercise(context, recorded, artifactDir) {
     }
 
     async function checkSnapshot(hours) {
+      // The live badge turns off on selection, before the new query has to arrive.
+      if (!snapshots.has(hours)) {
+        await once(events, `snapshot-${hours}`, { signal: AbortSignal.timeout(20_000) })
+      }
       const snapshot = snapshots.get(hours)
-      if (!snapshot) throw new Error(`missing snapshot for ${hours}h`)
+      snapshots.delete(hours)
       const point = snapshot.buckets[0]
-      await waitForMetrics(snapshot.total.failureCount, point.callCount, point.failureCount)
+      await waitForMetrics(snapshot.total.callCount, point.callCount, point.failureCount)
     }
 
     async function sendFrame(response, sample) {
@@ -169,13 +187,13 @@ async function exercise(context, recorded, artifactDir) {
       response.write(`data: ${JSON.stringify(sample)}\r\r`)
       await badge(true).waitFor({ timeout: 20_000 })
       const point = sample.buckets[0]
-      await waitForMetrics(sample.total.failure_count, point.call_count, point.failure_count)
+      await waitForMetrics(sample.total.call_count, point.call_count, point.failure_count)
     }
 
     async function initialRead() {
       await badge(false).waitFor({ timeout: 20_000 })
       await checkSnapshot(24)
-      if (active.size === 0) await once(connections, 'connected', { signal: AbortSignal.timeout(20_000) })
+      if (active.size === 0) await once(events, 'connected', { signal: AbortSignal.timeout(20_000) })
       const [response] = active
       await sendFrame(response, liveMetrics)
       return response
@@ -195,10 +213,12 @@ async function exercise(context, recorded, artifactDir) {
     check(requests.length === beforeUpdate, 'a second live frame triggered another metrics request')
     await badge(true).waitFor()
 
-    async function pickSnapshot(label, sinceHours) {
+    async function pickSnapshot(days) {
+      const sinceHours = days * 24
+      const label = `${days}d`
       const after = requests.length
-      const timeWindow = page.getByRole('group', { name: '시간 창 선택' })
-      await timeWindow.getByRole('button', { name: label, exact: true }).click()
+      const timeWindow = panel.getByTestId('period-switch')
+      await timeWindow.getByRole('radio', { name: `${days}일`, exact: true }).click()
       await badge(false).waitFor({ timeout: 20_000 })
       await checkSnapshot(sinceHours)
       if (active.has(metricStream)) await once(metricStream, 'close', { signal: AbortSignal.timeout(10_000) })
@@ -208,8 +228,8 @@ async function exercise(context, recorded, artifactDir) {
       await shot(`tool-series-${label}`)
     }
 
-    await pickSnapshot('7d', 168)
-    await pickSnapshot('30d', 720)
+    await pickSnapshot(7)
+    await pickSnapshot(30)
 
     await page.goto(`${appUrl}?theme=light&win=24h${toolsHash}`)
     await initialRead()

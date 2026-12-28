@@ -3,13 +3,14 @@ import { durations } from './gp-rhythm.mjs'
 import { integer } from './gp-tree.mjs'
 import { minStrings, maxStrings } from './gp-transpose-instrument.mjs'
 import { writtenDuration } from './gp-beat-check.mjs'
+import { checkArticulation } from './gp-voice-marks.mjs'
 
 // This is an explicitly pasted text fragment. Bound the input before
 // parsing it or expanding a beat into score objects and GPIF rows.
 export const maxPassageText = 1024 * 1024
 export const format = 'masc.gp.voice'
 export const partsFormat = 'masc.gp.parts'
-export const version = 1
+export const version = 2
 const lengths = new Set(Object.keys(durations).map(writtenDuration))
 export const dynamics = ['PPP', 'PP', 'P', 'MP', 'MF', 'F', 'FF', 'FFF']
 
@@ -34,7 +35,7 @@ function checkChord(beat, data, ties) {
   list(beat.notes, 0, tuning.length || 128)
   const occupied = new Set(), next = new Map()
   for (const note of beat.notes) {
-    fields(note, ['pitch', 'string', 'fret', ...noteFlags])
+    fields(note, ['pitch', 'string', 'fret', 'marks', ...noteFlags])
     flags(note, noteFlags)
     integer(note.pitch, 0, 127, '실음')
     if (tuning.length) {
@@ -74,7 +75,7 @@ function voice(data) {
     meter(bar.numerator, bar.denominator)
     list(bar.beats, 1)
     for (const beat of bar.beats) {
-      fields(beat, ['duration', 'dots', 'num', 'den', 'dynamic', 'notes'])
+      fields(beat, ['duration', 'dots', 'num', 'den', 'dynamic', 'notes', 'marks'])
       if (!lengths.has(beat.duration) || !dynamics.includes(beat.dynamic))
         throw new Error('음표 길이와 셈여림을 확인하세요.')
       integer(beat.dots, 0, 3, '점 개수')
@@ -82,6 +83,7 @@ function voice(data) {
       integer(beat.den, 1, 64, '기준 음표 수')
       if (beat.num === beat.den && beat.num !== 1) throw new Error('잇단음표 비율을 확인하세요.')
       ties = checkChord(beat, data, ties)
+      checkArticulation(beat, data.tuning.length > 0, data.drums)
     }
   }
   if (ties.size) throw new Error('붙임줄의 마지막 음까지 함께 복사하세요.')

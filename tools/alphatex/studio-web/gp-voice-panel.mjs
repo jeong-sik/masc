@@ -11,7 +11,7 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
     const live = () => box.isConnected && current === archive.current && pos === position() && pos.selected !== false
     box.innerHTML = `
       <legend>다른 창과 주고받기</legend>
-      <p>음표와 쉼표, 운지, 붙임줄을 복사합니다. 가사와 지시문, 곡명과 트랙 이름은 보내지 않습니다.</p>
+      <p>음표와 쉼표, 운지, 붙임줄과 주법을 복사합니다. 가사와 지시문, 곡명과 트랙 이름은 보내지 않습니다.</p>
       <button type="button" data-gp-action="sendVoice"></button>
       <details data-send-parts>
         <summary></summary>

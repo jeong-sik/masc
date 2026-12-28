@@ -21,6 +21,7 @@
  (public_name masc.radio_store)
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  digestif
   eio
   masc.addon_database
   masc.addon_records

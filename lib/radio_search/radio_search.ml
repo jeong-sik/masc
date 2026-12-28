@@ -3,6 +3,7 @@ module Find = Radio_search_find
 module Linker = Radio_search_linker
 module Links = Radio_search_links
 module Logins = Radio_search_logins
+module Lookups = Radio_search_lookups
 module Order = Radio_search_order
 module Public = Radio_search_public
 module Results = Radio_search_results

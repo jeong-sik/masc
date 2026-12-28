@@ -394,10 +394,16 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
               match Yojson.Safe.Util.(member "role" message, member "content" message) with
               | `String "user", `String text when String.starts_with ~prefix:goal text -> Some text
               | _ -> None) messages in
-            check bool "the request being answered goes out with them, once" true
-              (match asked with
-               | [text] -> approved = not (String.equal text goal)
-               | [] | _ :: _ :: _ -> false);
+            (match asked with
+             | [text] when approved = not (String.equal text goal) -> ()
+             | _ ->
+               let user_messages = List.filter_map (fun message ->
+                 match Yojson.Safe.Util.member "role" message with
+                 | `String "user" -> Some (Yojson.Safe.Util.member "content" message)
+                 | _ -> None) messages in
+               fail (Printf.sprintf
+                 "expected one request with the appropriate approval outcome (approved=%b); user content: %s"
+                 approved (Yojson.Safe.to_string (`List user_messages))));
             let proof = match !resumed_proof with
               | Some proof -> proof
               | None -> fail "provider ran before canonical recovery evidence was checked" in

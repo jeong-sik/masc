@@ -242,8 +242,17 @@ let run_phase server_phase root =
     let input = Keeper_chat_operation_payload.input_to_json ~message:goal ~user_blocks:[]
         ~turn_instructions:None ~surface_context:None ~attachments:[]
       |> Keeper_chat_operation.canonical_json |> require "canonical input" in
-    Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
-      ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore);
+    let continuation_channel =
+      Keeper_continuation_channel.keeper ~keeper_name |> require "continuation channel" in
+    let source = Keeper_chat_operation_payload.source_to_json
+        ~submitted_by:"fixture" ~thread_id:("keeper:" ^ keeper_name) ~continuation_channel
+        ~surface:Surface_ref.Agent ~channel:"agent" ~channel_user_id:""
+        ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+        ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+        ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+      |> require "encode operation source" in
+    Registry.submit_operation ~base_path:root ~keeper_name ~operation_id ~source ~input
+    |> require "submit operation" |> ignore);
   (match server_phase with
    | Goes_down Graceful_stop ->
      Exact_output_fixture.await_first_request server;

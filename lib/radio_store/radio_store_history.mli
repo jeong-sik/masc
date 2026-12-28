@@ -4,6 +4,13 @@ module Laws = Radio_panel_laws
 
 type credit = { performer : string; title : string }
 
+val track_columns : string
+val track_links : string
+val read_track : Addon_database.row -> int -> (credit option * Radio_store_tracks.kept option, string) result
+(** Append [track_columns] last and [track_links] after the segment
+    named [s]. Read the credit as aired and a matching catalogue entry
+    from the given column. Used by both the playlist and replays. *)
+
 type song = {
   piece : Radio_store_piece.kept;
   credit : credit option;

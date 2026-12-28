@@ -18,16 +18,16 @@ val open_ : state:string -> (t, string) result
     new row can leave them out. Nothing is upgraded, and a file that is refused is
     not changed. *)
 
+val archive : state:string -> (t, string) result
+(** A separate read-only handle to an initialized station. Missing
+    files, foreign schemas and non-private folders are refused. *)
+
 val close : t -> unit
 
 val open_for_playout : state:string -> (t, string) result
 (** Use full synchronization for decisions which must survive a stop
     sent to a second owner. [Radio_store.Stage.open_] also recovers
     incomplete handoffs before exposing the station. *)
-
-val archive : state:string -> (t, string) result
-(** A separate read-only handle to an initialized station. Missing
-    files, foreign schemas and non-private folders are refused. *)
 
 val snapshot : t -> (t -> ('a, string) result) -> ('a, string) result
 (** One consistent view across several queries. It acquires no writer lock. *)

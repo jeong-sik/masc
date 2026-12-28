@@ -3,6 +3,7 @@ module Cards = Radio_store_cards
 module Column = Radio_store_column
 module Database = Radio_store_database
 module Db = Addon_database
+module History = Radio_store_history
 module Instant = Radio_store_instant
 module Json = Addon_records.Json
 module Laws = Radio_aircheck_laws
@@ -10,7 +11,6 @@ module Piece = Radio_store_piece
 module Presenters = Radio_store_presenters
 module Shifts = Radio_store_shifts
 module Text = Radio_station.Text
-module Tracks = Radio_store_tracks
 
 open Result.Syntax
 
@@ -42,6 +42,7 @@ type episode = {
 type marker = {
   piece : Radio_store_piece.kept;
   at : float;
+  credit : History.credit option;
   song : Radio_store_tracks.kept option;
 }
 
@@ -159,8 +160,8 @@ let item ~now row =
   | Some piece ->
     match piece.piece.pc_sort, piece.started_at with
     | Radio_panel_laws.Track, Some at ->
-      let+ song = Tracks.for_history (Array.sub row width (Array.length row - width)) in
-      Some (Laws.Music { piece; at; song })
+      let+ credit, song = History.read_track row width in
+      Some (Laws.Music { piece; at; credit; song })
     | Radio_panel_laws.Voice, Some _ ->
       let+ heard = recording_in ~now ~keep:unchanged row piece in
       Option.map (fun take -> Laws.Speech take) heard
@@ -170,10 +171,8 @@ let lines db ~now ~channel ~programme =
   let* _ = Instant.exact "programme replay" now in
   Database.snapshot db (fun db ->
     let* rows = Database.rows db
-        ("SELECT " ^ columns ^ "," ^ Tracks.columns ^ " FROM segments s \
-          LEFT JOIN track_air_credits c ON c.segment_id=s.id \
-          LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title \
-          WHERE s.channel=? AND s.programme_key=? AND s.started_at>=? \
+        ("SELECT " ^ columns ^ "," ^ History.track_columns ^ " FROM segments s" ^ History.track_links ^
+         "WHERE s.channel=? AND s.programme_key=? AND s.started_at>=? \
             AND s.start_seq>0 AND s.kind IN ('voice','track') AND s.status IN ('finished','playing') \
           ORDER BY s.start_seq")
         [ Db.text channel; Db.text programme; Db.real (since now) ] (item ~now) in

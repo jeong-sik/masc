@@ -64,10 +64,11 @@ let item covers : Archive.item -> Yojson.Safe.t = function
              "audio_url", text ("/replays/voice/" ^ take.segment ^ ".mp3") ]
   | Laws.Music played ->
     let id = played.piece.piece.pc_id in
+    let title, performer = Radio_web_history.names played.credit ~fallback:played.piece.title in
     let cover = match List.assoc_opt id covers with
       | Some url -> [ "cover", text url ]
       | None -> [] in
-    `Assoc ([ "id", text id; "kind", text "track"; "title", optional text played.piece.title;
+    `Assoc ([ "id", text id; "kind", text "track"; "title", title; "performer", performer;
               "started_at", `Float played.at; "duration", `Float played.piece.duration;
               "track", optional Song.public played.song ] @ cover)
 

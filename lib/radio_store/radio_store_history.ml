@@ -16,6 +16,23 @@ let heard row =
 
 type credit = { performer : string; title : string }
 
+let track_columns = "c.artist, c.title, " ^ Tracks.columns
+
+let track_links =
+  " LEFT JOIN track_air_credits c ON c.segment_id = s.id \
+    LEFT JOIN tracks t ON t.id = s.track_id AND t.artist = c.artist AND t.title = c.title "
+
+let read_track row first =
+  let* performer = Db.text_or_null_at row first in
+  let* credit = match performer with
+    | None -> Ok None
+    | Some performer ->
+      let+ title = Db.text_at row (first + 1) in
+      Some { performer; title } in
+  let at = first + 2 in
+  let+ recording = Tracks.for_history (Array.sub row at (Array.length row - at)) in
+  credit, recording
+
 type song = {
   piece : Piece.kept;
   credit : credit option;
@@ -42,25 +59,16 @@ let playlist_sql =
        ORDER BY at_time DESC, tid, seq LIMIT ?3), \
      played AS (\
        SELECT * FROM catalogue UNION ALL SELECT * FROM originals ORDER BY at_time DESC, tid, seq LIMIT ?3) \
-     SELECT %s, p.music, c.artist, c.title, %s FROM played p JOIN segments s ON s.rowid = p.seq \
-       LEFT JOIN track_air_credits c ON c.segment_id = s.id \
-       LEFT JOIN tracks t ON t.id = p.tid AND t.artist = c.artist AND t.title = c.title \
+     SELECT %s, p.music, %s FROM played p JOIN segments s ON s.rowid = p.seq %s\
        ORDER BY p.at_time DESC, p.tid, p.seq"
-    (Piece.columns "s") Tracks.columns
+    (Piece.columns "s") track_columns track_links
 
 let playlist db ~channel ~now ~before ~most =
   let* () = if most > 0 then Ok () else Error "playlist size must be positive" in
   let read row =
     let* piece, aired = heard row in
     let* music = Column.real_or_null_at row Piece.width in
-    let* performer = Db.text_or_null_at row (Piece.width + 1) in
-    let* credit = match performer with
-      | None -> Ok None
-      | Some performer ->
-        let+ title = Db.text_at row (Piece.width + 2) in
-        Some { performer; title } in
-    let first = Piece.width + 3 in
-    let* recording = Tracks.for_history (Array.sub row first (Array.length row - first)) in
+    let* credit, recording = read_track row (Piece.width + 1) in
     match music, piece.ends_at with
     | None, _ -> Ok { piece; credit; recording; original = false; started = aired; duration = piece.duration }
     | Some started, Some ends -> Ok { piece; credit; recording; original = true; started; duration = ends -. started }

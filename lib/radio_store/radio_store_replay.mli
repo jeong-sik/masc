@@ -29,6 +29,7 @@ type episode = private {
 type marker = private {
   piece : Radio_store_piece.kept;
   at : float;
+  credit : Radio_store_history.credit option;
   song : Radio_store_tracks.kept option;
 }
 

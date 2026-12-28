@@ -48,6 +48,15 @@ const saved = Schema.Union(
   Schema.Struct({ status: Schema.Literal('saved_but_unpublished'), preview, ...archive.fields, reason: Schema.String }),
 )
 
+function saveNote(status: Schema.Schema.Type<typeof saved>['status'], editedSinceSubmit: boolean): string | null {
+  if (editedSinceSubmit) return '저장을 요청한 뒤에 쓴 내용은 아직 저장하지 않았습니다.'
+  switch (status) {
+    case 'saved_and_published': return 'SKILL.md를 저장했습니다.'
+    case 'unchanged': return 'SKILL.md에 이미 같은 내용이 있습니다.'
+    case 'saved_but_unpublished': return null
+  }
+}
+
 export const skillKey = (skill: SkillReference | null): string =>
   skill ? `${skill.identity.source_id}:${skill.identity.package_id}:${skill.identity.name}` : ''
 
@@ -254,9 +263,7 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     change(before => ({
       ...before, busy: false, history, error: null,
       skill: saved.status === 'saved_and_published' ? saved.preview.reference : before.skill,
-      note: saved.status === 'saved_but_unpublished' ? null
-        : before.source !== draft.source ? '저장을 요청한 뒤에 쓴 내용은 아직 저장하지 않았습니다.'
-        : saved.status === 'unchanged' ? 'SKILL.md에 이미 같은 내용이 있습니다.' : 'SKILL.md를 저장했습니다.',
+      note: saveNote(saved.status, before.source !== draft.source),
     }))
   }
 

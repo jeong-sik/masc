@@ -268,13 +268,19 @@ describe('Knowledge › Skills', () => {
     expect(shellToasts.value.filter(toast => toast.tone === 'success')).toEqual([])
   })
 
-  it('keeps the newer draft and advances only the revision confirmed by a delayed save', async () => {
+  it.each([
+    ['saved_and_published', 'second'],
+    ['saved_but_unpublished', 'r1'],
+  ] as const)('keeps newer typing distinct from the delayed %s reply', async (status, nextRevision) => {
     const first = waitingReply()
     const inputs: Array<[string, string]> = []
     installFetchMock({
       onSkillSave: (revision, _name, source) => {
         inputs.push([revision, source])
-        return inputs.length === 1 ? first.request : skillSave('saved_and_published', revision, 'third')
+        if (inputs.length === 1) return first.request
+        return status === 'saved_and_published'
+          ? skillSave('saved_and_published', revision, 'third')
+          : jsonResponse({ code: 'revision_conflict', error: 'The file changed' }, 409)
       },
     })
     const { saveButton, answered, save, edit, editor } = await openFirstSkill()
@@ -282,12 +288,16 @@ describe('Knowledge › Skills', () => {
     fireEvent.click(saveButton())
     await waitFor(() => expect(inputs).toEqual([['r1', 'first']]))
     fireEvent.input(editor(), { target: { value: 'next draft' } })
-    first.answer(skillSave('saved_and_published', 'r1', 'second'))
+    first.answer(skillSave(status, 'r1', 'second'))
     await answered()
     expect(editor().value).toBe('next draft')
     expect(within(container).getByText(/아직 저장하지 않았습니다/).getAttribute('role')).toBe('status')
+    if (status === 'saved_but_unpublished') {
+      expect(within(container).getByRole('alert').textContent).toContain('catalog unavailable')
+    }
     await save()
-    expect(inputs).toEqual([['r1', 'first'], ['second', 'next draft']])
+    expect(inputs).toEqual([['r1', 'first'], [nextRevision, 'next draft']])
+    expect(editor().value).toBe('next draft')
     expect(within(container).queryByText(/아직 저장하지 않았습니다/)).toBeNull()
   })
 

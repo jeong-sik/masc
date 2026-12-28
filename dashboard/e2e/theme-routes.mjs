@@ -466,30 +466,40 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await reason.waitFor({ ...wait, state: 'hidden' })
   }
   if (path === ROUTE.keepers) await checkKeeperLimits(page, screenshot, wait)
-  if (path === ROUTE.knowledgeSkills) await checkSkillEditor(page, main, screenshot, wait)
+  const recovered = path === ROUTE.knowledgeSkills
+    ? await checkSkillEditor(page, main, screenshot, wait)
+    : null
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',
   ).allTextContents()
   assert.deepEqual(failures, [], 'Workspace reported a read failure: ' + failures.join(' / '))
+  return recovered
 }
 
 // A background read can fail while the primary control still works. Record
 // both outcomes and omit the fixture's intentionally absent portrait images.
 function recordFailedReads(page, result) {
-  const missed = new Set()
+  // A scenario can recover from a deliberate refusal. Track the exact
+  // response so a second failure at the same URL still fails the run.
+  const missed = new Map()
   const inspect = reply => {
     if (reply.status() < 400) return
     const url = new URL(reply.url())
     if (reply.status() === 404 && missingPortraits.has(url.pathname)) return
     const request = reply.request()
     const operation = graphqlOperation(url, { body: request.postData() }) ?? url.pathname
-    missed.add(reply.status() + ' ' + operation)
+    missed.set(reply, reply.status() + ' ' + operation)
   }
   page.on('response', inspect)
-  return () => {
+  return recovered => {
     page.off('response', inspect)
-    result.failedReads = [...missed]
+    if (recovered) {
+      assert(missed.has(recovered), 'the workspace must have received the tested refusal')
+      result.recovered = missed.get(recovered)
+      missed.delete(recovered)
+    }
+    result.failedReads = [...missed.values()]
   }
 }
 
@@ -504,8 +514,9 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
     results.push(result)
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
     const finish = recordFailedReads(page, result)
+    let recovered = null
     try {
-      await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
+      recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
     } catch (error) {
       result.error = String(error)
       const failure = [size, path, id, result.current, result.error].join(' ')
@@ -513,7 +524,7 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
       console.error(failure)
       await capture(page, join(folder, id + '-failure'))
     } finally {
-      finish()
+      finish(recovered)
     }
     if (result.failedReads.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
     result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()

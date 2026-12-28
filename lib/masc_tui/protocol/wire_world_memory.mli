@@ -54,19 +54,12 @@ type world_claim = {
   scope : string;
 }
 
-type competing_claim = {
-  keeper_id : string;
-  claim_sha256 : string;
-  claim : string;
-  origin : string;
-}
-
 type memory_conflict = {
-  conflict_id : string;
-  description : string;
-  member_count : int;
-  competing_claims : competing_claim list;
+  from_claim : world_claim;
+  to_claim : world_claim;
+  reason : string;
 }
+(** Two shared claims joined by a [World_edge_contradicts] edge. *)
 
 type snapshot_file_status =
   | Snapshot_file_present of { sha : string; bytes : int }
@@ -95,13 +88,9 @@ type world_briefing = {
 
 type world_memory = {
   ledger_state : world_ledger_state;
-  ledger_sha256 : string option;
-  claims_count : int;
-  facts_count : int;
-  conflicts_count : int;
   claims : world_claim list;
   edges : world_memory_edge list;
-  active_conflicts : memory_conflict list;
+  conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
 }
@@ -113,10 +102,11 @@ type memory_act_answer =
   | Memory_act_no_writer
 
 val decode_world_memory : Yojson.Safe.t -> (world_memory, string) result
+
+val decode_world_memory_writer :
+  World_memory_graphql_t.writer -> (librarian_writer_row, string) result
+(** Reads one [WorldMemoryWriter], which a Keeper's memory diff shows too. *)
+
 val encode_memory_act_request : memory_recovery_act -> Yojson.Safe.t
 val decode_memory_act_answer :
   status_code:int -> Yojson.Safe.t -> (memory_act_answer, string) result
-
-val decode_writer_state_string : Yojson.Safe.t -> string -> (writer_state, string) result
-
-val decode_snapshot_file_opt : Yojson.Safe.t -> (snapshot_file_status option, string) result

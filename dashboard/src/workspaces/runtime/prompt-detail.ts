@@ -1,59 +1,101 @@
 /**
- * One prompt of the catalog: the text in force, which an admin edits in
- * place, and how it differs from the file.
+ * One shared prompt: the text in force, which an admin edits in place, and how
+ * it differs from the default.
  *
  * The draft and the request are kept per prompt outside this component
  * (`prompt-edits.ts`), because picking another prompt unmounts it. Coming
  * back keeps what was typed, keeps the editor read-only while that prompt's
- * request is in flight, and shows what the server answered. Saving sends the
- * draft as the override; once the server applies it and the catalog shows
- * the new text, the draft is gone. Clearing drops the override so the file
- * text is in force again; a draft the operator has not saved stays. The
- * server checks the template variables and answers with the text now in
- * force, or with the reason it refused.
+ * request is in flight, and shows how the last one ended.
+ *
+ * What is replaced is the text on the screen (`prompt-writes.ts`). When it is
+ * no longer the one the draft was typed over, the two are shown beside each
+ * other, so the operator saves over a text they have seen. Dropping the saved
+ * text puts the default back in force and leaves a draft where it is. The
+ * question before it is about one text, and goes away when another one comes.
  */
 
-import { html } from '../../lib/html'
+import { graphql, useFragment } from 'react-relay'
 import { useState, type SyntheticEvent } from 'react'
 import { createTwoFilesPatch } from 'diff'
+import type { PromptDetail_prompt$key } from '../../__generated__/PromptDetail_prompt.graphql'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
+import { currentUiLang } from '../../lib/copy'
+import { html } from '../../lib/html'
+import { useSettled } from '../../lib/settled-press'
+import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
-import { writeEndText, type PromptWrite } from './prompt-edits'
-import type { NamedPrompt } from './prompt-names'
-import type { PromptEntry, PromptOverrideRequest } from './prompts-wire'
+import { writeEndText, type PromptDraft, type PromptWrite } from './prompt-edits'
+import { promptWords } from './prompt-names'
+import { dropSavedPrompt, savePrompt } from './prompt-writes'
+
+const promptFragment = graphql`
+  fragment PromptDetail_prompt on PromptItem {
+    id
+    key
+    description
+    operatorSurface
+    source
+    effective
+    fileValue
+    filePath
+    revision
+    templateVariables
+    authoringIssues {
+      field
+      value
+      sourceFile
+    }
+    override {
+      id
+      key
+      defaultMoved
+      revision
+    }
+  }
+`
 
 type DetailView = 'text' | 'compare'
 
 export interface PromptDetailProps {
-  readonly prompt: NamedPrompt
+  readonly prompt: PromptDetail_prompt$key
   readonly canEdit: boolean
-  /** What was typed for this key and not saved, `undefined` for nothing. */
-  readonly draft: string | undefined
-  readonly onDraft: (key: string, text: string | undefined) => void
+  /** What was typed for this prompt and not saved, `undefined` for nothing. */
+  readonly draft: PromptDraft | undefined
+  readonly onDraft: (draft: PromptDraft | undefined) => void
   /** This prompt's request in flight or how the last one ended, `undefined` for neither. */
   readonly write: PromptWrite | undefined
-  /** Sends the request; resolves to `true` once the server applied it and the catalog shows it. */
-  readonly onSend: (request: PromptOverrideRequest) => Promise<boolean>
 }
 
-function overridePatch(entry: PromptEntry): string | null {
-  if (entry.override_value === null) return null
-  const patch = createTwoFilesPatch('', '', entry.file_value ?? '', entry.override_value, undefined, undefined, { context: 3 })
-  // The view says which text is which, so the two file lines above the first change are left out.
+/** The changes from one text to the other. The view says which is which, so the two file lines above the first change are left out. */
+function changesBetween(from: string, to: string): string {
+  const patch = createTwoFilesPatch('', '', from, to, undefined, undefined, { context: 3 })
   const firstChange = patch.indexOf('@@')
   return firstChange < 0 ? '' : patch.slice(firstChange)
 }
 
-export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit, draft, onDraft, write, onSend }: PromptDetailProps) {
+const utf8 = new TextEncoder()
+
+const warnStyle = { borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', color: 'var(--warn-fg)', fontSize: 'var(--fs-12)' } as const
+
+export function PromptDetail({ prompt: promptKey, canEdit, draft, onDraft, write }: PromptDetailProps) {
+  const prompt = useFragment(promptFragment, promptKey)
+  const { name, about, usedFrom } = promptWords(prompt, currentUiLang())
   const [chosenView, setView] = useState<DetailView>('text')
+  const settled = useSettled(`${prompt.id} ${prompt.revision}`)
   const busy = write?.kind === 'sending'
   const note = write === undefined || write.kind === 'sending' ? null : writeEndText(write)
-  const patch = overridePatch(entry)
-  // With the override gone there is nothing to compare.
-  const view: DetailView = patch === null ? 'text' : chosenView
-  const text = draft ?? entry.effective
-  const dirty = draft !== undefined && draft !== entry.effective
+  const saved = prompt.source === 'OVERRIDE' ? prompt.override : null
+  // Without a saved text in force there is nothing to compare.
+  const view: DetailView = saved == null ? 'text' : chosenView
+  const text = draft?.text ?? prompt.effective
+  const dirty = text !== prompt.effective
+  const isOverAnotherText = draft !== undefined && dirty && draft.revision !== prompt.revision
+  const save = () => {
+    if (settled()) void savePrompt(prompt, text)
+    // Another text has only just come, and the press was aimed at the one before it.
+    else pushShellToast('글이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')
+  }
 
   const views: readonly (readonly [DetailView, string])[] = [
     ['text', canEdit ? '고치기' : '지금 쓰는 글'],
@@ -63,26 +105,26 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
   return html`
     <div className="pr-pane" data-testid="prompt-detail">
       <div>
-        <h3 className=${name === undefined ? 'mono' : undefined}>${name ?? entry.key}</h3>
+        <h3 className=${name === undefined ? 'mono' : undefined}>${name ?? prompt.key}</h3>
         <div style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>${about}</div>
       </div>
       <div className="pr-chips">
-        ${entry.source !== 'file' && html`<${SourceChip} source=${entry.source} />`}
-        ${entry.operator_surface === 'fragment' && html`<${Chip} tone="neutral" title="서버가 더 큰 글에 끼워 넣습니다">조각</${Chip}>`}
-        ${entry.template_variables.map(variable => html`<${Chip} key=${variable} tone="info" title="서버가 채우는 자리">{{${variable}}}</${Chip}>`)}
+        ${prompt.source !== 'FILE' && html`<${SourceChip} source=${prompt.source} />`}
+        ${prompt.operatorSurface === 'FRAGMENT' && html`<${Chip} tone="neutral" title="서버가 더 큰 글에 끼워 넣습니다">조각</${Chip}>`}
+        ${prompt.templateVariables.map(variable => html`<${Chip} key=${variable} tone="info" title="서버가 채우는 자리">{{${variable}}}</${Chip}>`)}
       </div>
-      ${entry.override_default_moved && html`
-        <div role="status" className="wka-card" style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', color: 'var(--warn-fg)', fontSize: 'var(--fs-12)' }}>
+      ${saved?.defaultMoved === true && html`
+        <div role="status" className="wka-card" style=${warnStyle}>
           고친 뒤에 기본 글이나 서버가 채우는 자리가 바뀌었습니다. 지금은 고친 글을 씁니다. 「기본 글과 비교」에서 확인하세요.
         </div>
       `}
-      ${entry.authoring_issues.map(issue => html`
-        <div key=${`${issue.source_file}:${issue.value}`} role="alert" className="ap-error">
-          ${issue.source_file}의 ${issue.field} 값 「${issue.value}」을 읽지 못했습니다.
+      ${prompt.authoringIssues.map(issue => html`
+        <div key=${`${issue.sourceFile}:${issue.value}`} role="alert" className="ap-error">
+          ${issue.sourceFile}의 ${issue.field} 값 「${issue.value}」을 읽지 못했습니다.
         </div>
       `)}
 
-      ${patch !== null && html`
+      ${saved != null && html`
         <div className="ap-viewseg" role="group" aria-label="프롬프트 보기 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
           ${views.map(([id, label]) => html`
             <button key=${id} type="button" data-view=${id} aria-pressed=${view === id} className=${`ap-viewbtn ${view === id ? 'on' : ''}`} onClick=${() => setView(id)}>
@@ -92,43 +134,50 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
         </div>
       `}
 
-      ${view === 'text' && !canEdit && html`<pre className="mono pr-text" data-testid="prompt-effective">${entry.effective}</pre>`}
-      ${view === 'compare' && patch !== null && html`<${UnifiedDiffView} diffText=${patch} testId="prompt-override-diff" />`}
+      ${view === 'text' && !canEdit && html`<pre className="mono pr-text" data-testid="prompt-effective">${prompt.effective}</pre>`}
+      ${view === 'compare' && html`<${UnifiedDiffView} diffText=${changesBetween(prompt.fileValue ?? '', prompt.effective)} testId="prompt-override-diff" />`}
       ${view === 'text' && canEdit && html`
         <textarea
-          aria-label=${`${name ?? entry.key} 고치기`}
+          aria-label=${`${name ?? prompt.key} 고치기`}
           aria-busy=${busy}
           className="mono pr-text"
           value=${text}
           readOnly=${busy}
           spellCheck=${false}
-          onInput=${(e: SyntheticEvent) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => onDraft({ text: (e.currentTarget as HTMLTextAreaElement).value, revision: draft?.revision ?? prompt.revision })}
         />
+        ${isOverAnotherText && html`
+          <div role="status" className="wka-card" data-testid="prompt-changed" style=${warnStyle}>
+            고치기 시작한 뒤에 이 글이나 기본 글이 바뀌었습니다. 저장하면 지금 글(−) 대신 고치던 글(+)을 씁니다.
+          </div>
+          <${UnifiedDiffView} diffText=${changesBetween(prompt.effective, text)} testId="prompt-changed-diff" />
+        `}
         ${note !== null && html`<div role="alert" className="ap-error" data-testid="prompt-refusal">${note}</div>`}
-        <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}${entry.source !== 'override' && ' 고치면 「기본 글로 되돌리기」가 나옵니다.'}</div>
+        <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}${prompt.source !== 'OVERRIDE' && ' 고치면 「기본 글로 되돌리기」가 나옵니다.'}</div>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-          <button type="button" className="btn-primary" data-testid="prompt-save" disabled=${busy || !dirty} onClick=${() => void onSend({ action: 'set', key: entry.key, value: text })}>
+          <button type="button" className="btn-primary" data-testid="prompt-save" disabled=${busy || !dirty} onClick=${save}>
             저장
           </button>
-          <button type="button" className="btn-ghost" data-testid="prompt-discard" disabled=${busy || draft === undefined} onClick=${() => onDraft(entry.key, undefined)}>
+          <button type="button" className="btn-ghost" data-testid="prompt-discard" disabled=${busy || draft === undefined} onClick=${() => onDraft(undefined)}>
             고친 것 버리기
           </button>
-          ${entry.source === 'override' && html`
+          ${saved != null && html`
             <${ConfirmButton}
-              label=${`${name ?? entry.key} 기본 글로 되돌리기`}
+              key=${saved.revision}
+              label=${`${name ?? prompt.key} 기본 글로 되돌리기`}
               question="저장한 글을 지우고 기본 글을 씁니다. 지운 글은 되찾을 수 없습니다."
               className="btn-ghost"
               testId="prompt-clear"
               isWaiting=${busy}
-              onConfirm=${() => void onSend({ action: 'clear', key: entry.key })}
+              onConfirm=${() => void dropSavedPrompt(saved)}
             >기본 글로 되돌리기<//>
           `}
         </div>
       `}
       <div className="mono pr-key">
-        ${name !== undefined && html`<div>${entry.key}</div>`}
-        ${entry.file_path !== null && html`<div>${entry.file_path}</div>`}
-        <div>지금 쓰는 글 ${entry.char_count.toLocaleString()} bytes</div>
+        ${name !== undefined && html`<div>${prompt.key}</div>`}
+        ${prompt.filePath != null && html`<div>${prompt.filePath}</div>`}
+        <div>지금 쓰는 글 ${utf8.encode(prompt.effective).length.toLocaleString()} bytes</div>
       </div>
     </div>
   `

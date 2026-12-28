@@ -453,18 +453,15 @@ let test_workspace_detail_wrap_and_fold () =
            prompts =
              [
                {
+                 node_id = "prompt-1";
                  key = "keeper.extreme";
                  category = "keeper";
                  operator_surface = "tui";
                  description = String.make 120 'D';
                  effective = long_prompt_body;
-                 file_value = None;
-                 override_value = None;
-                 file_path = None;
-                 source = Prompts_graphql_t.OVERRIDE;
-                 has_override = true;
-                 override_default_moved = false;
-                 char_count = String.length long_prompt_body;
+                 source = Prompts_graphql_t.FILE;
+                 saved = None;
+                 revision = "r-1";
                  template_variables = [ "a"; "b" ];
                };
              ];

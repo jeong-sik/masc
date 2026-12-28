@@ -7,9 +7,9 @@ it('admits only readable selected labels, prioritizing conflict and warning text
   const layout = buildWorldRelationGraphLayout({
     claims: [{
       claimId: 'claim', claim: 'A nearby memory', stage: 'canonical', category: 'fact',
-      supportingKeepers: [], supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      supportingKeepers: [], supportCount: 1, scope: 'workspace', facets: [], revision: 1,
     }],
-    edges: [], activeConflicts: [],
+    edges: [],
   })
   const { visibleNodes } = indexMemoryGraphScene({
     ...layout, nodes: [{ ...layout.nodes[0]!, x: 395, y: 25, w: 40, h: 40 }],

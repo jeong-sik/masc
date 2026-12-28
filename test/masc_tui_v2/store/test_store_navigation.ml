@@ -1428,47 +1428,8 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (Option.equal Nav.equal_overlay m_mv.nav.overlay
        (Some (Nav.System_gate Nav.Media_viewer)));
 
-  let mdiff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_world;
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 4;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 0;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 0;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.World_diff
-          {
-            counts =
-              {
-                total_claims_now = 1;
-                added = 1;
-                updated = 0;
-                retracted = 0;
-                incomplete_batches = 0;
-                aborted_batches = 0;
-              };
-            history = None;
-            unparseable_timestamps = 0;
-            revisions = [];
-            added = [];
-            updated = [];
-            retracted = [];
-          };
-    }
+  let mdiff =
+    Tui_memory_diff_fixture.(world_diff ~range:(range ~from_rev:1 ~to_rev:4 ()) [])
   in
   let m_mem =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
@@ -1603,17 +1564,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       {
         keeper = Some "other-keeper";
         item =
-          Knowledge_state.World_added
-            {
-              seq = 1;
-              batch_id = "b-1";
-              fact_id = "f-1";
-              summary = "claim";
-              recorded_at = "2026-01-01T00:00:00Z";
-              claim_id = None; author_keeper = None;
-              claim_text = None;
-              payload = `Null;
-            };
+          Knowledge_state.World_changed
+            (Tui_memory_diff_fixture.claim_change ~seq:1 ~kind:Claim_added ~id:"f-1"
+               "claim");
       }
   in
   let m_stale_mr =

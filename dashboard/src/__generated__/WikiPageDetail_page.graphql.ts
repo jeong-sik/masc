@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fed88e305ec4daf4b3733809a769ad60>>
+ * @generated SignedSource<<5948ee1741b8c109d1f658a974c04387>>
  * @lightSyntaxTransform
  */
 
@@ -39,7 +39,6 @@ export type WikiPageDetail_page$data = {
     }>;
   };
   readonly file: string;
-  readonly id: string;
   readonly revision: number;
   readonly sha256: string;
   readonly slug: string;
@@ -90,13 +89,6 @@ return {
   "metadata": null,
   "name": "WikiPageDetail_page",
   "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "id",
-      "storageKey": null
-    },
     {
       "alias": null,
       "args": null,
@@ -284,6 +276,6 @@ return {
 };
 })();
 
-(node as any).hash = "e6676a4842acb0481a8d4929d32bd92f";
+(node as any).hash = "e5aec694cb2ccc5da4f01f33148852e5";
 
 export default node;

@@ -63,18 +63,10 @@ type world_claim = {
   scope : string;
 }
 
-type competing_claim = {
-  keeper_id : string;
-  claim_sha256 : string;
-  claim : string;
-  origin : string;
-}
-
 type memory_conflict = {
-  conflict_id : string;
-  description : string;
-  member_count : int;
-  competing_claims : competing_claim list;
+  from_claim : world_claim;
+  to_claim : world_claim;
+  reason : string;
 }
 
 type snapshot_file_status =
@@ -104,13 +96,9 @@ type world_briefing = {
 
 type world_memory = {
   ledger_state : world_ledger_state;
-  ledger_sha256 : string option;
-  claims_count : int;
-  facts_count : int;
-  conflicts_count : int;
   claims : world_claim list;
   edges : world_memory_edge list;
-  active_conflicts : memory_conflict list;
+  conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
 }
@@ -120,52 +108,6 @@ type memory_act_answer =
   | Memory_act_refused of { code : string; detail : string option }
   | Memory_act_invalid of string
   | Memory_act_no_writer
-
-let decode_writer_state_string json field =
-  let* raw = required_nonblank_string json field in
-  match String.lowercase_ascii raw with
-  | "open" -> Ok Writer_open
-  | "idle" -> Ok Writer_idle
-  | "asking" -> Ok Writer_asking
-  | "resting" -> Ok Writer_resting
-  | "refused_at_bottom" -> Ok Writer_refused_at_bottom
-  | "booting" -> Ok Writer_booting
-  | "retired" -> Ok Writer_retired
-  | "no_writer" -> Ok Writer_no_writer
-  | "stopped" ->
-      let* reason =
-        match optional_nonblank_string json "stop" with
-        | Ok (Some r) -> Ok r
-        | Ok None -> (
-            match optional_nonblank_string json "stopped" with
-            | Ok (Some r) -> Ok r
-            | Ok None -> (
-                match optional_nonblank_string json "stop_reason" with
-                | Ok (Some r) -> Ok r
-                | Ok None -> Ok "stopped"
-                | Error _ as err -> err)
-            | Error _ as err -> err)
-        | Error _ as err -> err
-      in
-      Ok (Writer_stopped reason)
-  | other -> Error (Printf.sprintf "unknown memory writer state %S" other)
-
-let decode_snapshot_file_opt json =
-  match optional_object_field json "snapshot_file" with
-  | Ok None -> Ok None
-  | Error _ as err -> err
-  | Ok (Some sf) -> (
-      match optional_nonblank_string sf "sha", optional_int_field sf "bytes" with
-      | Ok (Some sha), Ok (Some bytes) ->
-          Ok (Some (Snapshot_file_present { sha; bytes = max 0 bytes }))
-      | Ok (Some sha), Ok None ->
-          Ok (Some (Snapshot_file_present { sha; bytes = 0 }))
-      | Ok None, _ -> (
-          match optional_nonblank_string sf "fault" with
-          | Ok (Some f) -> Ok (Some (Snapshot_file_fault f))
-          | Ok None -> Ok None
-          | Error _ as err -> err)
-      | Error _ as err, _ | _, (Error _ as err) -> err)
 
 let world_memory_nonblank field value =
   match String.trim value with
@@ -212,33 +154,27 @@ let decode_world_memory_edge (e : World_memory_graphql_t.edge) =
   in
   Ok ({ from_fact_id; to_fact_id; kind; reason = e.reason } : world_memory_edge)
 
-(* The first Keeper that supports the fact speaks for it in a conflict. *)
-let decode_competing_claim (c : World_memory_graphql_t.claim) =
-  let* claim_sha256 = world_memory_nonblank "claimId" c.claim_id in
-  let* keeper_id =
-    match c.supporting_keepers with
-    | first :: _ -> world_memory_nonblank "supportingKeepers" first
-    | [] -> Error "worldMemory.supportingKeepers must name a Keeper"
-  in
-  Ok
-    {
-      keeper_id;
-      claim_sha256;
-      claim = c.claim;
-      origin = world_memory_stage_token c.stage;
-    }
+module Claims_by_id = Map.Make (String)
 
-let decode_world_memory_conflict (c : World_memory_graphql_t.conflict) =
-  let* from_fact_id = world_memory_nonblank "fromFactId" c.from_fact_id in
-  let* to_fact_id = world_memory_nonblank "toFactId" c.to_fact_id in
-  let* competing_claims = decode_list "members" decode_competing_claim c.members in
-  Ok
-    {
-      conflict_id = from_fact_id ^ ":" ^ to_fact_id;
-      description = c.reason;
-      member_count = List.length competing_claims;
-      competing_claims;
-    }
+(* The server lists an edge only when it lists both claims. *)
+let world_memory_conflicts ~claims edges =
+  let by_id =
+    List.fold_left
+      (fun by_id (c : world_claim) -> Claims_by_id.add c.claim_id c by_id)
+      Claims_by_id.empty claims
+  in
+  let listed id =
+    match Claims_by_id.find_opt id by_id with
+    | Some claim -> Ok claim
+    | None -> Error (Printf.sprintf "claim %s is not in worldMemory.claims" id)
+  in
+  edges
+  |> List.filter (fun (e : world_memory_edge) ->
+         equal_world_edge_kind e.kind World_edge_contradicts)
+  |> decode_list "edges" (fun (e : world_memory_edge) ->
+         let* from_claim = listed e.from_fact_id in
+         let* to_claim = listed e.to_fact_id in
+         Ok { from_claim; to_claim; reason = e.reason })
 
 let world_memory_act_token = function
   | World_memory_graphql_t.Act_resume -> "resume"
@@ -309,16 +245,15 @@ let decode_world_memory_writers = function
 (* The digest is the briefing: no digest is a missing briefing. *)
 let decode_world_memory_digest = function
   | None ->
-      Ok (None, { status = Briefing_missing; text = None; source_ids_count = 0 })
+      Ok { status = Briefing_missing; text = None; source_ids_count = 0 }
   | Some (d : World_memory_graphql_t.digest) ->
-      let* sha256 = world_memory_nonblank "digest.sha256" d.sha256 in
       let* source_ids_count =
         world_memory_nonnegative "digest.factCount" d.fact_count
       in
       let text =
         match String.trim d.text with "" -> None | _ -> Some d.text
       in
-      Ok (Some sha256, { status = Briefing_current; text; source_ids_count })
+      Ok { status = Briefing_current; text; source_ids_count }
 
 let decode_world_memory json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -338,23 +273,17 @@ let decode_world_memory json =
     | World_memory_graphql_t.World_missing -> World_ledger_missing
     | World_memory_graphql_t.World_available -> World_ledger_available
   in
-  let* ledger_sha256, briefing = decode_world_memory_digest wm.digest in
+  let* briefing = decode_world_memory_digest wm.digest in
   let* claims = decode_list "claims" decode_world_memory_claim wm.claims in
   let* edges = decode_list "edges" decode_world_memory_edge wm.edges in
-  let* active_conflicts =
-    decode_list "conflicts" decode_world_memory_conflict wm.conflicts
-  in
+  let* conflicts = world_memory_conflicts ~claims edges in
   let* librarian_writers = decode_world_memory_writers wm.writers in
   Ok
     {
       ledger_state;
-      ledger_sha256;
-      claims_count = List.length claims;
-      facts_count = List.length claims;
-      conflicts_count = List.length active_conflicts;
       claims;
       edges;
-      active_conflicts;
+      conflicts;
       briefing;
       librarian_writers;
     }
@@ -384,10 +313,22 @@ let encode_memory_act_request = function
       (* [server_dashboard_http_keeper_memory_act.ml] parses integer ["offset"]. *)
       `Assoc [ ("action", `String "skip_line"); ("offset", `Int offset) ]
 
+(* [store_fields] in [server_dashboard_http_keeper_memory_act.ml]. *)
+let decode_act_store json =
+  let* store = required_nonblank_string json "store" in
+  match store with
+  | "open" -> Ok Writer_open
+  | "booting" -> Ok Writer_booting
+  | "no_writer" -> Ok Writer_no_writer
+  | "stopped" ->
+      let* reason = required_nonblank_string json "stopped" in
+      Ok (Writer_stopped reason)
+  | other -> Error (Printf.sprintf "unknown memory store state %S" other)
+
 let decode_memory_act_answer ~status_code json =
   match status_code with
   | 200 ->
-      let* st = decode_writer_state_string json "store" in
+      let* st = decode_act_store json in
       Ok (Memory_act_done st)
   | 409 ->
       let* code = required_nonblank_string json "code" in

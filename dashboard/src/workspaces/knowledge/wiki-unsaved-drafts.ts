@@ -10,13 +10,35 @@
  */
 
 import { batch, signal } from '@preact/signals-react'
+import { graphql, readInlineData } from 'relay-runtime'
 import type { WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
+import type {
+  WikiUnsavedDrafts_page$data,
+  WikiUnsavedDrafts_page$key,
+} from '../../__generated__/WikiUnsavedDrafts_page.graphql'
 import { holdUnsaved } from '../../core/unsaved'
-import type { WikiPageData, WikiSource } from './types'
+import type { WikiSource } from './wiki-source'
 
-export interface CasConflictState {
-  readonly serverPage: WikiPageData
-  readonly message: string
+const editedPage = graphql`
+  fragment WikiUnsavedDrafts_page on WikiPage @inline {
+    slug
+    title
+    summary
+    source
+    tags
+    revision
+    sha256
+    detail {
+      bodyMarkdown
+    }
+  }
+`
+
+/** What an edit of a page starts from. */
+export type WikiEditedPage = WikiUnsavedDrafts_page$data
+
+export function wikiEditedPage(page: WikiUnsavedDrafts_page$key): WikiEditedPage {
+  return readInlineData(editedPage, page)
 }
 
 export interface WikiDraftState {
@@ -34,9 +56,25 @@ export interface WikiDraftState {
   readonly base:
     | { readonly kind: 'new' }
     | { readonly kind: 'saved'; readonly revision: number; readonly sha256: string }
-  readonly casConflict: CasConflictState | null
+  /** The page that a refused save found where `base` was. */
+  readonly casConflict: WikiEditedPage | null
   /** False until something is typed: an editor only opened has nothing to lose. */
   readonly changed: boolean
+}
+
+export function wikiDraftOf(page: WikiEditedPage): WikiDraftState {
+  return {
+    slug: page.slug,
+    title: page.title,
+    summary: page.summary,
+    source: page.source,
+    tags: page.tags.join(', '),
+    body: page.detail.bodyMarkdown,
+    note: '',
+    base: { kind: 'saved', revision: page.revision, sha256: page.sha256 },
+    casConflict: null,
+    changed: false,
+  }
 }
 
 export type WikiDrafts = ReadonlyMap<string, WikiDraftState>
@@ -82,24 +120,25 @@ export function updateNewWikiPageDraft(
  * include someone else's changes, which this editor has never seen. */
 export function acceptWikiSave(
   submitted: WikiDraftState,
-  { action, slug, revision, sha256 }: Extract<WikiTabSaveMutation$data['saveWikiPage'], { __typename: 'SaveWikiPageSuccess' }>,
+  { action, revision, sha256 }: Extract<WikiTabSaveMutation$data['saveWikiPage'], { __typename: 'SaveWikiPageSuccess' }>,
 ): void {
-  const creating = submitted.base.kind === 'new'
-  const current = creating ? newPage.peek() : drafts.peek().get(slug)
+  const slug = submitted.slug.trim()
+  // The editor of a page that was removed has a new base too, and stays under its slug.
+  const inNewPage = newPage.peek()?.base === submitted.base
+  const current = inNewPage ? newPage.peek() : drafts.peek().get(slug)
   if (!current || current.base !== submitted.base || current.slug.trim() !== slug) return
   if (current === submitted) {
-    if (creating) newPage.value = null
+    if (inNewPage) newPage.value = null
     else updateWikiDraft(slug, () => null)
     return
   }
   // Never replace an independently opened editor with the new page draft.
-  if (creating && drafts.peek().has(slug)) return
+  if (inNewPage && drafts.peek().has(slug)) return
   const source = action === 'UPDATED' && submitted.casConflict
-    ? submitted.casConflict.serverPage.frontmatter.source
+    ? submitted.casConflict.source
     : submitted.source
-  if (source === null) return
   batch(() => {
-    if (creating) newPage.value = null
+    if (inNewPage) newPage.value = null
     updateWikiDraft(slug, () => ({
       ...current, slug, source, base: { kind: 'saved', revision, sha256 }, casConflict: null,
     }))

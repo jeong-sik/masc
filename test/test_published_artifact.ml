@@ -1027,6 +1027,21 @@ let test_exists_and_http_projection () = with_base (fun base_path ->
   Fs_compat.save_file (metadata_path base_path id) "{corrupt";
   check_unavailable (S.exists ~base_path ~id))
 
+let new_wiki_page ~title ~body : Masc.Wiki_page_save.request =
+  { expected_sha256 = None; expected_revision = None; title = Some title
+  ; summary = Some "wiki fixture"; source = Some Masc.Wiki_page.Observation
+  ; tags = Some [ "media" ]; body; note = None }
+
+let save_wiki_page ~config ~slug request =
+  Masc.Wiki_page_save.save ~config ~actor:"tester" ~slug request
+
+let wiki_refusal = function
+  | Masc.Wiki_page_save.Saved _ -> "none"
+  | Masc.Wiki_page_save.Conflict_cas Masc.Wiki_page_save.Other_page -> "another page is there"
+  | Masc.Wiki_page_save.Conflict_cas Masc.Wiki_page_save.No_page -> "no page is there"
+  | Masc.Wiki_page_save.Validation_failed message
+  | Masc.Wiki_page_save.Unavailable message -> message
+
 let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
   let config = Masc.Workspace.default_config base_path in
   let live_token, live_url =
@@ -1038,16 +1053,12 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
   let raw_html_token = String.make 64 '7' in
   let artifact, _ = publish ~base_path (request "# Embedded Artifact") in
   let missing_artifact = "artifact-" ^ String.make 32 '9' in
-  let put ~slug ~title ~body =
-    let payload = Yojson.Safe.to_string (`Assoc [
-      "title", `String title; "summary", `String "wiki embed fixture";
-      "source", `String "observation"; "tags", `List [ `String "media" ];
-      "body", `String body ]) in
-    match Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug ~body_str:payload () with
-    | Ok json -> json
-    | Error (_, err) -> Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string err) in
-  ignore (put ~slug:"target-note" ~title:"Target Note"
-    ~body:"## Sources\n- repo:jeong-sik/masc:lib/wiki_link.ml\n");
+  let save ~slug ~title ~body =
+    match save_wiki_page ~config ~slug (new_wiki_page ~title ~body) with
+    | Masc.Wiki_page_save.Saved saved -> saved
+    | refused -> Alcotest.fail ("wiki save refused: " ^ wiki_refusal refused) in
+  let (_ : Masc.Wiki_page_save.saved) = save ~slug:"target-note" ~title:"Target Note"
+    ~body:"## Sources\n- repo:jeong-sik/masc:lib/wiki_link.ml\n" in
   let host_body =
     String.concat "\n"
       [ Printf.sprintf "![Live](%s)" live_url
@@ -1061,16 +1072,16 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
       ; "## Sources"
       ; "- repo:jeong-sik/masc:lib/wiki_link.ml"
       ] in
-  let put_json = put ~slug:"host-note" ~title:"Host Note" ~body:host_body in
-  let put_data = json_member "data" put_json in
+  let saved = save ~slug:"host-note" ~title:"Host Note" ~body:host_body in
   let expected_media = List.sort String.compare [ live_token; missing_token; raw_html_token ] in
-  let expected_missing = List.sort String.compare [ missing_token; raw_html_token ] in
-  check_json "wiki PUT exposes media_refs including raw HTML img"
-    (`List (List.map (fun s -> `String s) expected_media))
-    (json_member "media_refs" put_data);
-  check_json "wiki PUT reports missing_media_refs including raw HTML img"
-    (`List (List.map (fun s -> `String s) expected_missing))
-    (json_member "missing_media_refs" put_data);
+  Alcotest.(check (list bool)) "a save names the missing media, a raw HTML img included"
+    [ true; true; false ]
+    (List.map
+       (fun token ->
+          List.exists
+            (fun warning -> String_util.contains_substring warning token)
+            saved.Masc.Wiki_page_save.warnings)
+       [ missing_token; raw_html_token; live_token ]);
   let read slug =
     match Masc.Wiki_detail_page.read ~base_path ~slug with
     | Ok page -> page
@@ -1103,17 +1114,20 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
    A save that would make one is refused, and the page stays as it was. *)
 let test_a_wiki_save_over_the_page_limit_is_refused () = with_base (fun base_path ->
   let config = Masc.Workspace.default_config base_path in
-  let put fields =
-    Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug:"long-note"
-      ~body_str:(Yojson.Safe.to_string (`Assoc fields)) () in
-  (match put [ "title", `String "Long note"; "summary", `String "wiki size fixture";
-               "source", `String "observation"; "body", `String "first body" ] with
-   | Ok _ -> ()
-   | Error (_, error) -> Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string error));
-  (match put [ "expected_revision", `Int 1;
-               "body", `String (String.make Masc.Wiki_page.max_page_bytes 'x') ] with
-   | Error _ -> ()
-   | Ok _ -> Alcotest.fail "a page that no reader opens was answered as saved");
+  let save = save_wiki_page ~config ~slug:"long-note" in
+  let first = new_wiki_page ~title:"Long note" ~body:"first body" in
+  (match save first with
+   | Masc.Wiki_page_save.Saved _ -> ()
+   | refused -> Alcotest.fail ("wiki save refused: " ^ wiki_refusal refused));
+  (match
+     save { first with expected_revision = Some 1
+          ; body = String.make Masc.Wiki_page.max_page_bytes 'x' }
+   with
+   | Masc.Wiki_page_save.Validation_failed _ -> ()
+   | Masc.Wiki_page_save.Saved _ ->
+     Alcotest.fail "a page that no reader opens was answered as saved"
+   | (Masc.Wiki_page_save.Conflict_cas _ | Masc.Wiki_page_save.Unavailable _) as other ->
+     Alcotest.fail ("not refused for its size: " ^ wiki_refusal other));
   match Masc.Wiki_detail_page.read ~base_path ~slug:"long-note" with
   | Ok page -> Alcotest.(check int) "the earlier revision is still served" 1 page.fm.revision
   | Error error -> Alcotest.fail (Masc.Wiki_detail_page.error_message error))

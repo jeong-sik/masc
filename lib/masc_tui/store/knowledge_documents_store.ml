@@ -565,12 +565,28 @@ let begin_wiki_edit (page : Wire_wiki.wiki_page_detail) t =
       Some
         {
           Knowledge_state.slug = page.slug;
-          revision = page.frontmatter.revision;
-          sha256 = page.sha256;
+          replaces =
+            Some { revision = page.frontmatter.revision; sha256 = page.sha256 };
           source = page.frontmatter.source;
           tags = page.frontmatter.tags;
         };
   }
+
+let continue_wiki_edit (save : Wire_wiki.wiki_save) now_there t =
+  match now_there with
+  | Some page -> begin_wiki_edit page t
+  | None ->
+      {
+        t with
+        Knowledge_state.wiki_edit_base =
+          Some
+            {
+              Knowledge_state.slug = save.slug;
+              replaces = None;
+              source = save.source;
+              tags = save.tags;
+            };
+      }
 
 let end_wiki_edit t =
   { t with Knowledge_state.wiki_edit_base = None; pending_wiki_edit_slug = None }

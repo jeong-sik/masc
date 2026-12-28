@@ -111,27 +111,6 @@ let keeper_groups_query_field =
            | Error detail ->
                Ok (Graphql_keeper_groups.keeper_groups_as_unavailable detail)))
 
-let verification_runs_query_field =
-  Schema.io_field "verificationRuns"
-    ~typ:(Schema.non_null Graphql_verification_run_lists.verification_runs_result_typ)
-    ~args:Arg.[]
-    ~resolve:(fun info () ->
-      match
-        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationRuns"
-      with
-      | Error msg -> Error msg
-      | Ok live ->
-          (match Graphql_nodes.read_verification_runs live with
-           | Ok mvr ->
-               Ok
-                 (Graphql_verification_run_lists.verification_runs_as_snapshot
-                    {
-                      Graphql_verification_runs.vr_generated_at = Masc_domain.now_iso ();
-                      vr_runs = mvr.Graphql_request_context.mvr_runs;
-                    })
-           | Error detail ->
-               Ok (Graphql_verification_run_lists.verification_runs_as_unavailable detail)))
-
 let verification_rocq_query_field =
   Schema.io_field "verificationRocq"
     ~typ:(Schema.non_null (Graphql_rocq.snapshot_type ()))
@@ -238,11 +217,7 @@ let prompts_query_field =
              listing runs on the I/O pool. *)
           Ok
             (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-               (fun () ->
-                 {
-                   Graphql_prompts.pc_prompts = Prompt_registry.list_prompt_items ();
-                   pc_held_back = Prompt_registry.held_back_overrides ();
-                 })))
+               Prompt_registry.catalog))
 
 let gate_connectors_query_field =
   Schema.io_field "gateConnectors"
@@ -1016,7 +991,8 @@ let execution =
       (Graphql_mounted_fields.patchbay_mutation_fields @ Graphql_mounted_fields.storage_mutation_fields @ Graphql_mounted_fields.wiki_bundle.mutation_fields
       @ Graphql_mounted_fields.web_push_mutation_fields
       @ Graphql_mounted_fields.board_mutation_fields
-      @ Graphql_mounted_fields.goal_mutation_fields)
+      @ Graphql_mounted_fields.goal_mutation_fields
+      @ Graphql_prompt_writes.mutation_fields)
     ~pool_fields:
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields
@@ -1028,6 +1004,7 @@ let execution =
       @ Graphql_mounted_fields.published_artifacts_bundle.query_fields
       @ Graphql_mounted_fields.candle_query_fields
       @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.pool_fields
+      @ Graphql_mounted_fields.memory_diff_query_fields
       @ Graphql_mounted_fields.ops_core_query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.keeper_cleanup_field
@@ -1039,7 +1016,6 @@ let execution =
         ; tasks_query_field
         ; planning_query_field
         ; keeper_groups_query_field
-        ; verification_runs_query_field
         ; verification_rocq_query_field
         ; mcp_clients_query_field
         ; keeper_tool_approvals_query_field
@@ -1104,7 +1080,6 @@ let execution =
     ; planning_query_field
     ; goals_query_field
     ; keeper_groups_query_field
-    ; verification_runs_query_field
     ; graphql_hive_status_query_field
     ; verification_rocq_query_field
     ; verification_evidence_query_field
@@ -1719,6 +1694,7 @@ let execution =
     @ Graphql_mounted_fields.runtime_tools_usage_query_fields
     @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.query_fields
     @ [ Graphql_keeper_memory_health.health_field; Graphql_keeper_memory_health.fleet_field ]
+    @ Graphql_mounted_fields.memory_diff_query_fields
     @ Graphql_mounted_fields.ops_core_query_fields
     @ Graphql_mounted_fields.lane_addons_bundle.query_fields
     @ Graphql_mounted_fields.merged_activity_query_fields

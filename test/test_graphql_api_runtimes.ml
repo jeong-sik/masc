@@ -96,8 +96,7 @@ let test_runtime_observables_query () =
           Alcotest.(check bool)
             ("player denied on Query." ^ label)
             true (List.length errs >= 1))
-        [ ("verificationRuns", "{ verificationRuns { __typename } }")
-        ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
+        [ ("verificationRocq", "{ verificationRocq { generatedAt } }")
         ; ( "verificationRequests"
           , "{ verificationRequests(view: ALL) { truncated } }" )
         ; ("runtimeObservables", "{ runtimeObservables { __typename } }")

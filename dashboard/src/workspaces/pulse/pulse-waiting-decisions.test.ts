@@ -4,7 +4,6 @@ import type {
   HitlSourceStatusMap,
   PendingApprovalItem,
   PendingGateItem,
-  PendingGoalConfirmItem,
   PendingVerificationItem,
 } from '../../shell/shell-state'
 import { attentionDetailLine, buildAttentionQueue, groupAttentionRows, orderAttentionRows } from './pulse-model'
@@ -12,6 +11,7 @@ import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
   waitingElsewhereNote,
+  type GoalToConfirm,
 } from './pulse-waiting-decisions'
 import { makePendingAsk } from '../../test-support/pending-ask'
 
@@ -29,11 +29,11 @@ const gate = (over: Partial<PendingGateItem> = {}): PendingGateItem => ({
   ...over,
 })
 
-const goal = (over: Partial<PendingGoalConfirmItem> = {}): PendingGoalConfirmItem => ({
+const goal = (over: Partial<GoalToConfirm> = {}): GoalToConfirm => ({
   goalId: 'goal-1',
   title: 'Ship the release',
   updatedAt: '2026-11-25T00:00:00Z',
-  workspaceId: 'default', pushedToOperator: null,
+  pushedToOperator: null,
   ...over,
 })
 
@@ -113,7 +113,7 @@ describe('workspaces/pulse waiting decisions', () => {
     })
     expect(row?.title).toContain('Ship the release')
     expect(attentionDetailLine(row!)).toBe('goal-1')
-    for (const updatedAt of [null, '', 'yesterday', '2026-11-25 00:00:00']) {
+    for (const updatedAt of ['', 'yesterday', '2026-11-25 00:00:00']) {
       expect(buildWaitingDecisionRows({ ...none, goalConfirmations: [goal({ updatedAt })] })[0]?.sinceSec).toBeNull()
     }
   })
@@ -222,7 +222,7 @@ describe('workspaces/pulse waiting decisions', () => {
       ...buildWaitingDecisionRows({
         ...none,
         gates: [gate({ requestedAt: T0_SEC + 500 }), gate({ id: 'gate-q', phase: 'queued', requestedAt: T0_SEC - 900 })],
-        goalConfirmations: [goal({ updatedAt: null })],
+        goalConfirmations: [goal({ updatedAt: '' })],
         verifications: [verification()],
       }),
     ])

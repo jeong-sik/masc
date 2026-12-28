@@ -56,6 +56,10 @@ val parse_rfc3339_unix : string -> (float, string) result
 (** {!Time_codec.parse_rfc3339} in its lenient reading, without the spaces around
     the text. The error quotes the text. *)
 
+val unix_on_local_clock : tz_offset_sec:int -> float -> (string * string) option
+(** The date and time of day at a Unix timestamp in seconds. [None] if the
+    clock offset puts the instant outside the RFC 3339 calendar. *)
+
 val on_local_clock : tz_offset_sec:int -> string -> (string * string) option
 (** The date and the time of day that an RFC3339 timestamp has on a clock
     [tz_offset_sec] ahead of UTC, as [("2026-11-21", "18:04:28")]. [None] for a

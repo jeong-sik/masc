@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<58f30285cab9a4018dddaef018e6161b>>
+ * @generated SignedSource<<d2cc3c6eac951f8d43099535bc4df818>>
  * @lightSyntaxTransform
  */
 
@@ -23,8 +23,6 @@ export type WikiLintPanel_lint$data = {
     readonly titleB: string;
   }>;
   readonly findings: ReadonlyArray<{
-    readonly file: string | null | undefined;
-    readonly form: string | null | undefined;
     readonly kind: WikiLintKind;
     readonly line: number | null | undefined;
     readonly page: string | null | undefined;
@@ -154,13 +152,6 @@ return {
           "alias": null,
           "args": null,
           "kind": "ScalarField",
-          "name": "file",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
           "name": "line",
           "storageKey": null
         },
@@ -169,13 +160,6 @@ return {
           "args": null,
           "kind": "ScalarField",
           "name": "target",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "form",
           "storageKey": null
         },
         (v1/*:: as any*/)
@@ -188,6 +172,6 @@ return {
 };
 })();
 
-(node as any).hash = "0a71dbac4aac09f300eeefa77b10e639";
+(node as any).hash = "9b3c957a03b2471bd267ac2c9c7abae5";
 
 export default node;

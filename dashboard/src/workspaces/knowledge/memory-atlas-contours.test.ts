@@ -7,12 +7,11 @@ function atlasLayout() {
   return layoutMemoryDependencies(buildWorldRelationGraphLayout({
     claims: ['a', 'b', 'c', 'd', 'e', 'isolated'].map((claimId) => ({
       claimId, claim: claimId, category: 'fact', supportingKeepers: [], revision: 1,
-      stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [],
+      stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [],
     })),
     edges: ([['b', 'a'], ['c', 'a'], ['d', 'b'], ['e', 'd']] as const).map(([from, to]) => ({
-      fromFactId: from, toFactId: to, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      fromFactId: from, toFactId: to, kind: 'refines', reason: '', createdSeq: null,
     })),
-    activeConflicts: [],
   }))
 }
 

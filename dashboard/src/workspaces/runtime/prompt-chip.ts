@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import type { ReactNode } from 'react'
-import type { PromptSource } from './prompts-wire'
+import type { PromptSource } from '../../__generated__/PromptsTabPrompt_prompt.graphql'
 
 export type ChipTone = 'neutral' | 'info' | 'ok' | 'warn' | 'bad' | 'brass'
 
@@ -42,11 +42,13 @@ export function Chip(props: { readonly tone: ChipTone; readonly children: ReactN
 /** Where the text in force came from, in the words an operator reads. */
 export function SourceChip(props: { readonly source: PromptSource }) {
   switch (props.source) {
-    case 'override':
+    case 'OVERRIDE':
       return html`<${Chip} tone="brass" title="저장한 글이 기본 글 대신 쓰입니다">고친 글</${Chip}>`
-    case 'file':
+    case 'FILE':
       return html`<${Chip} tone="neutral" title="config/prompts 파일의 글을 그대로 씁니다">기본 글</${Chip}>`
-    case 'missing':
+    case 'MISSING':
       return html`<${Chip} tone="bad" title="파일에도 저장한 것에도 글이 없습니다">글 없음</${Chip}>`
+    default:
+      return html`<${Chip} tone="warn" title="알 수 없는 값입니다. 페이지를 새로고침하세요.">${props.source}</${Chip}>`
   }
 }

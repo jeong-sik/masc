@@ -129,17 +129,18 @@ let write_runtime { config; _ } { here; text; name = _ } =
 
 let write_prompt_override { config; _ } { name; text; here } =
   match
-    Server_prompt_override_mutation.set_if_current
+    Prompt_override_write.set_if_current
+      ~refresh_curator:Server_workspace_memory_curator.request
       ~base_path:config.base_path
       ~expected:here
       name
       text
   with
-  | Ok (Some (_ : Server_prompt_override_mutation.applied)) -> Written
-  | Ok None -> Conflict
+  | Ok (Prompt_override_write.Written _) -> Written
+  | Ok Prompt_override_write.Moved -> Conflict
   | Error
-      ( Server_prompt_override_mutation.Validation reason
-      | Server_prompt_override_mutation.Persistence reason ) -> Refused reason
+      ( Prompt_override_write.Validation reason
+      | Prompt_override_write.Persistence reason ) -> Refused reason
 ;;
 
 (* A commit compares the declaration and the whole of runtime.toml. The import

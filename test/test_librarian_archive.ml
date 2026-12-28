@@ -206,7 +206,7 @@ let test_memory_diff_through_compaction () =
   let links d = List.filter_map (function
     | (p : Diff.position), Diff.Updated u -> Some (p.seq, p.revision, p.at, Types.memory_id u.before,
                                                     Types.memory_id u.after, u.body_source)
-    | _, (Diff.Removed _ | Diff.Added _ | Diff.Successor_unavailable _) -> None) d.Diff.events in
+    | _, (Diff.Removed _ | Diff.Added _ | Diff.Successor_unavailable) -> None) d.Diff.events in
   let clean_history = read () in
   let initial_links = links before in
   check int "live fixture has a direct replacement" 1 (List.length initial_links);
@@ -289,9 +289,10 @@ let test_memory_diff_through_compaction () =
   let unknown = id_of_claim "unretained successor" in
   let missing = { c with added = []; removed = [old, Superseded_by unknown] } in
   let incomplete = Diff.project ~range:time ~current ~revision { repeated with changes = [missing] } in
-  check bool "missing successor body retains the proved direct ID" true
-    (List.exists (function _, Diff.Successor_unavailable { successor_id; _ } -> successor_id = unknown
-                 | _, (Diff.Removed _ | Diff.Added _ | Diff.Updated _) -> false) incomplete.events);
+  check bool "a fact whose successor is not known is no plain removal" true
+    (match incomplete.events with
+     | [ _, Diff.Successor_unavailable ] -> true
+     | _ -> false);
   (* The historical sidecar has no source or revision. Its direct target ID
      and time are attested even when the later log only contains a checkpoint. *)
   Out_channel.with_open_bin archive_path (fun oc ->
@@ -431,7 +432,7 @@ let test_memory_diff_through_compaction () =
   let recent = read_range at_last in
   let w = Diff.project_window ~range:at_last ~current ~revision:recent_seq recent in
   check bool "omitting an older folded removal leaves recent input complete" true
-    (not recent.input_limited && not recent.details_limited && not recent.archive_cut.by_rows
+    (not recent.input_limited && not recent.archive_inconsistent && not recent.archive_cut.by_rows
      && recent.unsequenced_count = 1 && recent.unreadable = 0 && recent.conflicting = 0);
   check bool "first retained revision also follows the fold without a read limit" true
     (not (read_range (Window.Revisions (4, 4))).input_limited);
@@ -449,7 +450,8 @@ let test_memory_diff_through_compaction () =
      | None -> false);
   let old = read_range (Window.Time (3., 3.)) in
   check bool "omitted removal in the requested time range honestly limits coverage" true
-    (old.input_limited && old.archive_cut.by_rows && not old.details_limited);
+    (old.input_limited && old.archive_cut.by_rows && not old.archive_inconsistent
+     && old.sequence_suffix = Window.From_sequence 1);
   let gapped = List.map (fun (c : Masc.Librarian_memory_change.t) ->
     if c.seq = recent_seq then { c with seq = c.seq + 1 } else c) kept.changes in
   save { kept with changes = gapped };
@@ -460,7 +462,7 @@ let test_memory_diff_through_compaction () =
   save kept;
   let short = read_range ~max_bytes:1024 at_last in
   check bool "byte-bounded tail reports actual omitted input" true
-    (short.input_limited && short.details_limited && short.archive_cut.by_bytes
+    (short.input_limited && not short.archive_inconsistent && short.archive_cut.by_bytes
      && List.length short.changes < max_rows);
   check bool "omitted byte prefix never invents a count of missing sequences" true
     ((Diff.project_window ~range:at_last ~current ~revision:recent_seq short).gaps = []);
@@ -480,7 +482,7 @@ let test_memory_diff_through_compaction () =
   let separate = read_range at_last in
   check int "new live damage adds to clipped published cold damage" 2 separate.unreadable;
   check int "the bounded and full readers count the same independent evidence"
-    (again ()).unreadable (Window.undecodable_rows separate);
+    (again ()).unreadable (separate.unreadable + separate.conflicting);
   let only_damage = again () in
   let lineage = Archive.lineage only_damage in
   check bool "damage alone cannot certify a detached timeline" true
@@ -502,7 +504,7 @@ let test_memory_diff_through_compaction () =
   check int "live damage after a newer checkpoint is separate from clipped live-origin evidence"
     3 newer.unreadable;
   check int "later distinct evidence agrees with the full reader"
-    (again ()).unreadable (Window.undecodable_rows newer);
+    (again ()).unreadable (newer.unreadable + newer.conflicting);
   Out_channel.with_open_bin large ignore;
   let legacy_footer = `List [`String "librarian.folded.v1"; `Int 3; `Int 1; `Int 3; `Float 1.; `Float 3.] in
   let rows = In_channel.with_open_bin large_archive In_channel.input_lines in
@@ -514,9 +516,9 @@ let test_memory_diff_through_compaction () =
   write_rows (prefix @ ["damaged detail slot"; footer]);
   let malformed = read_range at_last in
   check bool "a footer cannot certify a malformed detailed slot" true
-    (malformed.details_limited && malformed.input_limited && malformed.unreadable > 0);
+    (malformed.archive_inconsistent && malformed.input_limited && malformed.unreadable > 0);
   write_rows (prefix @ [footer; detail]);
-  check bool "a misplaced footer cannot certify coverage" true (read_range at_last).details_limited;
+  check bool "a misplaced footer cannot certify coverage" true (read_range at_last).archive_inconsistent;
   let impossible_footer = match Yojson.Safe.from_string footer with
     | `List (tag :: detail :: unsequenced :: time :: _ :: rest) ->
       Yojson.Safe.to_string (`List (tag :: detail :: unsequenced :: time :: `Int max_int :: rest))
@@ -526,15 +528,12 @@ let test_memory_diff_through_compaction () =
     (fun oc -> output_string oc "torn footer suffix");
   let impossible = read_range at_last in
   check bool "an impossible count and a torn suffix leave positive damage and partial coverage" true
-    (impossible.input_limited && impossible.unreadable >= 2
-     && Window.undecodable_rows impossible >= impossible.unreadable);
-  check int "combined unreadable and conflict counts cannot wrap" max_int
-    (Window.undecodable_rows { damaged with unreadable = max_int });
+    (impossible.input_limited && impossible.unreadable >= 2);
   write_rows (prefix @ [detail; Yojson.Safe.to_string legacy_footer]);
   let legacy = read_range at_last in
   check bool "an old footer keeps legacy prefix uncertainty separate from sequence diagnostics" true
-    (legacy.input_limited && legacy.archive_cut.by_rows && not legacy.details_limited
-     && Option.is_some legacy.folded);
+    (legacy.input_limited && legacy.archive_cut.by_rows && not legacy.archive_inconsistent
+     && legacy.sequence_suffix = Window.From_sequence 1 && Option.is_some legacy.folded);
   let overlap_path = Filename.concat place.memory_dir "damage-overlap.memory-log.jsonl" in
   let checkpoint_line seq =
     let line = match last with

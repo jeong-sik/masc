@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3c0e29c17fe352586c011fb206f545cf>>
- * @relayHash b21d05c94c6add7d81cf7f12f4295423
+ * @generated SignedSource<<4a0d8f8e50d0589bd32c267215e6979b>>
+ * @relayHash 101290b284846aada01ecdbf98f90921
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID bf97b50989537b9231ea04e7b3fd9f219072b14fef88990c0958a2d97dc5aab4
+// @relayRequestID 94f243ec82aefa752f53094d751a0f551cbca09dea23844da99fca4f4dcca272
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -193,13 +193,6 @@ return {
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
-                    "name": "file",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
                     "name": "line",
                     "storageKey": null
                   },
@@ -208,13 +201,6 @@ return {
                     "args": null,
                     "kind": "ScalarField",
                     "name": "target",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "form",
                     "storageKey": null
                   },
                   (v1/*:: as any*/)
@@ -230,12 +216,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "b21d05c94c6add7d81cf7f12f4295423",
-    "id": "bf97b50989537b9231ea04e7b3fd9f219072b14fef88990c0958a2d97dc5aab4",
+    "cacheID": "101290b284846aada01ecdbf98f90921",
+    "id": "94f243ec82aefa752f53094d751a0f551cbca09dea23844da99fca4f4dcca272",
     "metadata": {},
     "name": "WikiTabLintQuery",
     "operationKind": "query",
-    "text": "query WikiTabLintQuery {\n  wikiIndex {\n    lint {\n      ...WikiLintPanel_lint\n    }\n  }\n}\n\nfragment WikiLintPanel_lint on WikiLint {\n  totalFindings\n  counts {\n    kind\n    count\n  }\n  duplicateTitleCandidates {\n    pageA\n    titleA\n    pageB\n    titleB\n    reason\n  }\n  findings {\n    kind\n    subject\n    page\n    file\n    line\n    target\n    form\n    reason\n  }\n}\n"
+    "text": "query WikiTabLintQuery {\n  wikiIndex {\n    lint {\n      ...WikiLintPanel_lint\n    }\n  }\n}\n\nfragment WikiLintPanel_lint on WikiLint {\n  totalFindings\n  counts {\n    kind\n    count\n  }\n  duplicateTitleCandidates {\n    pageA\n    titleA\n    pageB\n    titleB\n    reason\n  }\n  findings {\n    kind\n    subject\n    page\n    line\n    target\n    reason\n  }\n}\n"
   }
 };
 })();

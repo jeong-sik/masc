@@ -1448,6 +1448,13 @@ type DeletePatchSuccess {
   id: String!
 }
 
+input DeletePromptOverrideInput {
+  expectedRevision: String!
+  overrideId: ID!
+}
+
+union DeletePromptOverrideResult = PromptOverrideDeleted | PromptOverrideMoved | PromptOverrideRefused
+
 input EditBoardPostInput {
   body: String!
   expectedAuthorRevision: String!
@@ -3071,25 +3078,16 @@ type KeeperMemoryDerivation {
 }
 
 type KeeperMemoryDiff {
-  keeper: String!
   range: MemoryDiffRange!
-  coverage: KeeperMemoryDiffCoverage!
-  counts: KeeperMemoryDiffCounts!
-  retrievalHeat: MemoryRetrievalHeat!
+  totalFactsNow: Int!
+  retrievalHeat: MemoryRetrievalHeat
+  partialHistory: KeeperMemoryDiffPartialHistory
   revisions: [KeeperMemoryDiffRevision!]!
-  added: [KeeperMemoryDiffAddedFact!]!
-  updated: [KeeperMemoryDiffUpdatedFact!]!
-  retracted: [KeeperMemoryDiffRetractedFact!]!
-  invalidated: [KeeperMemoryDiffInvalidatedFact!]!
-  unresolvedLinks: [KeeperMemoryDiffUnresolvedLink!]!
+  changes: [KeeperMemoryDiffChange!]!
   writerStatus: KeeperMemoryWriterStatus!
 }
 
 type KeeperMemoryDiffAddedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  addedAtRev: Int
   fact: KeeperMemoryDiffFact!
 }
 
@@ -3100,61 +3098,15 @@ enum KeeperMemoryDiffBodySource {
   ARCHIVED_FACT
 }
 
-type KeeperMemoryDiffCounts {
-  totalFactsNow: Int!
-  added: Int!
-  updated: Int!
-  retracted: Int!
-  invalidated: Int!
-  journalFailuresInWindow: Int!
-  journalQuarantinesInWindow: Int!
-  undecodableJournalLines: Int!
-}
-
-type KeeperMemoryDiffCoverage {
-  status: KeeperMemoryDiffCoverageStatus!
-  foldedDetail: KeeperMemoryFoldedHistory
-  retentionApplies: Boolean!
-  inputLimited: Boolean!
-  outputLimited: Boolean!
-  limitCauses: [KeeperMemoryDiffLimitCause!]!
-  rowLimit: Int!
-  byteLimit: Int!
-  conflictingSequences: Int!
-  unsequencedInWindow: Int!
-  unplacedInRevisionRange: Int!
-  missingSequences: [KeeperMemorySequenceGap!]!
-  snapshotAhead: Boolean!
-  snapshotBehind: Boolean!
-  unreadableLines: Int!
-  unresolvedSuccessors: Int!
-}
-
-enum KeeperMemoryDiffCoverageStatus {
-  COMPLETE
-  PARTIAL
-}
+union KeeperMemoryDiffChange = KeeperMemoryDiffAddedFact | KeeperMemoryDiffRetractedFact | KeeperMemoryDiffUpdatedFact
 
 type KeeperMemoryDiffFact {
   memoryId: String!
   category: String!
-  origin: String!
-  text: String!
-  firstSeenUnix: Float!
-  lastSeenUnix: Float!
-  retrievalCount: Int
-  lastRetrievedAtUnix: Float
-  heat: MemoryRetrievalHeatTier
-}
-
-type KeeperMemoryDiffInvalidatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  memoryId: String!
-  text: String!
-  atRev: Int
-  missingPremiseIds: [String!]!
+  origin: KeeperMemoryFactOrigin!
+  claim: String!
+  firstSeen: Float!
+  retrieval: KeeperMemoryDiffRetrieval
 }
 
 enum KeeperMemoryDiffLimitCause {
@@ -3166,50 +3118,54 @@ enum KeeperMemoryDiffLimitCause {
   RESULT_BYTES
 }
 
+type KeeperMemoryDiffPartialHistory {
+  foldedThroughSeq: Int
+  limitCauses: [KeeperMemoryDiffLimitCause!]!
+  archiveInconsistent: Boolean!
+  conflictingSequences: Int!
+  missingSequences: [KeeperMemorySequenceGap!]!
+  unreadableLines: Int!
+  unplacedChanges: Int!
+  unresolvedSuccessors: Int!
+  snapshotAhead: Boolean!
+  snapshotBehind: Boolean!
+}
+
 enum KeeperMemoryDiffRelation {
   REVISION
   PROGRAM_REVISION
   PROGRAM_ABSORPTION
 }
 
+union KeeperMemoryDiffResult = KeeperMemoryDiff | MemoryDiffUnavailable
+
 type KeeperMemoryDiffRetractedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
   memoryId: String!
   category: String!
-  text: String!
-  removedAtRev: Int
-  removedBy: String
-  dropReason: String
+  claim: String!
+  atRev: Int
+  recordedAt: Float!
+  removedBy: KeeperMemorySourceKind
+  reason: String
+  missingPremiseIds: [String!]
+}
+
+type KeeperMemoryDiffRetrieval {
+  count: Int!
+  heat: MemoryRetrievalHeatTier!
 }
 
 type KeeperMemoryDiffRevision {
-  seq: Int!
   rev: Int!
-  atUnix: Float!
-  source: String!
+  recordedAt: Float!
   added: Int!
   removed: Int!
-  invalidated: Int!
-}
-
-type KeeperMemoryDiffUnresolvedLink {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  beforeId: String!
-  afterId: String!
-  relation: KeeperMemoryDiffRelation!
-  atRev: Int
 }
 
 type KeeperMemoryDiffUpdatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
   relation: KeeperMemoryDiffRelation!
   atRev: Int
+  recordedAt: Float!
   before: KeeperMemoryDiffFact!
   after: KeeperMemoryDiffFact!
   afterSource: KeeperMemoryDiffBodySource!
@@ -3249,14 +3205,6 @@ type KeeperMemoryFacts {
 type KeeperMemoryFactsAtHour {
   recordedAt: Float!
   facts: Int!
-}
-
-type KeeperMemoryFoldedHistory {
-  throughSeq: Int!
-  minRevision: Int!
-  maxRevision: Int!
-  minAt: Float!
-  maxAt: Float!
 }
 
 type KeeperMemoryHealth {
@@ -3423,19 +3371,6 @@ type KeeperMemorySnapshotFact {
   category: String!
 }
 
-type KeeperMemorySnapshotFile {
-  kind: KeeperMemorySnapshotKind!
-  sha: String
-  bytes: Int
-}
-
-enum KeeperMemorySnapshotKind {
-  PRESENT
-  ABSENT
-  NOT_A_SNAPSHOT_FILE
-  NOT_READ
-}
-
 type KeeperMemorySourceBoundAbsent {
   present: Boolean!
 }
@@ -3487,40 +3422,16 @@ type KeeperMemoryUpdateSource {
   kind: KeeperMemorySourceKind!
 }
 
-enum KeeperMemoryWriterAct {
-  RESUME
-  ADOPT
-  RESTART_READING
-  SKIP_ITEM
-  SKIP_LINE
+type KeeperMemoryWriterAbsence {
+  reason: KeeperMemoryWriterAbsenceReason!
 }
 
-type KeeperMemoryWriterActive {
-  state: KeeperMemoryWriterState!
-  stopReason: String
-  availableActs: [KeeperMemoryWriterAct!]!
-  snapshotFile: KeeperMemorySnapshotFile
+enum KeeperMemoryWriterAbsenceReason {
+  NONE_IN_PROCESS
+  KEEPER_NOT_REGISTERED
 }
 
-type KeeperMemoryWriterNone {
-  keeper: String!
-}
-
-type KeeperMemoryWriterNoneInProcess {
-  available: Boolean!
-}
-
-enum KeeperMemoryWriterState {
-  BOOTING
-  RETIRED
-  IDLE
-  ASKING
-  RESTING
-  REFUSED_AT_BOTTOM
-  STOPPED
-}
-
-union KeeperMemoryWriterStatus = KeeperMemoryWriterActive | KeeperMemoryWriterNone | KeeperMemoryWriterNoneInProcess
+union KeeperMemoryWriterStatus = KeeperMemoryWriterAbsence | WorldMemoryWriter
 
 type KeeperMetrics {
   keeper: String!
@@ -4965,19 +4876,11 @@ type McpClientsSnapshot {
 }
 
 type MemoryDiffRange {
-  window: MemoryDiffWindow
   endTotal: Int
   fromRev: Int
   toRev: Int
   fromUnix: Float
   toUnix: Float
-}
-
-union MemoryDiffResult = KeeperMemoryDiff | MemoryDiffUnavailable | WorldMemoryDiff
-
-enum MemoryDiffScope {
-  WORLD
-  KEEPER
 }
 
 type MemoryDiffUnavailable {
@@ -4990,22 +4893,12 @@ enum MemoryDiffWindow {
   WINDOW_30D
 }
 
-union MemoryRetrievalHeat = MemoryRetrievalHeatComplete | MemoryRetrievalHeatIncomplete
-
-type MemoryRetrievalHeatComplete {
+type MemoryRetrievalHeat {
   hot: Int!
   warm: Int!
   cold: Int!
   neverRetrieved: Int!
   totalEvents: Int!
-  unreadableEventLines: Int!
-}
-
-type MemoryRetrievalHeatIncomplete {
-  inventoryUnavailable: Boolean!
-  failedEventSources: Int!
-  failedSnapshots: Int!
-  unreadableEventLines: Int!
 }
 
 enum MemoryRetrievalHeatTier {
@@ -5387,6 +5280,8 @@ type Mutation {
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
   deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
   confirmGoal(input: ConfirmGoalInput!): ConfirmGoalResult!
+  savePromptOverride(input: SavePromptOverrideInput!): SavePromptOverrideResult!
+  deletePromptOverride(input: DeletePromptOverrideInput!): DeletePromptOverrideResult!
 }
 
 interface Node {
@@ -6184,7 +6079,7 @@ enum PersonalKeeperReaders {
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
-  goals: [Goal!]!
+  goals(phase: GoalPhaseKind): [Goal!]!
   taskBacklog: TaskBacklogCounts!
 }
 
@@ -6307,14 +6202,9 @@ type PresetsListing {
 }
 
 type PromptAuthoringIssue {
-  code: PromptAuthoringIssueCode!
   field: String!
   value: String!
   sourceFile: String!
-}
-
-enum PromptAuthoringIssueCode {
-  INVALID_OPERATOR_SURFACE
 }
 
 enum PromptBlockDestination {
@@ -6351,37 +6241,67 @@ type PromptCaptureIndexEntry {
 
 type PromptCatalog {
   prompts: [PromptItem!]!
-  heldBack: [PromptHeldBack!]!
+  heldBack: [PromptOverride]!
 }
 
-type PromptHeldBack {
-  key: String!
-  bytes: Int!
-  reason: String!
+type PromptCuratorRefresh {
+  state: PromptCuratorRefreshState!
+  detail: String
 }
 
-type PromptItem {
+enum PromptCuratorRefreshState {
+  QUEUED
+  NO_OWNER
+  UNAVAILABLE
+}
+
+type PromptItem implements Node {
+  id: ID!
   key: String!
-  overrideDefaultMoved: Boolean!
   category: String!
   operatorSurface: PromptOperatorSurface!
   authoringIssues: [PromptAuthoringIssue!]!
   description: String!
   effective: String!
-  fileValue: String
-  overrideValue: String
-  filePath: String
-  fileExists: Boolean!
   source: PromptSource!
-  hasOverride: Boolean!
-  charCount: Int!
-  requiredFile: Boolean!
+  fileValue: String
+  filePath: String
+  override: PromptOverride
+  revision: String!
   templateVariables: [String!]!
 }
 
 enum PromptOperatorSurface {
   PRIMARY
   FRAGMENT
+}
+
+type PromptOverride implements Node {
+  id: ID!
+  key: String!
+  value: String!
+  heldBackReason: String
+  defaultMoved: Boolean!
+  revision: String!
+}
+
+type PromptOverrideDeleted {
+  deletedId: ID!
+  prompt: PromptItem
+  curatorRefresh: PromptCuratorRefresh
+}
+
+type PromptOverrideMoved {
+  prompt: PromptItem
+}
+
+type PromptOverrideRefused {
+  reason: String!
+}
+
+type PromptOverrideSaved {
+  prompt: PromptItem
+  curatorRefresh: PromptCuratorRefresh
 }
 
 enum PromptSource {
@@ -6694,7 +6614,6 @@ type Query {
   planning: PlanningResult!
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
-  verificationRuns: VerificationRunsResult!
   graphqlHiveStatus: GraphqlHiveStatus!
   verificationRocq: VerificationRocqSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
@@ -6758,7 +6677,7 @@ type Query {
   wikiPages(slugs: [String!]!): [WikiPage]!
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
-  wikiPage(slug: String!): WikiPage!
+  wikiPage(slug: String!): WikiPage
   wikiSearch(limit: Int, query: String!): WikiSearch!
   worldMemory: WorldMemory!
   boardPostMemories: BoardPostMemories!
@@ -6804,7 +6723,8 @@ type Query {
   keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
   keeperMemoryHealth(keeper: String!): KeeperMemoryHealth
   keeperMemoryHealthFleet: [KeeperMemoryHealth!]!
-  memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
+  keeperMemoryDiff(fromRev: Int, keeper: String!, toRev: Int, window: MemoryDiffWindow): KeeperMemoryDiffResult!
+  worldMemoryDiff(fromRev: Int, toRev: Int, window: MemoryDiffWindow): WorldMemoryDiffResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
   laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]
@@ -7493,8 +7413,15 @@ type SavePatchSuccess {
   patch: PatchbayPatch!
 }
 
+input SavePromptOverrideInput {
+  expectedRevision: String!
+  promptId: ID!
+  value: String!
+}
+
+union SavePromptOverrideResult = PromptOverrideMoved | PromptOverrideRefused | PromptOverrideSaved
+
 type SaveWikiPageConflict {
-  message: String!
   page: WikiPage
 }
 
@@ -7514,11 +7441,9 @@ union SaveWikiPageResult = SaveWikiPageConflict | SaveWikiPageSuccess | SaveWiki
 
 type SaveWikiPageSuccess {
   action: WikiSaveAction!
-  slug: String!
   revision: Int!
   sha256: String!
   warnings: [String!]!
-  missingMediaRefs: [String!]!
   page: WikiPage
 }
 
@@ -7527,7 +7452,6 @@ type SaveWikiPageUnavailable {
 }
 
 type SaveWikiPageValidationFailure {
-  field: String
   message: String!
 }
 
@@ -8166,6 +8090,7 @@ type Task implements Node {
   flawRejections: [TaskFlawRejection!]!
   handoff: TaskHandoff
   history(after: String, first: Int!): TaskHistoryConnection!
+  verificationRuns(after: String, first: Int): VerificationRunConnection
 }
 
 type TaskAwaitingVerification {
@@ -8710,11 +8635,6 @@ enum VerificationEvidenceUnreadableCode {
   STORAGE_FAILED
 }
 
-enum VerificationInfrastructureStage {
-  REVIEW_PREPARATION
-  LOOKUP_SURFACE
-}
-
 union VerificationOutcome = VerificationOutcomeApproved | VerificationOutcomeCommitFailed | VerificationOutcomeExecutionPending | VerificationOutcomeExecutionRepairRequired | VerificationOutcomeInfrastructureUnavailable | VerificationOutcomeNotReviewed | VerificationOutcomeRaised | VerificationOutcomeRejected | VerificationOutcomeReviewCancelled | VerificationOutcomeSuperseded
 
 type VerificationOutcomeApproved {
@@ -8734,7 +8654,6 @@ type VerificationOutcomeExecutionRepairRequired {
 }
 
 type VerificationOutcomeInfrastructureUnavailable {
-  stage: VerificationInfrastructureStage!
   detail: String!
 }
 
@@ -8850,10 +8769,7 @@ type VerificationRun implements Node {
   id: ID!
   verificationId: String!
   taskId: String!
-  producer: String!
-  authorityKind: CompletionAuthorityKind!
   authorityActor: String!
-  startedAt: Float!
   state: VerificationRunState!
   task: Task
 }
@@ -8861,8 +8777,17 @@ type VerificationRun implements Node {
 type VerificationRunCompleted {
   outcome: VerificationOutcome!
   evaluatorRuntime: String
-  elapsedSeconds: Float!
-  tools: [VerificationToolObservation!]!
+}
+
+type VerificationRunConnection {
+  edges: [VerificationRunEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type VerificationRunEdge {
+  cursor: String!
+  node: VerificationRun!
 }
 
 union VerificationRunResult = VerificationRun | VerificationRunUnavailable
@@ -8879,17 +8804,6 @@ type VerificationRunUnavailable {
 
 enum VerificationRunUnavailableReason {
   ABSENT
-}
-
-union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavailable
-
-type VerificationRunsSnapshot {
-  generatedAt: String!
-  runs: [VerificationRun!]!
-}
-
-type VerificationRunsUnavailable {
-  detail: String!
 }
 
 enum VerificationSubmittedFilesState {
@@ -8910,22 +8824,6 @@ union VerificationSummaryResult = VerificationSummary | VerificationSummaryUnava
 
 type VerificationSummaryUnavailable {
   detail: String!
-}
-
-enum VerificationToolDisposition {
-  COMPLETED
-  DEFERRED
-  FAILED
-}
-
-type VerificationToolObservation {
-  toolName: String!
-  inputJson: String
-  disposition: VerificationToolDisposition!
-  outputExcerpt: String
-  outputTruncated: Boolean!
-  durationMs: Float!
-  finishedAt: Float!
 }
 
 type VerificationUncomparedFile {
@@ -9244,9 +9142,7 @@ type WorldMemory {
   digest: WorldMemoryDigest
   claims: [WorldMemoryClaim!]!
   edges: [WorldMemoryEdge!]!
-  conflicts: [WorldMemoryConflict!]!
   writers: WorldMemoryWriters
-  indexCount: Int!
   log: WorldMemoryLog
 }
 
@@ -9268,115 +9164,64 @@ type WorldMemoryClaim {
   scope: String!
   facets: [String!]!
   revision: Int!
-  proposals: [WorldMemoryProposal!]!
-}
-
-type WorldMemoryConflict {
-  fromFactId: String!
-  toFactId: String!
-  reason: String!
-  members: [WorldMemoryClaim!]!
 }
 
 type WorldMemoryDiff {
-  source: String!
   observedRev: Int!
   range: MemoryDiffRange!
-  counts: WorldMemoryDiffCounts!
-  history: WorldMemoryDiffHistory!
-  retrievalHeat: MemoryRetrievalHeat!
-  revisions: [WorldMemoryDiffRevision!]!
-  added: [WorldMemoryDiffChangeEntry!]!
-  updated: [WorldMemoryDiffUpdatedEntry!]!
-  retracted: [WorldMemoryDiffChangeEntry!]!
-  unparseableTimestamps: Int!
-}
-
-type WorldMemoryDiffChangeEntry {
-  seq: Int!
-  factId: String!
-  claimId: String!
-  summary: String!
-  recordedAt: String!
-  claimText: String!
-  beforeText: String
-  authorKeeper: String!
-  ts: Float
-  batchId: String!
-  payloadJson: String!
-  currentRevision: Int!
-  currentLifecycle: String!
-}
-
-type WorldMemoryDiffCounts {
   totalClaimsNow: Int!
-  added: Int!
-  updated: Int!
-  retracted: Int!
-  incompleteBatches: Int!
-  abortedBatches: Int!
-}
-
-type WorldMemoryDiffHistory {
-  edgeChanges: Int!
-  indexUpdates: Int!
-  digestCommits: Int!
+  retrievalHeat: MemoryRetrievalHeat
   missingEvidence: Int!
   retainedFromSeq: Int
+  changes: [WorldMemoryDiffChange!]!
 }
 
-enum WorldMemoryDiffOp {
-  ADDED
-  UPDATED
-  RETRACTED
-  EDGE_ADDED
-  INDEX_UPSERTED
-  DIGEST_COMMITTED
-}
-
-type WorldMemoryDiffReplacement {
-  predecessor: WorldMemoryDiffReplacementEndpoint!
-  successor: WorldMemoryDiffReplacementEndpoint!
-}
-
-type WorldMemoryDiffReplacementEndpoint {
-  factId: String!
-  claim: String!
-}
-
-type WorldMemoryDiffRevision {
-  rev: Int!
-  batchId: String!
-  factId: String!
-  recordedAt: String!
-  op: WorldMemoryDiffOp!
+type WorldMemoryDiffAddedEdge {
+  seq: Int!
+  recordedAt: Float
+  fromFactId: String!
   replacement: WorldMemoryDiffReplacement
 }
 
-type WorldMemoryDiffUpdatedEntry {
+union WorldMemoryDiffChange = WorldMemoryDiffAddedEdge | WorldMemoryDiffClaimChange | WorldMemoryDiffUpdatedIndex
+
+type WorldMemoryDiffClaimChange {
   seq: Int!
-  factId: String!
+  recordedAt: Float
+  kind: WorldMemoryDiffClaimChangeKind!
   claimId: String!
+  revision: Int!
+  actor: String!
   summary: String!
-  recordedAt: String!
-  claimText: String!
-  beforeText: String
-  authorKeeper: String!
-  ts: Float
-  afterJson: String!
-  currentRevision: Int!
-  currentLifecycle: String!
+  claim: String!
+  previousClaim: String
+}
+
+enum WorldMemoryDiffClaimChangeKind {
+  ADDED
+  UPDATED
+  RETRACTED
+}
+
+type WorldMemoryDiffReplacement {
+  predecessorFactId: String!
+  predecessorClaim: String!
+  successorClaim: String!
+}
+
+union WorldMemoryDiffResult = MemoryDiffUnavailable | WorldMemoryDiff
+
+type WorldMemoryDiffUpdatedIndex {
+  seq: Int!
+  recordedAt: Float
+  targetId: String!
 }
 
 type WorldMemoryDigest {
-  sha256: String!
   text: String!
   factCount: Int!
   digestRevision: Int!
-  canonicalCount: Int!
   wikiCount: Int!
-  artifactCount: Int!
-  resourceCount: Int!
 }
 
 type WorldMemoryEdge {
@@ -9401,11 +9246,6 @@ type WorldMemoryLogAvailable {
 
 type WorldMemoryLogUnavailable {
   error: String!
-}
-
-type WorldMemoryProposal {
-  keeperId: String!
-  sourceFactIds: [String!]!
 }
 
 type WorldMemorySnapshotFile {

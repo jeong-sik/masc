@@ -18,7 +18,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "planning", Holds Masc_domain.CanReadState)
   ; ("Query", "goals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Holds Masc_domain.CanReadState)
-  ; ("Query", "verificationRuns", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationRocq", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationEvidence", Holds Masc_domain.CanAdmin)
   ; ("Query", "verificationSummary", Holds Masc_domain.CanReadState)
@@ -88,7 +87,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperPersonalMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealthFleet", Holds Masc_domain.CanReadState)
-  ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperMemoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldMemoryDiff", Holds Masc_domain.CanReadState)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   (* A plan can only be reached through taskInspection. Its body also
@@ -199,6 +199,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "confirmGoal", Holds Masc_domain.CanAdmin)
+  (* An override replaces a prompt for every Keeper this server runs. *)
+  ; ("Mutation", "savePromptOverride", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deletePromptOverride", Holds Masc_domain.CanAdmin)
   ]
 
 let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
@@ -260,14 +263,15 @@ let caller_answers_keeper (live : Graphql_request_context.live_ctx) keeper =
    root asks, so the three answer the same caller the same way. A list root is
    chosen where the single-object root errors on a missing object, as
    [wikiPage] does: the list leaves the object out, as [node(id:)] does. A
-   Goal's review run has no root of its own: a Goal leads to it. *)
+   review run has no root of its own: its Goal or its Task leads to it. *)
 let node_root_field = function
   | Graphql_node_ref.Goal_node
   | Graphql_node_ref.Goal_verification_review_run_node ->
       "goals"
   | Graphql_node_ref.Mcp_client_node -> "mcpClients"
-  | Graphql_node_ref.Task_node -> "tasks"
-  | Graphql_node_ref.Verification_run_node -> "verificationRuns"
+  | Graphql_node_ref.Task_node
+  | Graphql_node_ref.Verification_run_node ->
+      "tasks"
   | Graphql_node_ref.Keeper_group_node -> "keeperGroups"
   | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
   | Graphql_node_ref.Wiki_page_node -> "wikiPages"
@@ -282,6 +286,9 @@ let node_root_field = function
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
   | Graphql_node_ref.Keeper_node -> "keepers"
   | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
+  | Graphql_node_ref.Prompt_item_node
+  | Graphql_node_ref.Prompt_override_node ->
+      "prompts"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)

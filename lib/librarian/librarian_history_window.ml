@@ -38,13 +38,12 @@ type t =
   ; unsequenced_count : int
   ; live_cut : cut
   ; archive_cut : cut
-  ; details_limited : bool
+  ; archive_inconsistent : bool
   ; sequence_suffix : sequence_suffix
   ; input_limited : bool
   }
 
 let add_counts a b = if a > max_int - b then max_int else a + b
-let undecodable_rows t = add_counts t.unreadable t.conflicting
 
 type observed_damage = { damage : Archive.damage; exact_identity : bool }
 
@@ -274,8 +273,16 @@ let read_tails ~observe ~archive ~range ~max_bytes path =
       (not cold_limited || (c.conflicting_sequences = 0 && !detail_rows = c.detail_rows))
       && highest <> c.last_seq
   in
-  let cold_detail_limited, relevant_legacy_cut = match !coverage with
+  let archive_inconsistent = match !coverage with
+    | None -> false
     | Some (footer, c) ->
+      (* The details stand right before the footer, so a tail that was cut
+         holds as many of them as it has rows there. *)
+      let details = if cold_limited then min footer c.detail_rows else c.detail_rows in
+      inconsistent_head || footer <> !last_cold_index || !detail_rows <> details
+  in
+  let cold_detail_limited, relevant_legacy_cut = match !coverage with
+    | Some (_, c) ->
       let legacy_in_range = match range with
         | Time (lo, hi) -> Option.fold ~none:false
             ~some:(fun (first, last) -> lo <= last && first <= hi) c.unsequenced_time
@@ -283,7 +290,7 @@ let read_tails ~observe ~archive ~range ~max_bytes path =
           | Some f, _ -> lo <= f.max_revision
           | None, Some first -> lo <= first.revision
           | None, None -> true) in
-      inconsistent_head || footer <> !last_cold_index || !detail_rows <> c.detail_rows,
+      archive_inconsistent || !detail_rows <> c.detail_rows,
       cold_limited && !old_count < c.unsequenced_rows && legacy_in_range
     | None ->
       (* A pre-summary archive cannot certify its omitted legacy or damage
@@ -309,7 +316,7 @@ let read_tails ~observe ~archive ~range ~max_bytes path =
       ~some:(fun (c : Archive.coverage) -> c.unsequenced_rows) published) in
   Ok { changes = List.rev changes; unsequenced; folded = !folded; conflicting;
        unreadable = add_counts unreadable (if cold.fragment then 1 else 0);
-       unsequenced_count; live_cut = live.cut; archive_cut; details_limited; sequence_suffix;
+       unsequenced_count; live_cut = live.cut; archive_cut; archive_inconsistent; sequence_suffix;
        input_limited = details_limited || relevant_legacy_cut || overlap_uncertain }
 
 let read ~range ~max_bytes path = read_tails ~observe:ignore ~archive:ignore ~range ~max_bytes path

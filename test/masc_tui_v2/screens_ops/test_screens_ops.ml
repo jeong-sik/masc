@@ -577,114 +577,54 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
     unobserved_reasons = [];
   }
 
-let sample_memory_diff : Wire_memory_diff.memory_diff =
-  let make_fact ~id ~cat ~text ~heat ~hits =
-    {
-      event_order = None;
-      Wire_memory_diff.added_at_rev = Some 3820;
-      memory_id = id;
-      category = cat;
-      origin = "turn:3588";
-      text;
-      first_seen_unix = now_unix -. 7200.0;
-      last_seen_unix = Some (now_unix -. 600.0);
-      retrieval = Some { retrieval_count = hits; last_retrieved_at_unix = Some (now_unix -. 300.0); heat };
-    }
+let sample_memory_diff =
+  let open Tui_memory_diff_fixture in
+  let fact ~id ~category ~heat ~hits =
+    fact ~category ~id
+      ~first_seen_unix:(now_unix -. 7200.0)
+      ~retrieval:{ Wire_memory_diff.retrieval_count = hits; heat }
   in
-  {
-    scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
-    range =
-      {
-        window = Some "24h";
-        from_rev = Some 3794;
-        to_rev = Some 3828;
-        end_total = None;
-        from_unix = Some (now_unix -. 86400.0);
-        to_unix = Some now_unix;
-      };
-    retrieval_heat =
-      Some {
-        hot = 12;
-        warm = 8;
-        cold = 3;
-        never_retrieved = 1;
-        total_events = 1186;
-        unreadable_event_lines = 0;
-      };
-    body =
-      Wire_memory_diff.Keeper_diff
+  keeper_diff
+    ~range:
+      (range ~from_rev:3794 ~to_rev:3828
+         ~from_unix:(now_unix -. 86400.0)
+         ~to_unix:now_unix ())
+    ~retrieval_heat:(heat ~warm:8 ~cold:3 ~never_retrieved:1 ~total_events:1186 12)
+    ~total_facts_now:313
+    ~revisions:[ { rev = 3828; at_unix = now_unix -. 600.0; added = 1; removed = 1 } ]
+    ~writer_status:
+      (Wire_memory_diff.Keeper_writer_active
+         {
+           keeper = "e-masc-the-leader";
+           state = Wire_world_memory.Writer_open;
+           available_act_tokens = [ "resume"; "adopt" ];
+           snapshot_file = None;
+         })
+    [
+      Wire_memory_diff.Fact_retracted
+        (retraction ~id:"m3" ~at_rev:3822
+           ~removed_by:Wire_memory_diff.Removed_by_librarian
+           ~drop_reason:"superseded" "Legacy endpoint active");
+      Wire_memory_diff.Fact_updated
         {
-          counts =
-            {
-              total_facts_now = 313;
-              added = 1;
-              updated = 1;
-              retracted = 1;
-              invalidated = 0;
-              journal_failures_in_window = 0;
-              journal_quarantines_in_window = 0;
-              undecodable_journal_lines = 0;
-              history_coverage = None;
-            };
-          revisions =
-            [
-              {
-                rev = 3828;
-                at_unix = now_unix -. 600.0;
-                source = "librarian";
-                added = 1;
-                removed = 1;
-                invalidated = 0;
-              };
-            ];
-          added =
-            [
-              make_fact ~id:"m1" ~cat:"constraint"
-                ~text:"Check full Native Stack draft/approval state before ready"
-                ~heat:Wire_memory_diff.Heat_hot ~hits:12;
-            ];
-          updated =
-            [
-              {
-                relation = Wire_memory_diff.Revision;
-                after_source = None;
-                event_order = None;
-                at_rev = Some 3825;
-                at_unix = None;
-                before =
-                  make_fact ~id:"m2-old" ~cat:"lesson"
-                    ~text:"Run full local dune build before push"
-                    ~heat:Wire_memory_diff.Heat_warm ~hits:4;
-                after =
-                  make_fact ~id:"m2-new" ~cat:"lesson"
-                    ~text:"Use targeted minimal checks per constitution"
-                    ~heat:Wire_memory_diff.Heat_warm ~hits:5;
-              };
-            ];
-          retracted =
-            [
-              {
-                memory_id = "m3";
-                category = "fact";
-                text = "Legacy endpoint active";
-                event_order = None;
-                removed_at_rev = Some 3822;
-                at_unix = None;
-                removed_by = Some "librarian";
-                drop_reason = Some "superseded";
-              };
-            ];
-          invalidated = [];
-          writer_status =
-            Some
-              (Wire_memory_diff.Keeper_writer_active
-                 {
-                   state = Wire_world_memory.Writer_open;
-                   available_act_tokens = [ "resume"; "adopt" ];
-                   snapshot_file = None;
-                 });
+          relation = Wire_memory_diff.Revision;
+          after_source = Wire_memory_diff.Same_commit;
+          at_rev = Some 3825;
+          at_unix = now_unix -. 3600.0;
+          before =
+            fact ~id:"m2-old" ~category:"lesson" ~heat:Wire_memory_diff.Heat_warm
+              ~hits:4 "Run full local dune build before push";
+          after =
+            fact ~id:"m2-new" ~category:"lesson" ~heat:Wire_memory_diff.Heat_warm
+              ~hits:5 "Use targeted minimal checks per constitution";
         };
-  }
+      Wire_memory_diff.Fact_added
+        {
+          fact =
+            fact ~id:"m1" ~category:"constraint" ~heat:Wire_memory_diff.Heat_hot
+              ~hits:12 "Check full Native Stack draft/approval state before ready";
+        };
+    ]
 
 let sample_keeper_schema ~name : Wire_config.config_schema =
   {

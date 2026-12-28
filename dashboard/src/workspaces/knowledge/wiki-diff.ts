@@ -1,6 +1,10 @@
 import { diffArrays, lineDiff } from 'diff'
 import type { DraftHunk } from '../../api/artifact-drafts'
-import type { LineDiffChunk } from './types'
+
+export interface LineDiffChunk {
+  readonly kind: 'equal' | 'added' | 'removed'
+  readonly text: string
+}
 
 function nextShared(lines: readonly string[], start: number, other: ReadonlySet<string>): number {
   let index = start

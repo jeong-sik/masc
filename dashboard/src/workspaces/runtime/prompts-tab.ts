@@ -1,33 +1,22 @@
 /**
  * Settings: shared prompts
  *
- * - Lists the prompt catalog (`Query.prompts` via Relay GraphQL) by what each
- *   prompt is for (`prompt-names.ts`). The prompts an operator writes whole
- *   (`primary`) are shown; the pieces the server fills into a larger text
- *   (`fragment`) join the list behind a switch. The Keeper world's
- *   value system (`keeper.worldview`) is one of the primary prompts, and the
- *   per-turn world frame is the `keeper.world.*` fragments.
- * - An override replaces the file text of one key (`POST /api/v1/prompts`
- *   `set`); clearing it puts the file text back (`clear`). Both are admin
- *   tools on the server, so the editor is shown only to an admin session.
- * - Overrides the server saved but does not apply (`held_back`) are listed
- *   with the server's reason above the list. Clearing one removes it from
- *   disk; the server's clear takes held-back entries too.
- * - A failed answer is read by `failureOutcome`. Transport decodes only a 2xx
- *   answer, so one that fails to decode is a change the server made: the
- *   operator is told the answer was unreadable, not that the change failed.
- *   With no answer, or a 5xx, the outcome is unknown and the operator is told
- *   so. Either way the catalog is read again; a refusal changed nothing.
- * - A write ends when the catalog read after it does, so the detail never
- *   shows the text a save just replaced. A later write's read replaces an
- *   earlier one in the cache; the earlier write then waits for the later
- *   read. What the operator is told says whether that read succeeded.
+ * - Lists the prompts (`Query.prompts`) by what each prompt is for
+ *   (`prompt-names.ts`). The pieces the server fills into a larger text
+ *   (`FRAGMENT`) join the list behind a switch; the others, which an operator
+ *   writes whole, are always shown. The Keeper world's value system
+ *   (`keeper.worldview`) is one of those, and the per-turn world frame is the
+ *   `keeper.world.*` fragments.
+ * - The answer lives in the Relay store (`prompts-read.ts`). The list, the
+ *   open prompt (`prompt-detail.ts`), the texts the server does not use
+ *   (`prompts-held-back.ts`) and a preset's comparison (`preset-detail.ts`)
+ *   each read their own part of it, so what a write answers
+ *   (`prompt-writes.ts`) shows in all of them.
+ * - Only an admin may write, so another session gets no editor.
  * - Drafts and requests live in `prompt-edits.ts`, so they outlast the detail
- *   and the tab. A refusal or an unknown outcome is always told in a toast.
- * - The second view lists prompt presets (`presets-panel.ts`), which snapshot
- *   the overrides together with keeper instructions and runtime routing. It
- *   reads the same catalog to compare a preset's overrides with the text in
- *   force.
+ *   and the tab.
+ * - Presets hold these texts together with the models and the Keepers' own
+ *   instructions, and have a page of their own (`presets-tab.ts`).
  */
 
 import { html } from '../../lib/html'
@@ -40,217 +29,110 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { homeEnd: 'always', acceptLowercaseJK: false })
 }
-import { graphql } from 'relay-runtime'
+import { graphql, useFragment } from 'react-relay'
+import type { PromptsTabCatalogQuery } from '../../__generated__/PromptsTabCatalogQuery.graphql'
 import type {
-  PromptsTabCatalogQuery,
-  PromptsTabCatalogQuery$data,
-} from '../../__generated__/PromptsTabCatalogQuery.graphql'
-import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+  PromptsTabCatalog_query$data,
+  PromptsTabCatalog_query$key,
+} from '../../__generated__/PromptsTabCatalog_query.graphql'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch } from '../../core'
 import { useUnnamedReads } from '../../core/followed-reads'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import { err, ok, type Result } from '../../lib/result'
+import { answerRoot, useStoreRead, type StoreReadOpening } from '../../core/relay-store-read'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { ConfirmButton, RefreshButton } from '../../components/primitives'
+import { RefreshButton } from '../../components/primitives'
 import { SettingsLink } from '../settings/settings-link'
-import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
 import { PromptDetail } from './prompt-detail'
-import {
-  beginPromptWrite,
-  finishPromptWrite,
-  promptEditsFor,
-  appliedToast,
-  setPromptDraft,
-  writeEndText,
-  type PromptWriteEnd,
-} from './prompt-edits'
-import { PresetsPanel } from './presets-panel'
-import { PresetFeedback } from './preset-writes'
-import { groupPrompts, namedPrompt, promptName, type NamedPrompt } from './prompt-names'
+import { promptEditsFor, setPromptDraft, type PromptDraft, type PromptEdits } from './prompt-edits'
+import { groupPrompts, type NamedPrompt } from './prompt-names'
 import { fieldStyle } from './prompt-styles'
+import { HeldBackTexts } from './prompts-held-back'
+import { promptsRead } from './prompts-read'
 import './prompts.css'
-import {
-  decodeOverrideApplied,
-  type OverrideApplied,
-  type PromptCatalog,
-  type PromptEntry,
-  type PromptOverrideRequest,
-  type PromptSource,
-} from './prompts-wire'
-import { failureOutcome } from './write-outcome'
-import { decodeFailed } from '../../core/transport'
 
-export const PROMPT_CATALOG_CACHE_KEY = 'runtime:prompts'
-
-type FetchReason = 'mount' | 'manual'
-
-type Section = 'prompts' | 'presets'
-
-const SECTIONS: readonly (readonly [Section, string])[] = [
-  ['prompts', '프롬프트'],
-  ['presets', '프리셋 (저장해 둔 구성)'],
-]
-
-const promptsTabCatalogQuery = graphql`
+void graphql`
   query PromptsTabCatalogQuery {
+    ...PromptsTabCatalog_query
+  }
+`
+
+const catalogFragment = graphql`
+  fragment PromptsTabCatalog_query on Query {
     prompts {
       prompts {
-        key
-        overrideDefaultMoved
-        category
-        operatorSurface
-        authoringIssues {
-          code
-          field
-          value
-          sourceFile
-        }
-        description
-        effective
-        fileValue
-        overrideValue
-        filePath
-        fileExists
-        source
-        hasOverride
-        charCount
-        requiredFile
-        templateVariables
+        ...PromptsTabPrompt_prompt @relay(mask: false)
+        ...PromptDetail_prompt
       }
-      heldBack {
-        key
-        bytes
-        reason
-      }
+      ...PromptsHeldBack_catalog
+      ...PresetDetailOverrides_catalog
     }
   }
 `
 
-function promptCatalogDecodeError(detail: string): ApiError {
-  return decodeFailed(`프롬프트 목록 응답이 올바르지 않습니다: ${detail}`, 'invalid_prompt_catalog')
-}
-
-function mapPromptOperatorSurface(
-  raw: PromptsTabCatalogQuery$data['prompts']['prompts'][number]['operatorSurface'],
-): PromptEntry['operator_surface'] | null {
-  switch (raw) {
-    case 'PRIMARY':
-      return 'primary'
-    case 'FRAGMENT':
-      return 'fragment'
-    default: {
-      const _: '%future added value' = raw
-      void _
-      return null
+void graphql`
+  fragment PromptsTabPrompt_prompt on PromptItem {
+    key
+    category
+    description
+    operatorSurface
+    source
+    authoringIssues {
+      value
+    }
+    override {
+      defaultMoved
     }
   }
-}
+`
 
-function mapPromptSource(
-  raw: PromptsTabCatalogQuery$data['prompts']['prompts'][number]['source'],
-): PromptSource | null {
-  switch (raw) {
-    case 'OVERRIDE':
-      return 'override'
-    case 'FILE':
-      return 'file'
-    case 'MISSING':
-      return 'missing'
-    default: {
-      const _: '%future added value' = raw
-      void _
-      return null
-    }
-  }
-}
+type ListedPrompt = PromptsTabCatalog_query$data['prompts']['prompts'][number]
 
-function mapPromptCatalogData(
-  data: PromptsTabCatalogQuery$data['prompts'] | null | undefined,
-): Result<PromptCatalog, ApiError> {
-  if (!data || !Array.isArray(data.prompts) || !Array.isArray(data.heldBack)) {
-    return err(promptCatalogDecodeError('prompts 또는 heldBack 배열이 누락되었습니다.'))
-  }
-  const prompts: PromptEntry[] = []
-  for (const item of data.prompts) {
-    const operator_surface = mapPromptOperatorSurface(item.operatorSurface)
-    if (operator_surface === null) {
-      return err(promptCatalogDecodeError(`알 수 없는 operatorSurface: ${String(item.operatorSurface)}`))
-    }
-    const source = mapPromptSource(item.source)
-    if (source === null) {
-      return err(promptCatalogDecodeError(`알 수 없는 source: ${String(item.source)}`))
-    }
-    const authoring_issues: PromptEntry['authoring_issues'][number][] = []
-    for (const issue of item.authoringIssues) {
-      if (issue.code !== 'INVALID_OPERATOR_SURFACE') {
-        return err(promptCatalogDecodeError(`알 수 없는 authoring issue code: ${String(issue.code)}`))
-      }
-      if (issue.field !== 'operator_surface') {
-        return err(promptCatalogDecodeError(`알 수 없는 authoring issue field: ${issue.field}`))
-      }
-      authoring_issues.push({
-        code: 'invalid_operator_surface',
-        field: issue.field,
-        value: issue.value,
-        source_file: issue.sourceFile,
-      })
-    }
-    prompts.push({
-      key: item.key,
-      category: item.category,
-      description: item.description,
-      operator_surface,
-      source,
-      effective: item.effective,
-      file_value: item.fileValue ?? null,
-      override_value: item.overrideValue ?? null,
-      file_path: item.filePath ?? null,
-      override_default_moved: item.overrideDefaultMoved,
-      required_file: item.requiredFile,
-      char_count: item.charCount,
-      template_variables: [...item.templateVariables],
-      authoring_issues,
-    })
-  }
-  const held_back = data.heldBack.map((entry) => ({
-    key: entry.key,
-    bytes: entry.bytes,
-    reason: entry.reason,
-  }))
-  return ok({ prompts, held_back })
-}
-
-function loadPromptCatalog(reason: FetchReason) {
-  return resourceCache.fetch<PromptCatalog>(
-    PROMPT_CATALOG_CACHE_KEY,
-    async (signal) => {
-      const res = await fetchRelayQuery<PromptsTabCatalogQuery>(promptsTabCatalogQuery, {}, { signal })
-      if (!res.ok) return res
-      return mapPromptCatalogData(res.value.prompts)
-    },
-    { ttlMs: 30_000, topics: ['prompts'], reason },
-  )
-}
-
-function matchesSearch({ entry, name, about }: NamedPrompt, group: string, needle: string): boolean {
+function matchesSearch({ entry, name, about }: NamedPrompt<ListedPrompt>, group: string, needle: string): boolean {
   return `${entry.key}\n${entry.description}\n${name ?? ''}\n${about}\n${group}`.toLowerCase().includes(needle)
 }
 
-function needsPromptAttention(entry: PromptEntry, drafts: ReadonlyMap<string, string>): boolean {
-  return entry.authoring_issues.length > 0
-    || entry.override_default_moved
-    || entry.source === 'missing'
+/** The text in force was written over another default. */
+function hasMovedDefault({ source, override }: ListedPrompt): boolean {
+  return source === 'OVERRIDE' && override?.defaultMoved === true
+}
+
+function needsPromptAttention(entry: ListedPrompt, drafts: PromptEdits['drafts']): boolean {
+  return entry.authoringIssues.length > 0
+    || hasMovedDefault(entry)
+    || entry.source === 'MISSING'
     || drafts.has(entry.key)
 }
 
+/** Why there is no list, or why the one that is shown may not be the newest. */
+function readFailure(opening: StoreReadOpening<PromptsTabCatalogQuery>): string | null {
+  switch (opening.kind) {
+    case 'reading':
+    case 'not_permitted':
+      return null
+    case 'unreadable':
+      return `프롬프트 목록을 읽지 못했습니다: ${opening.read.kind === 'failed' ? opening.read.error.message : opening.read.reason ?? '서버가 목록을 주지 않았습니다.'}`
+    case 'readable':
+      return opening.refreshError === null ? null : `프롬프트 목록을 다시 읽지 못했습니다: ${opening.refreshError}`
+  }
+}
 
-/** `title` is the heading of the settings page; the choice of view sits beside it. */
+/** The shared prompts, read again when a person comes back to the page. `null` until there is a list. */
+export function usePromptCatalog() {
+  const opening = useStoreRead(promptsRead)
+  const root: PromptsTabCatalog_query$key | null = answerRoot(promptsRead, opening)
+  const catalog = useFragment(catalogFragment, root)?.prompts ?? null
+  useUnnamedReads(() => { if (canAccessMemberWorkspace(authSession.peek())) void promptsRead.refresh('mount') })
+  return { opening, catalog }
+}
+
+/** `title` is the heading of the settings page. */
 export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadPrompts = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
-  const catalogObs = resourceCache.observe<PromptCatalog>(PROMPT_CATALOG_CACHE_KEY).value
+  const { opening, catalog } = usePromptCatalog()
+  const failure = readFailure(opening)
   const [search, setSearch] = useState('')
   const [withFragments, setWithFragments] = useState(false)
   const [onlyOverrides, setOnlyOverrides] = useState(false)
@@ -259,20 +141,12 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
-  const rowsRef = useRef<readonly PromptEntry[]>([])
+  const rowsRef = useRef<readonly ListedPrompt[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
   const listRef = useRef<HTMLDivElement>(null)
   const { drafts, writes } = promptEditsFor(epoch)
-  const [section, setSection] = useState<Section>('prompts')
 
-  useEffect(() => {
-    if (!canReadPrompts) return
-    void loadPromptCatalog('mount')
-  }, [epoch, canReadPrompts])
-  useUnnamedReads(() => { if (canReadPrompts) void loadPromptCatalog('mount') })
-
-  const catalog = catalogObs.kind === 'value' ? catalogObs.data : null
   const attentionCount = useMemo(
     () => (catalog === null ? 0 : catalog.prompts.filter(p => needsPromptAttention(p, drafts)).length),
     [catalog, drafts],
@@ -282,9 +156,9 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     if (catalog === null) return []
     const needle = search.trim().toLowerCase()
     const listed = catalog.prompts.filter(p =>
-      (onlyAttention || withFragments || p.operator_surface === 'primary')
+      (onlyAttention || withFragments || p.operatorSurface !== 'FRAGMENT')
       && (!onlyAttention || needsPromptAttention(p, drafts))
-      && (!onlyOverrides || p.source === 'override'))
+      && (!onlyOverrides || p.source === 'OVERRIDE'))
     return groupPrompts(listed, lang)
       .map(group => ({ ...group, prompts: group.prompts.filter(p => matchesSearch(p, group.title, needle)) }))
       .filter(group => group.prompts.length > 0)
@@ -298,7 +172,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   rowsRef.current = rows
 
   useEffect(() => {
-    if (!canReadPrompts || section !== 'prompts') return
+    if (!canReadPrompts) return
     const onKeyDown = (event: KeyboardEvent) => {
       const action = listNavDelta(event)
       if (action === null) return
@@ -340,56 +214,12 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canReadPrompts, section])
+  }, [canReadPrompts])
 
   // An edited prompt stays open while a search or a filter changes the list.
-  const setDraft = (key: string, text: string | undefined) => {
+  const setDraft = (key: string, draft: PromptDraft | undefined) => {
     setPickedKey(key)
-    setPromptDraft(epoch, key, text)
-  }
-
-  const reread = async (): Promise<Observed<PromptCatalog>> => {
-    resourceCache.invalidateTopic('prompts')
-    const read = await loadPromptCatalog('manual')
-    // A read that a later one replaced answers with the cached value at once;
-    // `mount` joins the later read instead of starting another.
-    return read.kind === 'value' && read.stale ? loadPromptCatalog('mount') : read
-  }
-
-  /** Resolves to `true` once the server applied the request and the catalog read after it ended. */
-  const send = async (request: PromptOverrideRequest): Promise<boolean> => {
-    if (!canAccessAdmin(authSession.peek())) return false
-    const { key } = request
-    if (!beginPromptWrite(epoch, key)) return false
-    const res = await apiMutate<OverrideApplied>('POST', '/api/v1/prompts', request, { decode: decodeOverrideApplied })
-    if (epoch !== sessionEpoch.peek()) return false
-    const failure = res.ok ? null : failureOutcome(res.error.kind)
-    // A refusal changed nothing; any other answer may have changed the text.
-    const read = failure === 'refused' ? null : await reread()
-    if (epoch !== sessionEpoch.peek()) return false
-    const readNote = read === null ? '' : read.kind === 'value' ? ' 목록을 다시 읽었습니다.' : ' 목록도 다시 읽지 못했습니다.'
-    if (res.ok) {
-      finishPromptWrite(epoch, key, undefined, request.action === 'set')
-      pushShellToast(`${appliedToast(request, res.value)}${read?.kind === 'value' ? '' : `.${readNote}`}`, 'success')
-      return true
-    }
-    const end: PromptWriteEnd | undefined = (() => {
-      switch (failureOutcome(res.error.kind)) {
-        case 'applied':
-          return undefined
-        case 'refused':
-          return { kind: 'refused', action: request.action, why: res.error.message }
-        case 'unknown':
-          return { kind: 'unknown', why: res.error.message }
-      }
-    })()
-    finishPromptWrite(epoch, key, end, end === undefined && request.action === 'set')
-    if (end === undefined) {
-      pushShellToast(`${promptName(key)}: 서버가 요청을 받았지만 답을 읽지 못했습니다 (${res.error.message}).${readNote}`, 'warning')
-      return true
-    }
-    pushShellToast(`${promptName(key)}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
-    return false
+    setPromptDraft(epoch, key, draft)
   }
 
   const master = html`
@@ -414,7 +244,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
           }}
           style=${{ ...fieldStyle, flex: '1 1 0%', minWidth: 0 }}
         />
-        <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
+        <${RefreshButton} onRefresh=${() => promptsRead.refresh('manual')} />
       </div>
       <div className="pr-filters">
         <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 다른 글에 들어가는 조각도 보기</label>
@@ -431,30 +261,11 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
           </button>
         `}
       </div>
-      ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했습니다: ${catalogObs.error.message}</div>`}
-      ${catalog !== null && catalog.held_back.length > 0 && html`
-        <div role="alert" className="ap-error" data-testid="prompts-held-back">
-          <div>저장했지만 서버가 쓰지 않는 글 ${catalog.held_back.length}개</div>
-          ${catalog.held_back.map(h => html`
-            <div key=${h.key} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${h.key} (${h.bytes} bytes): ${h.reason}</span>
-              ${canEdit && html`
-                <${ConfirmButton}
-                  label=${`${h.key} 지우기`}
-                  question="지운 글은 되찾을 수 없습니다."
-                  className="btn-ghost btn-compact"
-                  testId="prompts-held-back-clear"
-                  isWaiting=${writes.get(h.key)?.kind === 'sending'}
-                  onConfirm=${() => void send({ action: 'clear', key: h.key })}
-                >지우기<//>
-              `}
-            </div>
-          `)}
-        </div>
-      `}
+      ${failure !== null && html`<div role="alert" className="ap-error">${failure}</div>`}
+      ${catalog !== null && html`<${HeldBackTexts} catalog=${catalog} canEdit=${canEdit} writes=${writes} />`}
       <div ref=${listRef} className="pr-list" aria-label="프롬프트 목록" role="group">
         ${catalog === null
-          ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없습니다.'}</div>`
+          ? html`<div className="dtable-absent">${opening.kind === 'reading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없습니다.'}</div>`
           : rows.length === 0
             ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없습니다.</div>`
             : groups.map(group => html`
@@ -478,9 +289,9 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
                           }}
                         >
                           <span className=${name === undefined ? 'mono' : undefined} style=${{ overflowWrap: 'anywhere' }}>${name ?? p.key}</span>
-                          ${p.source !== 'file' && html`<${SourceChip} source=${p.source} />`}
-                          ${p.override_default_moved && html`<${Chip} tone="warn">기본 글이 바뀜</${Chip}>`}
-                          ${p.authoring_issues.length > 0 && html`<${Chip} tone="bad">작성 오류</${Chip}>`}
+                          ${p.source !== 'FILE' && html`<${SourceChip} source=${p.source} />`}
+                          ${hasMovedDefault(p) && html`<${Chip} tone="warn">기본 글이 바뀜</${Chip}>`}
+                          ${p.authoringIssues.length > 0 && html`<${Chip} tone="bad">작성 오류</${Chip}>`}
                           ${drafts.has(p.key) && html`<${Chip} tone="info">저장 안 함</${Chip}>`}
                           <span className="pr-row-about">${about}</span>
                         </button>
@@ -492,6 +303,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
             `)}
         ${canEdit && html`
           <p className="pr-elsewhere">Keeper가 스스로 깨어날 때 받는 글은 따로 있습니다. <${SettingsLink} page="keepers" section="start" /></p>
+          <p className="pr-elsewhere">고친 글은 모델, 지시문과 함께 이름을 붙여 저장해 둘 수 있습니다. <${SettingsLink} page="presets" nameOnly /></p>
         `}
       </div>
     </div>
@@ -501,12 +313,11 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     ? null
     : html`<${PromptDetail}
         key=${selected.key}
-        prompt=${namedPrompt(selected, lang)}
+        prompt=${selected}
         canEdit=${canEdit}
         draft=${drafts.get(selected.key)}
-        onDraft=${setDraft}
+        onDraft=${(draft: PromptDraft | undefined) => setDraft(selected.key, draft)}
         write=${writes.get(selected.key)}
-        onSend=${send}
       />`
 
   if (!canReadPrompts) {
@@ -514,7 +325,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
       <div className="ap-tab-body" data-testid="settings-prompts">
         <header className="set-page-head">${title}</header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          작업 공간 구성원(Admin/Worker)만 공유 프롬프트와 프리셋을 조회할 수 있습니다.
+          작업 공간 구성원(Admin/Worker)만 공유 프롬프트를 조회할 수 있습니다.
         </div>
       </div>
     `
@@ -522,38 +333,22 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
 
   return html`
     <div ref=${rootRef} className="set-panel-fill" data-testid="settings-prompts">
-      <header className="set-page-head">
-        ${title}
-        <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
-          ${SECTIONS.map(([id, label]) => html`
-            <button key=${id} type="button" data-section=${id} aria-pressed=${section === id} className=${`ap-viewbtn ${section === id ? 'on' : ''}`} onClick=${() => setSection(id)}>
-              ${label}
-            </button>
-          `)}
-        </div>
-      </header>
+      <header className="set-page-head">${title}</header>
       ${!canEdit && html`
         <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          읽을 수만 있습니다. 프롬프트와 프리셋은 관리자가 고칩니다.
+          읽을 수만 있습니다. 프롬프트는 관리자가 고칩니다.
         </div>
       `}
-      <${PresetFeedback} />
       <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
-        ${section === 'presets'
-          ? html`<${PresetsPanel}
-              canEdit=${canEdit}
-              catalog=${catalog}
-              onPromptsChanged=${() => { resourceCache.invalidateTopic('prompts'); return loadPromptCatalog('manual') }}
-            />`
-          : html`<${MasterDetail}
-              masterLabel="프롬프트 목록"
-              detailLabel="프롬프트"
-              master=${master}
-              detail=${detail}
-              hasSelection=${selected !== null}
-              selectionKey=${selectedKey}
-              emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
-            />`}
+        <${MasterDetail}
+          masterLabel="프롬프트 목록"
+          detailLabel="프롬프트"
+          master=${master}
+          detail=${detail}
+          hasSelection=${selected !== null}
+          selectionKey=${selectedKey}
+          emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
+        />
       </div>
     </div>
   `

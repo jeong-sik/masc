@@ -440,9 +440,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(resolveRoute('#/settings?section=connectors&connector=slack').query).not.toHaveProperty('section')
     expect(resolveRoute('/settings').access).toBe('member')
     expect(SETTINGS_PAGES.filter((page) => resolveRoute(`/settings?section=${page.id}`).access === 'member').map((page) => page.id))
-      .toEqual(['connectors', 'repositories', 'prompts'])
+      .toEqual(['connectors', 'repositories', 'prompts', 'presets'])
     expect([...SETTINGS_PAGES.map((page) => page.id), 'toml', 'unknown'].filter((id) => resolveRoute(`/settings/${id}`).access === 'member'))
-      .toEqual(['connectors', 'repositories', 'prompts'])
+      .toEqual(['connectors', 'repositories', 'prompts', 'presets'])
     expect(['toml', 'unknown'].map((id) => resolveRoute(`/settings?section=${id}`).access)).toEqual(['admin', 'admin'])
 
     const worker = makeSignedInSession({ role: 'worker' })
@@ -526,7 +526,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
     expect(nav.getByRole('link', { name: titleOf('connectors') }).getAttribute('aria-current')).toBe('page')
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', ...['connectors', 'repositories', 'prompts'].map(titleOf)])
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', ...['connectors', 'repositories', 'prompts', 'presets'].map(titleOf)])
 
     // A member changes no connection, so nothing here leads to the wizard.
     expect(view.queryByRole('link', { name: /기기 연결/ })).toBeNull()

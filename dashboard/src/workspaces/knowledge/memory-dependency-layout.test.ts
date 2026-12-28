@@ -3,17 +3,16 @@ import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 
 function relation(result: string, source: string, kind: WorldMemoryEdge['kind'] = 'refines'): WorldMemoryEdge {
-  return { fromFactId: result, toFactId: source, kind, reason: 'Recorded reason', createdAt: null, createdSeq: null, actor: null }
+  return { fromFactId: result, toFactId: source, kind, reason: 'Recorded reason', createdSeq: null }
 }
 
 function worldGraph(ids: readonly string[], edges: readonly WorldMemoryEdge[]) {
   return buildWorldRelationGraphLayout({
     claims: ids.map((claimId) => ({
       claimId, claim: `Claim ${claimId}`, stage: 'canonical', supportingKeepers: ['atlas'],
-      supportCount: 1, hasSourceBound: false, category: 'fact', scope: 'workspace', facets: [], revision: 1,
+      supportCount: 1, category: 'fact', scope: 'workspace', facets: [], revision: 1,
     })),
     edges,
-    activeConflicts: [],
   })
 }
 

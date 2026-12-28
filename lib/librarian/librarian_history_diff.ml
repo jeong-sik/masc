@@ -6,13 +6,13 @@ type position =
   ; source : Keeper_memory_os_current_types.source option
   }
 
-type relation = Revision | Program_revision | Program_absorption
-type body_source = Same_commit | Held_before | Current_snapshot | Archived_fact
+type relation = Revision | Program_revision | Program_absorption [@@deriving enumerate]
+type body_source = Same_commit | Held_before | Current_snapshot | Archived_fact [@@deriving enumerate]
 type event =
   | Added of Keeper_memory_os_types.fact
   | Updated of { before : Keeper_memory_os_types.fact; after : Keeper_memory_os_types.fact;
                  relation : relation; body_source : body_source }
-  | Successor_unavailable of { before : Keeper_memory_os_types.fact; successor_id : string; relation : relation }
+  | Successor_unavailable
   | Removed of { fact : Keeper_memory_os_types.fact; reason : string option; missing : string list option }
 
 type gap = { first_seq : int; last_seq : int }
@@ -79,7 +79,7 @@ let project_rows ~range ~current ~revision ~unsequenced ~changes ~sequence_suffi
             | None -> Hashtbl.find_opt known target
         in
         match after with
-        | None -> emit position (Successor_unavailable { before = fact; successor_id = target; relation })
+        | None -> emit position Successor_unavailable
         | Some (after, body_source) ->
           Hashtbl.replace paired target ();
           emit position (Updated { before = fact; after; relation; body_source })

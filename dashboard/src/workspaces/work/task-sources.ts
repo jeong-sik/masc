@@ -1,5 +1,6 @@
 import { useLayoutEffect } from 'react'
 import { graphql, readInlineData } from 'relay-runtime'
+import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
@@ -13,7 +14,7 @@ import type { TaskSourcesExecutionQuery } from '../../__generated__/TaskSourcesE
 import type { TaskSourcesGoal_goal$key } from '../../__generated__/TaskSourcesGoal_goal.graphql'
 import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPlanningQuery.graphql'
 import type { TaskSourcesTask_task$data, TaskSourcesTask_task$key } from '../../__generated__/TaskSourcesTask_task.graphql'
-import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
+import { mapRelayPhaseKind } from './planning-relay'
 import {
   type CompletionAuthorityKind,
   type GoalItem,

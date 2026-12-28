@@ -29,6 +29,8 @@ const firstPage = (history: object) => Response.json(gqlTaskHistoryFirstRead(TAS
 const nextPage = (history: object) => Response.json(gqlTaskHistoryNextRead(TASK, history))
 const unavailable = () => Response.json({ error: 'ledger store offline' }, { status: 503 })
 const damagedPage = () => nextPage(gqlTaskHistoryPage([step(1)], { unreadableRows: 1 }))
+/** The server could not look for the Task. */
+const unread = () => Response.json({ data: { taskInspection: { __typename: 'TaskInspectionUnavailable' } } })
 /** An answer held back until the test gives it. */
 function heldAnswer() {
   let give!: (response: Response) => void
@@ -125,12 +127,15 @@ describe('Task history section', () => {
     expect(section.reads).toHaveLength(2)
   })
 
-  it('keeps the loaded events when a further page or a reread fails', async () => {
+  it.each([
+    ['fails', unavailable],
+    ['cannot find out where the Task is', unread],
+  ])('keeps the loaded events when a further page fails and when a reread %s', async (_, reread) => {
     const section = drawSection([
       firstPage(gqlTaskHistoryPage([step(3), step(2)], { hasNextPage: true })),
       unavailable(),
       nextPage(gqlTaskHistoryPage([step(1)])),
-      unavailable(),
+      reread(),
     ])
     toggleTaskHistory(section.container)
     await waitFor(() => expect(shownTaskHistory(section.container)).toEqual(['step-3', 'step-2']))

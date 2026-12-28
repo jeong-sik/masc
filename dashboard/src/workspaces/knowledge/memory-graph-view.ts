@@ -103,7 +103,8 @@ export interface MemoryGraphViewProps {
   readonly overviewSubtitle?: string
   readonly chronologyRequest?: number
   readonly focusChronologyRecord?: () => void
-  readonly onSelectView?: () => void
+  /** The reader moves the map. */
+  readonly onMapMoved?: () => void
   readonly categoryPane?: ReactNode
   readonly matrixPane?: () => ReactNode
   readonly worldSelection?: {
@@ -368,7 +369,6 @@ function FormationTreePane({
                         ${highlightedClaimIds && html`
                           <span className="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
                         `}
-                        ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
                         ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
                           <${KeeperBadge} key=${k} id=${k} />
                         `)}
@@ -395,57 +395,44 @@ function FormationTreePane({
 function MemoryEvidence({ node }: {
   readonly node: GraphNodeBox
 }) {
-  const evidence = node.evidence
+  const { evidence } = node
   if (!evidence) return null
 
+  const { basis } = evidence
   let sources
-  if (evidence.kind === 'keeper') {
-    const { basis } = evidence
-    switch (basis.kind) {
-      case 'observed_board': {
-        sources = html`<a href=${boardMemorySourceHref(basis)}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
-        break
-      }
-      case 'derived':
-        sources = basis.derivations.map((derivation) => html`
-          <div key=${JSON.stringify([derivation.ruleId, ...derivation.premiseIds])}>
-            ${derivation.ruleId && html`<strong>${derivation.ruleId}</strong>`}
-            ${derivation.premiseIds.length > 0 && html`
-              <ul>${derivation.premiseIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
-            `}
-          </div>
-        `)
-        break
-      case 'personal':
-        sources = html`
-          <div>${basis.scopeLabel}</div>
-          ${basis.messageIds.length > 0 && html`
-            <ul>${basis.messageIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
-          `}
-        `
-        break
-      case 'observed':
-      case 'unknown':
-        if (!evidence.origin) return null
-        break
+  switch (basis.kind) {
+    case 'observed_board': {
+      sources = html`<a href=${boardMemorySourceHref(basis)}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
+      break
     }
-  } else {
-    const { provenance } = evidence
-    const proposals = provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
-    sources = proposals.map((proposal) => html`
-      <div key=${proposal.keeperId}>
-        <span>제안 · <${KeeperBadge} id=${proposal.keeperId} /></span>
-        ${proposal.sourceFactIds.length > 0 && html`
-          <ul>${proposal.sourceFactIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+    case 'derived':
+      sources = basis.derivations.map((derivation) => html`
+        <div key=${JSON.stringify([derivation.ruleId, ...derivation.premiseIds])}>
+          ${derivation.ruleId && html`<strong>${derivation.ruleId}</strong>`}
+          ${derivation.premiseIds.length > 0 && html`
+            <ul>${derivation.premiseIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+          `}
+        </div>
+      `)
+      break
+    case 'personal':
+      sources = html`
+        <div>${basis.scopeLabel}</div>
+        ${basis.messageIds.length > 0 && html`
+          <ul>${basis.messageIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
         `}
-      </div>
-    `)
+      `
+      break
+    case 'observed':
+    case 'unknown':
+      if (!evidence.origin) return null
+      break
   }
 
   return html`
     <section className="mg-evidence" aria-label="원본 근거">
       <h4>원본 근거</h4>
-      ${evidence.kind === 'keeper' && evidence.origin && html`<div>${evidence.origin}</div>`}
+      ${evidence.origin && html`<div>${evidence.origin}</div>`}
       ${sources}
     </section>
   `
@@ -699,10 +686,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       setGraphSource(next)
     }
   }
-  const selectView = (next: MemoryGraphTab) => {
-    props.onSelectView?.()
-    selectTab(next)
-  }
 
   const activeSource: 'primary' | 'merge' = graphSource === 'merge' && props.mergeLayout ? 'merge' : 'primary'
   const graphVisible = tab === 'categories' || tab === 'merge'
@@ -830,6 +813,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
   }
 
+  /** The reader moves the map, and it stays where they put it: not on the territory it was taken to. */
+  const moveMap = () => {
+    territoryFocus.current = null
+    props.onMapMoved?.()
+  }
+
   const applyPanImmediate = (nextPan: { readonly x: number; readonly y: number }) => {
     cancelMotionRafs()
     const clamped = clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
@@ -867,7 +856,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const resetCamera = () => {
-    territoryFocus.current = null
+    moveMap()
     if (isAtlas && !props.worldSelection) selectNode(null)
     fitToView(false)
   }
@@ -1184,7 +1173,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
-        territoryFocus.current = null
+        moveMap()
         if (wheelIdleTimerRef.current !== null) {
           clearTimeout(wheelIdleTimerRef.current)
           wheelIdleTimerRef.current = null
@@ -1230,7 +1219,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (!movedX && !movedY) return
 
       e.preventDefault()
-      territoryFocus.current = null
+      moveMap()
       if (inertiaRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(inertiaRafRef.current)
         inertiaRafRef.current = null
@@ -1336,7 +1325,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     atlasPinch.current = pinch
     dragOrigin.current = null
     draggedAtlasPointer.current = true
-    territoryFocus.current = null
+    moveMap()
     setPanning(true)
     for (const id of ids) captureTouch(svg, id)
   }
@@ -1404,7 +1393,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (Math.hypot(dx, dy) < 3) return
       origin.moving = true
       draggedAtlasPointer.current = isAtlas
-      territoryFocus.current = null
+      moveMap()
       const svg = e.currentTarget as SVGSVGElement
       svg.setPointerCapture?.(e.pointerId)
       setPanning(true)
@@ -1494,12 +1483,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (!Object.hasOwn(offsets, event.key)) return
     const [x, y] = offsets[event.key as keyof typeof offsets]
     event.preventDefault()
-    territoryFocus.current = null
+    moveMap()
     applyPanImmediate({ x: panRef.current.x + x, y: panRef.current.y + y })
   }
 
   const changeZoom = (delta: number, anchor: Pan = { x: viewport.w / 2, y: viewport.h / 2 }) => {
-    territoryFocus.current = null
+    moveMap()
     const current = zoomRef.current
     const next = clamp(current + delta, minZoom, MAX_ZOOM)
     const ratio = next / current
@@ -1512,7 +1501,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const scrubMinimap = (svg: SVGSVGElement, clientX: number, clientY: number) => {
     const matrix = svg.getScreenCTM()
     if (!matrix) return
-    territoryFocus.current = null
+    moveMap()
     const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
     const worldX = clamp(point.x, 0, activeGraphLayout.width)
     const worldY = clamp(point.y, 0, activeGraphLayout.height)
@@ -1615,9 +1604,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const renderer = props.chronologyPane ? rendererBar.toggle : viewTabs.tab
   const rendererTabs = html`
     <button type="button" ...${renderer('mermaid')} className="mg-seg-btn" data-testid="mg-tab-mermaid"
-      onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
+      onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
     <button type="button" ...${renderer('tree')} className="mg-seg-btn" data-testid="mg-tab-tree"
-      onClick=${() => selectView('tree')}>포메이션 트리</button>
+      onClick=${() => selectTab('tree')}>포메이션 트리</button>
   `
 
   return html`
@@ -1640,10 +1629,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
         <div className=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} ...${viewTabs.list} aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
-            <button type="button" ...${viewTabs.tab('chronology')} className="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology" onClick=${() => selectView('chronology')}>연대기</button>
+            <button type="button" ...${viewTabs.tab('chronology')} className="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology" onClick=${() => selectTab('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
-            <button type="button" ...${viewTabs.tab('browse')} className="mg-seg-btn" data-testid="mg-tab-browse" onClick=${() => selectView('browse')}>카테고리</button>
+            <button type="button" ...${viewTabs.tab('browse')} className="mg-seg-btn" data-testid="mg-tab-browse" onClick=${() => selectTab('browse')}>카테고리</button>
           `}
           <button
             type="button"
@@ -1651,12 +1640,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             className="mg-seg-btn"
             ref=${atlasTabRef}
             data-testid="mg-tab-categories"
-            onClick=${() => selectView('categories')}
+            onClick=${() => selectTab('categories')}
           >
             ${isAtlas ? '관계도' : html`의존 관계 지도 <span className="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${props.matrixPane && html`
-            <button type="button" ...${viewTabs.tab('matrix')} className="mg-seg-btn" data-testid="mg-tab-matrix" onClick=${() => selectView('matrix')}>관계 행렬</button>
+            <button type="button" ...${viewTabs.tab('matrix')} className="mg-seg-btn" data-testid="mg-tab-matrix" onClick=${() => selectTab('matrix')}>관계 행렬</button>
           `}
           ${hasMergeTab && html`
             <button
@@ -1664,7 +1653,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               ...${viewTabs.tab('merge')}
               className="mg-seg-btn"
               data-testid="mg-tab-merge"
-              onClick=${() => selectView('merge')}
+              onClick=${() => selectTab('merge')}
             >
               병합 · 변천
               <span className="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
@@ -1693,7 +1682,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div className="mg-segmented mg-world-renderers" ...${rendererBar.list} aria-label="관계도 렌더링">
           <button type="button" ...${rendererBar.toggle('categories')} className="mg-seg-btn"
             onClick=${() => {
-              selectView('categories')
+              selectTab('categories')
               if (showAtlasIndex) {
                 pendingAtlasFocus.current = 'canvas'
                 setAtlasSurface('map')
@@ -2153,7 +2142,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <span className="kn-badge">${selectedNode.badge}</span>
               <span className="mono">${selectedNode.rawId}</span>
               ${selectedNode.revision !== null && html`<span className="mono">r${selectedNode.revision}</span>`}
-              ${selectedNode.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
             </div>
             <div className="mg-zoom-bar">
               ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`
@@ -2211,7 +2199,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ` : atlasContext ? html`
         <aside className="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
           <h4>기억 상세</h4>
-          <p>지도에서 기억을 선택하면 원본 근거와 연결을 볼 수 있습니다.</p>
+          <p>지도에서 기억을 선택하면 지지한 Keeper와 연결을 볼 수 있습니다.</p>
         </aside>
       ` : interactive && !isAtlas && html`
         <aside className="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>

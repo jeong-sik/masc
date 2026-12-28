@@ -40,7 +40,7 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 `/health?full=1`에서 해당 Keeper의 `request.kind`가 `behind`이면
 [`W2`와 읽기 위치](#요청의-시작-위치를-비교할-수-없는-경우)를 확인한다.
 
-`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
+`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 
 ## 관측 범위와 배포
 
@@ -236,16 +236,14 @@ GraphQL `keeperMemoryHealth`의 `factsByHour`에는 한 시간 동안 마지막�
 
 ## 과거 구간의 기억 수 확인
 
-`GET /api/v1/memory/diff`의 `counts.total_facts_now`와
-`counts.total_claims_now`는 현재 수량이다. `range.end_total`은 요청 구간이
+GraphQL `keeperMemoryDiff`의 `totalFactsNow`와 `worldMemoryDiff`의
+`totalClaimsNow`는 현재 수량이다. `range.endTotal`은 요청 구간이
 끝난 시점의 일반 사실 수 또는 활성 공개 주장 수다. 예를 들어 r1과 r2에서
 한 건씩 추가한 뒤 r3에서 한 건을 더 추가하면 r1–r2 조회의 현재 수량은 3,
 구간 끝 수량은 2다. 0은 확인된 빈 상태다.
 
-구간 끝이 `null`이거나 구버전 서버의 응답에 이 필드가 없으면 TUI는
-총량 그래프를 보류한다. 개별 변경은 시각과 범위를 확인할 수 있는 만큼
-볼 수 있다. 서버를 먼저 업데이트한다. 구버전 TUI는 새 필드를 읽지 않아
-과거 구간에 현재 수량을 적용할 수 있다.
+구간 끝이 `null`이면 TUI와 대시보드는 총량 그래프를 그리지 않는다. 개별
+변경은 시각과 범위를 확인할 수 있는 만큼 볼 수 있다.
 
 - Keeper는 같은 스냅샷의 리비전과 실제 파일 해시, 저널의 순번과 변경된
   사실 ID, 압축 시 선택된 보관본을 대조한다. 재관측은 해당 시점에 실제로
@@ -258,8 +256,9 @@ GraphQL `keeperMemoryHealth`의 `factsByHour`에는 한 시간 동안 마지막�
   순번으로 좁혀 볼 수 있다. 공개 범위를 넘는 변경은 공개 그래프의 증감으로
   추정하지 않는다.
 - 구간에 관측이 없거나, 아직 도달하지 않은 리비전까지 요청했거나,
-  이력이 부분적이면 구간 끝은 미확정이다. `coverage.status=complete`는
-  변경 목록을 읽었다는 뜻이다. 총량 산출에 필요한 증거는 추가로 확인한다.
+  이력이 부분적이면 구간 끝은 미확정이다. Keeper 답의 `partialHistory`가
+  `null`이면 변경 목록을 다 읽었다는 뜻이다. 총량 산출에 필요한 증거는
+  추가로 확인한다.
 
 근거 상실로 삭제된 기억은 쓰기 직전까지 성립한 유도 규칙이 있고, 쓰기
 직후에는 어떤 규칙도 성립하지 않아야 한다. 누락된 전제 목록에는 이미

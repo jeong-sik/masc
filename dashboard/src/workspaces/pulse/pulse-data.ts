@@ -26,8 +26,8 @@ import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
-import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
-import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
+import { GoalSourceUnavailableError, GoalStoreEnvelopeError, relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
+import { mapRelayPhaseKind } from '../work/planning-relay'
 import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
@@ -43,7 +43,6 @@ import type {
 } from '../../__generated__/PulseDataShellQuery.graphql'
 import type {
   PulseDataWorldMemoryQuery,
-  PulseDataWorldMemoryQuery$data,
 } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
 import { fetchPulseCandleDigest } from '../../api/candle-relay'
 import {
@@ -80,7 +79,7 @@ import type {
   PulseKeeperRow,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
-  PulseWorldMemoryDigest,
+  PulseWorldMemory,
 } from './types'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString, parseJsonOrNull } from '../../lib/json-coerce'
@@ -710,62 +709,34 @@ const pulseDataWorldMemoryQuery = graphql`
     worldMemory {
       state
       digest {
-        text
         wikiCount
-        artifactCount
       }
       claims {
         claimId
       }
-      conflicts {
-        fromFactId
+      edges {
+        kind
       }
     }
   }
 `
 
-export function mapRelayPulseWorldMemory(
-  wm: PulseDataWorldMemoryQuery$data['worldMemory'] | null | undefined,
-): Result<PulseWorldMemoryDigest, ApiError> {
-  if (!wm || !Array.isArray(wm.claims as unknown) || !Array.isArray(wm.conflicts as unknown)) {
-    return err(decodeFailed('Query.worldMemory 응답 형식이 잘못되었습니다.', 'invalid_world_memory'))
-  }
-  let ledger_state: PulseWorldMemoryDigest['ledger_state']
-  switch (wm.state) {
-    case 'AVAILABLE':
-      ledger_state = 'available'
-      break
-    case 'MISSING':
-      ledger_state = 'missing'
-      break
-    default: {
-      const _: '%future added value' = wm.state
-      return err(decodeFailed(`Query.worldMemory: 알 수 없는 WorldMemoryState: ${String(_)}`, 'invalid_world_memory'))
-    }
-  }
-  const digest = ledger_state === 'available' ? wm.digest ?? null : null
-  return ok({
-    source: 'world_memory_db',
-    ledger_state,
-    claims_count: ledger_state === 'available' ? wm.claims.length : 0,
-    conflicts_count: ledger_state === 'available' ? wm.conflicts.length : 0,
-    briefing_status: digest ? 'current' : 'missing',
-    briefing_text: digest ? asNonEmptyString(digest.text) : null,
-    wiki_count: ledger_state === 'available' ? (digest ? digest.wikiCount : 0) : null,
-    artifact_count: ledger_state === 'available' ? (digest ? digest.artifactCount : 0) : null,
-  })
-}
-
-async function fetchPulseWorldMemory(
-  signal: AbortSignal,
-): Promise<Result<PulseWorldMemoryDigest, ApiError>> {
-  const res = await fetchRelayQuery<PulseDataWorldMemoryQuery>(
-    pulseDataWorldMemoryQuery,
-    {},
-    { signal },
-  )
+async function fetchPulseWorldMemory(signal: AbortSignal): Promise<Result<PulseWorldMemory | null, ApiError>> {
+  const res = await fetchRelayQuery<PulseDataWorldMemoryQuery>(pulseDataWorldMemoryQuery, {}, { signal })
   if (!res.ok) return res
-  return mapRelayPulseWorldMemory(res.value.worldMemory)
+  const { state, digest, claims, edges } = res.value.worldMemory
+  switch (state) {
+    case 'MISSING':
+      return ok(null)
+    case 'AVAILABLE':
+      return ok({
+        claims: claims.length,
+        conflicts: edges.filter(({ kind }) => kind === 'CONTRADICTS').length,
+        wikiPages: digest?.wikiCount,
+      })
+    default:
+      return err(decodeFailed(`알 수 없는 응답입니다 (${state}). 페이지를 새로고침하세요.`, 'invalid_world_memory'))
+  }
 }
 
 /** The cost line covers the last day. */
@@ -795,7 +766,7 @@ export interface PulseLoadBundle {
   readonly runtimeMetrics24h: Observed<RuntimeMetrics24hSnapshot>
   readonly goals: Observed<PulseGoalsSnapshot>
   readonly board: Observed<PulseBoard>
-  readonly worldMemory: Observed<PulseWorldMemoryDigest>
+  readonly worldMemory: Observed<PulseWorldMemory>
   readonly candle: Observed<PulseCandleDigest>
 }
 
@@ -813,7 +784,7 @@ export function readPulseBundle(): PulseLoadBundle {
     runtimeMetrics24h: readRuntimeMetrics(),
     goals: resourceCache.observe<PulseGoalsSnapshot>(PULSE_CACHE_KEYS.goals).value,
     board: resourceCache.observe<PulseBoard>(PULSE_CACHE_KEYS.board).value,
-    worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
+    worldMemory: resourceCache.observe<PulseWorldMemory>(PULSE_CACHE_KEYS.worldMemory).value,
     candle: resourceCache.observe<PulseCandleDigest>(PULSE_CACHE_KEYS.candle).value,
   }
 }
@@ -907,7 +878,7 @@ function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): P
       (signal) => wrapResult(fetchPulseBoard(signal)),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
     ),
-    resourceCache.fetch<PulseWorldMemoryDigest>(
+    resourceCache.fetch<PulseWorldMemory>(
       PULSE_CACHE_KEYS.worldMemory,
       (signal) => wrapResult(fetchPulseWorldMemory(signal)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.worldMemory, reason },

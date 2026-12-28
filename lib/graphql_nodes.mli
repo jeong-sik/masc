@@ -1,5 +1,8 @@
 (** The Relay [Node] interface, and how a Goal, Task, Keeper, run, group or client is found by its id. *)
 
+val loaded_of_option : 'a option -> 'a Graphql_node_ref.loaded
+(** [Found], or [Hidden] for a domain id that names nothing. *)
+
 val load_goal_node :
   Graphql_request_context.live_ctx -> Map.Make(String).key ->
   Goal_store.goal Graphql_node_ref.loaded

@@ -182,13 +182,15 @@ let register ~sw (config : Workspace.config) name =
 
 (* {1 The writer} *)
 
-(* The writer's status, as the server writes it. *)
-let writer_member (config : Workspace.config) =
-  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
-  Keeper_memory_writer_health.(keeper_writer ~config binding keeper |> keeper_writer_to_json)
+(* The writer's row in the server's health answer. *)
+let writer_row config =
+  let open Yojson.Safe.Util in
+  Keeper_memory_writer_health.section_json ~config
+  |> member "keepers"
+  |> to_list
+  |> List.find (fun entry -> member "keeper" entry = `String keeper)
+  |> member "row"
 ;;
-
-let writer_json config = Yojson.Safe.to_string (writer_member config)
 
 (* Looks until [look] answers. Past [wait_s] the case fails with what
    [describe] says then. *)
@@ -280,7 +282,8 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
     Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with answering)
   in
   let describe () =
-    Printf.sprintf "the writer's row is %s and the provider took %d requests" (writer_json config)
+    Printf.sprintf "the writers are %s and the provider took %d requests"
+      (Yojson.Safe.to_string (Keeper_memory_writer_health.section_json ~config))
       (List.length (Fixture.request_bodies server))
   in
   (* The runtime table, read from the file the way a server's start reads
@@ -347,9 +350,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
       failf "the writer's store is not open at its start; %s" (describe ())
   in
   (let open Yojson.Safe.Util in
-   let w = writer_member config in
-   check string "writer kind" "writer" (w |> member "kind" |> to_string);
-   let r = w |> member "row" in
+   let r = writer_row config in
    check string "writer level" "ok" (r |> member "level" |> to_string);
    check (list string) "writer alarms" []
      (r |> member "alarms" |> to_list |> List.map to_string);
@@ -419,9 +420,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
      check int "the row counts the fact" 1 health.facts;
      check int "at the commit's revision" commit.revision health.revision);
   let open Yojson.Safe.Util in
-  let w = writer_member config in
-  check string "writer kind" "writer" (w |> member "kind" |> to_string);
-  let wr = w |> member "row" in
+  let wr = writer_row config in
   check string "writer level" "ok" (wr |> member "level" |> to_string);
   check (list string) "writer alarms" []
     (wr |> member "alarms" |> to_list |> List.map to_string);

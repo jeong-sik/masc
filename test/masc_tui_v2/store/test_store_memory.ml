@@ -3,6 +3,7 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 open Test_store_fixture
+module Diff_fixture = Tui_memory_diff_fixture
 
 let test_memory_explorer_store_fetches_reading_and_sse () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
@@ -32,17 +33,17 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       cmds
   in
   let has_path p paths = List.exists (String.equal p) paths in
+  let diff_path keeper =
+    Cmd.get_request_path
+      (Cmd.Get_memory_diff { keeper; window = Knowledge_state.Window_24h })
+  in
   (* 1. Fix 3 -> 기억 dead set_memory_diff_keeper bug: selecting writer in pane 0 scopes + fetches all 5 endpoints *)
   let wm : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "sha-wm";
-      claims_count = 3;
-      facts_count = 10;
-      conflicts_count = 0;
       claims = [];
       edges = [];
-      active_conflicts = [];
+      conflicts = [];
       briefing =
         {
           status = Wire_world_memory.Briefing_current;
@@ -95,7 +96,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "fetches alpha memory-journal?activity=1&limit=50" true
     (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" paths1);
   Alcotest.(check bool) "fetches alpha memory-diff" true
-    (has_path "/api/v1/memory/diff?scope=keeper&keeper=alpha&window=24h" paths1);
+    (has_path (diff_path (Some "alpha")) paths1);
   Alcotest.(check bool) "fetches alpha memory-os-internals" true
     (has_path "/api/v1/keepers/alpha/memory-os-internals" paths1);
   Alcotest.(check bool) "fetches the fleet's memory health" true
@@ -105,7 +106,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check (option string)) "Up back to idx 0 restores World scope" None
     m_world.knowledge.memory_diff_keeper;
   Alcotest.(check bool) "fetches world memory diff" true
-    (has_path "/api/v1/memory/diff?scope=world&window=24h" (get_paths cmds_w));
+    (has_path (diff_path None) (get_paths cmds_w));
   (* Move Down onto alpha and press Enter -> scopes + focuses pane 1 *)
   let m_enter_pane, _ =
     Update.step ~now:t0 m1
@@ -315,18 +316,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let wide, _ = Update.step ~now:t0 wide
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
   Alcotest.(check int) "100-capture window includes historical search" 3 (List.length (turns wide));
-  let change seq id who text : Wire_memory_diff.world_change_entry =
-    {seq; batch_id = "batch"; fact_id = id; claim_id = Some id; author_keeper = Some who;
-     recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
-  let published : Wire_memory_diff.memory_diff =
-    { scope = Scope_world;
-      range = {window = Some "24h"; from_rev = None; to_rev = None; end_total = None; from_unix = None; to_unix = None};
-      retrieval_heat = None;
-      body = World_diff {counts = {total_claims_now = 1; added = 2; updated = 0; retracted = 1;
-                                   incomplete_batches = 0; aborted_batches = 0};
-                         history = None; unparseable_timestamps = 0; revisions = [];
-                         added = [change 2 "A" "alpha" "earlier"; change 4 "B" "gamma" "newer"];
-                         retracted = [change 3 "A" "beta" "withdrawn"]; updated = []} } in
+  let change seq kind id actor text =
+    Wire_memory_diff.Claim_changed (Diff_fixture.claim_change ~seq ~kind ~actor ~id text) in
+  let published = Diff_fixture.world_diff ~total_claims_now:1
+    [ change 2 Claim_added "A" "alpha" "earlier"
+    ; change 3 Claim_retracted "A" "beta" "withdrawn"
+    ; change 4 Claim_added "B" "gamma" "newer" ] in
   let world = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
     (Observed.known ~observed_at:t0 published) Knowledge_state.empty in
   let world_claims state = List.map (fun (s : Knowledge_state.world_story) ->
@@ -335,20 +330,6 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     ["newer",1,1; "withdrawn",2,2] (world_claims world);
   Alcotest.(check (list (triple string int int))) "a new claim alone does not rank among revisions"
     ["withdrawn",1,1] (world_claims (Knowledge_memory_store.cycle_world_order world));
-  let support kind = `Assoc ["kind", `String kind] in
-  let joined = {(change 6 "X" "alpha" "Supported claim") with payload = support "claim_joined"} in
-  let shrank : Wire_memory_diff.world_updated_entry =
-    {seq = 7; fact_id = "legacy-X"; claim_id = Some "X"; author_keeper = Some "beta"; summary = "Fewer supporters";
-     recorded_at = "2026-12-04T12:00:00Z"; before_text = None; claim_text = Some "Supported claim";
-     before = `Null; after = support "claim_shrank"} in
-  let support_diff = match published.body with
-    | World_diff d -> {published with body = World_diff {d with
-        added = joined :: (change 8 "new" "alpha" "Joined claim") :: d.added; updated = [shrank]}}
-    | Keeper_diff _ -> Alcotest.fail "expected world history" in
-  let supported = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
-    (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_memory_store.cycle_world_order in
-  Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
-    ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
   let current id supporters : Wire_world_memory.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
     supporting_keepers = supporters; support_count = List.length supporters;
     category = "uncategorized"; scope = "unreported"} in
@@ -503,7 +484,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "alpha's memory write refetches activity" true
     (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" sse_paths);
   Alcotest.(check bool) "alpha's memory write refetches the diff" true
-    (has_path "/api/v1/memory/diff?scope=keeper&keeper=alpha&window=24h" sse_paths);
+    (has_path (diff_path (Some "alpha")) sse_paths);
   Alcotest.(check bool) "alpha's memory write refetches facts" true
     (has_path "/api/v1/keepers/alpha/memory-facts" sse_paths);
   Alcotest.(check bool) "alpha's memory write refetches health" true
@@ -687,63 +668,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "returning to cached alpha does not needlessly refetch facts" false
     (has_path "/api/v1/keepers/alpha/memory-facts" alpha_refetch_paths);
   (* World scope ignores stale keeper diff & returns None for selected_activity_event *)
-  let keeper_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "alpha";
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 5;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 1;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 1;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
-          {
-            counts =
-              {
-                total_facts_now = 1;
-                added = 1;
-                updated = 0;
-                retracted = 0;
-                invalidated = 0;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added =
-              [
-                {
-                  event_order = None;
-                  added_at_rev = Some 5;
-                  memory_id = "md-1";
-                  category = "fact";
-                  origin = "authored";
-                  text = "Alpha diff entry";
-                  first_seen_unix = 1795252000.0;
-                  last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
-                };
-              ];
-            updated = [];
-            retracted = [];
-            invalidated = [];
-            writer_status = None;
-          };
-    }
+  let keeper_diff =
+    Diff_fixture.keeper_diff
+      [ Wire_memory_diff.Fact_added { fact = Diff_fixture.fact ~id:"md-1" "Alpha diff entry" } ]
   in
   (* The first 24h request is still out when the user changes the window.
      The notice refreshes only the 7d view, then the old 24h answer arrives. *)
@@ -753,7 +680,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let answer_day model =
     accepted model
       (Msg.Reply_memory_diff
-         { keeper = Some "alpha"; window = Window_24h; result = Ok keeper_diff })
+         { keeper = Some "alpha"; window = Window_24h;
+           result = Ok (Wire_memory_diff.Memory_diff_ready keeper_diff) })
   in
   let week, _ = press m_diff_mode "w" in
   let changed, reads = observe week (memory_written "alpha") in
@@ -933,74 +861,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
 
   (* 9b. Pinned Window_revs Down moves the cursor over the pinned slot, keeps
      the pinned window and keeper, and Enter then opens the second item. *)
-  let keeper_diff_two : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "alpha";
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 5;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 2;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 2;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
-          {
-            counts =
-              {
-                total_facts_now = 2;
-                added = 2;
-                updated = 0;
-                retracted = 0;
-                invalidated = 0;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added =
-              [
-                {
-                  event_order = None;
-                  added_at_rev = Some 4;
-                  memory_id = "md-1";
-                  category = "fact";
-                  origin = "authored";
-                  text = "Alpha diff entry";
-                  first_seen_unix = 1795252000.0;
-                  last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
-                };
-                {
-                  event_order = None;
-                  added_at_rev = Some 5;
-                  memory_id = "md-2";
-                  category = "fact";
-                  origin = "authored";
-                  text = "Alpha second diff entry";
-                  first_seen_unix = 1795252100.0;
-                  last_seen_unix = Some 1795252100.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_memory_diff.Heat_hot };
-                };
-              ];
-            updated = [];
-            retracted = [];
-            invalidated = [];
-            writer_status = None;
-          };
-    }
+  let keeper_diff_two =
+    Diff_fixture.keeper_diff
+      [ Wire_memory_diff.Fact_added { fact = Diff_fixture.fact ~id:"md-1" "Alpha diff entry" }
+      ; Wire_memory_diff.Fact_added
+          { fact = Diff_fixture.fact ~id:"md-2" "Alpha second diff entry" }
+      ]
   in
   let m_diff_pin_two =
     {
@@ -1126,6 +992,53 @@ let test_a_refused_keeper_health_stays_on_its_pane () =
   Alcotest.(check bool) "a failed server is asked again" true
     (asks_health failed)
 
+(* The server says that it cannot read the memory: the read failed in its words
+   and may succeed later. A diff that was on the screen stays there. *)
+let test_memory_diff_unavailable () =
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let memory_view =
+    {
+      base with
+      nav = { base.nav with workspace = Nav.Knowledge };
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_memory base.knowledge;
+    }
+  in
+  let keeper = None and window = memory_view.knowledge.memory_diff_window in
+  let receive read (m : Model.t) =
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Http_reply
+            {
+              epoch = m.epoch;
+              reply = Msg.Reply_memory_diff { keeper; window; result = Ok read };
+            }))
+  in
+  let reason = "the World log does not open" in
+  let unavailable = receive (Wire_memory_diff.Memory_diff_unavailable { detail = reason }) in
+  let diff (m : Model.t) = Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge in
+  let asks_again label (m : Model.t) =
+    Alcotest.(check bool) label true
+      (List.exists
+         (function
+           | Cmd.Http_get { req = Cmd.Get_memory_diff _; _ } -> true
+           | _ -> false)
+         (View_fetches.fetches_for_current_view m))
+  in
+  let never_read = unavailable memory_view in
+  (match diff never_read with
+   | Observed.Failed failure ->
+       Alcotest.(check string) "the server's own words" reason failure.reason
+   | _ -> Alcotest.fail "a memory that cannot be read is a failed read");
+  asks_again "the view reads it again" never_read;
+  let shown = Diff_fixture.world_diff ~total_claims_now:3 [] in
+  let kept = memory_view |> receive (Wire_memory_diff.Memory_diff_ready shown) |> unavailable in
+  (match diff kept with
+   | Observed.Value { data; reading = Observed.Read_failed failure; _ } ->
+       Alcotest.(check bool) "the diff on the screen stays" true (data = shown);
+       Alcotest.(check string) "with the reason" reason failure.reason
+   | _ -> Alcotest.fail "a failed read must keep what was on the screen");
+  asks_again "a kept diff is read again too" kept
+
 let test_agent_core_activity_skips_provider_lifecycle () =
   let deliver ?tool kind (m : Model.t) =
     let ev : Wire_observer.agent_core_event =
@@ -1186,6 +1099,8 @@ let suites =
             `Quick test_memory_explorer_store_fetches_reading_and_sse
       ; Alcotest.test_case "a refused Keeper's health stays on its pane" `Quick
             test_a_refused_keeper_health_stays_on_its_pane
+      ; Alcotest.test_case "a memory the server cannot read is a read that failed" `Quick
+            test_memory_diff_unavailable
       ; Alcotest.test_case "Agent-core activity skips provider lifecycle" `Quick
             test_agent_core_activity_skips_provider_lifecycle
       ; Alcotest.test_case

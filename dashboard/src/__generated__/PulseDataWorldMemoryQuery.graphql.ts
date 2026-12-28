@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5f94a8a1006b51178e30cc4e08f0f170>>
- * @relayHash bf15f0065a4f39ef24cca864ab2d0334
+ * @generated SignedSource<<74e81481a4eb64c3cd9ca338baac9ad5>>
+ * @relayHash 1fb8def0e99cebaad5fa124f4966d0be
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID b92b84482a4a2cd30594a72e05d1dcbac00c9ef6f766db98e14b77d42a10d3a7
+// @relayRequestID 35d2f3ea2c3ee9de7d3d312dc2e469c31bc4dcf7535a503fc7677c75bc079f86
 
 import { ConcreteRequest } from 'relay-runtime';
+export type WorldMemoryEdgeKind = "CONTRADICTS" | "REFINES" | "SUPERSEDES" | "%future added value";
 export type WorldMemoryState = "AVAILABLE" | "MISSING" | "%future added value";
 export type PulseDataWorldMemoryQuery$variables = Record<PropertyKey, never>;
 export type PulseDataWorldMemoryQuery$data = {
@@ -18,14 +19,12 @@ export type PulseDataWorldMemoryQuery$data = {
     readonly claims: ReadonlyArray<{
       readonly claimId: string;
     }>;
-    readonly conflicts: ReadonlyArray<{
-      readonly fromFactId: string;
-    }>;
     readonly digest: {
-      readonly artifactCount: number;
-      readonly text: string;
       readonly wikiCount: number;
     } | null | undefined;
+    readonly edges: ReadonlyArray<{
+      readonly kind: WorldMemoryEdgeKind;
+    }>;
     readonly state: WorldMemoryState;
   };
 };
@@ -63,21 +62,7 @@ var v0 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
-            "name": "text",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
             "name": "wikiCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "artifactCount",
             "storageKey": null
           }
         ],
@@ -104,16 +89,16 @@ var v0 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "WorldMemoryConflict",
+        "concreteType": "WorldMemoryEdge",
         "kind": "LinkedField",
-        "name": "conflicts",
+        "name": "edges",
         "plural": true,
         "selections": [
           {
             "alias": null,
             "args": null,
             "kind": "ScalarField",
-            "name": "fromFactId",
+            "name": "kind",
             "storageKey": null
           }
         ],
@@ -141,16 +126,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "bf15f0065a4f39ef24cca864ab2d0334",
-    "id": "b92b84482a4a2cd30594a72e05d1dcbac00c9ef6f766db98e14b77d42a10d3a7",
+    "cacheID": "1fb8def0e99cebaad5fa124f4966d0be",
+    "id": "35d2f3ea2c3ee9de7d3d312dc2e469c31bc4dcf7535a503fc7677c75bc079f86",
     "metadata": {},
     "name": "PulseDataWorldMemoryQuery",
     "operationKind": "query",
-    "text": "query PulseDataWorldMemoryQuery {\n  worldMemory {\n    state\n    digest {\n      text\n      wikiCount\n      artifactCount\n    }\n    claims {\n      claimId\n    }\n    conflicts {\n      fromFactId\n    }\n  }\n}\n"
+    "text": "query PulseDataWorldMemoryQuery {\n  worldMemory {\n    state\n    digest {\n      wikiCount\n    }\n    claims {\n      claimId\n    }\n    edges {\n      kind\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2e4a7ae753a9e51fd4c61b3229ba3576";
+(node as any).hash = "1f6593650328df1022e6a223a1da6a5f";
 
 export default node;

@@ -64,5 +64,3 @@ type error =
 val error_message : error -> string
 
 val read : base_path:string -> slug:string -> (t, error) result
-
-val frontmatter_to_json : updated:string -> Wiki_page.frontmatter -> Yojson.Safe.t

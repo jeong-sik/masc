@@ -1,7 +1,7 @@
 /** The goals the rack can name, and what the gates of its cables are read against. */
 
 import { useMemo } from 'react'
-import type { GoalItem } from '../work/types'
+import type { LanesGoal } from './lanes-model'
 import type { GateEvalContext, PatchbayGroup } from '../../patchbay/patchbay-model'
 
 export interface GoalContext {
@@ -13,7 +13,7 @@ export interface GoalContext {
 }
 
 export function useGoalContext(input: {
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   /** The goals the workspace's patches serve. A preset preview serves none of them. */
   readonly linkedGoalIds: readonly string[]
   readonly groups: readonly PatchbayGroup[]

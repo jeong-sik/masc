@@ -163,7 +163,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
   assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
   if (size === 'phone') {
-    assert(await implementation.isVisible())
+    assert(await implementation.evaluate(link => {
+      const rect = link.getBoundingClientRect()
+      const stage = link.closest('.db-stage').getBoundingClientRect()
+      return rect.height > 0 && rect.top >= stage.top && rect.bottom <= stage.bottom
+    }), 'The implementation link should stay in view while reading the properties')
     assert.equal(await board.locator('.db-versions :disabled:visible').count(), 0)
     assert(await primary.locator('.db-selection-box').evaluate(box => {
       const selected = box.getBoundingClientRect()
@@ -184,6 +188,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
   await press('그만두기')
   await properties.waitFor({ state: 'hidden' })
+  assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
   if (size === 'phone') await press('참고 화면 보기')
   await press('수정 요청')
   await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')

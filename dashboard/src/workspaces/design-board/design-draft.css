@@ -180,12 +180,13 @@
 }
 
 @container db-room (width < 720px) {
-  /* Keep the two destinations visible. The comparison and edit controls
-     cannot be used while there is a pin in hand. */
+  /* Leave space for the selected element above the properties. Keep both
+     links in reach and restore the draft note when the pin closes. */
   .db-asked:has(.db-versions[data-inspecting]) {
     padding-block: var(--sp-2);
   }
 
+  .db-asked:has(.db-versions[data-inspecting]) > p,
   .db-versions[data-inspecting] > :is(button:disabled, label:has(select:disabled)) {
     display: none;
   }

@@ -1,4 +1,5 @@
 import { writtenPractice } from './gp-practice.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { scoreTransport } from './gp-transport.mjs'
 
 // The score, bottom strip, practice controls and elapsed time follow one
@@ -22,8 +23,8 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
   const transport = scoreTransport(ui.transport, { commit, prepare: live, playAt, pause, stop, fail })
 
   function labels() {
-    ui.play.textContent = playing && !playing.range ? '정지' : '처음부터 재생'
-    ui.repeat.textContent = playing?.range ? '정지' : repeatLabel()
+    writeLabel(ui.play, playing && !playing.range ? '정지' : '처음부터 재생')
+    writeLabel(ui.repeat, playing?.range ? '정지' : repeatLabel())
   }
   function ended() {
     playing = paused = null

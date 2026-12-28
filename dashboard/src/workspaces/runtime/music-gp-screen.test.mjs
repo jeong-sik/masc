@@ -218,6 +218,32 @@ it('keeps the guitar TAB when a piano with a saved TAB flag needs standard notat
   expect(piano).toMatchObject(tabOnly)
 })
 
+it('updates displayed frets in place and removes extra heads when moving across chords and rests', () => {
+  const { score } = openGpArchive(':4 3.2 4.2 (3.2 1.1) r', { engine, zip }).current
+  const { ui } = shell(document.createElement('div'))
+  const point = (beat, note = 0) => locate(ui, score, { ...position, beat, note })
+  point(0)
+  const option = ui.note.options[0]
+  const text = option.firstChild
+  expect(option.label).toContain('3프렛')
+  point(1)
+  expect(ui.note.selectedOptions[0]).toBe(option)
+  expect(option.firstChild).toBe(text)
+  expect(option.label).toContain('4프렛')
+  point(2, 1)
+  expect(ui.note.value).toBe('1')
+  expect(ui.note.options).toHaveLength(2)
+  point(1)
+  expect(ui.note.options).toHaveLength(1)
+  expect(ui.note.selectedOptions[0]).toBe(option)
+  point(3)
+  expect(ui.note.disabled).toBe(true)
+  expect(ui.note.options).toHaveLength(0)
+  point(0)
+  expect(ui.note.selectedOptions[0].label).toContain('3프렛')
+  expect(ui.note.disabled).toBe(false)
+})
+
 it('moves an empty string cursor onto a visible head when switching off TAB', () => {
   const { score } = open().current
   const { ui } = shell(document.createElement('div'))

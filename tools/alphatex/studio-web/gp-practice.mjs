@@ -1,4 +1,5 @@
 import { practiceControls } from './practice.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 const presets = [100, 90, 80, 75, 70, 60, 50, 120, 150]
 const fullVolume = 100
@@ -12,12 +13,12 @@ function beatDisplay(ui) {
   let listening = false, current
   function clear() {
     current = null
-    meter.hidden = true
+    if (!meter.hidden) meter.hidden = true
   }
   function draw({ beat, beats, counting, bar, bars }, paused = false) {
     const phase = counting ? '준비 ' + bar + '/' + bars + '마디' : '연주'
-    ui.phase.textContent = paused ? '일시 정지' : phase
-    ui.beat.textContent = beat + ' / ' + beats
+    writeLabel(ui.phase, paused ? '일시 정지' : phase)
+    writeLabel(ui.beat, beat + ' / ' + beats)
     meter.dataset.phase = paused ? 'paused' : counting ? 'counting' : 'playing'
     meter.setAttribute('aria-valuenow', String(beat))
     meter.setAttribute('aria-valuemax', String(beats))
@@ -72,7 +73,7 @@ export function writtenPractice(host, { adjust, start, fail }) {
     <button type="button" data-practice="metronome" aria-pressed="false" title="연주 중 매 박에 클릭 소리를 냅니다.">메트로놈</button>
     <button type="button" data-practice="countIn" aria-pressed="false"></button>
     <label data-practice="completion" hidden>연습 진행률
-      <progress data-practice="progress" max="1" value="0"></progress><span data-practice="percent"></span>
+      <progress data-practice="progress" max="1" value="0"></progress><span data-practice="percent">0%</span>
     </label>
   </div>
   <div data-practice="pulse" role="meter" aria-label="현재 박" aria-live="off" aria-valuemin="0" hidden>
@@ -100,9 +101,9 @@ export function writtenPractice(host, { adjust, start, fail }) {
   const blocked = () => disposed || root.closest('[aria-busy="true"]')
 
   function show(value) {
-    ui.progress.value = value
-    ui.percent.textContent = Math.floor(value * 100) + '%'
-    ui.completion.hidden = !training
+    if (ui.progress.value !== value) ui.progress.value = value
+    writeLabel(ui.percent, Math.floor(value * 100) + '%')
+    if (ui.completion.hidden !== !training) ui.completion.hidden = !training
   }
   function clear() {
     training = null
@@ -140,14 +141,14 @@ export function writtenPractice(host, { adjust, start, fail }) {
   }
   function volume(value) {
     const text = value + '%'
-    ui.volume.textContent = text
+    writeLabel(ui.volume, text)
     ui.clickVolume.setAttribute('aria-valuetext', value ? text : text + ' · 음소거')
   }
   function paintClick() {
     ui.clickVolume.value = String(clickVolume)
     ui.countInBars.value = String(countInBars)
-    ui.countIn.textContent = counts[countInBars - 1] + ' 마디 세기'
-    ui.level.textContent = clickVolume ? clickVolume + '%' : '음소거 · 0%'
+    writeLabel(ui.countIn, counts[countInBars - 1] + ' 마디 세기')
+    writeLabel(ui.level, clickVolume ? clickVolume + '%' : '음소거 · 0%')
     ui.level.toggleAttribute('data-muted', clickVolume === 0)
     volume(clickVolume)
   }

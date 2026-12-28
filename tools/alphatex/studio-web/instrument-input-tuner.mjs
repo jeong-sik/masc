@@ -1,4 +1,5 @@
-import { pitchName, write } from './piano-roll.mjs'
+import { pitchName } from './piano-roll.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 const semitones = 12, cents = 100, concertA = 69
 const minHz = 25, maxHz = 1500
@@ -74,7 +75,7 @@ export function stringCents(bins, binHz, pitch, reference) {
 }
 
 function display(reading, bar, delta, name) {
-  write(reading, delta === null ? '—' : name + (delta > 0 ? '+' : '') + delta + ' ¢')
+  writeLabel(reading, delta === null ? '—' : name + (delta > 0 ? '+' : '') + delta + ' ¢')
   bar.hidden = delta === null
   if (delta === null) {
     delete reading.dataset.tuned
@@ -129,7 +130,7 @@ export function microphoneTuner(host, active) {
     const { analyser, samples, bins, context } = session
     const a = Number(reference.value)
     if (!reference.value || !reference.checkValidity()) {
-      write(reading, '기준음을 400–480 Hz로 입력하세요.')
+      writeLabel(reading, '기준음을 400–480 Hz로 입력하세요.')
       main.hidden = true
       for (const r of rows) display(r.value, r.bar, null, '')
       return

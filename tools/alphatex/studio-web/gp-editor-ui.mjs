@@ -1,4 +1,5 @@
 import { showsStaff, showsTab } from './gp-screen.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 export function shell(host) {
   const dialog = document.createElement('dialog')
@@ -94,13 +95,19 @@ function options(select, values, selected) {
   // Moving between beats usually changes only the selected value. Keep
   // the track and staff controls mounted, including their scroll positions.
   const rows = select.options
-  if (rows.length !== values.length || values.some((name, i) => rows[i].textContent !== name))
-    select.replaceChildren(...values.map((name, i) => {
+  const kept = Math.min(rows.length, values.length)
+  for (let i = 0; i < kept; i++) writeLabel(rows[i], values[i])
+  for (let i = rows.length - 1; i >= kept; i--) rows[i].remove()
+  if (values.length > kept) {
+    const extra = document.createDocumentFragment()
+    for (let i = kept; i < values.length; i++) {
       const option = document.createElement('option')
       option.value = String(i)
-      option.textContent = name
-      return option
-    }))
+      option.textContent = values[i]
+      extra.append(option)
+    }
+    select.append(extra)
+  }
   if (select.value !== String(selected)) select.value = String(selected)
   if (select.disabled !== !values.length) select.disabled = !values.length
 }
@@ -133,9 +140,10 @@ export function locate(ui, score, request, visible = index => [index]) {
   if (ui.bar.value !== String(bar + 1)) ui.bar.value = String(bar + 1)
   if (ui.bar.max !== String(stave.bars.length)) {
     ui.bar.max = String(stave.bars.length)
-    ui.length.textContent = '/ ' + stave.bars.length
+    writeLabel(ui.length, '/ ' + stave.bars.length)
   }
-  ui.before.disabled = !bar
-  ui.after.disabled = bar + 1 >= stave.bars.length
+  if (ui.before.disabled !== !bar) ui.before.disabled = !bar
+  const last = bar + 1 >= stave.bars.length
+  if (ui.after.disabled !== last) ui.after.disabled = last
   return { track, staff, bar, voice, beat, note, anchor: bounded(request.anchor ?? bar, score.masterBars) }
 }

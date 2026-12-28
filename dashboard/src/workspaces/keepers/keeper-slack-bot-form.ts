@@ -13,7 +13,10 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isValidSlackToken, slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
-import { MANIFEST_COPY_NOTICE_MS, SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
+import {
+  defaultSlackOptions, MANIFEST_COPY_NOTICE_MS, SLACK_BOT_OPTIONS, SLACK_REQUIRED_BOT_SCOPES,
+  slackAgentManifestJson, type SlackBotOption,
+} from '../runtime/slack-agent-manifest'
 import { slackConnectorChanged } from './keeper-slack-bot-read'
 import './keeper-config-sections.css'
 
@@ -25,6 +28,60 @@ const COPY_LABEL: Readonly<Record<CopyState, string>> = {
   idle: '앱 설정 템플릿 복사',
   copied: '복사했습니다',
   failed: '복사 실패',
+}
+
+// A Keeper change remounts this selector. Its choices affect only the
+// clipboard, including when replacing the tokens of an existing bot.
+function SlackManifestCopy({ disabled }: { disabled: boolean }): ReactElement {
+  const [selection, setSelection] = useState(defaultSlackOptions)
+  const [copyState, setCopyState] = useState<CopyState>('idle')
+  const request = useRef(0)
+  useEffect(() => () => { request.current++ }, [])
+  useEffect(() => {
+    if (copyState === 'idle') return
+    const timer = setTimeout(() => setCopyState('idle'), MANIFEST_COPY_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [copyState])
+
+  const select = (scope: SlackBotOption, enabled: boolean) => {
+    request.current++
+    setCopyState('idle')
+    setSelection(current => {
+      const next = new Set(current)
+      if (enabled) next.add(scope)
+      else next.delete(scope)
+      return next
+    })
+  }
+  const copyManifest = async () => {
+    const epoch = ++request.current
+    setCopyState('idle')
+    const copied = await copyToClipboard(slackAgentManifestJson(selection))
+    if (epoch === request.current) setCopyState(copied ? 'copied' : 'failed')
+  }
+  return html`
+    <div className="kp-slack-manifest">
+      <details>
+        <summary>템플릿 권한 · 필수 ${SLACK_REQUIRED_BOT_SCOPES.length}개 · 선택 ${selection.size}개</summary>
+        <p>앱 확인, 에이전트 기능, 봇 DM과 직접 멘션에 필요한 권한을 포함합니다. 여기서 고른 권한은 복사할 템플릿에만 적용됩니다.</p>
+        <p><code>${SLACK_REQUIRED_BOT_SCOPES.join(', ')}</code></p>
+        ${SLACK_BOT_OPTIONS.map(option => html`
+          <label key=${option.scope}>
+            <input type="checkbox" value=${option.scope} disabled=${disabled}
+              checked=${selection.has(option.scope)}
+              onChange=${(event: SyntheticEvent<HTMLInputElement>) => select(option.scope, event.currentTarget.checked)} />
+            <span>${option.label} · <code>${option.scope}</code>
+              ${'event' in option && html` · <code>${option.event}</code>`}
+            </span>
+          </label>
+        `)}
+      </details>
+      <button type="button" className="btn-ghost btn-sm" data-action="copy-manifest" disabled=${disabled}
+        onClick=${() => { void copyManifest() }}>
+        ${COPY_LABEL[copyState]}
+      </button>
+    </div>
+  `
 }
 
 export interface KeeperSlackBotFormProps {
@@ -51,33 +108,15 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
   const [refusal, setRefusal] = useState<string | null>(null)
   const [pressedWithoutKeeper, setPressedWithoutKeeper] = useState(false)
   const error = refusal ?? (pressedWithoutKeeper && keeperName === '' ? '봇을 붙일 Keeper를 고르세요.' : null)
-  const [copyState, setCopyState] = useState<CopyState>('idle')
   const mountedRef = useRef(true)
   const savingRef = useRef(false)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
     }
   }, [])
-
-  const copyManifest = () => {
-    void copyToClipboard(SLACK_AGENT_MANIFEST_JSON).then((copied) => {
-      if (!mountedRef.current) return
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      setCopyState(copied ? 'copied' : 'failed')
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null
-        if (mountedRef.current) setCopyState('idle')
-      }, MANIFEST_COPY_NOTICE_MS)
-    })
-  }
 
   const save = async (event: SyntheticEvent) => {
     event.preventDefault()
@@ -135,9 +174,7 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       <ol className="kp-slack-bot-steps">
         <li>
           <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>에서 <strong>Create New App → From a manifest</strong>를 고르고 템플릿을 붙여넣으세요.${' '}
-          <button type="button" className="btn-ghost btn-sm" data-action="copy-manifest" onClick=${copyManifest}>
-            ${COPY_LABEL[copyState]}
-          </button>
+          <${SlackManifestCopy} key=${keeperName} disabled=${saving} />
         </li>
         <li>
           Socket Mode에서 <code>connections:write</code> 권한으로 앱 연결 토큰을 만들고, 워크스페이스에 설치해 봇 토큰을 받으세요.

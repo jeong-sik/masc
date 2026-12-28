@@ -537,7 +537,7 @@ describe('SlackConnectorSection', () => {
     expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
-  it('copies a template without access to private channels and group DMs', async () => {
+  it('copies only the chosen Slack access and pairs message reads with their events', async () => {
     const view = render(
       html`<${SlackConnectorSection}
         row=${sampleSlackRow()} canAdmin=${true} keeperNames=${['sangsu', 'luna', 'sol', 'rio']}
@@ -548,6 +548,9 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.getByTestId('slack-add-bot-open'))
     const picker = view.container.querySelector<HTMLSelectElement>('#slack-add-bot-keeper')!
     fireEvent.change(picker, { target: { value: 'sol' } })
+    const toggle = (scope: string) => {
+      fireEvent.click(view.container.querySelector<HTMLInputElement>(`input[type="checkbox"][value="${scope}"]`)!)
+    }
     const copy = async () => {
       const next = mockCopyToClipboard.mock.calls.length
       fireEvent.click(view.container.querySelector('[data-action="copy-manifest"]')!)
@@ -572,6 +575,42 @@ describe('SlackConnectorSection', () => {
     for (const event of ['message.groups', 'message.mpim', 'reaction_added']) {
       expect(initial.events).not.toContain(event)
     }
+
+    fireEvent.click(view.container.querySelector('.kp-slack-manifest summary')!)
+    toggle('mpim:read')
+    toggle('groups:read')
+    toggle('usergroups:read')
+    const names = await copy()
+    expect(names.scopes).toEqual(expect.arrayContaining(['mpim:read', 'groups:read', 'usergroups:read']))
+    expect(names.events).toEqual(initial.events)
+    expect(names.scopes).not.toContain('mpim:history')
+    expect(names.scopes).not.toContain('groups:history')
+
+    toggle('groups:history')
+    toggle('mpim:history')
+    toggle('emoji:read')
+    toggle('reactions:read')
+    toggle('channels:history')
+    const extra = await copy()
+    expect(extra.scopes).toEqual(expect.arrayContaining(['groups:history', 'mpim:history', 'emoji:read', 'reactions:read']))
+    expect(extra.events).toEqual(expect.arrayContaining(['message.groups', 'message.mpim', 'reaction_added']))
+    expect(extra.scopes).not.toContain('channels:history')
+    expect(extra.events).not.toContain('message.channels')
+    expect(extra.events).toEqual(expect.arrayContaining(['message.im', 'app_mention']))
+    const checked = view.container.querySelectorAll<HTMLInputElement>('.kp-slack-manifest input:checked')
+    expect([...extra.scopes].sort()).toEqual([...SLACK_REQUIRED_BOT_SCOPES, ...Array.from(checked, input => input.value)].sort())
+
+    // Changing the recipient should never give the next Keeper private history.
+    fireEvent.change(picker, { target: { value: 'rio' } })
+    expect((await copy()).scopes).toEqual(initial.scopes)
+    fireEvent.click(view.container.querySelector('.kp-slack-manifest summary')!)
+    for (const input of view.container.querySelectorAll<HTMLInputElement>('.kp-slack-manifest input:checked')) {
+      fireEvent.click(input)
+    }
+    const minimal = await copy()
+    expect(minimal.scopes).toEqual(SLACK_REQUIRED_BOT_SCOPES)
+    expect(minimal.events).toEqual(expect.arrayContaining(['message.im', 'app_mention']))
+    expect(minimal.events).not.toContain('message.channels')
   })
 
   it('lists each Keeper\'s own bot read-only, links it to that Keeper\'s settings, and offers no binding or token form', () => {

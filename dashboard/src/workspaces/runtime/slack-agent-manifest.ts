@@ -70,5 +70,3 @@ export function slackAgentManifestJson(selected: ReadonlySet<SlackBotOption>): s
     },
   }, null, 2)
 }
-
-export const SLACK_AGENT_MANIFEST_JSON = slackAgentManifestJson(defaultSlackOptions())

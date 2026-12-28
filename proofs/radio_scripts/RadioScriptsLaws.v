@@ -845,3 +845,65 @@ Theorem redispatch_cannot_revive_a_stale_invitation :
   forall live current replaceable, may_redispatch live current replaceable = true ->
     live = true /\ current = true /\ replaceable = true.
 Proof. intros. unfold may_redispatch in H. rewrite !andb_true_iff in H. tauto. Qed.
+
+(** What an editor has to confirm on the very copy named by the
+    invitation. An earlier explanation may still accompany a retry.
+    Checking a cited report, however, needs a fresh explanation. *)
+Definition needs_note (reply asks prepared : bool) : bool :=
+  reply || (asks && prepared).
+
+Definition explained (required fresh saved : bool) : bool :=
+  negb required || fresh || saved.
+
+Definition source_checked (d : decision) (report checked fresh : bool) : bool :=
+  if accepts d && report then checked && fresh else negb checked.
+
+Definition confirms (d : decision) (cited shown : option string) : bool :=
+  match shown with
+  | Some id => accepts d && equals id cited
+  | None => match cited with Some _ => negb (accepts d) | None => true end
+  end.
+
+Definition other_picker (editor : string) (curators : list string) : bool :=
+  forallb (fun who => negb (String.eqb editor who)) curators.
+
+Theorem a_panel_review_keeps_an_explanation : forall reply asks prepared fresh saved,
+    (reply = true \/ (asks = true /\ prepared = true)) ->
+    explained (needs_note reply asks prepared) fresh saved = true ->
+    fresh = true \/ saved = true.
+Proof.
+  intros reply asks prepared fresh saved panel.
+  unfold explained, needs_note.
+  assert (reply || (asks && prepared) = true) as needed.
+  { rewrite orb_true_iff, andb_true_iff. exact panel. }
+  rewrite needed. simpl. apply orb_true_iff.
+Qed.
+
+Theorem approving_a_report_checks_it_again : forall checked fresh,
+    source_checked Approve true checked fresh = true <->
+    checked = true /\ fresh = true.
+Proof. intros. apply andb_true_iff. Qed.
+
+Theorem a_source_check_only_goes_with_a_report : forall d report fresh,
+    source_checked d report true fresh = true ->
+    d = Approve /\ report = true /\ fresh = true.
+Proof. intros d report fresh. destruct d, report, fresh; simpl; intros; try discriminate; auto. Qed.
+
+Theorem approval_confirms_the_exact_passage : forall cited shown,
+    confirms Approve cited shown = true <-> cited = shown.
+Proof.
+  intros [id |] [seen |]; simpl; try (split; congruence).
+  rewrite String.eqb_eq. split; congruence.
+Qed.
+
+Theorem a_return_cannot_confirm_a_passage : forall d cited id,
+    confirms d cited (Some id) = true -> d = Approve.
+Proof. intros d cited id. destruct d; simpl; intros; congruence. Qed.
+
+Theorem no_picker_judges_the_song : forall editor curators,
+    other_picker editor curators = true -> ~ In editor curators.
+Proof.
+  intros editor curators H here. unfold other_picker in H.
+  rewrite forallb_forall in H. specialize (H editor here). cbn beta iota in H.
+  rewrite String.eqb_refl in H. discriminate.
+Qed.

@@ -21,4 +21,5 @@ Extraction "radio_scripts_laws.ml"
   shown_answer says_what_was_accepted may_recall only_news reviewed_intro
   full_hearing reusable on_shelf listed open_notice history_for pending_answer
   editing review_turn watch_review unread reissue read_copy
-  may_change may_redispatch.
+  may_change may_redispatch
+  needs_note explained source_checked confirms other_picker.

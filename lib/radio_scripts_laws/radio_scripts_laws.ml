@@ -469,3 +469,31 @@ let may_change actor revision s =
 
 let may_redispatch live current replaceable =
   (&&) ((&&) live current) replaceable
+
+(** val needs_note : bool -> bool -> bool -> bool **)
+
+let needs_note reply asks prepared =
+  (||) reply ((&&) asks prepared)
+
+(** val explained : bool -> bool -> bool -> bool **)
+
+let explained required fresh saved =
+  (||) ((||) (negb required) fresh) saved
+
+(** val source_checked : decision -> bool -> bool -> bool -> bool **)
+
+let source_checked d report checked fresh =
+  if (&&) (accepts d) report then (&&) checked fresh else negb checked
+
+(** val confirms : decision -> string option -> string option -> bool **)
+
+let confirms d cited = function
+| Some id -> (&&) (accepts d) (equals id cited)
+| None -> (match cited with
+           | Some _ -> negb (accepts d)
+           | None -> true)
+
+(** val other_picker : string -> string list -> bool **)
+
+let other_picker editor curators =
+  forallb (fun who -> negb ((=) editor who)) curators

@@ -2,6 +2,7 @@ module Command = Radio_store_command
 module Config = Radio_station.Config
 module Database = Radio_store_database
 module Fields = Radio_store_fields
+module Form = Radio_store_script_form
 module Instant = Radio_store_instant
 module Laws = Radio_scripts_laws
 module Mode = Radio_store_mode
@@ -12,7 +13,7 @@ module Script = Radio_store_script
 open Result.Syntax
 
 type action = Cancel | Redispatch
-type request = { id : string; revision : int; message : string option }
+type request = { target : Form.target; message : string option }
 
 let request action args =
   let tool, extra = match action with
@@ -20,13 +21,11 @@ let request action args =
     | Redispatch -> "radio_script_redispatch", [ "delivery_id" ] in
   let parse fields =
     let* () = Fields.only ("script_id" :: "revision" :: extra) fields in
-    let* id = Fields.need Fields.as_token "script_id" fields in
-    let* revision = Fields.need Fields.as_whole "revision" fields in
-    let* () = if revision > 0 then Ok () else Error "Use a positive revision" in
+    let* target = Form.target fields in
     let+ message = match action with
       | Cancel -> Ok None
       | Redispatch -> Result.map Option.some (Fields.need Fields.as_token "delivery_id" fields) in
-    { id; revision; message } in
+    { target; message } in
   match Fields.as_object parse tool args with
   | Ok form -> Ok form
   | Error why -> Command.refused "invalid_input" why
@@ -82,8 +81,8 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
     let* _ = Command.failed (Instant.exact "script action" at) in
     let* (config : Config.t), desk = load db ~at in
     let* () = Presenters.require_participant config ~by:actor in
-    let* kept = Pages.by_id db ~actor request.id in
-    if not (Laws.may_change actor request.revision kept.script) then stale ()
+    let* kept = Pages.by_id db ~actor request.target.id in
+    if not (Laws.may_change actor request.target.revision kept.script) then stale ()
     else
       let* () = match request.message with
         | Some message -> redispatch writer ~installation ~at ~mark_effect desk kept message
@@ -92,8 +91,6 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
           Command.failed (cancel writer ~installation ~recover ~at ~mark_effect desk kept) in
       (* Every failure past the first write, including a reply too large
          for this request id, must roll back the entire handoff. *)
-      let* found = Command.failed (Script.find db request.id) in
+      let* found = Command.failed (Script.find db request.target.id) in
       let* updated = Option.to_result ~none:(Command.Failed "The changed script is missing") found in
-      let* page = Command.failed (Pages.summary db ~refusal:desk.inputs.refusal updated) in
-      if fits page then Ok page
-      else Error (Command.Failed "The script summary exceeds the reply limit"))
+      Pages.after_change db ~fits ~refusal:desk.inputs.refusal updated)

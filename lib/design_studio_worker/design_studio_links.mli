@@ -7,23 +7,25 @@ val text : t -> string
 
 val of_design : Design_studio_store.db -> string -> ((int * t) list, string) result
 
-type result_of_change = Saved | No_draft | Changed
+type 'a result_of_change = Saved of 'a | No_draft | Changed
 
 (** The old value and the new value are checked in the same transaction. An
     identical retry after a lost reply does not add another row. *)
 val replace :
   Design_studio_store.t -> design:string -> draft:int -> previous:t option -> t option -> now:float ->
-  (result_of_change, string) result
+  (unit result_of_change, string) result
 
 type sources = { view : t option; behavior : t option }
+type snapshot = { revision : int; links : sources }
 
 val sources : sources Argument_shape.t
-val sources_json : sources -> Yojson.Safe.t
+val sources_json : snapshot -> Yojson.Safe.t
 val of_element :
-  Design_studio_store.db -> design:string -> draft:int -> mark:string -> (sources, string) result
+  Design_studio_store.db -> design:string -> draft:int -> mark:string -> (snapshot, string) result
 val linked_marks : Design_studio_store.db -> design:string -> draft:int -> (string list, string) result
 val replace_sources :
-  Design_studio_store.t -> design:string -> draft:int -> mark:string -> previous:sources -> sources ->
-  now:float -> (result_of_change, string) result
+  Design_studio_store.t -> design:string -> draft:int -> mark:string -> revision:int -> sources ->
+  now:float -> (snapshot result_of_change, string) result
 (** The caller checks the mark against the measured path of this drawing.
-    Both roles change together or neither does. *)
+    Both roles change together or neither does. Revision zero means the
+    element has never had a link, even an explicit unlink has a revision. *)

@@ -45,7 +45,7 @@ type act =
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
   | Set_sources of { design : string; place : Pins.place; picture : string; mark : string;
-                     previous : Links.sources; next : Links.sources }
+                     revision : int; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
 
@@ -124,8 +124,8 @@ let kinds = Argument_shape.(
                                      Implementation { design; draft; previous = Some previous; url = None });
       "set_element_sources", does (
           let+ design = design and+ place = place and+ picture = need "picture" Words.sha and+ mark = mark
-          and+ previous = need "previous" Links.sources and+ next = need "next" Links.sources in
-          Set_sources { design; place; picture; mark; previous; next });
+          and+ revision = need "revision" count and+ next = need "next" Links.sources in
+          Set_sources { design; place; picture; mark; revision; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
@@ -328,17 +328,18 @@ let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
   let* was_there = was_written (Pins.take_away kit.store ~design:name id ~now:(kit.now ())) in
   if was_there then Ok (`Assoc []) else refused Missing "그런 말이 없습니다."
 
-let link_result result =
+let link_result encode result =
   let* saved = was_written result in
   match saved with
-  | Links.Saved -> Ok (`Assoc [])
+  | Links.Saved value -> Ok (encode value)
   | Links.No_draft -> refused Missing "그런 시안이 없습니다."
   | Links.Changed -> refused Invalid "구현 링크가 바뀌었습니다. 최신 주소를 확인한 뒤 다시 편집해 주세요."
 
-let set_sources (kit : Kit.t) ~design ~(place : Pins.place) ~picture ~mark ~previous next =
+let set_sources (kit : Kit.t) ~design ~(place : Pins.place) ~picture ~mark ~revision next =
   let* marks, _ = inspect kit design place picture in
   if List.mem mark marks then
-    link_result (Links.replace_sources kit.store ~design ~draft:place.draft ~mark ~previous next ~now:(kit.now ()))
+    link_result Links.sources_json
+      (Links.replace_sources kit.store ~design ~draft:place.draft ~mark ~revision next ~now:(kit.now ()))
   else refused Invalid "선택한 위치에서 이 요소를 찾을 수 없습니다."
 
 (* -- Who comes in. -- *)
@@ -385,9 +386,9 @@ let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
   | Implementation { design; draft; previous; url } ->
-    link_result (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ()))
-  | Set_sources { design; place; picture; mark; previous; next } ->
-    set_sources kit ~design ~place ~picture ~mark ~previous next
+    link_result (fun () -> `Assoc []) (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ()))
+  | Set_sources { design; place; picture; mark; revision; next } ->
+    set_sources kit ~design ~place ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
 

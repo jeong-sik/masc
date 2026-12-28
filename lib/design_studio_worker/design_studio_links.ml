@@ -38,7 +38,7 @@ let of_design db name =
       let+ link = stored_url raw in
       draft, link)
 
-type result_of_change = Saved | No_draft | Changed
+type 'a result_of_change = Saved of 'a | No_draft | Changed
 
 let replace store ~design ~draft ~previous next ~now =
   Store.write store (fun db ->
@@ -48,24 +48,25 @@ let replace store ~design ~draft ~previous next ~now =
       | Some _ ->
         let* links = of_design db design in
         let current = List.assoc_opt draft links in
-        if Option.equal String.equal next current then Ok Saved
+        if Option.equal String.equal next current then Ok (Saved ())
         else if not (Option.equal String.equal previous current) then Ok Changed
         else
           let+ () = Store.add db "INSERT INTO draft_links(design, draft, url, at) VALUES (?, ?, ?, ?)"
               [ Store.text design; Store.number draft; Store.text_or_null next; Store.real now ] in
-          Saved)
+          Saved ())
 
 (* The two addresses are edited together. An empty pair records that the
    operator removed the links. A mark is local to one immutable draft. *)
 type sources = { view : t option; behavior : t option }
+type snapshot = { revision : int; links : sources }
 
 let sources = Argument_shape.(closed (
     let+ view = may "view" url and+ behavior = may "behavior" url in
     { view; behavior }))
 
-let sources_json { view; behavior } : Yojson.Safe.t =
+let sources_json { revision; links = { view; behavior } } : Yojson.Safe.t =
   let field name = Option.map (fun link -> name, `String (text link)) in
-  `Assoc (List.filter_map Fun.id [ field "view" view; field "behavior" behavior ])
+  `Assoc (("revision", `Int revision) :: List.filter_map Fun.id [ field "view" view; field "behavior" behavior ])
 
 let source_key ~design ~draft ~mark =
   [ Store.text design; Store.number draft; Store.text mark ]
@@ -79,13 +80,14 @@ let of_element db ~design ~draft ~mark =
       let+ parsed = stored_url value in
       Some parsed in
   let+ row = Store.first db
-      "SELECT view_url, behavior_url FROM element_sources \
+      "SELECT seq, view_url, behavior_url FROM element_sources \
        WHERE design = ? AND draft = ? AND mark = ? ORDER BY seq DESC LIMIT 1"
       (source_key ~design ~draft ~mark) (fun row ->
-        let* view = link row 0 in
-        let+ behavior = link row 1 in
-        { view; behavior }) in
-  Option.value row ~default:{ view = None; behavior = None }
+        let* revision = Store.number_at row 0 in
+        let* view = link row 1 in
+        let+ behavior = link row 2 in
+        { revision; links = { view; behavior } }) in
+  Option.value row ~default:{ revision = 0; links = { view = None; behavior = None } }
 
 let linked_marks db ~design ~draft =
   Store.rows db
@@ -94,18 +96,20 @@ let linked_marks db ~design ~draft =
      AND (view_url IS NOT NULL OR behavior_url IS NOT NULL) ORDER BY mark"
     [ Store.text design; Store.number draft ] (fun row -> Store.text_at row 0)
 
-let replace_sources store ~design ~draft ~mark ~previous next ~now =
+let replace_sources store ~design ~draft ~mark ~revision next ~now =
   Store.write store (fun db ->
       let* found = Drafts.find db ~design draft in
       match found with
       | None -> Ok No_draft
       | Some _ ->
         let* current = of_element db ~design ~draft ~mark in
-        if current = next then Ok Saved
-        else if current <> previous then Ok Changed
+        if current.links = next then Ok (Saved current)
+        (* An unlink restores the empty pair, but not its earlier revision. *)
+        else if current.revision <> revision then Ok Changed
         else
-          let+ () = Store.add db
+          let* () = Store.add db
               "INSERT INTO element_sources(design, draft, mark, view_url, behavior_url, at) VALUES (?, ?, ?, ?, ?, ?)"
               (source_key ~design ~draft ~mark
                @ [ Store.text_or_null next.view; Store.text_or_null next.behavior; Store.real now ]) in
-          Saved)
+          let+ saved = of_element db ~design ~draft ~mark in
+          Saved saved)

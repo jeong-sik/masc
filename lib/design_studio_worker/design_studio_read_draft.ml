@@ -218,7 +218,7 @@ let product_links kit (draft : Drafts.t) which element =
   | Address.Version _, (Address.On_the_page _ | In_a_part _)
   | Number _, In_a_part _ -> Ok []
   | Number _, On_the_page mark ->
-    let+ links = Kit.records kit (Links.of_element ~design:draft.design ~draft:draft.n ~mark) in
+    let+ { Links.links; revision = _ } = Kit.records kit (Links.of_element ~design:draft.design ~draft:draft.n ~mark) in
     let location title = Option.map (fun link -> title ^ Links.text link) in
     List.filter_map Fun.id [ location "View code supplied by the operator: " links.view;
                              location "Behavior code supplied by the operator: " links.behavior ]

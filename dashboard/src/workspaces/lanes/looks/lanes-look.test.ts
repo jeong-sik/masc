@@ -248,13 +248,22 @@ describe('a look on the Lanes screen', () => {
   })
 
   it('gives a phone the list, whatever was chosen elsewhere', async () => {
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe')
     screenShortSide.value = 390
     viewportWidth.value = 390
     updateUserPrefs({ lanesLook: 'glass' })
     await mount()
+    const pane = await screen.findByTestId('lanes-workflows-root')
+    expect(observe.mock.calls.some(([node]) => node === pane)).toBe(false)
     expect(screen.queryByTestId('lanes-look')).toBeNull()
     expect(screen.queryByTestId('lanes-look-glass')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByTestId('lanes-view-flows')) })
     expect(userPrefs.value.lanesLook).toBe('glass')
+    await act(async () => {
+      screenShortSide.value = 1080
+      viewportWidth.value = 1440
+    })
+    expect(await screen.findByTestId('lanes-look')).toBeTruthy()
+    expect(observe.mock.calls.some(([node]) => node === pane)).toBe(true)
   })
 })

@@ -1,4 +1,4 @@
-import { useId, type ReactElement } from 'react'
+import { createContext, useContext, useId, type ComponentType, type ReactElement } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEME_LABEL, THEMES, isPictureTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
@@ -9,6 +9,10 @@ import { AppearanceOptions, type PickerControls } from './appearance-picker'
 
 const ILLUSTRATED = ['dark', ...PICTURE_THEMES] as const
 const OTHER_COLORS = COLOR_THEMES.filter(id => id !== 'dark')
+
+/** A host may offer more palettes. Browsing them must not change the saved choice. */
+export type PaletteOfferProps = Partial<Pick<PickerControls, 'onChoose'>>
+export const PaletteContributions = createContext<ComponentType<PaletteOfferProps> | null>(null)
 
 function preview(theme: ThemePreset, accent: AccentId, palette?: LocalPalette): ReactElement {
   if (!palette && isPictureTheme(theme)) {
@@ -35,6 +39,7 @@ function preview(theme: ThemePreset, accent: AccentId, palette?: LocalPalette): 
 
 /** Moving focus visits the samples. Only activation changes the saved theme. */
 export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>): ReactElement {
+  const Contributions = useContext(PaletteContributions)
   const { theme: current, palettes, accent } = userPrefs.value
   const contrastNote = useId()
   const hidden = contrastHidesArtwork.value
@@ -72,6 +77,7 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
           en: 'Turn off high contrast to see your selected artwork and palette again.',
         })}</p>
       `}
+      ${Contributions && html`<${Contributions} onChoose=${onChoose} />`}
       <div className="dl-pictures">${ILLUSTRATED.map(theme => option(theme))}</div>
       <div className="up-theme-grid">${OTHER_COLORS.map(theme => option(theme))}</div>
       ${palettes.length > 0 && html`

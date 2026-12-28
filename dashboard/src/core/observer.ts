@@ -33,6 +33,7 @@ import {
   readObserverHandshake,
 } from '../lib/observer-protocol'
 import { resourceCache } from './resource-cache'
+import { confirmDocumentActivity, documentIsLeaving, watchDocumentNavigation } from './document-navigation'
 
 export type ViewProvenance = 'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'
 
@@ -480,24 +481,14 @@ export async function startObserverStream(
     headers[OBSERVER_LAST_EVENT_ID_HEADER] = cursor.id
   }
 
-  // WebKit can cancel the response between beforeunload and pagehide. A
-  // document on its way out cannot service gap readers. An unsaved draft
-  // can still cancel navigation, so keep the stream and its normal retry.
-  let leaving = false
-  const departing = () => { leaving = true }
-  const continuing = () => { leaving = false }
-  if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', departing)
-    window.addEventListener('pagehide', departing)
-    window.addEventListener('pageshow', continuing)
-  }
+  const stopNavigation = watchDocumentNavigation()
 
   let shouldReconnect = false
   const disconnected = (reason: 'observer_eof' | 'observer_disconnected') => {
     batch(() => {
       connectedSignal.value = false
       setObserverSseInstanceId(null)
-      if (leaving) provenanceSignal.value = 'SNAPSHOT'
+      if (documentIsLeaving()) provenanceSignal.value = 'SNAPSHOT'
       else markStreamGap(reason)
     })
     shouldReconnect = true
@@ -539,9 +530,10 @@ export async function startObserverStream(
         // change, unless the server resumed the stream from our cursor with
         // nothing lost. A stream that started without a position starts
         // after the views that mounted with it read.
+        const reconnected = reconnectAttempt > 0
         const readersMayBeBehind =
           handshake.replay !== 'resumed'
-          || provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0
+          || provenanceSignal.peek() === 'STREAM_GAP' || reconnected
 
         reconnectAttempt = 0
         batch(() => {
@@ -556,6 +548,7 @@ export async function startObserverStream(
 
           if (readersMayBeBehind) rereadMountedViews()
         })
+        if (reconnected) confirmDocumentActivity()
 
         let frames: ObserverFrame[] = []
         let pendingCursorId: string | null | undefined = undefined
@@ -651,7 +644,7 @@ export async function startObserverStream(
           }, {
             signal: controller.signal,
             idleTimeoutMs,
-            onActivity: continuing,
+            onActivity: confirmDocumentActivity,
             onChunkEnd: scheduleFlush,
             onCursor: id => {
               pendingCursorId = id || null
@@ -680,11 +673,7 @@ export async function startObserverStream(
       disconnected('observer_disconnected')
     }
   } finally {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('beforeunload', departing)
-      window.removeEventListener('pagehide', departing)
-      window.removeEventListener('pageshow', continuing)
-    }
+    stopNavigation()
     unsubEpoch()
     if (activeController === controller && activeEpoch === startEpoch) {
       activeController = null

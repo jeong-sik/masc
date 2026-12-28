@@ -3,6 +3,7 @@ import { html } from '../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
+import { DialogOverlay } from '../components/common/dialog'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { makePendingAsk } from '../test-support/pending-ask'
@@ -153,6 +154,42 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     })
     return answered
   }
+
+  it('lets the workspace keep its shortcuts without answering an approval from the side panel', async () => {
+    const clock = stillClock()
+    const answered = threeWait()
+    const move = vi.fn()
+    const close = vi.fn()
+    function Workspace() {
+      useKeyboardListNav({ items: ['a', 'b'], initialIndex: 0, onActiveIndexChange: move, listenOnWindow: true })
+      return html`<button>작업 목록</button>`
+    }
+    const view = render(html`
+      <div>
+        <${FastApprovalStrip} />
+        <${Workspace} />
+        <${DialogOverlay} modal=${false} labelledBy="quiz" onClose=${close}>
+          <h2 id="quiz">퀴즈</h2><button>복습</button>
+        <//>
+      </div>
+    `)
+    clock.pass(1_000)
+    const practice = view.getByRole('button', { name: '복습' })
+    practice.focus()
+    fireEvent.keyDown(practice, { key: 'y', code: 'KeyY' })
+    fireEvent.keyDown(practice, { key: 'ㅜ', code: 'KeyN', shiftKey: true })
+    fireEvent.keyDown(practice, { key: '¥', code: 'KeyY', altKey: true })
+    fireEvent.keyDown(practice, { key: 'ArrowDown' })
+    expect(answered).toEqual([])
+    expect(move).not.toHaveBeenCalled()
+    const list = view.getByRole('button', { name: '작업 목록' })
+    list.focus()
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(move).toHaveBeenCalledWith(1)
+    await act(async () => { fireEvent.keyDown(list, { key: 'y', code: 'KeyY' }) })
+    expect(answered).toEqual(['appr-1 approve'])
+    expect(close).not.toHaveBeenCalled()
+  })
 
   it.each([
     ['Y', 'approve', { shiftKey: true }],

@@ -684,6 +684,61 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
   const jsonRes = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+  it('prepares a quiz grant without a write, checks the revision again and preserves a conflicting source id', async () => {
+    const path = '/api/v1/lane-addons/declaration'
+    const worker = [{ kind: 'tasks', source_id: 'recent' }, { kind: 'wiki', source_id: 'world_memory' }]
+    const grant = { kind: 'world_memory', source_id: 'world_memory-2' }
+    const posts: unknown[] = []
+    let revision = 'first'
+    const doc = () => ({
+      file_name: 'study.toml', source_path: `${dir}/study.toml`, installation_id: 'study',
+      source_revision: revision, source_text: `id = "study"\n# ${revision}`, enabled: true, run_id: 'study',
+      binding: { sources: [], records: revision === 'saved' ? [...worker, grant] : worker },
+      validation: { messages: [] },
+    })
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith(path + '?')) return jsonRes(doc())
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)))
+        if (String(input) === path + '/edit') return jsonRes({ source_text: 'edited file' })
+        if (String(input) === path) {
+          revision = 'saved'
+          return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+        }
+      }
+      return jsonRes({}, 404)
+    }
+    const view = render(html`
+      <${AddonDeclarationCard} sourcePath=${`${dir}/study.toml`} installationId="study"
+        studyRecords=${true} guided=${true} enabled=${true} listedRevision="first" lateSaves=${0}
+        run=${{ applied: 'study', known: ['study'], moveOf: () => null, onRead: () => {}, subscribers: [] }}
+        inputs=${{ workerBinding: { sources: [], records: worker }, candidatesOf: () => [] }}
+        onSaved=${() => {}} />
+    `)
+    const select = 'World Memory 공유 항목 선택'
+    fireEvent.click(await view.findByRole('button', { name: select }))
+    expect(view.queryByRole('button', { name: 'Task 선택' })).toBeNull()
+    const kind = view.getByRole('combobox', { name: '기록 권한 종류' })
+    const source = view.getByLabelText('기록 권한 id')
+    if (!(kind instanceof HTMLSelectElement && source instanceof HTMLInputElement)) throw new Error('Missing grant fields')
+    expect(document.activeElement).toBe(kind)
+    expect(kind.value).toBe('world_memory')
+    expect(source.value).toBe(grant.source_id)
+    expect(posts).toEqual([])
+    revision = 'changed'
+    const save = view.getByRole('button', { name: '권한 추가' })
+    await act(async () => { fireEvent.click(save) })
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(posts).toEqual([])
+    await act(async () => { fireEvent.click(save) })
+    expect(posts).toEqual([
+      { source_text: 'id = "study"\n# changed', change: { kind: 'add_record', source_id: grant.source_id, fields: { kind: grant.kind } } },
+      { mode: 'save', file_name: 'study.toml', expected_source_revision: 'changed', source_text: 'edited file' },
+    ])
+    expect(view.queryByRole('button', { name: select })).toBeNull()
+    expect(view.container.querySelector('[data-source-id="world_memory-2"]')?.getAttribute('data-standing')).toBe('file_only')
+  })
+
   it('does not block record edits on runId mismatch, enforces records CAS, and opens editor on uneditable_form', async () => {
     let runId = 'run-a'
     let records: unknown[] = [{ source_id: 'w', kind: 'wiki' }]

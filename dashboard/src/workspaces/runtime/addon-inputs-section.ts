@@ -5,7 +5,8 @@
  */
 
 import { html } from '../../lib/html'
-import { useId, useState, type SyntheticEvent } from 'react'
+import { Fragment, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { STUDY_CONTEXT } from './study-install'
 import type { Result } from '../../lib/result'
 import {
   ARTIFACT_VISIBILITIES,
@@ -363,6 +364,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
 }
 
 export interface AddonRecordsSectionProps {
+  readonly study?: boolean
   /** Parsed `binding.records` standing rows; omitted when the server refused the declaration file. */
   readonly rows: Result<readonly RecordRow[], string>
   /** Why nothing can be changed just now; null when it can. */
@@ -438,18 +440,26 @@ function buildRecordSpec(
   }
 }
 
-export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSectionProps) {
+export function AddonRecordsSection({ rows, locked, onChange, study = false }: AddonRecordsSectionProps) {
   const [editorOpen, setEditorOpen] = useState(false)
   const [recordKind, setRecordKind] = useState<RackRecordKind>('board')
   const [typedId, setTypedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<RecordDraft>(EMPTY_RECORD_DRAFT)
   const idListId = useId()
+  const editor = useRef<HTMLSelectElement>(null)
+  const moveToEditor = useRef(false)
+  useLayoutEffect(() => {
+    if (!moveToEditor.current) return
+    moveToEditor.current = false
+    editor.current?.focus()
+  }, [editorOpen, recordKind])
 
   if (!rows.ok) {
     return html`<div className="rack-reason" data-testid="addon-records-unread">기록 권한을 읽지 못했습니다: ${rows.error}</div>`
   }
 
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
+  const context = STUDY_CONTEXT.find(source => source.kind === recordKind)
   const taken = inFile.map((row) => row.record.sourceId)
   const shownId = typedId ?? suggestedRecordIdForKind(recordKind, taken)
   const sourceId = shownId.trim()
@@ -513,9 +523,47 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
     })
   }
 
+  const chooseRecord = (kind: RackRecordKind) => {
+    if (editorOpen && recordKind === kind) {
+      editor.current?.focus()
+      return
+    }
+    moveToEditor.current = true
+    setRecordKind(kind)
+    setTypedId(null)
+    setDraft(EMPTY_RECORD_DRAFT)
+    setEditorOpen(true)
+  }
+
   return html`
     <div className="rack-inputs" role="group" aria-label="기록 권한" data-testid="addon-records">
       <span className="rack-inputs-title">기록 권한</span>
+      ${study && html`
+        <fieldset className="study-setup" disabled=${locked !== null}>
+          <legend>기억과 작업으로 출제</legend>
+          <small>자료를 고른 뒤 권한 추가를 눌러야 저장됩니다. 본문과 풀이가 출제·채점 모델로 전송될 수 있습니다.</small>
+          ${STUDY_CONTEXT.map(({ kind, label, scope }) => {
+            const matches = rows.value.filter(row => row.record.kind === kind)
+            const scopeId = idListId + '-' + kind
+            return html`
+              <${Fragment} key=${kind}>
+                <div className="study-line">
+                  <b>${label}</b>
+                  ${matches.length ? matches.map(({ record, standing, spec }) => html`
+                    <span key=${JSON.stringify([record.sourceId, standing])}>${record.sourceId} · ${spec === null
+                      ? '원문 확인 필요' : standing === 'applied' ? '적용됨'
+                        : standing === 'file_only' ? '저장됨 · 적용 대기' : '워커에만 남음'}</span>
+                  `) : html`
+                    <button type="button" className="btn-ghost" aria-label=${`${label} 선택`} aria-describedby=${scopeId}
+                      onClick=${() => chooseRecord(kind)}>선택</button>
+                  `}
+                </div>
+                <small id=${scopeId}>${scope}</small>
+              <//>
+            `
+          })}
+        </fieldset>
+      `}
       ${rows.value.length === 0 && html`<span className="rack-inputs-none">기록 권한 없음</span>`}
       <ul>
         ${rows.value.map((row) => html`
@@ -538,7 +586,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
         onToggle=${(event: SyntheticEvent) => setEditorOpen((event.currentTarget as HTMLDetailsElement).open)}>
         <summary style=${{ cursor: 'pointer', color: 'var(--fg-2)' }}>기록 권한 추가 · 바꾸기</summary>
         <div className="rack-inputs-join" style=${{ marginTop: 'var(--sp-1)' }}>
-          <select aria-label="기록 권한 종류" value=${recordKind} disabled=${locked !== null}
+          <select ref=${editor} aria-label="기록 권한 종류" value=${recordKind} disabled=${locked !== null}
             onChange=${(event: SyntheticEvent) => {
               setRecordKind((event.currentTarget as HTMLSelectElement).value as RackRecordKind)
               if (typedId !== null && typedId.trim() === '') setTypedId(null)
@@ -581,12 +629,8 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
               <small>선택한 본문은 이 Add-on에 설정한 모델로 전송될 수 있습니다.</small>
             </fieldset>
           `}
-          ${recordKind === 'world_memory' && html`
-            <span className="rack-inputs-note">World Memory의 변경 기록에서 현재 공유 중인 항목만 읽습니다.
-              Keeper 개인 메모는 읽지 않습니다.</span>
-          `}
-          ${(recordKind === 'tasks' || recordKind === 'goals') && html`
-            <span className="rack-inputs-note">이 World의 ${recordKind === 'tasks' ? 'Task' : 'Goal'} 상태와 설명을 읽습니다.</span>
+          ${context && html`
+            <span className="rack-inputs-note">${context.scope} 본문은 이 Add-on에 설정한 모델로 전송될 수 있습니다.</span>
           `}
           ${(recordKind === 'repository' || recordKind === 'github_pulls') && html`
             <input type="text" value=${draft.repositoryId} placeholder="repository_id" aria-label="저장소 id"

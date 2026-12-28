@@ -16,6 +16,8 @@ let status_name = function
 
 let status_json status = `String (status_name status)
 
+let required_output_marker = "x-io.github.jeong-sik/masc.requires-exact-output"
+
 let worker_answer transfer ~result ~output =
   let status = Lane_action_laws.worker_status transfer (Result.is_ok result) in
   `Assoc [ "status", status_json status; "result", Result.fold ~ok:Fun.id ~error:Fun.id result;

@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
 import { html } from '../lib/html'
@@ -14,16 +14,7 @@ const Dialog = createPreloadableLazy(async () => (await import('../workspaces/ru
 
 /** A notice never takes focus or switches the active workspace. Opening
  *  the dialog is a separate, deliberate click, even on a small screen. */
-export function StudyHost() {
-  const epoch = sessionEpoch.value
-  const operator = canManageWorkspaceContent(authSession.value)
-  useEffect(() => {
-    if (!operator) return
-    const stop = watchAddonAsks()
-    void readLaneAddonAsks('mount')
-    return stop
-  }, [epoch, operator])
-  if (!operator) return null
+function StudyNotice() {
   const read = addonAsks.value
   const open = read.kind === 'value' ? read.data.asks : []
   const waiting = open.filter((row) => !deferredAsks.value.has(addonAskKey(row)))
@@ -31,9 +22,25 @@ export function StudyHost() {
   const board = ask && boardOfAsk(ask)
   const last = lastStudy.value
   const fresh = read.kind === 'value' && !read.stale
+  const panel = studyWindow.value
+  const here = ask?.study && panel?.kind === 'question' && addonAskKey(panel.ask) === addonAskKey(ask)
+  const deferred = !ask && open.find(row => row.study)
+  const launcher = useRef<HTMLButtonElement>(null)
+  const openedHere = useRef(false)
+  const fromNotice = (show: () => void) => () => {
+    openedHere.current = true
+    show()
+  }
+  // The invitation can be hidden before the lazy panel captures its opener.
+  // On close, leave an editor or another dialog that has focus alone.
+  useEffect(() => {
+    if (panel || !openedHere.current) return
+    openedHere.current = false
+    if (document.activeElement === document.body) launcher.current?.focus()
+  }, [panel])
   return html`
     ${ask ? html`
-      <div className="study-bar">
+      <div className="study-bar" hidden=${here}>
         <span className="study-intro" role="status">
           <b>${ask.study && html`<${StudyGuide} key=${addonAskKey(ask)} pose="invite" />`}${ask.title}</b>
           <span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>
@@ -43,24 +50,45 @@ export function StudyHost() {
         ${board && fresh ? html`
           <a className="btn-primary" href=${`#${board.path}`}>${board.label}</a>
         ` : html`
-          <button type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending} onClick=${() => openQuestion(ask)}>
+          <button ref=${launcher} type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending}
+            onClick=${fromNotice(() => openQuestion(ask))}>
             ${fresh ? studyButton(ask) : '질문 확인 중…'}
           </button>
         `}
       </div>
     ` : last && html`
-      <div className="study-bar">
+      <div className="study-bar" hidden=${panel?.kind === 'feedback' && panel.target === last}>
         <span className="study-intro">${last.title} · 답을 기록했습니다</span>
         <button type="button" className="btn-ghost" onClick=${() => { lastStudy.value = null }}>닫기</button>
-        <button type="button" className="btn-primary" onClick=${() => openFeedback(last)}>풀이와 점수</button>
+        <button ref=${launcher} type="button" className="btn-primary" onClick=${fromNotice(() => openFeedback(last))}>풀이와 점수</button>
       </div>
     `}
-    ${studyWindow.value && html`
-      <${ShellPart} name="Add-on 질문과 풀이" onFail=${closeStudy}>
-        <${Suspense} fallback=${html`<a className="study-bar" href=${`#${ROUTE.workInbox}`}>질문 읽는 중… 질문 목록 열기</a>`}>
-          <${Dialog} />
+    ${!panel && !last && deferred && html`
+      <button className="btn-ghost study-resume" type="button" disabled=${!fresh || progressOf(deferred).sending}
+        onClick=${fromNotice(() => openQuestion(deferred))}>미룬 퀴즈 열기</button>`}
+  `
+}
+
+export function StudyHost({ children }: { children?: ReactNode }) {
+  const epoch = sessionEpoch.value
+  const operator = canManageWorkspaceContent(authSession.value)
+  useEffect(() => {
+    if (!operator) return
+    const stop = watchAddonAsks()
+    void readLaneAddonAsks('mount')
+    return stop
+  }, [epoch, operator])
+  return html`
+    ${operator && html`<${StudyNotice} />`}
+    <div className="study-space">
+      ${children}
+      ${operator && studyWindow.value && html`
+        <${ShellPart} name="Add-on 질문과 풀이" onFail=${closeStudy}>
+          <${Suspense} fallback=${html`<a className="study-bar" href=${`#${ROUTE.workInbox}`}>질문 읽는 중… 질문 목록 열기</a>`}>
+            <${Dialog} />
+          <//>
         <//>
-      <//>
-    `}
+      `}
+    </div>
   `
 }

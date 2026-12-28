@@ -20,6 +20,7 @@ import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
+import { checkStudioPalettes } from './theme-studio.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
@@ -45,7 +46,7 @@ const errors = []
 
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
-  await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+  return page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
 }
 
 // The app marks the shell on window blur. Clearing an animation on blur and
@@ -180,6 +181,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
       })
     }
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
+    if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
@@ -369,7 +371,25 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['approval-notice', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
+  for (const journey of [
+    'approval-notice',
+    'palette-studio',
+    'patch-plan',
+    'study',
+    'conversation',
+    'flows',
+    'design',
+    'design-question',
+    'design-near',
+    'design-near-twice',
+    'choices',
+    'gallery',
+    'saved',
+    'palettes',
+    'studio',
+    'editor',
+    'routes',
+  ]) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

@@ -1,7 +1,7 @@
 (** The Lane Add-on packages this server carries: the DOS and MSX packages
     (RFC server-carries-its-machine-addon-packages 3.1) and the
     candle-appraiser, webhook, camera, operator-quiz, signal-triggers,
-    trpg-table, vst-phrase, music-studio and design-studio packages, whose
+    trpg-table, vst-phrase, music-studio, design-studio and theme-studio packages, whose
     worker is [masc-addon-worker] (add-on OCaml RFC #60623 §3). Every one runs
     on the host.
 
@@ -13,7 +13,7 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio
+  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio | Theme_studio
 
 val all : id list
 
@@ -38,7 +38,7 @@ val package_files : id -> file list
 (** The carried package in path order. The DOS and MSX packages carry
     [lane.host.toml] and the [.md] files under [skills]. The webhook, camera,
     signal-triggers and vst-phrase packages carry their [lane.toml] alone. The
-    candle-appraiser, operator-quiz and trpg-table packages carry their
+    candle-appraiser, operator-quiz, theme-studio and trpg-table packages carry their
     [lane.toml] and the exact-output schemas under [schemas], which the
     manifest names. The trpg-table and design-studio packages carry their Skill
     under [skills]. The music-studio and design-studio packages carry their

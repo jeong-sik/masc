@@ -5,13 +5,17 @@ import { type RecordSpec } from './addon-inputs'
 /** A carried package template. A matching name on an arbitrary manifest
  *  path never grants it access to records. */
 export const QUIZ_PACKAGE = 'operator-quiz'
+export const STUDY_CONTEXT = [
+  { kind: 'world_memory', label: 'World Memory 공유 항목', scope: '현재 공유 중인 기억만 읽습니다. Keeper 개인 메모는 제외합니다.' },
+  { kind: 'tasks', label: 'Task', scope: '팀 전체 작업의 상태와 설명, 담당자, 완료 메모나 취소 사유를 읽습니다.' },
+  { kind: 'goals', label: 'Goal', scope: '공유 목표의 단계와 측정 기준, 최근 검토 메모를 읽습니다.' },
+] as const
+
 const STARTING_SOURCES = [
   { kind: 'board', label: 'Board 공개 글', visibilities: ['public'] },
   { kind: 'wiki', label: 'Wiki' },
   { kind: 'artifacts', label: '게시된 공유 Artifact', visibilities: ['shared'] },
-  { kind: 'tasks', label: 'Task' },
-  { kind: 'goals', label: 'Goal' },
-  { kind: 'world_memory', label: 'World Memory 공유 항목' },
+  ...STUDY_CONTEXT,
 ] as const satisfies readonly (RecordSpec & { label: string })[]
 
 type Option = typeof STARTING_SOURCES[number]
@@ -52,9 +56,18 @@ export function StudyInstallFields({ settings, disabled, onChange }: {
   disabled: boolean
   onChange: (settings: StudyInstall) => void
 }) {
+  const addContext = () => onChange({
+    ...settings,
+    sources: [...new Set<Option['kind']>([...settings.sources, 'world_memory', 'tasks'])],
+  })
   return html`
     <fieldset className="study-setup" disabled=${disabled}>
       <legend>World에서 공부할 내용</legend>
+      <div className="study-line">
+        <span>어떤 판단이 실제 작업에 이어졌는지 복습하려면</span>
+        <button type="button" className="btn-ghost" onClick=${addContext}
+          disabled=${settings.sources.includes('tasks') && settings.sources.includes('world_memory')}>공유 기억과 Task 함께 선택</button>
+      </div>
       <div className="study-switch">
         ${STARTING_SOURCES.map(({ label, kind }) => html`
           <label key=${kind}>
@@ -67,8 +80,10 @@ export function StudyInstallFields({ settings, disabled, onChange }: {
           </label>
         `)}
       </div>
+      ${STUDY_CONTEXT.filter(source => settings.sources.includes(source.kind)).map(source => html`
+        <small key=${source.kind}><b>${source.label}</b> · ${source.scope}</small>`)}
       <small>선택한 자료의 본문과 풀이 기록은 출제·채점 모델로 전송될 수 있습니다.
-        World Memory는 현재 공유 중인 변경만 읽습니다. 읽은 내용은 퀴즈 기록에 남습니다.
+        읽은 내용은 퀴즈 기록에 남습니다.
         저장소, GitHub PR, 비공개 자료는 등록 후 ‘기록 권한’에서 추가할 수 있습니다.</small>
       <div className="study-switch">
         <label>문제 언어

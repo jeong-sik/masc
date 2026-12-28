@@ -60,6 +60,19 @@ function PageWindow({ text, shot, part: { from, to, scroll }, scale, zoom, onDif
     else onDiffer(came.error)
   }
   useLayoutEffect(() => {
+    if (still === null) return
+    const preview = frame.current?.contentDocument
+    if (!preview) return
+    // WebKit decides whether to dispatch a wheel turn from the layer under
+    // the pointer. The preview has a separate document even when inert.
+    // Reserve modified turns for the stage and keep the preview at its scale.
+    const preventPreviewZoom = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) event.preventDefault()
+    }
+    preview.addEventListener('wheel', preventPreviewZoom, { passive: false })
+    return () => preview.removeEventListener('wheel', preventPreviewZoom)
+  }, [still])
+  useLayoutEffect(() => {
     if (still !== null && !showFrom(still, scroll)) onDiffer(`it does not scroll to ${scroll}px`)
   }, [still, scroll])
   return html`

@@ -62,7 +62,7 @@ let what_a_skill_sends_a_keeper_to_read_is_carried () =
 (* The packages masc-addon-worker runs, which every install writes. *)
 let every_install =
   ["candle-appraiser"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase";
-   "music-studio"; "design-studio"]
+   "music-studio"; "design-studio"; "theme-studio"]
 
 (* RFC server-carries-its-machine-addon-packages 3.4: a package is written
    without a request only when its worker comes with every masc. *)
@@ -119,7 +119,7 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ->
       (* A changed folder stops only its own package. *)
       | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
         | Carried.Operator_quiz | Carried.Signal_triggers | Carried.Trpg_table | Carried.Vst_phrase
-        | Carried.Music_studio | Carried.Design_studio ), _ ->
+        | Carried.Music_studio | Carried.Design_studio | Carried.Theme_studio ), _ ->
           ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ());
   check string "the folder is not rewritten" changed (read schema))
@@ -143,7 +143,7 @@ let declared_installs_what_the_declarations_name () =
   | Ok { Setup.reports; unread; not_requested = _; pruned = _ } ->
       check (list string) "a package a declaration names, and those every install writes"
         ["candle-appraiser"; "dos-machine-host"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase";
-         "music-studio"; "design-studio"]
+         "music-studio"; "design-studio"; "theme-studio"]
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
       check (list string) "a declaration whose package choice does not read is named"

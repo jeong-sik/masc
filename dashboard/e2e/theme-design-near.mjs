@@ -65,6 +65,21 @@ function pointsAcross(picture) {
   return share.findIndex(part => part > 0.9) - share.findIndex(part => part > 0.1)
 }
 
+/** A missing part of a snapshot is transparent even over the board's solid background. */
+export function readDesignArea(png, label, clip, dots) {
+  const pixels = readPng(png)
+  assert.equal(pixels.width, clip.width * dots)
+  assert.equal(pixels.height, clip.height * dots)
+  if (pixels.channels === 4) {
+    let missing = 0
+    for (let i = 3; i < pixels.data.length; i += 4) {
+      if (pixels.data[i] === 0) missing++
+    }
+    assert.equal(missing, 0, `${label} is missing ${missing} pixels in ${JSON.stringify(clip)}`)
+  }
+  return pixels
+}
+
 export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor }) {
   const label = `${size}-${journey}`
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
@@ -132,13 +147,26 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     let now = at
     const wheel = await stage.evaluateHandle(node => {
       const turns = []
-      const record = e => turns.push([e.deltaY, e.ctrlKey, e.metaKey, e.defaultPrevented])
+      const record = e => turns.push([e.deltaY, e.ctrlKey, e.metaKey, e.defaultPrevented, e.isTrusted])
       node.addEventListener('wheel', record, { passive: true })
       return { turns, stop: () => node.removeEventListener('wheel', record) }
     })
     let turns
+    let overPreview = false
     try {
       while (now.scale < 4 && off.length < 40) {
+        // At 2x the first wheel turn already lands over a preview. At 1x
+        // the first turn opens it. Exercise the visible frame in both cases.
+        if (!overPreview && now.scale * dots > 1) {
+          const visible = await page.waitForFunction(({ x, y }) =>
+            [...document.querySelectorAll('.db-near-window')].some(frame => {
+              const box = frame.getBoundingClientRect()
+              return getComputedStyle(frame).visibility === 'visible'
+                && x >= box.left && x < box.right && y >= box.top && y < box.bottom
+            }), pointer)
+          await visible.dispose()
+          overPreview = true
+        }
         // mouse.wheel returns before the browser has delivered the event.
         // Keep the modifier down until the stage has received this turn.
         await page.keyboard.down('ControlOrMeta')
@@ -158,12 +186,13 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       }
     } finally {
       turns = await wheel.evaluate(({ stop, turns }) => { stop(); return turns })
-      console.info(label, 'wheel delta, Control, Meta, consumed', JSON.stringify(turns), 'scale', now.scale)
+      console.info(label, 'wheel delta, Control, Meta, consumed, trusted', JSON.stringify(turns), 'scale', now.scale)
       await wheel.dispose()
     }
     assert.equal(turns.length, off.length)
-    assert(turns.every(([, control, meta, consumed]) => (control || meta) && consumed),
-      'Each modified wheel turn must zoom the stage')
+    assert(overPreview, 'The wheel must zoom through an open preview')
+    assert(turns.every(([, control, meta, consumed, trusted]) => trusted && (control || meta) && consumed),
+      'The stage must receive and consume each original modified wheel turn')
     console.info(label, 'a letter under the pointer is off by', off.map(by => by.toFixed(1)).join(', '), 'pixels, turn by turn')
     assert(now.scale >= 4, 'The wheel must bring the draft near')
     assert(Math.max(...off) < 2, `The letter must stay under the pointer, and was ${Math.max(...off)} pixels off`)
@@ -181,21 +210,8 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     }
     return to >= Math.min(view.bottom, sheet.bottom) - 1
   })
-  /** Sample the same document rectangle as the original full-page picture.
-   * A missing part of a viewport snapshot is transparent, not black ink. */
-  const sample = async (clip, layer) => {
-    const pixels = readPng(await page.screenshot({ fullPage: true, clip, caret: 'initial' }))
-    assert.equal(pixels.width, clip.width * dots)
-    assert.equal(pixels.height, clip.height * dots)
-    if (pixels.channels === 4) {
-      let missing = 0
-      for (let i = 3; i < pixels.data.length; i += 4) {
-        if (pixels.data[i] === 0) missing++
-      }
-      assert.equal(missing, 0, `${label}: ${layer} is missing ${missing} pixels in ${JSON.stringify(clip)}`)
-    }
-    return pixels
-  }
+  const sample = async (clip, layer) => readDesignArea(
+    await page.screenshot({ fullPage: true, clip, caret: 'initial' }), `${label}: ${layer}`, clip, dots)
   /** A part of the screen with the page, and with the picture alone. */
   const pictured = async (...sides) => {
     // A part that begins between two points of the screen comes out soft.

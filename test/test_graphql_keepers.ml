@@ -751,7 +751,12 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     response |> member "data" |> member "keepers" |> find_member "delta"
     |> member "observation"
   in
-  write_file delta_path "[keeper]\nactivation_mode = \"invalid\"\n";
+  write_file delta_path
+    "[keeper]\n\
+     activation_mode = \"invalid\"\n\
+     sandbox_profile = \"docker\"\n\
+     sandbox_image = \"base\"\n\
+     instructions = \"Test keeper.\"\n";
   let invalid = read_delta () in
   Alcotest.(check string) "an invalid declaration still has an error row" "KeeperRosterUnreadable"
     (invalid |> member "__typename" |> to_string);

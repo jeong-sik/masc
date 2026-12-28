@@ -396,7 +396,12 @@ print(int(peer.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0),
   in
   Unix.close stdout;
   let line = In_channel.input_all (Unix.in_channel_of_descr answer) in
-  ignore (Unix.waitpid [] pid : int * Unix.process_status);
+  let rec wait_for_probe () =
+    match Unix.waitpid [] pid with
+    | _, _ -> ()
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait_for_probe ()
+  in
+  wait_for_probe ();
   Scanf.sscanf line "%d %d %d %d" (fun probed quiet_s interval_s probes ->
     probed = 1, quiet_s, interval_s, probes)
 

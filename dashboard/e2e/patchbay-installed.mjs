@@ -1,6 +1,6 @@
 // Original A12 installed-product browser journey, with no mocked API responses.
 import { chromium } from 'playwright'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 let input = ''
@@ -210,6 +210,9 @@ async function checkScheduleNotes() {
     assert.equal(response.status(),200)
     assert.equal(data.applied,true)
     assert.equal(data.target,'keepers/' + keeperId + '.toml')
+    const declaration = workspace + '/.masc/config/' + data.target
+    assert.equal(createHash('sha256').update(readFileSync(declaration)).digest('hex'),data.new_sha256)
+    details.initialRecord = existsSync(workspace + '/.masc/keepers/' + keeperId + '.json')
     await editor.waitFor({state:'hidden'})
     passed('operator-declared')
   }
@@ -241,10 +244,29 @@ async function checkScheduleNotes() {
     begin('submit-schedule')
     const [scheduled] = await Promise.all([posted('/api/v1/tools/masc_schedule_create'),button(form,'예약 등록').click()])
     details.createStatus = scheduled.status()
-    assert.equal(scheduled.request().postDataJSON().keeper_name,keeperId)
-    assert.equal(scheduled.request().postDataJSON().allow_unregistered_keeper,undefined)
+    const request = scheduled.request().postDataJSON()
+    details.fields = Object.keys(request).sort()
+    details.registeredAtSubmit = existsSync(workspace + '/.masc/keepers/' + keeperId + '.json')
+    assert.equal(request.keeper_name,keeperId)
+    assert.equal(request.allow_unregistered_keeper,undefined)
+    assert.equal(request.message,message)
+    assert.equal(request.title,title)
+    assert.equal(request.recurrence_kind,'one_shot')
+    assert.ok(Date.parse(request.due_at_iso)>Date.now())
     const result = await scheduled.json()
+    if (result.ok === false) {
+      // The dialog displays only this synthetic schedule and the public
+      // refusal. Keep the transport and any credentials out of the report.
+      details.returnedData = Object.hasOwn(result,'data')
+      details.errorKind = result.data?.error_kind ?? null
+      begin('registration-refused')
+      await form.getByRole('alert').waitFor()
+      await form.screenshot({path:output + '/schedule-refusal.png'})
+    }
     assert.equal(result.ok,true)
+    assert.equal(scheduled.status(),201)
+    assert.equal(details.initialRecord,true)
+    assert.equal(details.registeredAtSubmit,true)
     assert.ok(result.data.schedule_id && result.data.schedule_instance_id)
     begin('stored-schedule')
     await form.waitFor({state:'hidden'})
@@ -286,6 +308,7 @@ async function checkScheduleNotes() {
     begin('retry')
     await again.click()
     await panel.getByText('메모를 남겼습니다.',{exact:true}).waitFor()
+    begin('read-receipt')
     await panel.locator('article').filter({hasText:memo}).waitFor()
     assert.equal(await field.inputValue(),'')
     assert.equal(saved.length,2)

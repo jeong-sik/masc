@@ -14,6 +14,7 @@ import signal
 import socket
 import subprocess
 import time
+import tomllib
 import traceback
 import urllib.request
 
@@ -233,9 +234,29 @@ try:
         for keeper in (config / 'keepers').glob('*.toml'):
             keeper.unlink()
         env['MASC_CONFIG_BOOTSTRAP'] = 'skip'
+        # One real image in this GitHub-hosted Linux job, two separately
+        # initialized catalogs. Never use a tag or settings from the host Mac.
+        require(os.environ.get('RUNNER_OS') == 'Linux'
+                and os.environ.get('GITHUB_ACTIONS') == 'true',
+                'the manual probe runs on GitHub Actions for Linux')
+        image = 'masc-schedule-notes:' + args.source_sha
+        if number == 1:
+            manifest['stage'] = 'build-base'
+            run_owned([str(installed), 'sandbox-image', '--tag', image], cwd=run, env=env)
+        manifest['stage'] = 'promote-base'
+        run_owned([str(installed), 'sandbox-image', 'promote', '--base-path', str(workspace),
+                   'base', image], cwd=run, env=env)
+        catalog = tomllib.loads((config / 'sandbox-image-builds.toml').read_text())
+        require(catalog['images']['base']['docker']['reference'] == image,
+                'the registered Docker build differs')
+        image_id = run_owned(['docker', 'image', 'inspect', '--format', '{{.Id}}', image],
+                             cwd=run, env=env, text=True, capture_output=True).stdout.strip()
+        require(re.fullmatch(r'sha256:[0-9a-f]{64}', image_id), 'missing local image digest')
+        require(manifest.setdefault('base_image', image_id) == image_id, 'the two images differ')
         result_dir = evidence / f'run-{number}'
         result_dir.mkdir()
         record = {'run': number, 'private_home': str(home), 'private_prefix': str(prefix),
+                  'base_promoted': True,
                   'isolated_environment': {key: env[key] for key in ('HOME', 'XDG_CONFIG_HOME',
                       'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'TMPDIR')},
                   'binary_sha256': digest(installed), 'server_exits': [], 'passed': False}

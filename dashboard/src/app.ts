@@ -913,11 +913,11 @@ export function App(): ReactElement {
             ${!mobile && html`<${NavRail} />`}
             <${WorkspaceHost} />
             <${QuickPeekPart} />
+            <${ShellToastHost} />
           </div>
         <//>
 
         ${mobile && !dive && html`<${MobileNav} />`}
-        <${ShellToastHost} />
         <${DocumentPageViewerHost} />
 
         ${paletteMounted && html`

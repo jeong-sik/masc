@@ -12,6 +12,7 @@ import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
+import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -178,6 +179,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
@@ -367,7 +369,7 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
+  for (const journey of ['approval-notice', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

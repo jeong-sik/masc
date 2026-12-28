@@ -64,4 +64,4 @@ Theorem a_recent_song_has_its_own_credits :
   forall artist title material,
     may_quote artist title material = true <->
     artist = true /\ title = true /\ material = true.
-Proof. intros. unfold may_quote. rewrite !andb_true_iff. tauto. Qed.
+Proof. intros [] [] []; cbn; intuition discriminate. Qed.

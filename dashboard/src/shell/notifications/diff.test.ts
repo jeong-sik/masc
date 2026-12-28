@@ -54,6 +54,34 @@ function schedules(rows: readonly Record<string, unknown>[]): readonly ScheduleR
 }
 
 describe('NotificationDiffer · Board', () => {
+  it.each(['😊', 'e\u0301', '\u1112\u1161\u11ab', '🇰🇷', '👩🏽‍💻'])(
+    'does not leave part of %s at the end of a quoted title',
+    cluster => {
+      const differ = new NotificationDiffer()
+      const prefix = '가'.repeat(78)
+      const title = prefix + cluster + ' 뒤'
+      differ.ingestBoard([post({ title })], OBSERVED)
+      const reply = post({ title, replyCount: 1 })
+      expect(differ.ingestBoard([reply], OBSERVED)).toMatchObject([{
+        id: 'board:comment:p-1:1',
+        body: { ko: `「${prefix}…」에 답글이 1건 달렸습니다.`, en: `1 reply to “${prefix}…”` },
+        href: '/knowledge/board/p-1',
+      }])
+      expect(differ.ingestBoard([reply], OBSERVED)).toEqual([])
+    },
+  )
+
+  it('keeps the entire last character if the new post fits, including at the ellipsis boundary', () => {
+    const family = '👨‍👩‍👧'
+    const full = '가'.repeat(140 - family.length) + family
+    const beforeEllipsis = '가'.repeat(139 - family.length) + family
+    for (const [title, body] of [[full, full], [beforeEllipsis + '추가', beforeEllipsis + '…']] as const) {
+      const differ = new NotificationDiffer()
+      differ.ingestBoard([], OBSERVED)
+      expect(differ.ingestBoard([post({ title })], OBSERVED)).toMatchObject([{ body }])
+    }
+  })
+
   it('primes on the first read and reports nothing that was already there', () => {
     const differ = new NotificationDiffer()
     expect(differ.ingestBoard([post()], OBSERVED)).toEqual([])

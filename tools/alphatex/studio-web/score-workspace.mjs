@@ -20,6 +20,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
   })
   const compose = compositionPanel(ui.composition, {
+    selectMeasure({ startTick }) { actions.pickAt({ ids: [], startTick, tick: startTick }) },
     listenScale: actions.listenScale,
     preview: actions.preview, insert: actions.insert, setSection: actions.setSection, message: actions.message,
     transition: actions.transition, compareHere: actions.compareHere, compareThere: actions.compareThere, stopSample: actions.stopSample,

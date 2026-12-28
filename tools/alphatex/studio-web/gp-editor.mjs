@@ -257,6 +257,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else ui.tools.replaceChildren(empty)
     if (page === 'compose' && selected()) composer ??= compositionTools(ui.compose, {
       bridge, zip, archive, active, apply, pause: stop, report, fail,
+      select: move => { if (commitInput()) select(move) },
       setHarmony: (span, choice) => commit(() => archive.setHarmony(span, choice)),
     })
     updateComposer()

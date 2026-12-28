@@ -24,15 +24,58 @@ function mount(archive, ref) {
   const player = { stop: vi.fn(), close: vi.fn(), play: vi.fn() }
   const bridge = { notationEngine: engine, signal: new AbortController().signal, command, createPlayer: () => player }
   const apply = vi.fn((edit) => archive.edit(edit))
-  const setHarmony = vi.fn(), fail = vi.fn()
+  const setHarmony = vi.fn(), select = vi.fn(), fail = vi.fn()
   const panel = compositionTools(host, { bridge, archive, zip, active: () => true,
-    apply, setHarmony, pause() {}, report() {}, fail })
+    apply, select, setHarmony, pause() {}, report() {}, fail })
   const update = position => panel.update({ position, visible: true, busy: false })
   const field = key => host.querySelector('[data-compose="' + key + '"]')
   const compare = key => host.querySelector('[data-compare="' + key + '"]')
   onTestFinished(() => panel.destroy())
-  return { host, command, player, update, field, compare, setHarmony, apply, fail }
+  return { host, command, player, update, field, compare, setHarmony, select, apply, fail }
 }
+
+it('pages through an open selection, protects a section draft and drops old buttons on a move', async () => {
+  const archive = open(String.raw`\track "Line" :1 0.1 | r | r | r | r | r`)
+  const { field, select, command, apply, player, setHarmony, update } = mount(archive)
+  const before = archive.current
+  update({ ...at, anchor: 4 })
+  const panel = field('measures')
+  const rows = () => [...panel.querySelectorAll('[data-measure-tick]')]
+  panel.open = true
+  await vi.waitFor(() => expect(rows()).toHaveLength(4))
+  const old = rows()[0]
+  const [back, forward] = panel.querySelectorAll('footer button')
+  expect(back.disabled).toBe(true)
+  forward.click()
+  expect(forward.disabled).toBe(true)
+  expect(rows().map(row => Number(row.dataset.measureTick))).toEqual([15360, 19200])
+  expect(field('scope').textContent).toBe('1–5마디')
+  old.click()
+  expect(select).not.toHaveBeenCalled()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  onTestFinished(() => confirm.mockRestore())
+  field('label').value = '후렴'
+  field('label').dispatchEvent(new Event('input', { bubbles: true }))
+  const last = rows()[1]
+  last.click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(select).not.toHaveBeenCalled()
+  expect(field('label').value).toBe('후렴')
+  expect(panel.open).toBe(true)
+  confirm.mockReturnValue(true)
+  last.click()
+  expect(select).toHaveBeenCalledWith({ unit: 'bars', bar: 5, anchor: 5, beat: 0, note: 0 })
+  update({ ...at, bar: 5 })
+  panel.open = true
+  await vi.waitFor(() => expect(rows()).toHaveLength(1))
+  const final = rows()[0]
+  update(at)
+  expect(panel.open).toBe(false)
+  final.click()
+  expect(select).toHaveBeenCalledOnce()
+  expect(archive.current).toBe(before)
+  for (const action of [apply, setHarmony, player.play, command]) expect(action).not.toHaveBeenCalled()
+})
 
 it('selects the heard beats for a swing comparison but edits the full written measure and its successor', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })

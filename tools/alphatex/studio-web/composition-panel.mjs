@@ -6,27 +6,13 @@ import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
 import { ideaChoices, scaleChoices } from './composition-choices.mjs'
 import { questionFor, topics } from './composition-conversation.mjs'
+import { chordText, passagePanel, scaleText, tensionText } from './passage-panel.mjs'
 
-const chordBasis = { given: '지정', written: 'GP 코드', held: '동시에 울리는 음', collection: '구간의 음 모음' }
 const kindLabel = { chord: '코드톤', scale: '음계음', tension: '어보이드 후보', other: '다른 음' }
-
-function chordText({ chord, source }) {
-  return chord ? chord.symbol + ' (' + chordBasis[source] + ')' : '코드 미정'
-}
-
-function scaleText({ selected, scale, scaleSource }) {
-  const origin = selected ? ' 지정' : scaleSource === 'written' ? ' (GP 조표)' : ' 후보'
-  return scale ? scale.tonic + ' ' + scale.scale + origin : '음계 미정'
-}
 
 const selectionName = state => state.selectionLabel ?? passage(state.range)
 const mayWrite = (state, ahead) => state.writable && !(ahead ? state.repeatedNext : state.repeatedHere)
 const repeatNotice = '앞 마디 반복 기호입니다. 원래 마디의 음표를 수정하세요.'
-
-function tensionText({ tensions }) {
-  if (!tensions.length) return ''
-  return '코드톤보다 반음 위 · 오래 머물 때 주의 ' + tensions.map(t => t.name + ' → ' + t.resolves).join(', ')
-}
 
 function passage({ firstBar, lastBar }) {
   return (firstBar === lastBar ? firstBar : firstBar + '–' + lastBar) + '마디'
@@ -139,6 +125,7 @@ export function compositionPanel(host, actions) {
         <span role="status" data-compose="notice"></span>
       </form>
       <details class="ms-scale-finder" data-compose="find"></details>
+      <details data-compose="measures"></details>
       <div class="ms-composition-grid">
         <section class="ms-neck">
           <header>
@@ -186,6 +173,23 @@ export function compositionPanel(host, actions) {
   const ui = Object.fromEntries([...panel.querySelectorAll('[data-compose]')].map(node => [node.dataset.compose, node]))
   const form = panel.querySelector('form')
   let state, analysis, formKey, pending, writing = false, ahead = false, evidence = null
+  const closeMeasures = passagePanel(ui.measures, {
+    read() {
+      if (!state || state.busy || state.playing) throw new Error('작업이나 재생을 마치고 마디를 비교하세요.')
+      return state
+    },
+    select(measure) {
+      if (!state || state.busy || state.playing) return false
+      const { startTick, endTick } = state.editRange
+      if (pending && (startTick !== measure.startTick || endTick !== measure.endTick) &&
+          !window.confirm('아직 지정하지 않은 구간 설정을 버리고 이동할까요?')) return false
+      ahead = false
+      setWriting(false)
+      finder.clear()
+      actions.selectMeasure(measure)
+      return true
+    },
+  })
   const compare = comparisonPanel(ui.compare, actions, result => {
     if (result === evidence) return
     evidence = result
@@ -387,10 +391,11 @@ export function compositionPanel(host, actions) {
   ui.ask.onclick = () => { if (state && !state.busy && actions.ask) actions.ask(ui.draft.textContent) }
   panel.ontoggle = () => {
     if (panel.open) draw()
-    else if (state) { ahead = false; setWriting(false); finder.clear(); actions.stopSample(); compare(null, state.song.id) }
+    else if (state) { closeMeasures(); ahead = false; setWriting(false); finder.clear(); actions.stopSample(); compare(null, state.song.id) }
   }
 
   function update(next, sourceId = next?.song.id) {
+    closeMeasures()
     const previous = state
     state = next?.range && next.track && next.track.channel !== drumChannel ? next : null
     updateControl(panel, { hidden: !state })
@@ -416,5 +421,6 @@ export function compositionPanel(host, actions) {
     const span = analysis?.current.sounding
     if (!span || tick < span.startTick || tick >= span.endTick) draw()
   }
-  return { update, position, expand() { panel.open = true }, destroy() { state = null; finder.clear(); compare(null); panel.remove() } }
+  return { update, position, closeMeasures, expand() { panel.open = true },
+    destroy() { state = null; closeMeasures(); finder.clear(); compare(null); panel.remove() } }
 }

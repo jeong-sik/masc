@@ -34,11 +34,11 @@
 }
 
 .kn-board-pending-post {
-  min-width: 0;
-  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 
 .kn-board-pending-post summary {
+  padding-block: var(--sp-2);
   cursor: pointer;
 }
 

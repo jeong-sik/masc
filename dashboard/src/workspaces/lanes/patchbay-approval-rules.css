@@ -1,9 +1,10 @@
 .pb-approval {
   flex: none;
+  min-width: 0;
   color: var(--pb-ink-soft);
   border-block-end: 1px solid var(--pb-hairline);
   background: var(--pb-surface);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
 }
 .pb-approval summary {
@@ -11,14 +12,15 @@
   cursor: pointer;
   color: var(--pb-ink);
   font-weight: 600;
-  padding: 7px 14px;
+  padding: var(--sp-2) var(--sp-3);
+  overflow-wrap: anywhere;
 }
 .pb-approval p { margin: 0; overflow-wrap: anywhere; }
-.pb-approval [role="alert"] { padding: 8px 14px; color: var(--pb-ochre); }
+.pb-approval [role="alert"] { padding: var(--sp-2) var(--sp-3); color: var(--pb-ochre); }
 .pb-approval-body {
   display: grid;
-  gap: 12px;
-  padding: 0 14px 14px;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-3) var(--sp-3);
   max-height: 50dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -26,9 +28,9 @@
 .pb-approval-row {
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: var(--sp-3);
   background: var(--pb-surface-subtle);
-  padding: 12px;
+  padding: var(--sp-3);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 8px;
 }
@@ -36,10 +38,10 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .pb-approval-head { justify-content: space-between; }
-.pb-approval label { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.pb-approval label { display: inline-flex; gap: var(--sp-2); align-items: center; min-width: 0; }
 /* Move the control below its caption before either is squeezed. Keep
    checkboxes beside their text, including in a narrow editor on desktop. */
 .pb-approval label:has(> .pb-judge-id, > .pb-dsl-select) {
@@ -47,7 +49,7 @@
   max-width: 100%;
 }
 .pb-approval fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.pb-approval legend { padding: 0 0 6px; color: var(--pb-muted); }
+.pb-approval legend { padding: 0 0 var(--sp-2); color: var(--pb-muted); }
 .pb-approval input { margin: 0; accent-color: var(--pb-blue); }
 .pb-approval select { min-width: 0; max-width: 100%; }
 .pb-approval button, .pb-approval-options label {
@@ -55,7 +57,7 @@
   color: var(--pb-ink);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 5px;
-  padding: 5px 9px;
+  padding: var(--sp-1) var(--sp-2);
   cursor: pointer;
   width: fit-content;
 }

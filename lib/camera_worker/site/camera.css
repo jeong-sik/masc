@@ -2,7 +2,7 @@
   color: #f3f3ed; background: #151816; --mint: #b2ecc4; --dim: #b1b9b2; }
 * { box-sizing: border-box }
 body { margin: 0 }
-main { max-width: 56rem; padding: clamp(1rem, 4vw, 2.5rem); margin: 2vh auto; word-break: keep-all }
+main { max-width: 56rem; padding: clamp(1rem, 4vw, 2.5rem); margin: 2vh auto; word-break: keep-all; overflow-wrap: anywhere }
 header, .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem }
 header { justify-content: space-between; font: 600 .8rem/1.3 ui-monospace, monospace; letter-spacing: .12em }
 #status { background: #252b26; padding: .58em .9em; letter-spacing: normal; border-radius: 2em }

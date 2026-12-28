@@ -1,9 +1,9 @@
-.pb-judge-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pb-approval .pb-judge-instructions { display: grid; gap: 4px; }
+.pb-judge-new { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.pb-approval .pb-judge-instructions { display: grid; gap: var(--sp-1); }
 .pb-approval .pb-judge-instructions textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 8px;
+  padding: var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 4px;
   background: var(--pb-surface);
@@ -13,18 +13,18 @@
 }
 .pb-approval .pb-judge-instructions textarea:focus-visible,
 .pb-approval .pb-judge-id:focus-visible {
-  outline: 2px solid var(--pb-blue);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .pb-approval .pb-judge-id {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  padding: 5px 8px;
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 4px;
   background: var(--pb-surface);
   color: var(--pb-ink);
 }
 .pb-approval .pb-judge-id[aria-invalid="true"] { border-color: var(--err-border); }
-.pb-approval .pb-judge-text { white-space: pre-wrap; }
+.pb-approval .pb-judge-text { white-space: pre-wrap; overflow-wrap: anywhere; }

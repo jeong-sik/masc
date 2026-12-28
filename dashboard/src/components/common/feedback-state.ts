@@ -81,7 +81,7 @@ export function EmptyState({
             </span>
           `
         : null}
-      <span className="leading-relaxed">${fallback}</span>
+      <span className="max-w-[46ch] leading-relaxed [text-wrap:pretty]">${fallback}</span>
       ${action ?? null}
     </div>
   `
@@ -130,7 +130,7 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
       <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-(length:--fs-10)" aria-hidden="true" data-feedback-icon>
         ER
       </span>
-      <span>${message || tCommon('errorOccurred')}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">${message || tCommon('errorOccurred')}</span>
     </div>
   `
 }

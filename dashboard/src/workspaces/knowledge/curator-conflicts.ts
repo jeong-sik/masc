@@ -74,7 +74,7 @@ export function CuratorConflicts() {
           ${reading.conflicts.map(entry => html`
             <article className="kn-conflict-card" key=${entry.id}>
               <div className="kn-row-meta mono">${entry.id}</div>
-              <p className="whitespace-pre-wrap break-words">${entry.text}</p>
+              <p className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${entry.text}</p>
             </article>
           `)}
         `}

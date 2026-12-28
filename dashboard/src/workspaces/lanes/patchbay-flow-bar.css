@@ -4,9 +4,9 @@
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: var(--sp-2);
   min-height: 40px;
-  padding: 6px 12px;
+  padding: var(--sp-2) var(--sp-3);
   background: var(--pb-surface);
   border: 1px solid var(--pb-hairline);
   border-radius: 6px;
@@ -31,7 +31,7 @@
 .pb-bar2-right {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   margin-left: auto;
   flex: none;
 }
@@ -55,7 +55,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -64,15 +64,15 @@
   --pb-flow-color: var(--pb-orange);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--pb-hairline);
   border-radius: 4px;
   background: var(--pb-surface-subtle);
   color: var(--pb-ink-soft);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -124,7 +124,7 @@
 /* Keep the state word readable on both themes, including when the chip is dim. */
 .pb-flow-state {
   flex: none;
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   color: var(--pb-ink-soft);
 }
@@ -140,7 +140,7 @@
 .pb-flow-num {
   color: color-mix(in srgb, var(--pb-flow-color) 65%, var(--pb-ink));
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--fs-12);
   flex: none;
 }
 
@@ -155,13 +155,13 @@
 
 .pb-flows-toggle {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 1px dashed var(--pb-hairline-strong);
   border-radius: 4px;
   background: transparent;
   color: var(--pb-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -178,7 +178,7 @@
   align-items: center;
   width: 22px;
   height: 14px;
-  padding: 2px;
+  padding: var(--sp-0);
   border: 1px solid currentColor;
   border-radius: 999px;
 }
@@ -246,7 +246,7 @@
 }
 
 .pb-route-text {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--pb-ink);
   white-space: nowrap;
@@ -262,13 +262,14 @@
   max-width: none;
   white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .pb-activity-meta {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   color: var(--pb-muted);
-  padding: 2px 7px;
+  padding: var(--sp-0) var(--sp-2);
   background: var(--pb-surface-subtle);
   border: 1px solid var(--pb-hairline);
   border-radius: 4px;
@@ -279,8 +280,8 @@
 .pb-field {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
   font-weight: 600;
   color: var(--pb-muted);
   white-space: nowrap;

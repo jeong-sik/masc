@@ -39,7 +39,7 @@ export function ChatPreviewModal({
   return createPortal(html`
     <${DialogOverlay} labelledBy=${titleId} onClose=${onClose} initialFocusRef=${close}
       overlayClass="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      panelClass="relative flex max-h-[92dvh] max-w-[92vw] min-w-0 flex-col overflow-auto rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-raised)]"
+      panelClass="relative flex max-h-[92dvh] max-w-[92vw] min-w-0 flex-col overflow-auto rounded-[var(--radius-lg)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
     >
       <div className="contents" onClick=${(e: SyntheticEvent) => e.stopPropagation()}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -55,7 +55,7 @@ export function ChatPreviewModal({
               type="button"
               ref=${close}
               onKeyDown=${preventRepeatedEnter}
-              className="rounded-[var(--r-0)] px-2 py-1 text-xs text-[var(--color-fg-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-fg-primary)]"
+              className="shrink-0 rounded-[var(--button-radius)] px-2 py-1 text-xs text-[var(--color-fg-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-fg-primary)]"
               onClick=${onClose}
               aria-label="닫기"
             >

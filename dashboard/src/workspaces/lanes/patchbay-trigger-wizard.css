@@ -68,16 +68,22 @@
   color: var(--fg-3);
 }
 .pb-wiz-search-wrap:focus-within {
-  border-color: var(--pb-blue);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pb-blue) 22%, transparent);
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
 }
 .pb-wiz-search {
   flex: 1 1 auto;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: var(--fg-1);
   font-size: var(--fs-12);
   outline: none;
+}
+.pb-wiz-search:focus-visible {
+  outline: none;
+  box-shadow: none;
+  background: transparent;
 }
 .pb-wiz-cats {
   display: flex;
@@ -117,6 +123,7 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
+  min-width: 0;
   gap: var(--sp-1);
   padding: var(--sp-2);
   border: 0;
@@ -124,10 +131,13 @@
   color: var(--fg-1);
   cursor: pointer;
 }
-.pb-wiz-card:hover,
+.pb-wiz-card:hover {
+  background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
+}
 .pb-wiz-card:focus-visible {
   background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
-  outline: none;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .pb-wiz-card-foot {
   display: flex;
@@ -160,12 +170,14 @@
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--fg-1);
+  overflow-wrap: anywhere;
 }
 .pb-wiz-card-desc {
   margin: 0;
   font-size: var(--fs-11);
   color: var(--fg-2);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .pb-wiz-picked-bar {
   display: flex;
@@ -321,7 +333,7 @@
 }
 .pb-wiz-wire-sheen {
   fill: none;
-  stroke: #ffffff;
+  stroke: oklch(1 0 0);
   stroke-width: 0.9;
   stroke-linecap: round;
   opacity: 0.36;
@@ -461,7 +473,7 @@ form.pb-wiz > .pb-wiz-foot {
   background: var(--pb-surface);
 }
 form.pb-wiz > .pb-wiz-foot .pb-wiz-hint { flex: 1; min-width: 8rem; color: var(--fg-2); }
-form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); padding-inline: 16px; }
+form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); padding-inline: var(--sp-4); }
 @media (max-height: 30rem) {
   form.pb-wiz > .pb-wiz-foot { position: static; }
 }
@@ -491,6 +503,8 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   flex-direction: column;
   gap: var(--sp-0);
   flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--fg-1);
 }
 .pb-wiz-done-copy strong {
@@ -504,6 +518,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
+  min-width: 0;
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
@@ -521,7 +536,8 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   border-radius: var(--radius-sm);
   background: var(--bg-2);
   font-size: var(--fs-12);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 .pb-wiz-tunnel-note {
   display: flex;
@@ -591,7 +607,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   gap: var(--sp-1);
 }
 .pb-wiz-remote-box {
-  border-color: color-mix(in srgb, var(--accent-fg) 30%, var(--line-1));
+  border-color: color-mix(in srgb, var(--brass-1) 30%, var(--line-1));
 }
 .pb-wiz-remote-form {
   display: flex;

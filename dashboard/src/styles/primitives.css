@@ -1595,7 +1595,7 @@
   cursor: pointer;
 }
 .att-wave:focus-visible {
-  outline: 1px solid var(--info-fg);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .att-wave.is-inert {

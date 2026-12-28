@@ -132,7 +132,7 @@ export function LaneAddonReadings({ instance, rows, pages = currentPages(instanc
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}>
           <span style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>내보내는 도구 ${exportedTools.length}개</span>
           ${exportedTools.slice(0, 12).map((name) => html`
-            <code key=${name} style=${{ fontSize: 'var(--fs-11)', padding: '1px 6px', borderRadius: '4px', background: 'var(--surface-2)' }}>${name}</code>
+            <code key=${name} style=${{ fontSize: 'var(--fs-11)', padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>${name}</code>
           `)}
           ${exportedTools.length > 12 && html`<span style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>외 ${exportedTools.length - 12}개</span>`}
         </div>

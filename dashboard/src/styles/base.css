@@ -49,8 +49,17 @@
   }
 
   /* Flex & Grid min-width: 0 safety — prevents long paths/code from blowing layouts */
-  main, section, article, aside, header, nav, footer, fieldset {
+  main, section, article, aside, header, nav, footer, fieldset, dd, details, figure {
     min-width: 0;
+  }
+
+  /* Keep Korean headings balanced and prose line-breaks free of trailing orphans */
+  h1, h2, h3, h4, h5, h6 {
+    text-wrap: balance;
+  }
+
+  p, figcaption, blockquote {
+    text-wrap: pretty;
   }
 
   pre, code, kbd, samp, .mono {

@@ -206,7 +206,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
         ${!busy && review && html`
           <div role="alert" className="wk-notice wk-notice--warn">
             <p>그사이 목표가 바뀌었습니다. 새로 저장된 값을 확인해 주세요.</p>
-            <ul className="my-2 whitespace-pre-wrap break-words">
+            <ul className="my-2 whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">
               ${review.changes.map(change => html`
                 <li key=${change.label}><strong>${change.label}${change.conflict ? ' (양쪽에서 수정)' : ''}</strong> · ${change.value}</li>
               `)}

@@ -3,12 +3,13 @@
 .pb-walkthrough-coach {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
   border-radius: 8px;
   background: color-mix(in srgb, var(--pb-blue) 8%, var(--pb-surface));
   border: 1px solid color-mix(in srgb, var(--pb-blue) 36%, var(--pb-hairline-strong));
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 
 .pb-walkthrough-coach[data-done="true"] {
@@ -20,13 +21,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--sp-2) var(--sp-3);
 }
 
 .pb-wt-head {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 
@@ -56,13 +57,14 @@
 }
 
 .pb-wt-title {
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--pb-ink);
+  overflow-wrap: anywhere;
 }
 
 .pb-wt-count {
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--pb-muted);
 }
 
@@ -71,7 +73,7 @@
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -121,7 +123,7 @@
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 700;
   background: var(--pb-hairline);
   color: var(--pb-ink-soft);
@@ -140,7 +142,7 @@
 .pb-wt-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-left: auto;
 }
 
@@ -148,21 +150,25 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: var(--sp-1) var(--sp-3);
 }
 
 .pb-wt-instr {
   margin: 0;
-  font-size: 12px;
+  min-width: 0;
+  font-size: var(--fs-12);
   color: var(--pb-ink);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .pb-wt-why {
   margin: 0;
-  font-size: 11px;
+  min-width: 0;
+  font-size: var(--fs-11);
   color: var(--pb-muted);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 @keyframes pb-wt-pulse {
@@ -216,7 +222,7 @@
 .pb-cable-strip .pb-route-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 650px) {
-  .pb-bar2--flows { flex-wrap: wrap; padding: 8px 10px; }
+  .pb-bar2--flows { flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
   .pb-bar2--flows .pb-bar-label { order: -2; }
   .pb-bar2--flows .pb-flow-activity {
     order: -1;
@@ -228,7 +234,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
-  .pb-flow-btn { min-height: 36px; height: auto; padding-block: 6px; }
+  .pb-flow-btn { min-height: 36px; height: auto; padding-block: var(--sp-2); }
   .pb-flow-text { flex: 1 1 auto; text-align: start; white-space: normal; }
   .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
   .pb-cable-strip .pb-seg-item { min-height: 36px; }

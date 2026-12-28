@@ -3,7 +3,7 @@
 .pc-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--sp-2);
 }
 
 .pc-controls {
@@ -11,11 +11,11 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--sp-2);
 }
 
 .pc-hint {
-  font-size: 0.78rem;
+  font-size: var(--fs-12);
   color: var(--fg-3);
 }
 
@@ -23,12 +23,12 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--sp-1);
 }
 
 .pc-zoom-value {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-11);
   color: var(--fg-3);
 }
 
@@ -38,9 +38,9 @@
   background: var(--bg-1);
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
-  padding: 0.24rem 0.48rem;
-  border-radius: 6px;
+  font-size: var(--fs-12);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
@@ -50,19 +50,19 @@
 }
 
 .pc-empty {
-  padding: 1.4rem;
+  padding: var(--sp-5);
   text-align: center;
   color: var(--fg-3);
-  font-size: 0.82rem;
+  font-size: var(--fs-13);
   border: 1px dashed var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
 }
 
 .pc-stage {
   border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
-  padding: 0.85rem;
+  padding: var(--sp-3);
   overflow: hidden;
   min-height: 260px;
   max-height: 460px;
@@ -95,12 +95,12 @@
 
 .pc-src {
   margin: 0;
-  padding: 0.65rem;
-  border-radius: 6px;
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
   background: var(--bg-0);
   border: 1px solid var(--line-1);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: var(--fs-12);
   color: var(--fg-2);
   overflow-x: auto;
 }
@@ -108,6 +108,6 @@
 @media (pointer: coarse), (max-width: 720px) {
   .pc-btn {
     min-height: var(--mobile-touch-target-min, 44px);
-    padding-inline: 0.75rem;
+    padding-inline: var(--sp-3);
   }
 }

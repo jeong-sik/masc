@@ -406,7 +406,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
   }
 
   const scheduleIdField = form?.kind === 'create' && html`
-    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+    <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
       <span>schedule_id (선택)</span>
       <input
         type="text"
@@ -516,7 +516,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                   onChange=${(brief: string) => editDraft({ kind: 'palette', brief })} />
               `}
               ${draft?.kind === 'json' && scheduleIdField}
-              ${draft?.kind === 'json' && html`<label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+              ${draft?.kind === 'json' && html`<label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
                 <span>action (JSON 객체)</span>
                 <textarea
                   rows=${4}
@@ -565,7 +565,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
                 예약 취소 · <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${form.row.scheduleId}</span>
               </div>
-              <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+              <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
                 <span>취소 이유 (필수)</span>
                 <input
                   type="text"
@@ -647,7 +647,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                     data-schedule-id=${row.scheduleId}
                     style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                   >
-                    <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', minWidth: 0 }}>
                       ${(saved || palette) && html`<strong className="study-scheduled-plan" style=${{ overflowWrap: 'anywhere' }}>${actionSummary}</strong>`}
                       <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}>
                         <span

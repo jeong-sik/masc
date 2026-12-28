@@ -29,4 +29,4 @@
   color: var(--text);
   text-underline-offset: 4px;
 }
-#studio-message { margin: 6px 0 0; color: var(--muted); }
+#studio-message { margin: 8px 0 0; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }

@@ -195,7 +195,7 @@
 .cf-subject-count {
   flex: none;
   margin-inline-start: auto;
-  padding: 1px 7px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--info-fg) 11%, var(--bg-1));
   color: var(--info-fg);
@@ -246,7 +246,7 @@
 .cf-kind { --identity-mark-size: 16px; padding-block: var(--sp-3); }
 .cf-kind h3 { display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: 0 var(--sp-4) var(--sp-2); font-size: var(--fs-14); font-weight: 700; }
 .cf-kind h3 small {
-  padding: 1px 7px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
   background: var(--bg-2);
   color: var(--fg-2);
@@ -267,7 +267,7 @@
 .cf-view .cf-kind li button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px var(--sp-3);
+  gap: var(--sp-0) var(--sp-3);
   align-items: center;
   width: 100%;
   padding: var(--sp-2) var(--sp-3);
@@ -306,7 +306,7 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     align-content: center;
-    gap: 2px var(--sp-2);
+    gap: var(--sp-0) var(--sp-2);
   }
   .cf-view .cf-subject:has(.cf-subject-count) { grid-template-columns: auto minmax(0, 1fr) auto; }
   .cf-subject > :is(.identity-mark, svg) { grid-column: 1; grid-row: 1; }

@@ -44,7 +44,7 @@
   max-width: 100%;
   width: 100%;
   min-height: 38px;
-  padding: 6px 8px;
+  padding: var(--sp-1) var(--sp-2);
   background: var(--bg-1);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
@@ -69,7 +69,7 @@
 .apt-body .apt-ok { color: var(--ok-fg); }
 .apt-bar, .apt-footer, .apt-enable { display: flex; align-items: center; gap: var(--sp-2); }
 .apt-bar { justify-content: space-between; }
-.apt-bar a { flex: none; color: var(--accent-fg, var(--fg-1)); text-decoration: underline; }
+.apt-bar a { flex: none; color: var(--brass-1); text-decoration: underline; }
 .apt-footer { flex-wrap: wrap; justify-content: end; }
 .apt-line {
   display: grid;

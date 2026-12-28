@@ -679,7 +679,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>최근 기록</div>
           ${feed.kind === 'entries'
             ? html`
-              <ol style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '2px', fontSize: 'var(--fs-12)' }}>
+              <ol style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
                 ${feed.entries.slice(0, SHOWN_ACTIONS).map((entry, index) => html`
                   <li key=${index}>
                     <time dateTime=${new Date(entry.at * 1000).toISOString()}

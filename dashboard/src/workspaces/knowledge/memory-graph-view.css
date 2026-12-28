@@ -11,7 +11,7 @@
   gap: 0.75rem;
   background: var(--bg-2);
   border: 1px solid var(--line-1);
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--radius-lg);
   padding: 0.9rem 1rem;
   min-width: 0;
   container-type: inline-size;
@@ -56,9 +56,9 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-sm, 8px);
+  gap: var(--sp-0);
+  padding: var(--sp-1);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   border: 1px solid var(--line-1);
 }
@@ -71,7 +71,7 @@
   font-size: 0.78rem;
   font-weight: 500;
   padding: 0.34rem 0.68rem;
-  border-radius: calc(var(--r-sm, 8px) - 2px);
+  border-radius: calc(var(--radius-md) - 2px);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -140,7 +140,7 @@
 }
 
 .mg-cat-btn--molt {
-  border-color: var(--warn-line, var(--warn-fg));
+  border-color: var(--warn-border);
 }
 
 .mg-zoom-bar {
@@ -197,18 +197,18 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.42rem 0.7rem;
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
-  border: 1px solid var(--info-line, var(--line-2));
+  border: 1px solid var(--info-border);
   font-size: 0.78rem;
   color: var(--fg-1);
 }
 
 .mg-note-banner {
   padding: 0.42rem 0.7rem;
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--warn-fg) 11%, var(--bg-1));
-  border: 1px solid var(--warn-line, var(--warn-fg));
+  border: 1px solid var(--warn-border);
   font-size: 0.78rem;
   color: var(--warn-fg);
 }
@@ -246,7 +246,7 @@
 .mg-stage-wrap {
   position: relative;
   border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background:
     radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--line-1) 55%, transparent) 1px, transparent 0) 0 0 / 20px 20px,
     var(--bg-1);
@@ -289,7 +289,7 @@
 }
 
 .mg-stage-svg:focus-visible {
-  outline: 2px solid var(--brass-1);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -495,7 +495,7 @@
 /* Node Detail Inspector */
 .mg-inspector {
   border: 1px solid var(--line-2);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   padding: 0.75rem 0.9rem;
   display: flex;
@@ -526,6 +526,8 @@
   line-height: 1.5;
   color: var(--fg-1);
   white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .mg-inspector--empty {
@@ -629,7 +631,7 @@
 
 .mg-tree-cluster {
   border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   padding: 0.5rem 0.75rem;
 }
@@ -692,7 +694,7 @@
   color: var(--fg-3);
   font-size: 0.82rem;
   border: 1px dashed var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
 }
 
 /* Structured Before -> After Diff cards */
@@ -748,6 +750,8 @@
   font-size: 0.82rem;
   color: var(--fg-1);
   white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* Category distribution bar strip (Keeper Memory Tab) */
@@ -809,8 +813,8 @@
 }
 .mg-world-scope {
   display: grid;
-  gap: var(--space-2, 8px);
-  margin-block: var(--space-3, 12px);
+  gap: var(--sp-2);
+  margin-block: var(--sp-3);
 }
 
 .mg-world-scope-picker {
@@ -824,7 +828,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--sp-2);
-  padding: 2px;
+  padding: var(--sp-0);
 }
 
 .mg-world-scope-tools > input {
@@ -837,10 +841,10 @@
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: var(--space-2, 8px);
+  gap: var(--sp-2);
   max-block-size: 12rem;
   overflow: auto;
-  padding: 2px;
+  padding: var(--sp-0);
 }
 
 .mg-world-scope-options > button {

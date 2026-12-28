@@ -55,6 +55,65 @@ it('keeps required GP positions on disk but edits a MIDI pitch after reopening a
   expect(noteAt(first.score, at).realValue).toBe(60)
 })
 
+function keyboardChord(pitches, fresh) {
+  const { model } = engine, score = new model.Score()
+  const track = new model.Track(), stave = new model.Staff()
+  const bar = new model.Bar(), voice = new model.Voice()
+  track.playbackInfo.program = 0
+  stave.showStandardNotation = true
+  stave.showTablature = false
+  score.addMasterBar(new model.MasterBar())
+  score.addTrack(track)
+  track.addStaff(stave)
+  stave.addBar(bar)
+  bar.addVoice(voice)
+  for (const index of [0, 1]) {
+    const beat = new model.Beat()
+    beat.duration = model.Duration.Half
+    voice.addBeat(beat)
+    for (const pitch of index ? [...pitches, fresh] : pitches) {
+      const note = new model.Note()
+      note.octave = Math.floor(pitch / 12)
+      note.tone = pitch % 12
+      note.isTieDestination = !!index && pitch !== fresh
+      beat.addNote(note)
+    }
+  }
+  score.finish(new engine.Settings())
+  return score
+}
+
+it.each([[[60], 61], [[60, 64, 67, 70], 74]])('reserves the GP storage strings of tied keys %j while adding %i', (held, fresh) => {
+  const original = keyboardChord(held, fresh)
+  const editor = open(studioGp(engine, zip, original))
+  const check = (bytes, pitch) => {
+    const [, beat] = staff(raw(bytes)).bars[0].voices[0].beats
+    expect(new Set(beat.notes.map(n => n.string)).size).toBe(held.length + 1)
+    for (const note of beat.notes.filter(n => n.isTieDestination)) {
+      expect(note.string).toBe(note.tieOrigin.string)
+      expect(note.realValue).toBe(note.tieOrigin.realValue)
+    }
+    const archive = open(bytes)
+    expect(staff(archive.current.score).isStringed).toBe(false)
+    const attacks = midiSourcePattern(importMidiSource(archive.performance().bytes)).notes
+    expect(attacks.map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[0] - b[0]))
+      .toEqual([...held.map(key => [key, 0, 3840]), [pitch, 1920, 1920]])
+  }
+  check(editor.current.bytes, fresh)
+  const note = staff(editor.current.score).bars[0].voices[0].beats[1].notes.find(n => !n.isTieDestination)
+  editor.edit(editPitch({ ...at, beat: 1, note: note.index }, 'move', { midi: fresh + 1 }))
+  check(editor.current.bytes, fresh + 1)
+  editor.undo()
+  check(editor.current.bytes, fresh)
+  expect(staff(original).bars[0].voices[0].beats[1].notes.every(n => n.isPiano)).toBe(true)
+})
+
+it('refuses to overlap seven keys with a continuing tie in a six-string GP representation', () => {
+  const source = keyboardChord([48, 52, 55, 59, 60, 64], 67)
+  expect(() => studioGp(engine, zip, source)).toThrow(/성부/)
+  expect(staff(source).bars[0].voices[0].beats[1].notes.every(n => n.isPiano)).toBe(true)
+})
+
 it('keeps a hidden TAB on a guitar with a piano sound and requires explicit staff addresses', () => {
   const score = open(source).current.score
   score.tracks[1].playbackInfo.program = 0

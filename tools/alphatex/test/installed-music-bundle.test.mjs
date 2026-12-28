@@ -18,7 +18,7 @@ test('the installed revision follows changes to the Studio stylesheet and the GP
   const script = 'scripts/install-alphatex.sh'
   for (const path of [script, 'tools/vst/host.py', 'tools/vst/requirements.lock', 'dashboard/src/lib/sse-wire.mjs',
     'tools/alphatex/package.json', 'tools/alphatex/pnpm-lock.yaml', 'tools/alphatex/pnpm-workspace.yaml',
-    'tools/alphatex/alphatab-fifths.patch', 'tools/alphatex/native/Info.plist']) await copy(path)
+    'tools/alphatex/alphatab-studio.patch', 'tools/alphatex/native/Info.plist']) await copy(path)
   for (const folder of ['tools/alphatex', 'tools/alphatex/native', 'tools/alphatex/studio-web']) {
     for (const file of await readdir(join(repo, folder), { withFileTypes: true })) {
       if (file.isFile() && /\.(mjs|py|swift|css)$/.test(file.name)) await copy(join(folder, file.name))
@@ -34,7 +34,7 @@ test('the installed revision follows changes to the Studio stylesheet and the GP
   await appendFile(join(root, 'tools/alphatex/studio-web/score-surface.css'), '\n.ms-sheet { color: navy }\n')
   const restyled = revision(root)
   assert.notEqual(restyled, installed)
-  await appendFile(join(root, 'tools/alphatex/alphatab-fifths.patch'), '\n')
+  await appendFile(join(root, 'tools/alphatex/alphatab-studio.patch'), '\n')
   assert.notEqual(revision(root), restyled)
 })
 

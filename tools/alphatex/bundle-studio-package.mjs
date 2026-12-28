@@ -36,7 +36,7 @@ const notices = await Promise.all([...packages].map(async folder => {
   const notice = (await readdir(folder)).find(file => /^licen[cs]e(\.(md|txt))?$/i.test(file))
   const text = notice ? await readFile(join(folder, notice), 'utf8') : 'The package has no notice file.\n'
   const change = name === '@coderline/alphatab'
-    ? '\nStudio change to the package above (MPL-2.0):\n' + await readFile(join(here, 'alphatab-fifths.patch'), 'utf8')
+    ? '\nStudio change to the package above (MPL-2.0):\n' + await readFile(join(here, 'alphatab-studio.patch'), 'utf8')
     : ''
   return `${name} ${version} (${license})\nhttps://www.npmjs.com/package/${name}/v/${version}\n\n${text.trim()}\n${change}`
 }))

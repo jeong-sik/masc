@@ -319,7 +319,7 @@
   ../../tools/alphatex/package.json
   ../../tools/alphatex/pnpm-lock.yaml
   ../../tools/alphatex/pnpm-workspace.yaml
-  ../../tools/alphatex/alphatab-fifths.patch
+  ../../tools/alphatex/alphatab-studio.patch
   ../../tools/alphatex/native/Info.plist
   (glob_files ../../tools/alphatex/*.mjs)
   (glob_files ../../tools/alphatex/*.py)

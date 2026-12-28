@@ -98,9 +98,27 @@ it('groups a chord, reuses a free voice and refuses a fifth simultaneous line wi
   }))
   expect(input).toEqual(before)
   input.tracks[0].transcription.voices = false
-  const combined = open(writeGpScore({ engine, zip }, input).bytes)
+  const { bytes } = writeGpScore({ engine, zip }, input)
+  const combined = open(bytes)
   expect(staffOf(combined.current.score).bars[0].voices).toHaveLength(1)
-  expect(played(combined)).toHaveLength(7)
+  const heard = archive => played(archive).map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[0] - b[0])
+  const expected = input.tracks[0].notes.map(n => [n.pitch, n.tick, n.duration])
+  expect(heard(combined)).toEqual(expected)
+  // Read the actual GP positions before the editor restores keyboard input.
+  const raw = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  const { beats } = staffOf(raw).bars[0].voices[0]
+  const attack = beats.find(beat => beat.playbackStart === 240)
+  expect(new Set(attack.notes.map(n => n.string)).size).toBe(attack.notes.length)
+  for (const head of attack.notes.filter(n => n.isTieDestination)) {
+    expect(head.string).toBe(head.tieOrigin.string)
+    expect(head.realValue).toBe(head.tieOrigin.realValue)
+  }
+  const move = attack.notes.find(n => n.realValue === 74 && !n.isTieDestination)
+  combined.edit(editPitch({ track: 0, staff: 0, bar: 0, voice: 0, beat: attack.index, note: move.index },
+    'move', { midi: 73 }))
+  expect(heard(open(combined.current.bytes))).toEqual(expected.map(([pitch, ...rest]) => [pitch === 74 ? 73 : pitch, ...rest]))
+  combined.undo()
+  expect(heard(combined)).toEqual(expected)
 })
 
 it('retains unison attacks and their independent ties when separating keyboard voices', () => {

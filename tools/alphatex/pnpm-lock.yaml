@@ -183,8 +183,8 @@ settings:
 
 patchedDependencies:
   '@coderline/alphatab@1.9.0':
-    hash: cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9
-    path: alphatab-fifths.patch
+    hash: cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c
+    path: alphatab-studio.patch
 
 importers:
 
@@ -195,7 +195,7 @@ importers:
         version: 3.5.147
       '@coderline/alphatab':
         specifier: 1.9.0
-        version: 1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)
+        version: 1.9.0(patch_hash=cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c)
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
@@ -579,7 +579,7 @@ snapshots:
       '@coderline/alphaskia-macos': 3.5.147
       '@coderline/alphaskia-windows': 3.5.147
 
-  '@coderline/alphatab@1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)': {}
+  '@coderline/alphatab@1.9.0(patch_hash=cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c)': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

@@ -124,7 +124,7 @@ export interface PersonalProviderAccountsData {
 
 export interface MadePersonalKeeper {
   readonly keeper_id: string
-  readonly record: 'made' | 'existing'
+  readonly outcome: 'created' | 'completed' | 'existing'
 }
 
 export interface AssignedPersonalKeeper {
@@ -556,7 +556,14 @@ export function decodeMadePersonalKeeper(raw: unknown, expectedKeeperId: string)
   if (record !== 'made' && record !== 'existing') {
     throw new Error(`${ctx}: "record" 필드는 "made" 또는 "existing"이어야 합니다 ("${record}" 수신).`)
   }
-  return { keeper_id: keeperId, record }
+  const definition = expectNonEmptyStringField(rec, 'definition', ctx)
+  if (definition !== 'written' && definition !== 'existing') {
+    throw new Error(`${ctx}: "definition" 필드는 "written" 또는 "existing"이어야 합니다 ("${definition}" 수신).`)
+  }
+  // Two requests can each write one part. Only the one that wrote both
+  // may offer its first model as part of creation.
+  if (definition === 'existing') return { keeper_id: keeperId, outcome: 'existing' }
+  return { keeper_id: keeperId, outcome: record === 'made' ? 'created' : 'completed' }
 }
 
 export function decodeAssignedPersonalKeeper(

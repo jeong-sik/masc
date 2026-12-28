@@ -81,12 +81,18 @@ Keeper from:
   starts at **부를 때만**. Select **스스로 시작** only if you want periodic
   turns on your account after a model is connected. The form sends your
   choice even when you keep the default. It assigns the selected model
-  only when it creates a new Keeper.
+  only if this request saved both the name and the settings.
 
 The answer names `definition`: `written`, or `existing` when the Keeper had
 one. To give a Keeper from before a definition, make it again with the same
 name. A call that gives other instructions or another mode than the Keeper has
-is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
+is a 409. The Keeper keeps its settings. Choose a new name for different settings.
+
+If saving the settings failed, the name may already appear in **Personal**.
+Open the creation form and enter the same name, instructions and mode.
+Choose **설정 확인 또는 복구**. The server writes missing settings and leaves
+existing ones unchanged. Check the model in the Keeper's settings afterward.
+The form never changes a model when completing or reopening an existing Keeper.
 
 **Personal chat requires Claude Code.** This covers `masc_my_keeper_turn`
 and the dashboard's **개인 Keeper** page. The account server refuses Codex

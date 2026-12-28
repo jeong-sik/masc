@@ -170,12 +170,20 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     expect(decodePersonalProviderAccounts(SAMPLE_PROVIDER_ACCOUNTS).runtimes).toHaveLength(2)
 
     // 3. POST /api/v1/auth/keepers & /assign
-    expect(() => decodeMadePersonalKeeper({ keeper_id: 'other', record: 'made' }, 'alpha')).toThrow()
-    expect(() => decodeMadePersonalKeeper({ keeper_id: 'alpha', record: 'created' }, 'alpha')).toThrow()
-    expect(decodeMadePersonalKeeper({ keeper_id: 'alpha', record: 'existing' }, 'alpha')).toEqual({
-      keeper_id: 'alpha',
-      record: 'existing',
-    })
+    const made = { keeper_id: 'alpha', record: 'made', definition: 'written' }
+    expect(() => decodeMadePersonalKeeper(made, 'other')).toThrow()
+    expect(() => decodeMadePersonalKeeper({ ...made, record: 'created' }, 'alpha')).toThrow()
+    expect(() => decodeMadePersonalKeeper({ keeper_id: 'alpha', record: 'made' }, 'alpha')).toThrow()
+    expect(() => decodeMadePersonalKeeper({ ...made, definition: 'unknown' }, 'alpha')).toThrow()
+    for (const [record, definition, outcome] of [
+      ['made', 'written', 'created'],
+      ['existing', 'written', 'completed'],
+      ['existing', 'existing', 'existing'],
+      ['made', 'existing', 'existing'],
+    ]) {
+      expect(decodeMadePersonalKeeper({ keeper_id: 'alpha', record, definition }, 'alpha'))
+        .toEqual({ keeper_id: 'alpha', outcome })
+    }
 
     expect(() => decodeAssignedPersonalKeeper({ keeper_id: 'alpha', runtime_id: 'rt-2', record: 'assigned' }, 'alpha', 'rt-1')).toThrow()
     expect(() => decodeAssignedPersonalKeeper({ keeper_id: 'alpha', runtime_id: 'rt-1', record: 'ok' }, 'alpha', 'rt-1')).toThrow()
@@ -481,7 +489,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
           ...keepersState,
           { keeper_id: parsed.keeper_id, engine_name: `kp-${parsed.keeper_id}`, runtime_id: null, readers: 'owner_only' },
         ]
-        return jsonResponse({ keeper_id: parsed.keeper_id, record: 'made' })
+        return jsonResponse({ keeper_id: parsed.keeper_id, record: 'made', definition: 'written' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
         const parsed = JSON.parse(body ?? '{}') as { keeper_id: string; runtime_id: string }
@@ -1749,7 +1757,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
         creations.push(JSON.parse(String(init?.body)))
-        return jsonResponse({ keeper_id: 'fresh-bot', record: 'made' })
+        return jsonResponse({ keeper_id: 'fresh-bot', record: 'made', definition: 'written' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
         return jsonResponse({ error: 'No model of yours has this id.' }, 404)
@@ -1786,22 +1794,36 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
   })
 
-  it('keeps a refused choice local and never assigns a model to an existing Keeper', async () => {
+  it.each([
+    { status: 409, record: 'existing', definition: 'existing' },
+    { status: 503, record: 'existing', definition: 'written' },
+    { status: 200, record: 'made', definition: 'existing' },
+  ])('avoids model changes when another request saved the name or settings (first response $status)', async ({ status, record, definition }) => {
     authSession.value = makeMaSession('worker')
     const writes: { url: string; body: unknown }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
         writes.push({ url, body: JSON.parse(String(init.body)) })
-        if (writes.length === 1) return jsonResponse({ error: 'A different definition exists' }, 409)
-        return jsonResponse({ keeper_id: 'heron', record: 'existing', definition: 'existing' })
+        if (writes.length === 1 && status !== 200) {
+          const error = status === 409 ? 'A different definition exists' : 'Settings could not be saved'
+          return jsonResponse({ error }, status)
+        }
+        return jsonResponse({ keeper_id: 'heron', record, definition })
       }
       const operation = graphqlOperation(url, init)
       if (operation === 'PersonalKeepersWireListQuery') {
-        return jsonResponse({ data: { personalKeepers: [] } })
+        const personalKeepers = writes.length === 0 ? [] : [
+          { keeperId: 'heron', engineName: 'kp-heron', runtimeId: null, readers: 'OWNER_ONLY' },
+        ]
+        return jsonResponse({ data: { personalKeepers } })
       }
       if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+      }
+      if (operation === 'IntegrationsReadQuery') return jsonResponse({ data: { personIntegrations: [] } })
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=heron') {
+        return jsonResponse({ keeper_id: 'heron', current_conversation_id: null, conversations: [], conversation_id: null, turns: [] })
       }
       throw new Error(`Unexpected request ${url}`)
     }))
@@ -1810,27 +1832,47 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await view.findByTestId('ma-keepers-empty')
     const open = () => fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     const submit = () => fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
-    const choice = (name: string) => view.getByRole('radio', { name }) as HTMLInputElement
+    const choice = (name: string) => {
+      const radio = view.getByRole('radio', { name })
+      if (!(radio instanceof HTMLInputElement)) throw new Error('Expected a radio input')
+      return radio
+    }
     open()
     expect(choice('부를 때만').checked).toBe(true)
-    fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'heron' } })
-    const model = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
+    fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: ' heron ' } })
+    const instructions = '  일지를 정리합니다.\n  날짜부터 씁니다.'
+    fireEvent.input(view.getByLabelText('개별 지시문'), { target: { value: instructions } })
+    const model = view.getByLabelText('처음에 쓸 모델')
+    if (!(model instanceof HTMLSelectElement)) throw new Error('Expected a model list')
     await waitFor(() => expect(Array.from(model.options, option => option.value)).toContain('rt-claude-sonnet'))
     fireEvent.change(model, { target: { value: 'rt-claude-sonnet' } })
     fireEvent.click(choice('스스로 시작'))
+    const request = {
+      url: '/api/v1/auth/keepers', body: { keeper_id: 'heron', activation_mode: 'autonomous', instructions },
+    }
     submit()
+    if (status === 200) {
+      await waitFor(() => expect(go).toHaveBeenCalledWith('/keepers/heron/chat?scope=personal'))
+      expect(writes).toEqual([request])
+      return
+    }
     await view.findByTestId('ma-create-keeper-error')
     expect(go).not.toHaveBeenCalled()
     expect(choice('스스로 시작').checked).toBe(true)
-    expect(model.value).toBe('rt-claude-sonnet')
-    expect(writes).toEqual([{
-      url: '/api/v1/auth/keepers', body: { keeper_id: 'heron', activation_mode: 'autonomous' },
-    }])
-    fireEvent.click(choice('부를 때만'))
+    expect(writes).toEqual([request])
+    if (status === 503) {
+      await waitFor(() => expect(view.container.querySelector('[data-keeper="heron"]')).not.toBeNull())
+      expect(model.disabled).toBe(true)
+      expect(model.value).toBe('')
+    } else {
+      expect(model.value).toBe('rt-claude-sonnet')
+      fireEvent.click(choice('부를 때만'))
+    }
     submit()
     await waitFor(() => expect(go).toHaveBeenCalledWith('/keepers/heron/chat?scope=personal'))
-    expect(writes.slice(1)).toEqual([{
-      url: '/api/v1/auth/keepers', body: { keeper_id: 'heron', activation_mode: 'on_demand' },
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(writes.slice(1)).toEqual([status === 503 ? request : {
+      ...request, body: { ...request.body, activation_mode: 'on_demand' },
     }])
   })
 

@@ -153,6 +153,18 @@ async function checkPersonalCreation({ page, size, visit, capture }) {
     await modal.waitFor({ state: 'detached' })
     await open.click()
     assert(await onDemand.isChecked(), 'A new form must not inherit automatic turns')
+    // The roster already has dawn. Only the server knows if its settings exist.
+    const model = modal.getByRole('combobox')
+    await modal.getByLabel('개인 Keeper 이름').fill('dawn')
+    await modal.locator('select:disabled').waitFor()
+    assert.equal(await model.inputValue(), '')
+    assert(await modal.locator('.kp-create-fields').evaluate(box => box.scrollWidth <= box.clientWidth))
+    await capture(page, size + '-personal-retry')
+    await modal.getByTestId('ma-create-keeper-submit').press('Enter')
+    await modal.getByTestId('ma-create-keeper-error').waitFor()
+    assert.deepEqual(attempted.slice(1), [{ keeper_id: 'dawn', activation_mode: 'on_demand' }])
+    await modal.getByLabel('개인 Keeper 이름').fill('tern')
+    await modal.locator('select:enabled').waitFor()
     await page.keyboard.press('Escape')
     await modal.waitFor({ state: 'detached' })
   } finally {

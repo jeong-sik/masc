@@ -1,5 +1,6 @@
 import { sameScoreValue } from '../studio-sheet.mjs'
-import { chordSuffixes, fretsOf, readChord, scaleNames, scaleOf, tonics } from './harmony.mjs'
+import { chordSuffixes, fretsOf, readChord, readChordDefinition, scaleNames, scaleOf, tonics } from './harmony.mjs'
+import { degreeFields } from './chord-degree-fields.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordBoard } from './chord-board.mjs'
@@ -41,6 +42,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
       </form>
       <button type="button" data-chord="read">이 박에서 읽기</button>
     </div>
+    <details data-chord="degrees"></details>
     <div class="ms-chord-controls" data-chord="construction">
       <span>구성음</span><div data-chord="tones" role="group" aria-label="화음에 포함할 음"></div>
       <label><input type="checkbox" data-chord="open" checked>개방현 허용</label>
@@ -89,11 +91,19 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     try { action() } catch (error) { say(error.message) }
   }
 
+  let coreName
+  const slash = () => ui.bass.selectedIndex > 0 ? '/' + ui.bass.value : ''
+  const showDegrees = degreeFields(ui.degrees, name => run(() => {
+    configure(name + slash())
+    candidates()
+  }))
+
   function configure(symbol) {
-    const chord = readChord(symbol)
+    const { parts, core, chord } = readChordDefinition(symbol)
+    coreName = core.symbol
+    showDegrees(parts)
     ui.root.value = chord.tonic
-    ui.quality.value = symbol.split('/')[0].slice(chord.tonic.length)
-    const core = readChord(ui.root.value + ui.quality.value)
+    ui.quality.value = parts.quality
     const bass = chord.notes[0]
     const choices = new Map()
     for (const [index, tone] of core.notes.entries()) {
@@ -106,7 +116,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     omitted.clear()
   }
   function candidates() {
-    const symbol = ui.root.value + ui.quality.value + (ui.bass.selectedIndex > 0 ? '/' + ui.bass.value : '')
+    const symbol = coreName + slash()
     ui.symbol.value = symbol
     pending = false
     request = chordRequest(symbol, omitted)
@@ -232,6 +242,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     ui.chord.setAttribute('aria-pressed', String(!show))
     ui.scale.setAttribute('aria-pressed', String(show))
     ui.family.parentElement.hidden = !show
+    ui.degrees.hidden = show
     ui.quality.parentElement.hidden = ui.bass.parentElement.hidden = ui.form.hidden = show
     ui.options.hidden = ui.construction.hidden = show
     ui.labels.querySelector('[value=finger]').disabled = show

@@ -2319,6 +2319,10 @@ describe('a new post', () => {
       write(destination(), 'ops')
     }
 
+    const secondId = submissionId(1)
+    expect(secondId).not.toBe(firstId)
+    // The fixture holds the resolution for one request at a time.
+    board.directRecipients = ['alice', 'bob']
     write(title(), 'For @a-team')
     const check = await recover()
     press(check)
@@ -2331,6 +2335,22 @@ describe('a new post', () => {
     } })
     expect(board.posts).toHaveLength(3)
     expect(board.posts).toContain(first)
+    if (secondReply === 'lost') {
+      board.directRecipients = ['bob', 'carol']
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(title(), 'Second @a-team')
+      write(body(), '@bob review these counts')
+      write(destination(), 'ops')
+      press(await recover())
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      expect(board.variablesOf(direct)[3]).toEqual({ input: {
+        title: 'Second @a-team', body: '@bob review these counts', hearth: 'ops',
+        confirmedTargets: ['bob', 'carol'], submission: { id: secondId, mode: 'RECOVER' },
+      } })
+      expect(board.variablesOf(preview)).toHaveLength(2)
+      expect(board.posts).toHaveLength(3)
+    }
   })
 
   it('keeps recovery read-only until a missing post is explicitly started over', async () => {

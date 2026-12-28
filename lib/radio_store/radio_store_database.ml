@@ -35,6 +35,8 @@ let using db work =
       Atomic.set db.owner (Some who);
       Fun.protect ~finally:(fun () -> Atomic.set db.owner None) (fun () -> work db.sql))
 
+let serialized db work = using db (fun _ -> work ())
+
 let close_file db = ignore (Sqlite3.db_close db : bool)
 let close db = using db close_file
 

@@ -49,6 +49,7 @@ module Absence = Radio_store_absence
 module Expiry = Radio_store_expiry
 module Reserve = Radio_store_reserve
 module Audience = Radio_store_audience
+module Tally = Radio_store_tally
 module Listener_hours = Radio_store_listener_hours
 module Date = Radio_store_date
 module Reserve_plan = Radio_store_reserve_plan

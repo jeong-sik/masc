@@ -16,6 +16,10 @@ type t
 val create : mono:_ Eio.Time.Mono.t -> station -> Radio_web_live.t -> t
 (** The limits count by [mono]. *)
 
+val tally : t -> Radio_store.Tally.t
+(** Use this same tally to sample listener hours and to answer
+    the station's private listener report. *)
+
 val page : t -> string list -> Radio_web_server.page
 (** [/playlist], [/scripts], [/discover], [/request], [/react] and [/listening]. A request is written
     together with the signal that tells the presenter of it. The last page is

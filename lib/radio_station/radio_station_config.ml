@@ -34,6 +34,8 @@ type recording = {
 
 type listener_limits = { period : int; tabs : int }
 
+let min_listener_period = 60
+
 type programme = {
   index : int;
   title : string;
@@ -397,7 +399,8 @@ let timed_minutes station ~window =
 let listener_counts station = match find station "listener_report_seconds", find station "listener_tab_limit" with
   | None, None -> Ok None
   | Some _, Some _ ->
-    let* period = whole ~least:60 ~most:600 ~default:60 station "listener_report_seconds" in
+    let* period = whole ~least:min_listener_period ~most:600 ~default:min_listener_period
+        station "listener_report_seconds" in
     let* tabs = whole ~least:1 ~most:10_000 ~default:1 station "listener_tab_limit" in
     Ok (Some { period; tabs })
   | Some _, None | None, Some _ -> error "station.listener_report_seconds and listener_tab_limit go together"

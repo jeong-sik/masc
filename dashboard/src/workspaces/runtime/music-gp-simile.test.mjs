@@ -196,6 +196,60 @@ it('keeps empty voice slots when expanding a repeat into a newly inserted GP mea
   expect(notes(copy)).toEqual(played)
 })
 
+it('reads four GP slots with only one materialized voice and keeps pitches through expansion', () => {
+  const editor = guitar(':1 0.1 | r')
+  const original = editor.current.bytes.slice()
+  editor.edit((tree, score) => {
+    for (const index of [0, 1]) {
+      const { measure } = gpPlace(tree, score, at(index), 'bar')
+      tree.setLinks(measure, 'Voices', [refs(measure, 'Voices')[0], '-1', '-1', '-1'])
+    }
+    return editSimile(at(1), 'single', engine.model)(tree, score)
+  })
+  const marked = saved(editor)
+  const { tree, score } = marked.current
+  expect(refs(gpPlace(tree, score, at(1)).measure, 'Voices')).toEqual(Array(4).fill('-1'))
+  expect(attacks(marked)).toEqual([[0, 64], [4 * q, 64]])
+  edit(marked, 1, 'expand')
+  const expanded = saved(marked)
+  expect(line(expanded, 1)[0].notes[0]).toMatchObject({ string: 6, fret: 0 })
+  expect(attacks(expanded)).toEqual(attacks(editor))
+  editor.undo()
+  expect(editor.current.bytes).toEqual(original)
+})
+
+it('rejects an occupied voice that has no slot and a slot that has no decoded voice', () => {
+  for (const missing of ['slot', 'voice']) {
+    const editor = guitar(missing === 'slot' ? ':1 0.1 | 2.1' : ':1 0.1 | r')
+    const original = editor.current
+    expect(() => editor.edit((tree, score) => {
+      const { measure } = gpPlace(tree, score, at(1), 'bar')
+      const first = refs(measure, 'Voices')[0]
+      tree.setLinks(measure, 'Voices', missing === 'slot' ? ['-1'] : [first, '-1', '-1', first])
+      return editSimile(at(1), 'single', engine.model)(tree, score)
+    })).toThrow(/성부 위치/)
+    expect(editor.current).toBe(original)
+    expect(editor.canUndo).toBe(false)
+  }
+})
+
+it('detects a changed string and fret even when the reopened pitch still matches', () => {
+  const editor = guitar(':1 0.1 | r')
+  edit(editor, 1, 'single')
+  const before = editor.current
+  expect(() => editor.edit((tree, score) => {
+    const verify = editSimile(at(1), 'expand', engine.model)(tree, score)
+    return next => {
+      const note = next.score.tracks[0].staves[0].bars[1].voices[0].beats[0].notes[0]
+      note.string = 5
+      note.fret = 5
+      expect(note.realValue).toBe(64)
+      verify(next)
+    }
+  })).toThrow(/실음·운지/)
+  expect(editor.current).toBe(before)
+})
+
 it('keeps drum articulation and channel when expanding a single repeat', () => {
   const editor = open('\\track "Kit" \\instrument percussion :1 38 | r')
   edit(editor, 1, 'single')

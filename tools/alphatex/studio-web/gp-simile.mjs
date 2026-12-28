@@ -25,12 +25,25 @@ function plainField(node) {
 }
 
 function requireBlank(tree, bar, ids) {
-  if (!ids.length || ids.length !== bar.voices.length) problem(bar, '성부 위치를 확인하세요.')
-  for (const [index, id] of ids.entries()) {
-    const beats = bar.voices[index].beats
+  // GP can serialize four slots while the reader materializes only as
+  // many voices as this staff uses. A hole never shifts a later voice.
+  const count = Math.max(ids.length, bar.voices.length)
+  if (!ids.length || count > 4) problem(bar, '성부 위치를 확인하세요.')
+  for (let index = 0; index < count; index++) {
+    const id = ids[index] ?? '-1'
+    const line = bar.voices[index]
+    if (!line) {
+      if (id === '-1') continue
+      problem(bar, '성부 위치를 확인하세요.')
+    }
+    const { beats } = line
     if (beats.some(b => b.text || b.lyrics?.length || b.hasChord || b.fermata))
       problem(bar, '가사·코드·주석이나 기호가 있습니다. 빈 마디를 선택하세요.')
-    if (id === '-1') continue
+    if (id === '-1') {
+      if (!line.isEmpty || beats.some(b => !b.isEmpty || b.notes.length)) problem(bar, '성부 위치를 확인하세요.')
+      continue
+    }
+    if (line.isEmpty) problem(bar, '성부 위치를 확인하세요.')
     const voice = tree.row('Voices', id)
     const beat = beats[0], pulse = tree.at(voice, 'Beats', 0)
     if (beats.some(b => b.notes.length || b.deadSlapped)) problem(bar, '음표가 있습니다. 빈 마디를 선택하세요.')
@@ -126,7 +139,9 @@ const tone = ['realValue', 'string', 'fret', 'percussionArticulation', 'isDead',
   'harmonicType', 'harmonicValue', 'isHammerPullOrigin', 'slideInType', 'slideOutType', 'isPalmMute',
   'isLetRing', 'isStaccato', 'accentuated', 'vibrato', 'bendType', 'trillValue', 'isGhost', 'ornament',
   'leftHandFinger', 'rightHandFinger']
-const same = (a, b, fields) => fields.every(key => a[key] === b[key])
+// An absent percussion articulation on a guitar or a missing fret on a
+// drum is NaN. It must match only the same absence on the reopened note.
+const same = (a, b, fields) => fields.every(key => Object.is(a[key], b[key]))
 const written = voice => !voice || voice.isEmpty ? [] : voice.beats
 const sameCurve = (a, b) => a?.length === b?.length && (!a || a.every((p, i) =>
   p.offset === b[i].offset && p.value === b[i].value))
@@ -203,7 +218,8 @@ export function editSimile({ track, staff, bar }, action, model) {
           problem(target, '스윙 설정이 달라 같은 리듬으로 펼칠 수 없습니다.')
         const original = gpPlace(tree, score, at(source.index)).measure
         row.ids = refs(original, 'Voices')
-        if (row.ids.length > slots.length) problem(target, '원래 마디의 성부 칸 수를 확인하세요.')
+        if (row.ids.slice(slots.length).some(id => id !== '-1')) problem(target, '원래 마디의 성부 칸 수를 확인하세요.')
+        row.ids = row.ids.slice(0, slots.length)
         while (row.ids.length < slots.length) row.ids.push('-1')
       } else row.ids = slots.map(() => '-1')
     }
@@ -221,7 +237,7 @@ export function editSimile({ track, staff, bar }, action, model) {
       if (saved.bars.length !== stave.bars.length) throw new Error('다시 연 보표의 마디 수가 달라졌습니다.')
       for (const original of stave.bars) {
         const actual = saved.bars[original.index], row = rows.find(item => item.bar === original)
-        if (actual.simileMark !== (row?.mark ?? original.simileMark) || actual.voices.length !== original.voices.length)
+        if (actual.simileMark !== (row?.mark ?? original.simileMark))
           problem(actual, '반복 기호나 성부를 다시 읽지 못했습니다.')
         if (row && row.mark !== model.SimileMark.None) {
           if (!actual.isEmpty || resolved.get(actual)?.source.index !== row.source.index)

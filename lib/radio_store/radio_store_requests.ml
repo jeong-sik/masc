@@ -129,15 +129,97 @@ let inbox db ?channel ?state ?since ~prepared ~most () =
   let sorted = List.stable_sort order (List.map (fun kept -> kept, marked kept) there) in
   Ok (List.map fst (List.filteri (fun index _ -> index < most) sorted))
 
-(* -- Changes. -- *)
-
-let most_open = 200
+(* -- Following one's own requests. -- *)
 
 type submission = Submission of string
 
 let submission value =
   if Text.exactly 32 Text.hexadecimal value then Ok (Submission value)
   else Error "submission_id must be 32 lowercase hexadecimal digits"
+
+(* Python's store_panel writes the same primary key. *)
+let key (Submission nonce) =
+  Json.digest_of_values [ `String "radio-request-submission-v1"; `String nonce ]
+
+type answer = Song | Speech
+
+type progress =
+  | Received
+  | Declined
+  | Answered
+  | Waiting of answer
+  | On_air of answer * float
+  | Completed of answer * float * float
+  | Interrupted of answer * float * float
+  | Unknown
+
+type receipt = { requested : string; received_at : float; progress : progress }
+
+let unreserved = function
+  | Laws.Pending -> Received
+  | Laws.Replied -> Answered
+  | Laws.Dismissed -> Declined
+  | Laws.Played -> Unknown
+
+let airing row state answer =
+  let* status = Db.text_at row 5 in
+  let* serial = Db.number_at row 6 in
+  let* start = Column.real_or_null_at row 7 in
+  let* stop = Column.real_or_null_at row 8 in
+  let+ duration = Db.real_at row 9 in
+  let expected = match answer with Song -> Laws.Played | Speech -> Laws.Replied in
+  match Piece.status_of_string status with
+  | None -> Unknown
+  | Some phase ->
+    if serial = 0 && Option.is_none start then
+      match phase with
+      | Queued when state = Laws.Pending -> Waiting answer
+      | Skipped | Failed | Cancelled -> unreserved state
+      | Queued | Playing | Finished -> Unknown
+    else
+      match start, stop with
+      | Some at, Some until when state = expected && serial > 0 && duration > 0. && until >= at ->
+        (* The request settles at start. A scheduled cut can finish a piece
+           before the requested recording was heard to its end. *)
+        (match phase with
+         | Playing -> On_air (answer, at)
+         | Finished when until >= at +. duration -> Completed (answer, at, until)
+         | Finished | Skipped | Failed | Cancelled -> Interrupted (answer, at, until)
+         | Queued -> Unknown)
+      | None, _ | Some _, None | Some _, Some _ -> Unknown
+
+let receipt row =
+  let* requested = Db.text_or_null_at row 0 in
+  match requested with
+  | None -> Ok None
+  | Some requested ->
+    let* received_at = Db.real_at row 1 in
+    let* state = state_at row 2 in
+    let* linked = Db.text_or_null_at row 3 in
+    let* kind = Db.text_or_null_at row 4 in
+    let+ progress =
+      if state = Laws.Dismissed || Option.is_none linked then Ok (unreserved state)
+      else match Option.bind kind Piece.sort_of_string with
+        | Some Track -> airing row state Song
+        | Some Voice -> airing row state Speech
+        | Some Spot | None -> Ok Unknown in
+    Some { requested; received_at; progress }
+
+let follow db ~channel submissions =
+  let* ids = Masc_result_list.map key submissions in
+  let* wanted = Column.texts ids in
+  Database.rows db
+    "SELECT r.query_text, r.created_at, r.status, r.reply_segment_id, \
+            s.kind, s.status, s.start_seq, s.started_at, s.ends_at, s.duration \
+       FROM json_each(?) ids \
+       LEFT JOIN listener_requests r ON r.id=ids.value AND r.channel=? \
+       LEFT JOIN segments s ON s.id=r.reply_segment_id AND s.channel=r.channel \
+      ORDER BY ids.key"
+    [ wanted; Db.text channel ] receipt
+
+(* -- Changes. -- *)
+
+let most_open = 200
 
 type added = Added of kept | Repeated of kept | Submission_mismatch | Closed | Full
 
@@ -165,10 +247,9 @@ let add db ~channel ~listener ~query ~note ?song ?submission ~accepting ~at () =
   | None ->
     let* id = Database.fresh_id db in
     receive id
-  | Some (Submission nonce) ->
-    (* Python's store_panel writes the same primary key. A reply, a new
-       presenter or a change of catalogue title does not retire the receipt. *)
-    let* id = Json.digest_of_values [ `String "radio-request-submission-v1"; `String nonce ] in
+  | Some proof ->
+    (* A reply, a new presenter or a change of catalogue title does not retire the receipt. *)
+    let* id = key proof in
     let* previous = find (Database.reading db) id in
     match previous with
     | None -> receive id

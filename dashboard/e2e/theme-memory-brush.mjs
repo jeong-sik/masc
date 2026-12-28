@@ -5,6 +5,7 @@ import periodRead from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.t
 import worldRead from '../src/__generated__/MemoryTabWorldMemoryQuery.graphql.ts'
 import { MEMORY_JOB_PATH, ROUTE, modelJobPath } from '../src/routes/paths.ts'
 import { graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { memoryActAnswer } from '../src/test-support/memory-act.ts'
 import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
@@ -43,17 +44,36 @@ async function readEntries(entries) {
 
 export async function checkMemoryBrush({ page, origin, size, directory, capture }) {
   const { log, claims } = memoryLog()
-  const measurements = { size, viewport: page.viewportSize(), requests: [], states: [] }
+  const recovery = { posts: [], refreshed: false }
+  const measurements = { size, viewport: page.viewportSize(), requests: [], states: [], recovery }
+  const endpoint = new URL('/api/v1/keepers/mist/memory/act', origin).href
+  const refusal = Promise.withResolvers()
+  let resumed = false
+  await page.route(endpoint, async route => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    recovery.posts.push({ method: request.method(), body })
+    if (recovery.posts.length === 1) {
+      await refusal.promise
+      return route.fulfill({ status: 409, json: {
+        ok: false, keeper: 'mist', action: 'resume', code: 'nothing_to_resume',
+      } })
+    }
+    resumed = true
+    return route.fulfill({ json: memoryActAnswer(request.url(), body, { store: 'open' }) })
+  })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const request = route.request()
     const init = { body: request.postData() }
     const query = parseGraphqlRequest(request.url(), init)
     if (query?.op === worldRead.params.name) {
+      if (resumed) recovery.refreshed = true
       return route.fulfill({ json: worldMemoryGraphqlBody({
         claims,
         writers: {
-          errorCount: 1, warnCount: 0,
-          keepers: [{ keeper: 'mist', state: 'STOPPED', stopReason: null, availableActs: ['RESUME'], snapshotFile: null }],
+          errorCount: resumed ? 0 : 1, warnCount: 0,
+          keepers: [{ keeper: 'mist', state: resumed ? 'IDLE' : 'STOPPED', stopReason: null,
+            availableActs: resumed ? [] : ['RESUME'], snapshotFile: null }],
         },
       }) })
     }
@@ -120,7 +140,6 @@ export async function checkMemoryBrush({ page, origin, size, directory, capture 
     assert(measurements.requests.every(r => r.times[2] === null))
     assert(measurements.states.every(s => s.pageOverflow === 0))
     assert(measurements.states.every(s => s.rows.every(row => row.overflow === 0)))
-    console.info('Measured memory selection', JSON.stringify(measurements))
     // Follow links from the failing Keeper to its job, the model settings, then the preset editor.
     measurements.links = []
     const follow = async (link, target, ready, label) => {
@@ -142,11 +161,43 @@ export async function checkMemoryBrush({ page, origin, size, directory, capture 
     await follow(page.locator('.kn-notice a[href="#' + MEMORY_JOB_PATH + '"]'), MEMORY_JOB_PATH,
       jobs.getByText('mist', { exact: true }).first(), 'job')
     assert.equal(await changes.isVisible(), false)
+    const resume = jobs.getByRole('button', { name: '다시 시도', exact: true })
+    const attempt = { method: 'POST', body: { action: 'resume' } }
+    try {
+      await Promise.all([
+        page.waitForRequest(endpoint),
+        resume.evaluate(button => { button.click(); button.click() }),
+      ])
+      recovery.disabled = await resume.isDisabled()
+      assert.equal(recovery.disabled, true)
+    } finally {
+      refusal.resolve()
+    }
+    const alert = jobs.getByRole('alert')
+    await alert.waitFor()
+    assert.deepEqual(recovery.posts, [attempt])
+    assert(await resume.isEnabled())
+    recovery.refusal = await alert.innerText()
+    assert(recovery.refusal.includes('mist'))
+    await capture(page, size + '-memory-refused')
+    await resume.click()
+    await jobs.getByText('대기', { exact: true }).first().waitFor()
+    await resume.waitFor({ state: 'detached' })
+    await alert.waitFor({ state: 'detached' })
+    assert.deepEqual(recovery.posts, [attempt, attempt])
+    assert(recovery.refreshed)
+    recovery.pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    assert.equal(recovery.pageOverflow, 0)
+    await capture(page, size + '-memory-resumed')
+    console.info('Measured memory recovery', size, JSON.stringify(recovery))
     await follow(jobs.locator('a[href="#' + model + '"]'), model, presets, 'model')
     await follow(presets, presetAddress,
       page.getByTestId('settings-presets').getByTestId('preset-filter-input'), 'presets')
     console.info('Measured job and preset navigation', JSON.stringify(measurements.links))
+    assert.deepEqual(recovery.posts, [attempt, attempt])
+    console.info('Measured memory selection', JSON.stringify(measurements))
   } finally {
+    refusal.resolve()
     await writeFile(join(directory, size + '-memory.json'), JSON.stringify(measurements, null, 2))
   }
 }

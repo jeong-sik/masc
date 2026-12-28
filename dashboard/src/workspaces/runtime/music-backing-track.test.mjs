@@ -220,20 +220,42 @@ it.each(['replace', 'remove', 'switch', 'close'])('discards a late decode after 
   else expect(chosen).toBeNull()
 })
 
-it('distinguishes repeated GP bars and suspends an invalid alignment until the score or points are repaired', async () => {
+function clockEditor(clock) {
   const host = document.createElement('div')
   host.innerHTML = '<div class="ms-loop"><button></button></div>'
   document.body.append(host)
   const tracks = []
   const player = { setBacking(value) { tracks.push(value) }, setBackingVolume() {}, backingTime: null }
+  const panel = backingTrack({ loop: host.querySelector('button') }, { player, adjust() {}, state: () => clock, fail: vi.fn() })
+  close = panel.destroy
+  panel.project('one')
+  return { ...controls(host), tracks, panel }
+}
+
+it('stores the exact cursor fraction for a triplet even after changing its file time', async () => {
+  const measures = vi.fn(points => points)
+  const { load, field, mark, panel } = clockEditor({
+    timing: { bars: [{ index: 0, tick: 0, end: 1920 }] }, tick: 640, maxTick: 1920, measures,
+  })
+  await load()
+  field('here').click()
+  const points = () => measures.mock.calls.at(-1)[0]
+  mark(1, 1.25)
+  expect(points()).toEqual([{ bar: 1, seconds: 0 }, { bar: 1, position: 1 / 3, seconds: 1.25 }])
+  mark(1, 1.3)
+  expect(points()).toEqual([{ bar: 1, seconds: 0 }, { bar: 1, position: 1 / 3, seconds: 1.3 }])
+  field('percent').value = '50'
+  mark(1, 2)
+  expect(points()[2]).toEqual({ bar: 1, position: 0.5, seconds: 2 })
+  expect(panel.mix().source.points.map(point => point.tick)).toEqual([0, 640, 960])
+})
+
+it('distinguishes repeated GP bars and suspends an invalid alignment until the score or points are repaired', async () => {
   const clock = {
     timing: { bars: [{ index: 0, tick: 0, end: 120 }, { index: 1, tick: 120, end: 2040 }, { index: 1, tick: 2040, end: 3960 }] },
     tick: 2210, maxTick: 3960,
   }
-  const panel = backingTrack({ loop: host.querySelector('button') }, { player, adjust() {}, state: () => clock, fail: vi.fn() })
-  close = panel.destroy
-  panel.project('one')
-  const { load, field, mark, error } = controls(host)
+  const { load, field, mark, error, tracks, panel } = clockEditor(clock)
   expect(panel.mix()).toBeNull()
   await load()
   field('current').click()

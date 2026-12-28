@@ -56,7 +56,9 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     status()
   }
 
+  let displayed
   function showAddress(point) {
+    displayed = markerAddress(point)
     bar.value = point.bar
     percent.value = percentOf(point)
   }
@@ -264,9 +266,10 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
   field('point').onsubmit = event => {
     event.preventDefault()
     try {
-      // Reuse the exact stored fraction when adjusting only the file
-      // time. Converting a tuplet to a percentage and back can round it.
-      const place = recording.markers.find(atAddress) ?? { bar: bar.valueAsNumber, position: percent.valueAsNumber / 100 }
+      // Keep the exact fraction for stored points and the selected beat.
+      // A tuplet may have a repeating decimal in the percentage field.
+      const place = recording.markers.find(atAddress) ?? (atAddress(displayed)
+        ? displayed : { bar: bar.valueAsNumber, position: percent.valueAsNumber / 100 })
       marker(markerAddress(place), seconds.valueAsNumber)
     } catch (problem) { report(problem) }
   }
@@ -327,6 +330,7 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     detach(resume)
     back.length = ahead.length = 0
     recording = null
+    displayed = undefined
     muted = false
     volume.value = initialVolume
     error.textContent = ''

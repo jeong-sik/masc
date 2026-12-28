@@ -1873,6 +1873,11 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
               view.Graphql_cable_passages.passage_line.envelope.subject_key)
+        ; Schema.field "verificationId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
+              Patchbay_signal.verification_id view.passage_line.envelope)
         ; Schema.field "channelId"
             ~doc:
               "The channel of the post, for a post that called the Keeper's \

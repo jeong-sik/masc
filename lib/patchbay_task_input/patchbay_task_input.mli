@@ -54,6 +54,9 @@ type intent = {
   owner : string option;
   goal_ids : links;
   revision_digest : string;
+  submission_verification_id : string option;
+  (** The verification opened by this submission. Older rows have [None].
+      This identity is independent of the semantic revision digest. *)
   canonical_details : string option;
   (** Private source content, omitted from public projections. *)
   causes : causal_root list;

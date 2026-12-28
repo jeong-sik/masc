@@ -55,7 +55,7 @@ let submitted ~actor ~task ~digest =
     {
       event_id = next_event_id "ev-submitted";
       task_id = task;
-      move = P.Submitted;
+      move = P.Submitted None;
       goals = P.Goals_linked [];
       revision_digest = digest;
       actor = Some actor;

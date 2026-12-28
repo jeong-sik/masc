@@ -121,3 +121,5 @@ val transition_log_event
   -> ?now:string
   -> unit
   -> Yojson.Safe.t
+(** A submission names its verification and, when it replaced a pending
+    verification, the ID it superseded. *)

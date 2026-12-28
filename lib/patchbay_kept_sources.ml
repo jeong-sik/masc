@@ -283,7 +283,7 @@ let prepare_patchbay_task_source config
           Patchbay_task_input.Awaiting_index
     in
     let row ~event_id ~task_id ~work ~actor ~owner ~goal_ids ~revision_digest
-        ~details =
+        ~submission_verification_id ~details =
       let input : Patchbay_task_input.intent =
         {
           event_id;
@@ -294,6 +294,7 @@ let prepare_patchbay_task_source config
           owner;
           goal_ids;
           revision_digest;
+          submission_verification_id;
           canonical_details = Some (Yojson.Safe.to_string details);
           causes = [];
           turn_ref = None;
@@ -305,10 +306,17 @@ let prepare_patchbay_task_source config
     | Workspace_hooks.Transition (Workspace_hooks.Task_moved m as move) ->
         (* The revision digest is taken over this JSON. *)
         let details = Workspace_task_observation.details_json move in
+        let submission_verification_id =
+          match m.action, m.to_status with
+          | Submit_for_verification, AwaitingVerification { verification_id; _ } ->
+              Some verification_id
+          | _ -> None
+        in
         row
           ~event_id:(Patchbay_routing.next_event_id ~prefix:"task")
           ~task_id:m.task_id
           ~work:(Patchbay_task_input.move m.action)
+          ~submission_verification_id
           ~actor:(named (Some m.agent_name))
             (* The owner is the one this move committed. A later move of the
                Task may have changed the backlog before this one is routed. *)
@@ -324,6 +332,7 @@ let prepare_patchbay_task_source config
         row
           ~event_id:(Patchbay_routing.next_event_id ~prefix:"task")
           ~task_id:task.id ~work:Patchbay_task_input.Created
+          ~submission_verification_id:None
           ~actor:(named task.created_by) ~owner:None
             (* The creation names the Goal it linked, so the registry is not
                read. *)
@@ -365,6 +374,7 @@ let prepare_patchbay_task_source config
            only while the Task awaits that verification, and a resubmission
            opens a new one. So its id names this event and its revision. *)
         row ~event_id:verification_id ~task_id ~work
+          ~submission_verification_id:None
           ~actor:(Some (Masc_domain.completion_authority_actor authority))
           ~owner:(Some producer)
           ~goal_ids:(links_now ~task_id)
@@ -387,6 +397,7 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
   let fact =
     Patchbay_producer.of_task_work ~event_id:input.event_id
       ~task_id:input.task_id ~work:input.work ~goals
+      ~submission_verification_id:input.submission_verification_id
       ~revision_digest:input.revision_digest ~actor:input.actor
   in
   route_kept_row ~config ~happened_at:input.observed_at ?rejection

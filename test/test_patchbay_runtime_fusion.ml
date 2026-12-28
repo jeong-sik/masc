@@ -673,6 +673,7 @@ let test_a_panel_receives_only_the_rejection_named_by_the_verdict () =
     let event =
       Producer.of_task_work ~event_id:input.event_id ~task_id:input.task_id
         ~work:input.work ~goals:(Producer.Goals_linked [])
+        ~submission_verification_id:input.submission_verification_id
         ~revision_digest:input.revision_digest ~actor:input.actor
       |> Producer.envelope
     in

@@ -30,9 +30,8 @@ let test_patchbay_same_count_replacement () =
   Alcotest.(check int) "same size" count (registered ());
   Alcotest.(check string) "replacement" "WIKI" (category ())
 
-(* The record keeps the channel of a post that called the owner, so its line
-   can say which channel it came from. *)
-let test_patchbay_passage_names_the_channel () =
+(* Passage queries can correlate a delivery with the originating record. *)
+let test_patchbay_passage_names_its_source_record () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
   let from_jack = "keeper:desk.out.owner_mention" in
@@ -58,24 +57,44 @@ let test_patchbay_passage_names_the_channel () =
   in
   ok_or_fail "append"
     (Masc.Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config) line);
-  let newest =
+  let submission =
+    Patchbay_producer.envelope
+      (Task_moved { event_id = "separate-event-id"; task_id = "task-1"
+       ; move = Submitted (Some "verification-1"); goals = Goals_linked []
+       ; revision_digest = "separate-content-revision"; actor = Some "author" })
+  in
+  let task_end = ok_or_fail "task jack"
+      (Patchbay_first_class.parse_out_jack "domain:tasks.out.task_submitted") in
+  ok_or_fail "append submission"
+    (Masc.Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config)
+       { line with cable_id = "submitted"; ends = { ends with from_end = task_end }
+       ; envelope = submission });
+  let data =
     exec_ok ~config
       {|{
-          patchbayCablePassages(patchId: "calls", cableId: "owner-called",
+          calls: patchbayCablePassages(patchId: "calls", cableId: "owner-called",
             fromJack: "keeper:desk.out.owner_mention", toJack: "keeper:desk.in.inbox", limit: 5) {
-            ... on PatchbayCablePassageLines { newest { subjectKey channelId } }
+            ... on PatchbayCablePassageLines { newest { subjectKey channelId verificationId } }
+          }
+          submitted: patchbayCablePassages(patchId: "calls", cableId: "submitted",
+            fromJack: "domain:tasks.out.task_submitted", toJack: "keeper:desk.in.inbox", limit: 5) {
+            ... on PatchbayCablePassageLines { newest { subjectKey channelId verificationId } }
           }
         }|}
-    |> member "data" |> member "patchbayCablePassages" |> member "newest" |> to_list
+    |> member "data"
   in
-  Alcotest.(check (list (pair string (option string))))
-    "the post and its channel"
-    [ ("post-1", Some "C0123456789") ]
-    (List.map
-       (fun row ->
+  let records key =
+    data |> member key |> member "newest" |> to_list
+    |> List.map (fun row ->
          ( row |> member "subjectKey" |> to_string
-         , row |> member "channelId" |> to_string_option ))
-       newest)
+         , row |> member "channelId" |> to_string_option
+         , row |> member "verificationId" |> to_string_option ))
+  in
+  let record_list = Alcotest.(list (triple string (option string) (option string))) in
+  Alcotest.check record_list "the post and its channel"
+    [ ("post-1", Some "C0123456789", None) ] (records "calls");
+  Alcotest.check record_list "the Task and exact verification"
+    [ ("task-1", None, Some "verification-1") ] (records "submitted")
 
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
        patches, availableTools and goalThroughput. *)
@@ -1218,8 +1237,8 @@ let suites =
   [ ( "patchbay view"
     , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"
             `Quick test_patchbay_query
-      ; test_case "a passage line names the channel of the post that called the owner"
-            `Quick test_patchbay_passage_names_the_channel
+      ; test_case "a passage line names the originating channel or verification"
+            `Quick test_patchbay_passage_names_its_source_record
       ; test_case "patchbay reads a replaced tool at the same registry size"
             `Quick test_patchbay_same_count_replacement
       ; test_case "Query.patchbay availableAddons visibility"

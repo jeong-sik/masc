@@ -304,13 +304,15 @@ let test_a_walk_keeps_only_the_verdict_reason () =
   let input : Input.intent =
     { event_id; observed_at = 1.; task_id; work = Rejected producer
     ; actor = Some judge; owner = Some producer; goal_ids = Known []
-    ; revision_digest = event_id; canonical_details = Some (Yojson.Safe.to_string details)
+    ; revision_digest = event_id; submission_verification_id = None
+    ; canonical_details = Some (Yojson.Safe.to_string details)
     ; causes = []; turn_ref = None }
   in
   let _, row = Input.record ~sequence:1 input Input.empty in
   let rejection = Input.rejection row |> Result.get_ok in
   let event =
     Patchbay_producer.of_task_work ~event_id ~task_id ~work:input.work
+      ~submission_verification_id:input.submission_verification_id
       ~goals:(Patchbay_producer.Goals_linked []) ~revision_digest:event_id ~actor:input.actor
     |> Patchbay_producer.envelope
   in

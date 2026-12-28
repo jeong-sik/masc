@@ -1594,7 +1594,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
          {
            event_id = "e-sub-a";
            task_id = "t-1";
-           move = Patchbay_producer.Submitted;
+           move = Patchbay_producer.Submitted None;
            goals = Patchbay_producer.Goals_linked [];
            revision_digest = "rev-1";
            actor = Some "alice";
@@ -1610,7 +1610,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
          {
            event_id = "e-sub-s";
            task_id = "t-2";
-           move = Patchbay_producer.Submitted;
+           move = Patchbay_producer.Submitted None;
            goals = Patchbay_producer.Goals_linked [];
            revision_digest = "rev-1";
            actor = Some "solo";

@@ -3,7 +3,7 @@ module S = Patchbay_signal
 
 type task_move =
   | Created
-  | Submitted
+  | Submitted of string option
   | Transitioned of S.task_transition
 
 type task_goals =
@@ -138,7 +138,7 @@ let task_voice move =
   let fact =
     match move with
     | Created -> S.Task_created
-    | Submitted -> S.Task_submitted
+    | Submitted _ -> S.Task_submitted
     | Transitioned transition -> S.Task_transitioned transition
   in
   (FC.Mod_tasks, fact)
@@ -247,6 +247,12 @@ let goal_pointers goals ~revision_digest =
 let envelope : t -> S.trigger_envelope = function
   | Task_moved { event_id; task_id; move; goals; revision_digest; actor } ->
       let source, fact = task_voice move in
+      let verification =
+        match move with
+        | Submitted (Some id) ->
+            [ pointer FC.Verification_ref ~id ~revision_digest:id ]
+        | Created | Submitted None | Transitioned _ -> []
+      in
       {
         event_id;
         source;
@@ -254,7 +260,7 @@ let envelope : t -> S.trigger_envelope = function
         fact;
         refs =
           pointer FC.Task_ref ~id:task_id ~revision_digest
-          :: goal_pointers goals ~revision_digest;
+          :: (verification @ goal_pointers goals ~revision_digest);
         actor;
       }
   | Verdict_given
@@ -454,7 +460,7 @@ let goal_links : t -> S.goal_links = function
       S.Goal_links_read
 
 let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
-    ~revision_digest ~actor =
+    ~submission_verification_id ~revision_digest ~actor =
   let moved move =
     Task_moved { event_id; task_id; move; goals; revision_digest; actor }
   in
@@ -473,7 +479,7 @@ let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
   in
   match work with
   | Created -> moved Created
-  | Submitted -> moved Submitted
+  | Submitted -> moved (Submitted submission_verification_id)
   | Completed -> moved (Transitioned S.Task_done)
   | Claimed -> moved (Transitioned S.Task_claimed)
   | Started -> moved (Transitioned S.Task_started)
@@ -485,7 +491,7 @@ let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
       decided producer S.Verdict_rejected (Some progress)
 
 let task_moves =
-  Created :: Submitted
+  Created :: Submitted None
   :: List.map
        (fun transition -> Transitioned transition)
        [

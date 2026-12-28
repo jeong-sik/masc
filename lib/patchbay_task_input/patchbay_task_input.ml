@@ -58,7 +58,9 @@ let links_of_yojson = function
 type intent = {
   event_id : string; observed_at : float; task_id : string; work : work;
   actor : string option; owner : string option; goal_ids : links;
-  revision_digest : string; canonical_details : string option [@default None];
+  revision_digest : string;
+  submission_verification_id : string option [@default None];
+  canonical_details : string option [@default None];
   causes : causal_root list; turn_ref : string option;
 } [@@deriving yojson, show]
 (* The key a rejection that named flaws writes its progress under, in the
@@ -245,6 +247,9 @@ let of_yojson json =
     let i = row.input in
     row.sequence > 0 && Result.is_ok (evidence i)
     && text i.event_id && text i.task_id && text i.revision_digest
+    && (match i.submission_verification_id with
+        | None -> true
+        | Some id -> i.work = Submitted && text id && String.equal id (String.trim id))
     && Float.is_finite i.observed_at && Option.fold ~none:true ~some:text i.actor
     && Option.fold ~none:true ~some:text i.owner && Option.fold ~none:true ~some:text i.turn_ref
     && (match i.goal_ids with

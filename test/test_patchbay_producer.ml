@@ -99,7 +99,7 @@ let producers : P.t list =
   in
   task ~goal_ids:[ "g1" ] P.Created
   :: List.map (task ~goal_ids:[])
-       (P.Created :: P.Submitted
+       (P.Created :: P.Submitted None
        :: List.map
             (fun transition -> P.Transitioned transition)
             S.[ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
@@ -548,7 +548,7 @@ let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
          {
            event_id = "ev-submitted";
            task_id = "task-1";
-           move = P.Submitted;
+           move = P.Submitted None;
            goals = P.Goals_linked goal_ids;
            revision_digest = "rev-1";
            actor = Some "k";

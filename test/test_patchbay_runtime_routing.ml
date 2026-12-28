@@ -219,8 +219,8 @@ let test_verdict_event_is_named_by_its_verification () =
     [
       ( verification_id,
         "low",
-        Printf.sprintf "Task %s was approved in verification by judge-9."
-          task_id );
+        Printf.sprintf "Task %s was approved in verification by judge-9 (verification_id %s)."
+          task_id verification_id );
     ]
     (queued_events ~config "lead")
 
@@ -269,15 +269,16 @@ let test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped () =
   let rejected verification_id =
     ( verification_id,
       "low",
-      Printf.sprintf "Task %s was rejected in verification by judge-9." task_id )
+      Printf.sprintf "Task %s was rejected in verification by judge-9 (verification_id %s)."
+        task_id verification_id )
   in
   let did_not_shrink verification_id =
     ( verification_id,
       "low",
       Printf.sprintf
         "Task %s was rejected in verification by judge-9, and its flaws did \
-         not shrink."
-        task_id )
+         not shrink (verification_id %s)."
+        task_id verification_id )
   in
   match verifications with
   | [ without_flaws; first; shrunk; stopped ] ->
@@ -451,11 +452,11 @@ let test_every_fact_reads_as_work () =
     ; (S.Verification_verdict
          { verdict = S.Verdict_approved; producer = Some "ana"; flaw_progress = None },
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-1") ],
-       Some "judge", "Task task-1 was approved in verification by judge.")
+       Some "judge", "Task task-1 was approved in verification by judge (verification_id vrf-1).")
     ; (S.Verification_verdict
          { verdict = S.Verdict_rejected; producer = None; flaw_progress = None },
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-2") ],
-       Some "judge", "Task task-1 was rejected in verification by judge.")
+       Some "judge", "Task task-1 was rejected in verification by judge (verification_id vrf-2).")
     ; (S.Verification_verdict
          {
            verdict = S.Verdict_rejected;
@@ -463,7 +464,7 @@ let test_every_fact_reads_as_work () =
            flaw_progress = Some S.Flaw_progress.Shrunk;
          },
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-3") ],
-       Some "judge", "Task task-1 was rejected in verification by judge.")
+       Some "judge", "Task task-1 was rejected in verification by judge (verification_id vrf-3).")
     ; (S.Verification_verdict
          {
            verdict = S.Verdict_rejected;
@@ -473,7 +474,7 @@ let test_every_fact_reads_as_work () =
        "task-1", [ (FC.Task_ref, "task-1"); (FC.Verification_ref, "vrf-4") ],
        Some "judge",
        "Task task-1 was rejected in verification by judge, and its flaws did \
-        not shrink.")
+        not shrink (verification_id vrf-4).")
     ]
     @ List.map
         (fun (phase, words) ->

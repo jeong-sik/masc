@@ -435,7 +435,6 @@ let produced_ref_kinds = function
   | Out_utility_fire
   | Out_switch_branch _ ->
       all_payload_ref_kinds
-  | Out_task_submitted
   | Out_task_created
   | Out_task_claimed
   | Out_task_started
@@ -445,7 +444,7 @@ let produced_ref_kinds = function
   | Out_approval_approved
   | Out_approval_rejected ->
       [ Task_ref; Goal_ref ]
-  | Out_verdict_approved | Out_verdict_rejected | Out_verdict_stopped ->
+  | Out_task_submitted | Out_verdict_approved | Out_verdict_rejected | Out_verdict_stopped ->
       [ Verification_ref; Task_ref; Goal_ref ]
   | Out_goal_phase_changed
   | Out_goal_executing

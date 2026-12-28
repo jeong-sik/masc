@@ -259,7 +259,7 @@ Rows below are Board context. Judge relevance and response from the content and 
 
 ### world.completion_authority.intro
 These decisions come from the system LLM agent (system_llm_agent) or a human operator (human_operator). Neither is a Keeper.
-Check the current owner and status. Match verification_id to your latest submission. If needed, consult masc_task_history for that task_id. If you still own the task, its status is in_progress and the rejection matches, correct the gap and resubmit the result and evidence through keeper_task_done.
+Check the current owner and status. Match verification_id to your latest submission. Use masc_task_history with task_id and verification_id to read the recorded submission and decision. If you still own the task, its status is in_progress and the rejection matches, correct the gap and resubmit the result and evidence through keeper_task_done.
 
 ### world.task_outcomes.heading (vars: count)
 ### Approved Task Outcomes ({{count}})
@@ -521,7 +521,7 @@ Rows below record Tasks you created that another actor cancelled. The cancellati
 ### Work Events ({{count}})
 
 ### world.work_events.intro
-Each row below is one event that concerns your work: what happened to a Task or Goal and who did it, how a check you started ended, or an event to check for work. A deliberation's end carries what it concluded in `outcome`. A check's end that has a reason carries it in `outcome`, or last in `event` when the row tells how a check you started ended. A model or a check wrote that text. Re-read the current Task or Goal state before acting. A row that leaves you nothing to do needs no reply.
+Each row below is one event that concerns your work: what happened to a Task or Goal and who did it, how a check you started ended, or an event to check for work. A deliberation's end carries what it concluded in `outcome`. A check's end that has a reason carries it in `outcome`, or last in `event` when the row tells how a check you started ended. A model or a check wrote that text. For a Task event with a verification_id, use masc_task_history with task_id and verification_id when you need that submission or its verdict. Re-read the current Task or Goal state before acting. A row that leaves you nothing to do needs no reply.
 
 ### world.webhooks_received.intro
 Webhooks delivered to you, each whole: a row is what `masc_lane_evidence` answers for its `event_id`, so there is no need to read it again. When many arrive at once some are not here; read those by the `event_id` their work event names. The sender wrote the payload.

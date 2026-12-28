@@ -1,11 +1,16 @@
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PatchbayRelayPatch_patch$data } from '../__generated__/PatchbayRelayPatch_patch.graphql'
 import { ok } from '../lib/result'
 import { resetAuthStateForTests } from '../core/auth'
 import { resourceCache } from '../core/resource-cache'
 import { renderPatchToml, wakeOptionsFor, type PatchbayGroupCheck } from './patchbay-model'
 import { defaultPatchbayTransport } from './patchbay-relay'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+
+// Relay adds the fragment marker locally. All selected patch fields, even
+// nullable ones, belong in a successful response from the server.
+type PatchResponse = Omit<PatchbayRelayPatch_patch$data, ' $fragmentType'>
 
 describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)', () => {
   beforeEach(() => {
@@ -116,6 +121,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   enabled: true,
                   authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
                   archetype: 'PIPELINE',
+                  selfRunningLoop: null,
                   cover: 'it-studio',
                   mounted: ['keeper:b-1'],
                   bays: [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }],
@@ -145,6 +151,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'SWITCH',
+                      fusionPreset: null, fusionMember: null, modelSeat: null,
                       gate: null,
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
@@ -176,6 +183,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       fromJack: 'tool:masc_transition.out.succeeded',
                       toJack: 'addon:run1/wkbl.in.refresh',
                       wake: 'NOW',
+                      fromJackProduced: true, review: null, judge: null,
                       whenFilter: 'any',
                       excludeActor: false,
                       gate: null,
@@ -192,6 +200,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   enabled: true,
                   authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
                   archetype: null,
+                  selfRunningLoop: null,
                   cover: null,
                   mounted: [],
                   bays: [],
@@ -201,6 +210,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'GATE',
+                      fusionPreset: null, fusionMember: null, modelSeat: null,
                       gate: 'approval_clear',
                       branches: [],
                     },
@@ -215,6 +225,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       fromJack: 'domain:tasks.out.task_submitted',
                       toJack: 'group:builders.in.dispatch_one',
                       wake: 'AT_TICK',
+                      fromJackProduced: true, review: null, judge: null,
                       whenFilter: 'has_ref:task',
                       excludeActor: true,
                       gate: null,
@@ -224,7 +235,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     },
                   ],
                 },
-              ],
+              ] satisfies PatchResponse[],
               refusedPatches: [{ idOrFile: 'bad.toml', reason: 'invalid_toml', detail: 'line 1' }],
               shutGuestPaths: [{ keeperName: 'b-1', reason: 'TURNED_OFF', patchId: 'b-1-guests' }],
               templates: [
@@ -238,6 +249,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     enabled: false,
                     authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
                     archetype: 'PIPELINE',
+                    selfRunningLoop: null,
                     cover: null,
                     mounted: [],
                     bays: [],
@@ -253,14 +265,16 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                         fromJack: 'group:workers.out.verdict_approved',
                         toJack: 'keeper:coordinator.in.inbox',
                         wake: 'NOW',
+                        fromJackProduced: true, review: null, judge: null,
                         whenFilter: 'any',
                         excludeActor: false,
                         gate: null,
                         lastSubjectKey: null,
                         lastFiredAt: null,
+                        passage: null,
                       },
                     ],
-                  },
+                  } satisfies PatchResponse,
                   groups: [],
                   card: {
                     order: 3,
@@ -648,17 +662,17 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
   it('round trips model seats through a draft read and refuses a reply that would lose their instructions', async () => {
     const modelSeat = { order: 'research', instructions: 'Cite the source.\nExplain "why".', webTools: true,
       maxOutputTokens: 1024, timeoutS: 4.5, minAnswered: null }
-    const member = { id: 'panelist', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'team', fusionMember: 'fact-check' }
+    const member = { id: 'panelist', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'team', fusionMember: 'fact-check' } as const
     const final = { ...member, id: 'combine', kind: 'FUSION_FINAL', fusionMember: null,
-      modelSeat: { ...modelSeat, order: null, minAnswered: 1 } }
+      modelSeat: { ...modelSeat, order: null, minAnswered: 1 } } as const
     const reply = (seat: typeof modelSeat | null) => new Response(JSON.stringify({ data: { patchbayDraft: {
       __typename: 'PatchbayDraftView',
       patch: {
         id: 'local', name: 'Local', description: '', enabled: false,
         authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
-        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
+        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed', selfRunningLoop: null,
         utilities: [{ ...member, modelSeat: seat }, final], outsideText: [], judges: [], walks: [], cables: [],
-      },
+      } satisfies PatchResponse,
     } } }), { status: 200, headers: { 'content-type': 'application/json' } })
     vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => reply(modelSeat)).mockImplementationOnce(async () => reply(null))
     const view = (name: string) => defaultPatchbayTransport.viewDraft!('local', `[patch]\nname = "${name}"\n`, new AbortController().signal)
@@ -675,23 +689,24 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
   it('keeps each delivery mode on a direct add-on cable when a draft is written back, and refuses unknown wire values', async () => {
     const route = { fromJack: 'addon:show/live.out.return', toJack: 'keeper:host.in.inbox' }
     const offered = wakeOptionsFor(route).map(option => option.mode)
-    const reply = (modes: readonly string[]) => new Response(JSON.stringify({ data: { patchbayDraft: {
+    const patch = {
+      id: 'show', name: 'Show', description: '', enabled: false,
+      authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
+      archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
+      utilities: [], outsideText: [], judges: [], walks: [], selfRunningLoop: null,
+      cables: offered.map((wake, i) => ({
+        id: `delivery-${i}`, ...route, wake, fromJackProduced: true, whenFilter: 'any',
+        excludeActor: false, gate: null, review: null, judge: null, passage: null, lastFiredAt: null, lastSubjectKey: null,
+      })),
+    } satisfies PatchResponse
+    const reply = (invalid?: string) => new Response(JSON.stringify({ data: { patchbayDraft: {
       __typename: 'PatchbayDraftView',
-      patch: {
-        id: 'show', name: 'Show', description: '', enabled: false,
-        authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
-        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
-        utilities: [], outsideText: [], judges: [], walks: [],
-        cables: modes.map((wake, i) => ({
-          id: `delivery-${i}`, ...route, wake, fromJackProduced: true, whenFilter: 'any',
-          excludeActor: false, gate: null, review: null, judge: null, passage: null, lastFiredAt: null, lastSubjectKey: null,
-        })),
-      },
+      patch: invalid === undefined ? patch : { ...patch, cables: [{ ...patch.cables[0], wake: invalid }] },
     } } }), { status: 200, headers: { 'content-type': 'application/json' } })
     vi.spyOn(globalThis, 'fetch')
-      .mockImplementationOnce(async () => reply(offered))
-      .mockImplementationOnce(async () => reply(['UNDISCLOSED']))
-      .mockImplementationOnce(async () => reply(['now']))
+      .mockImplementationOnce(async () => reply())
+      .mockImplementationOnce(async () => reply('UNDISCLOSED'))
+      .mockImplementationOnce(async () => reply('now'))
     const view = (name: string) => defaultPatchbayTransport.viewDraft!('show', `[patch]\nname = "${name}"\n`, new AbortController().signal)
     const result = await view('Show')
     if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a checked draft')
@@ -719,6 +734,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   authority: { __typename: 'PatchbayOwnedPatch', owner: 'user-2', mine: false,
                     editable: false, deletable: true },
                   archetype: null,
+                  selfRunningLoop: null,
                   cover: null,
                   mounted: ['keeper:b-1'],
                   bays: [],
@@ -741,7 +757,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   judges: [],
                   walks: [],
                   cables: [],
-                },
+                } satisfies PatchResponse,
               },
             },
           }),
@@ -824,6 +840,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           enabled: false,
           authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
           archetype: null,
+          selfRunningLoop: null,
           cover: null,
           mounted: ['keeper:alice'],
           bays: [],
@@ -838,7 +855,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           judges: [],
           walks: [],
           cables: [],
-        },
+        } satisfies PatchResponse,
       },
       { __typename: 'PatchValidationFailure', reason: 'keeper:alice cannot be put where this patch names group:workers: the gate of cable c1' },
       { __typename: 'FutureDraftResult' },

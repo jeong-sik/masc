@@ -14,3 +14,16 @@ type result_of_change = Saved | No_draft | Changed
 val replace :
   Design_studio_store.t -> design:string -> draft:int -> previous:t option -> t option -> now:float ->
   (result_of_change, string) result
+
+type sources = { view : t option; behavior : t option }
+
+val sources : sources Argument_shape.t
+val sources_json : sources -> Yojson.Safe.t
+val of_element :
+  Design_studio_store.db -> design:string -> draft:int -> mark:string -> (sources, string) result
+val linked_marks : Design_studio_store.db -> design:string -> draft:int -> (string list, string) result
+val replace_sources :
+  Design_studio_store.t -> design:string -> draft:int -> mark:string -> previous:sources -> sources ->
+  now:float -> (result_of_change, string) result
+(** The caller checks the mark against the measured path of this drawing.
+    Both roles change together or neither does. *)

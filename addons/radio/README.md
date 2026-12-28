@@ -865,8 +865,10 @@ removed or the station no longer provides the module, the screen disconnects.
 The optional bundle lives in [site/auto_scenes](site/auto_scenes). The
 private studio registers its routes together at startup. A package without
 the complete bundle offers only manual scenes. The director receives the
-current broadcast state and segment kind and selects a background. It
-cannot advance the station clock. The studio draws public captions and
+current broadcast state and segment kind and selects a background. The
+channel list and studio can check a recording's availability and whether
+its introduction is still eligible. Only playout restores missing audio
+copies or records a cut before the first note. The studio draws public captions and
 clips the current item at the earlier of its end and the programme boundary.
 The program screen receives no upcoming queue or script. Neither opening
 it nor switching scenes starts a public stream.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_radio_receiver_version as receiver
 from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from models import SegmentKind
+from station_breaks import Rotation, StationBreaks, StationClip
 from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT
 
 SEND = "/studio/publish?ch="
@@ -99,6 +101,69 @@ class LocalStudio(receiver.StationCase):
         self.at += 45
         self.assertIsNone((await (await self.local.get(PICTURE)).json())["title"])
         self.assertEqual([s["id"] for s in self.store.queued_segments("main")], [upcoming["id"]])
+
+    async def test_video_reads_leave_a_missing_audio_copy_for_playout_to_restore(self) -> None:
+        master = b"ID3" + bytes(512)
+        digest = hashlib.sha256(master).hexdigest()
+        (self.home / f"{digest}.mp3").write_bytes(master)
+        notice = StationClip("Notice", "Station ID", f"station-{digest}.mp3", 9, None)
+        theme = StationClip("Theme", "Intro", "station-theme.mp3", 37, 6, Rotation("original"))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [notice, theme], masters=self.home)
+        slot = self.store.enqueue_segment(
+            kind=SegmentKind.SPOT, speaker="station", title=notice.title, duration=notice.duration,
+            audio_file=notice.filename, now=self.at,
+        )
+        self.store.start_segment(slot["id"], self.at)
+        cached = self.store.audio_dir / notice.filename
+        self.assertFalse(cached.exists())
+        self.assertEqual((await (await self.local.get(PICTURE)).json())["title"], notice.title)
+        directory = await (await self.local.get("/station")).json()
+        self.assertEqual(next(c for c in directory["channels"] if c["id"] == "main")["playing_id"], slot["id"])
+        self.assertEqual((await (await self.local.get(STATUS)).json())["programme"]["title"], notice.title)
+        publisher = await self.connect(SEND + "main")
+        self.assertEqual((await publisher.receive_json())["programme"]["title"], notice.title)
+        self.assertFalse(cached.exists())
+        self.assertEqual(self.air.public_on_air("main")["playing"]["id"], slot["id"])
+        self.assertEqual(cached.read_bytes(), master)
+
+    async def test_a_picture_does_not_cut_an_intro_when_the_song_is_no_longer_eligible(self) -> None:
+        config = self.config.station_path
+        assert config is not None
+        config.write_text(config.read_text().replace("[station]", "[station]\nsong_cooldown_hours = 1"))
+        self.config.reload_strict()
+        notice = StationClip("Notice", "Station ID", "station-notice.mp3", 9, None)
+        theme = StationClip("Theme", "Intro", "station-theme.mp3", 37, 6, Rotation("original"))
+        (self.store.audio_dir / theme.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [notice, theme])
+
+        def introduce(at: float) -> str:
+            slot = self.store.enqueue_segment(
+                kind=SegmentKind.SPOT, speaker="station", title=theme.title, duration=theme.duration,
+                audio_file=theme.filename, now=at,
+            )
+            started = self.store.start_segment(slot["id"], at)
+            assert started is not None and theme.music_after is not None
+            self.store.record_station_play(started, theme.rotation.kind, None, None)
+            self.store.record_interlude(slot["id"], at + theme.music_after)
+            return slot["id"]
+
+        previous_start = self.at - 60
+        first = introduce(previous_start)
+        self.store.finish_segment(first, now=previous_start + theme.duration)
+        repeated = introduce(self.at)
+        self.at += 1
+        self.air.reconcile_on_boot()
+        # A recovered intro needs a rotation check. Video can see the refusal,
+        # but only the audio path can commit its cutoff to the playing row.
+        changes = self.store.db.total_changes
+        self.assertIsNone((await (await self.local.get(PICTURE)).json())["title"])
+        directory = await (await self.local.get("/station")).json()
+        self.assertIsNone(next(c for c in directory["channels"] if c["id"] == "main")["playing_id"])
+        self.assertIsNone((await (await self.local.get(STATUS)).json())["programme"]["title"])
+        self.assertEqual(self.store.db.total_changes, changes)
+        self.assertFalse(self.store.interlude_cut_before_music(repeated))
+        self.assertIsNone(self.air.public_on_air("main")["playing"])
+        self.assertTrue(self.store.interlude_cut_before_music(repeated))
 
     async def test_absent_or_incomplete_scene_bundle_keeps_manual_publishing(self) -> None:
         for omitted in ("auto_scenes", "booth.mjs"):

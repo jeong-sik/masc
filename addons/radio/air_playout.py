@@ -208,7 +208,7 @@ class AirPlayoutMixin(StationTiming):
         ) else None)
         return programme_identity(ch.id, show.title if show else None, start, end, host, booking)
 
-    def _permitted_interlude(self, ch: ChannelConfig, seg: dict, now: float) -> bool:
+    def _permitted_interlude(self, ch: ChannelConfig, seg: dict, now: float, *, observe: bool) -> bool:
         st = self.config.station
         cue = self.music.library.get(seg["audio_file"])
         if cue and cue.kind is MusicKind.GAP:
@@ -226,12 +226,16 @@ class AirPlayoutMixin(StationTiming):
             if now < onset and self.store.heard_song(seg["id"]) is None:
                 history = used_in_rotation(self.store, st, self.breaks, ch.id, onset, heard_through=now)
                 if seg["audio_file"] in history.originals or master in history.originals:
-                    self.store.cut_before_music(seg["id"], now)
+                    if not observe:
+                        self.store.cut_before_music(seg["id"], now)
                     return False
-        self._station_intros[ch.id] = seg["id"], st.revision
+        # A monitor must also leave a successful check for playout to make.
+        if not observe:
+            self._station_intros[ch.id] = seg["id"], st.revision
         return True
 
-    def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
+    def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
+                              *, observe: bool = False) -> bool:
         if key is None:
             return False
         if seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING:
@@ -243,7 +247,7 @@ class AirPlayoutMixin(StationTiming):
                 and play[2] is not PlayPurpose.FALLBACK
             )
             if ((is_reel_clip or (cue and cue.kind is MusicKind.GAP))
-                    and not self._permitted_interlude(ch, seg, now)):
+                    and not self._permitted_interlude(ch, seg, now, observe=observe)):
                 return False
         if seg["programme_key"] is not None:
             return seg["programme_key"] == key
@@ -253,8 +257,9 @@ class AirPlayoutMixin(StationTiming):
         return not ((ch.shows and seg["created_at"] < start) or seg["is_panel"]
                     or ((ch.shows or ch.default_host or host) and seg["speaker"] not in (host, "station", None)))
 
-    def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
-        if not self._belongs_to_programme(seg, ch, key, now):
+    def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
+                           *, observe: bool = False) -> bool:
+        if not self._belongs_to_programme(seg, ch, key, now, observe=observe):
             return False
         if seg["status"] == SegmentStatus.QUEUED:
             if seg["created_at"] < self.store.queue_cutoff(now) or not self.scripts.can_queue(seg["id"], now):
@@ -334,7 +339,7 @@ class AirPlayoutMixin(StationTiming):
     def _scheduled_segment(self, ch: ChannelConfig, now: float, *, observe: bool = False) -> dict | None:
         cur = self.store.current_segment(ch.id)
         if (playing_at(cur, now) and self._audio_ready(cur, observe=observe)
-                and self._matches_programme(cur, ch, self._programme_key(ch, now), now)):
+                and self._matches_programme(cur, ch, self._programme_key(ch, now), now, observe=observe)):
             return cur
         return None
 

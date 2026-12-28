@@ -168,19 +168,38 @@ describe('Runtime → Prompts', () => {
     const server = serve([prompt('keeper'), { ...savedPrompt('judge.effect', 'review this action'), category: 'judge' }],
       () => jsonResponse({}))
     clock = stillClock()
-    renderInShell(html`
-      <${PromptsTab} title="공유 프롬프트" linkedPrompt="judge.effect" />
-      <${SavedPromptPreview} promptKey="judge.effect" />
-      <${SavedPromptPreview} promptKey="removed.prompt" />
-    `, { container })
+    await act(async () => {
+      renderInShell(html`
+        <${PromptsTab} title="공유 프롬프트" linkedPrompt="judge.effect" />
+        <${SavedPromptPreview} promptKey="judge.effect" />
+        <${SavedPromptPreview} promptKey="removed.prompt" />
+      `, { container })
+    })
     await vi.waitFor(() => expect(editor()?.value).toBe('review this action'))
-    await type('draft for the next review')
+    await act(() => type('draft for the next review'))
     expect(editor()?.value).toBe('draft for the next review')
     expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
-    await pick('keeper')
+    await act(() => pick('keeper'))
     expect(editor()?.value).toBe(DEFAULT_TEXT)
     expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
     expect(server.writes).toEqual([])
+  })
+
+  it('drops the saved preview and explains lost access without reading the catalog again', async () => {
+    const server = serve([prompt('judge.effect', { effective: 'visible to members' })], () => jsonResponse({}))
+    clock = stillClock()
+    await act(async () => {
+      renderInShell(html`<${SavedPromptPreview} promptKey="judge.effect" />`, { container })
+    })
+    const view = within(container)
+    await vi.waitFor(() => expect(view.getByTestId('saved-prompt-preview').textContent).toBe('visible to members'))
+    await act(async () => {
+      authSession.value = makePlayerSession()
+      bumpSessionEpoch()
+    })
+    await vi.waitFor(() => expect(view.getByRole('status').textContent).toContain('권한'))
+    expect(view.queryByText('visible to members')).toBeNull()
+    expect(server.listReads()).toBe(1)
   })
 
   it('does not open the wrong editor when a prompt link no longer resolves', async () => {

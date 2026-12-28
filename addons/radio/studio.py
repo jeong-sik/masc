@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import TypeGuard
@@ -19,7 +20,38 @@ FILES = MappingProxyType({
     "/studio/art.js": ("studio_art.js", "application/javascript"),
     "/studio/clip.js": ("studio_clip.js", "application/javascript"),
     "/studio/console.js": ("studio.js", "application/javascript"),
+    "/studio/frame.mjs": ("studio_frame.mjs", "application/javascript"),
+    "/studio/sources.mjs": ("studio_sources.mjs", "application/javascript"),
 })
+
+# This bundle is optional. Only its own fixed paths are mounted, never a
+# directory listing or a path supplied by a browser.
+PROGRAM = "/studio/program"
+AUTO_SCENES = MappingProxyType({
+    PROGRAM: ("auto_scenes/screen.html", "text/html"),
+    "/studio/auto/screen.css": ("auto_scenes/screen.css", "text/css"),
+    "/studio/auto/screen.mjs": ("auto_scenes/screen.mjs", "application/javascript"),
+    "/studio/auto/director.mjs": ("auto_scenes/director.mjs", "application/javascript"),
+    "/studio/auto/booth.mjs": ("auto_scenes/booth.mjs", "application/javascript"),
+})
+LOG = logging.getLogger("radio.studio")
+
+
+def _auto_bundle(file: Callable[[str], bytes | None]) -> Mapping[str, tuple[bytes, str]]:
+    """A partial installation must not break the console or offer a dead link."""
+    assets: dict[str, tuple[bytes, str]] = {}
+    try:
+        for path, (name, mime) in AUTO_SCENES.items():
+            body = file(name)
+            if body:
+                assets[path] = (body, mime)
+    except OSError as exc:
+        LOG.warning("Automatic scenes unavailable: %s", exc)
+        return {}
+    if assets and len(assets) != len(AUTO_SCENES):
+        LOG.warning("Incomplete automatic scenes bundle, missing %s", AUTO_SCENES.keys() - assets.keys())
+        return {}
+    return MappingProxyType(assets)
 
 
 def _record(value: object) -> TypeGuard[Mapping[str, object]]:
@@ -51,6 +83,7 @@ def programme(
     start = slot.get("started_at") if playing else cue.get("started")
     end = slot.get("ends_at") if playing else cue.get("until")
     deadlines = [n for n in (end, show.get("end")) if isinstance(n, (int, float))]
+    until = min(deadlines, default=None)
     state = "live" if slot else air["state"]
     return Programme({
         "station": name,
@@ -67,10 +100,11 @@ def programme(
         "byline": (track.get("artist") or playing.get("speaker")) if playing else cue.get("subtitle"),
         "start": start,
         "end": end,
+        "until": until,
         "next": [{"title": item.get("title"), "kind": item.get("kind"), "duration": item.get("duration")}
                  for item in queue if _record(item)] if _list(queue) else [],
         "next_show": _fields(air.get("next_show")).get("title"),
-    }, min(deadlines, default=None))
+    }, until)
 
 
 def install(
@@ -84,6 +118,7 @@ def install(
     clock: Callable[[], float],
 ) -> Studios:
     studios = Studios(read, clock)
+    automatic = _auto_bundle(file)
 
     def require_local(request: web.Request) -> None:
         if not direct(request):
@@ -91,6 +126,11 @@ def install(
 
     async def serve(request: web.Request) -> web.Response:
         require_local(request)
+        if request.path in automatic:
+            if request.path == PROGRAM:
+                screen_channel(request)
+            content, mime = automatic[request.path]
+            return web.Response(body=content, content_type=mime, charset="utf-8")
         filename, mime = FILES[request.path]
         body = await asyncio.to_thread(file, filename)
         if body is None:
@@ -105,7 +145,23 @@ def install(
             "programme": read(channel).fields,
             "occupied": room is not None,
             "viewers": room.confirmed if room else 0,
+            "auto_scenes": bool(automatic),
         })
+
+    def screen_channel(request: web.Request) -> str:
+        channels = request.query.getall("ch", [])
+        if len(channels) != 1:
+            raise web.HTTPBadRequest(text="Choose one channel")
+        return resolve(slug(channels[0], "ch"))
+
+    async def now_playing(request: web.Request) -> web.Response:
+        require_local(request)
+        current = read(screen_channel(request)).fields
+        # No queue, operational state, listener information or scripts.
+        return web.json_response({key: current[key] for key in (
+            "station", "channel", "name", "programme", "host", "state", "now",
+            "kind", "title", "byline", "start", "end", "until",
+        )})
 
     async def connect(request: web.Request) -> web.WebSocketResponse:
         require_local(request)
@@ -114,8 +170,10 @@ def install(
         channel = resolve(slug(request.query.get("ch", ""), "ch"))
         return await studios.connect(request, channel, publish=request.path == "/studio/publish")
 
-    for path in FILES:
+    for path in (*FILES, *automatic):
         app.router.add_get(path, serve)
+    if automatic:
+        app.router.add_get(PROGRAM + "/now", now_playing)
     app.router.add_get("/studio/status", status)
     app.router.add_get("/studio/publish", connect, allow_head=False)
     app.router.add_get("/studio/watch", connect, allow_head=False)

@@ -447,6 +447,11 @@
   }
 
   function compose(surface, scene) {
+    // An attached scene owns both layers. It has no reference to the
+    // station or to the cached title layer drawn over it.
+    if (typeof scene?.still === "function" && typeof scene.motion === "function") {
+      return { scene, still: layer(surface, scene.still), motion: scene.motion };
+    }
     switch (scene) {
       case "rain": return { scene, still: layer(surface, nightCity), motion: drizzle };
       case "tide": return { scene, still: layer(surface, headlands), motion: ebb };

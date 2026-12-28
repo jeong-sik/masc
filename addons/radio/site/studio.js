@@ -1,15 +1,12 @@
-(() => {
-  "use strict";
+import { airLabel, clearPicture, connectionMs, follow, paintFrame, programmeClock } from "./frame.mjs";
+import { scenePicker } from "./sources.mjs";
 
+(() => {
   const $ = id => document.getElementById(id);
   const channel = $("channel");
   const preview = $("preview").getContext("2d", { alpha: false });
   const output = $("output").getContext("2d", { alpha: false });
-  const scenes = Array.from(document.querySelectorAll("[data-scene]"));
-  const draw = window.RadioStudioArt.draw;
   const previewPeriod = 1000 / 24;
-  const pollMs = 1200;
-  const connectionMs = 8000;
   const jpegQuality = 0.83;
   const requested = new URLSearchParams(location.search).get("ch");
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -18,13 +15,11 @@
 
   // Selection and transmission have different lifetimes. Opening another
   // channel never moves a live sender or a partially recorded clip to it.
-  let scene = scenes.find(button => button.getAttribute("aria-pressed") === "true").dataset.scene;
+  let picker;
   let signal = null;
-  let programme = null;
-  let receivedAt = 0;
+  let clock = null;
   let busy = false;
   let clip;
-  let poll = 0;
   let reading = null;
   let disposed = false;
 
@@ -33,43 +28,56 @@
     return [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, "0")).join(":");
   };
 
-  function airLabel(state) {
-    switch (state) {
-      case "live": return t("On air", "방송 중");
-      case "waiting": return t("Between segments", "다음 순서 준비 중");
-      case "off_schedule": return t("Off schedule", "쉬는 시간");
-      case "off": return t("Off air", "방송 종료");
-      default: return t("Unavailable", "확인 불가");
-    }
-  }
-
-  function overlay(now) {
-    if (!programme) return null;
-    const p = programme;
-    const moment = p.now + (now - receivedAt) / 1000;
-    const expired = Number.isFinite(p.end) && moment >= p.end;
-    const state = expired ? "waiting" : p.state;
-    const title = state === "live" ? p.title : airLabel(state);
-    return {
-      station: p.station, channel: p.name, programme: p.programme || "",
-      title: title || p.programme || p.name,
-      byline: (state === "live" && p.byline) || p.host || "",
-      tag: state === "live" ? t("ON AIR", "방송 중") : "",
-      progress: !expired && Number.isFinite(p.start) && p.end > p.start
-        ? Math.max(0, Math.min(1, (moment - p.start) / (p.end - p.start))) : null,
-    };
-  }
-
-  function paint(context, choice, now) {
-    draw(context, choice, now / 1000, overlay(now));
-  }
-
+  // A missing or broken preview must never end a different live source.
+  // Retry a failed renderer only after the operator changes the selection.
+  let previewReady = false;
+  let failedPreview = false;
   let lastPreview = -Infinity;
-  function animate(now) {
-    if (now - lastPreview >= (motion.matches ? 1000 : previewPeriod)) {
-      paint(preview, scene, now);
-      lastPreview = now;
+
+  function updatePreview(now, data = null) {
+    const crossedCut = clock && lastPreview < clock.cut && now >= clock.cut;
+    lastPreview = now;
+    const frame = clock?.at(now);
+    if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
+    let scene = null;
+    if (frame && !failedPreview) {
+      try {
+        scene = picker.current.select(frame);
+        if (scene) paintFrame(preview, scene.plate, frame, motion.matches);
+      } catch {
+        failedPreview = true;
+        scene = null;
+      }
     }
+    if (!scene) clearPicture(preview);
+    picker.describe(scene);
+    $("preview-error").hidden = !frame || !!scene;
+    if (previewReady !== !!scene) {
+      previewReady = !!scene;
+      clip.ready(previewReady);
+      controls();
+    }
+  }
+
+  function sendPicture(choice, now) {
+    const frame = clock.at(now);
+    let scene;
+    try {
+      scene = choice.select(frame);
+      if (!scene) return false;
+      paintFrame(output, scene.plate, frame, motion.matches);
+    } catch {
+      return false;
+    }
+    const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
+    const label = mode + " · " + scene.label;
+    if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
+    return true;
+  }
+
+  function animate(now) {
+    if (clock && ((lastPreview < clock.cut && now >= clock.cut)
+        || now - lastPreview >= (motion.matches ? 1000 : previewPeriod))) updatePreview(now);
     requestAnimationFrame(animate);
   }
 
@@ -78,17 +86,25 @@
     $("problem").hidden = !message;
   }
 
-  function receive(data) {
-    if (data.channel !== channel.value || !Number.isFinite(data.now)) throw new Error("Invalid station");
-    receivedAt = performance.now();
-    programme = data;
-    $("air-state").textContent = airLabel(data.state);
-    $("air-state").toggleAttribute("data-live", data.state === "live");
-    $("programme").textContent = data.programme || data.name;
-    $("host").textContent = data.host || "";
-    $("now").textContent = [data.title, data.byline].filter(Boolean).join(" · ");
-    $("up-next").textContent = data.next[0]?.title || data.next_show || t("Not announced", "미정");
-    clip.ready(true);
+  function showLineup(frame, data) {
+    $("air-state").textContent = airLabel(frame.state, t);
+    $("air-state").toggleAttribute("data-live", frame.state === "live");
+    $("programme").textContent = frame.labels.programme || frame.labels.channel;
+    $("host").textContent = data?.host || "";
+    $("now").textContent = frame.state === "live" ? [frame.labels.title, frame.labels.byline].filter(Boolean).join(" · ") : "";
+    $("up-next").textContent = data?.next[0]?.title || data?.next_show || t("Not announced", "미정");
+  }
+
+  function receive(data, requestedAt) {
+    clock = programmeClock(data, channel.value, requestedAt, t);
+    updatePreview(performance.now(), data);
+  }
+
+  // Replacing the label under a pressed pointer makes WebKit drop the click
+  // on release. A station refresh is not necessarily a change of action.
+  function action(button, label, disabled) {
+    if (button.textContent !== label) button.textContent = label;
+    if (button.disabled !== disabled) button.disabled = disabled;
   }
 
   function controls() {
@@ -98,60 +114,49 @@
     $("state").textContent = live ? t("Sending", "송출 중")
       : signal ? t("Connecting", "연결 중") : busy ? t("Another console is live", "다른 콘솔에서 송출 중")
       : t("Standby", "대기");
-    $("toggle").textContent = live ? t("Stop video", "영상 송출 종료")
-      : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작");
-    $("toggle").disabled = !signal && (busy || !programme || !window.WebSocket);
+    action($("toggle"), live ? t("Stop video", "영상 송출 종료")
+      : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작"),
+      !signal && (busy || !previewReady || !window.WebSocket));
     $("idle").hidden = live;
-    $("take").hidden = !live || signal.scene === scene;
+    $("take").hidden = !live || signal.scene === picker.current;
+    action($("take"), picker.isAutomatic(picker.current)
+      ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →"),
+      !previewReady);
+    $("sending-scene").hidden = !live;
     $("open-screen").hidden = !live;
   }
 
   function cancelRead() {
-    clearTimeout(poll);
-    reading?.abort();
+    reading?.();
     reading = null;
   }
 
-  async function read() {
+  function read() {
     if (signal || disposed) return;
     cancelRead();
-    const controller = new AbortController();
-    reading = controller;
-    const timer = setTimeout(() => controller.abort(), connectionMs);
-    try {
-      const response = await fetch("/studio/status?ch=" + encodeURIComponent(channel.value), {
-        signal: controller.signal, cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Status unavailable");
-      const data = await response.json();
-      if (reading !== controller) return;
-      const recovered = !programme;
-      receive(data.programme);
+    reading = follow("/studio/status?ch=" + encodeURIComponent(channel.value), (data, requestedAt) => {
+      const recovered = !clock;
+      receive(data.programme, requestedAt);
+      void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");
-    } catch {
-      if (reading !== controller) return;
+      controls();
+      return data.programme;
+    }, () => {
       clearProgramme();
       inform(t("No station data. Check the channel.", "방송 정보를 읽지 못했어요. 채널을 확인하세요."));
-    } finally {
-      clearTimeout(timer);
-      if (reading === controller) {
-        reading = null;
-        controls();
-        poll = setTimeout(read, pollMs);
-      }
-    }
+      controls();
+    });
   }
 
   function clearProgramme() {
-    programme = null;
-    clip.ready(false);
+    clock = null;
     busy = false;
     $("air-state").removeAttribute("data-live");
-    $("air-state").textContent = airLabel(null);
+    $("air-state").textContent = airLabel(null, t);
     for (const id of ["programme", "host", "now", "up-next", "viewers"]) $(id).textContent = "";
-    paint(preview, scene, performance.now());
+    updatePreview(performance.now());
   }
 
   function stop(message = "") {
@@ -160,13 +165,13 @@
     if (prior) {
       clearTimeout(prior.deadline);
       prior.socket.close();
-      output.clearRect(0, 0, output.canvas.width, output.canvas.height);
+      clearPicture(output);
     }
     $("elapsed").textContent = "00:00";
     $("viewers").textContent = "–";
     controls();
     inform(message);
-    void read();
+    read();
   }
 
   function failure(code) {
@@ -176,11 +181,13 @@
   }
 
   function start() {
+    if (!previewReady) return;
     cancelRead();
     inform("");
     const url = new URL("/studio/publish", location.origin);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ch", channel.value);
+    let requestedAt = performance.now();
     let socket;
     try {
       socket = new WebSocket(url);
@@ -188,7 +195,7 @@
       stop(failure());
       return;
     }
-    const session = { socket, scene, live: false, started: null };
+    const session = { socket, scene: picker.current, live: false, started: null };
     signal = session;
     controls();
     function deadline() {
@@ -201,7 +208,7 @@
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
-        if (frame.programme) receive(frame.programme);
+        if (frame.programme) receive(frame.programme, requestedAt);
         const now = performance.now();
         if (frame.accepted && !session.live) {
           session.started = now;
@@ -213,13 +220,17 @@
           $("elapsed").textContent = seconds(now - session.started);
         }
         deadline();
-        paint(output, session.scene, now);
+        if (!sendPicture(session.scene, now)) {
+          stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
+          return;
+        }
         output.canvas.toBlob(blob => {
           if (signal !== session || socket.readyState !== WebSocket.OPEN) return;
           if (blob?.type !== "image/jpeg") {
             stop(t("Could not export the frame.", "화면을 영상으로 바꾸지 못했어요."));
             return;
           }
+          requestedAt = performance.now();
           socket.send(blob);
         }, "image/jpeg", jpegQuality);
       } catch {
@@ -233,6 +244,8 @@
     history.replaceState(null, "", "/studio" + search);
     $("listen").href = "/" + search;
     $("open-screen").href = "/" + search + "&video=1";
+    failedPreview = false;
+    picker.tune(channel.value);
     clip.reset();
     clearProgramme();
     stop();
@@ -254,17 +267,13 @@
       channel.value = requested || station.selected_channel;
       channel.disabled = false;
       clip = window.RadioStudioClip(preview.canvas, t);
-      for (const button of scenes) {
-        draw(button.querySelector("canvas").getContext("2d"), button.dataset.scene, 0);
-        button.onclick = () => {
-          scene = button.dataset.scene;
-          scenes.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
-          paint(preview, scene, performance.now());
-          controls();
-        };
-      }
+      picker = scenePicker(t, () => {
+        failedPreview = false;
+        updatePreview(performance.now());
+        controls();
+      });
       $("take").onclick = () => {
-        if (signal?.live) signal.scene = scene;
+        if (signal?.live && previewReady) signal.scene = picker.current;
         controls();
       };
       $("toggle").onclick = () => signal ? stop() : start();

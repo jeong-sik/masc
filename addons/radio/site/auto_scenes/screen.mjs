@@ -1,0 +1,96 @@
+import { clearPicture, follow, paintFrame, programmeClock } from "../frame.mjs";
+import { direct } from "./director.mjs";
+
+// This output has its own read lifetime. It never joins a publisher room,
+// starts audio, or accepts commands from the console that opened it.
+const query = new URLSearchParams(location.search);
+const channel = query.get("ch");
+const lang = query.get("lang") || navigator.language;
+const korean = /^ko([_-]|$)/i.test(lang);
+const t = (en, ko) => korean ? ko : en;
+document.documentElement.lang = korean ? "ko" : "en";
+document.title = t("Program screen", "방송 화면") + " · " + channel;
+const canvas = document.getElementById("picture");
+const context = canvas.getContext("2d", { alpha: false });
+const notice = document.getElementById("notice");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const frameMs = 1000 / 30;
+let clock;
+let stop;
+let animation;
+let last;
+let removed = false;
+
+function blank(text) {
+  clearPicture(context);
+  notice.textContent = text;
+  notice.hidden = !text;
+}
+
+function draw(now) {
+  try {
+    const frame = clock.at(now);
+    const scene = direct(frame, t);
+    if (scene) {
+      paintFrame(context, scene.plate, frame, reduced.matches);
+      notice.hidden = true;
+    } else {
+      blank(t("No scene for this broadcast", "이 방송에 맞는 장면이 없습니다"));
+    }
+    last = now;
+  } catch {
+    end(t("Cannot draw this screen. Reload to retry.", "화면을 그리지 못했습니다. 새로고침해 주세요."));
+  }
+}
+
+function animate(now) {
+  if ((last < clock.cut && now >= clock.cut) || now - last >= (reduced.matches ? 1000 : frameMs)) draw(now);
+  if (clock) animation = requestAnimationFrame(animate);
+}
+
+function reset(text) {
+  cancelAnimationFrame(animation);
+  clock = null;
+  blank(text);
+}
+
+function open() {
+  if (removed || stop || document.hidden) return;
+  blank(t("Connecting", "연결 중"));
+  stop = follow("/studio/program/now?ch=" + encodeURIComponent(channel), (p, requestedAt) => {
+    const now = performance.now();
+    const starting = !clock;
+    clock = programmeClock(p, channel, requestedAt, t);
+    draw(now);
+    if (starting && clock) animation = requestAnimationFrame(animate);
+    return p;
+  }, status => {
+    // A closed channel or an unmounted module must not keep asking a new
+    // installation for pictures. Only transient failures should reconnect.
+    if (status === 400 || status === 404) {
+      end(t("Screen disconnected", "방송 화면 연결이 종료됐습니다"));
+    } else {
+      reset(t("Waiting for the station", "방송국 연결을 기다리고 있습니다"));
+    }
+  });
+}
+
+function end(text) {
+  detach();
+  removed = true;
+  blank(text);
+}
+
+function detach() {
+  if (removed) return;
+  stop?.();
+  stop = null;
+  reset("");
+}
+
+if (window.RadioStudioArt) {
+  window.addEventListener("pagehide", detach);
+  window.addEventListener("pageshow", open);
+  document.addEventListener("visibilitychange", () => document.hidden ? detach() : open());
+  open();
+}

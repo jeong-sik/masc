@@ -612,7 +612,8 @@ def build_app(
 
     def studio_programme(cid: str) -> studio.Programme:
         resolve_channel_id(cid, require_enabled=True)
-        return studio.programme(config.station.name, cid, air.public_on_air(cid), _public_stage_cue(cid))
+        snapshot = air.public_on_air(cid, observe=True)
+        return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid))
 
     if local_live and studio_enabled:
         studios = studio.install(
@@ -677,7 +678,9 @@ def build_app(
             eff_host, _, _, _ = air.effective_host(ch, now, tz)
             has_schedule = bool(ch.shows)
             on_schedule = (show is not None) if has_schedule else True
-            cur = air.current_air(ch, now) if is_live else None
+            # The console loads this directory before selecting a channel.
+            # Browsing it must not edit the playout of any listed station.
+            cur = air.current_air(ch, now, observe=True) if is_live else None
             stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
             ch_state = (
                 "live" if (is_live and (cur is not None or stage is not None))

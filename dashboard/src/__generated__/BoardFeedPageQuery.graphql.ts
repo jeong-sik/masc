@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<d2132996b9040a6090ea78837c5ce2c3>>
- * @relayHash ddabca27b904f434b2a7058ec95c586b
+ * @generated SignedSource<<6ac1d203004d55fec5ddaa95ab22ff0b>>
+ * @relayHash da9235efe811a4e13e6410a996ce348f
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 6a1691c1e86f4994e71a4f2bdc941d041c7339c762bfcfb4f53c640752f14f06
+// @relayRequestID 613a814437aa14e2573400252faec3653f05ba40717b2069dff9dc2c0a471d8b
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -193,6 +193,13 @@ return {
                     "args": null,
                     "kind": "ScalarField",
                     "name": "author",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "visibility",
                     "storageKey": null
                   },
                   {
@@ -386,12 +393,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "ddabca27b904f434b2a7058ec95c586b",
-    "id": "6a1691c1e86f4994e71a4f2bdc941d041c7339c762bfcfb4f53c640752f14f06",
+    "cacheID": "da9235efe811a4e13e6410a996ce348f",
+    "id": "613a814437aa14e2573400252faec3653f05ba40717b2069dff9dc2c0a471d8b",
     "metadata": {},
     "name": "BoardFeedPageQuery",
     "operationKind": "query",
-    "text": "query BoardFeedPageQuery(\n  $count: Int!\n  $cursor: String\n  $excludeSystem: Boolean!\n  $hearth: String\n  $search: String\n  $sortBy: BoardSortOrder!\n) {\n  ...BoardFeed_query_3tQOxT\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardFeed_query_3tQOxT on Query {\n  boardPosts(first: $count, after: $cursor, excludeSuperseded: true, excludeSystem: $excludeSystem, hearth: $hearth, query: $search, sortBy: $sortBy) {\n    edges {\n      node {\n        postId\n        ...BoardPostHead_post\n        ...BoardRow_post\n        id\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableSources\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardRow_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  votes\n  replyCount\n  attachmentCount\n  predecessorCount\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n}\n"
+    "text": "query BoardFeedPageQuery(\n  $count: Int!\n  $cursor: String\n  $excludeSystem: Boolean!\n  $hearth: String\n  $search: String\n  $sortBy: BoardSortOrder!\n) {\n  ...BoardFeed_query_3tQOxT\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardFeed_query_3tQOxT on Query {\n  boardPosts(first: $count, after: $cursor, excludeSuperseded: true, excludeSystem: $excludeSystem, hearth: $hearth, query: $search, sortBy: $sortBy) {\n    edges {\n      node {\n        postId\n        ...BoardPostHead_post\n        ...BoardRow_post\n        id\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableSources\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  visibility\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardRow_post on BoardPost {\n  title\n  author\n  visibility\n  hearth\n  pinned\n  votes\n  replyCount\n  attachmentCount\n  predecessorCount\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n}\n"
   }
 };
 })();

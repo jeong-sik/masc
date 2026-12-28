@@ -991,13 +991,21 @@ let test_update_refuses_when_the_old_text_cannot_be_kept () =
   Out_channel.with_open_bin (Filename.concat masc_dir "skill-history") (fun channel ->
     Out_channel.output_string channel "a file where the history folder belongs");
   let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let (_, data) as result =
+    call_update config
+      (update_args (instruction ~description:"Not written." "proposed") (revision_of original))
+  in
   failed_with
     ~code:"previous_body_not_saved"
     ~class_:Tool_result.Dependency_unavailable
     ~effect_disposition:Tool_result.Proven_pre_effect
-    (call_update
-       config
-       (update_args (instruction ~description:"Not written." "proposed") (revision_of original)));
+    result;
+  let message = string_field "message" data in
+  check bool "the Keeper receives the directory guidance" true
+    (String_util.contains_substring message
+       (Server_skill_history.guidance Directory_unavailable));
+  check bool "the Keeper does not receive the workspace path" false
+    (String_util.contains_substring message base_path);
   check string "file untouched" original (read_file path)
 ;;
 

@@ -299,7 +299,6 @@ export function SkillsTab() {
           <button type="button" className="btn-ghost" onClick=${() => editor.dismiss(id)}>이 초안 닫기</button>
         </details>
       `)}
-      ${canEdit && editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
       ${canReadMember && html`
         <div
           ref=${skillsSplitRef}
@@ -370,8 +369,9 @@ export function SkillsTab() {
             ${!canEdit
               ? html`<div className="dtable-absent" data-testid="skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
-                  ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
+                  ${editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
                   ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}
+                  ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
                   ${draft
                     ? draft.reading
                       ? html`<${MarkdownContent} text=${draft.source} document />`

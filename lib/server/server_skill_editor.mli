@@ -169,7 +169,7 @@ type error =
       }
   | Source_too_large of { bytes : int; max_bytes : int }
   | Validation_failed of string
-  | Previous_body_not_saved
+  | Previous_body_not_saved of Server_skill_history.problem
   | Replacement_failed of
       { previous : Workspace_skill_update.previous_body
       ; detail : string

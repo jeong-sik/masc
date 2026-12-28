@@ -3,7 +3,6 @@ import { apiMutate, authSession, canAccessAdmin, isEpochCurrent } from '../../co
 import { accessLost, type ApiError } from '../../core/transport'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { Schema } from '../../lib/wire-schema'
-import { pushShellToast } from '../../shell/shell-state'
 
 const text = Schema.NonEmptyString
 const reference = Schema.Struct({
@@ -24,12 +23,39 @@ const archive = Schema.Struct({
 export type Archive = Schema.Schema.Type<typeof archive>
 const decodeArchive = Schema.decodeUnknownResult(archive)
 
+const decodeHistoryProblem = Schema.decodeUnknownResult(Schema.Struct({
+  reason: Schema.Literal('root_unavailable', 'directory_unavailable', 'archive_unreadable',
+    'archive_not_private', 'archive_mismatch', 'storage_failed'),
+}))
+
+function historyGuidance(body: unknown): string {
+  const result = decodeHistoryProblem(body)
+  if (!result.ok) return '보관하지 못한 이유를 서버에서 확인하세요.'
+  switch (result.value.reason) {
+    case 'root_unavailable': return '작업 공간 또는 스킬 소스 폴더의 소유자와 쓰기 권한을 확인하세요.'
+    case 'directory_unavailable': return '보관 폴더를 만들 수 있는지, 같은 자리에 파일이나 링크가 있는지 확인하세요.'
+    case 'archive_unreadable': return '기존 보관본의 소유자와 읽기 권한을 확인하세요. 링크된 파일은 사용할 수 없습니다.'
+    case 'archive_not_private': return '소유자 외에 보관본에 접근할 수 있는 계정이 있는지 확인하세요.'
+    case 'archive_mismatch': return '보관본이 이전 판과 다릅니다. 두 파일을 그대로 두고 내용을 비교하세요.'
+    case 'storage_failed': return '보관본을 디스크에 기록했는지 알 수 없습니다. 남은 용량과 저장 장치 오류를 확인하세요.'
+  }
+}
+
 const preview = Schema.Struct({ reference })
 const saved = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unchanged'), preview }),
   Schema.Struct({ status: Schema.Literal('saved_and_published'), preview, ...archive.fields }),
   Schema.Struct({ status: Schema.Literal('saved_but_unpublished'), preview, ...archive.fields, reason: Schema.String }),
 )
+
+function saveNote(status: Schema.Schema.Type<typeof saved>['status'], editedSinceSubmit: boolean): string | null {
+  if (editedSinceSubmit) return '저장을 요청한 뒤에 쓴 내용은 아직 저장하지 않았습니다.'
+  switch (status) {
+    case 'saved_and_published': return 'SKILL.md를 저장했습니다.'
+    case 'unchanged': return 'SKILL.md에 이미 같은 내용이 있습니다.'
+    case 'saved_but_unpublished': return null
+  }
+}
 
 export const skillKey = (skill: SkillReference | null): string =>
   skill ? `${skill.identity.source_id}:${skill.identity.package_id}:${skill.identity.name}` : ''
@@ -104,7 +130,7 @@ function saveFailure(error: ApiError, skill: SkillReference) {
     return '다른 판이 있습니다. 편집한 글을 복사해 둔 뒤 목록을 새로고침하고 다시 여세요.'
   }
   if (error.code === 'previous_body_not_saved') {
-    return '이전 원문을 보관할 수 없어 파일을 바꾸지 않았습니다. 보관 폴더와 권한을 확인하세요.'
+    return `이전 원문을 보관할 수 없어 파일을 바꾸지 않았습니다. ${historyGuidance(error.body)}`
   }
   if (needsConfirmation(error)) {
     return `‘${skill.identity.name}’ 저장 결과를 확인하지 못했습니다. 편집한 글을 먼저 복사해 두세요. 목록을 새로고침하고 다시 열어 확인하세요. ${error.message}`
@@ -200,7 +226,7 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     if (pending.current.has(draft.visit)) return
     pending.current.set(draft.visit, skill)
     const id = ++submission.current
-    change(before => ({ ...before, busy: true, error: null }))
+    change(before => ({ ...before, busy: true, error: null, note: null }))
     const result = await apiMutate('POST', '/api/v1/skills/editor/save',
       { reference: skill, source_text: draft.source }, { decode: saveReceipt(skill) })
     if (!isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek()) || active.current?.signal.aborted !== false) return
@@ -237,10 +263,8 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     change(before => ({
       ...before, busy: false, history, error: null,
       skill: saved.status === 'saved_and_published' ? saved.preview.reference : before.skill,
+      note: saveNote(saved.status, before.source !== draft.source),
     }))
-    if (saved.status !== 'saved_but_unpublished') {
-      pushShellToast(saved.status === 'unchanged' ? 'SKILL.md에 이미 같은 내용이 있습니다.' : 'SKILL.md를 저장했습니다.', 'success')
-    }
   }
 
   return {

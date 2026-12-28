@@ -984,11 +984,30 @@ let test_repeated_note_submission () =
   in
   let path = Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename in
   let log () = Fs_compat.load_file path in
+  (* The list index keeps one entry per note id. Decode every physical
+     record before that index can hide a second append of the same id. *)
+  let check_log label expected bytes =
+    let decode json =
+      match Schedule_domain.schedule_note_of_yojson json with
+      | Ok row -> row
+      | Error detail -> fail detail
+    in
+    let records =
+      String.split_on_char '\n' bytes
+      |> List.filter_map String_util.trim_nonempty
+      |> List.map (fun line -> decode (Yojson.Safe.from_string line))
+    in
+    let note_row = testable
+      (fun fmt (row : Schedule_domain.schedule_note) -> Format.pp_print_string fmt row.note_id)
+      ( = ) in
+    check (list note_row) label (List.map decode expected) records
+  in
   let a, b = Eio.Fiber.pair retry retry in
   let original = note a and concurrent = note b in
   check int "two copies of one request append once" 1 (count ());
   check bool "the same note, including its time and author" true (original = concurrent);
   let before = log () in
+  check_log "one stored record for the two concurrent calls" [ original ] before;
   (* Replace the file with the same bytes at a fresh inode. The next lookup
      has to reconstruct the id index from the durable row. *)
   (match Fs_compat.save_file_atomic path before with
@@ -1017,7 +1036,9 @@ let test_repeated_note_submission () =
   check bool "a retry after other appends still finds the original" true (original = note replayed);
   check int "receipt has the latest count" 6
     Yojson.Safe.Util.(Tool_result.data replayed |> member "note_count" |> to_int);
-  check int "no extra row" 6 (count ())
+  check int "no extra row" 6 (count ());
+  check_log "all and only the independent receipts in append order"
+    [ original; again; by_operator; by_other; plain; next ] (log ())
 ;;
 
 let test_note_pages_keep_older_history_when_new_notes_arrive () =

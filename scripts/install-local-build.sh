@@ -535,6 +535,14 @@ step_done() {
 }
 
 if [ "$skip_build" = false ]; then
+  # The installer also builds Rust and frontend tools outside dune-local.sh.
+  # Honor explicit operator settings without changing the login shell.
+  if [ -f "${HOME:-}/.local/bin/agent-check" ] && [ -x "${HOME:-}/.local/bin/agent-check" ] &&
+     [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+    export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-2}"
+    export GOMAXPROCS="${GOMAXPROCS:-2}"
+  fi
   # dune carries the page and the programs of Music Studio and the program that
   # draws for Design Studio, so they come first. Without Node.js or pnpm the
   # install goes on, and masc says what this build does not have.

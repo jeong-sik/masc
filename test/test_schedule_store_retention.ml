@@ -252,6 +252,26 @@ let test_the_state_kept_after_a_write_is_the_state_the_file_decodes_to () =
        kept_notes)
 ;;
 
+let test_a_note_cannot_lose_its_text_or_author_at_publication () =
+  with_workspace @@ fun config ->
+  let request = insert_ok config (make_request ()) in
+  let add author_id body =
+    append_note config ~schedule_id:request.schedule_id ~author_id
+      ~author_kind:Human_operator ~body ~now:150.0
+  in
+  let _ = store_ok "seed note" (add "operator" "기록") in
+  let path = schedule_notes_path config in
+  let before = Fs_compat.load_file path in
+  List.iter
+    (fun (author, body) ->
+       check bool "unreadable note refused" true (Result.is_error (add author body)))
+    [ "operator", "\u{3000}"; "operator", "\x01\u{feff}"; "　", "body"; "a\x7fb", "body" ];
+  check string "the log is unchanged" before (Fs_compat.load_file path);
+  let kept, count = store_ok "write after refusals" (add "operator" "다음 기록") in
+  check int "the refused notes are absent from the index" 2 count;
+  check string "subsequent body" "다음 기록" kept.body
+;;
+
 (* Compact JSON has no spelling for NaN or an infinity, so a schedule time that
    is not finite is refused where the request is made, not by a later write of
    the whole ledger. *)
@@ -626,6 +646,8 @@ let suites =
             test_a_read_after_the_stores_own_write_decodes_nothing
       ; test_case "the state kept after a write is the state the file decodes to" `Quick
             test_the_state_kept_after_a_write_is_the_state_the_file_decodes_to
+      ; test_case "note text and author survive publication" `Quick
+            test_a_note_cannot_lose_its_text_or_author_at_publication
       ; test_case "a schedule time that is not finite is refused" `Quick
             test_a_schedule_time_that_is_not_finite_is_refused
       ; test_case "a ledger that cannot be encoded fails the write" `Quick

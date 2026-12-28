@@ -1088,6 +1088,45 @@ let note_bodies_of result =
   List.map snd notes
 ;;
 
+let test_note_text_is_readable_before_appending () =
+  with_config @@ fun config ->
+  let schedule_id = "note-body" in
+  let row =
+    create_service_exn config ~schedule_id ~due_at:future_due_at
+      ~payload:(keeper_wake_payload "wake") ()
+  in
+  let target = "expected_schedule_instance_id", `String row.schedule_instance_id in
+  let add body =
+    dispatch_exn config Tool_schemas_schedule.Add_note
+      (`Assoc [ "schedule_id", `String schedule_id; target; "body", `String body ])
+  in
+  let page fields =
+    list_notes_with config schedule_id (target :: ("limit", `Int 1) :: fields)
+  in
+  let multiline = "첫 줄\n\t둘째 줄　끝" in
+  check bool "original note" true (Tool_result.is_success (add "first"));
+  check bool "multiline note" true (Tool_result.is_success (add multiline));
+  let first_page = page [] in
+  let cursor =
+    match next_anchor_of first_page with
+    | Some id -> id
+    | None -> fail "one older note must be reachable"
+  in
+  List.iter
+    (fun body ->
+       let result = add body in
+       check bool "rejected before writing" true
+         (Tool_result.failure_class result = Some Tool_result.Workflow_rejection))
+    [ "　"; "\u{00a0}\u{2028}\u{feff}"; "\x01"; "　\x7f"; "changed\x01text" ];
+  let after = page [] in
+  check int "same count" 2
+    Yojson.Safe.Util.(Tool_result.data after |> member "total_count" |> to_int);
+  check (option string) "same cursor" (Some cursor) (next_anchor_of after);
+  check (list string) "unchanged lines" [ multiline ] (note_bodies_of after);
+  check (list string) "original note still reachable" [ "first" ]
+    (note_bodies_of (page [ "before_note_id", `String cursor ]))
+;;
+
 (* Every page from the newest to the oldest, following the cursor, newest page
    first. A page that did not move the cursor would never end, so the walk
    stops the test after more pages than the schedule has notes. *)
@@ -1308,6 +1347,8 @@ let suites =
             test_note_pages_keep_older_history_when_new_notes_arrive
       ; test_case "a note request can pin the definition it observed" `Quick
             test_notes_match_the_requested_definition
+      ; test_case "unreadable notes leave the previous page and its cursor intact" `Quick
+            test_note_text_is_readable_before_appending
       ; test_case "note reads check permissions before matching a definition" `Quick
             test_notes_check_readers_before_the_definition
       ; test_case "note filter returns matching notes and pages over them" `Quick

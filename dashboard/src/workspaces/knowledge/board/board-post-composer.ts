@@ -197,7 +197,7 @@ export function BoardPostComposer(props: {
           </button>
         </div>
       `}
-      <div className="kn-field" role="radiogroup" aria-label="글과 댓글을 읽을 사람">
+      <div className="kn-field kn-board-scope" role="radiogroup" aria-label="글과 댓글을 읽을 사람">
         <span className="kn-field-label">글과 댓글을 읽을 사람</span>
         <label className="kn-body-sm">
           <input type="radio" name="readers" checked=${!restricted} disabled=${sending}
@@ -238,7 +238,7 @@ export function BoardPostComposer(props: {
       <//>
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       ${targets !== null && html`
-        <div className="kn-notice kn-inset" role="status">
+        <div className="kn-notice kn-inset kn-board-confirm-readers" role="status">
           <span>수신자 ${targets.map(name => `@${name}`).join(', ')}</span>
           <button type="button" className="btn-primary" disabled=${sending}
             onClick=${() => send('confirm')}>이 수신자에게 게시</button>

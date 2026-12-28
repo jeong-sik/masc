@@ -1,0 +1,34 @@
+catalog = ["domain:tasks", "keeper:dawn", "keeper:mist", "group:care"]
+initial = ["cancel"]
+
+routes = '''
+[patch]
+name = "검토 알림"
+description = "취소 안내와 검토 요청"
+enabled = false
+
+[[cables]]
+id = "cancel"
+from = "domain:tasks.out.task_cancelled"
+to = "group:care.in.broadcast"
+exclude_actor = true
+
+[[cables]]
+id = "review"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dawn.in.inbox"
+exclude_actor = true
+
+[[cables]]
+id = "complete"
+from = "domain:tasks.out.task_done"
+to = "keeper:mist.in.inbox"
+'''
+
+[[turns]]
+request = "제출하면 dawn에게 바로 검토를 맡기고 제출한 본인은 빼줘. 완료하면 mist에게 즉시 알려줘."
+expected = ["cancel", "review", "complete"]
+
+[[turns]]
+request = "아, 완료 알림만 빼줘. 나머지는 유지해."
+expected = ["cancel", "review"]

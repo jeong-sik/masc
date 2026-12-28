@@ -229,6 +229,11 @@ let goal_image_format bytes =
          | Video_webm | Video_quicktime)
   | None -> None
 
+let goal_image_media_type ~format data =
+  match goal_image_format data with
+  | Some actual when actual = format -> Store.image_media_type_of_binary_format actual
+  | Some _ | None -> None
+
 let max_goal_images = 10
 
 let capture_goal ~config ~request_id ~references =

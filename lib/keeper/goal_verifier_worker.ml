@@ -745,29 +745,22 @@ let captured_image_blocks original =
   let module Store = Workspace_verification_store in
   let subject = V.subject original in
   let base_path = V.base_path original in
-  let unavailable reference =
-    Error (Authority_unavailable ("Could not read submitted Goal image " ^ reference)) in
+  let media_store = lazy (Tool_blob_media_store.of_base_path ~base_path) in
+  let image reference format item =
+    let unavailable =
+      Authority_unavailable ("Could not read submitted Goal image " ^ reference) in
+    let* raw = Store.read_request_binary_body ~base_path ~request_id:subject.request_id item
+      |> Result.map_error (fun _ -> unavailable) in
+    let* media_type = Verification_collaboration_evidence.goal_image_media_type ~format raw
+      |> Option.to_result ~none:unavailable in
+    let* stored = (Lazy.force media_store).put ~media_type ~raw
+      |> Result.map_error (fun _ -> unavailable) in
+    Ok (Llm_provider.Types.image_block ~media_type ~source:(Agent_core.History.Stored stored)) in
   let rec collect blocks = function
     | [] -> Ok (match blocks with [] -> None | _ :: _ -> Some (List.rev blocks))
-    | (Store.Evidence_artifact_binary { reference; format; body; _ } as item) :: rest ->
-      let owned = match body with
-        | Some relative ->
-          (match String.split_on_char '/' relative with
-           | [ "evidence"; request_id; _ ] -> String.equal request_id subject.request_id
-           | _ -> false)
-        | None -> false in
-      (match Store.image_media_type_of_binary_format format with
-       | Some ("image/png" | "image/jpeg" as media_type) when owned ->
-         (match Store.read_binary_body_base64 ~base_path item with
-          | Error _ -> unavailable reference
-          | Ok data ->
-            let media_store = Tool_blob_media_store.of_base_path ~base_path in
-            let wire = Llm_provider.Types.image_block ~media_type
-                ~source:(Llm_provider.Types.Base64 data) in
-            (match Agent_core.History.of_wire_block media_store wire with
-             | Error _ -> unavailable reference
-             | Ok block -> collect (block :: blocks) rest))
-       | _ -> unavailable reference)
+    | (Store.Evidence_artifact_binary { reference; format; _ } as item) :: rest ->
+      let* block = image reference format item in
+      collect (block :: blocks) rest
     | (Store.Evidence_invalid_reference | Evidence_note _ | Evidence_collaboration _
       | Evidence_check _ | Evidence_artifact _ | Evidence_artifact_body _
       | Evidence_artifact_unreadable _) :: rest -> collect blocks rest in

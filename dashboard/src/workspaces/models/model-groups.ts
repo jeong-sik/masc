@@ -250,7 +250,8 @@ function more(settings: ModelSettings, index: ServiceIndex, search: Search): rea
       id,
       head: say(`${ko} 계정에서 찾은 모델`, `Found on the ${en}`),
       rows,
-      note: said.length > 0 ? said.join(' ')
+      note: listing.models.length === 0 ? say('이 계정에서 받은 모델 목록이 비어 있습니다.', 'This account returned an empty model list.')
+        : said.length > 0 ? said.join(' ')
         : count === 0 && unfit.length > 0 ? cannotWords({ ko: `찾은 모델 ${unfit.length}개는`, en: `The ${counted(unfit.length, 'model')} found` }, lackOf(unfit, uses))
         : count === 0 ? say('위의 목록에 없는 모델은 없습니다.', 'It has none that is not on the list above.')
         : rows.length === 0 ? say(`찾은 모델 ${count}개 가운데 맞는 것이 없습니다.`, `None of the ${count} found matches.`) : null,

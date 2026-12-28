@@ -397,9 +397,12 @@ let query_thread ~reader post_id =
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
     "masc_board_post_get" (`Assoc ["post_id", `String post_id])
 
-let search_board ~reader query =
+let search_board ?scope ~reader query =
+  let fields = match scope with
+    | None -> []
+    | Some name -> ["scope", `String name] in
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
-    "masc_board_search" (`Assoc ["query", `String query])
+    "masc_board_search" (`Assoc (("query", `String query) :: fields))
 
 let check_runtime_failure label result =
   Alcotest.(check bool) label true
@@ -492,6 +495,10 @@ let test_query_boundary source base_path =
          (search_board ~reader "accepted");
        Alcotest.(check bool) "a post still answers without the comments" true
          (Tool_result.is_success (search_board ~reader "parent"));
+       check_runtime_failure "a matching post cannot mask an incomplete comment search"
+         (search_board ~reader ~scope:"comments" "parent");
+       Alcotest.(check bool) "a posts-only miss does not need the comments source" true
+         (Tool_result.is_success (search_board ~reader ~scope:"posts" "unwrittenword"));
        Alcotest.(check bool) "Keeper refuses to infer self-comment absence" true
          (match self_status with
           | Signal.Unavailable { error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true
@@ -520,6 +527,30 @@ let test_query_boundary source base_path =
     | None -> ()
     | Some bytes -> Alcotest.(check string) "queries preserve damaged source bytes"
         bytes (Fs_compat.load_file path))
+
+let test_search_requires_readable_posts base_path =
+  let store, post = seed base_path in
+  ignore (require (append store post "reply with a date"));
+  with_started_store base_path (fun restarted ->
+    let reader = Masc_board_handlers.Board_access.Operator in
+    let path = Board.persist_path restarted in
+    Alcotest.(check bool) "the post matched before the failed reload" true
+      (String_util.contains_substring (Tool_result.message (search_board ~reader "parent"))
+         (Board.Post_id.to_string post.id));
+    let damaged = Fs_compat.load_file path ^ "{invalid-post}\n" in
+    Out_channel.with_open_bin path (fun out -> output_string out damaged);
+    Alcotest.(check bool) "the post source refused a row" true
+      (Result.is_error (Rows.load_persisted_posts restarted));
+    check_runtime_failure "automatic search cannot rely on the earlier hit"
+      (search_board ~reader "parent");
+    check_runtime_failure "posts-only search cannot rely on the earlier hit"
+      (search_board ~reader ~scope:"posts" "parent");
+    check_runtime_failure "posts cannot report a miss from partial rows"
+      (search_board ~reader ~scope:"posts" "unwritten");
+    check_runtime_failure "a complete reply file needs the original post"
+      (search_board ~reader ~scope:"comments" "date");
+    Alcotest.(check string) "search leaves the damaged file alone"
+      damaged (Fs_compat.load_file path))
 
 let test_incomplete_queries_preserve_hidden_target_boundary base_path =
   let store, public_post = seed base_path in
@@ -674,5 +705,7 @@ let () = Alcotest.run "board comments source"
        (with_fixture (test_query_boundary Invalid_row));
      Alcotest.test_case "torn tail preserves display but refuses complete queries" `Quick
        (with_fixture (test_query_boundary Torn_tail));
+     Alcotest.test_case "scoped search needs readable posts" `Quick
+       (with_fixture test_search_requires_readable_posts);
      Alcotest.test_case "incomplete queries preserve hidden target boundary" `Quick
        (with_fixture test_incomplete_queries_preserve_hidden_target_boundary)]]

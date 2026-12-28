@@ -48,6 +48,34 @@ function editor({ command, project, player, renderWave, bytes = threeBars } = {}
   return { host, plays, current: () => current, field, pick, action, key, panel }
 }
 
+it('inserts several bars from the measure panel and one from search, landing at the first empty bar', () => {
+  const { host, field, action, pick, key, current, panel } = editor()
+  host.querySelector('[data-panel=measures]').click()
+  field('blankBars').value = '2'
+  action('insertBeforeBar').click()
+  const empty = () => current().tracks[0].staves[0].bars.map(b => b.isEmpty)
+  expect(empty()).toEqual([true, true, false, false, false])
+  expect(pick('bar').value).toBe('1')
+  pick('undo').click()
+  expect(empty()).toEqual([false, false, false])
+  expect(panel.dirty()).toBe(false)
+  pick('redo').click()
+  expect(empty()).toEqual([true, true, false, false, false])
+  pick('undo').click()
+  key('?')
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert before measure'
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(empty()).toEqual([true, false, false, false])
+  pick('undo').click()
+  host.querySelector('[data-panel=measures]').click()
+  field('blankBars').value = '2'
+  action('insertBar').click()
+  expect(pick('bar').value).toBe('2')
+  expect(empty()).toEqual([false, true, true, false, false])
+})
+
 it('enters an instrument chord at the selected GP beat, undoes the whole edit and saves only after redo', async () => {
   const command = vi.fn(async () => ({ id: 'saved', title: 'Copy' }))
   const { pick, key, panel, current, plays } = editor({ command })
@@ -418,6 +446,22 @@ it('opens note sound on Shift+F, confirms a fret first and releases the binding 
   shortcut()
   expect(current().masterBars).toHaveLength(4)
   expect(host.querySelector('[data-panel=performance]').hasAttribute('aria-keyshortcuts')).toBe(false)
+})
+
+it.each(['insert measure', '빈 마디 추가'])('defaults a generic search for %s to the bar after the cursor', query => {
+  const { host, pick, key, current } = editor()
+  pick('after').click()
+  expect(pick('bar').value).toBe('2')
+  key('?')
+  const search = host.querySelector('[data-command=search]')
+  search.value = query
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(current().tracks[0].staves[0].bars.map(bar => bar.isEmpty)).toEqual([false, false, true, false])
+  expect(pick('bar').value).toBe('3')
+  pick('undo').click()
+  expect(pick('bar').value).toBe('2')
+  expect(current().masterBars).toHaveLength(3)
 })
 
 it('keeps the command dialog usable with unreadable preferences and ignores repeats and IME', () => {

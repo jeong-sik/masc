@@ -1531,7 +1531,8 @@ let test_ma_personal_keepers_loopback_http () =
                  epoch = ep;
                  req =
                    Cmd.Post_auth_keeper_create
-                     { keeper_id = "alpha"; instructions; modal_submission_id };
+                     { keeper_id = "alpha"; instructions; activation = Wpk.Activation.Autonomous;
+                       modal_submission_id };
                });
           Alcotest.(check bool) "POST /api/v1/auth/keepers ok" true
             (match await_reply () with
@@ -1540,9 +1541,11 @@ let test_ma_personal_keepers_loopback_http () =
                   result = Ok { keeper_id = "alpha"; record = Wpk.Record_made }; _ } ->
                 Int.equal received modal_submission_id
             | _ -> false);
-          Alcotest.(check bool) "the HTTP server receives only the name and exact instructions" true
+          Alcotest.(check bool) "the HTTP server receives the chosen mode and exact instructions" true
             (Option.equal Yojson.Safe.equal
-               (Some (`Assoc [ "keeper_id", `String "alpha"; "instructions", `String text ]))
+               (Some (`Assoc [ "keeper_id", `String "alpha"
+                             ; "activation_mode", `String "autonomous"
+                             ; "instructions", `String text ]))
                !seen_create_body);
           Cmd_executor.execute exec
             (Cmd.Http_post

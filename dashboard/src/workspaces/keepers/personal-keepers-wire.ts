@@ -916,18 +916,27 @@ export async function fetchPersonalProviderAccountsApi(
   }
 }
 
+/** A personal Keeper has no operator-only manual mode. The server checks
+ *  an explicit choice against a definition already stored under this name. */
+export type PersonalKeeperActivation = 'on_demand' | 'autonomous'
+
 export function createPersonalKeeperApi(
   keeperId: string,
   instructions: string,
+  activation: PersonalKeeperActivation,
   signal?: AbortSignal,
 ): Promise<Result<MadePersonalKeeper, ApiError>> {
   const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
-  // Omitting the field asks for the server's default. Preserve indentation in a supplied role.
+  // Only a blank role asks for the server's instructions. Preserve all other whitespace.
   return apiMutate<MadePersonalKeeper>(
     'POST',
     PERSONAL_KEEPERS_PATH,
-    OCAML_BLANK_RE.test(instructions) ? { keeper_id: keeperId } : { keeper_id: keeperId, instructions },
+    {
+      keeper_id: keeperId,
+      activation_mode: activation,
+      ...(OCAML_BLANK_RE.test(instructions) ? {} : { instructions }),
+    },
     { signal, decode: (raw) => decodeMadePersonalKeeper(raw, keeperId) },
   )
 }
@@ -1079,6 +1088,12 @@ export function formatPersonalKeeperError(
   }
   if (error.kind === 'csrf_rejected') {
     return 'CSRF 검증이 거절되었습니다. 잠시 뒤 다시 시도하세요.'
+  }
+  if (step === 'create' && error.kind === 'conflict_cas') {
+    return resolveCopy({
+      ko: '같은 이름의 Keeper와 지시문이나 실행 방식이 다릅니다. 기존 설정을 유지했습니다. 새 설정을 쓰려면 다른 이름을 적으세요.',
+      en: 'A Keeper with this name has different instructions or a different mode. Its settings are unchanged. Use another name for these settings.',
+    })
   }
   const code = error.code
   switch (code) {

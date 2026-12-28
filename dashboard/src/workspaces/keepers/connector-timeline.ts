@@ -15,9 +15,10 @@ import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import {
   expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
-  type StreamGroup, type StreamItem,
+  type ChatReceiptRow, type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
-import { ConversationRow, TurnRow } from './connector-timeline-turn'
+import { ConversationCard } from './connector-conversation-card'
+import { TurnRow } from './connector-timeline-turn'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -645,8 +646,21 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
                 ${item.kind === 'row' ? renderEvent(item.row) : item.kind === 'chat' ? html`
-                  <${ConversationRow} group=${item} open=${groupOpen(expanded, item)}
-                    toggle=${() => toggleGroup(item)} render=${renderEvent} />
+                  <${ConversationCard}
+                    group=${item}
+                    services=${services}
+                    names=${accounts?.personal}
+                    personal=${personal}
+                    compact=${compact}
+                    byOccurrence=${timeBasis === 'occurred'}
+                    newestFirst=${!filters.oldest}
+                    open=${groupOpen(expanded, item)}
+                    toggle=${() => toggleGroup(item)}
+                    rowOpen=${(row: ChatReceiptRow) => row.flow === 'in' ? openReceipts.has(row.id) : expanded.has(row.id)}
+                    onToggleRow=${(row: ChatReceiptRow) => row.flow === 'in' ? toggleReceipt(row.id) : toggleRow(row.id)}
+                    patch=${patch}
+                    onKeeper=${onKeeper}
+                  />
                 ` : html`<${TurnRow} group=${item} names=${accounts?.personal}
                   repeats=${repeats} open=${groupOpen(expanded, item)} toggle=${() => toggleGroup(item)}>
                   ${item.rows.map(row => renderEvent(row))}

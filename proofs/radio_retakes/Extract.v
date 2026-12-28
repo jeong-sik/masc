@@ -11,4 +11,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_retakes_laws.ml" reset due may_finish failures pause
-  by_deadline room_to_speak capacity_for displaces reserve_guest place.
+  by_deadline room_to_speak capacity_for displaces reserve_guest place
+  announce note_return release_action_for check_booking check_requests.

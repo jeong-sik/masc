@@ -885,8 +885,9 @@ let test_personal_keeper_create_instructions () =
   let step msg m = fst (Update.step ~now:t0 m msg) in
   let press key = step (Msg.Key_event key) in
   let paste text = step (Msg.Paste_text text) in
-  let check_body label fields m =
+  let check_body ?(mode = "on_demand") label fields m =
     let _, posts = submit_personal_keeper m in
+    let fields = ("activation_mode", `String mode) :: fields in
     Alcotest.(check bool) label true
       (match posts with
       | [ req ] ->
@@ -897,7 +898,7 @@ let test_personal_keeper_create_instructions () =
   in
   let form = personal_keeper_form () in
   let named = paste "alpha" form in
-  check_body "a name alone asks for the default" [] named;
+  check_body "a name alone explicitly requests on-demand turns" [] named;
   let instructions = press (key_of Keymap.Input.Tab) named in
   check_body "a blank field omits instructions" [] (paste " \n " instructions);
   let shift = { Keymap.Input.no_mods with shift = true } in
@@ -906,13 +907,41 @@ let test_personal_keeper_create_instructions () =
     |> press (key_of ~mods:shift Keymap.Input.Enter)
     |> paste "  요약해요.\n끝  "
   in
-  check_body "typing and pasting preserve line breaks and indentation"
-    [ ("instructions", `String "  기록을 읽어요.\n  요약해요.\n끝  ") ] written;
+  let role = [ ("instructions", `String "  기록을 읽어요.\n  요약해요.\n끝  ") ] in
+  check_body "typing and pasting preserve line breaks and indentation" role written;
+  let choose = press (key_of Keymap.Input.Tab) written in
+  let left = press (key_of Keymap.Input.Left) and right = press (key_of Keymap.Input.Right) in
+  check_body "left on the default cannot opt into automatic turns" role (left choose);
+  check_body ~mode:"autonomous" "the default role can also run autonomously" []
+    (instructions |> press (key_of Keymap.Input.Tab) |> right);
+  check_body "editing and pasting cannot change the mode" role
+    (choose |> press (key_of Keymap.Input.Backspace) |> press (char_key "a")
+     |> paste "autonomous");
+  let automatic = choose |> right |> right in
+  check_body ~mode:"autonomous" "right selects autonomous without wrapping" role automatic;
+  check_body "left restores on-demand without changing the role" role (left automatic);
+  let closed = press (key_of Keymap.Input.Escape) automatic in
+  let fresh, _ = Nav_forms.open_inline_modal closed Nav.Ma_keeper_create_form in
+  check_body "a fresh form does not opt in" [] (paste "alpha" fresh);
   let no_post label m =
     let next, posts = submit_personal_keeper m in
     Alcotest.(check int) label 0 (List.length posts);
     next
   in
+  List.iter
+    (fun value ->
+       let inline_modal =
+         Option.map (Modal_form.modal_update_active_field (Fun.const value)) choose.inline_modal
+       in
+       ignore (no_post "refuse an invalid personal mode" { choose with inline_modal }))
+    [ ""; "manual"; "autonomous "; "unknown" ];
+  let missing_mode =
+    Option.map (fun (modal : Model.inline_modal_state) ->
+      let fields = List.filter (fun (field : Model.modal_form_field) ->
+        not (String.equal field.key Modal_form.personal_activation_key)) modal.fields in
+      { modal with fields }) named.inline_modal
+  in
+  ignore (no_post "never submit without a mode" { named with inline_modal = missing_mode });
   let (_ : Model.t) = no_post "an ID is required" form in
   let (_ : Model.t) =
     no_post "a service cannot submit the person's form"
@@ -978,6 +1007,8 @@ let test_personal_keeper_create_retry () =
     personal_keeper_form () |> step (Msg.Paste_text keeper_id)
     |> step (Msg.Key_event (key_of Keymap.Input.Tab))
     |> step (Msg.Paste_text instructions)
+    |> step (Msg.Key_event (key_of Keymap.Input.Tab))
+    |> step (Msg.Key_event (key_of Keymap.Input.Right))
   in
   let submit m =
     match submit_personal_keeper m with
@@ -995,13 +1026,15 @@ let test_personal_keeper_create_retry () =
   let http status = Msg.Http_error { status; body = "refused"; api_error = None } in
   let failed err =
     let next = reply pending id (Error err) in
-    Alcotest.(check bool) "both fields survive a rejected request" true
+    Alcotest.(check bool) "the name, instructions and mode survive a rejected request" true
       (match next.inline_modal with
       | Some modal ->
           Modal_form.is_editable next modal && Option.is_some modal.error
           && String.equal keeper_id (Modal_form.modal_field_raw_value ~key:"ma_keeper_id" modal)
           && String.equal instructions
                (Modal_form.modal_field_raw_value ~key:"ma_keeper_instructions" modal)
+          && String.equal "autonomous"
+               (Modal_form.modal_field_raw_value ~key:Modal_form.personal_activation_key modal)
       | None -> false);
     next
   in

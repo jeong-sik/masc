@@ -858,11 +858,28 @@ let () =
         case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
           using state (Radio_curation_cases.recommend ~home:state)) ];
       "invitation", [
+        station "a guest who received the preview is not invited again" Radio_invitation_cases.preview_received;
+        station "a pending preview moves to the cue only once" Radio_invitation_cases.preview_moved;
+        station "no connected output preserves the original guest" Radio_invitation_cases.no_line;
+        station "a guest declined before the question aired" Radio_invitation_cases.early_decline;
+        station "a different speaker cannot be announced as the guest" Radio_invitation_cases.changed_speaker;
+        station "the answer and its notice commit together" Radio_invitation_cases.guest_answer;
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
+      "returned scripts", [
+        station "refuse a retired source but report a broken read" Radio_revision_cases.guest_reply;
+        station "only the author can retry and the editor can recover an unread revision" Radio_revision_cases.resubmit;
+        station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
+        station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
+      "presenter submissions", [
+        case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
+          let original = using state Radio_submission_cases.first in
+          using state (Radio_submission_cases.reconnect original));
+        station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
+        station "an introduction sent back for edits must be revised" Radio_submission_cases.returned ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
@@ -878,6 +895,7 @@ let () =
       "approved recordings", [
         station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
         station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;
+        station "a decision changed during the settings read" Radio_retake_cases.during_settings_read;
         case "reopening the station retains approval but not the retry delay" (fun ~state ~file:_ ->
           using state Radio_retake_cases.before_reopen;
           using state Radio_retake_cases.reopened);
@@ -888,11 +906,23 @@ let () =
             let request = using state Radio_release_cases.failed in
             using state (Radio_release_cases.retry request);
             using state (Radio_release_cases.reopened request));
+        station "a handled withdrawal failure still rolls back" Radio_release_cases.failed_withdrawal;
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
+        case "a late handoff keeps the invitation for another attempt" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.postpone in
+          using state (Radio_studio_cases.publish answer));
+        case "a failed withdrawal keeps the invitation and the approved answer" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.refuse_withdrawal in
+          using state (Radio_studio_cases.withdraw answer));
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
+      "approved reading", [
+        station "a cancelled answer interrupts recording before installation" Radio_approved_cases.interrupted;
+        station "the follow-up can start while the guest is still audible" Radio_approved_cases.question;
+        station "a closing line keeps its own guest and clock" Radio_approved_cases.closing;
+        station "a replacement file needs a fresh measurement" Radio_approved_cases.replaced ];
       "unread invitations", [
         station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
         station "the host received the editor's read" Radio_unread_cases.read;

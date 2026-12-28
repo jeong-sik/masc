@@ -1,5 +1,6 @@
 import { gpPlace, property } from './gp-tree.mjs'
-import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
+import { durations, editBeat, rhythmicValue } from './gp-rhythm.mjs'
+import { insertActions, insertAtCursor } from './gp-insert-actions.mjs'
 import { tieForward } from './gp-pitches.mjs'
 import { beatMarks, noteMarks, readMark, setMark, stringMark } from './gp-marks.mjs'
 
@@ -34,8 +35,8 @@ export function writtenCommands({ current, pos, ui, select, apply, selection, pa
     atSelection(id, label, id, () => passage.command(id), id === 'pasteBeats' && !passage.hasCopy() ? '박 복사 필요' : '')
   add('first', '첫 마디로 이동', 'start home', () => select({ bar: 0, beat: 0, note: 0 }))
   add('last', '끝 마디로 이동', 'end', () => select({ bar: score.masterBars.length - 1, beat: 0, note: 0 }))
-  atSelection('insertBar', '다음에 빈 마디 추가', 'insert measure',
-    () => apply(editMeasure(pos.bar, 'insert'), { bar: pos.bar + 1, beat: 0, note: 0 }))
+  for (const action of insertActions)
+    atSelection(action.id, action.label, action.keys, () => insertAtCursor(action, pos.bar, apply))
   atSelection('tie', '붙임줄 연결 · 해제', 'tie', () => apply(tieForward(pos)), here.head ? '' : '음표 선택 필요')
   for (const option of ui.profile.options) {
     add('view.' + option.value, option.textContent + ' 보기', 'view ' + option.value, () => {

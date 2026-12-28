@@ -274,6 +274,11 @@ it('does not reapply an old palette press to another instrument after a cursor u
 it('writes repeats and inserts, copies and removes bars in every part', () => {
   const a = guitar(String.raw`:1 0.1 \track "B" \instrument 25 :1 0.2`), ui = editor(a)
   expect(ui.button('deleteBar').disabled).toBe(true)
+  ui.press('insertBeforeBar')
+  expect(ui.position().bar).toBe(0)
+  expect(reopen(a).current.score.tracks.every(track => track.staves[0].bars[0].isEmpty)).toBe(true)
+  ui.press('deleteBar')
+  expect(beat(a, { track: 1 }).notes[0].realValue).toBe(59)
   ui.press('copyBar')
   expect(ui.position().bar).toBe(1)
   expect(beat(a, { bar: 1, track: 1 }).notes[0].realValue).toBe(59)

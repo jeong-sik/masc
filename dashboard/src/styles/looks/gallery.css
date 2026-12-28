@@ -41,14 +41,18 @@
 
 /* A wrapped title and the close button have their own space above the list. */
 .dl-gallery-body {
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
-  /* Expanding a section can introduce a vertical scrollbar. Keep the same
-     inline space for the options when the list grows or shrinks again. */
-  scrollbar-gutter: stable;
+  /* With styled scrollbars WebKit can still take space from the grid on
+     first expansion. Reserve the vertical track even for a short list. */
+  overflow-y: scroll;
   overscroll-behavior: contain;
-  padding: var(--sp-2) var(--ws-pad) var(--ws-pad);
   scroll-padding: var(--sp-2);
+}
+
+/* The content and its focus padding share the width inside the track. */
+.dl-gallery-content {
+  padding: var(--sp-2) var(--ws-pad) var(--ws-pad);
 }
 
 .dl-heading h2 {

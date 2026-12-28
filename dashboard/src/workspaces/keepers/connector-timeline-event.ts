@@ -97,8 +97,8 @@ function FileChip({ file }: { file: ChatFile }) {
 // sender is its Keeper. A post and an inbound message list their files.
 // A row with no message never recorded where its text lives: it was kept
 // before rows named their record, or its sender kept no record.
-function MessageLine({ message, sender, compact, open, toggle }: {
-  message: ChatMessage | undefined; sender: string | null; compact: boolean; open: boolean; toggle: () => void
+export function MessageLine({ message, sender, compact, open, toggle, showAuthor = true }: {
+  message: ChatMessage | undefined; sender: string | null; compact: boolean; open: boolean; toggle: () => void; showAuthor?: boolean
 }) {
   if (message === undefined) {
     return html`<p className="ct-message" data-empty="true">본문을 남기지 않은 기록</p>`
@@ -108,7 +108,7 @@ function MessageLine({ message, sender, compact, open, toggle }: {
   }
   // An operator's reply went out on the Keeper's account, so the Keeper is
   // not its writer.
-  const author = message.writer === 'operator' ? '운영자' : message.author ?? sender
+  const author = showAuthor ? (message.writer === 'operator' ? '운영자' : message.author ?? sender) : null
   const rich = !!(message.blocks?.length || message.media?.length || message.unavailableMedia?.length)
   // Provider metadata and retained media have different identities.
   // Two files with the same name, type and length can have different bytes.

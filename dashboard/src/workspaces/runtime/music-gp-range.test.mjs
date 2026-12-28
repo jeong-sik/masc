@@ -15,6 +15,10 @@ import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { retuneStaff } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
+import { setLyrics } from '../../../../tools/alphatex/studio-web/gp-lyrics.mjs'
+import { readVerse } from '../../../../tools/alphatex/studio-web/gp-lyrics-plan.mjs'
+import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { ticksPerQuarter } from '../../../../tools/alphatex/score-performance.mjs'
 import { stripAt } from '../../../../tools/alphatex/score-mix.mjs'
 import { append, child, children, field, gpPlace, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
@@ -335,6 +339,107 @@ it('moves tempo, pedal and sync points by written measure and restores the tempo
   const trimmed = reopen(editor).current
   expect(tempoAt(trimmed.tree, 1).bpm).toBe('90')
   expect(trimmed.score.masterBars.every(m => !m.syncPoints?.length)).toBe(true)
+})
+
+it('inserts a silent lead-in once, retaining the original repeat, words, attack times, mix and backing point', () => {
+  const editor = start()
+  const choice = { tonic: 'C', scale: 'dorian', label: '시작', chord: 'Cm7' }
+  const point = { kind: 'pan', bar: 0, track: 1, position: 0.25, value: 96, linear: false }
+  editor.edit(setAutomation(at(0), 'Tempo', 0, 86, false, '2'))
+  editor.edit(setAutomation(at(1), 'Tempo', 0.5, 100))
+  editor.edit(setMeasure(at(0), { label: 'A', section: '노래', key: 2 }))
+  editor.edit(setMeasure(at(1), { times: 2 }))
+  editor.edit(setLyrics(at(0), { verse: 0, start: 0, text: '[메모] 라 솔' }))
+  editor.edit(editMix(null, point))
+  editor.edit(tree => { addSync(tree, 1, 1234) })
+  editor.setHarmony({ first: 0, last: 0 }, choice)
+  const notes = (archive, offset = 0) => midiSourcePattern(importMidiSource(archive.performance().bytes)).notes
+    .map(note => [note.track, note.pitch, note.start + offset, note.duration])
+  const before = editor.current
+  const played = notes(editor, 2 * 4 * ticksPerQuarter)
+  editor.edit(editMeasure(0, 'insertBefore', 2))
+  const saved = reopen(editor)
+  const { tree, score, mix } = saved.current
+  expect(score.masterBars).toHaveLength(6)
+  for (const track of score.tracks) {
+    const bars = track.staves[0].bars
+    expect(bars).toHaveLength(6)
+    expect(bars.slice(0, 2).every(bar => bar.isEmpty && bar.keySignature === 2)).toBe(true)
+  }
+  expect(score.masterBars[0].section).toBeFalsy()
+  expect(score.masterBars[2].section?.text).toBe('노래')
+  expect(score.masterBars[2].isRepeatStart).toBe(true)
+  expect(saved.performance().bars.map(bar => bar.index)).toEqual([0, 1, 2, 3, 2, 3, 4, 5])
+  expect(notes(saved)).toEqual(played)
+  expect(score.tempo).toBe(86)
+  expect(tempoAt(tree, 2).bpm).toBe('86')
+  expect(tempoAt(tree, 3, 0.5).bpm).toBe('100')
+  expect(readVerse(tree, score, at(0), 0)).toMatchObject({ start: 2, text: '[메모] 라 솔', printed: { start: 2 } })
+  expect(mix).toEqual([{ ...point, bar: 2 }])
+  expect([...harmonyOf(editor.current.tree)]).toEqual([[2, choice]])
+  expect(editor.current.measureKeys.slice(2)).toEqual(before.measureKeys)
+  const sync = children(one(one(tree.root, 'MasterTrack'), 'Automations'), 'Automation')
+    .filter(row => textOf(row, 'Type') === 'SyncPoint')
+  expect(sync).toHaveLength(1)
+  expect([textOf(sync[0], 'Bar'), textOf(one(sync[0], 'Value'), 'BarIndex'),
+    textOf(one(sync[0], 'Value'), 'FrameOffset')]).toEqual(['3', '3', '1234'])
+  editor.undo()
+  expect([...editor.current.gpif]).toEqual([...before.gpif])
+  editor.redo()
+  expect(notes(reopen(editor))).toEqual(played)
+})
+
+it.each([['insertBefore', 1], ['insert', 2]])('uses the selected meter for %s and leaves earlier verse positions alone', (op, first) => {
+  const editor = start()
+  editor.edit(setMeasure(at(1), { numerator: 3, denominator: 4 }))
+  editor.edit(setLyrics(at(0), { verse: 0, start: 0, text: '라' }))
+  editor.edit(setLyrics(at(1, 1), { verse: 1, start: 1, text: '아' }))
+  editor.edit(editMeasure(1, op, 3))
+  const { tree, score } = reopen(editor).current
+  expect(score.masterBars.map(b => b.timeSignatureNumerator)).toEqual([4, 3, 3, 3, 3, 4, 4])
+  expect(readVerse(tree, score, at(0), 0).start).toBe(0)
+  expect(readVerse(tree, score, at(0, 1), 1).start).toBe(first === 1 ? 4 : 1)
+  for (const track of score.tracks) {
+    const inserted = track.staves[0].bars.filter(b => b.isEmpty)
+    expect(inserted.map(b => b.index)).toEqual([first, first + 1, first + 2])
+  }
+})
+
+it('preserves redo when counts, pickup or a connected pair forbid a blank insertion', () => {
+  const editor = start()
+  editor.edit(tieForward({ ...at(0), beat: 3 }))
+  editor.edit(editMeasure(3, 'insert'))
+  editor.undo()
+  const before = editor.current
+  for (const count of [0, NaN, 1.25, 100]) expect(() => editor.edit(editMeasure(0, 'insertBefore', count))).toThrow(/마디 수/)
+  expect(() => editor.edit(editMeasure(1, 'insertBefore', 2))).toThrow(/붙임줄/)
+  expect(editor.current).toBe(before)
+  expect(editor.canRedo).toBe(true)
+  editor.edit(tree => { child(one(tree.root, 'MasterTrack'), 'Anacrusis') })
+  const pickup = editor.current
+  expect(() => editor.edit(editMeasure(0, 'insertBefore'))).toThrow(/못갖춘마디/)
+  expect(editor.current).toBe(pickup)
+})
+
+it('checks oversized copied staff fields before allocating repeated rows', () => {
+  const source = start()
+  source.edit(tree => { field(tree.at(tree.masters[0], 'Bars', 0, true), 'OtherEditorData', 'x'.repeat(3072)) })
+  class Settings extends engine.Settings {
+    constructor() {
+      super()
+      this.importer.maxDecodingBufferSize = 128 * 1024
+    }
+  }
+  const editor = openGpArchive(source.current.bytes, { engine: { ...engine, Settings }, zip })
+  const before = editor.current
+  let copy
+  expect(() => editor.edit((draft, ...args) => {
+    copy = draft
+    return editMeasure(0, 'insertBefore', 99)(draft, ...args)
+  })).toThrow(/읽기 한도/)
+  expect(copy.doc.getElementsByTagName('Bar')).toHaveLength(before.tree.doc.getElementsByTagName('Bar').length)
+  expect(editor.current).toBe(before)
+  expect(editor.canUndo).toBe(false)
 })
 
 it('makes an implicit repeat opening explicit if an insertion would extend it', () => {

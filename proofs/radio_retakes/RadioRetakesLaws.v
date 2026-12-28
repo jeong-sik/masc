@@ -173,3 +173,64 @@ Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
 Theorem the_queue_cannot_revoke_an_approval : forall booked cuts measured,
     place booked cuts (capacity_for measured true false) = Wait_for_queue.
 Proof. intros [] [] []; reflexivity. Qed.
+
+(** An early question needs a direct wire when the answer must be
+    reviewed. A guest's turn blocks music but preserves the approval. *)
+Inductive invitation :=
+| No_invitation
+| On_start
+| Prepare_now
+| Missing_route.
+
+Definition announce (asks review wired : bool) : invitation :=
+  if asks then
+    if wired then Prepare_now else if review then Missing_route else On_start
+  else No_invitation.
+
+Definition note_return (later buffer after_song : bool) : bool :=
+  later && buffer && after_song.
+
+Inductive release_action :=
+| Keep_recording
+| Postpone_recording
+| Withdraw_recording.
+
+Definition release_action_for (slot : placement) : release_action :=
+  match slot with
+  | In_place => Keep_recording
+  | Cannot_finish => Withdraw_recording
+  | Wait_for_queue | Guest_booked | Cuts_request => Postpone_recording
+  end.
+
+Theorem a_shared_route_never_prepares_a_question : forall asks review,
+    announce asks review false <> Prepare_now.
+Proof. intros [] []; discriminate. Qed.
+
+Theorem a_reviewed_question_needs_a_private_route : forall wired,
+    announce true true wired = Prepare_now \/ announce true true wired = Missing_route.
+Proof. intros []; simpl; auto. Qed.
+
+Theorem only_a_later_turn_can_note_a_song : forall later buffer after_song,
+    note_return later buffer after_song = true ->
+    later = true /\ buffer = true /\ after_song = true.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.
+
+Theorem queueing_and_withdrawal_do_not_overlap : forall p,
+    release_action_for p = Keep_recording <-> p = In_place.
+Proof. intros []; simpl; split; congruence. Qed.
+
+Theorem the_request_keeps_the_decision : release_action_for Cuts_request = Postpone_recording.
+Proof. reflexivity. Qed.
+
+(** Facts which cannot affect placement must not require another read. *)
+Definition check_booking (room : capacity) :=
+  match room with Fits => true | _ => false end.
+
+Definition check_requests (room : capacity) (busy panel : bool) :=
+  if busy then false else check_booking room && panel.
+
+Theorem omitted_reads_preserve_placement : forall room busy panel cuts,
+  let checked := check_booking room && busy in
+  place checked (check_requests room checked panel && cuts) room =
+  place busy (panel && cuts) room.
+Proof. intros [] [] [] []; reflexivity. Qed.

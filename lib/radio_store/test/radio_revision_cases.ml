@@ -1,0 +1,211 @@
+open Radio_desk_fixture
+
+module Author = Radio_author_cases
+module Clock = Radio_store.Clock
+module Copy = Radio_store.Copy
+module Draft = Radio_script_cases
+module Json = Yojson.Safe.Util
+module Recap = Radio_recap_cases
+module Review = Radio_store.Review_turns
+module Revision = Radio_store.Script_revision
+module Script = Radio_store.Script
+module Track = Radio_station.Track
+module Tracks = Radio_store.Tracks
+module Unread = Radio_unread_cases
+
+let station =
+  { (Radio_aircheck_cases.schedule "host") with
+    hosts = ["sangsu"]; panelists = ["guest"]; recover_unread_reviews = true }
+
+let context db at = Clock.inspect db station (Radio_recipient_cases.main station) ~at
+let programme db = require "missing show" (ok (context db now)).programme
+
+let send_back ?(id = Draft.draft) ?(other_song = false) db author copy =
+  let invitation = Draft.submit ~id ~programme:(programme db) db ~author copy in
+  let verdict = Script.Wants_changes { other_song; feedback = "Shorter"; suggestion = None } in
+  let returned = write db (fun w ->
+    Script.decide w id ~revision:1 verdict ~by:"editor" ~event:(Draft.event invitation) ~at:102.) in
+  write db (fun w -> Script.tell_the_author w returned ~queued:false ~at:103.);
+  Draft.latest_for db id
+
+let edit ?(id = Draft.draft) ?(revision = 1) ?(words = "A shorter line") fields =
+  accepted (Revision.request (`Assoc ([
+    "script_id", `String id; "revision", `Int revision;
+    "text", `String words; "consent", `Bool true
+  ] @ fields)))
+
+let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?(following = []) db request =
+  let load reading ~at =
+    let open Result.Syntax in
+    let* ctx = Command.failed (context reading at) in
+    let current (kept : Script.kept) = Ok (Option.equal String.equal ctx.programme (Some kept.script.sc_programme)) in
+    let invitation asked =
+      Command.failed (Radio_store.Transcript.for_invitation reading ~delivery:false ~preparing_for:actor
+        ~waiting:[] ~ready:(Fun.const (Ok true)) asked) in
+    let replace _ ~prior:_ track =
+      let+ row = Command.failed (Tracks.find reading track) in
+      require "replacement missing from the catalogue" row in
+    let retire writer (revised : Script.kept) pending =
+      let identify (kept : Script.kept) = kept.script.sc_id in
+      Alcotest.(check string) "the presenter still owns the turn" Draft.draft (identify revised);
+      Alcotest.(check int) "new revision at the microphone" 2 revised.version.revision;
+      Alcotest.(check (list string)) "pending on this programme" (Draft.draft :: following)
+        (List.map identify pending);
+      Author.retire_presenter writer in
+    let desk : Revision.desk = {
+      actions = { current_settings = true;
+                  inputs = { current; usable = current; refusal = Fun.const None };
+                  retire };
+      context = (fun _ -> Ok ctx); replace; invitation;
+      origin = (fun _ (song : Copy.song) -> Ok song.offer);
+    } in
+    Ok (station, desk) in
+  let writes = ref 0 in
+  let result = Revision.invoke db ~load ~installation:Draft.installation ~actor
+    ~now:(fun () -> now) ~mark_effect:(fun () -> incr writes) ~fits request in
+  (match result with
+   | Error (Command.Refused _) -> Alcotest.(check int) "refusal before writing" 0 !writes
+   | Ok _ -> Alcotest.(check int) "one revision" 1 !writes
+   | Error (Command.Failed _) -> ());
+  result
+
+let saved db id = require "missing script" (ok (Script.find db id))
+
+let unchanged db id (notice : Signal.kept) =
+  Alcotest.(check int) "still the returned revision" 1 (saved db id).version.revision;
+  Alcotest.(check string) "feedback still current" notice.id (Draft.latest_for db id).id;
+  Draft.check_delivery db "the author can still receive feedback" notice (Some (id, 1))
+
+let resubmit db =
+  Review.controller_ready db ~generation:1;
+  let notice = send_back db "host" (Draft.presenter ()) in
+  let later = String.make 64 'b' and other = String.make 64 'c' in
+  Author.add db other "a different show";
+  Author.add db later (programme db);
+  let waiting = Author.waiting_presenter db in
+  let request = edit [] in
+  refused "unknown_script" (invoke ~actor:(Some "editor") db request);
+  refused "stale_script" (invoke ~actor:None db request);
+  refused "stale_script" (invoke db (edit ~revision:2 []));
+  refused "invalid_input" (invoke db (edit ~words:"Back to the studio" []));
+  unchanged db Draft.draft notice;
+  Alcotest.(check bool) "no call withdrawn on refusal" true (waiting ());
+  let staged = ref None in
+  let reject page =
+    Alcotest.(check bool) "call withdrawn in the writer" false (waiting ());
+    staged := Some (Json.to_int (Json.member "revision" page));
+    false in
+  (match invoke ~following:[later] ~fits:reject db request with
+   | Error (Command.Failed _) -> ()
+   | Ok _ | Error (Command.Refused _) -> Alcotest.fail "an oversized page must roll back");
+  Alcotest.(check (option int)) "the new summary had been built" (Some 2) !staged;
+  unchanged db Draft.draft notice;
+  Alcotest.(check bool) "rollback restores the waiting call" true (waiting ());
+  let page = accepted (invoke ~following:[later] db request) in
+  Alcotest.(check bool) "withdrawal committed with revision" false (waiting ());
+  Author.no_invitation db later;
+  Author.no_invitation db other;
+  Alcotest.(check int) "retry advanced just once" 2 (Json.to_int (Json.member "revision" page));
+  refused "stale_script" (invoke db request);
+  Draft.check_delivery db "old feedback retired" notice None;
+  let invited = next db in
+  Draft.check_delivery db "the editor sees the new words" invited (Some (Draft.draft, 2));
+  Radio_invitation_cases.claim db invited;
+  Unread.confirm db invited ~at:121.;
+  Review.controller_ready db ~generation:2;
+  Unread.programmes "recover the unread second revision" [programme db]
+    (write db (Unread.recover ~at:122. invited));
+  let again = Draft.latest db in
+  Alcotest.(check bool) "new delivery" false (String.equal invited.id again.id);
+  Draft.check_delivery db "the replacement still names revision two" again (Some (Draft.draft, 2));
+  Unread.programmes "do not replace it twice" [] (write db (Unread.recover ~at:123. again))
+
+let guest_reply db =
+  let programme = programme db and thread = "discussion" in
+  let earlier = Recap.ask ~programme db ~thread "opening" 1 90. in
+  Recap.answer ~programme db ~thread earlier "reply" 92.;
+  Recap.voice ~programme db ~thread ~panel:false "question" 95.;
+  let item = write db (fun w ->
+    Radio_store.Panel.ask w ~question:"question" ~guest:"guest" ~prompt:"Then?" ~review:true ~at:96.) in
+  let id = require "missing review" item.review in
+  let answer = Copy.Answers {
+    words = Some "The earlier answer matters"; reflection = None;
+    about = { ask = item.ask.ak_id; in_thread = thread; callout = None; aside = None;
+              shared = false; sources = ["reply"] } } in
+  let notice = send_back ~id db "guest" answer in
+  let revise () = invoke ~actor:(Some "guest") db (edit ~id []) in
+  (* Vary only the earlier answer. Each retry must see the same returned draft. *)
+  let status state = Draft.change db "UPDATE segments SET status=? WHERE id='reply'" [Addon_database.text state] in
+  status "cancelled";
+  refused "stale_script" (revise ());
+  unchanged db id notice;
+  status "unreadable";
+  (match revise () with
+   | Error (Command.Failed _) -> ()
+   | Error (Command.Refused _) | Ok _ -> Alcotest.fail "an unreadable source must report a failure");
+  unchanged db id notice;
+  Draft.change db "UPDATE segments SET status='queued', created_at=-700000 WHERE id='reply'" [];
+  refused "stale_script" (revise ());
+  unchanged db id notice;
+  Draft.change db "UPDATE segments SET created_at=92 WHERE id='reply'" [];
+  let _ = accepted (revise ()) in
+  let revised = saved db id in
+  Alcotest.(check int) "guest revised the same answer" 2 revised.version.revision;
+  match revised.version.copy with
+  | Copy.Answers { about; _ } -> Alcotest.(check (list string)) "original source" ["reply"] about.sources
+  | Copy.Presents _ | Copy.Reads _ -> Alcotest.fail "guest reply changed kind"
+
+let original = "apple:1220001001"
+let replacement = "apple:1220001002"
+
+let introduction db ?request () =
+  let row = Radio_curation_cases.register db original 30 in
+  let recording : Copy.recording =
+    { track = row.id; artist = row.about.de_artist; title = row.about.de_title; seconds = row.about.de_seconds } in
+  let song : Copy.song = {
+    recording; listen_for = Some "First cue"; note = Some "First choice"; station_music = (if Option.is_some request then None else Some true);
+    offer = Some { proposals = [{ edition = "first"; curator = "host" }]; deadline = 200 };
+  } in
+  match Draft.presenter () with
+  | Copy.Presents p ->
+    let reflection : Copy.reflection = {
+      heard = String.make 64 'a'; observation = "Old introduction"; change = "Slow down"
+    } in
+    Copy.Presents { p with reflection = Some reflection; about = { p.about with song = Some song; request } }
+  | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected a presenter"
+
+let selection = [ "replacement_track_id", `String replacement; "break_note", `String "Second choice" ]
+
+let reselect db =
+  let _ = Radio_curation_cases.register db replacement 45 in
+  let notice = send_back ~other_song:true db "host" (introduction db ()) in
+  refused "invalid_input" (invoke db (edit []));
+  refused "invalid_input" (invoke db (edit ["replacement_track_id", `String replacement]));
+  refused "invalid_input" (invoke db (edit ~words:"Back to the studio" selection));
+  unchanged db Draft.draft notice;
+  let _ = accepted (invoke db (edit selection)) in
+  let copy = (saved db Draft.draft).version.copy in
+  let song = require "missing new song" (Copy.song copy) in
+  Alcotest.(check (pair string int)) "new catalogue recording" (replacement, 45)
+    (Track.to_string song.recording.track, song.recording.seconds);
+  Alcotest.(check (option string)) "reason for the replacement" (Some "Second choice") song.note;
+  Alcotest.(check (option string)) "no old cue" None song.listen_for;
+  Alcotest.(check (option bool)) "no inherited substitution permission" None song.station_music;
+  Alcotest.(check bool) "no previous offer" true (Option.is_none song.offer);
+  match copy with
+  | Copy.Presents p -> Alcotest.(check bool) "old observation removed" true (Option.is_none p.reflection)
+  | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected the revised introduction"
+
+let requested db =
+  let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
+    ~query:"Catalogue entry" ~at:99. in
+  let notice = send_back db "host" (introduction db ~request ()) in
+  refused "invalid_input" (invoke db (edit ["drop_track", `Bool true]));
+  refused "invalid_input" (invoke db (edit selection));
+  refused "invalid_input" (invoke db (edit ["allow_station_music", `Bool true]));
+  unchanged db Draft.draft notice;
+  let _ = accepted (invoke db (edit [])) in
+  let copy = (saved db Draft.draft).version.copy in
+  Alcotest.(check (option string)) "same request" (Some request) (Copy.request copy);
+  let song = require "listener's choice disappeared" (Copy.song copy) in
+  Alcotest.(check string) "same recording" original (Track.to_string song.recording.track)

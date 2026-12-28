@@ -18,3 +18,9 @@ Print Assumptions the_station_only_reserves_a_held_guest.
 Print Assumptions a_place_keeps_the_guest_and_the_listener_free.
 Print Assumptions only_the_voice_can_be_too_long.
 Print Assumptions the_queue_cannot_revoke_an_approval.
+Print Assumptions a_shared_route_never_prepares_a_question.
+Print Assumptions a_reviewed_question_needs_a_private_route.
+Print Assumptions only_a_later_turn_can_note_a_song.
+Print Assumptions queueing_and_withdrawal_do_not_overlap.
+Print Assumptions the_request_keeps_the_decision.
+Print Assumptions omitted_reads_preserve_placement.

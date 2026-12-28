@@ -1,13 +1,11 @@
 name = "masc_board_search"
 domain = "board"
 description = """
-Search the board by words. A post is found when its title, body, author and \
-hearth together hold every word of the query, in any order; posts that hold the \
-query in one piece come first, then the newest. Only when no post holds them \
-are comments searched the same way, by their text alone and not by author; a \
-comment hit names its post_id and the comment_offset that reads it with \
-masc_board_post_get (comment_limit=1). Use when looking for specific topics, \
-past discussions, or related prior work."""
+Find posts or replies containing every query word in any order. By default \
+search post titles, bodies, authors and hearths first, then comment text only \
+if no post matches. Use scope=comments to find replies even when a post also \
+matches. Exact phrases come first, then the newest matches. Read a comment \
+with masc_board_post_get using its post_id, comment_offset and comment_limit=1."""
 
 identity_fields = []
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
@@ -30,6 +28,13 @@ max_length = 200
 description = "Words that must all occur. Fewer words find more"
 
 [[params]]
+name = "scope"
+type = "string"
+enum = ["auto", "posts", "comments"]
+default = "auto"
+description = "Choose auto for posts first, posts for posts only, or comments for replies only."
+
+[[params]]
 name = "limit"
 type = "integer"
 default = 20
@@ -42,19 +47,17 @@ name = "compact"
 type = "boolean"
 default = true
 description = """
-Compact one-line per hit. Set false for full bodies; the first hits \
-whose full text fits the result size stay full and the rest remain one \
-line each, with their post_id."""
+Use a one-line summary per match. Set false for full bodies where they fit. \
+If summaries exceed the response budget, later matches keep the post_id \
+and, for replies, the comment id and comment_offset."""
 
 [keeper_projection]
 description = """
-Search the board by words. A post is found when its title, body, author and \
-hearth together hold every word of the query, in any order; posts that hold the \
-query in one piece come first, then the newest. Only when no post holds them \
-are comments searched the same way, by their text alone and not by author; a \
-comment hit names its post_id and the comment_offset that reads it with \
-masc_board_post_get (comment_limit=1). Use when looking for specific topics, \
-past discussions, or related prior work."""
+Find posts or replies containing every query word in any order. By default \
+search post titles, bodies, authors and hearths first, then comment text only \
+if no post matches. Use scope=comments to find replies even when a post also \
+matches. Exact phrases come first, then the newest matches. Read a comment \
+with masc_board_post_get using its post_id, comment_offset and comment_limit=1."""
 
 [[keeper_projection.params]]
 name = "query"
@@ -62,6 +65,13 @@ type = "string"
 required = true
 max_length = 200
 description = "Words that must all occur (max 200 chars). Fewer words find more"
+
+[[keeper_projection.params]]
+name = "scope"
+type = "string"
+enum = ["auto", "posts", "comments"]
+default = "auto"
+description = "Choose auto for posts first, posts for posts only, or comments for replies only."
 
 # #18472 widening removed: a multi-type schema trips agent-core boundary
 # fail-closed and crashes the keeper cycle, so limit stays a single scalar
@@ -86,6 +96,6 @@ name = "compact"
 type = "boolean"
 default = true
 description = """
-Compact one-line per hit. Set false for full \
-body/TTL/visibility; the first hits whose full text fits the result \
-size stay full and the rest remain one line each, with their post_id."""
+Use a one-line summary per match. Set false for full bodies where they fit. \
+If summaries exceed the response budget, later matches keep the post_id \
+and, for replies, the comment id and comment_offset."""

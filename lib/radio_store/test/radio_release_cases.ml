@@ -88,6 +88,41 @@ let failed db =
 
 let ids db sql = ok (Database.rows db sql [] (fun row -> Addon_database.text_at row 0))
 
+let failed_withdrawal db =
+  let station = approve db ~author:"rin" (Draft.presenter ()) in
+  let script = Retake.only station now in
+  let _ = write db (fun writer ->
+    Database.change writer
+      "CREATE TEMP TRIGGER refuse_withdrawal AFTER UPDATE OF cancellation_reason ON main.radio_scripts \
+       WHEN NEW.cancellation_reason = 'no_airtime' \
+       BEGIN SELECT RAISE(FAIL, 'cannot finish withdrawal'); END" []) in
+  let audio : Release.recording = {
+    speaker = script.script.sc_author;
+    words = require "missing speech" (Copy.words script.version.copy);
+    file = String.make 64 'a' ^ ".mp3"; seconds = 3600.;
+  } in
+  let booth : Radio_store.Studio.booth = {
+    prepare = false; lines = { outputs = []; returns = (fun _ -> None) };
+    on_duty = (fun _ -> Ok true); ready = (fun _ -> true); tick = 1.;
+    order = (fun voice -> Ok (now, [voice]));
+  } in
+  let clock () = now in
+  let result = Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds script (fun attempt ->
+    Result.map (fun _ -> Retakes.Settled)
+      (Release.with_approval attempt ~now:clock (fun approval ->
+        let ctx = context (Database.reading approval.writer) in
+        (match Radio_store.Studio.publish approval ctx ~desk:(Retake.desk ~origin station)
+                 ~feeds:None booth audio with
+         | Error why -> Alcotest.(check string) "the withdrawal reached its final write"
+                          "cannot finish withdrawal" why
+         | Ok _ -> Alcotest.fail "expected the withdrawal write to fail");
+        (* The caller handles the error inside the same writer. *)
+        Ok ()))) in
+  Alcotest.(check bool) "the writer still rolls back" true (Result.is_error result);
+  Alcotest.(check bool) "the approval is unchanged" true ((latest db).script = script.script);
+  Alcotest.(check (list string)) "no tentative recording survives" []
+    (ids db "SELECT id FROM segments")
+
 let retry request db =
   let check = Alcotest.(check (list string)) in
   check "neither piece committed" [] (ids db "SELECT id FROM segments");

@@ -17,11 +17,15 @@ export interface TurnGroup {
   readonly rows: Readonly<Calls>
 }
 
+export type ChatReceiptRow = TimelineReceipt & {
+  readonly receipt: Exclude<TimelineReceipt['receipt'], { readonly service: 'webhook' }>
+}
+
 export interface ChatGroup {
   readonly kind: 'chat'
   readonly id: string
   readonly scope: 'conversation' | 'thread'
-  readonly rows: [TimelineReceipt, ...TimelineReceipt[]]
+  readonly rows: [ChatReceiptRow, ...ChatReceiptRow[]]
 }
 
 export type StreamGroup = TurnGroup | ChatGroup
@@ -67,16 +71,17 @@ function chatGroups(rows: readonly TimelineRow[]) {
       continue
     }
     const { context } = row.receipt.message
-    const key = JSON.stringify([row.day, row.receipt.keeper, row.receipt.service,
-      row.receipt.tenantId, context.kind, context.id])
+    const chatRow: ChatReceiptRow = { ...row, receipt: row.receipt }
+    const key = JSON.stringify([chatRow.day, chatRow.receipt.keeper, chatRow.receipt.service,
+      chatRow.receipt.tenantId, context.kind, context.id])
     const found = context.kind === 'thread' || last === key ? groups.get(key) : undefined
     const group: ChatGroup = found ?? {
-      kind: 'chat', id: context.kind === 'thread' ? 'chat:' + key : conversationKey(row),
-      scope: context.kind, rows: [row],
+      kind: 'chat', id: context.kind === 'thread' ? 'chat:' + key : conversationKey(chatRow),
+      scope: context.kind, rows: [chatRow],
     }
-    if (found) found.rows.push(row)
+    if (found) found.rows.push(chatRow)
     groups.set(key, group)
-    membership.set(row.id, group)
+    membership.set(chatRow.id, group)
     last = key
   }
   return membership

@@ -56,8 +56,11 @@ let snapshot db act =
 let transaction db act =
   using db (fun sql ->
     let writing = { file = db; over = false; staged = db.unread } in
+    let run _ =
+      let* answer = act writing in
+      if writing.over then Error "A failed recording trial invalidated the transaction" else Ok answer in
     let+ answer = Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
-      Db.caught (fun () -> Db.within sql "BEGIN IMMEDIATE" (fun _ -> act writing))) in
+      Db.caught (fun () -> Db.within sql "BEGIN IMMEDIATE" run)) in
     (* A receipt and its controller become visible at the same commit.
        Failed commits never advance this connection's in-memory state. *)
     db.unread <- writing.staged;
@@ -70,6 +73,29 @@ let writable writing =
   if not (owns (caller ()) writing.file) then Error "a change belongs to the caller that opened its transaction"
   else if writing.over then Error "the transaction of this change is over"
   else Ok ()
+
+(* A reply can change its position when linked to its question. A
+   scheduling refusal undoes those rows and the corresponding receipts
+   while the clock and the approval are still held by this writer. *)
+let trial writing work =
+  let* () = writable writing in
+  let sql = writing.file.sql and before = writing.staged in
+  let run () =
+    let* () = Db.run sql "SAVEPOINT radio_queue" in
+    let* result = work () in
+    let* () = match result with
+      | Ok _ -> Ok ()
+      | Error _ ->
+        let+ () = Db.run sql "ROLLBACK TO radio_queue" in
+        writing.staged <- before in
+    let+ () = Db.run sql "RELEASE radio_queue" in
+    result in
+  (* A failed SQL operation is never a scheduling refusal. Even if a
+     caller handles the failure, no partial queue can reach COMMIT. *)
+  match run () with
+  | Ok _ as result -> result
+  | Error _ as error -> writing.over <- true; error
+  | exception exn -> writing.over <- true; raise exn
 
 let change writing sql values =
   let* () = writable writing in

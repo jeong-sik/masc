@@ -112,6 +112,13 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       pick Study_registration.switches value
   | Nav.Addon_invoke_action { action_names; _ }, "addon_action_name" ->
       pick action_names value
+  | Nav.Ma_keeper_create_form, key when String.equal key Modal_form.personal_activation_key ->
+      (* A repeated arrow stays on the same choice. Wrapping left from the
+         default would enable automatic turns on the owner's account. *)
+      let module Mode = Wire_personal_keepers.Activation in
+      if delta = -1 then Some (fill modal (Mode.to_string Mode.On_demand))
+      else if delta = 1 then Some (fill modal (Mode.to_string Mode.Autonomous))
+      else None
   | Nav.Ma_keeper_assign_form _, "ma_runtime_id" ->
       pick
         (Account_store.all_runtimes m.account

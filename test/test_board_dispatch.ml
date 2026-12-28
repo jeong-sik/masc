@@ -1962,8 +1962,17 @@ let vote_signals_seen () =
   Board_dispatch.set_board_signal_hook (fun signal -> seen := signal :: !seen);
   fun () -> List.rev !seen
 
-let test_nonpublic_votes_schedule_maintenance () =
+let board_maintenance_after operation =
   let module Persist = Masc_board_handlers.Board_core_persist in
+  let store = Board_dispatch.backend () in
+  (* No consumer runs here. Reserve both slots for the operation under test. *)
+  while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
+  Persist.reset_sweep_schedule_for_test store;
+  ignore (Result.get_ok (operation ()));
+  let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
+  sweep > 0., flush > 0.
+
+let test_nonpublic_votes_schedule_maintenance () =
   let reader = Masc_board_handlers.Board_access.Operator in
   let thread = get_created (Board_dispatch.create_post ~author:"owner"
       ~content:"thread" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
@@ -1971,19 +1980,9 @@ let test_nonpublic_votes_schedule_maintenance () =
   let reply = Result.get_ok (Board_dispatch.add_comment ~reader ~post_id
       ~author:"reply-author" ~content:"reply" ()) in
   let comment_id = Board.Comment_id.to_string reply.id in
-  let store = Board_dispatch.backend () in
   let voter = "peer" and direction = Board.Down in
-  let scheduled vote =
-    (* A single sweep and flush can fill this test store's inbox. No
-       consumer runs here. Start each cast with all slots available. *)
-    while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
-    Persist.reset_sweep_schedule_for_test store;
-    ignore (Result.get_ok (vote ()));
-    let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
-    sweep > 0., flush > 0.
-  in
-  let post = scheduled (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
-  let comment = scheduled (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
+  let post = board_maintenance_after (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
+  let comment = board_maintenance_after (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
   Alcotest.(check (pair (pair bool bool) (pair bool bool)))
     "both votes reserve sweep and flush" ((true,true),(true,true)) (post,comment)
 
@@ -2235,7 +2234,7 @@ let test_search () =
             ~content:"unique_dispatch_search_term" ~post_kind:Board.Human_post ());
   let ids, _more =
     found_posts
-      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator
+      (Board_dispatch.search ~scope:Posts_then_comments ~reader:Masc_board_handlers.Board_access.Operator
          ~query:"unique_dispatch_search_term" ~limit:10)
   in
   Alcotest.(check bool) "found search result" true (List.length ids >= 1)
@@ -2252,7 +2251,8 @@ let test_search_holds_every_word_in_any_order () =
   let found query =
     fst
       (found_posts
-         (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query ~limit:10))
+         (Board_dispatch.search ~scope:Posts_then_comments
+            ~reader:Masc_board_handlers.Board_access.Operator ~query ~limit:10))
   in
   let phrase = search_post_id "alpha beta" in
   let apart = search_post_id "beta then alpha" in
@@ -2269,14 +2269,25 @@ let test_search_says_when_it_left_posts_out () =
   let newest = search_post_id "cutword three" in
   let found limit =
     found_posts
-      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query:"cutword"
+      (Board_dispatch.search ~scope:Posts_then_comments
+         ~reader:Masc_board_handlers.Board_access.Operator ~query:"cutword"
          ~limit)
   in
   Alcotest.(check (pair (list string) bool)) "two of three" ([ newest; middle ], true) (found 2);
   Alcotest.(check (pair (list string) bool)) "all three" ([ newest; middle; oldest ], false)
     (found 3)
 
-(* Comments answer when no post does, and only on posts the reader may read. *)
+let test_search_schedules_maintenance () =
+  let reader = Masc_board_handlers.Board_access.Operator in
+  List.iter (fun (label, scope) ->
+    let requests = board_maintenance_after (fun () ->
+      Board_dispatch.search ~scope ~reader ~query:"unwritten" ~limit:1) in
+    Alcotest.(check (pair bool bool)) label (true, true) requests)
+    ["auto", Board_dispatch.Posts_then_comments;
+     "posts", Board_dispatch.Posts_only;
+     "comments", Board_dispatch.Comments_only]
+
+(* A comment hit requires a readable parent in either search mode. *)
 let test_search_reads_comments_when_no_post_answers () =
   let operator = Masc_board_handlers.Board_access.Operator in
   let stranger = Masc_board_handlers.Board_access.named "search-stranger" in
@@ -2288,8 +2299,8 @@ let test_search_reads_comments_when_no_post_answers () =
     in
     Board.Comment_id.to_string comment.id
   in
-  let found reader query =
-    match Board_dispatch.search ~reader ~query ~limit:10 with
+  let found ?(scope = Board_dispatch.Posts_then_comments) reader query =
+    match Board_dispatch.search ~reader ~scope ~query ~limit:10 with
     | Ok (Board_dispatch.In_comments { comments; more = _ }) ->
       List.map
         (fun ({ post; comment; offset } : Board_dispatch.comment_hit) ->
@@ -2310,7 +2321,23 @@ let test_search_reads_comments_when_no_post_answers () =
   Alcotest.check hits "a comment on a hidden post is not told" [] (found stranger "hiddenword");
   Alcotest.check hits "a reader of the post finds it"
     [ (Board.Post_id.to_string direct.id, hidden), 0 ] (found operator "hiddenword");
-  Alcotest.check hits "a word nobody wrote" [] (found operator "unwrittenword")
+  Alcotest.check hits "a word nobody wrote" [] (found operator "unwrittenword");
+  let other = search_post_id "needleword and hiddenword" in
+  let posts scope query =
+    fst (found_posts (Board_dispatch.search ~scope ~reader:stranger ~query ~limit:10))
+  in
+  Alcotest.(check (list string)) "automatic lookup still prefers a matching post"
+    [other] (posts Posts_then_comments "needleword");
+  Alcotest.check hits "only search comment text even when a post also matches"
+    [ (Board.Post_id.to_string public.id, answer), 1 ]
+    (found ~scope:Comments_only stranger "needleword");
+  Alcotest.check hits "a matching public post does not expose a private reply"
+    [] (found ~scope:Comments_only stranger "hiddenword");
+  Alcotest.check hits "a permitted reader can find the private reply"
+    [ (Board.Post_id.to_string direct.id, hidden), 0 ]
+    (found ~scope:Comments_only operator "hiddenword");
+  Alcotest.check hits "posts only never falls through to matching replies"
+    [] (found ~scope:Posts_only stranger "earlier reply")
 
 let test_hearths () =
   ignore (Board_dispatch.create_post ~author:"hearth-test" ~content:"fire topic"
@@ -3665,7 +3692,8 @@ let test_direct_reads_and_aggregates () =
       (Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent ~limit:1 ()
        |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id));
     Alcotest.(check int) "search hides Direct" 1
-      (List.length (fst (found_posts (Board_dispatch.search ~reader ~query:"metric" ~limit:10))));
+      (List.length (fst (found_posts
+        (Board_dispatch.search ~scope:Posts_then_comments ~reader ~query:"metric" ~limit:10))));
     Alcotest.(check int) "hearth count excludes private posts" 1
       (List.assoc "shared" (Board_dispatch.list_hearths ~reader ())))
     [stranger; Masc_board_handlers.Board_access.Anonymous];
@@ -3910,6 +3938,8 @@ let () =
         (with_eio test_search_says_when_it_left_posts_out);
       Alcotest.test_case "search reads comments when no post answers" `Quick
         (with_eio test_search_reads_comments_when_no_post_answers);
+      Alcotest.test_case "every search scope schedules expiry and flush" `Quick
+        (with_eio test_search_schedules_maintenance);
       Alcotest.test_case "hearths" `Quick (with_eio test_hearths);
       Alcotest.test_case "whitespace-only hearth becomes None" `Quick
         (with_eio test_whitespace_hearth_becomes_none);

@@ -47,10 +47,14 @@ let reply_may_air db id ~starting ~now =
   let* known = by_reply db id in
   Ok (Option.fold ~none:false ~some:(fun kept -> Laws.may_air starting (Piece.oldest ~now) (exchange kept)) known)
 
-let check_sources db sources ~now =
-  let* pieces = Masc_result_list.map (Piece.find db) sources in
+let sources_stand db sources ~now =
+  let+ pieces = Masc_result_list.map (Piece.find db) sources in
   let stands = Option.fold ~none:false ~some:(fun (kept : Piece.kept) -> Laws.stands (Piece.oldest ~now) kept.piece) in
-  if List.for_all stands pieces then Ok ()
+  List.for_all stands pieces
+
+let check_sources db sources ~now =
+  let* valid = sources_stand db sources ~now in
+  if valid then Ok ()
   else Error "Earlier prepared reply retired. Read radio_inbox again before answering."
 
 let attach_sources db ~reply sources =

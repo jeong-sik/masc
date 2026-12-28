@@ -25,18 +25,22 @@ let programme (show : Config.programme Laws.show) =
        "review_panel_sources", flag about.review_panel_sources ]
      @ unless None optional "music_editor" about.music_editor)
 
-let for_a_presenter (station : Config.t) (show : Config.programme Laws.show) ~first ~past =
+let for_a_listener (station : Config.t) (show : Config.programme Laws.show) ~first ~past =
   let about = show.sh_about in
   let credit = Config.credit station in
   let credited = match about.credit with
     | Some credit -> Some credit
     | None -> Option.map credit show.sh_host in
-  let when_so said key = if said then [ key, flag true ] else [] in
   [ "index", whole about.index; "start", whole first; "end", whole past; "start_hour", whole show.sh_start;
     "end_hour", whole show.sh_end; "title", text about.title; "credit", optional credited;
     "concept", text about.concept; "topic", text about.topic; "aim", text about.aim; "sound", text about.sound;
     "panelist_credits", texts (List.map credit show.sh_panel) ]
   @ (if show.sh_reads then [ "format", text "reading" ] else [])
+
+let for_a_presenter station (show : Config.programme Laws.show) ~first ~past =
+  let about = show.sh_about in
+  let when_so said key = if said then [ key, flag true ] else [] in
+  for_a_listener station show ~first ~past
   @ [ "host", optional show.sh_host; "audience", text about.audience; "direction", text about.direction;
       "lens", text about.lens; "panelists", texts show.sh_panel ]
   @ when_so about.review_music_breaks "review_music_breaks"

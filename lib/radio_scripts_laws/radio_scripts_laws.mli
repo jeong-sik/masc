@@ -188,3 +188,30 @@ val adjust : bool -> bool -> bool -> bool -> decision -> adjustment
 val may_rewrite : string option -> int -> script -> bool
 
 val keep_observation : bool -> adjustment -> bool
+
+val answer_matches : bool -> string option -> string option -> bool
+
+type receipt =
+| Separate
+| Existing_copy
+| Revise_introduction
+
+val earlier_submission :
+  bool -> bool -> bool -> bool -> bool -> bool -> script -> receipt
+
+type destination =
+| Microphone
+| Editor
+| Needs_script
+
+val destination_for : bool -> bool -> bool -> bool -> destination
+
+val asks_permission : bool -> bool -> bool -> bool
+
+val check_reservation : bool -> bool -> bool -> bool
+
+val can_submit : bool -> bool -> bool -> bool -> bool
+
+val planned_break : bool -> bool -> bool -> bool
+
+val needs_report : bool -> bool -> bool -> bool

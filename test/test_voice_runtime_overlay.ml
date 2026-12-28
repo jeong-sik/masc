@@ -614,6 +614,61 @@ let failover_config_json =
 |}
 ;;
 
+let test_public_voice_when_unconfigured () =
+  let read () =
+    match Masc.Voice_bridge.public_config_json () with
+    | Ok (`Assoc fields as settings) -> fields, settings
+    | Ok _ -> fail "expected a voice capability object"
+    | Error _ -> fail "could not read voice capabilities"
+  in
+  remove_voice_config_file ();
+  let fields, empty = read () in
+  List.iter (fun key ->
+    check bool ("absent " ^ key) true (List.assoc_opt key fields = Some `Null))
+    [ "tts"; "stt" ];
+  let open Yojson.Safe.Util in
+  let enabled field = empty |> member field |> member "enabled" |> to_bool in
+  check bool "no session endpoint" false
+    (empty |> member "session" |> member "active_endpoint" |> member "configured" |> to_bool);
+  check bool "no playback" false (enabled "local_playback");
+  check bool "no exemption" false (empty |> member "gate" |> member "always_allow" |> to_bool);
+  check bool "reading created no config" false (Sys.file_exists (Voice_config.config_path ()));
+  with_voice_config_file "{}" (fun () ->
+    check bool "same as all sections absent" true (snd (read ()) = empty));
+  with_voice_config_file broken_config_json (fun () ->
+    check bool "broken config still fails" true (Result.is_error (Masc.Voice_bridge.public_config_json ())));
+  with_voice_config_file failover_config_json (fun () ->
+    let _, configured = read () in
+    List.iter (fun key ->
+      check bool (key ^ " enabled") true
+        (configured |> member key |> member "active_endpoint" |> member "enabled" |> to_bool))
+      [ "tts"; "stt" ]);
+  check bool "removing the file drops its capabilities" true (snd (read ()) = empty)
+;;
+
+let test_voice_path_lookup_failure_is_invalid () =
+  let json_path = Voice_config.config_path () in
+  let config_dir = Filename.concat (Filename.dirname json_path) "config" in
+  mkdir_if_missing (Filename.dirname json_path);
+  mkdir_if_missing config_dir;
+  let toml_path = Filename.concat config_dir "runtime.toml" in
+  let check_path ~source path =
+    (* A self-referential symlink fails lookup even when CI runs as root. *)
+    Unix.symlink (Filename.basename path) path;
+    Fun.protect ~finally:(fun () -> Unix.unlink path) (fun () ->
+      match Voice_config.load_detailed () with
+      | Error (Voice_config.Invalid message) ->
+        check bool "identifies the failed lookup" true
+          (String_util.string_contains_substring ~needle:(source ^ " lookup failed") message);
+        check bool "the public read fails" true
+          (Result.is_error (Masc.Voice_bridge.public_config_json ()))
+      | Error Voice_config.Not_configured -> fail "a failed lookup was reported as absence"
+      | Ok _ -> fail "a failed lookup returned settings")
+  in
+  check_path ~source:"runtime.toml" toml_path;
+  check_path ~source:"voice config" json_path
+;;
+
 let test_transcribe_invalid_config_surfaces_load_failure () =
   with_voice_config_file broken_config_json (fun () ->
     match
@@ -1069,6 +1124,10 @@ let () =
             "transcribe unconfigured is explicitly disabled"
             `Quick
             test_transcribe_unconfigured_is_explicitly_disabled
+        ; test_case "the public read distinguishes missing, invalid and configured voice" `Quick
+            test_public_voice_when_unconfigured
+        ; test_case "failed voice paths are invalid even when the files cannot be reached" `Quick
+            test_voice_path_lookup_failure_is_invalid
         ; test_case
             "transcribe failover surfaces each attempt"
             `Quick

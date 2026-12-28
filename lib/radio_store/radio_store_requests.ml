@@ -265,14 +265,19 @@ let refusal_to_string = function
   | Laws.Another_song -> "Selected track does not match this listener request"
   | Laws.Taken -> "Listener request already queued or handled"
 
-let check db id ~channel ?song () =
-  let* known = find db id in
+let claimable db id ~channel ?song () =
+  let* known = Command.failed (find db id) in
+  let refuse why = Command.refused "invalid_input" (refusal_to_string why) in
   match known with
-  | None -> Error (refusal_to_string Laws.Elsewhere)
+  | None -> refuse Laws.Elsewhere
   | Some kept ->
     (match Laws.refuses channel song kept.request with
      | None -> Ok kept
-     | Some refusal -> Error (refusal_to_string refusal))
+     | Some refusal -> refuse refusal)
+
+let check db id ~channel ?song () =
+  claimable db id ~channel ?song ()
+  |> Result.map_error (function Command.Refused { reason; _ } | Failed reason -> reason)
 
 let attach db id (reply : Piece.kept) =
   let* (_ : kept) = check (Database.reading db) id ~channel:reply.piece.pc_channel ?song:reply.track () in

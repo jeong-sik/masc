@@ -252,6 +252,17 @@ let inline_action_title ~lang ~knowledge ~board_draft (kind : Nav.inline_action_
            ~ko:(Printf.sprintf "브라우저 인터랙션 · #%d" tab_id)
            ~en:(Printf.sprintf "Browser Interact · #%d" tab_id))
 
+let personal_activation_value raw =
+  let module Mode = Wire_personal_keepers.Activation in
+  let label = function
+    | Mode.On_demand -> Say.make ~ko:"부를 때만" ~en:"On demand"
+    | Mode.Autonomous -> Say.make ~ko:"스스로 시작" ~en:"Automatic"
+  in
+  let options = List.map (fun mode -> Mode.to_string mode, label mode) Mode.all in
+  match List.find_index (fun (code, _) -> String.equal raw code) options with
+  | Some selected -> Form.enum_val ~selected options
+  | None -> Form.Text_val raw
+
 let form_of_inline_modal (modal : Model.inline_modal_state) =
   let fields =
     List.map
@@ -259,6 +270,8 @@ let form_of_inline_modal (modal : Model.inline_modal_state) =
         let validators = if f.required then [ Form.Required ] else [] in
         let value =
           if f.secret then Form.secret_val f.value
+          else if String.equal f.key Modal_form.personal_activation_key then
+            personal_activation_value f.value
           else if Modal_form.modal_field_multiline f then Form.Multiline_val f.value
           else Form.Text_val f.value
         in

@@ -328,6 +328,7 @@ type post_request =
       modal_submission_id : int;
       keeper_id : string;
       instructions : Wire_personal_keepers.Instructions.t option;
+      activation : Wire_personal_keepers.Activation.t;
     }
   | Post_auth_keeper_assign of {
       keeper_id : string;

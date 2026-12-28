@@ -353,5 +353,9 @@ val public_json : t -> Yojson.Safe.t
     An absent [tts] or [stt] section renders as [null], so a reader finds
     no model there rather than a model named [""]. *)
 
+val unconfigured_public_json : Yojson.Safe.t
+(** No configured voice endpoints, playback or exemptions. Used only for
+    {!Not_configured}. An invalid configuration is still a load failure. *)
+
 val filename : string
 (** The voice config file below [<base>/.masc]. *)

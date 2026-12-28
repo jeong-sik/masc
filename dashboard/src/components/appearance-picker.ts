@@ -79,7 +79,9 @@ export function AppearancePicker({ className, label, title, children, options }:
           <button className="btn-ghost dl-close" type="button" onClick=${close}
             aria-label=${resolveCopy({ ko: '닫기', en: 'Close' })}><${ShellIcon} name="x" /></button>
         </header>
-        <div className="dl-gallery-body">${options({ selectedRef, onChoose: close })}</div>
+        <div className="dl-gallery-body">
+          <div className="dl-gallery-content">${options({ selectedRef, onChoose: close })}</div>
+        </div>
       <//>
     `, document.body)}
   `

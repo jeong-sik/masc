@@ -557,3 +557,79 @@ let keep_observation drops_guest = function
 | Drop_music -> false
 | New_music -> false
 | Refuse_music -> false
+
+(** val answer_matches : bool -> string option -> string option -> bool **)
+
+let answer_matches revising wanted prior =
+  match wanted with
+  | Some a -> (match prior with
+               | Some b -> (=) a b
+               | None -> revising)
+  | None -> true
+
+type receipt =
+| Separate
+| Existing_copy
+| Revise_introduction
+
+(** val earlier_submission :
+    bool -> bool -> bool -> bool -> bool -> bool -> script -> receipt **)
+
+let earlier_submission revising story marked same plain pick s =
+  if (&&) (outstanding s) ((||) story ((&&) marked (negb revising)))
+  then if same
+       then Existing_copy
+       else if (&&) ((&&) ((&&) story (negb revising)) plain) pick
+            then (match s.sc_state with
+                  | In_review -> Separate
+                  | Sent_back ->
+                    (match s.sc_decision with
+                     | Some d ->
+                       (match d with
+                        | Approve -> Separate
+                        | Revise -> Revise_introduction
+                        | Reselect -> Separate)
+                     | None -> Separate)
+                  | Queued -> Separate
+                  | Cancelled -> Separate)
+            else Separate
+  else Separate
+
+type destination =
+| Microphone
+| Editor
+| Needs_script
+
+(** val destination_for : bool -> bool -> bool -> bool -> destination **)
+
+let destination_for scripted offered sourced repeated =
+  if scripted
+  then Editor
+  else if offered
+       then Needs_script
+       else if (||) sourced repeated then Editor else Microphone
+
+(** val asks_permission : bool -> bool -> bool -> bool **)
+
+let asks_permission scripted required requested =
+  (&&) ((&&) scripted required) (negb requested)
+
+(** val check_reservation : bool -> bool -> bool -> bool **)
+
+let check_reservation limits one live =
+  (||) limits ((&&) one live)
+
+(** val can_submit : bool -> bool -> bool -> bool -> bool **)
+
+let can_submit wired desk authority owner =
+  (&&) wired ((||) desk ((&&) authority owner))
+
+(** val planned_break : bool -> bool -> bool -> bool **)
+
+let planned_break scripted note question =
+  (&&) ((&&) scripted note) (negb question)
+
+(** val needs_report : bool -> bool -> bool -> bool **)
+
+let needs_report review question continuing =
+  (&&) ((&&) review question) (negb continuing)

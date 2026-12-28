@@ -1,9 +1,9 @@
 name = "keeper_code_query"
 domain = "files"
 description = """
-Ask the project language server. Use symbols with path alone for an outline.
-For definition, hover or references include path, line and symbol from the \
-same file. Verify any literal_candidate in a refusal before asking again."""
+Ask your sandbox's language server. Use symbols for an outline. Otherwise \
+pass the line and symbol from the same file. Check literal_candidate before \
+retrying. A comment can match."""
 
 [[params]]
 name = "question"
@@ -17,7 +17,14 @@ name = "path"
 type = "string"
 role = "path"
 required = true
-description = "Project file in your own Keeper workspace. Include the checkout directory when using a relative path."
+description = "Project file relative to cwd, or an allowed absolute path."
+
+[[params]]
+name = "cwd"
+type = "string"
+role = "path"
+min_length = 1
+description = "Same workspace-relative directory as Grep. Defaults to your Keeper root."
 
 [[params]]
 name = "line"

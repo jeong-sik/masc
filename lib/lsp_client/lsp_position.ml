@@ -28,6 +28,18 @@ let columns_of ~line ~symbol =
   if String.equal symbol "" then [] else scan 0 []
 ;;
 
+(* Only offer a correction at a Unicode identifier boundary. The input is
+   valid UTF-8 and both offsets are character boundaries. Keep explicitly
+   requested positions literal, including operators and overlapping starts. *)
+let inside_identifier text offset =
+  let continues i =
+    String.get_utf_8_uchar text i |> Uchar.utf_decode_uchar |> Uucp.Id.is_xid_continue
+  in
+  offset > 0 && offset < String.length text
+  && continues offset
+  && continues (Utf8_boundary.at_or_before text (offset - 1))
+;;
+
 let unique_literal_line ~text ~symbol =
   if String.equal symbol "" || String.contains symbol '\n'
      || not (String.is_valid_utf_8 symbol && String.is_valid_utf_8 text)
@@ -36,6 +48,8 @@ let unique_literal_line ~text ~symbol =
     let find = String.find_first ~sub:symbol in
     match find text with
     | None -> None
+    | Some at when inside_identifier text at
+                   || inside_identifier text (at + String.length symbol) -> None
     | Some at ->
       match find ~start:(at + 1) text with
       | Some _ -> None

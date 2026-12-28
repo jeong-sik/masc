@@ -97,6 +97,10 @@ let test_positions_are_one_based_at_admission () =
   let check = Alcotest.(check bool) in
   check "a first match" true (admitted (at 1 1));
   check "an omitted occurrence" true (admitted args);
+  let with_field field = `Assoc (field :: Yojson.Safe.Util.to_assoc args) in
+  check "a search directory" true (admitted (with_field ("cwd", `String "checkout")));
+  check "a directory cannot be a number" false (admitted (with_field ("cwd", `Int 1)));
+  check "no endpoint switch" false (admitted (with_field ("endpoint", `String "other")));
   check "a file outline" true
     (admitted (`Assoc [ "question", `String "symbols"; "path", `String "a.ml" ]));
   check "zero line" false (admitted (at 0 1));

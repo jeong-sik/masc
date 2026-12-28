@@ -18,8 +18,9 @@ val columns_of : line:string -> symbol:string -> int list
 
 val unique_literal_line : text:string -> symbol:string -> int option
 (** The 1-based line of a single literal match in the document. No candidate
-    for overlapping or repeated matches, empty or multiline names, or invalid
-    UTF-8. Only a hint to the caller after a rejected position. *)
+    for overlapping or repeated matches, a match cutting through a Unicode
+    identifier (XID_Continue on both sides), empty or multiline names, or
+    invalid UTF-8. Only a hint to the caller after a rejected position. *)
 
 val column_of :
   line:string ->

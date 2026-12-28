@@ -4,16 +4,14 @@
     Keeper's sandbox for this one question, and nothing runs on the host
     (RFC keeper-lsp-runs-inside-the-sandbox D6).
 
-    Query: [keeper] (required), [question], [path], [line], [symbol],
+    Query: [keeper] (required), [question], [path], [cwd], [line], [symbol],
     [occurrence]. A [repo_id], or no [keeper], is refused with 400: those
     trees are the host's. A microVM guest that is not running is not started
     and the question is refused with 503. *)
 
 val args_of : Uri.t -> (Yojson.Safe.t, string) result
-(** The question in [uri]'s query as [keeper_code_query]'s arguments. [Error]
-    is a [line] or [occurrence] that is not a whole number. The route reads
-    the query before the Keeper and its guest, so such a request is refused
-    with 400 whatever state the guest is in. *)
+(** The question in [uri]'s query as [keeper_code_query]'s arguments.
+    A malformed question is refused with 400 before resolving the guest. *)
 
 val answer :
   endpoint:Keeper_sandbox_remote.t ->

@@ -53,6 +53,15 @@ let test_unique_literal_line () =
     ; "no match", "missing", None
     ; "same\nsame", "same", None
     ; "aaa", "aa", None
+    ; "def runner():", "run", None
+    ; "let pre_run = 0", "run", None
+    ; "run2", "run", None
+    ; "이름run", "run", None
+    ; "이름표", "이름", None
+    ; "run\u{0301}", "run", None
+    ; "🙂run()", "run", Some 1
+    ; "run()\nrunner()", "run", None
+    ; "a+.b", "+.", Some 1
     ; "text", "", None
     ; "a\nb", "a\nb", None
     ; "\255\nx", "x", None

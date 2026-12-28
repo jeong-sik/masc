@@ -12,9 +12,7 @@ let refuse ~status request reqd message =
   respond ~status request reqd (Server_refusal.json ~fields:[ "ok", `Bool false ] message)
 ;;
 
-(* The tool reads JSON numbers; a query string carries text. Shape is
-   checked here, range by the tool, so the sentence about [line] 0 is the
-   one a Keeper gets too. *)
+(* Convert query numbers to JSON before using the same parser as a Keeper. *)
 let number_arg uri name =
   match Uri.get_query_param uri name with
   | None -> Ok []
@@ -33,7 +31,12 @@ let args_of uri =
   match number_arg uri "line", number_arg uri "occurrence" with
   | Error message, _ | _, Error message -> Error message
   | Ok line, Ok occurrence ->
-    Ok (`Assoc (text "question" @ text "path" @ line @ text "symbol" @ occurrence))
+    let args =
+      `Assoc
+        (text "question" @ text "path" @ text "cwd" @ text "endpoint"
+         @ line @ text "symbol" @ occurrence)
+    in
+    Result.map (fun () -> args) (Keeper_tool_code_query.validate_args args)
 ;;
 
 (* As the browser surface reads a tool result: a missing dependency is the

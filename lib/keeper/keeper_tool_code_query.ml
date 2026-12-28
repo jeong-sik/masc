@@ -105,11 +105,32 @@ type request =
   ; raw_path : string
   }
 
+(* This is a spelling of the file, not a choice of sandbox or server root.
+   The endpoint still confines the joined path and finds the nearest project. *)
+let question_path args =
+  let* path = required_string args "path" in
+  let* () =
+    if String.contains path '\000' then Error "path contains a NUL byte" else Ok ()
+  in
+  match Json_util.assoc_member_opt "endpoint" args, Json_util.assoc_member_opt "cwd" args with
+  | Some _, _ -> Error "keeper_code_query only uses the Keeper's own sandbox"
+  | None, None -> Ok path
+  | None, Some _ ->
+    let* cwd = required_string args "cwd" in
+    if not (Filename.is_relative cwd) || String.contains cwd '\000'
+    then Error "cwd must be a directory relative to the Keeper root"
+    else if Filename.is_relative path then Ok (Filename.concat cwd path)
+    else Ok path
+;;
+
 let request_of args =
   let* asked = asked_of args in
-  let* raw_path = required_string args "path" in
+  let* raw_path = question_path args in
   let* language = Lsp_position.language_of ~path:raw_path in
   Ok { asked; language; raw_path }
+;;
+
+let validate_args args = Result.map (fun _ -> ()) (request_of args)
 ;;
 
 (* The Gate stores the call and what it would run. Replay reads the call

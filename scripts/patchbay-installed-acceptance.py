@@ -51,8 +51,9 @@ require(identities == {f'{args.source_sha}/clean'.encode()}, 'binary is not the 
 # Refuse edited drivers: the evidence names the actual committed inputs.
 report_script = 'scripts/patchbay_installed_report.py'
 inputs = ['scripts/patchbay-installed-acceptance.py', report_script,
+          'scripts/casebook_terminal_direct.py',
           'dashboard/e2e/patchbay-installed.mjs',
-          'scripts/lib/install-dashboard-beside-binary.sh', 'test/fixtures/item-http/runtime.toml']
+          'scripts/lib/install-dashboard-beside-binary.sh', 'config/runtime.toml']
 manifest = {'source_sha': args.source_sha, 'binary_sha256': digest(binary),
             'dashboard_identity': identity, 'inputs': {}, 'runs': [], 'passed': False,
             'stage': 'prepare'}
@@ -224,10 +225,9 @@ try:
                            cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT)
         config = workspace / '.masc/config'
         runtime = config / 'runtime.toml'
-        # Reuse the established HTTP fixture's inert loopback provider; no host credentials.
-        runtime.write_text((repo / 'test/fixtures/item-http/runtime.toml').read_text()
-                           + '\n[transport]\nhost = \"127.0.0.1\"\nhttps_port = 0\n'
-                           + '\n[autonomous]\nenabled = false\n[reactive]\nenabled = false\n')
+        # A fresh workspace can exchange Board posts before anybody adds a model.
+        require(runtime.is_file(), 'init did not write the workspace runtime')
+        seed = digest(runtime)
         # A UI configuration test has no running Keepers or connector declarations.
         for keeper in (config / 'keepers').glob('*.toml'):
             keeper.unlink()
@@ -292,6 +292,16 @@ try:
                         run_owned(['node', str(repo / 'dashboard/e2e/patchbay-installed.mjs')],
                                   input=json.dumps(request), text=True, cwd=run, env=env,
                                   stdout=browser_log, stderr=subprocess.STDOUT)
+                    manifest['stage'] = f'{phase}-terminal'
+                    with (run / f'{phase}-terminal.log').open('w') as private_log:
+                        run_owned(['python3', '-I', str(repo / 'scripts/casebook_terminal_direct.py'),
+                                   '--base', str(workspace), '--port', str(port),
+                                   '--runtime', str(installed), '--source', args.source_sha,
+                                   '--terminal', str(binary.with_name('masc_tui.exe')),
+                                   '--phase', phase, '--out', str(result_dir)],
+                                  timeout=215, cwd=run, env=env, stdout=private_log,
+                                  stderr=subprocess.STDOUT)
+                    require(digest(runtime) == seed, 'Board interaction changed model settings')
                 finally:
                     stop_owned(server)
                     record['server_exits'].append({'phase': phase, 'code': server.returncode,

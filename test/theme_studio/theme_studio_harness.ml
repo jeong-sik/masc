@@ -161,8 +161,8 @@ let page_reader client =
   fun cursor ->
     let args = unwrap (read ["kind", `String "palette_page"; "before", cursor]) in
     let packet = ok client name args in
-    let effect, page = Call.inspect_operator_reply packet in
-    check "page reads leave the observation current" true (effect = Some Call.Reads_only);
+    let observation_effect, page = Call.inspect_operator_reply packet in
+    check "page reads leave the observation current" true (observation_effect = Some Call.Reads_only);
     page
 
 let palette ?(name = "하늘빛") ?(base = "glass") ?(action = "#ffc98a") id =

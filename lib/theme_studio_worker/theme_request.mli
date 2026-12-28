@@ -11,6 +11,7 @@ val load : unit -> (package, string) result
 val brief : string Argument_shape.t
 val request_id : string -> string
 val digest : string -> string
+val output_name : string
 val exact : id:string -> system:string -> brief:string -> variation:int -> Yojson.Safe.t
 
 type rejection =

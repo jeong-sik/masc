@@ -18,7 +18,18 @@ let binding_and_prompt state =
     | Some name -> name
     | None -> Alcotest.fail "the package needs an action tool" in
   run state @@ fun client ->
-  let schema = tool_schema client name in
+  let module Protocol = Masc.Lane_addon_worker_protocol in
+  let advertised = tool_schema client name in
+  let select installed =
+    match Protocol.contract_of_package installed with
+    | Error _ -> Alcotest.fail "invalid installation"
+    | Ok contract -> unwrap (Protocol.select_action_schema contract advertised) in
+  check "output disabled blocks composition" true (select {package with exact_outputs=[]} = None);
+  let other = { (one package.exact_outputs) with name = "other" } in
+  check "a different output cannot enable composition" true (select {package with exact_outputs=[other]} = None);
+  let schema = match select package with
+    | None -> Alcotest.fail "the installed output must accept actions"
+    | Some schema -> schema in
   unwrap (Action.validate_schema schema);
   let form = get "action" (get "properties" schema) in
   let kind = get "const" (get "kind" (get "properties" form)) in

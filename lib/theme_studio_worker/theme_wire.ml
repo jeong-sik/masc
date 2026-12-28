@@ -34,6 +34,7 @@ let act =
   closed (let+ target = need "context" context
           and+ request_id = need "request_id" text
           and+ brief = need "action" action in target, request_id, brief)
+  |> marked (Lane_action_wire.required_output_marker, `String Request.output_name)
 
 let listing = closed (may "after" text)
 

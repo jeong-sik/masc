@@ -34,9 +34,11 @@ let digest text = Digestif.SHA256.(to_hex (digest_string text))
    The brief is checked independently on replay. *)
 let request_id action_id = "palette-" ^ digest action_id
 
+let output_name = "palette"
+
 let exact ~id ~system ~brief ~variation : Yojson.Safe.t =
   let text = Yojson.Safe.to_string (`Assoc ["brief", `String brief; "variation", `Int variation]) in
-  `Assoc [ "kind", `String "exact_output"; "output", `String "palette";
+  `Assoc [ "kind", `String "exact_output"; "output", `String output_name;
            "request_id", `String id; "unconfigured", `String "refuse";
            "system", `String system;
            "messages", `List [`Assoc ["role", `String "user"; "text", `String text]] ]

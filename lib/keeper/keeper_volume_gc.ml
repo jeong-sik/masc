@@ -219,7 +219,7 @@ let judge_keeper ~workspace_hash ~run ~timeout_sec ~registered_keeper ~claims_im
      | Some current_hash ->
        (match
           Keeper_sandbox_microvm.apple_keeper_workspace_owner_containers
-            ~run ~timeout_sec ~workspace_hash:current_hash ~keeper_name
+            ~run ~timeout_sec ~workspace_hash:current_hash ~keeper_name ()
         with
         | Error detail -> Kept (Unverified detail)
         | Ok (_ :: _ as owners) -> Kept (Referenced_by_containers owners)
@@ -365,7 +365,7 @@ let confirm_scoped_shape
   let* () = check_delete_time_registration ~registered_keeper ~revalidate ~keeper_name in
   match
     Keeper_sandbox_microvm.apple_keeper_workspace_owner_containers
-      ~run ~timeout_sec ~workspace_hash ~keeper_name
+      ~run ~timeout_sec ~workspace_hash ~keeper_name ()
   with
   | Error detail -> Error ("cannot confirm containers before scoped reclamation: " ^ detail)
   | Ok (_ :: _ as owners) ->
@@ -457,12 +457,9 @@ let reclaim_listed_candidate
   =
   match ownership with
   | Workspace_scoped workspace_hash ->
-    let volume_names =
-      List.filter_map Fun.id [ work_volume; build_volume ]
-    in
-    (match volume_names with
-     | [] -> Reclaim_failed "reclaim candidate lists no volumes"
-     | _ :: _ ->
+    (match build_volume with
+     | None -> Kept (Unverified "work volumes require individual removal")
+     | Some volume_name ->
        (match
           confirm_scoped_shape
             ~run
@@ -478,7 +475,7 @@ let reclaim_listed_candidate
         | Ok () ->
           (match
              Keeper_sandbox_microvm.remove_apple_volumes_by_names
-               ~run ~timeout_sec ~volume_names
+               ~run ~timeout_sec ~volume_names:[ volume_name ]
            with
            | Ok () -> Reclaimed
            | Error detail -> Reclaim_failed detail)))
@@ -533,6 +530,8 @@ let apple_keeper_volume_gc_internal
                      judge_keeper ~workspace_hash ~run ~timeout_sec ~registered_keeper ~claims_image
                        ~ownership ~keeper_name ~work_volume
                    with
+                   | Reclaim_candidate when Option.is_none build_volume ->
+                     Kept (Unverified "work volumes require individual removal")
                    | Reclaim_candidate when named request keeper_name ->
                      reclaim_listed_candidate
                        ~run

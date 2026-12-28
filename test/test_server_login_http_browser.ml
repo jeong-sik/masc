@@ -425,6 +425,39 @@ let spoil_receipt login_id =
       0o644
 ;;
 
+let check_competing_models zone user_id ~name ~first ~second =
+  let position () = Authz_record.next_seq (Authz_zone.snapshot zone).Authz_zone.head in
+  let before = position () in
+  let connect runtime =
+    let body =
+      Printf.sprintf
+        {|{"keeper_id":"%s","runtime_id":"%s","if_unassigned":true}|}
+        name runtime
+    in
+    let started = position () in
+    let reply = Masc.Auth_preview_keeper.assign zone user_id ~body in
+    let decision =
+      match Yojson.Safe.from_string reply.R.body with
+      | `Assoc fields ->
+        (match List.assoc_opt "record" fields, List.assoc_opt "code" fields with
+         | Some (`String label), None | None, Some (`String label) -> label
+         | _ -> Alcotest.fail reply.R.body)
+      | _ -> Alcotest.fail reply.R.body
+    in
+    started, (R.status_code reply.R.status, decision)
+  in
+  let starts, replies =
+    Eio.Fiber.List.map ~max_fibers:2 connect [ first; second ] |> List.split
+  in
+  Alcotest.(check (list int)) "both calls began before the first append" [ before; before ] starts;
+  let other =
+    if String.equal first second then 200, "existing" else 409, "runtime_already_assigned"
+  in
+  Alcotest.(check (list (pair int string))) "one writer wins, in either order"
+    [ (200, "assigned"); other ] (List.sort Stdlib.compare replies);
+  Alcotest.(check int) "the two attempts appended one record" (before + 1) (position ())
+;;
+
 let the_preview_follows_a_login () =
   with_installation (fun t ->
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
@@ -852,6 +885,12 @@ let the_preview_follows_a_login () =
     check_reply "the list still has the model selected in settings"
       (200, listed_keepers t user_id [ "heron", Some other; "keeper-1", Some initial ])
       (keepers ());
+    List.iter
+      (fun (name, second) ->
+        Alcotest.(check int) "a Keeper with no model" 200
+          (fst (keeper_post made (Printf.sprintf {|{"keeper_id":"%s"}|} name)));
+        check_competing_models t.routes.R.zone user_id ~name ~first:initial ~second)
+      [ "same-model", initial; "different-models", other ];
     Alcotest.(check int)
       "a connect without the CSRF token stops at the gate"
       403

@@ -121,7 +121,15 @@ export function Schedule() {
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(studio.calls.filter(action => action.sha === sha).reduce((sum, action) => sum + action.most, 0),
     parts.reduce((sum, part) => sum + part.data.length, 0))
+  const bundled = page.waitForEvent('download')
+  await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
+  const archive = await bundled
+  assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
+  assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
+  await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
+  await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
   console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
+  console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
 export async function checkDesignBoard({ page, origin, size, capture }) {

@@ -199,7 +199,7 @@ it('saves a release under its name when all of its bytes are here', async () => 
   vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => { kept.push(file as Blob); return 'blob:release' })
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download) })
   await openStory()
-  fireEvent.click(screen.getByRole('button', { name: '내려받기' }))
+  fireEvent.click(screen.getByRole('button', { name: '전체 내려받기' }))
 
   await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
   expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])

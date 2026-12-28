@@ -87,6 +87,15 @@ async function clip(page) {
       audioTracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length,
       advancing: b.mediaTime > a.mediaTime && b.pixels !== a.pixels,
     };
+    // A live WebM need not carry a duration. Decode through the last picture
+    // to catch exports that stopped immediately after the first few frames.
+    video.playbackRate = 4;
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Clip did not finish")), 15000);
+      video.onended = () => { clearTimeout(timeout); resolve(); };
+      video.onerror = () => { clearTimeout(timeout); reject(new Error("Clip could not be decoded")); };
+    });
+    out.seconds = video.currentTime;
     stream.getTracks().forEach(track => track.stop());
     video.pause();
     video.remove();
@@ -97,6 +106,7 @@ async function clip(page) {
   assert.equal(data.w, 960);
   assert.equal(data.h, 540);
   assert(data.advancing, JSON.stringify(data));
+  assert(data.seconds >= 9 && data.seconds <= 11, JSON.stringify(data));
   const pending = page.waitForEvent("download");
   await page.click("#save");
   const download = await pending;
@@ -211,9 +221,24 @@ async function session(browser, width, height) {
       await receiver.waitForSelector("#studio-screen:visible");
       await page.click("#toggle");
     } else if (width === 390) {
+      await page.bringToFront();
+      await page.evaluate(() => {
+        const preview = document.querySelector("#preview");
+        const capture = preview.captureStream.bind(preview);
+        preview.captureStream = fps => {
+          const stream = capture(fps);
+          window.clipTrack = stream.getVideoTracks()[0];
+          return stream;
+        };
+      });
+      await page.click("#record");
+      assert.equal(await page.evaluate(() => window.clipTrack.readyState), "live");
       await page.selectOption("#channel", "cinema");
       await page.waitForFunction(() => document.querySelector("#channel").value === "cinema"
         && !document.querySelector("#toggle").disabled && !document.body.hasAttribute("data-engaged"));
+      assert.equal(await page.evaluate(() => window.clipTrack.readyState), "ended");
+      assert.equal(await page.getAttribute("#save", "href"), null);
+      assert.equal(await page.isVisible("#save"), false);
     } else {
       await page.close();
     }

@@ -24,15 +24,15 @@ SECOND = b"\xff\xd8\xfftwo\xff\xd9"
 class LocalStudio(receiver.StationCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        port = receiver.unused_port()
-        self.origin = f"http://127.0.0.1:{port}"
+        self.port = receiver.unused_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
         self.at = receiver.NOW
         self.air.clock = lambda: self.at
         self.app = receiver.build_app(
             self.store, self.config, receiver.TrackSearcher(self.store, allow_youtube=False), self.air,
             allowed_origin=self.origin, local_only=True,
         )
-        self.local = receiver.TestClient(receiver.TestServer(self.app, port=port))
+        self.local = receiver.TestClient(receiver.TestServer(self.app, port=self.port))
         await self.local.start_server()
         self.addAsyncCleanup(self.local.close)
 
@@ -47,7 +47,7 @@ class LocalStudio(receiver.StationCase):
             for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main"):
                 self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
         relay = await self.start(receiver.build_receiver(
-            origin=self.origin, port=self.local.server.port, data=self.home, serve_site=True,
+            origin=self.origin, port=self.port, data=self.home, serve_site=True,
         ))
         headers = {"Host": self.origin.split("//")[1]}
         info = await (await relay.get("/station", headers=headers)).json()
@@ -134,7 +134,9 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual(rotated["accepted"], 1)
             self.assertIsNone(rotated["programme"]["segment"])
             await producer.close()
-            self.assertEqual(self.store.current_segment("main")["id"], segment["id"])
+            playing = self.store.current_segment("main")
+            assert playing is not None, "Disconnecting the console stopped the radio"
+            self.assertEqual(playing["id"], segment["id"])
             self.assertEqual(self.store.queued_segments("main"), [])
 
     async def test_bad_publisher_releases_the_channel_and_stops_the_monitor(self) -> None:

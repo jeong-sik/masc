@@ -14,7 +14,7 @@ let rec audit_word_of_arg = function
   | Shell_ir.Concat parts -> String.concat "" (List.map audit_word_of_arg parts)
 ;;
 
-let flat_stage_words (ir : Shell_ir.t) : string list =
+let stage_words (ir : Shell_ir.t) : string list list =
   let rec collect acc = function
     | Shell_ir.Simple simple ->
       let acc =
@@ -38,5 +38,5 @@ let flat_stage_words (ir : Shell_ir.t) : string list =
         (collect acc head)
         tail
   in
-  List.rev (collect [] ir) |> List.concat
+  List.rev (collect [] ir)
 ;;

@@ -1,4 +1,5 @@
 module Answers = Radio_search_answers
+module Command = Radio_store.Command
 module Database = Radio_store.Database
 module Json = Addon_records.Json
 module Laws = Radio_searches_laws
@@ -181,28 +182,63 @@ let final db station wanted ~most hit saved = match hit with
     let+ page = page db station wanted ~most ~asked ~known ~others ~saved in
     List.map (fun song -> song.id) page
 
-let write db ~by ~at songs =
-  Database.transaction db (fun db ->
-    Masc_result_list.iter (fun (found : Answers.t) -> Tracks.add db found.song ~by ~at) songs)
+(* A batch contains observations only. The caller may wait for external
+   stores here, without holding the catalogue's writer. *)
+type batch = {
+  origin : Database.t;
+  by : string option;
+  market : string;
+  wanted : wanted;
+  most : int;
+  pages : heard list;
+}
 
-let songs db services ~by ~now ~station wanted ~most texts =
-  let* before = station () in
-  let* heard =
-    Masc_result_list.map Fun.id (Eio.Fiber.List.map (hear db services before wanted ~most) texts) in
-  (* From here on nothing waits. *)
-  let* station = station () in
+let collect db services ~by (station : station) wanted ~most texts =
+  if most < 1 || most > 20 then Error "Choose from one to twenty songs"
+  else
+    let+ pages =
+      Masc_result_list.map Fun.id (Eio.Fiber.List.map (hear db services station wanted ~most) texts) in
+    { origin = db; by; market = station.country; wanted; most; pages }
+
+let write writer ~by ~at songs =
+  Masc_result_list.iter (fun (found : Answers.t) -> Tracks.add writer found.song ~by ~at) songs
+
+(* Every page sees the same catalogue, including the first writes of
+   this transaction. If preview, selection or a later write fails,
+   [publish] rolls all of them back. No service is contacted in this part. *)
+let register writer ~by ~at (station : station) batch =
+  let db = Database.reading writer in
+  let wanted = batch.wanted and most = batch.most in
   let told { hit; _ } = match hit with
     | Kept _ -> []
-    | New song -> [ song ]
+    | New song -> [song]
     | Words { told; _ } -> told in
-  let* () = write db ~by ~at:(now ()) (List.concat_map told heard) in
-  let* saved = Masc_result_list.map (fun { hit; _ } -> wanted_videos db station wanted ~most hit) heard in
-  let* () = write db ~by ~at:(now ()) (List.concat saved) in
-  (* A saved video can let a listener without any service hear another song. *)
+  let* () = write writer ~by ~at (List.concat_map told batch.pages) in
+  let* saved = Masc_result_list.map
+      (fun { hit; _ } -> wanted_videos db station wanted ~most hit) batch.pages in
+  let* () = write writer ~by ~at (List.concat saved) in
+  (* A saved video may give a listener without a service another way to hear a song. *)
   Masc_result_list.map (fun ({ hit; missed; untaken }, saved) ->
     let* page = final db station wanted ~most hit saved in
     let+ songs = Tracks.by_ids db page in
-    { songs; unanswered = missed; unregistered = untaken }) (List.combine heard saved)
+    { songs; unanswered = missed; unregistered = untaken }) (List.combine batch.pages saved)
+
+let publish batch ~now ~authorize =
+  Command.in_one_piece batch.origin ~now (fun writer ~now:at ->
+    let* (station : station) = authorize (Database.reading writer) ~by:batch.by ~at in
+    if not (String.equal batch.market station.country) then
+      Command.refused "station_changed" "The station's country changed during search"
+    else
+      (* An authorization refusal precedes all writes. A later failure
+         must abort the transaction, including the first page. *)
+      Command.failed (register writer ~by:batch.by ~at station batch))
+
+let songs db services ~by ~now ~station wanted ~most texts =
+  let* before = station () in
+  let* batch = collect db services ~by before wanted ~most texts in
+  let authorize _ ~by:_ ~at:_ = Command.failed (station ()) in
+  Result.map_error (function Command.Refused { reason; _ } | Failed reason -> reason)
+    (publish batch ~now ~authorize)
 
 (* -- Recordings. -- *)
 

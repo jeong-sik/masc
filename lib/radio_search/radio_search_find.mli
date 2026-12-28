@@ -26,13 +26,33 @@ type found = {
           length, or it is too short or too long. *)
 }
 
+type batch
+
+val collect :
+  Radio_store.Database.t -> Radio_search_services.t -> by:string option -> station -> wanted ->
+  most:int -> string list -> (batch, string) result
+(** Contact the stores outside a transaction. No catalogue entry is written here.
+    Keep the batch with the station and request that started the search. *)
+
+val publish :
+  batch -> now:(unit -> float) ->
+  authorize:(Radio_store.Database.t -> by:string option -> at:float -> (station, Radio_store.Command.trouble) result) ->
+  (found list, Radio_store.Command.trouble) result
+(** Take the original database's writer and sample the clock before
+    calling [authorize] for the current actor, channel and any queue
+    revision. Recheck the country before the first write. An error
+    during selection or registration rolls back all pages together.
+    Use the supplied connection. The callbacks must not start another
+    transaction or wait on network services. *)
+
 val songs :
   Radio_store.Database.t -> Radio_search_services.t -> by:string option -> now:(unit -> float) ->
   station:(unit -> (station, string) result) -> wanted -> most:int -> string list -> (found list, string) result
 (** What each text finds: a link or an id its song, and other words up to [most] of
     1 to 20 songs. All services are asked at the same time. After the last one has
-    answered [station] is asked again, and nothing else happens in this domain
-    until the songs are chosen, so all of them are chosen from the same catalog. The
+    answered [station] is asked again under the writer. It must not
+    start a transaction or wait for a network service. Registration and selection of
+    every page then share one transaction and one timestamp. The
     songs of Spotify and Apple Music are written into the catalog. Of a mix only
     those videos are written that are on a page. *)
 

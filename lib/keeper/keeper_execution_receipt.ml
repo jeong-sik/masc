@@ -60,7 +60,6 @@ let operator_disposition_kind_to_string = function
 
 type operator_disposition_reason =
   | Reason_healthy
-  | Reason_runtime_exhausted
   | Reason_config_invalid
   | Reason_authorization_refused
   | Reason_degraded_retry
@@ -82,7 +81,6 @@ type operator_disposition_reason =
 
 let operator_disposition_reason_to_string = function
   | Reason_healthy -> "healthy"
-  | Reason_runtime_exhausted -> "runtime_exhausted"
   | Reason_config_invalid -> "config_invalid"
   | Reason_authorization_refused -> "authorization_refused"
   | Reason_degraded_retry -> "degraded_retry"
@@ -143,7 +141,6 @@ module Decision = struct
     | Degraded_retry
     | Internal_retry_on_next_runtime
     | Session_refused_on_candidate
-    | Runtime_exhausted
     | Authorization_refused
     | Session_needs_attention
     | Request_rejected
@@ -166,7 +163,6 @@ module Decision = struct
     | Degraded_retry -> Disp_fail_open_next_runtime, Reason_degraded_retry
     | Internal_retry_on_next_runtime -> Disp_fail_open_next_runtime, Reason_internal_error
     | Session_refused_on_candidate -> Disp_fail_open_next_runtime, Reason_official_client_session_refused
-    | Runtime_exhausted -> Disp_fail_open_next_runtime, Reason_runtime_exhausted
     | Authorization_refused -> Disp_operator_action_required, Reason_authorization_refused
     | Session_needs_attention -> Disp_operator_action_required, Reason_official_client_session_refused
     | Request_rejected -> Disp_operator_action_required, Reason_provider_runtime_error
@@ -359,8 +355,6 @@ let decide (receipt : t) : Decision.verdict =
        (* An earlier retry cannot settle a later tool effect. Keep the
           receipt actionable even as the Keeper moves on to another turn. *)
        Intervention (Review_effect reason)
-     | Keeper_terminal_reason.Runtime_exhausted ->
-       Runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->
        if client_refused_with_held_alternative err receipt
        then (

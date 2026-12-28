@@ -44,7 +44,7 @@ val disposition_reason_to_wire : disposition_reason -> string
 (** The [disposition_reason] field of the trust JSON, and its
     [attention_reason] when the status surface gives none. Two reasons can
     write one string (a blocker class and a receipt reason share
-    [runtime_exhausted]). *)
+    [provider_runtime_error]). *)
 
 (** Why the snapshot needs attention: the status surface's reason or the
     disposition's own reason. *)

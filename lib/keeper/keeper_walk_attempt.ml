@@ -175,9 +175,6 @@ let learn t ~walk_owner ~read_usage ~observed_at ~quota_reset_at ~route error =
   | Route.Rotate_now
       { rotate =
           ( Route.Model_unavailable
-          | Route.Resumable_cli_session
-          | Route.Candidates_filtered
-          | Route.Runtime_exhausted
           | Route.No_progress_empty
           | Route.No_progress_thinking_only
           | Route.No_progress_truncated

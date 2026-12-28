@@ -21,9 +21,6 @@ type t =
   | Healthy
   (** Turn ended without error and reached the configured terminal
           runtime. *)
-  | Provider_runtime_error of string
-  (** [Keeper_registry.Provider_runtime_error]: payload is the
-          original [code] field. *)
   | Fiber_unresolved (** [Keeper_registry.Fiber_unresolved]. *)
   | Operator_interrupt
   (** [Keeper_registry.Operator_interrupt]: the current turn was cancelled

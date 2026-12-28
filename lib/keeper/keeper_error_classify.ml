@@ -33,11 +33,8 @@ let is_transient_internal_runner_error (err : Agent_core.Error.t) : bool =
     is_transient_internal_transport_error transport_error_kind
   | Some
       ( Keeper_internal_error.Internal_unhandled_exception _
-      | Keeper_internal_error.Runtime_exhausted _
-      | Keeper_internal_error.Resumable_cli_session _
       | Keeper_internal_error.Accept_rejected _
       | Keeper_internal_error.Internal_bridge_exception _
-      | Keeper_internal_error.Internal_contract_rejected _
       | Keeper_internal_error.Incomplete_tool_transcript _
       | Keeper_internal_error.Terminal_effect_failed _
       | Keeper_internal_error.Provider_attempt_effect_fenced _
@@ -241,12 +238,9 @@ let is_receipt_lost_error (err : Agent_core.Error.t) : bool =
   match Keeper_internal_error.classify_masc_internal_error err with
   | Some (Keeper_internal_error.Receipt_persistence_failed _) -> true
   | None
-  | Some (Keeper_internal_error.Runtime_exhausted _)
-  | Some (Keeper_internal_error.Resumable_cli_session _)
   | Some (Keeper_internal_error.Accept_rejected _)
   | Some (Keeper_internal_error.Internal_unhandled_exception _)
   | Some (Keeper_internal_error.Internal_bridge_exception _)
-  | Some (Keeper_internal_error.Internal_contract_rejected _)
   | Some (Keeper_internal_error.Incomplete_tool_transcript _)
   | Some (Keeper_internal_error.Terminal_effect_failed _)
   | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
@@ -266,9 +260,6 @@ let is_provider_timeout_error (err : Agent_core.Error.t) : bool =
    [degraded_retry_reason_to_string]. *)
 type degraded_retry_reason =
   | Hard_quota
-  | Resumable_cli_session
-  | Runtime_candidates_filtered
-  | Runtime_exhausted
   | Provider_capacity
   | Rate_limit
   | Server_error
@@ -281,9 +272,6 @@ type degraded_retry_reason =
 
 let degraded_retry_reason_to_string = function
   | Hard_quota -> "hard_quota"
-  | Resumable_cli_session -> "resumable_cli_session"
-  | Runtime_candidates_filtered -> "runtime_candidates_filtered"
-  | Runtime_exhausted -> "runtime_exhausted"
   | Provider_capacity -> "provider_capacity"
   | Rate_limit -> "rate_limit"
   | Server_error -> "server_error"
@@ -314,28 +302,6 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
     Some Hard_quota
   else
     match Keeper_internal_error.classify_masc_internal_error err with
-    | Some (Keeper_internal_error.Resumable_cli_session _) ->
-        Some Resumable_cli_session
-    | Some
-        (Keeper_internal_error.Runtime_exhausted
-           { reason = Keeper_internal_error.Candidates_filtered_after_cycles; _ }) ->
-        Some Runtime_candidates_filtered
-    | Some
-        (Keeper_internal_error.Runtime_exhausted
-           { reason =
-             ( Keeper_internal_error.Connection_refused | Keeper_internal_error.Dns_failure
-             | Keeper_internal_error.No_providers_available
-             | Keeper_internal_error.All_providers_failed
-             | Keeper_internal_error.Session_conflict
-             | Keeper_internal_error.Other_detail _ )
-         ; _
-         }) ->
-        (* Generic runtime exhaustion: all candidates failed without a more
-           specific reason. It still names a reason, so a receipt does not
-           end with a [(null)] fallback_reason: receipt-derived data on
-           2026-04-25 showed 31/39 silent turns did while this arm returned
-           [None]. *)
-        Some Runtime_exhausted
     | Some (Keeper_internal_error.Accept_rejected _) ->
         accept_rejection_degraded_retry_reason err
     (* A closed runtime connection answers [Server_error], as agent-core's
@@ -346,7 +312,6 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
        carry the raw exception payload. *)
     | Some (Keeper_internal_error.Internal_unhandled_exception _)
     | Some (Keeper_internal_error.Internal_bridge_exception _)
-    | Some (Keeper_internal_error.Internal_contract_rejected _)
     | Some (Keeper_internal_error.Incomplete_tool_transcript _)
     | Some (Keeper_internal_error.Terminal_effect_failed _)
     | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
@@ -466,30 +431,9 @@ let degraded_retry_of_deferred_lane
   in
   { next_runtime; fallback_reason }
 
-let should_warn_keeper_cycle_failed (err : Agent_core.Error.t) : bool =
-  if Keeper_provider_runtime_boundary.is_provider_timeout_error err
-  then true
-  else
-    match Keeper_internal_error.classify_masc_internal_error err with
-  | Some (Keeper_internal_error.Runtime_exhausted _)
-  | Some (Keeper_internal_error.Resumable_cli_session _)
-  | Some (Keeper_internal_error.Accept_rejected _)
-  (* Opaque internal failures do not trigger the keeper-cycle-failed WARN by
-     themselves; the surrounding handler already logs the exception detail. *)
-  | Some (Keeper_internal_error.Internal_unhandled_exception _)
-  | Some (Keeper_internal_error.Internal_bridge_exception _)
-  | Some (Keeper_internal_error.Internal_contract_rejected _)
-  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
-  | Some (Keeper_internal_error.Terminal_effect_failed _)
-  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
-  | Some (Keeper_internal_error.Tool_correction_lost _)
-  | Some (Keeper_internal_error.Host_stopped_turn _)
-  | Some (Keeper_internal_error.Runtime_connection_closed _)
-  | Some (Keeper_internal_error.Receipt_persistence_failed _)
-  | Some (Keeper_internal_error.Gate_replay_repair_required _)
-  | Some (Keeper_internal_error.Provider_paths_waiting _)
-  | None ->
-    false
+(* A provider timeout is handled by policy, so its cycle ends with a warning.
+   Every other failure is logged as an error. *)
+let should_warn_keeper_cycle_failed = is_provider_timeout_error
 
 (** Extract the [InputRequired] payload from an [core_error], if any.
     Typed companion to {!is_input_required_error}; callers that need
@@ -510,26 +454,3 @@ let extract_input_required (err : Agent_core.Error.t)
 (** [true] when the error is an AGENT_CORE [InputRequired] — the agent paused
     to request human input.  Not a failure; a special stop condition. *)
 let is_input_required_error err = Option.is_some (extract_input_required err)
-
-(** [true] when an error represents terminal runtime exhaustion. Accept
-    rejection is an accept-contract result; no-progress accept rejection is
-    classified separately so it does not masquerade as all-runtimes-exhausted. *)
-let is_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
-  match Keeper_internal_error.classify_masc_internal_error err with
-  | Some (Keeper_internal_error.Runtime_exhausted _)
-  | Some (Keeper_internal_error.Resumable_cli_session _) -> true
-  | Some (Keeper_internal_error.Accept_rejected _)
-  (* Opaque internal failures are not runtime exhaustion. *)
-  | Some (Keeper_internal_error.Internal_unhandled_exception _)
-  | Some (Keeper_internal_error.Internal_bridge_exception _)
-  | Some (Keeper_internal_error.Internal_contract_rejected _)
-  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
-  | Some (Keeper_internal_error.Terminal_effect_failed _)
-  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
-  | Some (Keeper_internal_error.Tool_correction_lost _)
-  | Some (Keeper_internal_error.Host_stopped_turn _)
-  | Some (Keeper_internal_error.Runtime_connection_closed _)
-  | Some (Keeper_internal_error.Receipt_persistence_failed _)
-  | Some (Keeper_internal_error.Gate_replay_repair_required _)
-  | Some (Keeper_internal_error.Provider_paths_waiting _) -> false
-  | None -> false

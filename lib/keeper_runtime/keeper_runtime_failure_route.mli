@@ -114,9 +114,6 @@ type rotate_class =
           spent window rests the scope until its stated reset; otherwise the
           refusal leaves no evidence, as for [Auth_failed]. *)
   | Model_unavailable  (** model/endpoint not found on this runtime *)
-  | Resumable_cli_session  (** CLI session can resume on a recovery lane *)
-  | Candidates_filtered  (** candidate set emptied after cycles *)
-  | Runtime_exhausted  (** generic whole-runtime exhaustion *)
   | No_progress_empty
   | No_progress_thinking_only
   | No_progress_truncated

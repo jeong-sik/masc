@@ -35,15 +35,6 @@ type proactive_runtime =
 
 (* ── Structured blocker classification ──────────────────────── *)
 
-type runtime_exhaustion_reason = Keeper_internal_error.runtime_exhaustion_reason =
-  | Connection_refused
-  | Dns_failure
-  | No_providers_available
-  | All_providers_failed
-  | Candidates_filtered_after_cycles
-  | Session_conflict
-  | Other_detail of string
-
 type usage_metrics =
   { total_turns : int
   ; total_input_tokens : int

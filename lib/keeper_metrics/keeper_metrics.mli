@@ -110,7 +110,6 @@ type t =
   | ObservationQueryFailures
   | Agent_coreOnStop
   | InvariantViolations
-  | FsmEdgeTransitions
   | TurnFsmTransitions
   | TurnPhaseDuration
   | LifecycleTransitions

@@ -17,7 +17,6 @@ open Keeper_types_profile
 type runtime_blocker_class = Keeper_status_bridge_blocker.runtime_blocker_class =
   | Blocked_by_heartbeat_failures
   | Blocked_by_turn_failures
-  | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
   | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error

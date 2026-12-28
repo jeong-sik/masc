@@ -117,7 +117,8 @@ let test_a_suffix_after_a_possible_effect_opens_no_turn () =
               ; effect_disposition = Keeper_provider_attempt_effect.Effect_attempted
               ; cause =
                   Keeper_internal_error.Fenced_masc
-                    (Keeper_internal_error.Internal_contract_rejected { reason = "test failure" })
+                    (Keeper_internal_error.Internal_bridge_exception
+                       { caller = "test"; exn_repr = "test failure" })
               }))
   in
   let decide ~periodic_due triggers =

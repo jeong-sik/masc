@@ -18,7 +18,6 @@ type agent_core_timeout =
 
 type t =
   | Healthy
-  | Provider_runtime_error of string
   | Fiber_unresolved
   | Operator_interrupt
   | Agent_core_error of
@@ -28,7 +27,6 @@ type t =
 
 let to_wire = function
   | Healthy -> "healthy"
-  | Provider_runtime_error code -> code
   | Fiber_unresolved -> "fiber_unresolved"
   | Operator_interrupt -> "operator_interrupt"
   | Agent_core_error { wire; _ } -> wire

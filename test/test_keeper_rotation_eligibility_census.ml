@@ -477,10 +477,7 @@ let route_claim = function
       } -> Walk_rotates
   | Keeper_runtime_failure_route.Rotate_now
       { rotate =
-          ( Keeper_runtime_failure_route.Resumable_cli_session
-          | Keeper_runtime_failure_route.Candidates_filtered
-          | Keeper_runtime_failure_route.Runtime_exhausted
-          | Keeper_runtime_failure_route.No_progress_empty
+          ( Keeper_runtime_failure_route.No_progress_empty
           | Keeper_runtime_failure_route.No_progress_thinking_only
           | Keeper_runtime_failure_route.No_progress_truncated )
       } -> No_claim_this_walk_checks

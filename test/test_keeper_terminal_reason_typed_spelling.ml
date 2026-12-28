@@ -19,7 +19,6 @@ let class_label = function
   | Tr.Provider_runtime_failure Tr.Transient -> "transient provider failure"
   | Tr.Provider_runtime_failure Tr.Persistent -> "persistent provider failure"
   | Tr.Provider_runtime_failure Tr.Request_rejected -> "rejected provider request"
-  | Tr.Runtime_exhausted -> "runtime exhausted"
   | Tr.Config_invalid -> "config invalid"
   | Tr.Authorization_refused -> "authorization refused"
   | Tr.Transcript_corruption -> "transcript corruption"

@@ -71,9 +71,9 @@ let effective_keepalive_meta
 
     The heartbeat failure and the turn failure streak are separate
     observations. A successful heartbeat clears only the heartbeat one and
-    must not reset provider/tool failure counters. Otherwise a
-    runtime_exhausted turn can be erased by the next keepalive heartbeat before
-    diagnostics observe the failure streak. *)
+    must not reset provider/tool failure counters. Otherwise the
+    next keepalive heartbeat can erase a failed turn before diagnostics observe
+    the failure streak. *)
 let note_turn_failures_preserved_after_heartbeat ~(ctx : _ context) ~(meta : keeper_meta)
   =
   let turn_failures =

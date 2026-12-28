@@ -19,9 +19,6 @@ type rotate_class =
   | Auth_failed
   | Authorization_refused
   | Model_unavailable
-  | Resumable_cli_session
-  | Candidates_filtered
-  | Runtime_exhausted
   | No_progress_empty
   | No_progress_thinking_only
   | No_progress_truncated
@@ -198,19 +195,6 @@ let empty_max_tokens_accept_rejection ~reason_kind ~response_shape ~stop_reason 
 
 let route_of_masc_internal (internal : Keeper_internal_error.masc_internal_error) =
   match internal with
-  | Keeper_internal_error.Resumable_cli_session _ -> rotate Resumable_cli_session
-  | Keeper_internal_error.Runtime_exhausted { reason; _ } ->
-    (match reason with
-     | Keeper_internal_error.Candidates_filtered_after_cycles ->
-       rotate Candidates_filtered
-     | Keeper_internal_error.Connection_refused
-     | Keeper_internal_error.Dns_failure ->
-       observe_retry Network_transient
-     | Keeper_internal_error.No_providers_available
-     | Keeper_internal_error.All_providers_failed
-     | Keeper_internal_error.Session_conflict
-     | Keeper_internal_error.Other_detail _ ->
-       rotate Runtime_exhausted)
   (* The SDK preserves an empty authoritative truncation as a response. The
      accept gate retains its original stop and shape, so keep the same retry
      policy as the former provider-level EmptyCompletion MaxTokens error. *)
@@ -224,7 +208,6 @@ let route_of_masc_internal (internal : Keeper_internal_error.masc_internal_error
      | Some `Thinking_only_no_progress -> rotate No_progress_thinking_only
      | Some `Truncated_no_progress -> rotate No_progress_truncated
      | None -> exhaust Internal_opaque)
-  | Keeper_internal_error.Internal_contract_rejected _
   | Keeper_internal_error.Receipt_persistence_failed _
   | Keeper_internal_error.Gate_replay_repair_required _ ->
     exhaust Internal_opaque
@@ -514,12 +497,9 @@ let route_of_error ?(has_backup_candidates = false) ~boundary (err : Agent_core.
          && Option.is_some (Keeper_internal_error.carried_masc_internal_error err) ->
     route_of_masc_internal internal
   | Some
-      (( Keeper_internal_error.Runtime_exhausted _
-       | Keeper_internal_error.Resumable_cli_session _
-       | Keeper_internal_error.Accept_rejected _
+      (( Keeper_internal_error.Accept_rejected _
        | Keeper_internal_error.Internal_unhandled_exception _
        | Keeper_internal_error.Internal_bridge_exception _
-       | Keeper_internal_error.Internal_contract_rejected _
        | Keeper_internal_error.Incomplete_tool_transcript _
        | Keeper_internal_error.Host_stopped_turn _
        | Keeper_internal_error.Receipt_persistence_failed _
@@ -584,9 +564,6 @@ let rotate_class_label = function
   | Auth_failed -> "auth_failed"
   | Authorization_refused -> "authorization_refused"
   | Model_unavailable -> "model_unavailable"
-  | Resumable_cli_session -> "resumable_cli_session"
-  | Candidates_filtered -> "candidates_filtered"
-  | Runtime_exhausted -> "runtime_exhausted"
   | No_progress_empty -> "no_progress_empty"
   | No_progress_thinking_only -> "no_progress_thinking_only"
   | No_progress_truncated -> "no_progress_truncated"
@@ -667,10 +644,6 @@ let response_observed = function
      (* the account was refused before any generation. *)
      | Model_unavailable
      (* the model or endpoint was not found: no generation. *)
-     | Resumable_cli_session
-     (* the CLI session ended without an answer; a recovery lane resumes it. *)
-     | Candidates_filtered
-     (* the candidate set emptied before any answer. *)
      | Admission
      (* this binding's pre-dispatch admission refused the prepared request
         (RFC-one-slot-fault-judgment-for-every-walk.md §3.2:
@@ -690,10 +663,8 @@ let response_observed = function
         record. *)
      | Server_error_not_transient
      (* a 5xx: nothing the model said is on record. *)
-     | Context_window_exceeded
+     | Context_window_exceeded ->
      (* the request did not fit the window: no generation. *)
-     | Runtime_exhausted ->
-       (* a whole-runtime exhaustion wrapper: it carries no answer. *)
        false
      | No_progress_empty
      (* the provider answered with an empty body and the accept gate
@@ -865,9 +836,6 @@ let route_resumes_on_same_path = function
        false
      | Auth_failed
      | Model_unavailable
-     | Resumable_cli_session
-     | Candidates_filtered
-     | Runtime_exhausted
      | No_progress_empty
      | No_progress_thinking_only
      | No_progress_truncated
@@ -878,9 +846,8 @@ let route_resumes_on_same_path = function
      | Provider_wire_defect
      | Server_error_not_transient
      | Context_window_exceeded ->
-       (* the credential, the model, the client session, the request body
-          or its size against this window,
-          the provider's wire or its own non-transient answer: the same path
+       (* the credential, the model, the request body or its size against this
+          window, the provider's wire or its own non-transient answer: the same path
           answers the same way after any wait. *)
        false)
   | Exhausted_visible_alive { terminal } ->

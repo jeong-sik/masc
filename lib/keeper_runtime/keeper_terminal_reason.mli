@@ -94,8 +94,6 @@ val effect_review_reason_of_wire : string -> effect_review_reason option
 (** The receipt disposition's view of a failed turn. Every error lands in
     exactly one class through exhaustive matches on its constructors. *)
 type failure_class =
-  | Runtime_exhausted
-  (** Every runtime candidate was tried. *)
   | Config_invalid
   (** A setting was rejected before dispatch: an agent-core configuration
       error or a provider's invalid config field. *)
@@ -119,7 +117,7 @@ type failure_class =
       in the answer. *)
   | Internal_error
   (** An internal error without a MASC envelope, an unhandled or bridge
-      exception, a contract rejection, or a host stop. *)
+      exception, or a host stop. *)
   | No_failure_policy
   (** Errors with no disposition of their own: agent-loop errors other than a
       terminal effect failure, MCP, serialization, IO, orchestration and media

@@ -9,7 +9,6 @@ type t =
   | Invalid_turn_verdict
   | Approval_pending  (** An approval for this Keeper is waiting. *)
   | Paused_on_blocker  (** Paused while a runtime blocker is recorded. *)
-  | Runtime_attempts_exhausted
   | Provider_runtime_error
   | Effect_review_required
   | Fiber_unresolved

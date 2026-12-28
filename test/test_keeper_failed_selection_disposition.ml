@@ -158,7 +158,8 @@ let test_a_suffix_after_a_possible_effect_keeps_the_cadence () =
                    ; effect_disposition
                    ; cause =
                        Keeper_internal_error.Fenced_masc
-                         (Keeper_internal_error.Internal_contract_rejected { reason = "test runtime failure" })
+                         (Keeper_internal_error.Internal_bridge_exception
+                            { caller = "test"; exn_repr = "test runtime failure" })
                    }))
        in
        let decision =

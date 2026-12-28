@@ -36,11 +36,24 @@ sharing a GitHub account do not create two authenticated account reviews.
 python3 scripts/review/pr-bundle.py O/R N
 ```
 
-This prints one JSON object with the title, body, head, base, files, reviews,
-review threads, comments, checks and the full `diff`. Each list carries
-`totalCount`; when it is larger than the number of `nodes`, the rest has to be
-read separately. A large answer is stored, and `keeper_artifact_read` with
-`filter` reads the parts that are needed.
+The JSON bundle includes the PR, head, base, files, reviews, review threads,
+comments, checks and full `diff`. It reads earlier pages of PR comments, reviews
+and `reviewEvents` so reviewers can follow the original request and later
+corrections. The events identify the accounts that switched between Draft and
+Ready or added or removed a review request. Use the links and edit times to
+check the original conversation. Compare any commit named in a review with
+its GitHub `commit.oid`. A shared account alone cannot identify the person
+who gave an instruction.
+
+The diff uses the initial base and head commit IDs. The command stops if
+it detects a change in either ref, PR state, edit or update time, or comment
+or review count. It also rejects overlapping pages and missing discussion
+entries. Read the PR again if collection stops.
+`reviewEvents.observedCount` counts returned filtered events. `paginationExhausted`
+means the cursor reached its end. GitHub does not supply a count for the filter.
+For partial lists such as inline comments, compare `totalCount` with the
+returned `nodes` and read the remaining pages separately. A large answer is
+stored, and `keeper_artifact_read` with `filter` reads the parts you need.
 
 ## Reading current reviews
 
@@ -74,9 +87,11 @@ before integration.
 
 ## Assigning and integrating reviews
 
-The [PR patrol skill](../../.agents/skills/masc-pr-patrol/SKILL.md) lists open
-pull requests with the reviews already on each current head. A review request is
-not an active or completed review. Preserve existing requests.
+Use the [PR patrol skill](../../.agents/skills/masc-pr-patrol/SKILL.md) for
+both sides of the handoff. Send each PR's head, the behavior to check, and
+the source of any special instructions. The reviewer decides from the actual
+change, the evidence and the scope of the request. Preserve existing review
+requests and check separately whether the review was posted.
 Repository prompt changes do not themselves update a running Keeper's instructions.
 
 Inspect the paginated open PR list for REST `stack` metadata. The individual

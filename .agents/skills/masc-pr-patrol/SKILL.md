@@ -1,19 +1,17 @@
 ---
 name: masc-pr-patrol
-description: "jeong-sik/masc 의 PR 을 리뷰할 때 쓴다. 무엇을 위주로 보는지, 어떤 순서로 읽는지, 판정을 어떻게 남기는지, 스택에서 무엇을 하는지 담는다. Release/Tag 검증 절차도 여기 있다."
+description: "jeong-sik/masc PR의 리뷰를 요청하거나 배정하고 직접 판정할 때 쓴다. 요청의 출처와 범위, 현재 변경의 독립 검토, 스택과 Release/Tag 검증 절차를 다룬다."
 ---
 
 # MASC PR 순찰
 
 먼저 `docs/constitution.xml` 전체를 읽는다. 헌법과 운영자의 지시가 이 문서보다 우선한다.
 
-리뷰는 main 에 들어가기 전에 위험을 걸러 내는 일이다. 승인이 모이면 자동화가 병합한다.
-그래서 승인은 "이대로 main 에 넣어도 된다"는 말이다.
+승인이 모이면 자동화가 병합할 수 있다. 그 영향을 확인하고 판정한다.
 
 ## 무엇을 위주로 보나
 
-PR 하나를 리뷰어 한 명만 보는 경우가 많다. 맡은 관점이 따로 있어도 아래 네 가지는 모두 본다.
-그다음에 맡은 관점을 더 깊게 판다.
+네 가지를 모두 살피고 맡은 관점을 더 깊게 본다.
 
 ### 1. 한다고 한 일을 실제로 하는가
 
@@ -62,6 +60,19 @@ PR 하나를 리뷰어 한 명만 보는 경우가 많다. 맡은 관점이 따�
 | P2 | 특정 순서·실패·재시작·동시 실행에서 틀린 결과나 유실이 생긴다. 위 3번·4번 목록도 여기다 | 변경 요청 |
 | P3 | 동작은 맞다. 이름, 주석, 정리, 시험 보강 | 승인하고 판정문에 모아 적는다. 고치는 것은 나중에 모아서 한다 |
 
+## 리뷰를 요청하거나 이어받을 때
+
+PR마다 커밋, 확인할 동작과 근거를 전한다. 도구는 사실을 읽고 원문을 전달한다.
+옵션이나 특정 단어로 지시나 판정을 정하지 않는다. 리뷰어가 누가 누구에게 무엇을 부탁했는지 판단한다.
+
+- 작성자가 Draft 제출까지만 맡았어도 독립 리뷰는 이어간다.
+- 의견만 요청받으면 그 질문에 답한다. 이후 정식 리뷰를 맡으면 현재 변경을 다시 본다.
+- 운영자가 특정 PR의 병합을 미뤘다면 그 대상과 조건을 지킨다. 승인으로 병합될 수도 있다.
+
+Board 요약, 기억, 공유 계정 댓글은 단서다. 원래 질문과 답, 뒤이은 정정을 대조한다.
+전언만 확인했다면 전한 사람의 말로 기록한다. 다른 PR이나 다음 순회로 확대하지 않는다.
+결정이 엇갈리면 그 쟁점만 묻고 나머지 검토는 계속한다.
+
 ## 어떻게 리뷰하나
 
 ### 1. 대상을 고른다
@@ -102,16 +113,15 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
   | python3 - jeong-sik/masc <N>
 ```
 
-본문, head, base, 파일 목록, 앞선 리뷰와 줄 댓글, 검사, 전체 `diff` 가 JSON 하나로 온다.
-답이 크면 저장되고, `keeper_artifact_read` 의 `filter` 로 필요한 부분을 읽는다. 목록의 `totalCount` 가 받은 수보다 크면 나머지는 따로 읽는다.
+큰 응답은 `keeper_artifact_read`의 `filter`로 읽는다. `totalCount`보다 적게 온 목록은 나머지도 확인한다.
 
-1. head SHA 를 적어 둔다. 판정은 이 SHA 에 대한 것이다.
-2. PR 본문에서 "무엇이 달라지는가"를 한 문장으로 적는다. 이 문장이 확인 대상이다.
-3. 앞선 리뷰와 댓글을 읽고 남은 지적을 적는다. 누가 남긴 판정인지는 판정문 첫 줄의 이름으로 적는다. 계정은 여러 리뷰어가 같이 쓴다.
+1. 검토할 head SHA와 직접 base를 적는다.
+2. PR 본문에서 달라질 동작을 한 문장으로 적는다.
+3. 앞선 리뷰와 댓글에서 남은 지적을 찾는다. 공유 계정이면 서명을 본다. 리뷰 본문이 가리키는 커밋과 GitHub가 연결한 `commit.oid`를 대조한다. 원문 링크와 편집 시각을 `reviewEvents`의 Draft·Ready 전환 및 리뷰 요청 내역과 함께 본다.
 4. 전체 diff 를 읽는다.
 5. 바뀐 함수와 타입을 부르는 곳을 같은 head 에서 읽는다.
 6. 바뀐 시험이 2번 문장을 실제로 확인하는지 본다. 고치기 전 코드에서도 통과할 시험은 증거가 아니다.
-7. diff 의 `-`/`+` 줄이 똑같아 보이면 도구가 비밀처럼 보이는 값을 `[REDACTED]` 로 바꾸고 그 줄의 나머지를 지운 것이다. 소스가 아니라 출력을 의심하고 `references/misleading-output.md` 의 방법으로 다시 읽는다.
+7. diff의 `-`/`+` 줄이 같아 보이면 가림 처리를 의심하고 `references/misleading-output.md`대로 다시 읽는다.
 
 이전 리뷰, 지난 녹색 CI, 남의 요약은 지금 변경의 증거가 아니다.
 
@@ -128,9 +138,8 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 
 - CI 가 없다는 이유로 PR 을 Draft 로 되돌리거나 승인을 미루지 않는다.
 - 필수 검사 `changes`·`type-check`·`rocq-proofs` 는 병합할 때 GitHub 이 확인한다.
-- main 의 빌드가 깨져 있으면 다른 PR 의 `type-check` 도 같은 좌표로 빨갛다. 실패 좌표가 main 빌드의 실패 좌표와 같으면 그 PR 의 결함이 아니다. 어느 머지 커밋을 검사했는지 읽는 법은 `references/misleading-output.md` 에 있다.
-- `dashboard` 검사는 필수가 아니라서 실패해도 병합된다. `dashboard/` 를 바꾼 PR 은 `gh pr checks <N> --repo jeong-sik/masc` 를 한 번 읽고, 실패면 변경 요청을 낸다.
-- 그때 `dashboard` 검사가 아직 돌고 있으면 기다리지 않는다. "안 본 것"에 적고 판정한다. 승인하면 결과가 나오기 전에 병합될 수 있다.
+- `type-check` 실패는 main과 원인을 대조한다. 검사한 커밋은 `references/misleading-output.md`대로 확인한다.
+- `dashboard/` 변경은 `gh pr checks <N> --repo jeong-sik/masc`로 확인한다. 필수 검사가 아니므로 결과 전에 병합될 수 있다. 진행 중이면 미확인으로 적고, 실패가 드러낸 결함은 변경 요청에 담는다.
 
 ## 판정을 남긴다
 
@@ -140,7 +149,7 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 | 변경 요청 | `REQUEST_CHANGES` | 병합이 막힌다. 지적이 풀린 뒤 그 계정이 승인해야 풀린다 |
 | 의견 | `COMMENT` | 아무것도 막지 않는다. 자동화는 읽지 않는다 |
 
-병합을 막아야 하면 변경 요청을 낸다. "승인 보류"를 의견으로 남기면 다른 계정의 승인 하나로 병합된다.
+독립 검토에서 확인한 P0~P2 결함에 변경을 요청하고, 없으면 승인한다. `COMMENT`는 앞선 판정을 바꾸지 않는다.
 
 판정문은 이 모양으로 쓴다.
 
@@ -161,17 +170,17 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 - <한 줄씩>
 ```
 
-승인에도 첫 줄, "본 것", "안 본 것"을 적는다. 여러 리뷰어가 GitHub 계정 하나를 같이 쓸 수 있으므로 첫 줄에 이름을 적는다.
+승인에도 리뷰어 이름, 검토한 커밋, 본 것과 안 본 것을 적는다.
 
-게시 직전에 head 와 리뷰 목록을 다시 읽는다. 리뷰하는 동안 둘 다 바뀔 수 있다.
+게시 직전에 상태와 head, base, 리뷰 목록을 다시 읽는다.
 
 ```sh
-gh api "repos/jeong-sik/masc/pulls/$pr" --jq .head.sha
+gh api "repos/jeong-sik/masc/pulls/$pr" --jq '[.state,.draft,.head.sha,.base.sha]'
 gh api --paginate "repos/jeong-sik/masc/pulls/$pr/reviews" \
   --jq '.[] | "\(.submitted_at) \(.state) \(.user.login) \(.commit_id[0:11]) \(.body | split("\n")[0])"'
 ```
 
-- head 가 바뀌었으면 게시하지 않고 다시 리뷰한다.
+- 닫혔으면 게시하지 않는다. 비교 대상이 바뀌면 달라진 내용을 다시 본다.
 - 내 계정의 변경 요청이 새로 올라와 있으면, 그 지적이 풀린 것을 확인하기 전에는 승인하지 않는다. 내 승인이 그 변경 요청을 덮는다.
 
 ```sh
@@ -202,23 +211,18 @@ diff 가 바뀐 push 를 하면 GitHub 이 이전 승인을 지운다.
 
 ## 스택
 
-Native Stack 은 GitHub 서버에 등록된 PR 묶음이다. `gh stack submit` 이나 `gh stack link` 가 GitHub API 로 만든다.
-base 를 아래층 브랜치로 잡기만 해서는 스택이 되지 않는다. 그건 그냥 브랜치 체인이고, 부모부터 한 층씩 병합된다.
-스택은 **맨 위 PR 로 통째로 한 번에** main 에 들어간다. 한 층씩 병합하지 않는다.
+GitHub에 등록한 Native Stack은 **맨 위 PR로 전체를 한 번에** main에 병합한다.
+등록 없이 base만 연결한 브랜치 체인은 부모부터 병합한다.
 
 ### GitHub API 로 확인한다
 
-브랜치 이름이나 base 로 짐작하지 않는다.
-
 ```sh
-gh api repos/jeong-sik/masc/pulls/<N> --jq .stack            # null 이면 스택이 아니다. 있으면 number, position, size, base
-gh api repos/jeong-sik/masc/stacks/<stack.number>             # 층 목록. 맨 아래층부터 나온다. stack.id 가 아니다
-gh api 'repos/jeong-sik/masc/stacks?pull_request=<N>'         # PR 번호로 스택 찾기
+gh api 'repos/jeong-sik/masc/stacks?pull_request=<N>'
+gh api repos/jeong-sik/masc/stacks/<stack.number>    # 맨 아래층부터 나온다
 ```
 
-- base 가 main 이 아닌 것은 정상이다. 부모를 먼저 병합하라고 하거나 base 를 main 으로 바꾸라고 하지 않는다.
-- API 오류는 "스택이 아니다"가 아니라 "모른다"다.
-- 더 자세한 경우는 `docs/guides/NATIVE-GITHUB-STACKS.md` 에 있다.
+열린 PR 목록의 `stack`과 대조한다. 개별 조회에서 값이 빠지거나 API가 실패하면 소속을 단정하지 않는다.
+스택의 직접 base는 아래층일 수 있다. `docs/guides/NATIVE-GITHUB-STACKS.md`를 따른다.
 
 ### 읽는다
 
@@ -244,7 +248,7 @@ done
 ```
 
 - 내 승인으로 위 조건이 다 차면 그 승인이 곧 스택 병합이다. "읽는다" 3번을 끝낸 뒤에만 승인한다.
-- 조건이 아직 안 차면 본 층을 바로 승인한다.
+- 다른 층의 검토가 남아 있어도 맡은 층은 그 층의 변경과 근거로 판정한다.
 
 ## 필요할 때 읽는 파일
 
@@ -260,6 +264,4 @@ done
 
 ## 반복된 리뷰 지적의 후속 작업
 
-같은 수동 수정이 반복되면, 다음 순찰에서 어느 입력으로 재현하고 어느 기존 도구에서
-바로잡을 수 있는지 확인한다. 같은 원인의 이슈·Task가 열려 있으면 그곳에 재현 근거를
-보탠다. 검사기나 라우팅을 고친 경우에는 처음 놓친 사례를 다시 실행한 결과까지 연결한다.
+반복된 수정을 재현하고 기존 도구에서 원인을 찾는다. 관련 이슈·Task에 재현 근거와 수정 뒤 같은 사례의 결과를 남긴다.

@@ -362,8 +362,8 @@ let page t path : Server.page =
   | [ "notes"; segment ] when Result.is_ok (Text.sha256 segment) ->
     Shown (fun asked ->
       if not (allows t t.pages ~most:pages_a_minute asked) then Reply.problem 429 "Slow down"
-      else Radio_web_history.notes ?shelf:t.notes t.station.records (t.station.config ())
-          ~now:(t.station.now ()) ~warn:t.station.warn segment)
+      else Radio_web_history.notes ?shelf:t.notes t.station.records t.station.config
+          ~now:t.station.now ~warn:t.station.warn segment)
   | "notes" :: "pictures" :: _ -> Radio_web_pictures.page t.pictures path
   | [ "scripts" ] ->
     Shown (fun asked -> Radio_web_history.scripts t.station.records (t.station.config ()) ~warn:t.station.warn asked)

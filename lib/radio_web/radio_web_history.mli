@@ -10,8 +10,8 @@ val playlist :
   Radio_web_server.asked -> Radio_web_reply.t
 
 val notes :
-  ?shelf:Radio_store.Notes.t -> Radio_store.Database.t -> Radio_station.Config.t ->
-  now:float -> warn:(string -> unit) -> string -> Radio_web_reply.t
+  ?shelf:Radio_store.Notes.t -> Radio_store.Database.t -> (unit -> Radio_station.Config.t) ->
+  now:(unit -> float) -> warn:(string -> unit) -> string -> Radio_web_reply.t
 
 val request_status :
   Radio_store.Database.t -> Radio_station.Config.t -> warn:(string -> unit) ->

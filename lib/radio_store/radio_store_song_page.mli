@@ -9,6 +9,12 @@ type t = {
   recent : play list;
 }
 
+val airing :
+  Radio_store_database.t -> now:float -> enabled:(string -> bool) -> string ->
+  (Radio_store_cards.airing option, string) result
+(** Identify the recording for a picture lookup without reading speech.
+    Call [read] after the lookup to obtain the page still available. *)
+
 val read :
   Radio_store_database.t -> now:float -> enabled:(string -> bool) -> string -> (t option, string) result
 (** Read one station snapshot. Only an enabled channel and a song

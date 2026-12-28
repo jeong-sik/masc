@@ -68,6 +68,77 @@ let playlist ~directory db = with_notes directory (fun shelf ->
       Alcotest.(check bool) "no borrowed performer" true (Json.member "performer" first = `Null)
     | [] | [_] | _ :: _ :: _ :: _ -> Alcotest.fail "expected both broadcasts")))
 
+let current_story ~directory ~file ~change_file db = with_notes directory (fun shelf ->
+  let module Listener = Radio_web.Listener in
+  let module Config = Radio_station.Config in
+  let module Json = Yojson.Safe.Util in
+  let module Db = Addon_database in
+  let change = Radio_card_cases.change db in
+  let song = Radio_aircheck_cases.id 1 and spoken = Radio_aircheck_cases.id 2 in
+  let programme = Radio_aircheck_cases.id 3 in
+  change "INSERT INTO tracks(id,source,artist,title,seconds,added_at) \
+          VALUES(?,'youtube','Guest','Opening',120,0)" [ Db.text video ];
+  change "INSERT INTO segments(id,kind,status,speaker,speaker_name,text,audio_file,duration,programme_key, \
+                               created_at,started_at,ends_at,start_seq) \
+          VALUES (?,'voice','finished','host','Presenter','Introduction','clip',5,?,100,120,125,1)"
+    [ Db.text spoken; Db.text programme ];
+  change "INSERT INTO segments(id,kind,status,track_id,duration,created_at,started_at,start_seq) \
+          VALUES(?,'track','finished',?,120,0,140,2)" [ Db.text song; Db.text video ];
+  change "INSERT INTO track_air_credits(segment_id,artist,title) VALUES (?,'Guest','Opening')" [ Db.text song ];
+  change "INSERT INTO track_intros(track_segment_id,intro_segment_id) VALUES (?,?)"
+    [ Db.text song; Db.text spoken ];
+  let picture = image url png in
+  ok (Notes.keep ~picture shelf address (`String picture.key) ~at:10.);
+  let initial = Radio_aircheck_cases.station in
+  let config = ref initial in
+  let close (channel : Config.channel) =
+    { channel with air = { channel.air with ch_enabled = false } } in
+  let services = Radio_search.Services.create
+      ~send:(fun _ -> Alcotest.fail "unexpected external request") ~yt_dlp:None ~now:(fun () -> 300.)
+      ~apple:(fun () -> None) ~spotify:(fun () -> None) in
+  Eio_mock.Backend.run_full (fun env -> Eio.Switch.run (fun connection ->
+    let path = [ "notes"; song ] in
+    let request ~opened after =
+      let first = ref true in
+      let now () =
+        if !first then (first := false; opened)
+        else after () in
+      let station : Listener.station =
+        { records = db; services; config = (fun () -> !config); outputs = (fun () -> []);
+          wake = (fun () -> Alcotest.fail "notes wrote to the station");
+          now; warn = (fun reason -> Alcotest.fail reason) } in
+      let listener = Listener.create ~notes:shelf ~mono:env#mono_clock station (Radio_web.Live.create ()) in
+      match Listener.page listener path with
+      | Server.Shown get ->
+        get { Server.path; query = (fun _ -> None); client = "listener"; range = None; connection }
+      | Nothing | Followed _ | Changed _ -> Alcotest.fail "expected the listener's notes page" in
+    let page after =
+      let reply = request ~opened:300. after in
+      Alcotest.(check int) "the song is still available" 200 reply.status;
+      match reply.body with
+      | Reply.Whole bytes -> Yojson.Safe.from_string bytes
+      | Pieces _ | Stream _ -> Alcotest.fail "expected a JSON page" in
+    let before = page (fun () -> 300.) in
+    Alcotest.(check string) "original words" "Introduction"
+      (before |> Json.member "story" |> Json.member "text" |> Json.to_string);
+    let cover = Json.member "cover" before |> Json.to_string in
+    Alcotest.(check string) "linked to the stored picture" (ok (Pictures.path picture.key)) cover;
+    let after = page (fun () ->
+      change_file file "UPDATE segments SET text=NULL WHERE kind='voice'"; 301.) in
+    Alcotest.(check bool) "retracted while reading the picture" true (Json.member "story" after = `Null);
+    Alcotest.(check string) "same cover" cover (Json.member "cover" after |> Json.to_string);
+    let replaced = page (fun () ->
+      change_file file "UPDATE tracks SET title='Replacement'"; 302.) in
+    Alcotest.(check string) "broadcast name" "Opening" (Json.member "title" replaced |> Json.to_string);
+    Alcotest.(check bool) "no borrowed picture" true (Json.member "cover" replaced = `Null);
+    let expired = 8. *. 86400. in
+    let hidden label opened after =
+      Alcotest.(check int) label 404 (request ~opened after).status in
+    hidden "retention ends" 300. (fun () -> expired);
+    hidden "a clock reversal cannot reopen an expired page" expired (fun () -> 300.);
+    hidden "channel closed during the lookup" 300. (fun () ->
+      config := { initial with channels = List.map close initial.channels }; 303.))))
+
 let answer notes key ~now =
   let entry = ok (Notes.read notes ~now (fun read -> read key)) in
   Option.map (fun (row : Notes.entry) -> row.body) entry

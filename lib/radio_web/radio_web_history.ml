@@ -75,22 +75,36 @@ let playlist ?notes db config ~now ~warn (asked : Server.asked) =
      Reply.json (`Assoc [ "channel", text ch.id; "items", `List (List.map (song covers) rows); "next_before", next ]))
 
 let notes ?shelf db config ~now ~warn segment =
-  let enabled id = match Pages.channel config (Some id) with
+  let enabled id = match Pages.channel (config ()) (Some id) with
     | Ok channel -> String.equal channel.id id
     | Error _ -> false in
+  let first = now () in
+  let additions = match shelf with
+    | None -> Ok None
+    | Some shelf ->
+      let+ found = Song_page.airing db ~now:first ~enabled segment in
+      Option.map (fun aired ->
+        let extra = Song_page.additions shelf ~now:first ~path:Pictures.path aired in
+        aired, cached ~warn ~fallback:(None, None) extra) found in
+  (* The shelf and station use different databases. Read speech only
+     after shelf I/O, even when the optional pictures could not be read. *)
+  let current =
+    let* additions = additions in
+    let at = match shelf with None -> first | Some _ -> Float.max first (now ()) in
+    let+ page = Song_page.read db ~now:at ~enabled segment in
+    page, additions in
   let show (intro : Song_page.introduction) =
     `Assoc [ "speaker", optional text intro.speaker; "text", text intro.words ] in
   let play (prior : Song_page.play) =
     `Assoc [ "title", text prior.title; "started_at", seconds prior.started ] in
-  match Reply.own ~warn (Song_page.read db ~now ~enabled segment) with
+  match Reply.own ~warn current with
   | Error reply -> reply
-  | Ok None -> Reply.nothing_here
-  | Ok (Some page) ->
+  | Ok (None, _) -> Reply.nothing_here
+  | Ok (Some page, additions) ->
     let aired = page.broadcast in
-    let cover, artist = match shelf with
-      | None -> None, None
-      | Some shelf ->
-        cached ~warn ~fallback:(None, None) (Song_page.additions shelf ~now ~path:Pictures.path aired) in
+    let cover, artist = match additions with
+      | Some (original, extra) when original = aired -> extra
+      | None | Some _ -> None, None in
     let plays = `Assoc [ "count", `Int page.count; "recent", `List (List.map play page.recent) ] in
     Reply.json (`Assoc
       [ "segment", text aired.segment; "title", text aired.name; "performer", text aired.performer;

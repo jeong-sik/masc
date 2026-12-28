@@ -99,16 +99,21 @@ let test_uncertain () =
     let next, commands =
       reply (Msg.Reply_board_direct { modal_submission_id = ticket; result }) pending
     in
-    Alcotest.(check bool) "read only after an uncertain write" should_read
-      (List.exists (function Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
-        | _ -> false) commands);
+    let feed_reads = List.filter (function
+      | Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
+      | _ -> false) commands in
+    Alcotest.(check int) "one read only after an uncertain write"
+      (if should_read then 1 else 0) (List.length feed_reads);
     Alcotest.(check bool) "never resend on a reply" false
       (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
     let held = no_write "confirm again before retry" (ctrl "p") next in
     let _, _, draft = preview held in
     Alcotest.(check string) "retained the body" body draft.body)
     [ Ok (D.Refused "readers changed"), false
+    ; Error (Msg.Http_error { status = 403; body = ""; api_error = None }), false
+    ; Error (Msg.Transport Health.Connect_refused), false
     ; Ok (D.Unconfirmed "readback failed"), true
+    ; Error (Msg.Http_error { status = 504; body = ""; api_error = None }), true
     ; Error (Msg.Decode_error "lost"), true ]
 
 let test_late () =

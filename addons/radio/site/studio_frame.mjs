@@ -1,5 +1,42 @@
 // The console, local publisher and independent screen sample the same station
 // clock. The renderer never receives the queue, an audio URL or a script.
+const pollMs = 1200;
+export const connectionMs = 8000;
+
+// Each subscriber owns a single outstanding read. A cancelled response must
+// not repaint a hidden window, a different channel or a new live sender.
+export function follow(url, receive, unavailable) {
+  let timer;
+  let stopped = false;
+  let request;
+  async function read() {
+    request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), connectionMs);
+    let delay = pollMs;
+    try {
+      const response = await fetch(url, { signal: request.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("Station unavailable");
+      const data = await response.json();
+      if (stopped) return;
+      const p = receive(data);
+      if (p.until !== null && p.until > p.now) {
+        delay = Math.min(delay, Math.ceil((p.until - p.now) * 1000));
+      }
+    } catch (error) {
+      if (!stopped) unavailable(error);
+    } finally {
+      clearTimeout(timeout);
+      if (!stopped) timer = setTimeout(read, delay);
+    }
+  }
+  void read();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    request.abort();
+  };
+}
+
 export function airLabel(state, t) {
   switch (state) {
     case "live": return t("On air", "방송 중");

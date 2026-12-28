@@ -772,7 +772,10 @@ let () =
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
-      "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
+      "scripts", [ station "only the invited editor reads a still shared answer" Radio_review_cases.consent;
+                   station "neither the invitation nor the answer can be substituted" Radio_review_cases.replacement;
+                   station "a quoted exchange and a private queued answer" Radio_review_cases.broadcast;
+                   station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];

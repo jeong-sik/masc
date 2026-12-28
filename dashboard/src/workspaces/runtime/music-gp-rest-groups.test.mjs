@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { previewSurface } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
+import { drawOriginalPart, previewSurface } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
 import { scoreScreen, screenView } from '../../../../tools/alphatex/studio-web/gp-screen.mjs'
 import { moveTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
 import { groupedRests, setGroupedRests } from '../../../../tools/alphatex/studio-web/gp-track-views.mjs'
@@ -98,6 +98,51 @@ it('keeps attacks on other staves, written row counts and cues visible', () => {
   archive.edit(setBeatText({ ...pos, bar: 3 }, 'cue'))
   expect(indices({})).toEqual(all)
   expect(grouped(archive.current.score)).toEqual([true, true, false])
+})
+
+it('keeps every seek position in the original part after reopening and expands the copy for cues', () => {
+  const archive = open()
+  archive.edit(setGroupedRests(0, true))
+  const reopened = open(archive.current.bytes)
+  const host = document.createElement('div')
+  let shown
+  const bridge = {
+    notationEngine: engine,
+    drawScore(_, score, index) {
+      shown = render({ score, tracks: [index], configure() {} })
+      return new Map(shown.boxes)
+    },
+  }
+  const draw = index => drawOriginalPart(host, bridge, reopened.current.score, index, 'score')
+  const boxes = draw(0)
+  expect(shown.hasGroup).toBe(true)
+  expect(boxes.size).toBe(6)
+  const rest = shown.boxes.get(1)
+  for (let i = 0; i < 4; i++) {
+    const position = boxes.get(1 + i)
+    expect(position.x).toBeCloseTo(rest.x + i * rest.w / 4)
+    expect(position.w).toBeCloseTo(rest.w / 4)
+    expect(position.y).toBe(rest.y)
+  }
+  expect(boxes.get(5)).toBe(shown.boxes.get(5))
+  expect(draw(1).size).toBe(6)
+  expect(shown.hasGroup).toBe(false)
+  reopened.edit(setBeatText({ ...pos, bar: 3 }, 'count'))
+  expect(draw(0).size).toBe(6)
+  expect(shown.hasGroup).toBe(false)
+  expect(grouped(reopened.current.score)).toEqual([false, true, false])
+  reopened.undo()
+  expect(draw(0).get(3).grouped).toBe(true)
+})
+
+it('refuses to turn a missing attack into a seekable rest in the original viewer', () => {
+  const archive = open()
+  archive.edit(setGroupedRests(0, true))
+  const { score } = archive.current
+  const { boxes } = render(project(archive))
+  boxes.delete(5)
+  const bridge = { notationEngine: engine, drawScore: () => boxes }
+  expect(() => drawOriginalPart(document.createElement('div'), bridge, score, 0, 'score')).toThrow(/6마디/)
 })
 
 it('uses the same engraved rest for click, drag and playback at the original measure numbers', () => {

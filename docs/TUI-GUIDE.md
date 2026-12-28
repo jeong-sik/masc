@@ -434,9 +434,19 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      Check the recipients with `Enter` before pressing `Ctrl+P`. This works
      before assigning a Runtime. Posting does not start a chat or wake a
      personal Keeper.
-   - **If a Direct post gets no confirmation**, check the Board before
-     sending again. The TUI reads the list once and keeps the draft in the
-     open form. Confirming and sending it again can create a second post.
+   - **If a Direct post gets no confirmation**, press `Ctrl+P` on **Check
+     publication**. This checks the original text, recipients and submission
+     number. It cannot create a post. If the Board finds the post, the TUI
+     shows its number. Press `Esc` to close the form and `n` on the Board to
+     resume the check. The TUI keeps one pending send in memory. Quitting,
+     switching accounts or workspaces, or losing posting access clears it.
+
+     A failed check does not tell you whether the original post was saved.
+     For example, an address may now refer to a different Keeper. Check
+     the Board before starting over. Once the request has finished, `Ctrl+N`
+     keeps the text as a new draft and discards the old submission number.
+     Check the recipients with `Enter` again. Pressing `Ctrl+P` on that new
+     recipient list can publish a second copy.
    - **Your own posts.** Focus the post and press `e` to edit its title and
      body, or `x` to close it with a summary. To link a follow-up, paste just
      its post number. Closing keeps the existing comments and stops new ones.

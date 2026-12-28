@@ -83,8 +83,9 @@ gh() {
 
 
 class TypeCheckTargetTests(unittest.TestCase):
-    def identify(self, *, wheels: tuple[str, ...] | None = None, python: str = "3.12.3",
-                 **changes: str) -> tuple[int, bytes | None]:
+    def identify(self, changes: Mapping[str, str] | None = None, *,
+                 wheels: tuple[str, ...] | None = None, python: str = "3.12.3",
+                 pip: str = "24.0") -> tuple[int, bytes | None]:
         runner = """
 git() { echo "$CHECKOUT"; }
 dpkg-query() { echo "$SYSTEM"; }
@@ -102,11 +103,12 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
                 "GITHUB_REF": "refs/pull/11/merge", "CHECKOUT": "merge", "GITHUB_SHA": "merge",
                 "HEAD_SHA": "head", "SINCE": "base", "ImageOS": "ubuntu24", "ImageVersion": "v1",
                 "RUNNER_ARCH": "X64", "DUNE_JOBS": "4", "PACKAGES": "dune.1", "SYSTEM": "gcc 14",
-                "OPAM_STATUS": "0", "RADIO_PROGRAMS": "true" if wheels is not None else "false", **changes,
+                "OPAM_STATUS": "0", "RADIO_PROGRAMS": "true" if wheels is not None else "false",
+                **(changes or {}),
             }
             if wheels is not None:
                 report = {
-                    "pip_version": "24.0",
+                    "pip_version": pip,
                     "environment": {"python_full_version": python},
                     "install": [
                         {"download_info": {"archive_info": {"hashes": {"sha256": digest}}}}
@@ -127,15 +129,15 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
         for key in ("GITHUB_REF", "SINCE", "HEAD_SHA", "ImageVersion", "ImageOS", "RUNNER_ARCH",
                     "DUNE_JOBS", "PACKAGES", "SYSTEM"):
             with self.subTest(key=key):
-                code, actual = self.identify(**{key: "other"})
+                code, actual = self.identify({key: "other"})
                 self.assertEqual(code, 0)
                 self.assertIsNotNone(actual)
                 self.assertNotEqual(actual, expected)
-        self.assertNotEqual(self.identify(CHECKOUT="other", GITHUB_SHA="other")[1], expected)
+        self.assertNotEqual(self.identify({"CHECKOUT": "other", "GITHUB_SHA": "other"})[1], expected)
 
     def test_partial_dependencies_and_wrong_checkouts_cannot_publish_inputs(self) -> None:
         for change in ({"OPAM_STATUS": "5"}, {"ImageVersion": ""}, {"CHECKOUT": "old-main"}):
-            code, actual = self.identify(**change)
+            code, actual = self.identify(change)
             self.assertNotEqual(code, 0)
             self.assertIsNone(actual)
 
@@ -148,6 +150,7 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
         self.assertEqual(self.identify(wheels=(second, first)), (0, expected))
         for actual in (self.identify(), self.identify(wheels=(first,)),
                        self.identify(wheels=(first, "c" * 64)),
+                       self.identify(wheels=wheels, pip="24.1"),
                        self.identify(wheels=wheels, python="3.12.4")):
             self.assertEqual(actual[0], 0)
             self.assertNotEqual(actual[1], expected)
@@ -155,7 +158,7 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
     def test_partial_radio_installations_cannot_publish_inputs(self) -> None:
         for wheels in (None, (), ("a" * 64, ""), ("invalid",)):
             with self.subTest(wheels=wheels):
-                status, digest = self.identify(wheels=wheels, RADIO_PROGRAMS="true")
+                status, digest = self.identify({"RADIO_PROGRAMS": "true"}, wheels=wheels)
                 self.assertNotEqual(status, 0)
                 self.assertIsNone(digest)
 

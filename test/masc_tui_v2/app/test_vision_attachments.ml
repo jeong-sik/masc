@@ -1292,12 +1292,15 @@ let board_upload_target cmds =
   | _ -> fail "expected one Board attachment upload"
 
 let board_files (m : Model.t) =
-  Option.fold ~none:[] ~some:(fun (modal : Model.inline_modal_state) -> modal.board_attachments.files)
-    m.inline_modal
+  match m.inline_modal with
+  | Some { board_draft = Model.Workspace_post attachments; _ } -> attachments.files
+  | Some { board_draft = (Model.Direct_draft | Model.Direct_review _); _ } | None -> []
 
 let pending_board_uploads (m : Model.t) =
-  Option.fold ~none:0 ~some:(fun (modal : Model.inline_modal_state) ->
-    List.length modal.board_attachments.pending_uploads) m.inline_modal
+  match m.inline_modal with
+  | Some { board_draft = Model.Workspace_post attachments; _ } ->
+      List.length attachments.pending_uploads
+  | Some { board_draft = (Model.Direct_draft | Model.Direct_review _); _ } | None -> 0
 
 let test_upload_in_flight_blocks_send_and_board_retry () =
   let png = make_test_png_2x2 () in

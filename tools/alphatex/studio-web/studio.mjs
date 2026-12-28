@@ -5,7 +5,8 @@ import { chordMidi, noteMidi, plainly } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
-import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
@@ -341,7 +342,7 @@ export function mountStudio(host, bridge) {
     }
   }
   const message = (text) => {
-    if (active()) write(ui.message, text)
+    if (active()) writeLabel(ui.message, text)
   }
   function fail(error) {
     message(error?.message ?? String(error))
@@ -393,8 +394,8 @@ export function mountStudio(host, bridge) {
     const gp = song.bars?.findLast((b) => b.tick <= tick)
     const tempo = timing.tempos.findLast((t) => t.tick <= tick)
     const meter = timing.meters.findLast((m) => m.tick <= tick)
-    write(ui.time, String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0'))
-    write(ui.meter, Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator)
+    writeLabel(ui.time, String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0'))
+    writeLabel(ui.meter, Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator)
     if (view === 'source' && scoreCursor && !range && mode !== 'playing') {
       scoreCursor.hidden = true
       lastBar = null
@@ -467,7 +468,7 @@ export function mountStudio(host, bridge) {
       lastBar = null
       scoreCursor.hidden = true
     }
-    write(ui.play, { idle: '재생', loading: '준비 취소', playing: '일시정지' }[mode])
+    writeLabel(ui.play, { idle: '재생', loading: '준비 취소', playing: '일시정지' }[mode])
     if (wasPlaying !== (mode === 'playing') && song && song.kind !== 'audio' && !disposed) drawNotation()
   }
   // What plays: the range that repeats, or the whole song.
@@ -991,8 +992,8 @@ export function mountStudio(host, bridge) {
   }
   function drawSoundText() {
     const side = Number(ui.pan.value) - neutralSound.pan
-    write(ui.levelText, ui.level.value)
-    write(ui.panText, side === 0 ? '가운데' : (side < 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(side))
+    writeLabel(ui.levelText, ui.level.value)
+    writeLabel(ui.panText, side === 0 ? '가운데' : (side < 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(side))
   }
   function insertionPoint() {
     return entry ?? { tick, pitch: Math.min(high, 60), velocity: 96 }
@@ -1227,7 +1228,7 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(timing, v),
     })
     const at = n ?? insertionPoint(), chosen = pickedNotes()
-    write(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
+    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
     ui.pitch.value = at.pitch
     ui.tick.value = at.tick / song.ppq
     ui.velocity.value = at.velocity
@@ -1398,8 +1399,8 @@ export function mountStudio(host, bridge) {
       inputs.update(null)
     }
     if (!song) return
-    write(ui.name, song.title)
-    write(ui.saved, dirty() ? '편집 중' : '저장됨')
+    writeLabel(ui.name, song.title)
+    writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
     ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)
     ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
@@ -1407,7 +1408,7 @@ export function mountStudio(host, bridge) {
     ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden
     ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
-    write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
+    writeLabel(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
       return
@@ -1418,10 +1419,10 @@ export function mountStudio(host, bridge) {
     }
     timing = scoreSong(song, draft)
     keepPicked()
-    write(ui.trackName, track()?.name ?? '')
+    writeLabel(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
     drawSound()
-    write(ui.count, String(all().length))
+    writeLabel(ui.count, String(all().length))
     ui.rollTools.hidden = view === 'source'
     ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length

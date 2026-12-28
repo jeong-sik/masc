@@ -1,6 +1,7 @@
 import { scoreFretboard } from './score-fingering.mjs'
 import { drumChannel } from './harmony.mjs'
-import { blackKey, drumNames, pitchName, write } from './piano-roll.mjs'
+import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { midiDevice } from './instrument-input-midi.mjs'
 import { microphoneTuner } from './instrument-input-tuner.mjs'
 import { chordPanel } from './chord-panel.mjs'
@@ -226,7 +227,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     const lead = [...state.picked].at(-1)
     const before = point
     point = (lead && track.notes.find(n => n.id === lead)) ?? state.entry ?? { tick: state.tick }
-    write(ui.point, '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박')
+    writeLabel(ui.point, '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박')
     const drums = track.channel === drumChannel
     const base = Number(ui.octave.value)
     const outside = point.pitch < base || point.pitch >= base + 2 * octave

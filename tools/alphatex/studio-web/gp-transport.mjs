@@ -1,5 +1,6 @@
 import { fromPlayedBeats } from './gp-beat-selection.mjs'
 import { minutes, performanceTime, writtenTempo } from './gp-transport-time.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 const buttons = {
   first: ['처음으로 이동해 재생', 'M2 3h2v14H2z M5 10l6-6v12z M11 10l6-6v12z'],
@@ -36,10 +37,6 @@ function controls(host) {
   const ui = Object.fromEntries([...host.querySelectorAll('[data-transport]')].map(el => [el.dataset.transport, el]))
   for (const [key, image] of Object.entries(buttons)) icon(ui[key], image)
   return ui
-}
-
-function write(node, text) {
-  if (node.textContent !== text) node.textContent = text
 }
 
 // A seek before playback uses a fraction of the unknown duration. As soon
@@ -88,10 +85,10 @@ export function scoreTransport(host, { commit, playAt, pause, stop, prepare, fai
     const first = (nav ?? bar) === 0, last = !!time && nav === time.bars.length - 1
     if (ui.previous.disabled !== first) ui.previous.disabled = first
     if (ui.next.disabled !== last) ui.next.disabled = last
-    write(ui.bar, label)
-    write(ui.time, reading)
-    write(ui.tempo, '♩' + Math.round(bpm * 10) / 10)
-    write(ui.meter, meter.timeSignatureNumerator + '/' + meter.timeSignatureDenominator)
+    writeLabel(ui.bar, label)
+    writeLabel(ui.time, reading)
+    writeLabel(ui.tempo, '♩' + Math.round(bpm * 10) / 10)
+    writeLabel(ui.meter, meter.timeSignatureNumerator + '/' + meter.timeSignatureDenominator)
     const description = caption + ' · ' + ui.tempo.textContent + ' BPM · ' + ui.meter.textContent + '박자'
     if (ui.bar.title !== description) {
       ui.bar.title = description

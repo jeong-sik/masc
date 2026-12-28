@@ -141,7 +141,7 @@ function sameValues(a, b) {
 }
 
 export function replacements(staff, start, last, data) {
-  let notes = 0, words = false, incoming = 0
+  let notes = 0, words = false, incoming = 0, rests = 0
   for (let bar = start.bar; bar <= last.bar; bar++) {
     const beats = staff.bars[bar].voices[start.voice]?.beats ?? []
     const first = bar === start.bar ? start.beat : 0
@@ -151,6 +151,10 @@ export function replacements(staff, start, last, data) {
       if (beat.text || beat.lyrics?.some(Boolean)) words = true
     }
   }
-  for (const bar of data.bars) for (const beat of bar.beats) incoming += beat.notes.length
-  return '음표 ' + notes + '개 → ' + incoming + '개' + (words ? ' · 이 구간의 가사와 지시문도 지워집니다.' : '')
+  for (const bar of data.bars) for (const beat of bar.beats) {
+    incoming += beat.notes.length
+    if (!beat.notes.length) rests++
+  }
+  return '음표 ' + notes + '개 → ' + incoming + '개' + (rests ? ' · 쉼표 ' + rests + '개' : '') +
+    (words ? ' · 이 구간의 가사와 지시문도 지워집니다.' : '')
 }

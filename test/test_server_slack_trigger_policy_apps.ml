@@ -4,6 +4,50 @@ open Test_server_slack_trigger_policy_fixture
 
 module State = Channel_gate_slack_state
 
+let test_only_granted_directories_are_read_at_open () =
+  with_luna_app @@ fun _env _sw base_dir ->
+  let keeper_name = luna_app.keeper_name and team_id = luna_app.team_id in
+  let identity : Slack_app.bot_identity =
+    { bot_app_id = "A"; bot_user_id = "U"; team_id; bot_name = None; team_name = None }
+  in
+  let group_id = "SDEV" in
+  let open_app granted_scopes =
+    let channel_reads = ref [] and group_reads = ref 0 in
+    let fetch_page ~types ~cursor:_ =
+      let kind = match types with
+        | Slack_rest_client.Public_channel -> "public"
+        | Slack_rest_client.Private_channel -> "private"
+      in
+      channel_reads := kind :: !channel_reads;
+      Ok { Slack_rest_client.channels = []; next_cursor = None }
+    in
+    let fetch_groups () =
+      incr group_reads;
+      Ok [ { Slack_rest_client.usergroup_id = group_id; handle = Some "dev"; group_name = None } ]
+    in
+    Eio.Switch.run (fun sw ->
+      Server_slack_names.open_directories ~sw ~base_dir ~keeper_name ~checked:{ identity; granted_scopes }
+        ~fetch_page ~fetch_groups;
+      check bool "the app still has a local cache" true
+        (Option.is_some (Keeper_slack_channel_names.for_app ~keeper_name ~team_id)));
+    check bool "the cache closes with this app" true
+      (Option.is_none (Keeper_slack_channel_names.for_app ~keeper_name ~team_id));
+    List.rev !channel_reads, !group_reads
+  in
+  let reads = check (pair (list string) int) in
+  reads "no header starts no background scans" ([], 0) (open_app None);
+  reads "message history does not grant directory access" ([], 0)
+    (open_app (Some [ "channels:history"; "groups:history"; "mpim:read" ]));
+  reads "public names only" ([ "public" ], 0) (open_app (Some [ "channels:read" ]));
+  reads "a private channel is independent of a user group" ([ "private" ], 0)
+    (open_app (Some [ "groups:read" ]));
+  reads "user group names can be read without any channels" ([], 1)
+    (open_app (Some [ "usergroups:read" ]));
+  reads "an empty grant on reopen cannot reuse the old grant" ([], 0) (open_app (Some []));
+  check (option string) "skipping a list preserves an already learned group" (Some "dev")
+    (Keeper_slack_usergroup_names.recall ~base_dir ~usergroup_id:group_id)
+;;
+
 let test_a_channel_name_belongs_to_the_receiving_workspace () =
   with_luna_app @@ fun env _sw base_dir ->
   let module Channels = Keeper_slack_channel_names in
@@ -368,9 +412,12 @@ let test_file_bot_reserves_app_before_hello_and_after_failure () =
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
   Slack_apps.claim_keeper_hello ~keeper_name:"live" ~bot:{ bot with bot_app_id = "B" } ~app_id:(Some "B")
   |> Result.get_ok;
-  Slack_apps.verify_file_bot ~keeper_name ~bot_token
-    ~identify:(fun ~bot_token:_ ~on_scopes -> on_scopes scopes; Ok bot)
-  |> Option.get |> Result.get_ok |> ignore;
+  let _, opening_scopes =
+    Slack_apps.verify_file_bot ~keeper_name ~bot_token
+      ~identify:(fun ~bot_token:_ ~on_scopes -> on_scopes scopes; Ok bot)
+    |> Option.get |> Result.get_ok
+  in
+  check (option (list string)) "file startup has this token's grants" scopes opening_scopes;
   Slack_apps.set_connection ~keeper_name Gw.Awaiting_hello;
   check bool "waiting for hello cannot authorize traffic" false (Slack_apps.connected_for_keeper ~keeper_name);
   let snapshot = (Slack_apps.snapshot ()).keepers |> List.find (fun row -> row.Slack_apps.keeper_name = keeper_name) in
@@ -1530,6 +1577,8 @@ let suites =
             test_a_name_seen_once_is_remembered
       ; test_case "a channel name belongs to the receiving workspace" `Quick
             test_a_channel_name_belongs_to_the_receiving_workspace
+      ; test_case "only granted directories are read at open" `Quick
+            test_only_granted_directories_are_read_at_open
       ; test_case "own bot mention reads as its Keeper" `Quick
             test_own_bot_mention_reads_as_its_keeper
       ; test_case "a DM reaches the app's Keeper" `Quick

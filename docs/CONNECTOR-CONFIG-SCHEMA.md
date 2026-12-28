@@ -704,14 +704,22 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
      `messages_tab_read_only_enabled: false`, `agent_tasks_enabled: true`
      (enables Slack's native `agent_view` Tasks tab).
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
-3. **OAuth & Permissions** → Bot Token Scopes: `assistant:write`, `chat:write`,
-   `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
-   `channels:read`, `groups:history`, `groups:read`, `mpim:history`,
-   `mpim:read`, `reactions:read`,
-   `reactions:write`, `emoji:read`, `users:read`, `usergroups:read`, `files:read`, `files:write` → install →
-   `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
-   channels it was not invited to; add `im:write` only if the Keeper should open
-   new DMs. `reactions:read` authorizes the `reaction_added` bot event: the
+3. **OAuth & Permissions** → Bot Token Scopes. The Keeper template includes
+   `assistant:write`, `chat:write`, `app_mentions:read`, `im:history` and
+   `users:read` for Agent View, replies, direct mentions, bot DMs and bot
+   verification. Choose any additional features before installing the app
+   and taking its `xoxb-…` token. Copying the template leaves existing apps
+   unchanged. See the [setup guide](guides/slack-keeper-app.ko.md#템플릿-권한-고르기).
+   The optional features selected initially use `im:read`, `channels:history`,
+   `files:read`, `files:write` and `reactions:write`. All others start off.
+   The dashboard flags only missing required scopes when Slack reports
+   the token's grants. The gateway uses those same grants at app open to
+   choose public (`channels:read`) and private (`groups:read`) channel lists
+   and the user group list independently. An unknown grant skips those scans.
+   The `im:read` and `mpim:read` scopes provide DM and group DM metadata.
+   Omit `chat:write.public` unless the bot should post to public channels it
+   was not invited to. Add `im:write` only if the Keeper should open new DMs.
+   With `reactions:read` and the `reaction_added` bot event, the
    registered owner's emoji on a message the Keeper wrote starts a turn in that
    message's thread, except under `trigger_policy = "mention_only"`, and one
    on any other message is only counted.
@@ -727,21 +735,23 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `usergroups:read` lets the gateway read the workspace's user groups when
    the app opens, so a group mention reads as `@handle`. The handles are
    shared by the apps of one base path: a group that none of them has read
-   stays as Slack wrote it.
+   stays as Slack wrote it. A user group mention alone does not count as a
+   direct mention of the bot.
    `users:read` lets the gateway call `bots.info` (app ID verification) and
    `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which
-   workspace, `files:read`
+   workspace. The `files:read` scope
    authorizes reading files on admitted messages, and `files:write`
    authorizes uploading outbound media and files via Slack's external upload API.
-4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,
-   `message.im`, `message.channels`, `message.groups`, `message.mpim`,
-   `reaction_added`,
-   `agent_session_stopped`, `app_home_opened`, `app_context_changed`,
-   `agent_session_title_changed`. (`message.channels` and `message.groups` are
-   required for joined-thread replies and ambient channel messages.
-   `message.mpim` carries group DM messages, which follow the same policy as a
-   channel's.)
+4. **Event Subscriptions** → enable `app_mention`, `message.im`,
+   `agent_session_stopped`, `app_home_opened`, `app_context_changed` and
+   `agent_session_title_changed`. The template pairs optional scopes with
+   the events they authorize. For ambient messages and joined-thread replies
+   select `channels:history` with `message.channels` for public channels,
+   `groups:history` with `message.groups` for private channels, or
+   `mpim:history` with [`message.mpim`](https://docs.slack.dev/reference/events/message.mpim/)
+   for group DMs. Group DMs follow the channel trigger policy.
+   Choose `reactions:read` for `reaction_added`.
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is
    needed. Ratings, answers to questions and approval decisions arrive in
    [`block_actions`](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/)

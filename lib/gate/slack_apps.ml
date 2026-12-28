@@ -247,11 +247,17 @@ let verify_file_bot ~keeper_name ~bot_token ~identify =
       Option.exists (fun live -> live == slot) (Name_map.find_opt keeper_name current.keepers)
     in
     let publish f =
-      let applied =
-        transition (fun current -> if current_slot current then f current, true else current, false)
+      (* Capture the grants in the same transition that reserves this
+         installation. A later reload might even use the same token. *)
+      let published =
+        transition (fun current ->
+          if current_slot current then
+            let next = f current in
+            next, Some (entry_in next.apps keeper_name)
+          else current, None)
       in
-      if applied then announce ();
-      applied
+      if Option.is_some published then announce ();
+      published
     in
     let on_scopes granted_scopes =
       ignore (publish (fun current ->
@@ -272,20 +278,20 @@ let verify_file_bot ~keeper_name ~bot_token ~identify =
              apps = set_phase current.apps keeper_name (Slack_gateway_state.Failed reason)
            ; keepers = Name_map.add keeper_name closed current.keepers })
        in
-       if closed_current then
+       if Option.is_some closed_current then
          Log.Slack.warn "Slack app of keeper=%s closed before opening: saved App ID mismatch"
            keeper_name;
        None
-     | Ok bot as checked ->
+     | Ok bot ->
        let registration =
          match registration with
          | Unidentified -> Provisional bot
          | Reserved _ | Provisional _ | Verified _ -> Verified bot
        in
        let verified = With_app { state = Slack_app.Verifying; bot_token; registration } in
-       if publish (fun current ->
+       publish (fun current ->
          { current with keepers = Name_map.add keeper_name verified current.keepers })
-       then Some checked else None)
+       |> Option.map (fun entry -> Ok (bot, entry.granted_scopes)))
   | Some (With_app { state = Slack_app.Verifying | Slack_app.Open _ | Slack_app.Closed _
                    ; registration = Unidentified | Reserved _ | Provisional _ | Verified _; _ }
           | Without_app _) | None -> None

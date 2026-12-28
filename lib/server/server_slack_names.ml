@@ -167,36 +167,34 @@ let user_directory ~clock ~fetch =
     ~now:Unix.gettimeofday (* NDT-OK: cache-expiry clock only *)
     ()
 
-(* The names of the channels the bot is in, read once when the app opens
-   (RFC a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names
-   D3). A fiber of its own, so reading names never delays the socket; on the
-   app's switch, so reopening the app stops a read under the old token. A
-   reconnect does not pass here and reads nothing. *)
-let learn_channel_names ~sw ~clock ~keeper_name ~team_id ~bot_token =
-  let app = Keeper_slack_channel_names.open_app ~keeper_name ~team_id in
+(* Subscribe to no extra data just to render a name. Use the scope header
+   verified with this token, never a later lookup by Keeper name. An
+   unreported grant cannot start a background directory scan. *)
+let open_directories ~sw ~base_dir ~keeper_name ~(checked : Server_slack_open_call.checked_bot)
+    ~fetch_page ~fetch_groups =
+  let app = Keeper_slack_channel_names.open_app ~keeper_name ~team_id:checked.identity.team_id in
   Eio.Switch.on_release sw (fun () -> Keeper_slack_channel_names.close app);
-  Eio.Fiber.fork ~sw (fun () ->
-    (* [learn] answers Slack's failures itself. Anything else left to rise
-       would fail the app's switch and close its socket over a list of
-       names. *)
-    try
-      Keeper_slack_channel_names.learn app ~fetch_page:(fun ~types ~cursor ->
-        Slack_rest_client.users_conversations ~clock ~token:bot_token ~types ~cursor ())
-    with
-    | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
-    | exn ->
-      Log.Server.warn "slack: the app of keeper=%s stopped reading its channel names: %s"
-        keeper_name (Printexc.to_string exn))
-
-(* The workspace's user groups, read once when the app opens, in a fiber of
-   its own for the same reasons as the channel names. *)
-let learn_usergroup_names ~sw ~clock ~base_dir ~keeper_name ~bot_token =
-  Eio.Fiber.fork ~sw (fun () ->
-    try
-      Keeper_slack_usergroup_names.learn ~base_dir ~keeper_name ~fetch:(fun () ->
-        Slack_rest_client.usergroups_list ~clock ~token:bot_token ())
-    with
-    | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
-    | exn ->
-      Log.Server.warn "slack: the app of keeper=%s stopped reading its user groups: %s"
-        keeper_name (Printexc.to_string exn))
+  let granted scope = Option.exists (List.mem scope) checked.granted_scopes in
+  let conversation_types =
+    List.filter (function
+      | Slack_rest_client.Public_channel -> granted "channels:read"
+      | Slack_rest_client.Private_channel -> granted "groups:read")
+      Slack_rest_client.[ Public_channel; Private_channel ]
+  in
+  (* Separate fibers on the app's switch. A slow or failed list should
+     leave the socket and other lists alone. A reopen cancels both. *)
+  let learn label run =
+    Eio.Fiber.fork ~sw (fun () ->
+      try run () with
+      | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+      | exn ->
+        Log.Server.warn "slack: the app of keeper=%s stopped reading its %s: %s"
+          keeper_name label (Printexc.to_string exn))
+  in
+  if conversation_types <> [] then
+    learn "channel names" (fun () ->
+      Keeper_slack_channel_names.learn app ~conversation_types ~fetch_page);
+  if granted "usergroups:read" then
+    learn "user groups" (fun () ->
+      Keeper_slack_usergroup_names.learn ~base_dir ~keeper_name ~fetch:fetch_groups)
+;;

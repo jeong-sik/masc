@@ -7,7 +7,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { SlackAppPhase, SlackAppRow } from '../../api/schemas/gate-connectors'
 import { html } from '../../lib/html'
-import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
+import { SLACK_BOT_OPTIONS, SLACK_REQUIRED_BOT_SCOPES } from './slack-agent-manifest'
 
 /** The guide in Settings → 메신저 · 웹훅 → Slack that a Keeper's own Slack card sends a person to. */
 export const SLACK_SIGN_IN_SETUP = 'Slack 로그인으로도 주인을 등록하게 하기 (선택)'
@@ -49,32 +49,41 @@ export function slackAppPhaseView(app: SlackAppRow): SlackAppPhaseView {
   return SLACK_APP_PHASE_VIEW[app.phase]
 }
 
-/**
- * The manifest's bot scopes that Slack did not grant the app's bot token,
- * in the manifest's order. `null` when the app has not opened or its answer
- * had no scope header: what it lacks is unknown, not nothing.
- */
-export function slackAppMissingScopes(app: SlackAppRow): readonly string[] | null {
+/** No scope header means the current grant is unknown. */
+export function slackAppMissingScopes(app: SlackAppRow) {
   if (app.granted_scopes === null) return null
   const granted = new Set(app.granted_scopes)
-  return SLACK_AGENT_BOT_SCOPES.filter((scope) => !granted.has(scope))
+  return {
+    required: SLACK_REQUIRED_BOT_SCOPES.filter(scope => !granted.has(scope)),
+    optional: SLACK_BOT_OPTIONS.filter(option => !granted.has(option.scope)),
+  }
 }
 
-/**
- * Which scopes the app lacks and how an operator adds them, or `null` when it
- * lacks none the manifest asks for or what it lacks is unknown. Slack named
- * the granted scopes when the app last opened, so saving the tokens again
- * reads them anew.
- */
 export function slackAppMissingScopesNote(app: SlackAppRow): ReactElement | null {
   const missing = slackAppMissingScopes(app)
-  if (missing === null || missing.length === 0) return null
+  if (!missing || (!missing.required.length && !missing.optional.length)) return null
   return html`
-    <p className="ap-service-note" data-testid="slack-app-missing-scopes">
-      Slack이 이 앱의 봇 토큰에 주지 않은 권한이 ${missing.length}개 있습니다:${' '}
-      <code>${missing.join(', ')}</code>.
-      앱이 열릴 때 Slack이 알려 준 권한과 비교한 목록입니다. api.slack.com의 앱 설정에서 권한을
-      더하고 워크스페이스에 다시 설치한 뒤, 앱 토큰과 봇 토큰을 다시 넣어 저장하세요.
-    </p>
+    <div className="ap-service-note kp-slack-scopes">
+      ${missing.required.length > 0 && html`
+        <p data-testid="slack-app-missing-scopes">
+          Keeper 앱의 필수 권한이 빠졌습니다. <code>${missing.required.join(', ')}</code>
+          ${' '}api.slack.com에서 해당 권한을 더하고 워크스페이스에 다시 설치한 뒤,
+          앱 토큰과 봇 토큰을 다시 넣어 저장하세요.
+        </p>
+      `}
+      ${missing.optional.length > 0 && html`
+        <details data-testid="slack-app-optional-scopes">
+          <summary>부여하지 않은 선택 권한 ${missing.optional.length}개</summary>
+          <p>아래 기능이 필요할 때만 Slack 앱의 권한과 이벤트를 설정하세요.</p>
+          <ul>
+            ${missing.optional.map(option => html`
+              <li key=${option.scope}>${option.label} · <code>${option.scope}</code>
+                ${'event' in option && html` · <code>${option.event}</code>`}
+              </li>
+            `)}
+          </ul>
+        </details>
+      `}
+    </div>
   `
 }

@@ -68,15 +68,11 @@ let channels ~keeper_name =
   | None -> []
   | Some app -> List.sort by_name (Names.bindings (Atomic.get app.names))
 
-(* Public first: the scope it needs ([channels:read]) is the one an app is
-   more likely to hold. *)
-let conversation_types = Slack_rest_client.[ Public_channel; Private_channel ]
-
 let type_label = function
   | Slack_rest_client.Public_channel -> "public channels"
   | Slack_rest_client.Private_channel -> "private channels"
 
-let learn app ~fetch_page =
+let learn app ~conversation_types ~fetch_page =
   List.iter
     (fun types ->
        let rec read_from seen cursor =

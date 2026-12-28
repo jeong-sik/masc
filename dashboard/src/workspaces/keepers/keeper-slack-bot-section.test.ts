@@ -13,7 +13,7 @@ import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-scre
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { KeeperSlackCards } from './keeper-slack-cards'
-import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
+import { SLACK_REQUIRED_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const { mockPushShellToast } = vi.hoisted(() => ({
   mockPushShellToast: vi.fn<(message: string, tone?: string, durationMs?: number) => number>(),
@@ -196,13 +196,15 @@ describe('KeeperSlackBotSection', () => {
     expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
-  it('names the manifest scopes the bot token lacks under the bot', async () => {
-    const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
-    answerConnector(slackRow([keeperApp('sangsu', { granted_scopes: [...granted] })]))
+  it('keeps optional private channel access out of the bot warning', async () => {
+    answerConnector(slackRow([keeperApp('sangsu', { granted_scopes: [...SLACK_REQUIRED_BOT_SCOPES] })]))
     const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
 
     const app = await view.findByTestId('keeper-slack-bot-app')
-    expect(app.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent).toContain('groups:read')
+    expect(app.querySelector('[data-testid="slack-app-missing-scopes"]')).toBeNull()
+    const options = app.querySelector<HTMLDetailsElement>('[data-testid="slack-app-optional-scopes"]')
+    expect(options?.open).toBe(false)
+    expect(Array.from(options!.querySelectorAll('code'), node => node.textContent)).toContain('groups:read')
   })
 
   it('removes a bot only after the second click', async () => {

@@ -191,8 +191,9 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
       | From_file _ ->
         Slack_apps.verify_file_bot ~keeper_name ~bot_token:tokens.bot_token
           ~identify:(keeper_bot_identity ~clock)
-        |> Option.map (Result.map (fun bot -> bot, None))
-      | From_save checked -> Some (Ok (checked.bot.identity, Some checked.opening))
+        |> Option.map (Result.map (fun (identity, granted_scopes) ->
+          { Server_slack_open_call.identity; granted_scopes }, None))
+      | From_save checked -> Some (Ok (checked.bot, Some checked.opening))
     in
     match checked with
     | None -> ()
@@ -203,13 +204,14 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
         Log.Server.error "Slack app of keeper=%s closed before opening: %s" keeper_name
           (Slack_app.call_error_to_string error)
       end
-    | Some (Ok (bot, initial)) ->
+    | Some (Ok (checked, initial)) ->
       if not (is_stopped ()) then begin
+        let bot = checked.identity in
         Slack_apps.set_workspace_id ~keeper_name (Some bot.team_id);
-        Server_slack_names.learn_channel_names ~sw ~clock ~keeper_name ~team_id:bot.team_id
-          ~bot_token:tokens.bot_token;
-        Server_slack_names.learn_usergroup_names ~sw ~clock ~base_dir:gateway_base_path ~keeper_name
-          ~bot_token:tokens.bot_token;
+        Server_slack_names.open_directories ~sw ~base_dir:gateway_base_path ~keeper_name ~checked
+          ~fetch_page:(fun ~types ~cursor ->
+            Slack_rest_client.users_conversations ~clock ~token:tokens.bot_token ~types ~cursor ())
+          ~fetch_groups:(fun () -> Slack_rest_client.usergroups_list ~clock ~token:tokens.bot_token ());
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:{ keeper_name; Server_slack_gateway_app.team_id = bot.team_id; Server_slack_gateway_app.bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }

@@ -30,7 +30,7 @@ open Result.Syntax
 type comparison_side = { draft : int; render : string }
 
 type reading =
-  | Flows of { design : string; draft : int }
+  | Flows of { design : string; draft : int; before : int option }
   | Flow of { design : string; draft : int; name : string; revision : int }
   | Front of { from : int }
   | Design of { design : string; from : int }
@@ -102,7 +102,8 @@ let kinds = Argument_shape.(
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
-      "flows", reads (let+ design = design and+ draft = need "draft" from_one in Flows { design; draft });
+      "flows", reads (let+ design = design and+ draft = need "draft" from_one
+                      and+ before = may "before" from_one in Flows { design; draft; before });
       "flow", reads (let+ design = design and+ draft = need "draft" from_one
                     and+ name = need "name" Flows.name and+ revision = need "revision" from_one in
                     Flow { design; draft; name; revision });
@@ -394,8 +395,17 @@ let mix_result to_json = function
 
 (* -- One call. -- *)
 
-let read kit = function
-  | Flows { design; draft } -> was_read (Store.read kit.Kit.store (Flows.index ~design ~draft))
+let reply does status result =
+  let does = Lane_addon_call_context.operator_effect does in
+  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
+
+let fits_read ~max_reply_bytes result =
+  Lane_worker_reply.bytes (reply Lane_addon_call_context.Reads_only "confirmed" result) <= max_reply_bytes
+
+let read kit ~max_reply_bytes = function
+  | Flows { design; draft; before } ->
+    was_read (Store.read kit.Kit.store (Flows.index ~design ~draft ~before ~at_once:Board.at_once
+                                          ~fits:(fits_read ~max_reply_bytes)))
   | Flow { design; draft; name; revision } ->
     found kit (fun db -> Flows.revision db ~design ~draft ~name revision) ~none:"그 동작의 해당 판이 없습니다."
   | Front { from } -> was_read (Board.front kit ~from)
@@ -413,13 +423,6 @@ let read kit = function
   | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
   | Check_case { design; frame; side; case } -> check_case kit design frame side case
-
-let reply does status result =
-  let does = Lane_addon_call_context.operator_effect does in
-  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
-
-let fits_read ~max_reply_bytes result =
-  Lane_worker_reply.bytes (reply Lane_addon_call_context.Reads_only "confirmed" result) <= max_reply_bytes
 
 let act kit ~max_reply_bytes = function
   | Save_flow change ->
@@ -456,6 +459,6 @@ let answer ?id ~max_reply_bytes kit arguments =
     not_done { code = Invalid; message = "부탁을 읽지 못했습니다." }
   | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit ~max_reply_bytes asked)
   | Ok (Read asked) ->
-    let answer = done_ Lane_addon_call_context.Reads_only (read kit asked) in
+    let answer = done_ Lane_addon_call_context.Reads_only (read kit ~max_reply_bytes asked) in
     if Lane_worker_reply.bytes ?id answer <= max_reply_bytes then answer
     else not_done { code = Unavailable; message = "답이 너무 길어서 보내지 못합니다." }

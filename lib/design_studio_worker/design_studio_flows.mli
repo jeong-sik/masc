@@ -21,7 +21,11 @@ val save :
 (** [None] is the operator. A Keeper's access is checked in the write transaction.
     [fits] checks the actual read response before committing a revision. *)
 
-val index : Store.db -> design:string -> draft:int -> (Yojson.Safe.t, string) result
+val index :
+  Store.db -> design:string -> draft:int -> before:int option -> at_once:int ->
+  fits:(Yojson.Safe.t -> bool) -> (Yojson.Safe.t, string) result
+(** Newest first. [before] is an exclusive cursor, so appending a revision
+    between pages neither duplicates a row nor skips an older revision. *)
 val revision :
   Store.db -> design:string -> draft:int -> name:string -> int -> (Yojson.Safe.t option, string) result
 

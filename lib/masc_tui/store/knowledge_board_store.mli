@@ -157,6 +157,11 @@ val comment_refusal : post_id:string -> Knowledge_state.t -> Say.t option
 (** A known closure stops a comment. The server still decides whether to
     accept any request, including one sent before a notice arrived. *)
 
+type comment_action = Send_comment | Check_closed_post | Check_post_update | Post_unavailable
+
+val comment_action : post_id:string -> Knowledge_state.t -> comment_action
+(** What Enter on a completed draft can do given the most recent post read. *)
+
 (** What [Space] does on the Board list: it folds the selected post's
     succession chain when the post belongs to one, and otherwise flips the
     Signal-only / All filter. The key handler and the card hint both read this,

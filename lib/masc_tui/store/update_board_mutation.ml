@@ -198,16 +198,23 @@ let direct ~now ~modal_submission_id result (m : Model.t) =
       | Model.Recovering_direct ticket -> settle `Recover ticket
       | Model.Unconfirmed_direct _ | Model.Refused_direct _ -> m, []
 
-(* A close or edit notice may have been lost. Reading the visible post
-   never submits a draft on the operator's behalf. *)
-let recheck_post ~now ~post_id ((m, cmds) as outcome) =
+let invalidate_thread ~post_id (m : Model.t) =
+  let knowledge = m.knowledge in
+  if Knowledge_state.targets_post ~post_id knowledge then
+    { m with knowledge =
+        { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
+  else m
+
+(* A local check can share a pending read. A failed write needs a read
+   started after its reply. The executor queues one behind an older read. *)
+let read_visible_post ~after_write ~now ~post_id ((m, cmds) as outcome) =
   if not (viewing_post ~post_id m) then outcome else
   let waiting_or_refused =
     Knowledge_state.targets_post ~post_id m.knowledge
     && match m.knowledge.active_thread with
        | Observed.Loading read
        | Observed.Value { reading = Observed.Reading read; _ } ->
-           Observed.read_is_current ~epoch:m.epoch ~now read
+           not after_write && Observed.read_is_current ~epoch:m.epoch ~now read
        | Observed.Failed failure
        | Observed.Value { reading = Observed.Read_failed failure; _ } ->
            not failure.retryable
@@ -215,7 +222,11 @@ let recheck_post ~now ~post_id ((m, cmds) as outcome) =
        | Observed.Absent | Observed.Unreported -> false
   in
   if waiting_or_refused then outcome
-  else (m, refresh_thread ~post_id m :: cmds)
+  else
+    let m = if after_write then invalidate_thread ~post_id m else m in
+    m, refresh_thread ~post_id m :: cmds
+
+let recheck_post = read_visible_post ~after_write:false
 
 let failed ~now ~context err m =
   let next, cmds =
@@ -251,13 +262,7 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   in
   (* Even a transport failure may follow a committed write. A retry needs
      the current author revision, and never redirects a different thread. *)
-  let knowledge = next.knowledge in
-  let next =
-    if Knowledge_state.targets_post ~post_id knowledge then
-      { next with knowledge =
-          { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
-    else next
-  in
+  let next = invalidate_thread ~post_id next in
   let reads =
     if viewing_post ~post_id next then [ refresh_thread ~post_id next; refresh_feed next ]
     else [ refresh_feed next ]
@@ -283,7 +288,7 @@ let comment ~now ~post_id ~modal_submission_id result m =
       | None, _ | Some _, (Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403 | 429); _ }) ->
           failure
       | Some _, (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
-          recheck_post ~now ~post_id failure
+          read_visible_post ~after_write:true ~now ~post_id failure
 
 let vote ~now ~post_id result m =
   match result with

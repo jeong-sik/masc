@@ -176,7 +176,7 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
-it.each(['before', 'after'])('follows a return when a draft grows %s the first scroll event but respects one pixel of reading', timing => {
+it.each(['before', 'after', 'replacement'])('keeps the end on a draft edit (%s) but respects one pixel of reading', timing => {
   let resized: () => void
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { resized = callback }
@@ -190,6 +190,7 @@ it.each(['before', 'after'])('follows a return when a draft grows %s the first s
       <div role="log" tabIndex=${0} ref=${scroll.listRef} onScroll=${scroll.onScroll}>
         <div ref=${scroll.feedRef}>${turn}</div>
       </div>
+      <textarea ref=${scroll.composerRef} />
       ${scroll.latest && html`<button onClick=${scroll.latest.go}>Latest</button>`}
     `
   }
@@ -206,9 +207,19 @@ it.each(['before', 'after'])('follows a return when a draft grows %s the first s
   fireEvent.scroll(list)
   fireEvent.click(screen.getByRole('button'))
   expect(list.scrollTop).toBe(187)
-  if (timing === 'after') fireEvent.scroll(list)
+  const field = screen.getByRole('textbox')
+  if (timing !== 'before') fireEvent.scroll(list)
+  if (timing === 'replacement') {
+    fireEvent(field, new InputEvent('beforeinput', { bubbles: true }))
+    // Removing the selection frees a line. The browser now clamps the
+    // old position before inserting the replacement and reporting scroll.
+    height += 32
+    list.scrollTop = top
+    expect(list.scrollTop).toBe(155)
+  }
   height = 193
-  // A notification for the same offset can now see the smaller list.
+  if (timing === 'replacement') fireEvent.input(field, { target: { value: 'one\ntwo\nthree' } })
+  // The delayed notification sees the smaller list.
   fireEvent.scroll(list)
   act(() => resized())
   expect(list.scrollTop).toBe(284)
@@ -217,7 +228,9 @@ it.each(['before', 'after'])('follows a return when a draft grows %s the first s
 
   // A different position before the next notification belongs to the reader.
   list.scrollTop -= 1
+  if (timing === 'replacement') fireEvent(field, new InputEvent('beforeinput', { bubbles: true }))
   height -= 10
+  if (timing === 'replacement') fireEvent.input(field, { target: { value: 'one\ntwo\nthree\nfour' } })
   fireEvent.scroll(list)
   act(() => resized())
   view.rerender(html`<${Feed} turn=${2} />`)

@@ -50,17 +50,23 @@ export async function checkNarrowComposer(page, capture, name) {
   // A late scroll and an actual move up can leave the same final screenshot.
   const reading = await list.evaluateHandle(log => {
     const events = []
+    const field = log.closest('.kp-chat-main').querySelector('.kp-composer textarea')
     function record(kind) {
       const tail = log.querySelector('.kp-chat-feed').lastElementChild
       events.push({ kind, top: log.scrollTop, height: log.clientHeight, total: log.scrollHeight,
         below: log.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom })
     }
     const moved = () => record('scroll')
+    const editing = event => record(event.type)
     const resized = new ResizeObserver(() => record('resize'))
+    field.addEventListener('beforeinput', editing)
+    field.addEventListener('input', editing)
     log.addEventListener('scroll', moved)
     resized.observe(log)
     return () => {
       resized.disconnect()
+      field.removeEventListener('beforeinput', editing)
+      field.removeEventListener('input', editing)
       log.removeEventListener('scroll', moved)
       record('finish')
       return events

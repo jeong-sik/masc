@@ -1105,7 +1105,7 @@ let test_note_text_is_readable_before_appending () =
   in
   let multiline = "첫 줄\n\t둘째 줄　끝" in
   check bool "original note" true (Tool_result.is_success (add "first"));
-  check bool "multiline note" true (Tool_result.is_success (add multiline));
+  check bool "multiline note" true (Tool_result.is_success (add ("  " ^ multiline ^ "\n")));
   let first_page = page [] in
   let cursor =
     match next_anchor_of first_page with

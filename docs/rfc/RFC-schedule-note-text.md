@@ -11,6 +11,7 @@
 - 저장소는 기록할 본문에 [브라우저에서 공백으로 보는 문자](https://tc39.es/ecma262/multipage/text-processing.html#sec-trimstring)만 남으면 추가하지 않는다.
   [Unicode의 공백](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt)에 U+FEFF를 더하고 U+0085를 뺀 집합이다.
 - 도구와 저장소가 같은 판정을 쓴다.
+  작성자도 비거나 기록할 때 달라지면 거절한다.
   거절하면 메모 ID, 개수, 페이지 경계가 바뀌지 않는다.
   예약을 바꿨는지 확인하는 절차와 쓰기 권한은 그대로 둔다.
 

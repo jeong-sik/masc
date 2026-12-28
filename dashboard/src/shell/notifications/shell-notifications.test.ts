@@ -25,6 +25,7 @@ import { pushPermission } from './push'
 import {
   addShellNotifications,
   clearShellNotifications,
+  markShellNotificationRead,
   shellNotifications,
   unreadNotificationCount,
 } from './store'
@@ -175,6 +176,56 @@ describe('shell notifications · feeds to badge to panel', () => {
     // Reading the same world again adds nothing.
     await refreshShellNotifications('manual')
     expect(shellNotifications.value).toHaveLength(6)
+  })
+
+  it('translates existing notices in place and delivers new ones in the current language', async () => {
+    const previous = userPrefs.peek().language
+    const dispose = initUserPrefs()
+    const schedule = { schedule_id: 'sched-1', status: 'scheduled', payload_keeper_name: 'sangsu', payload_summary: '내 순찰' }
+    const identity = () => shellNotifications.value.map(({ id, at, href, read }) => ({ id, at, href, read }))
+    try {
+      updateUserPrefs({ language: 'en' })
+      world.schedules = [schedule]
+      await refreshShellNotifications('manual')
+      world.posts = [post('p-2', T2), post('p-1', T0, { replyCount: 1 })]
+      world.asks = [ask('ask-1')]
+      world.schedules = [{
+        ...schedule,
+        last_wake: { attempt_id: 'att-1', status: 'succeeded', finished_at_iso: T2 },
+      }]
+      await refreshShellNotifications('manual')
+      markShellNotificationRead('board:post:p-2')
+      const initial = identity()
+      expect(initial).toHaveLength(4)
+      expect(unreadNotificationCount.value).toBe(3)
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      const panel = () => ui.getAllByTestId('notification-item').map(row => row.textContent).join(' ')
+      expect(panel()).toContain('New post · sangsu')
+      expect(panel()).toContain('1 reply to “글 p-1”')
+      expect(panel()).toContain('Check Inbox for details')
+      expect(panel()).toContain('내 순찰 — Delivered · turn unconfirmed')
+
+      await act(async () => { updateUserPrefs({ language: 'ko' }) })
+      expect(panel()).toContain('새 글 · sangsu')
+      expect(panel()).toContain('「글 p-1」에 답글이 1건')
+      expect(panel()).toContain('「승인 · 질문」')
+      expect(panel()).toContain('내 순찰 — 전달 성공 · 턴 확인 전')
+      expect(identity()).toEqual(initial)
+      await act(async () => { await refreshShellNotifications('manual') })
+      expect(identity()).toEqual(initial)
+      expect(unreadNotificationCount.value).toBe(3)
+
+      world.posts = [post('p-2', T2), post('p-1', T0, { replyCount: 3 })]
+      await act(async () => { await refreshShellNotifications('manual') })
+      expect(panel()).toContain('「글 p-1」에 답글이 2건')
+      await act(async () => { updateUserPrefs({ language: 'en' }) })
+      expect(panel()).toContain('2 replies to “글 p-1”')
+      expect(panel()).toContain('글 p-2')
+      expect(shellNotifications.value).toHaveLength(5)
+    } finally {
+      await act(async () => { updateUserPrefs({ language: previous }) })
+      dispose()
+    }
   })
 
   it('notifies two submissions once each and keeps the Task when language and delivery change', async () => {

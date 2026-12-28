@@ -24,16 +24,16 @@
  */
 
 import type { FeedBoardPostsQuery$data } from '../../__generated__/FeedBoardPostsQuery.graphql'
-import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import {
-  runStatus,
+  scheduleFailureDetail,
   scheduleKey,
-  scheduleRunFailure,
   type ScheduleRow,
 } from '../../workspaces/work/schedule-observation'
-import { jobWords } from '../../workspaces/models/words'
+import { runReading } from '../../workspaces/work/schedule-run-reading'
+import { runtimeAlertBody, runtimeAlertClearedTitle, runtimeAlertTitle, runtimeSummary } from './runtime-copy'
 import type { TaskItem, TaskStatus } from '../../workspaces/work/types'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 
@@ -173,12 +173,22 @@ interface ScheduleBaseline extends ScheduleRunBaseline {
   readonly keeperName: string | null
 }
 
+function named(title: BilingualCopy, name: string): BilingualCopy {
+  return { ko: `${title.ko} · ${name}`, en: `${title.en} · ${name}` }
+}
+
 function scheduleWho(row: Pick<ScheduleRow, 'keeperName'>): string {
   return row.keeperName?.trim() || 'Lane'
 }
 
-function scheduleTitle(row: Pick<ScheduleRow, 'summary' | 'scheduleId'>): string {
-  return row.summary?.trim() || row.scheduleId
+function scheduleBody(
+  row: Pick<ScheduleRow, 'summary' | 'scheduleId'>,
+  status: BilingualCopy,
+  reason?: string | null,
+): BilingualCopy {
+  const title = clipNotificationText(row.summary?.trim() || row.scheduleId, 80)
+  const detail = reason ? `: ${clipNotificationText(reason, 100)}` : ''
+  return { ko: `${title} — ${status.ko}${detail}`, en: `${title} — ${status.en}${detail}` }
 }
 
 /** What an alert is about. One whose cause, release or Keepers moved is the same alert. */
@@ -191,59 +201,9 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
   }
 }
 
-const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
-  credential_rejected: '제공자가 이 계정의 키나 로그인을 거절했습니다. 「모델」 화면에서 키를 바꾸거나 다시 로그인하세요.',
-  payment_refused: '구독이나 결제 문제로 거절됐습니다. 이 제공자의 구독, 결제 수단, 크레딧을 확인하세요. 조직 계정이면 관리자가 구독 로그인을 막았는지도 확인하세요.',
-  every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
-  key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 경로를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
-  home_unusable: 'Codex 홈의 config.toml을 쓸 수 없습니다. 원인은 서버 로그에 있습니다. 고친 뒤 모델 설정을 저장하거나 서버를 다시 켜야 돌아옵니다.',
-}
-
-/** `MM-DD HH:MM` in the viewer's zone: a stated release can be days away. */
-function formatRuntimeRelease(epochMs: number): string {
-  const d = new Date(epochMs)
-  if (!Number.isFinite(d.getTime())) return '--'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /** The screen that shows every subject of an alert. The server's own notice opens the same one
  *  (`dashboard_path`, server_runtime_alerts.ml). */
 const RUNTIME_ALERT_HREF = ROUTE.models
-
-function runtimeAlertTitle(alert: RuntimeAlertRow): string {
-  switch (alert.kind) {
-    case 'account_needs_person': return `계정 확인 필요 · ${alert.accounts.join(', ')}`
-    case 'no_callable_candidate': return `지금 부를 모델 없음 · 「${alert.assignmentId}」 순서`
-    case 'verifier_lane_blocked': return `내부 작업 막힘 · ${resolveCopy(jobWords(alert.laneId).name)}`
-    case 'outside_mac_login': return 'masc를 다시 시작해 주세요'
-  }
-}
-
-function runtimeAlertBody(alert: RuntimeAlertRow): string {
-  switch (alert.kind) {
-    case 'account_needs_person': return RUNTIME_ACCOUNT_CAUSE_TEXT[alert.cause]
-    case 'no_callable_candidate':
-      return `모든 모델이 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
-    case 'verifier_lane_blocked':
-      if (alert.models.length === 0) return '이 일을 맡을 수 있는 계정이 없습니다. 꺼진 계정을 켜거나 새 계정을 연결하세요.'
-      return alert.releaseAt !== null && alert.releaseModel !== null
-        ? `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
-        : `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 저절로 풀리는 시각이 없습니다. 꺼진 계정이 있으면 켜고, 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
-    case 'outside_mac_login':
-      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 로그인을 읽지 못한 계정: ${alert.accounts.join(', ')}`
-  }
-}
-
-/** The list does not say what cleared an alert: a model back, or Keepers moved or stopped. */
-function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
-  switch (alert.kind) {
-    case 'account_needs_person': return `계정 알림 풀림 · ${alert.accounts.join(', ')}`
-    case 'no_callable_candidate': return `순서 알림 풀림 · 「${alert.assignmentId}」 순서`
-    case 'verifier_lane_blocked': return `내부 작업 알림 풀림 · ${resolveCopy(jobWords(alert.laneId).name)}`
-    case 'outside_mac_login': return 'Mac 로그인 알림 풀림'
-  }
-}
 
 export class NotificationDiffer {
   /** The replies of each post, by post id. `null` where they were never counted. */
@@ -281,11 +241,8 @@ export class NotificationDiffer {
       return [{
         id: `runtime:open:${feed.instanceId}:${subjects.join('\u0000')}`,
         kind: 'runtime',
-        title: `모델 알림 ${next.size}건`,
-        body: clipNotificationText(
-          feed.alerts.map((alert) => `${runtimeAlertTitle(alert)} — ${runtimeAlertBody(alert)}`).join(' / '),
-          280,
-        ),
+        title: { ko: `모델 알림 ${next.size}건`, en: `${next.size} model ${next.size === 1 ? 'alert' : 'alerts'}` },
+        body: runtimeSummary([...next.values()]),
         at: observedAt,
         href: RUNTIME_ALERT_HREF,
       }]
@@ -297,7 +254,7 @@ export class NotificationDiffer {
         id: `runtime:raised:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',
         title: runtimeAlertTitle(alert),
-        body: clipNotificationText(runtimeAlertBody(alert), 280),
+        body: runtimeAlertBody(alert),
         at: observedAt,
         href: RUNTIME_ALERT_HREF,
       })
@@ -312,7 +269,7 @@ export class NotificationDiffer {
         id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',
         title: runtimeAlertClearedTitle(alert),
-        body: '모델 알림이 풀렸습니다.',
+        body: { ko: '모델 알림이 풀렸습니다.', en: 'The model alert has cleared.' },
         at: observedAt,
         href: RUNTIME_ALERT_HREF,
       })
@@ -342,18 +299,23 @@ export class NotificationDiffer {
           seeds.push({
             id: `board:post:${post.postId}`,
             kind: 'board',
-            title: `새 글 · ${post.author}`,
+            title: named({ ko: '새 글', en: 'New post' }, post.author),
             body: clipNotificationText(post.title),
             at: createdAt,
             href: entityPath(ROUTE.knowledgeBoard, post.postId),
           })
         }
       } else if (prevCount !== null && replyCount !== null && replyCount > prevCount) {
+        const replies = replyCount - prevCount
+        const title = clipNotificationText(post.title, 80)
         seeds.push({
           id: `board:comment:${post.postId}:${replyCount}`,
           kind: 'board',
-          title: `새 답글 · ${post.author}의 글`,
-          body: `「${clipNotificationText(post.title, 80)}」에 답글이 ${replyCount - prevCount}건 달렸습니다.`,
+          title: { ko: `새 답글 · ${post.author}의 글`, en: `New reply · Post by ${post.author}` },
+          body: {
+            ko: `「${title}」에 답글이 ${replies}건 달렸습니다.`,
+            en: `${replies} ${replies === 1 ? 'reply' : 'replies'} to “${title}”`,
+          },
           at: observedAt,
           href: entityPath(ROUTE.knowledgeBoard, post.postId),
         })
@@ -459,7 +421,7 @@ export class NotificationDiffer {
       if (run !== null && run.attemptId !== null) {
         const attemptId = run.attemptId
         const seen = prev?.attemptId === attemptId ? prev : undefined
-        const failure = scheduleRunFailure(run)
+        const failure = scheduleFailureDetail(run)
         const delivered = run.dispatchFinishedAt !== null && run.status === 'succeeded'
         // A new instance can already have a settled attempt when it enters the page.
         // Remember it silently, then report only transitions observed afterwards.
@@ -468,8 +430,8 @@ export class NotificationDiffer {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:failed`,
               kind: 'schedule',
-              title: `예약 실행 실패 · ${scheduleWho(row)}`,
-              body: `${clipNotificationText(scheduleTitle(row), 80)} — ${failure.label}${failure.reason ? `: ${clipNotificationText(failure.reason, 100)}` : ''}`,
+              title: named({ ko: '예약 실행 실패', en: 'Scheduled run failed' }, scheduleWho(row)),
+              body: scheduleBody(row, failure.label, failure.reason),
               at: epochMs(failure.at ?? run.dispatchFinishedAt, observedAt),
               href: scheduleHistoryRoute(row.keeperName, row),
             })
@@ -477,8 +439,8 @@ export class NotificationDiffer {
             seeds.push({
               id: `schedule:run:${key}:${attemptId}:delivered`,
               kind: 'schedule',
-              title: `예약 실행 · ${scheduleWho(row)}`,
-              body: `${clipNotificationText(scheduleTitle(row), 80)} — ${runStatus(run, row.queueStatus)[0]}`,
+              title: named({ ko: '예약 실행', en: 'Scheduled run' }, scheduleWho(row)),
+              body: scheduleBody(row, runReading(run, row.queueStatus)[0]),
               at: epochMs(run.dispatchFinishedAt, observedAt),
               href: scheduleHistoryRoute(row.keeperName, row),
             })
@@ -506,8 +468,11 @@ export class NotificationDiffer {
         seeds.push({
           id: `schedule:end:${prev.scheduleId}:${key}`,
           kind: 'schedule',
-          title: `예약 종료 · ${prev.keeperName?.trim() || 'Lane'}`,
-          body: `${clipNotificationText(prev.summary?.trim() || prev.scheduleId, 80)} — 활성 예약에서 빠졌습니다(완료·실패·만료·취소). 예약 화면에서 결과를 확인하세요.`,
+          title: named({ ko: '예약 종료', en: 'Schedule ended' }, scheduleWho(prev)),
+          body: scheduleBody(prev, {
+            ko: '활성 예약에서 빠졌습니다(완료·실패·만료·취소). 예약 화면에서 결과를 확인하세요.',
+            en: 'No longer active. Check Schedules to see whether it completed, failed, expired or was cancelled.',
+          }),
           at: observedAt,
           href: scheduleHistoryRoute(prev.keeperName, prev),
         })
@@ -525,22 +490,27 @@ export function askSeed(
   observedAt: number,
 ): ShellNotificationSeed {
   const asked = clipNotificationText(row.promptSummary ?? '', 100)
+  const question = { ko: asked || '(질문 없음)', en: asked || '(No question)' }
   if (resolution === null) {
     return {
       id: `ask:settled:${row.askId}`,
       kind: 'ask',
-      title: `Ask 처리됨 · ${row.keeper}`,
-      body: `${asked || '(질문 없음)'} — 대기 목록에서 빠졌습니다. 내용은 「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」에서 확인하세요.`,
+      title: named({ ko: '질문 대기 종료', en: 'Question no longer pending' }, row.keeper),
+      body: {
+        ko: `${question.ko} — 대기 목록에서 빠졌습니다. 내용은 「${NAV_SUBTAB_COPY.inbox.ko}」에서 확인하세요.`,
+        en: `${question.en} — No longer pending. Check ${NAV_SUBTAB_COPY.inbox.en} for details.`,
+      },
       at: observedAt,
       href: ROUTE.workInbox,
     }
   }
   if (resolution.state === 'withdrawn') {
+    const reason = resolution.reason ? ` — ${clipNotificationText(resolution.reason, 100)}` : ''
     return {
       id: `ask:withdrawn:${row.askId}`,
       kind: 'ask',
-      title: `Ask 철회 · ${row.keeper}`,
-      body: `${asked || '(질문 없음)'}${resolution.reason ? ` — ${clipNotificationText(resolution.reason, 100)}` : ''}`,
+      title: named({ ko: 'Ask 철회', en: 'Question withdrawn' }, row.keeper),
+      body: { ko: question.ko + reason, en: question.en + reason },
       at: resolution.at ?? observedAt,
       href: ROUTE.workInbox,
     }
@@ -548,8 +518,8 @@ export function askSeed(
   return {
     id: `ask:answered:${row.askId}`,
     kind: 'ask',
-    title: `Ask 답변 도착 · ${row.keeper}`,
-    body: `${asked || '(질문 없음)'} — 답변이 기록됐습니다.`,
+    title: named({ ko: 'Ask 답변 도착', en: 'Question answered' }, row.keeper),
+    body: { ko: `${question.ko} — 답변이 기록됐습니다.`, en: `${question.en} — An answer was recorded.` },
     at: resolution.at ?? observedAt,
     href: ROUTE.workInbox,
   }

@@ -1,7 +1,7 @@
 // The studio answers in pages. When a later one cannot be read, the screen says so, and reads again when asked.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
@@ -84,6 +84,14 @@ it('shows the drafts that were read beside the reason why the others are missing
 })
 
 it('retries a partial draft list before opening a flow that links to a later page', async () => {
+  // Happy DOM creates a new document for each srcdoc without a FontFaceSet.
+  // The fixture has no web fonts. Resolve it before the frame's load handler.
+  const loaded = (event: Event) => {
+    const doc = event.target instanceof HTMLIFrameElement && event.target.contentDocument
+    if (doc && !('fonts' in doc)) Object.defineProperty(doc, 'fonts', { value: { ready: Promise.resolve() } })
+  }
+  document.addEventListener('load', loaded, true)
+  onTestFinished(() => document.removeEventListener('load', loaded, true))
   const bytes = new TextEncoder().encode('<button id="loaf">식빵</button>')
   const page = await sha256(bytes)
   bread.drafts = [aDraft(2, shot(2), { page }), aDraft(1, shot(1), { page })]
@@ -105,6 +113,8 @@ it('retries a partial draft list before opening a flow that links to a later pag
   const file = new File([JSON.stringify(data)], 'bread.json', { type: 'application/json' })
   fireEvent.change(await screen.findByLabelText('동작 JSON 파일'), { target: { files: [file] } })
   await screen.findByDisplayValue(data.flow.name)
+  await waitFor(() => expect(screen.getByRole('button', { name: '다음 단계' }).hasAttribute('disabled')).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('list', { name: '동작 순서' }).children).toHaveLength(1)
 })
 

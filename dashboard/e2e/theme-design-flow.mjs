@@ -7,15 +7,16 @@ import { pathToFileURL } from 'node:url'
 import { writeFlowExample } from '../fixtures/design-flow/export.ts'
 import { pages } from '../fixtures/design-flow/pages.ts'
 import { designDraftLink } from '../src/routes/paths.ts'
+import { FLOW_FORMAT } from '../src/workspaces/design-board/design-flow.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 
-export async function checkDesignFlow({ page, origin, size, capture }) {
+async function openDraft({ page, origin, size, from = 1, bodies = pages, onDesign }) {
   const installation = 'studio', design = 'basketball', frame = '390'
   const files = new Map()
   const drafts = []
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const body of pages) {
+  for (const body of bodies) {
     await page.setContent(body)
     const image = await page.screenshot({ scale: 'css' })
     const picture = await sha256(image)
@@ -40,10 +41,79 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const response = await studio.fetch(request.url(), { body: request.postData() })
-    await route.fulfill({ status: response.status, json: await response.json() })
+    const json = await response.json()
+    const { action } = request.postDataJSON().arguments
+    if (onDesign && action.kind === 'design') return onDesign(route, action, json)
+    await route.fulfill({ status: response.status, json })
   })
-  const url = origin + '/dashboard/#' + designDraftLink(installation, design, 1)
+  const url = origin + '/dashboard/#' + designDraftLink(installation, design, from)
   await page.goto(url)
+  return { studio, files, drafts, url, design, frame }
+}
+
+export async function checkPartialFlow({ page, origin, size, capture }) {
+  const visits = []
+  let lost = true
+  const { studio, design, frame, url } = await openDraft({
+    page, origin, size, from: 2, bodies: [pages[1], pages[0]],
+    onDesign: (route, action, json) => {
+      const offset = action.offset ?? 0
+      visits.push({ offset, lost: offset === 1 && lost })
+      if (offset === 1 && lost) return route.abort('connectionfailed')
+      const { drafts } = json.result
+      const result = { ...json.result, drafts: drafts.slice(offset, offset + 1) }
+      if (offset + 1 < drafts.length) result.next_offset = offset + 1
+      return route.fulfill({ json: { ...json, result } })
+    },
+  })
+  const board = page.locator('.db-room')
+  const button = name => board.getByRole('button', { name, exact: true })
+  const editor = board.getByRole('region', { name: '시안 동작' })
+  const failure = board.getByRole('alert').filter({ hasText: '이어지지 않았습니다' })
+  await button('동작 보기').click()
+  await failure.waitFor()
+  assert.equal(await editor.count(), 0)
+  await button('시안으로').click()
+  await button('동작 보기').click()
+  await failure.waitFor()
+  assert.equal(await editor.count(), 0)
+  await capture(page, size + '-partial-list-error')
+  const before = visits.length
+  assert(visits.some(v => v.lost))
+  lost = false
+  await button('다시 읽기').click()
+  await editor.waitFor()
+  assert.deepEqual(visits.slice(before), [{ offset: 0, lost: false }, { offset: 1, lost: false }])
+  const file = { revision: 0, flow: {
+    format: FLOW_FORMAT, design, frame, draft: 2, name: '나중에 읽은 결과 열기',
+    steps: [{ kind: 'go', target: { kind: 'id', id: 'copy' }, label: '경기 정보 복사', to: 1, motion: 'cut' }],
+  } }
+  await editor.locator('input[type="file"]').setInputFiles({
+    name: 'prior.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+  })
+  await editor.getByRole('status').filter({ hasText: '0 / 1' }).waitFor()
+  const next = button('다음 단계')
+  await editor.locator('button[aria-label="다음 단계"]:enabled').waitFor()
+  const box = await next.evaluate(async element => {
+    await document.fonts.ready
+    const { x, y, width, height } = element.getBoundingClientRect()
+    const center = document.elementFromPoint(x + width / 2, y + height / 2)
+    return { viewport: [innerWidth, innerHeight], x, y, width, height, reachable: element.contains(center) }
+  })
+  assert(box.reachable)
+  await next.click()
+  await editor.getByRole('status').filter({ hasText: '1 / 1' }).waitFor()
+  await editor.frameLocator('iframe[title="동작 시안"]').getByText('경기 정보를 복사했어요').waitFor()
+  assert.equal(await board.getByRole('alert').count(), 0)
+  assert.equal(page.url(), url)
+  const writes = studio.calls.filter(c => c.kind === 'save_flow').length
+  assert.equal(writes, 0)
+  await capture(page, size + '-partial-list-destination')
+  console.info('Retrieved missing draft', size, JSON.stringify({ visits, box, writes, draft: 1 }))
+}
+
+export async function checkDesignFlow({ page, origin, size, capture }) {
+  const { studio, files, drafts, url, design, frame } = await openDraft({ page, origin, size })
   const board = page.locator('.db-room')
   const hit = name => board.getByRole('button', { name, exact: true }).click()
   const inside = board.frameLocator('iframe[title="동작 시안"]')

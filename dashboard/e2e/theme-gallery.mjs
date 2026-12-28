@@ -17,7 +17,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
-import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
+import { checkDesignFlow, checkFlowExample, checkPartialFlow } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
@@ -187,6 +187,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'partial-flow') return await checkPartialFlow({ page, origin, size, capture })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
@@ -382,8 +383,8 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  // Isolated verification driver for the board and downloaded file only.
-  for (const journey of ['design-flow', 'design-example']) {
+  // Isolate pagination failure, re-entry, retry, import and the actual destination.
+  for (const journey of ['partial-flow']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

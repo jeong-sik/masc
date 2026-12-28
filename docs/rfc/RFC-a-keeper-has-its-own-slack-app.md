@@ -411,6 +411,9 @@ Keeper 앱이 먼저 들어가면, 한 채널의 Keeper 들이 서로의 스레�
 
 ## 7. 운영자가 할 일
 
+현재 설치 절차와 선택 권한은 [Keeper 앱 안내](../guides/slack-keeper-app.ko.md#템플릿-권한-고르기)를 따릅니다.
+아래는 공개·비공개 채널의 스레드 답을 모두 받는 구성입니다.
+
 - Keeper 마다 앱을 만든다. `agent_view`, 스트리밍, 피드백 설정은 앞선 RFC §7 을 따른다.
 - Bot Token Scopes 에 앞선 RFC 의 scope 와 함께 다음을 넣는다.
   - `users:read`: `bots.info`(§3.3)와 사용자 이름(`users.info`)

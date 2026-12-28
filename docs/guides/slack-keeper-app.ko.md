@@ -24,22 +24,41 @@ Slack 앱 하나가 Keeper 하나가 됩니다. 앱에 DM을 보내거나 채널
 3. 워크스페이스를 고르고, 복사한 매니페스트를 붙여 넣습니다.
 4. 이름을 바꾸려면 `display_information.name`과 `features.bot_user.display_name`을 고칩니다.
 
-### 매니페스트가 켜는 권한
+### 템플릿 권한 고르기
 
-| 권한 | 쓰는 곳 |
+「템플릿 권한」을 열어 쓸 기능만 고른 뒤 복사하세요. 목록을 바꾸어도 설치한 앱의 권한은 바뀌지 않습니다.
+Keeper를 바꾸면 선택이 초기화됩니다. 새 앱은 아래 필수 권한과 기본으로 선택한 기능을 함께 요청합니다.
+봇과의 DM, 직접 멘션과 에이전트 기능만 쓰려면 선택 항목을 모두 끄세요.
+
+| 필수 권한 | 쓰는 곳 |
 |---|---|
 | `chat:write` | 답장과 스트리밍, 스레드 세션의 상태와 제목을 관리합니다 |
-| `assistant:write` | 앱의 에이전트 기능에 사용합니다 |
-| `app_mentions:read` | 채널에서 앱을 부른 글을 받습니다 |
-| `im:history`, `im:read` | 앱과 나눈 DM을 읽습니다 |
-| `channels:history`, `channels:read` | 앱이 들어간 공개 채널의 글을 읽습니다 |
-| `groups:history`, `groups:read` | 앱이 들어간 비공개 채널의 글을 읽습니다 |
-| `mpim:history`, `mpim:read` | 앱이 들어간 그룹 DM의 글을 읽습니다 |
-| `reactions:read`, `reactions:write` | 반응 이벤트를 받고, 반응을 답니다 |
-| `emoji:read` | 워크스페이스가 만든 이모지 이름을 찾습니다. 없으면 이 목록만 못 읽습니다 |
+| `assistant:write` | 에이전트 기능과 [Tasks 탭](https://docs.slack.dev/changelog/2026/11/18/agent-tasks-tab/)을 켭니다 |
+| `app_mentions:read` | 채널에서 [앱을 직접 부른 글](https://docs.slack.dev/reference/events/app_mention/)을 받습니다 |
+| `im:history` | 봇과의 일대일 DM과 등록 코드를 받습니다 |
 | `users:read` | `bots.info`로 앱 ID를 확인하고 `users.info`로 작성자와 반응을 남긴 사람을 확인합니다 |
-| `usergroups:read` | 앱을 열 때 그룹 멘션의 이름(`@handle`)을 읽습니다. 읽은 이름은 같은 base path의 앱이 함께 씁니다. 어느 앱도 읽지 못한 그룹은 ID로 남습니다 |
-| `files:read`, `files:write` | 받은 파일을 읽고 파일을 올립니다 |
+
+| 선택 권한 | 초기 선택 | 쓰는 곳 |
+|---|---|---|
+| `im:read` | 켬 | 봇과의 일대일 DM 정보를 확인합니다 |
+| `channels:history` | 켬 | 앱이 참여한 공개 채널의 글과 스레드 답글을 받습니다 |
+| `files:read`, `files:write` | 켬 | 받은 파일을 읽거나 파일을 올립니다. 각각 고를 수 있습니다 |
+| `reactions:write` | 켬 | 이모지 반응으로 진행 상황을 표시합니다 |
+| `channels:read` | 끔 | 공개 채널의 이름과 멤버를 확인합니다 |
+| `groups:read` | 끔 | 앱이 참여한 [비공개 채널 정보](https://docs.slack.dev/reference/scopes/groups.read/)를 확인합니다 |
+| `groups:history` | 끔 | 앱이 참여한 비공개 채널의 글을 받습니다 |
+| `mpim:read` | 끔 | 앱이 참여한 그룹 DM 정보를 확인합니다 |
+| `mpim:history` | 끔 | 앱이 참여한 그룹 DM의 글을 받습니다 |
+| `usergroups:read` | 끔 | [사용자 그룹 목록](https://docs.slack.dev/reference/methods/usergroups.list/)에서 멘션 이름(`@handle`)을 찾습니다 |
+| `reactions:read` | 끔 | 반응 이벤트를 받습니다 |
+| `emoji:read` | 끔 | 워크스페이스에서 만든 이모지 이름을 찾습니다 |
+
+대시보드는 확인한 봇 토큰에 필수 권한이 빠졌을 때만 추가를 안내합니다. 선택 권한은 펼쳐 볼 수 있습니다.
+Slack에서 권한을 바꾸면 앱을 다시 설치하고 3번에서 두 토큰을 다시 저장하세요. 템플릿을 복사하는 것만으로는 기존 권한이 철회되지 않습니다.
+
+앱을 열 때 Slack이 알려 준 권한에 따라 공개 채널, 비공개 채널, 사용자 그룹 목록을 각각 조회합니다.
+권한을 확인할 수 없으면 자동 목록 조회를 건너뜁니다. 같은 base path의 앱이 읽은 사용자 그룹 이름은 함께 씁니다.
+이름을 모르면 Slack이 보낸 표기를 그대로 씁니다.
 
 `im:read`, `channels:read`, `groups:read`, `mpim:read`는 글이 가는 대화를 누가 읽는지 승인 심판에게 알려 줄 때도
 씁니다. 권한이 없으면 심판은 호출에 적힌 것만 보고 정하고, Slack이 거절한 까닭은 서버 로그에 남습니다.
@@ -53,13 +72,16 @@ Slack 앱 하나가 Keeper 하나가 됩니다. 앱에 DM을 보내거나 채널
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.
 메시지 탭에 보이는 추천 질문은 매니페스트의 `suggested_prompts`에 적힌 문구입니다. 바꾸려면 Slack 앱 설정에서 고치세요.
 
-받는 이벤트도 매니페스트에 들어 있습니다.
+메시지와 반응의 수신 권한을 고르면 매니페스트에 해당 이벤트가 함께 들어갑니다.
+채널이나 그룹 DM의 정보 조회만 고르면 그 대화의 일반 글은 구독하지 않습니다.
 
 | 이벤트 | 하는 일 |
 |---|---|
-| `app_mention`, `message.channels`, `message.groups`, `message.im` | 글을 받습니다 |
-| `message.mpim` | 그룹 DM의 글을 받습니다. 채널처럼 앱을 부른 글과, Keeper가 들어간 스레드의 글에 답합니다 |
-| `reaction_added` | 등록된 주인이 Keeper가 쓴 글에 이모지를 달면 Keeper가 그 글의 스레드에서 턴을 엽니다. `trigger_policy`가 `mention_only`이면 열지 않습니다. 다른 글의 반응은 세기만 합니다 |
+| `app_mention`, `message.im` | 앱 직접 멘션과 일대일 DM을 받습니다 |
+| `message.channels` | `channels:history`를 고르면 공개 채널의 글을 받습니다 |
+| `message.groups` | `groups:history`를 고르면 비공개 채널의 글을 받습니다 |
+| [`message.mpim`](https://docs.slack.dev/reference/events/message.mpim/) | `mpim:history`를 고르면 그룹 DM의 글을 받습니다. 채널과 같은 호출 규칙을 적용합니다 |
+| `reaction_added` | `reactions:read`를 고르면 반응을 받습니다. 등록된 주인이 Keeper가 쓴 글에 이모지를 달면 Keeper가 그 글의 스레드에서 턴을 엽니다. `trigger_policy`가 `mention_only`이면 열지 않습니다. 다른 글의 반응은 세기만 합니다 |
 | `agent_session_stopped` | 주인이 같은 스레드에서 요청한 작업을 중지합니다 |
 | `app_home_opened` | 메시지 탭을 연 주인이 보고 있던 채널을 기억합니다. Keeper는 주인의 다음 글과 함께 봅니다 |
 | `app_context_changed` | 사람이 보고 있는 채널을 Keeper에게 알려 줍니다 |
@@ -700,6 +722,8 @@ COMMIT;
 
 | 보이는 것 | 볼 곳 |
 |---|---|
+| 채널에서 `@팀명`으로 불러도 답이 없다 | 사용자 그룹 멘션은 봇을 직접 부른 것으로 세지 않습니다. 기본 설정에서는 등록한 계정으로 `@봇이름`을 직접 선택하세요. `usergroups:read`는 그룹 이름을 확인할 때만 씁니다 |
+| 여러 사람이 있는 그룹 DM에서 답이 없다 | 앱이 해당 대화에 참여하는지, `mpim:history`와 `message.mpim`을 함께 설정했는지 확인하세요. 기본 설정에서는 봇을 직접 멘션하거나 Keeper가 참여한 스레드에서 답하세요. `groups:read`는 비공개 채널 정보용입니다 |
 | 서버가 뜨지 않는다 | 설치한 버전이 `slack_apps`를 지원하는지, `config.json`이 JSON으로 읽히는지, 시크릿 파일 권한이 600인지, `redirect_uri` 경로가 `/auth/slack/link/callback`인지 확인합니다 |
 | Slack 로그인 화면에 redirect 오류 | 앱의 Redirect URLs와 `redirect_uri`가 글자까지 같은지 확인합니다 |
 | 주인 인증을 시작할 수 없거나 다른 워크스페이스만 보인다 | 3번에서 연결 상태를 확인합니다. 로그인 설정 없이 등록하려면 5번의 코드를 씁니다. 로그인으로 등록하려면 4번의 `slack_apps` 키가 설치한 앱의 App ID와 정확히 일치하고 Client ID와 시크릿도 같은 앱의 것인지 확인하세요. 설정을 고친 뒤 서버를 다시 시작합니다. |

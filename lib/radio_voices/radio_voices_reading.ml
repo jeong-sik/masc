@@ -244,13 +244,6 @@ let use_again t file =
   | Ok None -> Error (Laws.N_here, "the recording is gone")
   | Error reason -> Error (Laws.N_here, reason)
 
-let record t limits line candidate =
-  if kept t candidate.file then use_again t candidate.file
-  else
-    let* sound = ask t limits line candidate in
-    let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
-    sound
-
 (* -- Whose turn it is. -- *)
 
 let shortest_rest = 10
@@ -261,11 +254,9 @@ let rest_of_a_program = 60
 let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
 
 let rests t line candidate =
-  (* A recording that is there needs nobody. *)
-  (not (kept t candidate.file))
-  && match Hashtbl.find_opt t.rests (resting line candidate) with
-    | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
-    | None -> false
+  match Hashtbl.find_opt t.rests (resting line candidate) with
+  | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
+  | None -> false
 
 let give_rest t line candidate trouble =
   let rest = Laws.rest shortest_rest longest_rest usual_rest rest_of_a_program trouble in
@@ -274,24 +265,38 @@ let give_rest t line candidate trouble =
       (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds)) rest;
   rest
 
-let try_voices t line ~wanted ~withdrawn ~unvoiced read all =
+(* Decide once, after permission, whether an attempt needs the reader.
+   A damaged copy can require a new call even though the file exists. *)
+type 'a source = Disk_result of 'a | Needs_reader of (unit -> 'a)
+
+let try_voices t line ~wanted ~withdrawn ~unvoiced source all =
+  let waiting (candidate, choice) = match Lazy.force choice with
+    | Disk_result _ -> false
+    | Needs_reader _ -> rests t line candidate in
   let rec go failures left =
     let* permitted = wanted () in
-    match Laws.next permitted (rests t line) left with
+    match Laws.next permitted waiting left with
     | T_withdrawn -> Ok (withdrawn, List.rev failures)
     | T_nobody -> Ok (unvoiced, List.rev failures)
-    | T_reads (candidate, later) ->
-      (match read candidate with
+    | T_reads ((candidate, choice), later) ->
+      let result = match Lazy.force choice with
+        | Disk_result result -> result
+        | Needs_reader read -> read () in
+      (match result with
        | Ok result -> Ok (result, List.rev failures)
        | Error (trouble, why) ->
          let rest = give_rest t line candidate trouble in
          go ({ by = Some candidate.reader; why; rest } :: failures) later) in
-  go [] all
+  go [] (List.map (fun candidate -> candidate, lazy (source candidate)) all)
 
 let read_checked t limits plan line ~wanted =
   let read candidate =
-    let+ sound = record t limits line candidate in
-    Read { file = candidate.file; seconds = seconds sound } in
+    let heard sound = Read { file = candidate.file; seconds = seconds sound } in
+    if kept t candidate.file then Disk_result (Result.map heard (use_again t candidate.file))
+    else Needs_reader (fun () ->
+        let* sound = ask t limits line candidate in
+        let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
+        heard sound) in
   match candidates (t.voices.numbers ()) plan line with
   | Ok all -> try_voices t line ~wanted ~withdrawn:Withdrawn ~unvoiced:Unvoiced read all
   | Error why -> Ok (Unvoiced, [ { by = None; why; rest = None } ])
@@ -388,13 +393,13 @@ let sample p candidate =
     let* audio = ask p.studio p.budget p.line candidate in
     let+ duration = here (measure audio) in
     `Heard (candidate.file, audio, duration) in
-  let* cached = here (Voice.read ~folder candidate.file ~most:Voice.most_bytes) in
-  match cached with
-  | None -> fresh ()
-  | Some { content; _ } ->
+  match Voice.read ~folder candidate.file ~most:Voice.most_bytes with
+  | Error reason -> Disk_result (Error (Laws.N_here, reason))
+  | Ok None -> Needs_reader fresh
+  | Ok (Some { content; _ }) ->
     match measure content with
-    | Ok duration -> Ok (`Heard (candidate.file, content, duration))
-    | Error _ -> fresh ()
+    | Ok duration -> Disk_result (Ok (`Heard (candidate.file, content, duration)))
+    | Error _ -> Needs_reader fresh
 
 let capture p ~current =
   let wanted () =

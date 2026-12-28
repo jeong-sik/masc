@@ -97,6 +97,16 @@ let a_failed_lookup_is_a_retryable_refusal () =
   | Ok (_ : Gw.slack_event) -> fail "a failed lookup let the event through"
 ;;
 
+let a_profile_for_another_person_does_not_supply_a_workspace () =
+  Rig.with_rig ~profile_id:(fun _ -> "U0MEMBER1") @@ fun rig ->
+  let event = no_workspace ~user_id:linked ~ts:"1710000000.000408" in
+  let received = resolved rig (Some rig.user_directory) event in
+  check (option string) "no borrowed workspace" None (sender_team received);
+  ignore (rig.submit received : Rig.receipt);
+  rig.drain ();
+  check int "an unverified writer cannot start a turn" 0 !(rig.turns)
+;;
+
 let cases =
   [ test_case "a linked writer whose message names no workspace reaches a turn" `Quick
       a_linked_writer_whose_message_names_no_workspace_reaches_a_turn
@@ -109,5 +119,7 @@ let cases =
   ; test_case "without a directory the event goes on as it came" `Quick
       without_a_directory_the_event_goes_on_as_it_came
   ; test_case "a failed lookup is a retryable refusal" `Quick a_failed_lookup_is_a_retryable_refusal
+  ; test_case "a workspace lookup must identify the writer" `Quick
+      a_profile_for_another_person_does_not_supply_a_workspace
   ]
 ;;

@@ -93,12 +93,16 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
       (match time_left with
        | Some left when left <= 0. -> Error "the lookup time ran out"
        | Some _ | None ->
-         (match
-            Slack_rest_client.users_info ~authorize ?clock ?timeout_sec:time_left ~token ~user_id ()
-          with
+         let reply =
+           Slack_rest_client.users_info ~authorize ?clock ?timeout_sec:time_left ~token ~user_id ()
+         in
+         (match Slack_user_directory.checked_profile ~user_id reply with
           | Error error ->
             let reason =
-              "users.info: " ^ Format.asprintf "%a" pp_slack_read_diagnostic error
+              match error with
+              | Slack_user_directory.Different_user -> "users.info returned a different user"
+              | Slack_user_directory.Lookup_failed error ->
+                "users.info: " ^ Format.asprintf "%a" pp_slack_read_diagnostic error
             in
             Hashtbl.replace info_cache user_id (Error reason);
             Error reason

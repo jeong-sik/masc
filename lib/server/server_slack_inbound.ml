@@ -80,7 +80,7 @@ let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~regist
       Keeper_external_attention.Ambient
   in
   let channel_name =
-    Server_slack_original_messages.resolve_channel_name ~writer ~clock ~base_dir ~app ~channel_id
+    Server_slack_original_messages.resolve_channel_name ~writer ~conversation ~clock ~base_dir ~app ~channel_id
   in
   Server_slack_original_messages.record_external_attention ~app ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~authored_text ~text:written_text ~files

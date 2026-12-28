@@ -156,8 +156,19 @@ let store_entry t ~user_id entry =
     Hashtbl.replace t.cache user_id
       { entry; fetched_at = now; last_used_seq = t.next_seq })
 
+(* The gateway and a thread read each keep the profile they used to
+   identify the writer. A reply for a different account cannot fill
+   either cache, even if that account belongs to the same workspace. *)
+type lookup_error = Different_user | Lookup_failed of Slack_rest_client.error
+
+let checked_profile ~user_id = function
+  | Error error -> Error (Lookup_failed error)
+  | Ok (info : Slack_rest_client.user_info_ok) ->
+    if String.equal info.user_id user_id then Ok info else Error Different_user
+;;
+
 let fetch_and_store t ~user_id =
-  let fetched = t.fetch ~user_id in
+  let fetched = checked_profile ~user_id (t.fetch ~user_id) in
   store_entry t ~user_id
     (match fetched with Ok info -> Known info | Error _ -> Fetch_failed);
   fetched
@@ -180,7 +191,11 @@ let user_info_for_display t ~user_id =
     match live_entry t ~user_id with
     | Some (Known info) -> Some (Ok info)
     | Some Fetch_failed -> None
-    | None -> Some (fetch_and_store t ~user_id)
+    | None ->
+      match fetch_and_store t ~user_id with
+      | Ok info -> Some (Ok info)
+      | Error Different_user -> None
+      | Error (Lookup_failed error) -> Some (Error error)
 
 type display = { workspace : string option; label : string option }
 

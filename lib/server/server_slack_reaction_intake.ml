@@ -9,7 +9,7 @@ type admitted_reaction =
   ; reactor_team_id : string
   ; root_ts : string
   ; content : string
-  ; channel_name : string option
+  ; channel_label : Server_slack_original_messages.channel_label option
   }
 
 type judged_reaction =
@@ -30,9 +30,9 @@ let default_reaction_reads ~(app : Server_slack_gateway_app.gateway_app) ~clock 
 
 (* Who reacted, and where and on what. The event names
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
-   of the reaction is kept yet. A read that fails refuses the event, so
-   Slack sends it again. *)
-let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~clock ~base_dir ~conversation
+   of the reaction is kept yet. Failed identity and thread reads ask Slack
+   to send the event again. A missing channel label alone is harmless. *)
+let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~base_dir ~conversation ~before_label
     ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
@@ -48,28 +48,30 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
               detail))
       answer
   in
+  (* Only a missing conversation kind makes this read mandatory. If a
+     label is needed too, use the same answer, including an absent name. *)
+  let channel_info = lazy (
+    let* info = reads.channel ~channel_id in
+    if String.equal info.channel_id channel_id then Ok info
+    else Error "Slack returned a different channel")
+  in
   let* conversation =
     match conversation with
     | Some (_ : Gw.conversation_kind) -> Ok conversation
     | None ->
       let* (channel : Slack_rest_client.conversation_info_ok) =
-        from_slack "conversations.info" (reads.channel ~channel_id)
+        from_slack "conversations.info" (Lazy.force channel_info)
       in
       (match channel.is_im with
        | Some true -> Ok (Some Gw.Direct_message)
        | Some false | None -> Ok None)
   in
-  match user_directory with
-  | None ->
-    (* No directory: nothing can say who reacted. *)
-    ignored Gw.Sender_unjudged
-  | Some directory ->
+  match Option.map (fun directory -> Slack_user_directory.user_info directory ~user_id) user_directory with
+  | None | Some (Error Slack_user_directory.Different_user) -> ignored Gw.Sender_unjudged
+  | Some (Error (Slack_user_directory.Lookup_failed error)) ->
+    from_slack "users.info" (Error (Format.asprintf "%a" Slack_rest_client.pp_error error))
+  | Some (Ok info) ->
     let keeper_name = app.Server_slack_gateway_app.keeper_name in
-    let* info =
-      from_slack "users.info"
-        (Slack_user_directory.user_info directory ~user_id
-         |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error))
-    in
     (match Slack_user_kind.of_user_info info with
      | Slack_user_kind.Bot -> ignored Gw.Bot_echo
      | Slack_user_kind.Unknown ->
@@ -96,22 +98,18 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
              (* Slack has no such message now: nothing to answer under. *)
              ignored Gw.Observational_event
            | Some root_ts ->
-             Ok
-               (Admitted_reaction
-                  { conversation
-                  ; registration
-                  ; info
-                  ; reactor_team_id
-                  ; root_ts
-                  ; content = Server_slack_reaction_turn.content reaction
-                  ; channel_name =
-                      (match conversation with
-                       | Some (Gw.Direct_message | Gw.App_home_messages) -> None (* Slack names none. *)
-                       | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
-                         Server_slack_original_messages.resolve_channel_name
-                           ~writer:Server_slack_keeper_queue_entry.Owner_message ~clock ~base_dir
-                           ~app ~channel_id)
-                  }))))
+             let admitted =
+               { conversation; registration; info; reactor_team_id; root_ts
+               ; content = Server_slack_reaction_turn.content reaction
+               ; channel_label = None }
+             in
+             before_label admitted;
+             let label =
+               Server_slack_original_messages.prepare_channel_name
+                 ~writer:Server_slack_keeper_queue_entry.Owner_message ~conversation
+                 ~base_dir ~app ~channel_id ~read:(fun () -> Result.to_option (Lazy.force channel_info))
+             in
+             Ok (Admitted_reaction { admitted with channel_label = Some label }))))
 
 (* Records the reaction and hands it to the Keeper's queue. An event Slack
    sends again gives the first row back, so its operation has the same id,
@@ -137,8 +135,11 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~dispatch_for_
       -> Keeper_external_attention.Mention
   in
   let* (original : Keeper_external_attention.item) =
+    let channel_name =
+      Option.bind admitted.channel_label Server_slack_original_messages.remember_channel_name
+    in
     Server_slack_original_messages.record_reaction_attention ~app ~base_dir ~admission
-      ~channel_name:admitted.channel_name ~root_ts:admitted.root_ts ~user_name
+      ~channel_name ~root_ts:admitted.root_ts ~user_name
       ~content:admitted.content ~urgency reaction
     |> retryable
   in
@@ -218,18 +219,24 @@ let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_director
   if Slack_apps.bot_of_another_app ~keeper_name:app.Server_slack_gateway_app.keeper_name ~user_id:reaction.user_id then
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   else
-    let* judged =
-      match
-        Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
-          Ok
-            (judge_reaction ~app ~user_directory ~clock ~base_dir ~conversation
-               ~event_team_id ~reads reaction))
-      with
-      | Ok judged -> judged
-      | Error `Timeout ->
+    (* A single deadline covers all reads. Only after the writer, access and
+       original thread are known can we proceed with the ID alone. Either
+       outcome must still pass the registration check below. *)
+    let awaiting_label = ref None in
+    let watcher () =
+      Eio.Time.sleep clock (Env_config_slack.read_before_ack_sec ());
+      match !awaiting_label with
+      | Some admitted -> Ok (Admitted_reaction admitted)
+      | None ->
         Server_slack_gateway_app.ingress_refusal
           (Printf.sprintf "reaction channel=%s message=%s: Slack did not answer in time"
              reaction.channel_id reaction.message_ts)
+    in
+    let* judged =
+      Watched_work.run ~watcher (fun () ->
+        judge_reaction ~app ~user_directory ~base_dir ~conversation
+          ~before_label:(fun admitted -> awaiting_label := Some admitted)
+          ~event_team_id ~reads reaction)
     in
     match judged with
     | Settled receipt -> Ok receipt

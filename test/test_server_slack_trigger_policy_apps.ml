@@ -10,7 +10,7 @@ let test_a_channel_name_belongs_to_the_receiving_workspace () =
   let channel_id = "C4SCOPED" in
   let other = { sol_app with team_id = "T4OTHER" } in
   let read writer app =
-    Server_slack_original_messages.resolve_channel_name ~writer ~clock:(Eio.Stdenv.clock env)
+    Server_slack_original_messages.resolve_channel_name ~writer ~conversation:None ~clock:(Eio.Stdenv.clock env)
       ~base_dir ~app ~channel_id
   in
   let resolve = read Server_slack_keeper_queue_entry.Owner_message in
@@ -496,9 +496,9 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
-  (* Known names: the app's bot token is never used to ask Slack for them. *)
+  (* A local label stays with its DM, without changing the reply address. *)
   Keeper_connector_names.remember_slack_channels ~base_dir:base ~team_id:"TAPP"
-    [ "C900", "C900"; "D900", "D900" ];
+    [ "C900", "engineering"; "D900", "direct-inbox" ];
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let reached = ref [] in
   let candidates = ref [] in
@@ -510,7 +510,14 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
       | Keeper_continuation_channel.Slack { direct_messages_team_id; _ } -> direct_messages_team_id
       | _ -> fail "a Slack event got another connector's continuation"
     in
-    reached := (keeper_name, dm) :: !reached;
+    let name =
+      match delivery.surface with
+      | Surface_ref.Slack { channel_name; _ } -> channel_name
+      | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+      | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
+        fail "expected a Slack delivery"
+    in
+    reached := (keeper_name, dm, name) :: !reached;
     candidates := delivery.fork_candidate :: !candidates;
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
@@ -528,8 +535,12 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.Direct_message ~ts:"1710000900.000002";
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.App_home_messages ~ts:"1710000900.000003";
-  check (list (pair string (option string))) "both direct surfaces carry the app's workspace"
-    [ ("luna", None); ("luna", Some "TAPP"); ("luna", Some "TAPP") ] (List.rev !reached);
+  check (list (triple string (option string) (option string)))
+    "both direct surfaces retain the workspace and the local label"
+    [ "luna", None, Some "engineering"
+    ; "luna", Some "TAPP", Some "direct-inbox"
+    ; "luna", Some "TAPP", Some "direct-inbox" ]
+    (List.rev !reached);
   (match List.rev !candidates with
    | [ Some _; None; None ] -> ()
    | _ -> fail "only the public channel should supply a fork candidate")

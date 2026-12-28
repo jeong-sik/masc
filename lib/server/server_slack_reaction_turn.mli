@@ -37,9 +37,8 @@ val content : t -> string
 type reads =
   { channel :
       channel_id:string -> (Slack_rest_client.conversation_info_ok, string) result
-      (** Asked only when the event does not say what kind of conversation
-          it is in: a reaction in a direct message is answered there as a
-          direct message. *)
+      (** Read at most once per reaction. The kind is required if the event
+          omitted it. A channel label is optional even on a cache miss. *)
   ; message :
       channel_id:string ->
       ts:string ->

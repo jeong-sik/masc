@@ -140,7 +140,7 @@ let install_apps ~workspace =
   claim other_keeper host_team "UOTHERBOT" "AOTHER"
 ;;
 
-let with_rig ?(on_lookup = fun () -> ()) f =
+let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -200,6 +200,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
         slack_calls := "users.info" :: !slack_calls;
         looked_up := user_id :: !looked_up;
         on_lookup ();
+        let user_id = profile_id user_id in
         Ok
           { Slack_rest_client.user_id; name = None; real_name = None
           ; display_name = Some (display_name user_id)

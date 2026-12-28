@@ -52,12 +52,22 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
+type lookup_error =
+  | Different_user  (** Slack answered for someone else. No authority follows. *)
+  | Lookup_failed of Slack_rest_client.error
+
+val checked_profile :
+  user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result ->
+  (Slack_rest_client.user_info_ok, lookup_error) result
+(** Bind a [users.info] reply to the requested user before keeping it for
+    display, a writer's workspace or a bot classification. *)
+
 val user_info_for_display :
   t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result option
 (** Like {!display_label}, but keeps the profile so a caller can check the
     account and workspace before using a name. [Some (Error _)] reports a
-    fresh failure once. [None] means an empty ID or a failure still inside
-    this directory's failure TTL. *)
+    fresh lookup failure once. An empty ID, a different account and a
+    failure still inside the display failure TTL return [None]. *)
 
 type display = { workspace : string option; label : string option }
 
@@ -74,11 +84,10 @@ val display_label : ?team_id:string -> t -> user_id:string -> string option
     handle). [None] when the lookup failed or no name is usable — callers
     render the raw id. Serves from cache within the TTLs; fetches otherwise. *)
 
-val user_info :
-  t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
-(** What [users.info] says of the user, from the same cache. A failure is
-    given to the caller and, unlike in {!display_label}, asked again on the
-    next call. *)
+val user_info : t -> user_id:string -> (Slack_rest_client.user_info_ok, lookup_error) result
+(** The matching [users.info] profile from the same cache. A failure,
+    including a response for a different user, is returned to the caller.
+    The next call asks Slack again even inside the display failure TTL. *)
 
 (** Who the bot's own mention stands for in one message: the connector-wide
     rule of {!Connector_self_mention}. [Bot_user_id_unknown] is the case where

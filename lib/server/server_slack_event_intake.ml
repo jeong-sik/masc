@@ -460,7 +460,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
       recover_or_ignore Slack_observability.Ambient_dropped_too_long Gw.Oversized_message
     else
       let channel_name =
-        Server_slack_original_messages.resolve_channel_name ~writer ~clock ~base_dir ~app ~channel_id
+        Server_slack_original_messages.resolve_channel_name ~writer ~conversation ~clock ~base_dir ~app ~channel_id
       in
       let admission =
         { Server_slack_original_messages.conversation; registration; sender_team_id

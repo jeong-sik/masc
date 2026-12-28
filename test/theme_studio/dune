@@ -1,10 +1,12 @@
 (test
  (name test_theme_studio_worker)
  (modules theme_studio_harness test_theme_studio_worker)
+ (deps ../../addons/theme-studio/lane.toml ../../addons/theme-studio/schemas/palette.json)
  (libraries
   alcotest
   eio
   eio_main
+  masc
   masc.addon_records
   masc.lane_addon_call_context
   masc.theme_studio_worker

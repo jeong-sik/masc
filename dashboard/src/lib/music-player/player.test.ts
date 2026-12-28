@@ -102,6 +102,90 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('prepares one suspended context without loading sound and lets the first player take it', async () => {
+    const preview = player(), transport = player()
+    preview.player.prepare()
+    preview.player.prepare()
+    transport.player.prepare()
+    expect(speakers.contexts).toHaveLength(0)
+    await vi.waitFor(() => expect(speakers.contexts).toHaveLength(1))
+    const device = speakers.contexts[0]!
+    expect(device.state).toBe('suspended')
+    expect(device.nodes.size).toBe(0)
+    expect(device.processors.size).toBe(0)
+    expect(fetch).not.toHaveBeenCalled()
+    const wake = vi.spyOn(device, 'resume')
+    transport.player.play(as(scale), plain, 0)
+    expect(wake).toHaveBeenCalledTimes(1)
+    preview.player.close()
+    await begun(transport.heard)
+    await speakers.pass(6000)
+    expect(keys()).toContain(60)
+    transport.player.play(as(scale), plain, 480)
+    await begun(transport.heard, 2)
+    expect(wake).toHaveBeenCalledTimes(1)
+    expect(speakers.contexts).toHaveLength(1)
+    transport.player.close()
+  })
+
+  it('drops preparation on close before or after creation, and a click can get there first', async () => {
+    const pending = player().player
+    pending.prepare()
+    pending.close()
+    const unused = player().player
+    unused.prepare()
+    await vi.waitFor(() => expect(speakers.contexts).toHaveLength(1))
+    unused.close()
+    expect(speakers.contexts[0]!.state).toBe('closed')
+    const immediate = player()
+    immediate.player.prepare()
+    immediate.player.play(as(scale), plain, 0)
+    expect(speakers.awake).toBe(true)
+    await begun(immediate.heard)
+    expect(speakers.contexts).toHaveLength(2)
+    immediate.player.close()
+  })
+
+  it('discards a context that could not be suspended and retries in the play gesture', async () => {
+    const denied = vi.spyOn(AudioContext.prototype, 'suspend').mockRejectedValueOnce(new Error('unavailable'))
+    const report = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { player: one, heard } = player()
+      one.prepare()
+      await vi.waitFor(() => expect(speakers.contexts[0]?.state).toBe('closed'))
+      expect(report).toHaveBeenCalledOnce()
+      expect(heard.failures).toEqual([])
+      one.play(as(scale), plain, 0)
+      await begun(heard)
+      expect(speakers.contexts).toHaveLength(2)
+      expect(speakers.awake).toBe(true)
+      one.close()
+    } finally {
+      report.mockRestore()
+      denied.mockRestore()
+    }
+  })
+
+  it('keeps an active player when the earlier request to suspend settles late', async () => {
+    let reject!: (reason: Error) => void
+    const waiting = new Promise<void>((_, fail) => { reject = fail })
+    const suspend = vi.spyOn(AudioContext.prototype, 'suspend').mockReturnValueOnce(waiting)
+    try {
+      const { player: one, heard } = player()
+      one.prepare()
+      await vi.waitFor(() => expect(suspend).toHaveBeenCalledOnce())
+      one.play(as(scale), plain, 0)
+      reject(new Error('superseded by playback'))
+      await begun(heard)
+      expect(speakers.contexts).toHaveLength(1)
+      expect(speakers.awake).toBe(true)
+      expect(heard.failures).toEqual([])
+      one.close()
+    } finally {
+      suspend.mockRestore()
+    }
+  })
+
   it('shows a muted two-bar lead and a meter change only as each beat reaches the device', async () => {
     const { heard, player: one } = player()
     const file = song([meter(0, 2, 5), meter(120, 1, 5)], note(0, 10, 60))

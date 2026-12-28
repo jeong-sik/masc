@@ -1538,6 +1538,7 @@ export function mountStudio(host, bridge) {
       render()
       return
     }
+    notePlayer.prepare?.()
     configureRhythm()
     mute = new Set(
       all()

@@ -159,7 +159,7 @@ async function checkSourceRest(page, app, directory) {
   console.info('MUSIC_REST', JSON.stringify({ first, last, selected: [3, 5] }))
 }
 
-export async function checkInteraction(page, app, directory) {
+export async function checkInteraction(page, app, directory, fonts) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const meter = []
   const rows = el('tracks'), source = el('score')
@@ -235,6 +235,7 @@ export async function checkInteraction(page, app, directory) {
   const paper = el('paper')
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
+  assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
   const clicks = []
   for (const index of [0, 1, 2, 3, 0]) {
     const note = notes.nth(index)

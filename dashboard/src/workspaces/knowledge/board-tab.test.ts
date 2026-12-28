@@ -2314,6 +2314,53 @@ describe('a new post', () => {
     expect(board.variablesOf(direct)[3]).toMatchObject({ input: { submission: { mode: 'PUBLISH' } } })
   })
 
+  it.each(['accepted', 'lost'] as const)('keeps an earlier Direct send when the next reply is %s', async next => {
+    await composeDirect()
+    const loseReply = (answer: () => Response) => { answer(); return failing() }
+    board.instead.set(direct, loseReply)
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const original = submissionId(0)
+    const second = '@bob another report'
+    write(body(), second)
+    if (next === 'accepted') board.instead.delete(direct)
+    press(checkReaders())
+    press(await confirm())
+    if (next === 'accepted') {
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(title(), 'For @a-team')
+    } else {
+      await recover()
+      board.instead.delete(direct)
+    }
+    expect(board.posts).toHaveLength(3)
+    const other = submissionId(1)
+    expect(other).not.toBe(original)
+    write(body(), '@bob review these counts')
+    press(await recover())
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.variablesOf(direct)[2]).toEqual({ input: {
+      title: 'For @a-team', body: '@bob review these counts', hearth: null,
+      confirmedTargets: ['alice', 'bob'], submission: { id: original, mode: 'RECOVER' },
+    } })
+    if (next === 'lost') {
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(title(), 'For @a-team')
+      write(body(), second)
+      press(await recover())
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      expect(board.variablesOf(direct)[3]).toMatchObject({
+        input: { body: second, submission: { id: other, mode: 'RECOVER' } },
+      })
+    }
+    expect(board.variablesOf(preview)).toHaveLength(2)
+    expect(board.posts).toHaveLength(3)
+  })
+
   it('recovers only the sent draft and does not pass it to another account', async () => {
     await composeDirect()
     board.instead.set(direct, () => Response.json({ data: {

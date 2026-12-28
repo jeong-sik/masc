@@ -59,6 +59,7 @@
   update_reply_runtime
   update_reply_skill_read)
  (libraries
+  masc.board_addressing
   masc.shared_types
   masc.rocq_registry
   masc_tui_core

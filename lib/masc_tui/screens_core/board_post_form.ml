@@ -34,8 +34,8 @@ let keys ~lang (modal : Model.inline_modal_state) =
 let hint ~lang = function
   | Model.Direct_draft | Model.Direct_review _ ->
       Say.resolve lang
-        (Say.make ~ko:"제목이나 내용에 @이름을 적으세요. 파일은 첨부할 수 없습니다."
-           ~en:"Put @names in the title or body. Text only.")
+        (Say.make ~ko:"제목이나 본문에 @주소를 적으세요. 내 Keeper에서는 [B]로 시작합니다. 첨부는 불가합니다."
+           ~en:"Type @names or start with [B] in Personal Keepers. Text only.")
   | Model.Attachment_conflict _ ->
       Say.resolve lang
         (Say.make ~ko:"첨부한 글은 수신자를 지정할 수 없습니다."

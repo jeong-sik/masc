@@ -96,8 +96,8 @@ let assign_model ~now (m : Model.t) =
 (* A Keeper is talked to when one is selected and it has a model. *)
 let with_the_keeper_to_talk_to ~now (m : Model.t) act =
   match Personal_keepers_store.selected_keeper m.personal_keepers with
-  | Some { keeper_id; runtime_id = Some _ } -> act keeper_id
-  | Some { keeper_id; runtime_id = None } ->
+  | Some { keeper_id; runtime_id = Some _; _ } -> act keeper_id
+  | Some { keeper_id; runtime_id = None; _ } ->
       Notice.warn ~now
         (Say.make
            ~ko:
@@ -243,6 +243,33 @@ let reload (m : Model.t) =
   in
   (next, View_fetches.fetches_for_current_view ~force:true next)
 
+(* Capture the address of the row the person picked. A list refresh must not
+   readdress an open draft, and a Runtime is only needed for conversations. *)
+let compose_board_post ~now (m : Model.t) =
+  match Personal_keepers_store.selected_keeper m.personal_keepers with
+  | None ->
+      Notice.warn ~now
+        (Say.make ~ko:"내 Keeper를 먼저 고르세요." ~en:"Choose a personal Keeper first.") m
+  | Some keeper when not (Board_addressing.is_routable_target keeper.engine_name) ->
+      Notice.warn ~now
+        (Say.make ~ko:"이 Keeper의 게시판 주소를 쓸 수 없습니다."
+           ~en:"This Keeper has no usable Board address.") m
+  | Some keeper ->
+      let opened, commands = Nav_forms.open_inline_modal m Nav.Board_new_post in
+      match opened.inline_modal with
+      | Some modal when Nav.equal_inline_action_kind modal.kind Nav.Board_new_post ->
+          let fields =
+            List.map
+              (fun (field : Model.modal_form_field) ->
+                if String.equal field.key "body" then
+                  { field with value = "@" ^ keeper.engine_name ^ "\n" }
+                else field)
+              modal.fields
+          in
+          let draft = { modal with fields; board_draft = Model.Direct_draft } in
+          { opened with inline_modal = Some draft }, commands
+      | Some _ | None -> opened, commands
+
 let dispatch_letter ~now (m : Model.t) letter =
   let single_pane = Pane_layout.focusable_pane_count m = 1 in
   let conversation_is_open = m.nav.pane_index >= 1 || single_pane in
@@ -253,6 +280,7 @@ let dispatch_letter ~now (m : Model.t) letter =
   | "]" when conversation_is_open -> Some (select_conversation 1 m)
   | "n" -> Some (Nav_forms.open_inline_modal m Nav.Ma_keeper_create_form)
   | "a" -> Some (assign_model ~now m)
+  | "B" -> Some (compose_board_post ~now m)
   | "N" -> Some (start_conversation ~now m)
   | "s" | "i" -> Some (compose_turn ~now m)
   | "d" -> Some (delete_conversation ~now m)

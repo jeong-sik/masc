@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { expect, it, vi, onTestFinished } from 'vitest'
+import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { compositionTools } from '../../../../tools/alphatex/studio-web/gp-compose-panel.mjs'
+import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
+import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { setChord } from '../../../../tools/alphatex/studio-web/gp-chord.mjs'
+import { tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+
+const at = { bar: 0, beat: 0, staff: 0, track: 0, voice: 0, note: 0 }
+const pair = { ...at, beat: 0, anchor: 0, anchorBeat: 1 }
+const open = input => openGpArchive(input, { engine, zip })
+const mark = (bar, name) => (tree, score) => {
+  field(gpPlace(tree, score, { ...at, bar }, 'bar').measure, 'SimileMark', name)
+}
+
+function mount(archive, ref) {
+  const host = document.createElement('div')
+  const command = vi.fn(async ({ op }) => op === 'list' ? { projects: [ref] } : ref)
+  const player = { stop: vi.fn(), close: vi.fn(), play: vi.fn() }
+  const bridge = { notationEngine: engine, signal: new AbortController().signal, command, createPlayer: () => player }
+  const apply = vi.fn((edit) => archive.edit(edit))
+  const setHarmony = vi.fn(), fail = vi.fn()
+  const panel = compositionTools(host, { bridge, archive, zip, active: () => true,
+    apply, setHarmony, pause() {}, report() {}, fail })
+  const update = position => panel.update({ position, visible: true, busy: false })
+  const field = key => host.querySelector('[data-compose="' + key + '"]')
+  const compare = key => host.querySelector('[data-compare="' + key + '"]')
+  onTestFinished(() => panel.destroy())
+  return { host, command, player, update, field, compare, setHarmony, apply, fail }
+}
+
+it('selects the heard beats for a swing comparison but edits the full written measure and its successor', async () => {
+  const archive = open(String.raw`\track "Line" :8 0.1 1.1 3.1 1.1 r r r r | :1 r`)
+  archive.edit(setMeasure(at, { feel: 'Triplet8th', key: -1 }))
+  archive.edit(setChord(at, { name: 'F/A' }))
+  const { notes } = midiSourcePattern(importMidiSource(archive.performance().bytes))
+  expect(notes.map(n => n.start)).toEqual([0, 640, 960, 1600])
+  const ref = { id: 'separate', title: 'My sketch', kind: 'midi', ppq: 960, parts: [], meters: [],
+    tracks: [{ id: 'part', name: 'Test', channel: 0,
+      notes: notes.slice(0, 2).map(n => ({ ...n, tick: n.start, pitch: n.pitch + 2 })) }] }
+  const { host, field, compare, update, player, command, apply, fail } = mount(archive, ref)
+  const before = archive.current
+  update(pair)
+  expect(field('scope').textContent).toMatch(/1번째 박.*2번째 박/)
+  expect(field('passage').textContent).toContain('1마디 전체')
+  expect(field('detected').textContent).toContain('F/A (GP 코드)')
+  expect(field('detected').textContent).toContain('F major (GP 조표)')
+  expect(command).not.toHaveBeenCalled()
+  await compare('list').onclick()
+  compare('reference').value = ref.id
+  compare('reference').dispatchEvent(new Event('change'))
+  await compare('start').onclick()
+  expect(compare('result').textContent).toContain('리듬 100% (3/3)')
+  expect(compare('result').textContent).toContain('+2반음')
+  compare('here').click()
+  const take = midiSourcePattern(importMidiSource(await player.play.mock.lastCall[0]()))
+  expect(take.notes.map(n => n.start)).toEqual([0, 640])
+  expect(archive.current).toBe(before)
+  update({ ...pair, beat: 1, anchorBeat: 0 })
+  expect(compare('here').hidden).toBe(false)
+  update({ ...pair, beat: 2, anchorBeat: 3 })
+  expect(compare('here').hidden).toBe(true)
+  expect(compare('result').textContent).toBe('')
+  expect(player.stop).toHaveBeenCalled()
+  update(pair)
+  const suggestion = host.querySelector('[data-insert-idea]')
+  expect(suggestion.disabled).toBe(false)
+  suggestion.click()
+  expect(fail).not.toHaveBeenCalled()
+  expect(apply).toHaveBeenCalledOnce()
+  const written = writtenMusic(archive.current).state(at).track.notes
+  expect(written.map(n => n.tick)).toEqual([0, 480, 960, 1440, 3840])
+  archive.undo()
+  expect(Array.from(archive.current.bytes)).toEqual(Array.from(before.bytes))
+})
+
+it('keeps an idea out of the next beat of this measure, even for a single beat at the end of a project', () => {
+  const archive = open(':4 0.1 r r r')
+  const pos = { ...pair, anchorBeat: 0 }
+  const print = writtenMusic(archive.current)
+  const state = print.state(pos)
+  expect(state.range.endTick).toBe(960)
+  expect(state.nextTick).toBe(3840)
+  expect(() => print.insert(pos, { pitch: 67, tick: 960 })).toThrow()
+  archive.edit(print.insert(pos, { pitch: 67, tick: 3840 }).change)
+  expect(archive.current.score.masterBars).toHaveLength(2)
+  expect(writtenMusic(archive.current).state(at).track.notes.map(n => n.tick)).toEqual([0, 3840])
+})
+
+it('shows a repeated line without replacing a sign or the source of its tied notes', () => {
+  const archive = open(':4 r r r 0.1 | :4 0.1 r r r | :1 r | :1 r')
+  archive.edit(tieForward({ ...at, beat: 3 }))
+  archive.edit((tree, score) => {
+    mark(2, 'FirstOfDouble')(tree, score)
+    mark(3, 'SecondOfDouble')(tree, score)
+  })
+  const print = writtenMusic(archive.current)
+  const first = print.state({ ...at, beat: 3 })
+  const other = print.state({ ...at, bar: 2 })
+  expect(first.track.notes.map(n => [n.tick, n.duration])).toEqual([[2880, 1920], [10560, 1920]])
+  expect(first.picked).toEqual(new Set([first.track.notes[0].id]))
+  expect(other.repeatedHere).toBe(true)
+  expect(other.repeatedNext).toBe(true)
+  const { field, update, host } = mount(archive)
+  update({ ...at, bar: 2 })
+  expect(field('source').textContent).toContain('앞 마디 반복')
+  expect(field('write').disabled).toBe(true)
+  expect(field('leadIn').parentElement.hidden).toBe(true)
+  expect([...host.querySelectorAll('[data-insert-idea]')].every(b => b.disabled)).toBe(true)
+  for (const tick of [other.tick, other.nextTick])
+    expect(() => print.insert({ ...at, bar: 2 }, { pitch: 67, tick })).toThrow(/앞 마디 반복/)
+})

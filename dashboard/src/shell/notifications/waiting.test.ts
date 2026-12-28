@@ -333,6 +333,8 @@ describe('what began to wait for a person', () => {
       await settle()
       readGate(gate('again', 'human_required'), gate('other', 'queued'), gate('other', 'queued'))
       await settle()
+      const pending = pendingGateApprovals.peek().map(row => ({ ...row }))
+      expect(pending).toHaveLength(3)
       const display = worker.shown.slice(1).find(row => row.options.tag === waitNoticeTag(path))
       const current = readWaitNoticeData(display?.options.data)
       expect(worker.shown).toHaveLength(3)
@@ -349,7 +351,11 @@ describe('what began to wait for a person', () => {
       worker.click(current)
       expect(open).toHaveBeenLastCalledWith(path)
       expect(unread()).toEqual(['approval:gate:other:queued'])
-      expect(pendingGateApprovals.peek()).toHaveLength(2)
+      expect(pendingGateApprovals.peek()).toEqual(pending)
+      readGate(...pending)
+      await settle()
+      expect(worker.shown).toHaveLength(3)
+      expect(unread()).toEqual(['approval:gate:other:queued'])
     } finally {
       stop()
     }

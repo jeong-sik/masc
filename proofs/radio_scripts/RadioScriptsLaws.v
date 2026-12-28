@@ -746,3 +746,70 @@ Proof.
   - now rewrite andb_false_r.
   - reflexivity.
 Qed.
+
+(** Keep the first invitation in memory only while it may need
+    another controller. A replacement is never enrolled again. *)
+Definition watch_review (enabled live original : bool) (controller : nat) :=
+  enabled && live && original && (0 <? controller).
+
+Inductive review_action := Forget_review | Await_reader | Recheck_delivery.
+
+Definition unread (eligible : bool) (retained : option nat) (controller : nat) :=
+  if eligible then
+    match retained with
+    | None => Await_reader
+    | Some previous =>
+      if previous <? controller then Recheck_delivery else Await_reader
+    end
+  else Forget_review.
+
+Definition reissue (routed current first same : bool) (status : delivery) :=
+  routed && current && first && same &&
+  match status with
+  | Arrived => true
+  | Sending | Undeliverable | Called_back => false
+  end.
+
+Definition read_copy (invited latest : bool) (s : script) (editor : string)
+    (writer : option string) (passage : bool) :=
+  editing invited latest s && independent (sc_author s) writer editor && passage.
+
+Theorem a_replacement_cannot_repeat_itself :
+  forall enabled live controller,
+    watch_review enabled live false controller = false.
+Proof. destruct enabled, live; reflexivity. Qed.
+
+Theorem a_recheck_requires_an_earlier_controller :
+  forall eligible retained controller,
+    unread eligible retained controller = Recheck_delivery ->
+    eligible = true /\ exists previous,
+      retained = Some previous /\ previous < controller.
+Proof.
+  intros eligible [previous|] controller H; destruct eligible; try discriminate.
+  cbn [unread] in H. destruct (previous <? controller) eqn:E; try discriminate.
+  apply Nat.ltb_lt in E. split; [reflexivity |]. exists previous. auto.
+Qed.
+
+Theorem an_unconfirmed_delivery_waits_for_its_receipt :
+  forall controller, unread true None controller = Await_reader.
+Proof. reflexivity. Qed.
+
+Theorem reissue_only_the_confirmed_first_invitation :
+  forall routed current first same status,
+    reissue routed current first same status = true ->
+    routed = true /\ current = true /\ first = true /\ same = true /\
+    status = Arrived.
+Proof.
+  intros routed current first same status H. unfold reissue in H.
+  rewrite !andb_true_iff in H. destruct H as [[[[R C] F] S] A].
+  destruct status; try discriminate; auto 6.
+Qed.
+
+Theorem an_opened_review_needs_an_independent_editor :
+  forall invited latest s editor writer passage,
+    read_copy invited latest s editor writer passage = true ->
+    editing invited latest s = true /\
+    independent (sc_author s) writer editor = true /\ passage = true.
+Proof.
+  intros. unfold read_copy in H. rewrite !andb_true_iff in H. tauto.
+Qed.

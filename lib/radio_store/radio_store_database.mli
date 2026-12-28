@@ -55,6 +55,18 @@ val rows :
 val change : writing -> string -> Addon_database.value list -> (int, string) result
 (** How many rows changed. *)
 
+(** {1 Observations on this connection} *)
+
+val invitations : writing -> (Radio_store_unread.t -> Radio_store_unread.t) -> (unit, string) result
+val edit_invitations :
+  writing -> (Radio_store_unread.t -> Radio_store_unread.t * 'a) -> ('a, string) result
+(** Apply a change to the station's unopened invitations only if the
+    transaction commits. Do not run I/O in the update. *)
+
+val observe : t -> (Radio_store_unread.t -> Radio_store_unread.t) -> unit
+(** Serialize a host observation outside a transaction, after an
+    authenticated connection or an editor's reply has reached the host. *)
+
 (** {1 Single values by name} *)
 
 val fresh_id : writing -> (string, string) result

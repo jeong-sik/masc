@@ -20,4 +20,4 @@ Extraction "radio_scripts_laws.ml"
   may_be_replaced keeps_song keeps_request keeps_the_turn keeps_story
   shown_answer says_what_was_accepted may_recall only_news reviewed_intro
   full_hearing reusable on_shelf listed open_notice history_for pending_answer
-  editing review_turn.
+  editing review_turn watch_review unread reissue read_copy.

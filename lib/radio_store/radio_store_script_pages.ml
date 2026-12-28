@@ -138,6 +138,7 @@ let by_id db ~actor id =
 
 type detail = {
   kept : Script.kept;
+  reader : string option;
   invited : bool;
   latest : bool;
 }
@@ -157,13 +158,13 @@ let history db (form : request) ~invitation (kept : Script.kept) =
   | Some page -> Ok page
   | None -> Command.refused "invalid_input" "An invitation opens only the offered revision"
 
-let detail db context ~invited ~fits (form : request) (kept : Script.kept) (versions, cursor) =
+let detail db context ~actor ~invited ~fits (form : request) (kept : Script.kept) (versions, cursor) =
   let* summary = Summary.summary db ~refusal:context.inputs.refusal kept in
   let version (v : Script.version) =
     let+ body = Summary.version ~previous:(context.previous kept) v in
     v.revision, body in
   let* history = Masc_result_list.map version versions in
-  let* extra = context.more { kept; invited; latest = Option.is_none form.revision } in
+  let* extra = context.more { kept; reader = actor; invited; latest = Option.is_none form.revision } in
   let fields = summary @ [ "programme", `Assoc kept.context ] in
   let reserved = [ "history"; "untrusted_content"; "next_before_revision" ] in
   match Addon_records.Json.repeated (reserved @ List.map fst (fields @ extra)) with
@@ -192,7 +193,7 @@ let inspect db station context ~installation ~actor ~fits form =
     else
       let* page = history db form ~invitation kept in
       let invited = invitation && not (Laws.on_shelf actor kept.script) in
-      Command.failed (detail db context ~invited ~fits form kept page) in
+      Command.failed (detail db context ~actor ~invited ~fits form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
     let* kept, kind = delivered db station context.inputs ~installation ~actor ~event:(Command.event event) in

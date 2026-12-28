@@ -139,3 +139,17 @@ val editing : bool -> bool -> script -> bool
 val review_turn :
   bool -> bool -> bool -> script -> string option -> string option -> string
   option
+
+val watch_review : bool -> bool -> bool -> int -> bool
+
+type review_action =
+| Forget_review
+| Await_reader
+| Recheck_delivery
+
+val unread : bool -> int option -> int -> review_action
+
+val reissue : bool -> bool -> bool -> bool -> delivery -> bool
+
+val read_copy :
+  bool -> bool -> script -> string -> string option -> bool -> bool

@@ -1,4 +1,5 @@
 module Db = Addon_database
+module Unread = Radio_store_unread
 
 type owner = Fiber of Eio.Private.Fiber_context.t | Thread of int
 
@@ -6,9 +7,10 @@ type t = {
   sql : Db.db;
   serial : Cross_context_mutex.t;
   owner : owner option Atomic.t;
+  mutable unread : Unread.t;
 }
 
-type writing = { file : t; mutable over : bool }
+type writing = { file : t; mutable over : bool; mutable staged : Unread.t }
 
 open Result.Syntax
 
@@ -40,7 +42,7 @@ let serialized db work = using db (fun _ -> work ())
 let close_file db = ignore (Sqlite3.db_close db : bool)
 let close db = using db close_file
 
-let handle sql = { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None }
+let handle sql = { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None; unread = Unread.empty }
 
 let connect ~state ~durable = Result.map handle (Radio_store_files.station ~state ~durable)
 let archive ~state = Result.map handle (Radio_store_files.archive ~state)
@@ -53,17 +55,37 @@ let snapshot db act =
 
 let transaction db act =
   using db (fun sql ->
-    let writing = { file = db; over = false } in
-    Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
-      Db.caught (fun () -> Db.within sql "BEGIN IMMEDIATE" (fun _ -> act writing))))
+    let writing = { file = db; over = false; staged = db.unread } in
+    let+ answer = Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
+      Db.caught (fun () -> Db.within sql "BEGIN IMMEDIATE" (fun _ -> act writing))) in
+    (* A receipt and its controller become visible at the same commit.
+       Failed commits never advance this connection's in-memory state. *)
+    db.unread <- writing.staged;
+    answer)
 
 let reading writing = writing.file
 let rows db sql values read = using db (fun file -> Db.caught (fun () -> Db.rows file sql values read))
 
-let change writing sql values =
+let writable writing =
   if not (owns (caller ()) writing.file) then Error "a change belongs to the caller that opened its transaction"
   else if writing.over then Error "the transaction of this change is over"
-  else Db.caught (fun () -> Db.change writing.file.sql sql values)
+  else Ok ()
+
+let change writing sql values =
+  let* () = writable writing in
+  Db.caught (fun () -> Db.change writing.file.sql sql values)
+
+let edit_invitations writing update =
+  let+ () = writable writing in
+  let changed, result = update writing.staged in
+  writing.staged <- changed;
+  result
+
+let invitations writing update =
+  edit_invitations writing (fun current -> update current, ())
+
+let observe db update =
+  serialized db (fun () -> db.unread <- update db.unread)
 
 let fresh_id writing =
   Result.bind (rows (reading writing) "SELECT lower(hex(randomblob(32)))" [] (fun row -> Db.text_at row 0)) Db.only

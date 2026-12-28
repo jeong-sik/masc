@@ -421,3 +421,40 @@ let review_turn invited latest live s stored shared =
     then Some id
     else None
   | None -> None
+
+(** val watch_review : bool -> bool -> bool -> int -> bool **)
+
+let watch_review enabled live original controller =
+  (&&) ((&&) ((&&) enabled live) original) ((<) 0 controller)
+
+type review_action =
+| Forget_review
+| Await_reader
+| Recheck_delivery
+
+(** val unread : bool -> int option -> int -> review_action **)
+
+let unread eligible retained controller =
+  if eligible
+  then (match retained with
+        | Some previous ->
+          if (<) previous controller then Recheck_delivery else Await_reader
+        | None -> Await_reader)
+  else Forget_review
+
+(** val reissue : bool -> bool -> bool -> bool -> delivery -> bool **)
+
+let reissue routed current first same status =
+  (&&) ((&&) ((&&) ((&&) routed current) first) same)
+    (match status with
+     | Sending -> false
+     | Arrived -> true
+     | Undeliverable -> false
+     | Called_back -> false)
+
+(** val read_copy :
+    bool -> bool -> script -> string -> string option -> bool -> bool **)
+
+let read_copy invited latest s editor writer passage =
+  (&&) ((&&) (editing invited latest s) (independent s.sc_author writer editor))
+    passage

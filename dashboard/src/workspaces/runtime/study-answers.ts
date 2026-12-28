@@ -72,15 +72,18 @@ export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLe
       ${entry.sources.length > 0 && html`<strong>출제 당시 근거</strong>`}
       ${entry.sources.map((citation, i) => {
         const href = sourceLink(citation)
+        const kind = sourceKind(citation)
         return html`
-          <figure key=${i}>
-            <b>${sourceKind(citation)}</b>
+          <figure key=${JSON.stringify([citation.source, citation.pin, i])}>
+            <b>${kind}</b>
             <blockquote>${citation.quote}</blockquote>
             <figcaption>
-              ${href
-                ? html`<a href=${href} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
-                : citation.source}
-              <code>${citation.pin}</code>
+              ${href && html`<a href=${href} onClick=${onLeave} aria-label=${`${kind} 원문 열기`}>원문 열기 ↗</a>`}
+              <details className="study-pin">
+                <summary>출처와 버전</summary>
+                <span>${citation.source}</span>
+                <code>${citation.pin}</code>
+              </details>
             </figcaption>
           </figure>
         `

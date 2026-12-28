@@ -23,6 +23,7 @@ import {
   visibleMachineStreamSources,
 } from './addon-catalog'
 import { AddonsTab } from './addons-tab'
+import { address } from './study.test-fixture'
 import { machineStreamSources } from './machine-spectator'
 import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
@@ -452,6 +453,44 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     await act(async () => finishCatalog())
     const id = await tab.findByLabelText('설치 id') as HTMLInputElement
     expect(id.value).toBe('report-host-2')
+  })
+
+  it('offers the saved quiz sources before enabling it without treating a retained worker as connected', async () => {
+    const id = 'reading'
+    const source = makeDeclaration(id, '/cfg/reading.toml')
+    const binding = { sources: [], records: [{ kind: 'tasks', source_id: 'recent' }] }
+    const previous = makeInstance({
+      instance_id: 'finished', run_id: 'study', runtime_presence: 'retained',
+      configuration: { id, revision: source.desired_revision },
+    })
+    const saved = {
+      ...source, binding, enabled: false, application: { kind: 'inactive' }, run_id: 'study',
+      package: { ...previous.package, presentation: { description: null, readings: [], study: address } },
+      visibility: { kind: 'operator' },
+    }
+    serveCatalogPackages(quizPackage)
+    const serve = globalThis.fetch
+    const writes: string[] = []
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return jsonRes(laneAddonsRelayData({
+        configuration: { directory: '/cfg', complete: true, issues: [], declarations: [saved] },
+        instances: [{ ...previous, binding, phase: { kind: 'retained' } }], rows: [], coverage: [],
+      }))
+      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes({
+        file_name: 'reading.toml', source_path: source.source_path, installation_id: id,
+        source_revision: source.source_revision, source_text: 'id = "reading"\nenabled = false',
+        enabled: false, run_id: saved.run_id, binding, validation: { messages: [] },
+      })
+      if (url.startsWith('/api/v1/lane-addons/') && init?.method === 'POST') writes.push(url)
+      return serve(input, init)
+    }
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const records = await view.findByTestId('addon-records')
+    expect(records.querySelector('[data-source-id="recent"]')?.getAttribute('data-standing')).toBe('file_only')
+    fireEvent.click(within(records).getByRole('button', { name: 'World Memory 공유 항목 선택' }))
+    expect(document.activeElement).toBe(within(records).getByLabelText('기록 권한 종류'))
+    expect(writes).toEqual([])
   })
 
   it('offers records only for the built-in quiz and never gives another package its grants', async () => {

@@ -1460,6 +1460,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
     && owner?.id === inspected.id && owner.revision === target.desired_revision
   const serving = linkedWorker && isServingWorker(selectedInstance)
+  // The operator can choose records before turning the quiz on. A past
+  // worker can still be on the rack but no longer holds a live grant.
+  const studyRecords = isRecord(inspected?.package?.presentation?.study) || (study?.kind === 'study' && serving)
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
   // Replace the panel when the installation or its live page changes. A peer
@@ -1490,7 +1493,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       impactTarget=${target}
       impactKey=${impactKey}
       isWebhookPackage=${selectedModule.isWebhookPackage}
-      studyRecords=${study?.kind === 'study' && serving}
+      studyRecords=${studyRecords}
       guided=${true}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
@@ -1507,7 +1510,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
       }}
       inputs=${{
-        workerBinding: selectedModule.instance?.binding ?? null,
+        workerBinding: selectedModule.live ? selectedModule.instance?.binding ?? null : null,
         candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
         visibility: selectedModule.wiring !== null && selectedModule.wiring.ok ? selectedModule.wiring.value.visibility : null,
       }}

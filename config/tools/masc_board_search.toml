@@ -5,7 +5,9 @@ Find posts or replies containing every query word in any order. By default \
 search post titles, bodies, authors and hearths first, then comment text only \
 if no post matches. Use scope=comments to find replies even when a post also \
 matches. Exact phrases come first, then the newest matches. Read a comment \
-with masc_board_post_get using its post_id, comment_offset and comment_limit=1."""
+with masc_board_post_get using post_id and comment_id (the first ID in the \
+final brackets, before any parent ID). \
+Omit comment_offset when reading by ID."""
 
 identity_fields = []
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
@@ -57,7 +59,9 @@ Find posts or replies containing every query word in any order. By default \
 search post titles, bodies, authors and hearths first, then comment text only \
 if no post matches. Use scope=comments to find replies even when a post also \
 matches. Exact phrases come first, then the newest matches. Read a comment \
-with masc_board_post_get using its post_id, comment_offset and comment_limit=1."""
+with masc_board_post_get using post_id and comment_id (the first ID in the \
+final brackets, before any parent ID). \
+Omit comment_offset when reading by ID."""
 
 [[keeper_projection.params]]
 name = "query"

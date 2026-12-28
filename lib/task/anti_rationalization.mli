@@ -356,6 +356,7 @@ val review_rendered :
 
 val run_retained :
   system_prompt:string -> prompt:string ->
+  ?goal_blocks:Agent_core.Types.content_block list ->
   ?on_execution:(execution_observation -> unit) ->
   ?on_verdict:(review_result -> unit) ->
   ?on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit) ->

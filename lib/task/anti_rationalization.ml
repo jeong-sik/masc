@@ -1443,10 +1443,10 @@ let review_rendered ~generator_runtime ~system_prompt ~execution_owner ?on_execu
     ~lookup ~provider_rest ~base_path req
 ;;
 
-let run_retained ~system_prompt ~prompt ?on_execution ?on_verdict ?on_tool_result ?sw
+let run_retained ~system_prompt ~prompt ?goal_blocks ?on_execution ?on_verdict ?on_tool_result ?sw
     ~log_info ~log_warn ~lookup ~provider_rest ~base_path () =
   run_walk
     ~system_prompt ?on_execution ?on_verdict ?on_tool_result ?sw
-    ~log_info ~log_warn ~render_prompt:(fun () -> Ok prompt)
+    ~log_info ~log_warn ~render_prompt:(fun () -> Ok prompt) ?goal_blocks
     ~lookup:(lookup_with_evidence_observation lookup) ~provider_rest ~base_path ()
 ;;

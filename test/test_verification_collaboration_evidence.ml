@@ -228,8 +228,9 @@ let test_submission_freezes_sources () = with_fixture (fun config ->
   let original = read task "masc_board_post_get" (post_args p) in
   ignore (Board_dispatch.update_post ~post_id:id ~editor:"producer" ~content:"Rewritten claim"
     ~new_author:"peer" () |> require "rewrite and transfer");
-  ignore (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:id ~author:"peer" ~content:"Later friendly comment"
-    ~ttl_hours:0 () |> require "later comment");
+  let later = Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+      ~post_id:id ~author:"peer" ~content:"Later friendly comment" ~ttl_hours:0 ()
+      |> require "later comment" in
   List.iter (fun surface ->
     check bool "post and comments are submission bytes" true
       (read surface "masc_board_post_get" (post_args p) = original)) [task;goal];
@@ -241,6 +242,11 @@ let test_submission_freezes_sources () = with_fixture (fun config ->
   let comment_id = Board.Comment_id.to_string comment.Board.id in
   List.iter (fun surface ->
     let open Yojson.Safe.Util in
+    let exact key = `Assoc ["post_id", `String id; "comment_id", `String key] in
+    let chosen = read surface "masc_board_post_get" (exact comment_id) in
+    check bool "an exact read returns the submitted comment" true
+      (member "comments" chosen = `List [Board.comment_to_yojson comment]);
+    invalid_input surface "masc_board_post_get" (exact (Board.Comment_id.to_string later.Board.id));
     let after = read surface "masc_board_post_get"
       (`Assoc ["post_id", `String id; "after_comment_id", `String comment_id]) in
     check bool "nothing follows the snapshot's newest comment" true
@@ -528,15 +534,43 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
      invalid request: the source is the submitted bytes and did not change. *)
   let threaded = post ~author:"producer" ~visibility:Board.Internal ~meta_json:metadata "Large threaded source" in
   let threaded_id = Board.Post_id.to_string threaded.id in
-  List.iter (fun content ->
-    ignore (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:threaded_id
-      ~author:"producer" ~content ~ttl_hours:0 () |> require "thread comment"))
+  let add_evidence content =
+    Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:threaded_id
+      ~author:"producer" ~content ~ttl_hours:0 () |> require "thread comment" in
+  List.iter (fun content -> ignore (add_evidence content))
     ["First evidence"; "Second evidence"; "Third evidence"];
   let threaded_surface = VAT.create ~config ~producer:"producer"
     ~submitted_evidence:(capture config (Evidence.Task_producer "producer") [board_ref threaded])
     |> require "threaded snapshot surface" in
   let selected = `Assoc ["post_id", `String threaded_id; "comment_offset", `Int 0; "comment_limit", `Int 2] in
   let bare _ cursor = `Assoc ["post_id", `String threaded_id; "cursor", cursor] in
+  (* Resolve the order in the submitted thread, including ties in creation time. *)
+  let pair, _ = reconstruct ~follow:bare threaded_surface "masc_board_post_get" selected in
+  let first_evidence, second_evidence = match member "comments" pair with
+    | `List [a; b] -> a, b
+    | _ -> fail "the submitted selection did not return two comments" in
+  let exact comment =
+    `Assoc ["post_id", `String threaded_id; "comment_id", member "id" comment] in
+  let chosen, exact_cursor =
+    reconstruct ~follow:bare threaded_surface "masc_board_post_get" (exact second_evidence) in
+  check bool "an exact selection survives every source chunk" true
+    (member "comments" chosen = `List [second_evidence]);
+  let selected_id = member "id" second_evidence in
+  check bool "the cursor carries the requested id" true
+    (member "select" exact_cursor = `Assoc ["comment_id", selected_id]);
+  invalid_input threaded_surface "masc_board_post_get" (cursor_args (exact first_evidence) exact_cursor);
+  invalid_input threaded_surface "masc_board_post_get"
+    (cursor_args (`Assoc ["post_id", `String threaded_id;
+                          "after_comment_id", selected_id; "comment_limit", `Int 1]) exact_cursor);
+  (* The page bytes are identical. Only the selection tells the requests apart. *)
+  let following = `Assoc ["post_id", `String threaded_id;
+                          "after_comment_id", member "id" first_evidence; "comment_limit", `Int 1] in
+  let same_reply, following_cursor = reconstruct threaded_surface "masc_board_post_get" following in
+  check bool "two selections return identical source bytes" true (same_reply = chosen);
+  invalid_input threaded_surface "masc_board_post_get" (cursor_args following exact_cursor);
+  invalid_input threaded_surface "masc_board_post_get"
+    (cursor_args (exact second_evidence) following_cursor);
+  ignore (reconstruct threaded_surface "masc_board_post_get" (exact second_evidence));
   let without_select = function
     | `Assoc fields -> `Assoc (List.filter (fun (name, _) -> not (String.equal name "select")) fields)
     | other -> other in
@@ -548,7 +582,6 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   check (list string) "the carried selection is the call's comment arguments"
     ["comment_limit"; "comment_offset"]
     (cursor |> member "select" |> keys |> List.sort String.compare);
-  ignore (reconstruct ~follow:bare threaded_surface "masc_board_post_get" selected);
   ignore (reconstruct threaded_surface "masc_board_post_get" selected);
   (* A cursor from before selections were carried is continued by the call's
      own arguments, as it always was. *)
@@ -732,6 +765,108 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
   check string "a carried artifact is served from the record" "SMALL_BODY_9a0f"
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
+let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
+  let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> require "valid PNG" in
+  let store = Attachment_store.create ~base_path:config.base_path in
+  let image = Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"producer" ~retention:Attachment_store.Durable store ~bytes:png
+    |> require "stored PNG" in
+  let truncated = Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"producer" ~retention:Attachment_store.Durable store
+      ~bytes:(String.sub png 0 (String.length png - 12))
+    |> require "stored truncated PNG" in
+  let image_post = Board_dispatch.create_post ~author:"producer"
+      ~content:"Image proof" ~post_kind:Board.System_post ~visibility:Board.Internal
+      ~attachment_ids:[image.id; truncated.id] ~ttl_hours:0 ()
+    |> require "post with image" in
+  let empty_post = post ~author:"producer" ~visibility:Board.Internal "Other thread" in
+  let image_ref (p : Board.post) =
+    "board-image:" ^ Board.Post_id.to_string p.id ^ ":" ^ image.id in
+  let submit goal_id refs =
+    let ctx : Tool_workspace.context = {config; agent_name="producer"} in
+    Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
+      ~args:(`Assoc ["goal_id", `String goal_id; "action", `String "request_complete";
+        "evidence_refs", `List (List.map (fun ref_ -> `String ref_) refs)])
+    |> Option.get in
+  let make_goal title =
+    let goal, _, _ = Goal_store.upsert_goal_with_events
+        ~actor:(Goal_event_row.Person "test") config ~title
+        ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" ()
+      |> require "Goal" in goal.id in
+  let record goal_id = Goal_verification.get_record_authoritative config ~goal_id
+    |> require "Goal record" |> Option.get in
+  let complete = function
+    | Tool_result.Completed _ -> ()
+    | result -> fail (Tool_result.message result) in
+  let goal_id = make_goal "Selected image proof" in
+  let refs = [board_ref image_post; image_ref image_post] in
+  complete (submit goal_id refs);
+  let captured = record goal_id in
+  let request_id = match captured.completion with
+    | Goal_verification.Proof_pending {request_id; _} -> request_id
+    | _ -> fail "proof did not enter pending state" in
+  (match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (restored captured.submitted_evidence) with
+   | [Store.Evidence_artifact_binary {reference; bytes; body; _} as item] ->
+     check string "exact image locator" (image_ref image_post) reference;
+     check int "exact byte count" (String.length png) bytes;
+     check (option string) "body is owned by this proof request"
+       (Some ("evidence/" ^ request_id ^ "/0.bin")) body;
+     check string "stored original bytes" png
+       (Store.read_binary_body_base64 ~base_path:config.base_path item
+        |> require "filed image" |> Base64.decode_exn)
+   | _ -> fail "expected exactly one filed image");
+  complete (submit goal_id (List.rev refs));
+  check bool "repeat retains the original capture" true (captured = record goal_id);
+  let other = make_goal "Unselected image proof" in
+  (match submit other [board_ref empty_post; image_ref empty_post] with
+   | Tool_result.Failed _ -> ()
+   | _ -> fail "an image outside the submitted thread was accepted");
+  let primary = Goal_verification.verifications_path config in
+  let evidence_dir = Filename.concat (Common.masc_dir_from_base_path
+      ~base_path:config.base_path) "evidence" in
+  let filed_requests () = Sys.readdir evidence_dir |> Array.to_list |> List.sort String.compare in
+  let before = filed_requests () in
+  let truncated_ref = "board-image:" ^ Board.Post_id.to_string image_post.id ^ ":" ^ truncated.id in
+  (match submit other (truncated_ref :: refs) with
+   | Tool_result.Failed _ as result ->
+     check bool "refusal names the truncated image" true
+       (Astring.String.is_infix ~affix:truncated_ref (Tool_result.message result))
+   | _ -> fail "a truncated PNG was accepted");
+  check (list string) "malformed input wrote no image bodies" before (filed_requests ());
+  check bool "malformed input wrote no proof record" true
+    (Goal_verification.get_record_authoritative config ~goal_id:other
+     |> require "uncommitted proof record" |> Option.is_none);
+  let block_write path f =
+    let stage = Filename.concat (Filename.dirname path)
+        (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0) in
+    Unix.mkdir stage 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir stage) f in
+  block_write primary (fun () ->
+    match submit other refs with
+    | Tool_result.Failed _ as result ->
+      check bool "request reached the failing primary write" true
+        (Astring.String.is_infix ~affix:"backend_set failed" (Tool_result.message result))
+    | _ -> fail "a failed primary write recorded a new request");
+  check (list string) "uncommitted snapshot removed" before (filed_requests ());
+  check bool "prior proof unchanged" true (captured = record goal_id);
+  check (option string) "Board original unchanged" (Some png)
+    (Attachment_store.get_bytes_by_sha256 store ~sha256:(Agent_core_sha256.digest_string png)
+     |> require "Board original");
+  let mirror = primary ^ ".last-good" in
+  let with_mirror_failure = make_goal "Image proof with unavailable recovery mirror" in
+  block_write mirror (fun () -> complete (submit with_mirror_failure refs));
+  (match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+      (record with_mirror_failure).submitted_evidence with
+   | Some item -> check string "primary commit keeps the image after mirror failure" png
+       (Store.read_binary_body_base64 ~base_path:config.base_path item
+        |> require "committed image" |> Base64.decode_exn)
+   | None -> fail "the primary commit did not retain the image manifest");
+  complete (submit other [board_ref image_post]);
+  check bool "another proof holds no unselected binary" false
+    (List.exists (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (record other).submitted_evidence))
+
 let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task and Goal submission preserve exact prior committed state" `Quick test_task_sources_preserve_committed_state;
   test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
@@ -739,6 +874,7 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
+  test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;

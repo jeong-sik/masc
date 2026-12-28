@@ -147,12 +147,13 @@ let board_error = function
   | (Board.Comment_not_found _ | Board.Already_exists _ | Board.Already_voted _) as error ->
     Source_unavailable (Board_tool.board_error_to_string error)
 
-let capture_board ~config ~authority ~post_id =
+let capture_board ~config ~authority ~on_board ~post_id =
   let* () = require_workspace config in
   let* () = Board_dispatch.require_persisted_sources_readable () |> Result.map_error board_error in
   let* post, comments = Board_dispatch.get_post_and_comments_unchecked ~post_id
     |> Result.map_error board_error in
   let* () = require_visible authority post in
+  on_board post_id post comments;
   Ok (`Assoc ["source", `String "board"; "post", Board.post_to_yojson post;
     "comments", `List (List.map Board.comment_to_yojson comments)])
 
@@ -170,7 +171,7 @@ let capture_task ~(backlog : Masc_domain.backlog) ~task_id =
   | _ -> Error (Storage_failed "primary backlog contains duplicate referenced Task identities")
 
 (* Captured once before the request commit; never capture on verifier read. *)
-let capture ~config ~authority ~references =
+let capture_sources ~config ~authority ~on_board ~references =
   let observe source_reference read =
     protect read |> Result.map_error (fun cause -> { source_reference; cause }) in
   let references = List.sort_uniq String.compare references in
@@ -186,7 +187,7 @@ let capture ~config ~authority ~references =
     else Ok None) in
   let capture_one reference () =
     let* source = match Store.collaboration_reference reference with
-      | Some (Store.Board_source, post_id) -> capture_board ~config ~authority ~post_id
+      | Some (Store.Board_source, post_id) -> capture_board ~config ~authority ~on_board ~post_id
       | Some (Store.Task_source, task_id) ->
         (match primary with
          | Some backlog -> capture_task ~backlog ~task_id
@@ -205,6 +206,85 @@ let capture ~config ~authority ~references =
       let* item = observe (Some reference) (capture_one reference) in
       collect (item :: items) rest in
   collect [] references
+
+let capture ~config ~authority ~references =
+  capture_sources ~config ~authority ~on_board:(fun _ _ _ -> ()) ~references
+
+let board_image_reference reference =
+  match String.split_on_char ':' reference with
+  | [ "board-image"; post_id; attachment_id ] ->
+    (match Board.Post_id.of_string post_id, Attachment_store.parse_id attachment_id with
+     | Ok _, Ok digest -> Some (post_id, attachment_id, digest)
+     | Error _, (Ok _ | Error _) | Ok _, Error _ -> None)
+  | _ -> None
+
+let capture_goal ~config ~request_id ~references =
+  let images, sources = List.sort_uniq String.compare references
+    |> List.partition (fun reference -> Option.is_some (board_image_reference reference)) in
+  let observe reference read =
+    protect read |> Result.map_error (fun cause -> { source_reference = reference; cause }) in
+  let* () = observe None (fun () ->
+    if List.length images <= 10 then Ok ()
+    else Error (Invalid_request "a Goal proof accepts at most ten Board images")) in
+  let attached = Hashtbl.create (List.length images) in
+  let on_board post_id (post : Board.post) comments =
+    let public_comment_attachments (comment : Board.comment) =
+      match comment.audience with
+      | Some (Board.Targets _ | Board.Thread_participants) -> []
+      | None | Some (Board.Broadcast | Board.Discoverable) -> comment.attachment_ids in
+    Hashtbl.replace attached post_id
+      (post.attachment_ids @ List.concat_map public_comment_attachments comments) in
+  let* items = capture_sources ~config ~authority:Goal_workspace ~on_board ~references:sources in
+  let base_path = config.Workspace.base_path in
+  let store = Attachment_store.create ~base_path in
+  let read reference =
+    let* post_id, attachment_id, sha256 = Option.to_result (board_image_reference reference)
+        ~none:(Invalid_request "invalid Board image reference") in
+    let* attached_ids = Option.to_result (Hashtbl.find_opt attached post_id)
+        ~none:(Invalid_request "submit the matching board: reference with its image") in
+    let* () = if List.mem attachment_id attached_ids then Ok ()
+      else Error (Access_denied "image is outside the submitted Board source") in
+    let storage result =
+      Result.map_error (fun _ -> Storage_failed "could not read the Board image") result in
+    let* meta = Attachment_store.get_meta_by_sha256 store ~sha256 |> storage in
+    let* meta = Option.to_result meta ~none:(Source_unavailable "Board image is missing") in
+    let* readable = Attachment_store.readable_by store ~readers:[] meta |> storage in
+    let* () = if readable && meta.retention = Attachment_store.Durable then Ok ()
+      else Error (Access_denied "Goal proofs require a durable Board attachment") in
+    let* () = if meta.bytes > 0 && meta.bytes <= Tool_shard_limits.verification_evidence_max_bytes
+      then Ok () else Error (Invalid_request "Board image exceeds the evidence byte limit") in
+    let* data = Attachment_store.get_bytes_by_sha256 store ~sha256 |> storage in
+    let* data = Option.to_result data ~none:(Source_unavailable "Board image is missing") in
+    let* format =
+      let detected = Option.map Attachment_store.mime_to_string (Keeper_raster_payload.detect data) in
+      let extension = match detected with
+        | Some "image/png" -> Some "png"
+        | Some "image/jpeg" -> Some "jpeg"
+        | Some _ | None -> None in
+      Option.to_result (Option.bind extension Store.binary_format_of_string)
+        ~none:(Invalid_request "Goal proof images require PNG or JPEG originals") in
+    Ok (reference, data, meta.bytes, sha256, format) in
+  let rec read_all captured = function
+    | [] -> Ok (List.rev captured)
+    | reference :: rest ->
+      let* image = observe (Some reference) (fun () -> read reference) in
+      read_all (image :: captured) rest in
+  let* captured = read_all [] images in
+  let persisted = observe None (fun () ->
+    let rec persist index acc = function
+      | [] -> Ok (List.rev acc)
+      | (reference, data, bytes, sha256, format) :: rest ->
+        let* body = match Store.persist_binary_body ~base_path ~request_id ~index data with
+          | Some _ as path -> Ok path
+          | None -> Error (Storage_failed "could not file the Goal image body") in
+        let item = Store.Evidence_artifact_binary { reference; bytes; sha256; format; body } in
+        persist (index + 1) (item :: acc) rest in
+    persist 0 [] captured) in
+  match persisted with
+  | Ok images -> Ok (items @ images)
+  | Error _ as error ->
+    ignore (Store.delete_filed_bodies ~base_path ~request_id);
+    error
 
 let submitted_source ~submitted_evidence reference =
   let contents = List.filter_map (function
@@ -270,9 +350,10 @@ let read_board ~submitted_evidence ~args = protect (fun () ->
        | Board.Comment_page.Offset_out_of_range { requested; total } ->
          Error (Invalid_request (Printf.sprintf
            "comment_offset %d names no comment: the submitted thread has %d" requested total))
-       | Board.Comment_page.Comment_not_found { comment_id; total } ->
+       | Board.Comment_page.Comment_not_found { anchor; comment_id; total } ->
          Error (Invalid_request (Printf.sprintf
-           "after_comment_id %s names no comment: the submitted thread has %d"
+           "%s %s names no comment: the submitted thread has %d"
+           (Board.Comment_page.anchor_name anchor)
            (Board.Comment_id.to_string comment_id) total))
        | Board.Comment_page.Page page ->
          page_source ~args ~select:(Some select) (`Assoc ["source", `String "board"; "post", post;

@@ -1365,6 +1365,14 @@ let test_execute_descriptor_validates_process_forms () =
 
 let test_masc_board_post_get_paging_schema () =
   let get_schema = required_masc_board_schema "masc_board_post_get" in
+  List.iter
+    (fun field ->
+       let open Yojson.Safe.Util in
+       let property = get_schema.input_schema |> member "properties" |> member field in
+       Alcotest.(check string) (field ^ " takes a Board comment id")
+         Board_types.Comment_id.json_schema_pattern
+         (property |> member "pattern" |> to_string))
+    [ "comment_id"; "after_comment_id" ];
   Alcotest.(check (option int))
     "masc_board_post_get offset minimum"
     (Some 0)
@@ -1385,11 +1393,8 @@ let test_masc_board_post_get_paging_schema () =
     "masc_board_post_get tail maximum"
     (Some Board_types.Limits.max_comment_page_limit)
     (schema_property_int get_schema.input_schema "comment_tail" "maximum");
-  (* #39448: comment_offset and comment_limit are mutually exclusive with
-     comment_tail and after_comment_id, so a client that filled a declared
-     [default] would send a value that conflicts with the argument the caller
-     chose. The server applies the default itself; the schema must not invite
-     the client to send one. *)
+  (* Client defaults for either field would conflict with an exact comment
+     and a tail count. The server applies defaults after parsing the request. *)
   Alcotest.(check (option int))
     "masc_board_post_get offset has no machine-readable default"
     None

@@ -1,7 +1,7 @@
 (test
  (name test_radio_store)
  (modules test_radio_store radio_break_cases radio_break_delivery_cases radio_relief_cases
-  radio_recipient_cases radio_assignment_cases radio_script_cases radio_newsroom_cases
+  radio_recipient_cases radio_assignment_cases radio_script_cases radio_invitation_cases radio_newsroom_cases
   radio_desk_fixture radio_curation_cases radio_editor_cases radio_aircheck_cases radio_recap_cases)
  (libraries alcotest eio eio.mock otoml sqlite3 unix yojson masc.addon_database masc.radio_calls masc.radio_calls_laws
   masc.radio_newsroom masc.radio_schedule_laws masc.radio_station masc.radio_store))

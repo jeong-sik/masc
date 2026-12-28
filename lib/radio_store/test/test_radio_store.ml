@@ -606,6 +606,10 @@ let () =
           using state (Radio_curation_cases.reissue ~home:state first));
         case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
           using state (Radio_curation_cases.recommend ~home:state)) ];
+      "invitation", [
+        station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
+        station "a receipt survives a disconnect, not a speaker change" Radio_invitation_cases.answer;
+        station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;

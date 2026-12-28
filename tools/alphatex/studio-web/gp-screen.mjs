@@ -1,9 +1,11 @@
+import { scoreDesign } from './gp-design-panel.mjs'
+
 // These settings are local to an editing window. A visible part can be
 // muted, a hidden one can still sound, and neither choice edits a GP file.
 const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
 const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
-  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth' })
+  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth', design: false })
 const option = (value, label) => {
   const item = document.createElement('option')
   item.value = String(value)
@@ -40,15 +42,20 @@ function needsGuide(staff) {
   return staff.bars.some(bar => bar.isMultiVoice || bar.voices[0]?.beats.some(beat => beat.notes.length > 1))
 }
 
-function displayNotation(engine, source, tracks, profile) {
+function displayNotation(engine, source, tracks, profile, expandRests) {
   const visible = tracks.flatMap(i => source.tracks[i].staves)
   const guides = new Set(profile === 'score-tab' ? visible.filter(needsGuide) : [])
-  if (!guides.size && visible.every(staff => showsStaff(staff, profile))) return { score: source, guided: false }
+  if (!expandRests && !guides.size && visible.every(staff => showsStaff(staff, profile)))
+    return { score: source, guided: false }
 
   // A filtered-out staff needs a fallback. Keep all GP indices intact and
   // apply both the fallback and any editing guides to a single display copy.
   const converter = engine.model.JsonConverter
   const score = converter.jsObjectToScore(converter.scoreToJsObject(source), new engine.Settings())
+  if (expandRests) {
+    score.stylesheet.multiTrackMultiBarRest = false
+    score.stylesheet.perTrackMultiBarRest = new Set()
+  }
   for (const i of tracks) for (const [index, staff] of score.tracks[i].staves.entries()) {
     const original = source.tracks[i].staves[index]
     if (profile === 'score-tab' && showsStaff(original, profile)) {
@@ -68,9 +75,14 @@ export function screenView(engine, current, index, profile, options, cache = {})
   // Zoom, layout and theme redraws can reuse this window's last projection.
   // A fresh score (also after undo), filter or part selection replaces it.
   const source = current.score
-  if (cache.source !== source || cache.profile !== profile || cache.tracks.length !== tracks.length ||
+  // The file counts written measures. A combined rest occupies one
+  // renderer column, so expand it on this projection before applying counts.
+  const expandRests = !horizontal && options.layout === 'source' && (tracks.length > 1
+    ? source.stylesheet.multiTrackMultiBarRest : source.stylesheet.perTrackMultiBarRest?.has(index) === true)
+  if (cache.source !== source || cache.profile !== profile || cache.expandRests !== expandRests ||
+      cache.tracks.length !== tracks.length ||
       tracks.some((track, i) => track !== cache.tracks[i]))
-    Object.assign(cache, { source, profile, tracks, ...displayNotation(engine, source, tracks, profile) })
+    Object.assign(cache, { source, profile, tracks, expandRests, ...displayNotation(engine, source, tracks, profile, expandRests) })
   const { score, guided } = cache
   return {
     tracks, score, guided, follow: options.follow, cursor: options.cursor,
@@ -87,8 +99,9 @@ export function screenView(engine, current, index, profile, options, cache = {})
   }
 }
 
-export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit, reading }) {
+export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit, reading, apply }) {
   let state = defaults()
+  const design = scoreDesign({ current, commit, apply, fail })
   const notation = {}
   const file = ui.profile.querySelector('[value="score-tab"]')
   const fileLabel = file.textContent, profileHint = ui.profile.title
@@ -99,6 +112,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     try {
       if (!commit()) return
       state = { ...state, ...patch }
+      if (state.layout !== 'source' || state.flow !== 'page') state.design = false
       redraw(move)
     } catch (error) {
       state = before
@@ -110,6 +124,12 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     const next = zooms[zooms.indexOf(state.zoom) + delta]
     if (next) update({ zoom: next })
   }
+  function exitDesign() {
+    if (!state.design) return false
+    update({ design: false })
+    return true
+  }
+  ui.finishDesign.onclick = exitDesign
   zoom.onchange = () => update({ zoom: Number(zoom.value) })
   zoom.value = String(state.zoom)
   function focus(on) {
@@ -144,6 +164,9 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       state.chosen = new Set(screenTracks(ids, pos.track, state).map(i => ids[i]))
     }
     const view = screenView(engine, snapshot, pos.track, profile, state, notation)
+    ui.finishDesign.hidden = !state.design
+    if (state.design) view.decorate = design.overlay(view.tracks)
+    else design.stop()
     const label = view.guided ? fileLabel + ' · 편집용 오선보' : fileLabel
     if (file.textContent !== label) file.textContent = label
     ui.profile.title = view.guided
@@ -160,6 +183,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     host.innerHTML = `
       <fieldset>
         <legend>악보 보기</legend>
+        <button data-view="design" aria-pressed="false">마디 폭과 단 편집</button>
         <label>배치<select data-view="flow"><option value="page">여러 단으로 보기</option><option value="row">가로 한 줄</option></select></label>
         <label>한 단의 마디 수<select data-view="layout"></select></label>
         <label>TAB 리듬<select data-view="tabRhythm">
@@ -177,6 +201,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
         <button data-view="in" aria-label="악보 확대">＋</button>
         <button data-view="reset">보기 초기화</button>
       </fieldset>
+      <fieldset data-design="panel" hidden></fieldset>
       <fieldset>
         <legend>화면에 보일 트랙</legend>
         <button data-view="active">현재 트랙</button><button data-view="all">총보</button>
@@ -184,6 +209,16 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
         <p>표시할 트랙을 고릅니다. 소리는 믹서에서 바꿉니다.</p>
       </fieldset>`
     const el = key => host.querySelector('[data-view="' + key + '"]')
+    el('design').setAttribute('aria-pressed', String(state.design))
+    el('design').textContent = state.design ? '조판 마치기' : '마디 폭과 단 편집'
+    el('design').onclick = () => update({ design: !state.design, flow: 'page', layout: 'source' })
+    if (state.design) {
+      const panel = host.querySelector('[data-design="panel"]')
+      panel.hidden = false
+      design.panel(panel, [...shown], pos.bar)
+      panel.querySelector('legend').after(el('design'))
+      host.prepend(panel)
+    }
     el('layout').replaceChildren(...barsPerLine.map(n =>
       option(n, n === 'auto' ? '폭에 맞춤' : n === 'source' ? '파일에 지정한 배치' : n + '마디')))
     el('layout').disabled = state.flow === 'row'
@@ -226,5 +261,5 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     if (prior) el(prior)?.focus({ preventScroll: true })
     host.scrollTop = scroll
   }
-  return { draw, handle, exitFocus, tracks, plan }
+  return { draw, handle, exitFocus, exitDesign, tracks, plan }
 }

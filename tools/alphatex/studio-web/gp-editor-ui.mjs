@@ -26,6 +26,7 @@ export function shell(host) {
       <button data-gp="commands" title="악보 명령 검색과 단축키 설정 (?)" aria-haspopup="dialog" aria-keyshortcuts="Control+E Meta+E">명령</button>
       <select data-gp="zoom" aria-label="악보 확대율"></select>
       <button data-gp="focus" aria-pressed="false">악보만</button>
+      <button data-gp="finishDesign" hidden>조판 마치기</button>
       <button data-gp="play">처음부터 재생</button>
       <div class="ms-gp-transport" data-gp="transport"></div>
       <button data-gp="repeat">마디 반복</button>

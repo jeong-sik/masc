@@ -94,7 +94,7 @@ export function renderWithBreaks(engine, copy, settings, options, render) {
   const active = [...requested, ...keep].some(i => i >= first && i < last)
   // A compressed run of empty measures can hide a simile or requested
   // boundary and counts as one bar towards the specified bars per system.
-  if (explicit || active || markedRest) {
+  if (layout !== 'auto' || active || markedRest) {
     copy.stylesheet.multiTrackMultiBarRest = false
     copy.stylesheet.perTrackMultiBarRest = new Set()
   }

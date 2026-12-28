@@ -129,6 +129,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     view = plan(pos, profile)
     bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
     beats = points
+    view.decorate?.(host, bars, beats)
     beatPosition = beatPositions(beats)
     markers = []
     selectBar = marker(host, 'ms-gp-selected-bar')

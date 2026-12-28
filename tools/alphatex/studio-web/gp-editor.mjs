@@ -81,7 +81,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
   const screen = scoreScreen(ui, dialog, {
-    engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit,
+    engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit, apply,
     reading(on) { panels.reading(on) },
     redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, true),
   })
@@ -146,7 +146,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.overview.inert = ui.palette.inert = ui.transport.inert = pending
     ui.showInspector.disabled = ui.showOverview.disabled = ui.showPalette.disabled = pending
     ui.scales.inert = pending
-    ui.zoom.disabled = ui.focus.disabled = pending
+    ui.zoom.disabled = ui.focus.disabled = ui.finishDesign.disabled = pending
     for (const panel of Object.values(lower)) panel.inert = pending
     dialog.setAttribute('aria-busy', String(pending))
   }
@@ -493,7 +493,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else report('')
   }
   ui.close.onclick = leave
-  dialog.oncancel = event => { event.preventDefault(); if (!screen.exitFocus()) leave() }
+  dialog.oncancel = event => {
+    event.preventDefault()
+    if (!pending && !screen.exitFocus() && !screen.exitDesign()) leave()
+  }
   dialog.onclose = dispose
   dialog.onkeydown = event => {
     event.stopPropagation()

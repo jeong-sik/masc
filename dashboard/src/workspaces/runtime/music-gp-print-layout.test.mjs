@@ -52,6 +52,19 @@ it('applies forced and protected bar lines to both staves and makes no edit to t
   expect(snapshot(score)).toEqual(before)
 })
 
+it('counts each written rest in saved part and ensemble layouts, including excerpts', () => {
+  const score = scoreOf(8, [2, 3, 4, 5, 6])
+  score.stylesheet.perTrackMultiBarRest = new Set([0])
+  score.stylesheet.multiTrackMultiBarRest = true
+  score.tracks[0].systemsLayout = [2, 3, 3]
+  score.systemsLayout = [3, 3, 2]
+  const before = snapshot(score)
+  expect(systems(print(score, { layout: 'source' }).pages)).toEqual([[1, 2], [3, 5], [6, 8]])
+  expect(systems(print(score, { tracks: [0, 1], layout: 'source', first: 2, last: 7 }).pages))
+    .toEqual([[2, 3], [4, 6], [7, 7]])
+  expect(snapshot(score)).toEqual(before)
+})
+
 it('prints an excerpt only when it includes the originals of every selected one-bar repeat', () => {
   const score = scoreOf(6, [3, 4]), staff = score.tracks[0].staves[0]
   for (const bar of [2, 3]) staff.bars[bar].simileMark = engine.model.SimileMark.Simple

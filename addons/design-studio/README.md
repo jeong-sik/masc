@@ -171,6 +171,13 @@ operator also lets Keepers in to a design, and leaves words at a place of a
 picture. `design_read` tells them to the Keepers of the design, each with the
 element that lies there, until the operator takes them away.
 
+## Sharing an interaction
+
+Use `design_flow` to save a named sequence of interactions and step comments for a numbered draft.
+Read the revisions with `design_read` and `"what":"flows"`. A Keeper needs access to the design
+to read or revise them. A release excludes these records. A JSON file exported separately from
+the board includes the comments. See the [example and file format](guide.md).
+
 ## What goes out
 
 A release, such as `slow-bread@1.0.0`, is one tar that needs nothing of the

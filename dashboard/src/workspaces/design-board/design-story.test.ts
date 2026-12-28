@@ -206,8 +206,8 @@ it('saves a release under its name when all of its bytes are here', async () => 
 })
 
 const markup = '<img src="https://example.org/tracker" alt="불러오지 않음"><h1>새벽 vs 노을</h1>'
-async function openFiles() {
-  const html = new TextEncoder().encode(markup)
+async function publish(version: string, draft: number, title: string) {
+  const html = new TextEncoder().encode(title)
   const binary = Uint8Array.of(0, 255, 2)
   const bytes = Uint8Array.of(9, ...html, 0, ...binary, 0)
   const tar = await sha256(bytes)
@@ -216,13 +216,25 @@ async function openFiles() {
     { path: 'icon.png', from: html.length + 2, bytes: binary.length, sha: await sha256(binary), text: false },
   ]
   files.set(tar, { type: 'application/x-tar', bytes, entries })
-  bread.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar, bytes: bytes.length }]
+  const release = { version, draft, kind: draft === 1 ? 'first' : 'patch', at: START + 90 + draft, who: 'bakery', chosen: null, tar, bytes: bytes.length }
+  bread.releases = [release, ...(bread.releases ?? [])]
+  return { tar, bytes, binary }
+}
+
+async function openFiles() {
+  const old = await publish('1.0.0', 1, markup)
   await openStory()
-  fireEvent.click(screen.getByRole('button', { name: '파일 보기' }))
+  openVersion('1.0.0')
   const dialog = within(await screen.findByRole('dialog', { name: '1.0.0 파일' }))
   const select = await dialog.findByRole('combobox', { name: '파일 선택' })
   const choose = (value: string) => fireEvent.change(select, { target: { value } })
-  return { tar, dialog, choose, bytes, binary }
+  return { ...old, dialog, choose }
+}
+
+function openVersion(name: string) {
+  const release = screen.getByRole('heading', { name }).closest('li')
+  if (!release) throw new Error('Missing release in design history')
+  fireEvent.click(within(release).getByRole('button', { name: '파일 보기' }))
 }
 
 it('shows multipart markup as text, saves binary bytes on their own and retires both links', async () => {
@@ -244,8 +256,7 @@ it('shows multipart markup as text, saves binary bytes on their own and retires 
   expect(revoke).toHaveBeenCalledWith('blob:file2')
 })
 
-it('discards a superseded read and refuses changed contents before showing a link', async () => {
-  const { dialog, choose, bytes, tar } = await openFiles()
+function pauseFirstPiece(tar: string) {
   let resume: (() => void) | undefined
   between = (path, body) => {
     if (path !== '/api/v1/lane-addons/operator') return
@@ -253,12 +264,41 @@ it('discards a superseded read and refuses changed contents before showing a lin
     if (action.sha !== tar || action.from !== 1) return
     return new Promise(resolve => { resume = () => resolve(undefined) })
   }
+  return async () => {
+    await waitFor(() => expect(resume).toBeDefined())
+    if (!resume) throw new Error('The file was not requested')
+    return resume
+  }
+}
+
+it('keeps the same path in another release independent of a late reply after closing', async () => {
+  const latest = '<h1>새 일정</h1>'
+  await publish('1.0.1', 2, latest)
+  const { dialog, choose, tar } = await openFiles()
+  const paused = pauseFirstPiece(tar)
   const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
   choose('components/Title.html')
-  await waitFor(() => expect(resume).toBeDefined())
+  const resume = await paused()
+  fireEvent.click(dialog.getByRole('button', { name: '닫기' }))
+  openVersion('1.0.1')
+  const next = within(await screen.findByRole('dialog', { name: '1.0.1 파일' }))
+  resume()
+  fireEvent.change(await next.findByRole('combobox'), { target: { value: 'components/Title.html' } })
+  await next.findByRole('link')
+  expect(next.getByText(latest).textContent).toBe(latest)
+  expect(make).toHaveBeenCalledTimes(1)
+  expect(await (make.mock.calls[0]![0] as Blob).text()).toBe(latest)
+})
+
+it('discards a superseded read and refuses changed contents before showing a link', async () => {
+  const { dialog, choose, bytes, tar } = await openFiles()
+  const paused = pauseFirstPiece(tar)
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
+  choose('components/Title.html')
+  const resume = await paused()
   bytes[bytes.length - 2] = 9
   choose('icon.png')
-  resume?.()
+  resume()
   await dialog.findByRole('alert')
   expect(dialog.queryByRole('link')).toBeNull()
   expect(make).not.toHaveBeenCalled()

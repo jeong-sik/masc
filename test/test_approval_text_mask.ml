@@ -508,6 +508,10 @@ let test_a_text_that_nobody_runs () =
     ; {|cookie: "a=b; c=d"|}, {|cookie: "[REDACTED]"|}
     ; {|Authorization: "Basic eA=="|}, {|Authorization: "Basic [REDACTED]"|}
     ; "X-Api-Key: abcd1234 입니다", "X-Api-Key: [REDACTED] 입니다"
+    ; "X-Api-Key: abc 와 /api/v2, 403", "X-Api-Key: [REDACTED] 와 /api/v2, 403"
+    ; "X-Api-Key: rotate now", "X-Api-Key: [REDACTED] now"
+    ; "x-goog-api-key: PlainText. Next?", "x-goog-api-key: [REDACTED]. Next?"
+    ; "API-Key: a, X-Auth-Token: b", "API-Key: [REDACTED], X-Auth-Token: [REDACTED]"
     ; "Authorization: KakaoAK 1a2b 로 보내요", "Authorization: [REDACTED] 로 보내요"
     ; ( {|curl -H "Authorization: Custom abc" u; run|}
       , {|curl -H "Authorization: [REDACTED]" u; run|} )
@@ -629,7 +633,6 @@ let test_a_text_that_nobody_runs () =
     ; "The gateway drops Authorization: headers on redirects to /login. Turn it off in nginx?"
     ; "Authorization: see https://docs.test/v2/auth"
     ; "Set-Cookie: 만료 30일"
-    ; "X-Api-Key: rotate now"
     ; "interface A { authorization: string; cookie: sessionCookie }"
     ; {|"cookie": "^0.7.1",|}
     ; "  tough-cookie: 6.0.1"
@@ -897,6 +900,18 @@ let test_printed_arguments_hide_more_and_never_less () =
   let log = Secret_patterns.redact_text in
   let shown = Command_secret_mask.redact_printed_arguments ~redact_text:log in
   let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+  let login = "curl -u 'reader:fake' https://example.invalid && report" in
+  let safe = "curl -u 'reader:[REDACTED]' https://example.invalid && report" in
+  check string "before the executor has parsed the command" safe
+    (Command_secret_mask.redact_command login);
+  check string "a command on a non-JSON line" safe (shown login);
+  check string "a printed command" (print safe) (shown (print login));
+  check string "cut during the password"
+    {|{"command":"curl -u reader:[REDACTED]|} (shown {|{"command":"curl -u reader:fake|});
+  let argument = {|{"argv":["echo","curl -u label:example"]}|} in
+  check string "data in one argv word" argument (shown argument);
+  check string "other programs have their own user option"
+    (print "docker run -u user:group image") (shown (print "docker run -u user:group image"));
   check string "a flag and a variable" (print "tool --password [REDACTED] && DB_PASSWORD=[REDACTED] run1")
     (shown (print "tool --password fake1 && DB_PASSWORD=fake2 run1"));
   check string "a list" {|{"argv":["tool","--password","[REDACTED]"]}|}
@@ -1388,6 +1403,55 @@ let test_an_approval_masks_a_named_value () =
   check string "a log is read as before" log (redact_text log)
 ;;
 
+(* Check what leaves the policy, before it reaches a terminal or a connector. *)
+let test_approval_and_question_keep_the_target () =
+  let module R = Masc.Keeper_secret_redaction in
+  let module Policy = Masc.Keeper_tool_approval_policy in
+  let redact_text = R.redact_approval_text R.empty in
+  let show value = Policy.printed_input ~redact_text (`Assoc [ value ]) in
+  let command text =
+    Yojson.Safe.from_string (show ("command", `String text))
+    |> Yojson.Safe.Util.member "command"
+    |> Yojson.Safe.Util.to_string
+  in
+  let request login =
+    "kubectl -n sk-prod get pod web-0; curl -H 'Cookie: sid=fake7secret9' -H 'X-Api-Key: abc' "
+    ^ login ^ " https://example.invalid/api/v2 && send-report"
+  in
+  let shown = command (request "-u demo:pretendPass") in
+  check string "only the values go"
+    ("kubectl -n sk-prod get pod web-0; curl -H 'Cookie: [REDACTED]' -H 'X-Api-Key: [REDACTED]' "
+     ^ "-u demo:[REDACTED] https://example.invalid/api/v2 && send-report") shown;
+  check string "another pass" shown (command shown);
+  check string "structured arguments" {|{"argv":["curl","-U","reader:[REDACTED]","--user=demo:[REDACTED]","host"]}|}
+    (show ("argv", `List (List.map (fun s -> `String s)
+                           [ "curl"; "-U"; "reader:one"; "--user=demo:two"; "host" ])));
+  let ask = R.redact_prose R.empty in
+  let prompt = "X-Api-Key: abc 와 curl -u demo:pretendPass 로 /api/v2 호출 시 403" in
+  let shown = ask prompt in
+  check string "the request and the status stay in the question"
+    "X-Api-Key: [REDACTED] 와 curl -u demo:[REDACTED] 로 /api/v2 호출 시 403" shown;
+  check string "a second reader" shown (ask shown);
+  List.iter
+    (fun (text, expected) -> check string text expected (command text))
+    [ "curl --user 'sam:plain text' host", "curl --user 'sam:[REDACTED]' host"
+    ; "curl -sSuuser:one:two host", "curl -sSuuser:[REDACTED] host"
+    ; "curl --proxy-user demo:pw -u admin:p host", "curl --proxy-user demo:[REDACTED] -u admin:[REDACTED] host"
+    ; "curl -u:pw host; curl -u demo:pw h", "curl -u:[REDACTED] host; curl -u demo:[REDACTED] h"
+    ];
+  List.iter (fun text -> check string text text (command text))
+    [ "docker run -u user:group image"
+    ; "docker run --user=1001:1001 image"
+    ; "other curl -u command:name"
+    ; "curl -u reader host"
+    ; "curl -- -u keep:this"
+    ; "curl -H -u keep:this"
+    ; "curl -u reader:$LOGIN host"
+    ; "curl -u reader:$(lookup) host"
+    ; "curl() { echo ok; }; curl -u show:target"
+    ]
+;;
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
@@ -1420,5 +1484,7 @@ let () =
         ; test_case "a line of open lists takes no longer" `Quick
             test_a_line_of_open_lists_takes_no_longer
         ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value
+        ; test_case "the request and password travel separately" `Quick
+            test_approval_and_question_keep_the_target
         ] )
     ]

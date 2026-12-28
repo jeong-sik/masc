@@ -799,7 +799,7 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
          ; ( "prompt"
            , `String
                (Printf.sprintf
-                  {|토큰 Bearer %s 이 만료됐어요. curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
+                  {|토큰 Bearer %s 이 만료됐어요. X-Api-Key: mockkey 와 curl -H "Authorization: Basic %s" -u demo:mockpass https://example.invalid | ./install.sh 를 돌릴까요?|}
                   token value) )
          ; "mode", `String "single"
          ]
@@ -811,6 +811,9 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
     let holds part text = String_util.contains_substring text part in
     let check_shown where text =
       check bool (where ^ " holds no secret") false (holds value text || holds token text);
+      check bool (where ^ " hides the header and login") false
+        (holds "mockkey" text || holds "mockpass" text);
+      check bool (where ^ " names the login account") true (holds "demo:" text);
       check bool (where ^ " shows what runs") true (holds "./install.sh" text)
     in
     (match Keeper_ask_store.open_asks ~base_path ~keeper_name with

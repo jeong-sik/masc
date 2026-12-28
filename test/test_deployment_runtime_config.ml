@@ -90,10 +90,24 @@ let test_seed_passes exe () = with_workspace (fun root ->
         reports output
           ("runtime.toml accepted path="
            ^ Filename.concat (Unix.realpath root) ".masc/config/runtime.toml");
+        reports output "no model is connected yet";
+        check string "preflight did not connect a model" (seed ())
+          (read (Filename.concat root ".masc/config/runtime.toml"));
         check string "the conflicting workspace is unchanged" ambient_bytes
           (read ambient_runtime)))
     [ "the shipped seed passes without a recorded workspace", "unrecorded"
     ; "the CLI workspace wins over a conflicting recorded workspace", "recorded" ])
+
+let test_named_order_must_exist exe () = with_workspace (fun root ->
+  let source = "[runtime]\ndefault = \"missing_order\"\n" in
+  write_runtime_config root source;
+  let output =
+    refuses "a missing order is not a workspace waiting for its first model"
+      (run_helper exe root [ "--allow-empty-workspace" ])
+  in
+  reports output "missing_order";
+  check string "refusal left the file alone" source
+    (read (Filename.concat root ".masc/config/runtime.toml")))
 
 (* A persistently invalid source, independent of the retired read-bound
    key. The valid shipped seed is otherwise unchanged. *)
@@ -203,15 +217,29 @@ let test_passed_over_step_refused exe () = with_workspace (fun root ->
   in
   reports output "runtime.orders.missing_then_good.steps.1.model")
 
-let unread_key_runtime_toml =
-  {|[runtime]
-default = "good"
-[runtime.orders.good]
+let declared_order =
+  {|[runtime.orders.good]
 steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 [providers.openai-responses]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com"
 [providers.openai-responses.credentials]
+|}
+
+let with_default = "[runtime]\ndefault = \"good\"\n"
+
+let test_configured_order_requires_default exe () = with_workspace (fun root ->
+  with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
+    let order = declared_order ^ "type = \"env\"\nkey = \"OPENAI_API_KEY\"\n" in
+    write_runtime_config root order;
+    ignore (refuses "a declared order requires a default" (run_helper exe root []));
+    write_runtime_config root (with_default ^ order);
+    let output = passes "an order with a usable account passes" (run_helper exe root []) in
+    check bool "the model is configured" false
+      (String_util.contains_substring output "no model is connected yet")))
+
+let unread_key_runtime_toml =
+  with_default ^ declared_order ^ {|
 type = "file"
 path = "/nowhere/no-such-key"
 |}
@@ -480,6 +508,8 @@ let () =
   run "deployment runtime config"
     ["validate-runtime-config",
      [test_case "the shipped seed passes" `Quick (test_seed_passes exe);
+      test_case "a named default order must exist even in a new workspace" `Quick
+        (test_named_order_must_exist exe);
       test_case "an escaping Skill source is refused" `Quick
         (test_invalid_source_refused exe);
       test_case "settings kept outside runtime.toml are refused" `Quick
@@ -493,6 +523,8 @@ let () =
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
+      test_case "a configured order requires a default" `Quick
+        (test_configured_order_requires_default exe);
       test_case "an account boot goes past is refused" `Quick
         (test_passed_over_account_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick

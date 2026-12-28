@@ -258,7 +258,11 @@ let test_append_turn_masks_the_secrets_of_a_command () =
           ; "argv", `List [ `String "tool"; `String "--password"; `String shown; `String "run" ]
           ; "timeout_sec", `Float 1.5
           ; "run_in_background", `Bool false
-          ; "nested", `Assoc [ "count", `Int 3; "none", `Null; "text", `String "줄 1\n\"줄 2\"" ]
+          ; "nested", `Assoc
+              [ "count", `Int 3; "none", `Null; "text", `String "줄 1\n\"줄 2\""
+              ; "cmd", `String ("curl -u reader:" ^ shown ^ " https://example.invalid && report")
+              ; "argv", `List [ `String "curl"; `String "--proxy-user"; `String ("test:" ^ shown) ]
+              ]
           ]
       in
       K.append_turn ~base_dir ~keeper_name ~user_content:"run it" ~user_attachments:[]

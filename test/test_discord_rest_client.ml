@@ -1272,6 +1272,67 @@ let test_files_request_size () =
        ~files:(tiny, List.init R.max_files_per_message (fun _ -> tiny)) ()))
 ;;
 
+let test_message_boundaries () =
+  let limit = R.message_content_limit in
+  let edited content =
+    let _, _, body = R.build_edit_request ~token:"t" ~channel_id:(sf "1")
+      ~message_id:(sf "2") ~content () in
+    Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "content" |> to_string)
+  in
+  let parts text = R.chunks text ~limit |> List.of_seq in
+  List.iter (fun cluster ->
+    let width = count_codepoints cluster in
+    let exact = String.make (limit - width) 'x' ^ cluster in
+    check (list string) "use the last slot when the cluster fits" [exact; "y"]
+      (parts (exact ^ "y"));
+    for room = 1 to width - 1 do
+      let leading = String.make (limit - room) 'x' in
+      let rest = cluster ^ "y" in
+      let text = leading ^ rest in
+      check (list string) "a complete character starts the second post" [leading; rest]
+        (parts text);
+      check string "the edit carries the first whole part" leading (edited text)
+    done)
+    [ "\u{1112}\u{1161}\u{11ab}"; "e\u{301}"; "🇰🇷"; "👩🏽\u{200d}💻"; "\r\n" ]
+;;
+
+let test_oversized_cluster () =
+  let limit = 3 in
+  let cluster = "e\u{301}\u{301}\u{301}" in
+  let text = "가" ^ cluster ^ "나" in
+  let parts = R.chunks text ~limit |> List.of_seq in
+  check string "no lost marks" text (String.concat "" parts);
+  check (list string) "make progress inside the oversized cluster only"
+    ["가"; "e\u{301}\u{301}"; "\u{301}나"] parts;
+  let malformed = "xy\xff가" in
+  check string "do not replace invalid input before validation" malformed
+    (String.concat "" (List.of_seq (R.chunks malformed ~limit)))
+;;
+
+let test_flags_after_forced_split () =
+  (* Prepend joins the first flag, making it longer than the budget.
+     Starting over on its second indicator would join R and U. *)
+  let parts = R.chunks "\u{600}🇰🇷🇺🇸" ~limit:2 in
+  match parts () with
+  | Seq.Nil -> fail "missing first message"
+  | Seq.Cons (first, rest) ->
+    check string "advance by two scalars" "\u{600}\u{1f1f0}" first;
+    let expected = ["\u{1f1f7}"; "🇺🇸"] in
+    check (list string) "keep the second flag paired" expected (List.of_seq rest);
+    check (list string) "reading the tail again preserves its state" expected (List.of_seq rest)
+;;
+
+let test_caption_boundary () =
+  let before = String.make (R.embed_description_limit - 2) 'x' in
+  let caption body =
+    (R.image_embed ~url:"https://example.com/chart.png" ~caption:(Some body)).description
+  in
+  let exact = before ^ "e\u{301}" in
+  check (option string) "no ellipsis if the caption fits" (Some exact) (caption exact);
+  check (option string) "reserve the ellipsis before choosing the cut" (Some (before ^ "…"))
+    (caption (exact ^ "y"))
+;;
+
 let test_chunk_walk () =
   List.iter (fun unit ->
     List.iter (fun count ->
@@ -1293,7 +1354,11 @@ let () =
     [ ( "delivery"
       , [ test_case "sizing files before delivery" `Quick test_files_request_size
         ; test_case "file captions must be valid UTF-8" `Quick test_files_invalid_utf8
-        ; test_case "UTF-8 chunk traversal" `Quick test_chunk_walk ] )
+        ; test_case "UTF-8 chunk traversal" `Quick test_chunk_walk
+        ; test_case "whole graphemes across messages and edits" `Quick test_message_boundaries
+        ; test_case "one cluster exceeds the entire post" `Quick test_oversized_cluster
+        ; test_case "flag pairs survive a forced break" `Quick test_flags_after_forced_split
+        ; test_case "whole caption before an ellipsis" `Quick test_caption_boundary ] )
     ; ( "component documents"
       , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
         ; test_case "multipart gallery and audio" `Quick test_document_files

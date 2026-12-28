@@ -144,6 +144,29 @@ let test_live_draft_shortens_text_for_the_trail () =
   check string "a draft without text shows the trail" block
     (fst (Text.live Draft.empty ~trail))
 
+let test_draft_and_posts_keep_whole_graphemes () =
+  let limit = Discord_rest_client.message_content_limit in
+  let leading n = String.concat "" (List.init (n - 1) (fun _ -> "가")) in
+  let remaining = "👩\u{200d}💻 done " in
+  let before = leading limit in
+  let text = before ^ remaining in
+  check string "unfinished emoji is absent from the preview" before (live_content text);
+  let sent = ref [] in
+  let post ~content = sent := content :: !sent; Ok () in
+  check bool "send the whole answer" true (Result.is_ok (Text.send_chunks ~post text));
+  check (list string) "the next post starts with the intact emoji"
+    [before; remaining] (List.rev !sent);
+  let block = "```\nRead\n```" in
+  let room = limit - String_util.utf8_length block - 1 in
+  let before_trail = leading room in
+  check string "reserve the activity block before cutting" (before_trail ^ "\n" ^ block)
+    (live_content ~trail:block (before_trail ^ remaining));
+  let one_slot = String.make (limit - 2) 'x' in
+  check string "one slot does not show half the first emoji" one_slot
+    (live_content ~trail:one_slot remaining);
+  check (pair (list string) (option string)) "the final activity follows the last chunk"
+    ([before; remaining ^ "\n" ^ block], None) (Text.final_parts ~text ~trail:(Some block))
+
 let test_rich_embeds_of_text_projects_links_and_images () =
   let embeds =
     embeds_of_text
@@ -1709,6 +1732,27 @@ let test_checkpoint_respects_keeper_pins () =
        ~send_message:(fun ~content:_ -> Ok ())
        [reply_started; other; local; local; checkpoint; reply_finished]);
   check (list (list string)) "only the current Keeper's file, once" [["atlas.txt"]] !posted
+;;
+
+let test_upload_caption_boundary () =
+  let module Media = Masc.Keeper_chat_discord_media in
+  let module Rest = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  Eio_main.run @@ fun _ ->
+  let filename = "report.txt" and media_type = "text/plain" and body = "table" in
+  let id = save Model_generated filename media_type body in
+  let media = Media.create ~destination:{ base_path; keeper_name = "atlas" } () in
+  let before = String.make (Rest.upload_description_limit - 1) 'x' in
+  let caption = Some (before ^ "\u{1112}\u{1161}\u{11ab}") in
+  Media.attachment media ~attachment_id:(sha256_of id) ~caption;
+  match Media.finish media ~reply_to_message_id:None with
+  | [Upload (file, [])] ->
+    check (option string) "the description ends before the syllable" (Some before) file.description;
+    let expected = Rest.upload_metadata ~filename ~media_type ~description:before
+      (String.length body) in
+    check bool "the prepared request carries the same description" true
+      (expected = Ok (Rest.metadata_of_upload file.upload))
+  | _ -> fail "expected one prepared upload"
 ;;
 
 let test_uploads_resolve_at_the_keeper_boundary () =
@@ -3464,6 +3508,8 @@ let () =
             test_final_split_keeps_the_trail_whole
         ; test_case "a live draft shortens text for the trail" `Quick
             test_live_draft_shortens_text_for_the_trail
+        ; test_case "draft, activity and posts keep whole graphemes" `Quick
+            test_draft_and_posts_keep_whole_graphemes
         ; test_case "callback once for fallback POST" `Quick
             test_terminal_callback_once_for_fallback_post
         ; test_case "stable prefix across chunk boundaries" `Quick
@@ -3538,6 +3584,8 @@ let () =
             test_generated_labels_and_metadata
         ; test_case "generated files stay scoped to the Keeper" `Quick
             test_uploads_resolve_at_the_keeper_boundary
+        ; test_case "file description keeps the last complete syllable" `Quick
+            test_upload_caption_boundary
         ; test_case "checkpoint uploads honor Keeper pins" `Quick test_checkpoint_respects_keeper_pins
         ; test_case "rich-only original reply reports delivery failure" `Quick
             test_rich_only_reply_reports_delivery_failure

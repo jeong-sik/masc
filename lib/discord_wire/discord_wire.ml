@@ -95,4 +95,69 @@ module Emoji = struct
     | None -> unicode name
 end
 
+module Text = struct
+  (* Output can trail input while Uuseg decides a boundary. Both offsets
+     refer to the original bytes, even for malformed input. *)
+  type cursor = { segmenter : Uuseg.t; input : int; output : int }
+
+  (* Stop after the first scalar beyond the budget. Preserve the original
+     segmentation across forced cuts: restarting there can pair halves of
+     two different flags. Copy on resume so a sequence tail is reusable. *)
+  let boundary text ~from ~limit cursor =
+    let stop = String_util.utf8_offset ~from text ~chars:limit in
+    if stop = String.length text then stop, None
+    else
+      let segmenter =
+        match cursor with
+        | None -> Uuseg.create `Grapheme_cluster
+        | Some state -> Uuseg.copy state.segmenter
+      in
+      let rec feed input output last =
+        if input = String.length text then drain input output last `End
+        else
+          let decoded = String.get_utf_8_uchar text input in
+          drain (input + Uchar.utf_decode_length decoded) output last
+            (`Uchar (Uchar.utf_decode_uchar decoded))
+      and drain input output last event =
+        match Uuseg.add segmenter event with
+        | `Boundary -> drain input output output `Await
+        | `Uchar _ ->
+          let next = String_util.utf8_offset ~from:output text ~chars:1 in
+          if output = stop then last, Some { segmenter; input; output = next }
+          else drain input next last `Await
+        | `Await -> feed input output last
+        | `End -> output, None
+      in
+      match cursor with
+      | None -> feed from from from
+      | Some state -> drain state.input state.output from `Await
+
+  let prefix ~limit text =
+    if limit <= 0 then ""
+    else
+      let stop, _ = boundary text ~from:0 ~limit None in
+      if stop = String.length text then text else String.sub text 0 stop
+
+  let chunks text ~limit =
+    let size = String.length text in
+    let next (start, cursor) =
+      if start = size then None
+      else
+        let stop, cursor =
+          if limit <= 0 then size, None else boundary text ~from:start ~limit cursor
+        in
+        (* A single cluster can exceed a message. Make progress without
+           dropping any of its scalars. *)
+        let stop =
+          if stop = start then String_util.utf8_offset ~from:start text ~chars:limit
+          else stop
+        in
+        let part =
+          if start = 0 && stop = size then text else String.sub text start (stop - start)
+        in
+        Some (part, (stop, cursor))
+    in
+    Seq.unfold next (0, None)
+end
+
 let max_files_per_message = 10

@@ -25,13 +25,13 @@ val max_message_request_bytes : int
     @see <https://docs.discord.com/developers/resources/message#create-message> Create Message *)
 
 val chunks : string -> limit:int -> string Seq.t
-(** Split by Unicode scalars without copying suffixes. Iterate once.
-    Empty text produces no chunks. A nonpositive limit leaves nonempty
-    input whole. *)
+(** Split within the scalar budget at grapheme boundaries. Only a cluster
+    longer than the limit may span messages. Empty text produces no chunks.
+    A nonpositive limit leaves nonempty input whole. *)
 
 val truncate_to_limit : string -> string
-(** Truncate to {!message_content_limit} Unicode scalar values on a
-    codepoint boundary (valid UTF-8). Used for PATCH edits. *)
+(** The first part of {!chunks} at {!message_content_limit}, or the empty
+    string for empty input. Used for PATCH edits. *)
 
 (** Typed error from Discord REST. Response bodies never cross this
     boundary; failures retain only request correlation, status/code,
@@ -193,8 +193,7 @@ val edit_message :
     [PATCH /api/v10/channels/{channel_id}/messages/{message_id}].
     Used for streaming message display — the message content is updated
     in-place on Discord. Content exceeding {!message_content_limit} is
-    silently truncated to the first 2000 Unicode scalar values on a
-    codepoint boundary (see {!truncate_to_limit}).
+    shortened to the first message (see {!truncate_to_limit}).
 
     @raise nothing — failures are surfaced as typed {!error}. *)
 
@@ -406,7 +405,7 @@ val embed_to_json : embed -> Yojson.Safe.t
 val embed_title_limit : int
 val embed_description_limit : int
 val fit_embed_text : limit:int -> string -> string
-(** Count scalar values and reserve one for an ellipsis on truncation. *)
+(** Keep whole graphemes and reserve one scalar for an ellipsis on truncation. *)
 
 val validate_embeds : embed list -> (unit, string) result
 (** Individual field limits, number of embeds and shared character limit

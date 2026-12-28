@@ -18,5 +18,16 @@ module Emoji : sig
       sequence or a custom emoji name and ID. Discord owns availability. *)
 end
 
+module Text : sig
+  val prefix : limit:int -> string -> string
+  (** A preview keeps only complete grapheme clusters within the scalar
+      budget. It can be empty even when there is room for one scalar. *)
+
+  val chunks : string -> limit:int -> string Seq.t
+  (** Lossless message parts within a scalar budget. Only a cluster which
+      cannot fit by itself may span parts. A nonpositive limit leaves the
+      input whole. Empty input produces no parts. *)
+end
+
 val max_files_per_message : int
 (** Attachments on one Create Message request. *)

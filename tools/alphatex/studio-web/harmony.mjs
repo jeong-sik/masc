@@ -1,4 +1,5 @@
 import { busyPitches, stepPortProblem } from './note-edits.mjs'
+import { customScale, minorModes } from './scale-formula.mjs'
 
 // The package, the Studio command and the standalone Dashboard all read the
 // same choices. Spell by scale degree so that, for instance, F major has Bb.
@@ -34,7 +35,7 @@ export function instrumentInterval(semitones) {
 }
 
 const shape = formula => formula.split(' ').map(interval => degrees.get(interval))
-const scales = new Map([
+const automatic = new Map([
   ['major', '1 2 3 4 5 6 7'], ['minor', '1 2 b3 4 5 b6 b7'],
   ['dorian', '1 2 b3 4 5 6 b7'], ['mixolydian', '1 2 3 4 5 6 b7'],
   ['lydian', '1 2 3 #4 5 6 7'], ['phrygian', '1 b2 b3 4 5 b6 b7'], ['locrian', '1 b2 b3 4 b5 b6 b7'],
@@ -43,6 +44,16 @@ const scales = new Map([
   ['major blues', '1 2 b3 3 5 6'], ['minor blues', '1 b3 4 b5 5 b7'],
   ['whole tone', '1 2 3 #4 #5 b7'], ['altered', '1 b2 #2 3 b5 b6 b7'],
 ].map(([name, formula]) => [name, shape(formula)]))
+// Keep the familiar automatic choices stable. The scale finder offers
+// additional modes on request, without taking over the current section.
+const scales = new Map(automatic)
+for (const name of ['harmonic minor', 'melodic minor']) {
+  for (const [index, mode] of minorModes(automatic.get(name)).entries()) {
+    // The seventh melodic minor mode already appears as "altered".
+    if (name === 'melodic minor' && index + 2 === mode.length) continue
+    scales.set(name + ' · ' + (index + 2), mode)
+  }
+}
 export const scaleNames = [...scales.keys()]
 
 const chords = new Map([
@@ -82,7 +93,8 @@ export function readChord(symbol) {
 }
 
 export function checkedHarmony({ tonic, scale, chord, label }) {
-  if (!tones.has(tonic) || !scales.has(scale)) throw new Error('목록에서 으뜸음과 음계를 고르세요.')
+  if (!tones.has(tonic) || !scales.has(scale) && !customScale(scale))
+    throw new Error('목록에서 으뜸음과 음계를 고르세요.')
   if (chord !== null) readChord(chord)
   if (label !== undefined && (typeof label !== 'string' || !label.trim())) throw new Error('구간 이름을 확인하세요.')
   return { tonic, scale, chord, ...(label !== undefined && { label: label.trim() }) }
@@ -98,7 +110,11 @@ function spell(tonic, intervals) {
     return { pc: pitch, name: alphabet[letter] + accidental(delta), delta }
   })
 }
-export function scaleOf({ tonic, scale }) { return { tonic, scale, notes: spell(tonic, scales.get(scale)) } }
+export function scaleOf({ tonic, scale }) {
+  const intervals = scales.get(scale) ?? (customScale(scale) ? shape(scale) : null)
+  if (!tones.has(tonic) || !intervals) throw new Error('으뜸음과 음계 구성을 확인하세요.')
+  return { tonic, scale, notes: spell(tonic, intervals) }
+}
 
 // Only an explicit section changes staff spelling. A chord can use a
 // different letter from the surrounding scale for the same piano key.
@@ -125,7 +141,7 @@ function scaleCandidates(classes, chord) {
   const roots = chord ? new Set([tones.get(chord.tonic).pitch, ...classes]) : classes
   return [...roots].flatMap(root => {
     const relative = [...classes].map(pitch => pc(pitch - root))
-    return [...scales].filter(([, intervals]) => relative.every(p => intervals.some(t => t.pitch === p)))
+    return [...automatic].filter(([, intervals]) => relative.every(p => intervals.some(t => t.pitch === p)))
       .map(([scale]) => ({ tonic: names[root], scale }))
   })
 }
@@ -170,16 +186,21 @@ function analyze({ tracks, sections, writtenHarmony }, range, at) {
   const candidates = key ? [] : scaleCandidates(classes, chord)
   const scale = key ? scaleOf(key) : candidates.length ? scaleOf(candidates[0]) : null
   const scaleSource = selected ? 'given' : written?.key ? 'written' : scale ? 'candidate' : 'none'
+  const tensions = avoidTones(scale, chord)
+  const sectionsChange = selected ? selected.startTick > range.startTick || selected.endTick < range.endTick
+    : sections.some(section => section.startTick < range.endTick && section.endTick > range.startTick)
+  const mixed = sectionsChange || !!written?.mixed
+  return { selected, written, classes, scale, scaleSource, candidates, chord, source, tensions, mixed, sounding: { startTick, endTick } }
+}
+
+export function avoidTones(scale, chord) {
   const tensions = []
   if (scale && chord) for (const tone of scale.notes) {
     if (chord.notes.some(other => other.pc === tone.pc)) continue
     const lower = chord.notes.find(other => other.pc === pc(tone.pc - 1))
     if (lower) tensions.push({ ...tone, resolves: lower.name })
   }
-  const sectionsChange = selected ? selected.startTick > range.startTick || selected.endTick < range.endTick
-    : sections.some(section => section.startTick < range.endTick && section.endTick > range.startTick)
-  const mixed = sectionsChange || !!written?.mixed
-  return { selected, written, classes, scale, scaleSource, candidates, chord, source, tensions, mixed, sounding: { startTick, endTick } }
+  return tensions
 }
 
 export function hearingAt({ scale, chord, tensions }, pitch) {

@@ -17,12 +17,14 @@
 
 import { signal } from '@preact/signals-react'
 import { authSession, canAccessAdmin, resolveWorkspaceUrl } from '../../core/auth'
+import { randomUuid } from '../../lib/uuid'
 import type { ShellNotificationSeed } from './model'
 import { leadsWaitNotices } from './notice-lead'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
   closeWaitNotices,
+  inWaitNoticeOrder,
   readOpenWaitMessage,
   readWaitNoticeData,
   waitNoticeData,
@@ -180,6 +182,11 @@ const pageWaitNotices = new Map<string, { readonly source: WaitSource; readonly 
 export async function showWaitNotification(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
   // Read now: another tab may have been granted it since this one last looked.
   if (syncPushPermission() !== 'granted' || !leadsWaitNotices()) return false
+  return inWaitNoticeOrder(wait.path, () => displayWait(wait, () => stillWaits() && leadsWaitNotices()))
+}
+
+async function displayWait(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
+  if (!stillWaits()) return false
   const options: WaitNotificationOptions = {
     body: wait.body,
     tag: waitNoticeTag(wait.path),
@@ -188,6 +195,7 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
     renotify: true,
   }
   const registration = await waitNoticeRegistration()
+  if (!stillWaits()) return false
   // The server pushes to a subscription while the account that saved it is an
   // Admin; a session that is not one gets no push to stay quiet for.
   if (
@@ -200,13 +208,17 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
   }
   // Only an active worker can show; one still installing leaves it to the page.
   if (registration !== null && registration.active !== null) {
-    await closeWaitNotices(registration, wait.path)
+    if (!stillWaits()) return false
+    await closeWaitNotices(registration, wait.path, stillWaits)
     if (!stillWaits()) return false
     try {
       // A click reaches the worker, which brings a dashboard window forward.
-      await registration.showNotification(wait.title, options)
+      const pageNoticeId = randomUuid()
+      const data = { ...options.data, pageNoticeId }
+      await registration.showNotification(wait.title, { ...options, data })
       if (stillWaits()) return true
-      await closeWaitNotices(registration, wait.path)
+      // Another tab or a push may have replaced this display in the meantime.
+      await closeWaitNotices(registration, wait.path, shown => shown.pageNoticeId === pageNoticeId)
       return false
     } catch {
       // The worker showed nothing: the page shows it below.

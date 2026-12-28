@@ -7,15 +7,14 @@
  * type-checked with the WebWorker library (tsconfig.sw.json).
  */
 
-import { closeWaitNotices } from '../shell/notifications/wait-notice'
+import { closeWaitNotices, inWaitNoticeOrder } from '../shell/notifications/wait-notice'
 import { clickPlan, pushNoticePlan, readPushedWait } from './push-notice'
 
 declare const self: ServiceWorkerGlobalScope
 
 const WINDOWS = { type: 'window', includeUncontrolled: true } as const satisfies ClientQueryOptions
 
-// The worker keeps no state, so a new one may take over at once: a dashboard
-// tab left open would otherwise keep the old push handler.
+// A dashboard tab left open would otherwise keep the old push handler.
 self.addEventListener('install', () => {
   void self.skipWaiting()
 })
@@ -32,8 +31,13 @@ async function windowClients(): Promise<readonly WindowClient[]> {
 
 async function showPush(text: string | null): Promise<void> {
   const plan = pushNoticePlan(readPushedWait(text))
-  if (plan.closeFirst !== null) await closeWaitNotices(self.registration, plan.closeFirst)
-  await self.registration.showNotification(plan.title, plan.options)
+  const path = plan.closeFirst
+  const show = () => self.registration.showNotification(plan.title, plan.options)
+  if (path === null) return show()
+  return inWaitNoticeOrder(path, async () => {
+    await closeWaitNotices(self.registration, path)
+    await show()
+  })
 }
 
 self.addEventListener('push', (event) => {

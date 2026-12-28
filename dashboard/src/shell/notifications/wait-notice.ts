@@ -31,6 +31,8 @@ export interface WaitNoticeData {
   readonly kind: typeof WAIT_KIND
   readonly source: WaitSource
   readonly path: string
+  /** Only a page that has to retract its own late display needs this id. */
+  readonly pageNoticeId?: string
 }
 
 /** What the service worker posts to a dashboard window when its notice is clicked. */
@@ -80,7 +82,10 @@ export function readWaitNoticeData(value: unknown): WaitNoticeData | null {
   if (field(value, 'kind') !== WAIT_KIND) return null
   const source = readWaitSource(field(value, 'source'))
   const path = readWaitPath(field(value, 'path'))
-  return source === null || path === null ? null : waitNoticeData(source, path)
+  if (source === null || path === null) return null
+  const data = waitNoticeData(source, path)
+  const pageNoticeId = field(value, 'pageNoticeId')
+  return typeof pageNoticeId === 'string' ? { ...data, pageNoticeId } : data
 }
 
 export function readOpenWaitMessage(value: unknown): OpenWaitMessage | null {
@@ -94,12 +99,32 @@ export interface NoticeList {
   getNotifications(): Promise<readonly { readonly data: unknown; close(): void }[]>
 }
 
+// Each tab and the worker have their own pending browser operations. Replace
+// one address at a time, including the asynchronous close before each show.
+const lastDisplay = new Map<string, Promise<unknown>>()
+
+export async function inWaitNoticeOrder<T>(path: string, display: () => Promise<T>): Promise<T> {
+  const previous = lastDisplay.get(path) ?? Promise.resolve()
+  // A failure belongs to its own caller. The next display can still succeed.
+  const next = previous.then(display, display)
+  lastDisplay.set(path, next)
+  try {
+    return await next
+  } finally {
+    if (lastDisplay.get(path) === next) lastDisplay.delete(path)
+  }
+}
+
 /**
  * Closes the notices of the wait at `path`, so the one shown next is new and
  * sounds on every browser: Safari keeps both notices of one tag, and only
  * Chromium reads `renotify`. A list the browser cannot give closes nothing.
  */
-export async function closeWaitNotices(list: NoticeList, path: string): Promise<void> {
+export async function closeWaitNotices(
+  list: NoticeList,
+  path: string,
+  mayClose: (data: WaitNoticeData) => boolean = () => true,
+): Promise<void> {
   let shown: readonly { readonly data: unknown; close(): void }[]
   try {
     shown = await list.getNotifications()
@@ -107,6 +132,7 @@ export async function closeWaitNotices(list: NoticeList, path: string): Promise<
     return
   }
   for (const notice of shown) {
-    if (readWaitNoticeData(notice.data)?.path === path) notice.close()
+    const data = readWaitNoticeData(notice.data)
+    if (data?.path === path && mayClose(data)) notice.close()
   }
 }

@@ -189,6 +189,34 @@ class ComputeJobsTest(unittest.TestCase):
         self.assertEqual(self.backend.released, {job: True})
         self.assertFalse(self.backend.booted)
 
+    def test_restart_settles_queued_jobs_that_exceed_new_capacity(self):
+        state = self.state / "lower-limits"
+        state.mkdir()
+        before = Fixture()
+        profiles = {"small": PROFILE, "large": Profile("sample:1", 2, 1024, "64m", 30)}
+        large_request = {"request_id": "too-large", "profile": "large", "argv": ["large"]}
+        with closing(Jobs(state, before, profiles, 2, 1024, 16)) as jobs:
+            running = jobs.submit("keeper-b", {**large_request, "request_id": "running"})["job_id"]
+            until(lambda: running in before.entered)
+            large = jobs.submit("keeper-a", large_request)
+            small = jobs.submit("keeper-a", {"request_id": "fits", "profile": "small", "argv": ["small"]})
+            self.assertEqual((large["phase"], small["phase"]), ("queued", "queued"))
+
+        after = Fixture()
+        with closing(Jobs(state, after, {"small": PROFILE}, 1, 512, 16)) as jobs:
+            large_id, small_id = large["job_id"], small["job_id"]
+            refused = jobs.status("keeper-a", large_id)
+            self.assertEqual((refused["phase"], refused["outcome"], refused["guest"]),
+                             ("finished", "failed", None))
+            self.assertEqual(jobs.submit("keeper-a", large_request), refused)
+            self.assertEqual(jobs.completion("keeper-a")["completion"]["job_id"], large_id)
+            jobs.acknowledge("keeper-a", large_id)
+            until(lambda: small_id in after.entered)
+            after.completed[small_id] = True
+            small_receipt = until(lambda: jobs.completion("keeper-a")["completion"])
+            self.assertEqual((small_receipt["job_id"], small_receipt["outcome"]), (small_id, "succeeded"))
+            self.assertEqual(set(after.booted), {small_id})
+
     def test_authorized_lane_tool_stages_only_host_granted_artifacts(self):
         outer = self
 

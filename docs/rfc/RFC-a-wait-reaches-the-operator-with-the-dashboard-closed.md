@@ -175,7 +175,10 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 - 평문은 JSON 하나다: `{ "source", "path", "title", "body" }`.
   - `source` 는 목록 이름이다(`approvals`, `asks`, `gate`, `planning`). 대시보드의 `WaitingSource` 와 같은 말을 쓴다.
   - `path` 는 `inbox_path item` 이다. `title`·`body` 는 데스크톱 알림과 같다.
-- JSON 으로 쓴 평문이 3993 바이트를 넘으면 `body` 를 자른다. UTF-8 글자 경계에서 자른다. 한글은 한 글자가 3바이트다.
+- [평문 한도](https://www.rfc-editor.org/rfc/rfc8291.html#section-4)는 JSON으로 쓴 뒤 3,993바이트다. 빈 `body`를 넣은 크기를 빼면 본문에 쓸 수 있는 양이 남는다.
+  [JSON 이스케이프 규칙](https://www.rfc-editor.org/rfc/rfc8259.html#section-7)에 따라 따옴표와 줄바꿈은 원문보다 더 커진다.
+  본문이 넘치면 직렬화한 크기에 맞춰 [한 글자](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundaries)를 더 넣을 수 없는 지점까지 보낸다.
+  자모로 쓴 한글이나 이어 붙인 이모지의 일부만 보내지 않는다. 제목과 주소는 자르지 않는다.
 - 본문은 기기까지 암호화된 채 간다(RFC 8291). push service 는 endpoint, 크기, 시각만 본다.
 
 #### 대시보드에서 긴 알림을 줄일 때

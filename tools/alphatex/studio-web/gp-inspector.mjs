@@ -1,4 +1,5 @@
 import { gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { gpifPosition } from '../score-mix.mjs'
 import { makeOption } from './gp-option.mjs'
 import { notationTools } from './gp-notation-panel.mjs'
 import { lyricTools } from './gp-lyrics-panel.mjs'
@@ -9,6 +10,7 @@ import { trackTools } from './gp-track-panel.mjs'
 import { transposeTools } from './gp-transpose-panel.mjs'
 import { performanceTools } from './gp-performance-panel.mjs'
 import { drumMixTools } from './gp-drum-mix.mjs'
+import { drumOptions } from './gp-drum-notation.mjs'
 import { interpretationTools } from './gp-interpretation-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
@@ -111,9 +113,8 @@ function pitchTools({ host, place, score, pos, apply, stringCursor }) {
       element(area, 'p', '이 드럼의 악기 목록이 비어 있습니다.')
       return
     }
-    const key = box(area, 'drum', '타악기', note?.percussionArticulation ?? 0,
-      Object.fromEntries(voices.map((a, i) => [i, a.elementType + ' · ' + a.outputMidiNumber])))
-    read = () => ({ articulation: number(key) })
+    const key = box(area, 'drum', '타악기', note?.percussionArticulation ?? 0, drumOptions(place.part, staff.track))
+    read = () => ({ articulation: number(key), drumTrack: staff.track })
   } else if (staff.isStringed) {
     const string = box(area, 'string', '줄', note ? staff.tuning.length + 1 - note.string : stringCursor ?? 1,
       Object.fromEntries(staff.tuning.map((_, i) => [i + 1, (i + 1) + '번 줄'])))
@@ -232,6 +233,7 @@ function annotations(options) {
   position.min = '0'
   position.max = '99.99'
   position.step = 'any'
+  const markerRatio = () => gpifPosition(place.bar.masterBar, number(position) / 100)
   const tempo = tempoAt(tree, pos.bar)
   const bpm = box(timing, 'tempo', 'BPM', tempo.bpm)
   bpm.type = 'number'
@@ -239,11 +241,11 @@ function annotations(options) {
   const unit = box(timing, 'unit', '기준 음표', tempo.unit, tempoUnits)
   const linear = box(timing, 'linear', '점차 변경', tempo.linear)
   button(timing, 'tempo', '빠르기 적용', () =>
-    live(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked, unit.value)))
-  button(timing, 'removeTempo', '해당 빠르기 지우기', () => live(setAutomation(pos, 'Tempo', number(position) / 100, null)))
+    live(setAutomation(pos, 'Tempo', markerRatio(), number(bpm), linear.checked, unit.value)))
+  button(timing, 'removeTempo', '해당 빠르기 지우기', () => live(setAutomation(pos, 'Tempo', markerRatio(), null)))
   const pedal = box(timing, 'pedal', '서스테인', pedalAt(place, pos.bar), { down: '밟기', up: '떼기', '': '해제' })
   position.onchange = () => {
-    const ratio = number(position) / 100, current = tempoAt(tree, pos.bar, ratio)
+    const ratio = markerRatio(), current = tempoAt(tree, pos.bar, ratio)
     bpm.value = current.bpm
     if (!Array.from(unit.options).some(item => item.value === current.unit))
       unit.append(makeOption('기존 값 · ' + current.unit, current.unit))
@@ -251,7 +253,7 @@ function annotations(options) {
     linear.checked = current.linear
     pedal.value = pedalAt(place, pos.bar, ratio)
   }
-  button(timing, 'pedal', '페달 적용', () => live(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
+  button(timing, 'pedal', '페달 적용', () => live(setAutomation(pos, 'SustainPedal', markerRatio(), pedal.value || null)))
   lyricTools(options)
 }
 function credits({ host, tree, apply }) {

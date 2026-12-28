@@ -16,6 +16,7 @@ import { scoreWorkspace } from './score-workspace.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
 import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { readStudioScore } from './gp-staff-input.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
@@ -1467,6 +1468,7 @@ export function mountStudio(host, bridge) {
     }
     return { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: named(n) })) }
   })
+  let scoreArchive
   function install(s) {
     // A stem export requests each track separately. End it before the
     // next track could be read from another project or revision.
@@ -1520,7 +1522,10 @@ export function mountStudio(host, bridge) {
     if (song.kind === 'gp' && song.source) {
       try {
         const input = scoreSource(song.source.name, decode(song.source.data))
-        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
+        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
+          : scoreArchive && song.source.name.toLowerCase().endsWith('.gp')
+            ? readStudioScore(bridge.notationEngine, scoreArchive, input, new bridge.notationEngine.Settings())
+            : bridge.score(input)
         if (bridge.loadScoreArchive && song.source.name.toLowerCase().endsWith('.gp')) backing.source(score)
         for (const part of draft.tracks) {
           const mix = score.tracks[part.index]?.playbackInfo
@@ -1820,6 +1825,13 @@ export function mountStudio(host, bridge) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
     const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
+    if (result.kind === 'gp' && result.source?.name.toLowerCase().endsWith('.gp') &&
+        bridge.notationEngine && bridge.loadScoreArchive && !scoreArchive) {
+      // Read Studio's keyboard staff table on the first display as well as
+      // in the GP editor. MIDI and audio sessions do not need the ZIP reader.
+      scoreArchive = await bridge.loadScoreArchive()
+      if (!active() || signal?.aborted) return
+    }
     if (result.kind === 'audio' && !waveEditor) {
       const { audioEditor } = await import('./audio-editor.mjs')
       if (!active() || signal?.aborted) return
@@ -1907,7 +1919,7 @@ export function mountStudio(host, bridge) {
       const zip = await bridge.loadScoreArchive()
       if (!active()) return
       midiScore = openMidiScore(host.firstElementChild, {
-        bridge, current: project && (() => currentMidiScore(project.song, project.draft)),
+        bridge, zip, current: project && (() => currentMidiScore(project.song, project.draft)),
         edit(file) {
           if (!active() || gpEditor) return
           gpEditor = showGpEditor(host.firstElementChild, {

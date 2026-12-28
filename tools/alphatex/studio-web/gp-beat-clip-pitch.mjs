@@ -114,8 +114,8 @@ export function writePositions(plan, index, beat, heads, bar) {
     const note = beat.notes[i]
     if (!plan.same) {
       const { string, fret, written } = plan.groups[index][i]
-      note.string = plan.to ? plan.to.tuning.length + 1 - string : -1
-      note.fret = plan.to ? fret : -1
+      note.string = plan.to ? plan.to.tuning.length + 1 - string : NaN
+      note.fret = plan.to ? fret : NaN
       setProperty(head, 'String', 'String', plan.to ? note.string - 1 : null)
       setProperty(head, 'Fret', 'Fret', plan.to ? fret : null)
       setProperty(head, 'Octave', 'Number', plan.to ? null : Math.floor(written / 12))

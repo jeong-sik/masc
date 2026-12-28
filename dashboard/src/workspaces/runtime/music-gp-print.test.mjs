@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { readStudioScore, studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { openGpPrint } from '../../../../tools/alphatex/studio-web/gp-print.mjs'
 
 const fontUrl = '/dashboard/assets/Bravura.woff2'
@@ -24,8 +26,11 @@ function fixture(count) {
   score.title = 'Study'
   score.masterBars[0].isRepeatStart = true
   score.masterBars[1].repeatCount = 2
-  const bytes = new engine.exporter.Gp7Exporter().export(score)
-  const current = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  const bytes = studioGp(engine, zip, score)
+  // Print the score read back from the file. The editable XML tree is
+  // covered by the archive tests in a case-sensitive XML DOM.
+  const current = readStudioScore(engine, zip, bytes, new engine.Settings())
+  expect(current.tracks[1].staves[0].isStringed).toBe(false)
   current.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].isStaccato = true
   return current
 }

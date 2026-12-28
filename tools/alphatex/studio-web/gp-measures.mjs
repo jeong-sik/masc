@@ -159,9 +159,10 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
   return (tree, score) => {
     if (!['Tempo', 'SustainPedal'].includes(type) || !Number.isFinite(ratio) || ratio < 0 || ratio >= 1)
       throw new Error('마디 안의 위치를 확인하세요.')
-    const master = one(tree.root, 'MasterTrack')
-    const place = gpPlace(tree, score, pos)
-    const parent = type === 'Tempo' ? master : place.part
+    // A tempo point in the graph addresses the master bar alone. A pedal
+    // belongs to the selected track and needs a valid staff address.
+    integer(pos.bar, 0, tree.masters.length - 1, '마디 번호')
+    const parent = type === 'Tempo' ? one(tree.root, 'MasterTrack') : gpPlace(tree, score, pos).part
     const prior = automation(parent, type, pos.bar, ratio)
     if (value === null) {
       prior?.remove()

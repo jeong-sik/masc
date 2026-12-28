@@ -5,11 +5,11 @@ import { beatMarks, noteMarks, readMark, setMark, stringMark } from './gp-marks.
 import { measureFields, setMeasure } from './gp-measures.mjs'
 import { address, beatBatch } from './gp-notation-beats.mjs'
 import { beamEdges, markNotation, notationBeats, notationFields } from './gp-notation.mjs'
-import { tieForward } from './gp-pitches.mjs'
+import { tieForward, tieMatches } from './gp-pitches.mjs'
 import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
 import { gpPlace, property } from './gp-tree.mjs'
 import { noteLinks } from './gp-transpose-fingering.mjs'
-import { checkLinks } from './gp-voice-assist-check.mjs'
+import { checkLinks, sameNote } from './gp-voice-assist-check.mjs'
 
 const marks = new Map([...noteMarks, ...beatMarks].map(item => [item.key, item]))
 const same = (a, patch) => Object.keys(patch).every(key => a[key] === patch[key])
@@ -23,12 +23,12 @@ function pressed(rows, predicate) {
 // written pitches and link endpoints, including ties across the selection.
 function checkNotes(before, after) {
   const pairs = new Map()
+  const position = ['realValue', 'string', 'fret', 'percussionArticulation']
   for (const track of before.tracks) for (const staff of track.staves)
     for (const bar of staff.bars) for (const voice of bar.voices) for (const beat of voice.beats) {
       if (beat.isEmpty) continue
       const notes = beatIn(after, address(beat))?.notes
-      if (beat.notes.length !== notes?.length || beat.notes.some((note, i) =>
-        note.realValue !== notes[i].realValue || note.string !== notes[i].string || note.fret !== notes[i].fret))
+      if (beat.notes.length !== notes?.length || beat.notes.some((note, i) => !sameNote(note, notes[i], position)))
         throw new Error('다시 연 악보에서 음표가 달라져 편집을 취소했습니다.')
       for (const [index, note] of beat.notes.entries()) pairs.set(note, notes[index])
     }
@@ -173,8 +173,7 @@ export function paletteActions(current, pos, { engine, select, apply: write, ope
   const linked = beat && (beat.graceType || beat.previousBeat?.graceType || beat.isLegatoOrigin ||
     beat.isLegatoDestination || beat.notes.some(link)) && connected
   const tie = !!note?.isTieOrigin
-  const target = note && beat.nextBeat?.notes.some(n =>
-    n.string === note.string && n.realValue === note.realValue && !n.isTieDestination)
+  const target = note && beat.nextBeat?.notes.some(n => tieMatches(n, note) && !n.isTieDestination)
   add('rest', '현재 박을 쉼표로 바꾸기', () => step('r'), !!here.pulse && !!beat?.isRest, blocked || linked)
   add('tie', '붙임줄', () => apply(tieForward(pos)), tie, needNote || !tie && !target && '다음 박에 같은 음이 필요합니다.')
   add('deleteNote', '선택한 음표 삭제', () => step('Delete'), undefined,

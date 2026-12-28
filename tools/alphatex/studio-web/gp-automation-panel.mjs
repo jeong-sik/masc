@@ -34,11 +34,11 @@ export function pointEditor(host, engine, apply, report) {
   const blank = '새 지점'
   for (const [kind, text] of Object.entries(laneNames)) ui.kind.add(new Option(text, kind))
   ui.program.append(...instrumentOptions(false))
-  let current, pos, lane, selected, highlight, intended, originalPosition
+  let current, pos, lane, selected, highlight, intended, shownPosition
   function read() {
     const typed = ui.position.value
     return { bar: ui.bar.valueAsNumber - 1,
-      position: selected && typed === originalPosition ? selected.position : typed === '' ? NaN : Number(typed) / 100,
+      position: typed === String(shownPosition * 100) ? shownPosition : typed === '' ? NaN : Number(typed) / 100,
       value: lane.kind === 'sound' ? Number(ui.program.value) : ui.value.valueAsNumber,
       linear: lane.kind !== 'sound' && ui.linear.value === 'ramp' }
   }
@@ -51,9 +51,10 @@ export function pointEditor(host, engine, apply, report) {
     selected = before
     const sound = lane.kind === 'sound'
     ui.bar.value = String(p.bar + 1)
-    // Keep the exact ratio of a loaded marker when editing only its value.
-    originalPosition = before ? String(before.position * 100) : ''
-    ui.position.value = String(p.position * 100)
+    // Keep the exact ratio of a saved marker or the selected beat. Converting
+    // a fraction such as 2/3 to a percentage and back can move the point.
+    shownPosition = p.position
+    ui.position.value = String(shownPosition * 100)
     if (sound) ui.program.value = String(p.value)
     else ui.value.value = String(p.value)
     ui.linear.value = p.linear ? 'ramp' : 'hold'

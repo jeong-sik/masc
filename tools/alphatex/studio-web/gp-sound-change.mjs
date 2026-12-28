@@ -1,6 +1,6 @@
 import { attr, child, children, field, integer, one } from './gp-tree.mjs'
 import { cdata, newSound, soundChanges, soundId, soundReference } from './gp-track.mjs'
-import { byTime, stepped, writtenBars } from '../score-mix.mjs'
+import { byTime, fromGpifPoints, stepped, writtenBars } from '../score-mix.mjs'
 
 const startsTrack = p => p.bar === 0 && p.position === 0
 const at = (a, b) => byTime(a, b) === 0
@@ -184,7 +184,7 @@ export function editSound(trackIndex, prior, next) {
     } else old.node.remove()
     arrange(lane.part, rows)
     // Different fractions can round to the same playback tick.
-    stepped(rows, writtenBars(score))
+    stepped(fromGpifPoints(score, rows), writtenBars(score))
     return reopened => {
       const actual = read(reopened.tree, reopened.score, trackIndex)
       if (!sameValue(actual.base, lane.base) || !sameValue(actual.first, lane.first)

@@ -103,6 +103,9 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
     addTickShift(ticks) { shift = ticks },
     // Emit signatures after the generator has resolved the actual visits.
     addTimeSignature() {},
+    // The Studio click is played on the transport and export clocks,
+    // separate from the ordinary MIDI notes of the selected instruments.
+    addMetronome() {},
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
     addRest(track, tick) {
       if (captureSources) tracks[track].rests.push({ tick: at(tick), beat: beatNow.beat })

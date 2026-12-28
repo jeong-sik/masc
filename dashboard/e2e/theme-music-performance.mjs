@@ -53,12 +53,13 @@ export async function checkPerformance(page, base, dialog, pick, action, field, 
   await action('addTrack').click()
   await tab('notes').click()
   await action('addBeat').click()
-  const choices = await field('drum').evaluate(el => Array.from(el.options, o =>
-    ({ id: o.value, key: Number(o.textContent.split(' · ').at(-1)) })))
-  const pair = [36, 38].map(key => choices.find(option => option.key === key))
-  assert.ok(pair.every(Boolean))
-  for (const item of pair) {
-    await field('drum').selectOption(item.id)
+  // GP articulation numbers and output keys can differ. Adding a hit can
+  // also rebuild the kit and reorder its option values.
+  for (const key of [36, 38]) {
+    const option = field('drum').getByRole('option', { name: 'MIDI ' + key + ' ·' }).first()
+    const id = await option.getAttribute('value')
+    assert.notEqual(id, null)
+    await field('drum').selectOption(id)
     await action('addNote').click()
   }
   await tab('drums').click()

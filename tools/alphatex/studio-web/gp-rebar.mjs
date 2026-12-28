@@ -5,7 +5,7 @@ import { lengthOf, planRebar } from './gp-rebar-plan.mjs'
 import { alignVoices, anotherBar, editMeasure, rest, writeRhythm } from './gp-rhythm.mjs'
 import { noteLinks, problem } from './gp-transpose-fingering.mjs'
 import { attr, child, one, refs } from './gp-tree.mjs'
-import { checkLinks, checkVoice, pitch } from './gp-voice-assist-check.mjs'
+import { checkLinks, checkVoice, pitch, sameNote } from './gp-voice-assist-check.mjs'
 
 // Split only the notation we know how to continue. Metadata on an attack
 // belongs to its first fragment. Unsplit beats keep their entire GPIF row.
@@ -125,7 +125,7 @@ function checkPart(row, part, actual, chains) {
     problem(source, '다시 연 박의 음표, 가사 또는 기호가 달라 편집을 취소했습니다.')
   for (const [index, before] of original.notes.entries()) {
     const after = actual.notes[index]
-    if (sound.some(key => before[key] !== after[key]))
+    if (!sameNote(after, before, sound))
       problem(source, '다시 연 음의 높이나 운지가 달라 편집을 취소했습니다.')
     if (onset) chains.set(before, [])
     chains.get(before).push(after)

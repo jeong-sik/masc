@@ -86,7 +86,7 @@ export function insertion(tree, score, before) {
 }
 
 function equal(a, b) {
-  return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length
+  return Object.is(a, b) || (Array.isArray(a) && Array.isArray(b) && a.length === b.length
     && a.every((item, i) => equal(item, b[i])))
 }
 

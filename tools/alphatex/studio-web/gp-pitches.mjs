@@ -1,4 +1,5 @@
 import { attr, child, field, gpPlace, integer, property, refs, setProperty, textOf } from './gp-tree.mjs'
+import { drumEdit } from './gp-drum-notation.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 
 const spelling = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
@@ -47,16 +48,17 @@ function writePosition(target, input, staff, instrument, used) {
 function editHeads(pos, action, inputs) {
   return (tree, score) => {
     const adding = action === 'add'
-    const { pulse, staff, notes, head, measure } = gpPlace(tree, score, pos, adding ? 'beat' : 'note')
+    const { pulse, staff, part, notes, head, measure } = gpPlace(tree, score, pos, adding ? 'beat' : 'note')
     if (!pulse || !adding && !head) throw new Error('음표 또는 박을 먼저 고르세요.')
     const ids = refs(pulse, 'Notes')
     const selected = noteAt(score, pos)
     if (!adding && (selected?.isTieDestination || selected?.isTieOrigin))
       throw new Error('붙임줄을 먼저 푼 뒤 이 음표를 바꾸세요.')
+    const drums = staff.isPercussion ? drumEdit(part, staff.track, pos, action) : null
     if (action === 'remove') {
       ids.splice(notes[pos.note], 1)
       tree.setLinks(pulse, 'Notes', ids)
-      return
+      return drums?.check
     }
     if (!adding && action !== 'move') throw new Error('지원하지 않는 음표 편집입니다.')
     const instrument = writtenInstrument(tree, score, pos)
@@ -68,11 +70,9 @@ function editHeads(pos, action, inputs) {
     const checks = inputs.map((input, i) => {
       const target = adding ? tree.create('Notes') : head
       const where = { ...pos, note: adding ? notes.length + i : pos.note }
-      let midi
-      if (staff.isPercussion) {
-        const index = integer(input.articulation, 0, Math.max(0, staff.track.percussionArticulations.length - 1), '타악기 번호')
-        if (!staff.track.percussionArticulations[index]) throw new Error('이 트랙에 타악기 목록이 없습니다.')
-        field(target, 'InstrumentArticulation', index)
+      let midi, checkDrum
+      if (drums) {
+        checkDrum = drums.write(target, input, adding ? null : selected)
       } else {
         midi = integer(writePosition(target, input, staff, instrument, used), 0, 127, '음높이')
         const display = midi - staff.displayTranspositionPitch + (offsets[textOf(pulse, 'Ottavia')] ?? 0)
@@ -87,8 +87,8 @@ function editHeads(pos, action, inputs) {
         const note = noteAt(reopened.score, where)
         if (note?.isTieOrigin || note?.isTieDestination)
           throw new Error('이 음표가 기존 붙임줄에 이어집니다. 먼저 붙임줄을 풀어 주세요.')
-        if (!note || (staff.isPercussion ? note.percussionArticulation !== input.articulation
-          : note.realValueWithoutHarmonic !== midi)) throw new Error('저장 후 음높이가 바뀌어 편집을 중단했습니다.')
+        if (checkDrum) return checkDrum(note)
+        if (!note || note.realValueWithoutHarmonic !== midi) throw new Error('저장 후 음높이가 바뀌어 편집을 중단했습니다.')
         if (instrument && (note.string !== note.beat.voice.bar.staff.tuning.length + 1 - input.string ||
             note.fret !== input.fret))
           throw new Error('다시 연 악보의 줄이나 프렛이 달라 편집을 취소했습니다.')
@@ -97,9 +97,13 @@ function editHeads(pos, action, inputs) {
     if (adding) tree.setLinks(pulse, 'Notes', ids)
     return reopened => {
       for (const check of checks) check(reopened)
+      drums?.check(reopened)
     }
   }
 }
+
+// An unfretted instrument has no assigned string on either attack.
+export const tieMatches = (a, b) => a.realValue === b.realValue && Object.is(a.string, b.string)
 
 // A tie is one operation on two attacks. Ties elsewhere in a longer
 // chain live on the other end of each note and must survive this edit.
@@ -110,7 +114,7 @@ export function tieForward(pos) {
     const on = !current.isTieOrigin
     const next = on ? current.beat.nextBeat : current.tieDestination?.beat
     const other = next?.notes.findIndex(note => on
-      ? note.realValue === current.realValue && note.string === current.string
+      ? tieMatches(note, current)
       : note === current.tieDestination)
     if (other === undefined || other < 0) throw new Error('바로 다음 박에 같은 높이와 줄의 음표가 필요합니다.')
     const nextPos = { ...pos, bar: next.voice.bar.index, voice: next.voice.index, beat: next.index, note: other }

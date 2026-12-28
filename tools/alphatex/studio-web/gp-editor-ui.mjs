@@ -1,4 +1,4 @@
-import { showsStaff } from './gp-screen.mjs'
+import { showsStaff, showsTab } from './gp-screen.mjs'
 
 export function shell(host) {
   const dialog = document.createElement('dialog')
@@ -54,7 +54,8 @@ export function shell(host) {
       <label>성부<select data-gp="voice"></select></label><label>박<select data-gp="beat"></select></label>
       <button data-gp="meter" aria-label="성부의 박자 확인"></button>
       <label>음표<select data-gp="note"></select></label>
-      <select data-gp="profile" aria-label="표기"><option value="score-tab">오선보 + TAB</option>
+      <select data-gp="profile" aria-label="화면 표기" title="현재 창에서만 표기를 바꿉니다. 사본의 표기는 트랙에서 설정하세요.">
+        <option value="score-tab">파일 표기</option>
         <option value="score">오선보</option><option value="tab">TAB</option></select>
     </div>
     <div class="ms-gp-workspace">
@@ -112,7 +113,8 @@ export function locate(ui, score, request, visible = index => [index]) {
   const voice = bounded(request.voice, slots)
   const beats = measure.voices[voice]?.beats ?? []
   const beat = bounded(request.beat, beats), heads = beats[beat]?.notes ?? []
-  const note = request.note === -1 && heads.length ? -1 : bounded(request.note, heads)
+  const emptyString = request.note === -1 && heads.length && showsTab(stave, ui.profile.value)
+  const note = emptyString ? -1 : bounded(request.note, heads)
   options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
   options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
   ui.staff.hidden = part.staves.length === 1

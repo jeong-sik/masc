@@ -2,6 +2,9 @@ import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
 import { refreshTimers } from './gp-notation-timer.mjs'
 import { measureKeys } from './gp-backing-time.mjs'
 import { gpTree } from './gp-tree.mjs'
+import { editPitched, writePitched } from './gp-pitched-xml.mjs'
+import { inputPath, restorePitched, studioGp } from './gp-staff-input.mjs'
+import { trackViews } from './gp-track-views.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
 import { bindMix, mixOf } from './gp-mix-edit.mjs'
 import { mixPath, readMix } from '../score-mix.mjs'
@@ -17,13 +20,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'), parts)
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
-const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
 const hasExpression = ({ notes, drums, tracks }) => notes.length || drums.length || tracks.length
-function trackViews(files) {
-  const views = {}
-  for (const key of viewFiles) if (Object.hasOwn(files, key)) views[key] = files[key].slice()
-  return Object.seal(views)
-}
 
 function unpack(bytes, zip, limit) {
   const paths = new Set()
@@ -53,14 +50,21 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     ? parseAlphaTex(engine, source) : converted ? read(source) : null
   if (converted && typeof source !== 'string' && (packed || hasXmlOpening(source)))
     sourceHeadings(input, source, packed?.files)
-  const original = converted ? new engine.exporter.Gp7Exporter().export(input) : source
+  const original = converted ? studioGp(engine, zip, input) : source
   const { files, entries } = converted ? unpack(original, zip, limit) : packed
   if (entries.length !== 1) throw new Error('GP 파일에는 편집할 악보가 하나 있어야 합니다.')
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
+  function playable(bytes, input) {
+    const score = read(bytes)
+    restorePitched(engine, score, input)
+    return score
+  }
   function snapshot(bytes, tree, id, views, entries) {
     const score = read(bytes)
+    const input = entries[inputPath]
+    editPitched(engine, score, tree, input)
     if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
       throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
     readScaleRows(tree, entries[scalePath])
@@ -71,14 +75,14 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     if (hasExpression(expression)) {
       // Check performed positions (including graces, jumps and overlaps)
       // before committing a copy. The generator writes back to its score.
-      scorePerformance(engine, { score: read(bytes), settings: new engine.Settings() },
+      scorePerformance(engine, { score: playable(bytes, input), settings: new engine.Settings() },
         { mix, expression, preserveSilentTracks: true })
     }
-    return { archiveId, tree, bytes, score, id, views, mix, expression }
+    return { archiveId, tree, bytes, score, id, views, mix, expression, input }
   }
   function initial(id, choices, parts, keys) {
     const tree = bindHarmony(xmlOf(files[path], parts), choices)
-    return { ...snapshot(original, tree, id, trackViews(files), files), measureKeys: keys ?? measureKeys(tree)() }
+    return { ...snapshot(original, tree, id, trackViews(files, path), files), measureKeys: keys ?? measureKeys(tree)() }
   }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -87,7 +91,9 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function candidate(xml, detail, previous) {
     const { id, views, choices, mix, diagrams, expression } = detail
     const tree = bindHarmony(xmlOf(xml, detail.parts ?? previous.tree.parts), choices)
-    const packed = { ...files, ...views, [path]: xml }
+    const packed = { ...files, [path]: xml }
+    delete packed[inputPath]
+    for (const [key, bytes] of Object.entries(views ?? {})) if (bytes) packed[key] = bytes
     const extra = {}
     // alphaTab inflates every entry, even ones it doesn't use. Its decoder
     // requires both branches of a distance tree. Tiny JSON records can
@@ -101,15 +107,28 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
     if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
     for (const [name, data] of Object.entries(extra)) packed[name] = [data, { level: 0 }]
-    const next = snapshot(zip.zipSync(packed), tree, id, views, extra)
+    // Rebuild the ZIP from the saved XML and shared attachments on undo.
+    // Use the edit time for every entry, including the central directory.
+    const pack = () => zip.zipSync(packed, { mtime: detail.modified })
+    const next = snapshot(pack(), tree, id, views, extra)
     if (previous && refreshTimers(tree, next.score, engine, previous))
       return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
-    return { ...next, measureKeys: detail.measureKeys }
+    const pitched = writePitched(engine, zip, next)
+    if (pitched) {
+      if (total - xml.length + pitched.xml.length + pitched.input.length > limit)
+        throw new Error('GP 운지를 포함한 악보가 읽기 한도를 넘습니다.')
+      packed[path] = pitched.xml
+      packed[inputPath] = [pitched.input, { level: 0 }]
+      next.input = pitched.input
+      next.bytes = pack()
+      pitched.verify(next.bytes)
+    }
+    return { ...next, measureKeys: detail.measureKeys, modified: detail.modified }
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
       parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, measureKeys: state.measureKeys,
-      diagrams: scaleRows(state.tree), expression: state.expression }
+      diagrams: scaleRows(state.tree), expression: state.expression, modified: state.modified }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -152,16 +171,16 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
       for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
       for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
-      const views = trackViews(state.views)
+      const views = trackViews(state.views, path)
       const keys = measureKeys(draft, state.measureKeys)
       const check = change(draft, state.score, views, archiveId, engine)
-      const next = candidate(bytesOf(draft.doc), { id: serial + 1, views, measureKeys: keys(),
+      const next = candidate(bytesOf(draft.doc), { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
         choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)
     },
     performance({ listen = false, part, backing = false } = {}) {
-      const score = read(state.bytes)
+      const score = playable(state.bytes, state.input)
       let tracks, lookup
       if (part !== undefined) tracks = [part]
       else if (listen) {

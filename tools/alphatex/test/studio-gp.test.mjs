@@ -3,13 +3,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { model } from '@coderline/alphatab'
+import * as engine from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { playScore } from '../score-midi.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
+import { exportableScore } from '../studio-web/gp-staff-input.mjs'
 import { transformed } from '../studio-web/score-draft.mjs'
 import { emptySheet, stringsFor, tunings } from '../studio-sheet.mjs'
+
+const { model } = engine
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'studio-gp-'))
@@ -106,7 +109,11 @@ test('export uses the unsaved MIDI track at its source PPQ and does not alter th
   const song = await run({ op: 'import', name: 'keys.mid', data })
   const id = song.tracks[0].notes[0].id
   const { score, midi } = await gp(run, song, { edits: [{ kind: 'change', id, tick: 120, duration: 240, pitch: 65 }] })
-  assert.equal(score.tracks[0].staves[0].isStringed, false)
+  const [keys] = score.tracks
+  assert.equal(keys.playbackInfo.program, 0)
+  assert.equal(keys.staves[0].isStringed, false)
+  assert.equal(keys.staves[0].showStandardNotation, true)
+  assert.equal(keys.staves[0].showTablature, false)
   assert.deepEqual(heard(midi), [[0, 240, 65, 480]])
   assert.deepEqual(heard((await run({ op: 'open', id: song.id })).midi), [[0, 0, 60, 480]])
   assert.equal((await run({ op: 'export', id: song.id, format: 'original' })).data, data)
@@ -206,7 +213,17 @@ test('a DAWproject projection can contain independent pitched voices tied across
       strike('a', 0, 48, 1920), strike('b', 480, 72, 240), strike('c', 960, 74, 240),
     ] }],
   }
-  const { midi } = playScore(guitarProBytes(song))
+  const bytes = guitarProBytes(song)
+  const raw = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  assert.equal(raw.tracks[0].staves[0].isStringed, true)
+  const { score, midi } = playScore(bytes)
+  assert.equal(score.tracks[0].staves[0].isStringed, false)
   assert.deepEqual(heard(midi), [[0, 0, 48, 1920], [0, 480, 72, 240], [0, 960, 74, 240]])
   assert.throws(() => guitarProBytes({ ...song, kind: 'gp' }))
+  const bar = score.tracks[0].staves[0].bars[0]
+  while (bar.voices.length < 5) bar.addVoice(new model.Voice())
+  const extra = new model.Beat()
+  extra.isEmpty = false
+  bar.voices[4].addBeat(extra)
+  assert.throws(() => exportableScore(engine, score), /네 성부/)
 })

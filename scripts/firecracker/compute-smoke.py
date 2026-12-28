@@ -171,13 +171,18 @@ UsePAM yes
             }, {"fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}})
             jobs.append(submission["structuredContent"]["job_id"])
 
-        guests = await_result(lambda: (rows if len(rows := inventory()) == 2
-                                       and all(row["status"]["state"] == "running" for row in rows) else None))
+        def status(job):
+            return call("compute_status", {"job_id": job})["structuredContent"]
+
+        try:
+            guests = await_result(lambda: (rows if len(rows := inventory()) == 2
+                                           and all(row["status"]["state"] == "running" for row in rows) else None))
+        except AssertionError as error:
+            raise AssertionError(f"both VMs were never running: {[status(job) for job in jobs]}") from error
         assert len({row["generation"] for row in guests}) == 2, guests
         for job, letter in zip(jobs, "ab", strict=True):
-            status = await_result(lambda: (row if (row := call("compute_status", {
-                "job_id": job})["structuredContent"])["phase"] == "finished" else None))
-            assert status["outcome"] == "succeeded", status
+            row = await_result(lambda: (current if (current := status(job))["phase"] == "finished" else None))
+            assert row["outcome"] == "succeeded", row
             result = call("compute_result_file", {"job_id": job, "name": "files/report"})
             assert base64.b64decode(result["content"][1]["resource"]["blob"]) == letter.encode(), result
         assert not inventory(), "compute VMs are still allocated"

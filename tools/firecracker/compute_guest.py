@@ -154,6 +154,8 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                 conn.sendall(b"CONNECT 1023\n")
                 with conn.makefile("rb") as stream:
                     ack = stream.readline(32)
+                    if not ack:
+                        raise ConnectionError("guest relay is not listening yet")
                     if not ack.startswith(b"OK "):
                         raise GuestTransportError("vsock did not acknowledge the connection")
                     kind, hello = chunk(stream)

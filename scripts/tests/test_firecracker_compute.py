@@ -258,6 +258,11 @@ class GuestRelayTest(unittest.TestCase):
             listener.settimeout(2)
 
             def relay():
+                pending, _ = listener.accept()
+                with pending, pending.makefile("rb") as incoming:
+                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+                    # Firecracker can accept the host connection before
+                    # the guest relay is listening. No request was sent.
                 connection, _ = listener.accept()
                 with connection, connection.makefile("rb") as incoming:
                     self.assertEqual(frame(incoming), b"CONNECT 1023\n")

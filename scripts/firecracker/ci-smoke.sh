@@ -118,5 +118,8 @@ echo 'Firecracker PASS TAP owned by the runner with unassigned group -1'
 sudo -n ip address add "$gateway/30" dev "$tap"
 sudo -n ip link set dev "$tap" up
 bash scripts/firecracker/smoke.sh "$temp/vmlinux" "$temp/rootfs.ext4" "$tap" "$gateway" "$guest"
-python3 scripts/firecracker/compute-smoke.py \
+# Independent launchers can open KVM while udev is updating its ACL.
+# Give this test process the device's regular group on the hosted runner.
+sudo -n -u "$(id -un)" -g kvm -- /usr/bin/env "PATH=$PATH" "HOME=$HOME" \
+    "$(type -P python3)" scripts/firecracker/compute-smoke.py \
     "$temp/vmlinux" "$temp/rootfs.ext4" _build/default/bin/masc_exec_shim.exe

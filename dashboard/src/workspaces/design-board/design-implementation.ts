@@ -20,8 +20,9 @@ function publicLink(value: string) {
 export function ImplementationLink({ value }: { value: string }) {
   const link = publicLink(value)
   if (!link) return html`<span role="alert">구현 주소를 열 수 없습니다.</span>`
-  return html`<a href=${link.href} title=${link.href} target="_blank" rel="noopener noreferrer">
-    구현 화면 · ${link.host} ↗
+  return html`<a href=${link.href} title=${link.href} aria-label=${`구현 화면 · ${link.host}`}
+    target="_blank" rel="noopener noreferrer">
+    구현 화면<span className="db-link-host"> · ${link.host}</span> ↗
   </a>`
 }
 

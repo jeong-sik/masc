@@ -99,7 +99,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
   await press('링크 저장')
-  const implementation = board.getByRole('link', { name: /구현 화면/ })
+  const implementation = board.getByRole('link', { name: '구현 화면 · league.example.org', exact: true })
   await implementation.waitFor()
   await page.reload()
   await decoded(primary)
@@ -108,11 +108,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.getByLabel('비교할 버전').selectOption('2')
   await decoded(board.locator('figure[data-draft="2"]'))
   await capture(page, size + '-design-versions')
-  assert(await primary.evaluate(pane => {
+  const pictureFits = pane => {
     const picture = pane.querySelector('img.db-page').getBoundingClientRect()
     const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
-  }), 'A long note must leave all of the picture in the window')
+    return picture.height > 0 && picture.top >= stage.top && picture.bottom <= stage.bottom + 1
+  }
+  assert(await primary.evaluate(pictureFits), 'A long note must leave all of the picture in the window')
   await press('더 보기')
   await board.getByText(NOTE).waitFor()
   await capture(page, size + '-design-note')
@@ -143,6 +144,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)
   if (size === 'phone') await press('참고 화면 보기')
   await capture(page, size + '-design-reference')
+  assert.equal(await implementation.getAttribute('href'), built)
+  assert(await source.evaluate(pictureFits), 'Keep the reference in view with both links and a long note')
   if (size === 'phone') await press('시안 1 보기')
   const { heading, shot } = cards[0]
   const picture = primary.locator('img.db-page')

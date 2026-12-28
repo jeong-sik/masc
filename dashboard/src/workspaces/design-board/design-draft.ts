@@ -100,8 +100,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           onClick=${() => setOpen(open === 'reference' ? null : 'reference')}>
           ${open === 'reference' ? '취소' : reference ? '참고 화면 변경' : '화면 가져오기'}
         </button>
-        ${reference?.link && html`<a href=${reference.link.href} target="_blank" rel="noopener noreferrer">
-          원본 열기 · ${reference.link.host}
+        ${reference?.link && html`<a href=${reference.link.href} title=${reference.link.href}
+          aria-label=${`원본 열기 · ${reference.link.host}`} target="_blank" rel="noopener noreferrer">
+          원본 열기<span className="db-link-host"> · ${reference.link.host}</span>
         </a>`}
         ${draft.implementation && html`<${ImplementationLink} value=${draft.implementation} />`}
         <button type="button" className="db-key db-soft" aria-expanded=${open === 'implementation'}

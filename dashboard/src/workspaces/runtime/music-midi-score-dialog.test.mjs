@@ -16,14 +16,19 @@ function track(channel, pitch, tick) {
 const input = () => exportMidiSource(midiSourceFromTracks([track(0, 64, 17), track(1, 55, 0)], { ppq: 480 }))
 const attacks = async result => midiSourcePattern(importMidiSource(await result)).notes.map(n => [n.pitch, n.start])
 
-function fixture({ withProject = true } = {}) {
+function fixture({ withProject = true, drawScore } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
     configurable: true, value() { this.setAttribute('open', '') },
   })
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  let resize
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify) { resize = notify }
+    observe() {}
+    disconnect() { resize = undefined }
+  })
   vi.useFakeTimers()
   const take = input(), song = midiScoreFile(take, 'Play.mid').read()
   const play = vi.fn(make => make()), stop = vi.fn(), close = vi.fn()
@@ -31,7 +36,10 @@ function fixture({ withProject = true } = {}) {
   const bridge = {
     signal: new AbortController().signal, notationEngine: engine,
     command, createPlayer: () => ({ play, stop, close }),
-    drawScore(paper, score, index) { paper.textContent = score.tracks[index].name; return new Map() },
+    drawScore: drawScore ?? ((paper, score, index) => {
+      paper.textContent = score.tracks[index].name
+      return new Map()
+    }),
   }
   const current = vi.fn(() => song)
   const dialog = openMidiScore(host, { bridge, zip, current: withProject ? current : undefined, edit, closed })
@@ -53,8 +61,54 @@ function fixture({ withProject = true } = {}) {
     Object.defineProperty(ui('file'), 'files', { configurable: true, value: [{ name: 'Local.mid', arrayBuffer }] })
     ui('file').dispatchEvent(new Event('change'))
   }
-  return { host, ui, change, upload, frame, play, close, stop, command, closed, edit, song, take, current }
+  return { host, ui, change, upload, frame, play, close, stop, command, closed, edit, song, take, current,
+    resize: () => resize() }
 }
+
+it('keeps the first measure or the reader’s own position when replacing the score clears both offsets', () => {
+  const drawScore = vi.fn(node => {
+    node.replaceChildren()
+    node.scrollTop = node.scrollLeft = 0
+    return new Map([[0, { x: 0, y: 150, w: node.clientWidth, h: 100 }]])
+  })
+  const { ui, change, resize, frame } = fixture({ drawScore })
+  const paper = ui('paper')
+  let width = 380, height = 140
+  Object.defineProperties(paper, {
+    clientWidth: { get: () => width },
+    clientHeight: { get: () => height },
+    scrollHeight: { get: () => 400 },
+  })
+  change('grid', 16)
+  frame()
+  expect(paper.scrollTop).toBe(130)
+  // A scrollbar narrows the paper after the first paint.
+  width = 365
+  resize()
+  resize()
+  expect(drawScore).toHaveBeenCalledOnce()
+  frame()
+  expect(drawScore).toHaveBeenCalledTimes(2)
+  expect(paper.scrollTop).toBe(130)
+  height = 120
+  resize()
+  frame()
+  expect(paper.scrollTop).toBe(140)
+  expect(drawScore).toHaveBeenCalledTimes(2)
+  paper.scrollTop -= 1
+  paper.scrollLeft = 24
+  width = 310
+  resize()
+  frame()
+  expect(drawScore).toHaveBeenCalledTimes(3)
+  expect(paper.scrollTop).toBe(139)
+  expect(paper.scrollLeft).toBe(24)
+  width = 370
+  resize()
+  ui('close').click()
+  frame()
+  expect(drawScore).toHaveBeenCalledTimes(3)
+})
 
 it('disables stale copies immediately and compares the selected input lane with the rounded GP', async () => {
   const { host, ui, change, frame, play, stop, close, command, edit, song, take } = fixture()

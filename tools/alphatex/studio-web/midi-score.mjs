@@ -8,6 +8,7 @@ import { midiScoreLayout } from './midi-score-layout.mjs'
 import { midiScoreFile, playInput } from './midi-score-source.mjs'
 import { transcribeMidi } from './midi-transcription.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { watchScoreWidth } from './score-width.mjs'
 
 function changesText(source, { song, changes }, id) {
   const track = song.tracks.find(t => t.id === id)
@@ -87,15 +88,17 @@ export function openMidiScore(host, { bridge, zip, current, edit, closed }) {
     convert()
     ui.paper.focus({ preventScroll: true })
   }
+  // Replacing the SVG can briefly empty the scrollport and clamp its offset
+  // to zero. Read the visitor's position while the previous score still exists.
+  function followsOpening() {
+    const { paper } = ui
+    const limit = Math.max(0, paper.scrollHeight - paper.clientHeight)
+    return !preview.first || paper.scrollTop === Math.min(preview.opening, limit)
+  }
   function showFirstMeasure() {
     const { paper } = ui
     const box = preview.first
     if (!box || !paper.clientHeight) return
-    // opening is the position the browser actually applied. A larger
-    // viewport can clamp it, but even a one-pixel move away is the reader's.
-    const limit = Math.max(0, paper.scrollHeight - paper.clientHeight)
-    const expected = Math.min(preview.opening, limit)
-    if (paper.scrollTop !== expected) return
     const fits = box.y + box.h <= paper.clientHeight
     paper.scrollTop = fits ? 0 : Math.max(0, box.y - Math.max(0, (paper.clientHeight - box.h) / 2))
     preview.opening = paper.scrollTop
@@ -105,10 +108,14 @@ export function openMidiScore(host, { bridge, zip, current, edit, closed }) {
     const { score, index } = preview
     const staff = score.tracks[index].staves[0]
     preview.profile = staff.isStringed && staff.showTablature && !staff.isPercussion ? ui.profile.value : 'score'
+    const follow = followsOpening()
+    const { scrollTop, scrollLeft } = ui.paper
     width = ui.paper.clientWidth
     const bars = drawWrittenScore(ui.paper, bridge.drawScore, score, index, preview.profile)
     preview.first = bars.get(0)
-    showFirstMeasure()
+    if (follow) showFirstMeasure()
+    else ui.paper.scrollTop = scrollTop
+    ui.paper.scrollLeft = scrollLeft
   }
   function convert() {
     invalidate()
@@ -242,17 +249,15 @@ export function openMidiScore(host, { bridge, zip, current, edit, closed }) {
   function destroy() {
     if (disposed) return
     disposed = true
-    observer.disconnect()
+    stopWatchingWidth()
     invalidate()
     player.close()
     dialog.onclose = null
     dialog.remove()
     closed()
   }
-  const observer = new ResizeObserver(() => {
-    if (!preview || !ui.paper.clientWidth) return
-    if (width !== ui.paper.clientWidth) repaint()
-    else showFirstMeasure()
+  const stopWatchingWidth = watchScoreWidth(ui.paper, () => width, repaint, () => {
+    if (preview && followsOpening()) showFirstMeasure()
   })
   ui.close.onclick = destroy
   dialog.onkeydown = event => event.stopPropagation()
@@ -260,7 +265,6 @@ export function openMidiScore(host, { bridge, zip, current, edit, closed }) {
   dialog.onclose = destroy
   try {
     dialog.showModal()
-    observer.observe(ui.paper)
     if (current) project()
     else status('기기에서 MIDI 파일을 선택하세요. 원본은 브라우저에서만 읽습니다.')
   } catch (error) { destroy(); throw error }

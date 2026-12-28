@@ -34,9 +34,24 @@ function readPart(bytes) {
   return { tuning: score.tracks[0].staves[0].tuning, notes }
 }
 
+// Read after the observer's queued paint. The first SVG can add a scrollbar
+// and cause another render at the narrower width.
+function laidOut(paper) {
+  return paper.evaluate(el => new Promise(resolve => {
+    new ResizeObserver((_, observer) => {
+      observer.disconnect()
+      requestAnimationFrame(() => resolve({
+        top: el.scrollTop, height: el.clientHeight, width: el.clientWidth, limit: el.scrollHeight - el.clientHeight,
+      }))
+    }).observe(el)
+  }))
+}
+
 async function firstMeasure(page, stage, directory, label) {
   // Measure the rendered heads in the scrollport, including after the
   // desktop layout has reduced its entire scroll range to zero.
+  const paper = stage.locator('[data-midi=paper]')
+  const before = await laidOut(paper)
   try {
     const measure = await page.waitForFunction(glyph => {
       const paper = document.querySelector('.ms-midi-score[open] [data-midi=paper]')
@@ -55,6 +70,7 @@ async function firstMeasure(page, stage, directory, label) {
     console.info('MIDI opening measure', label, position)
     return position
   } catch (error) {
+    console.error('MIDI measure outside viewport', label, { before, after: await laidOut(paper) })
     await stage.screenshot({ path: join(directory, label + '-measure-failure.png') })
     throw error
   }
@@ -62,13 +78,7 @@ async function firstMeasure(page, stage, directory, label) {
 
 async function resizePaper(page, paper, height) {
   await page.setViewportSize({ ...phone, height })
-  // Observe the laid-out score after the dialog's own resize observer.
-  return paper.evaluate(el => new Promise(resolve => {
-    new ResizeObserver((_, observer) => {
-      observer.disconnect()
-      resolve({ top: el.scrollTop, height: el.clientHeight })
-    }).observe(el)
-  }))
+  return laidOut(paper)
 }
 
 // An inner scrollbar used to hide the end of the save notice even though

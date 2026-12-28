@@ -855,7 +855,8 @@ It keeps its channel if you retune or close the console. It reads the
 current picture data at `/studio/program/now?ch=<channel>` without claiming
 the local sender. It clears a failed read, then rejoins the current item.
 Hiding the screen suspends its reads and drawing. Close it to disconnect.
-The station's local HTTP service must remain running.
+The station's local HTTP service must remain running. If the channel is
+removed or the station no longer provides the module, the screen disconnects.
 
 The optional bundle lives in [site/auto_scenes](site/auto_scenes). The
 private studio registers its routes together at startup. A package without
@@ -869,6 +870,8 @@ it nor switching scenes starts a public stream.
 For a disposable station and two isolated browser profiles, install the
 radio web test dependencies and dashboard Playwright with Chromium. Run
 `python3 -B addons/tests/radio_studio_browser.py --screens <directory>`.
+Use `--browser firefox` or `--browser webkit` with the corresponding
+Playwright browser for just the automatic scene and output checks.
 
 ## Private voice on the local receiver
 

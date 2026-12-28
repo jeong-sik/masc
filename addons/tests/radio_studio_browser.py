@@ -1,7 +1,8 @@
-"""Open isolated Chromium contexts against one disposable radio.
+"""Open isolated browser contexts against one disposable radio.
 
 Run python3 -B addons/tests/radio_studio_browser.py --screens <directory>
-with the radio web dependencies and the dashboard's Playwright and Chromium.
+with the radio web dependencies and dashboard Playwright. Add --browser
+firefox or --browser webkit for the automatic screen journey only.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from models import SegmentKind
 from test_radio_web import MultiChannelWebReceiverTests
 
 
-async def exercise(screens: Path | None) -> None:
+async def exercise(screens: Path | None, browser: str) -> None:
     station = MultiChannelWebReceiverTests()
     await station.asyncSetUp()
     try:
@@ -33,7 +34,7 @@ async def exercise(screens: Path | None) -> None:
         if screens is not None:
             screens.mkdir(parents=True, exist_ok=True)
         player = await asyncio.create_subprocess_exec(
-            "node", Path(__file__).with_suffix(".cjs"), station.origin, *([screens] if screens else []),
+            "node", Path(__file__).with_suffix(".cjs"), station.origin, browser, *([screens] if screens else []),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         )
         assert player.stdin is not None and player.stdout is not None
@@ -90,4 +91,6 @@ async def exercise(screens: Path | None) -> None:
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--screens", type=Path)
-    asyncio.run(exercise(cli.parse_args().screens))
+    cli.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
+    args = cli.parse_args()
+    asyncio.run(exercise(args.screens, args.browser))

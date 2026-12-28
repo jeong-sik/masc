@@ -4,8 +4,8 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const autoScenes = require("./radio_auto_scenes.cjs");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
-const { chromium } = dashboard("playwright");
-const [origin, screens] = process.argv.slice(2);
+const { chromium, firefox, webkit } = dashboard("playwright");
+const [origin, engine, screens] = process.argv.slice(2);
 
 async function capture(page, name) {
   const widths = await page.evaluate(() => {
@@ -270,14 +270,16 @@ async function session(browser, width, height) {
 }
 
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await ({ chromium, firefox, webkit })[engine].launch();
   try {
-    const failures = [];
-    for (const [width, height] of [[1440, 960], [390, 844], [320, 568]]) {
-      try { await session(browser, width, height); }
-      catch (error) { failures.push(error); }
+    if (engine === "chromium") {
+      const failures = [];
+      for (const [width, height] of [[1440, 960], [390, 844], [320, 568]]) {
+        try { await session(browser, width, height); }
+        catch (error) { failures.push(error); }
+      }
+      if (failures.length) throw new AggregateError(failures, "Studio scenarios failed");
     }
-    if (failures.length) throw new AggregateError(failures, "Studio scenarios failed");
     await autoScenes({ browser, origin, capture });
   } finally {
     await browser.close();

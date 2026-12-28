@@ -68,7 +68,7 @@ type memory_journal_entry = {
   source_kind : string option;
   added : int;
   removed : int;
-  retained : int;
+  retained : int option;  (** Not known when the Keeper's memory file does not read. *)
   invalidated : int;
   error : string option;
 }

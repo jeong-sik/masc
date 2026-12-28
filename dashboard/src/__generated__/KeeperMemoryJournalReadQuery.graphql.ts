@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c629f5f41ef0d4ff715e8aef26d63f1d>>
+ * @generated SignedSource<<070ae178e1ba0c16cefacc653a65bf78>>
  * @relayHash 0b547148509123253e1d26bf8f2b272a
  * @lightSyntaxTransform
  */
@@ -57,7 +57,7 @@ export type KeeperMemoryJournalReadQuery$data = {
           readonly category: string;
           readonly memoryId: string;
         }>;
-        readonly retained: number;
+        readonly retained: number | null | undefined;
       };
       readonly recordedAt: number;
       readonly revision: number;

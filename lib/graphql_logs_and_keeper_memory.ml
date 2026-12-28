@@ -1016,19 +1016,22 @@ let make_bundle (type ctx)
         [ Schema.field "added"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null memory_snapshot_fact_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_os_current.change) -> c.added)
+            ~resolve:(fun _ (c : Keeper_memory_journal.change) -> c.added)
         ; Schema.field "removed"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null memory_snapshot_fact_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_os_current.change) -> c.removed)
+            ~resolve:(fun _ (c : Keeper_memory_journal.change) -> c.removed)
         ; Schema.field "retained"
-            ~typ:(Schema.non_null Schema.int)
+            ~doc:
+              "Facts held after the change. Null when the memory file that gives the count \
+               cannot be read or contradicts the journal."
+            ~typ:Schema.int
             ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_os_current.change) -> c.retained)
+            ~resolve:(fun _ (c : Keeper_memory_journal.change) -> c.retained)
         ; Schema.field "invalidated"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null journal_invalidation_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_os_current.change) ->
+            ~resolve:(fun _ (c : Keeper_memory_journal.change) ->
               c.invalidated)
         ]
   in

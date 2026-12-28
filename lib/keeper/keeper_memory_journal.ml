@@ -6,11 +6,18 @@ type dropped_fact =
   ; reason : string
   }
 
+type change =
+  { added : Types.fact list
+  ; removed : Types.fact list
+  ; retained : int option
+  ; invalidated : Current.support_invalidation list
+  }
+
 type commit =
   { recorded_at : float
   ; revision : int
   ; source : Current.source
-  ; change : Current.change
+  ; change : change
   ; dropped : dropped_fact list
   }
 
@@ -117,7 +124,12 @@ let entry_json { structural_id; row } =
         ; "recorded_at", `Float recorded_at
         ; "revision", `Int revision
         ; "source", Keeper_memory_os_snapshot_codec.source_to_json source
-        ; "change", Keeper_memory_os_snapshot_codec.change_to_json change
+        ; ( "change"
+          , Keeper_memory_os_snapshot_codec.change_json
+              ~added:change.added
+              ~removed:change.removed
+              ~retained:change.retained
+              ~invalidated:change.invalidated )
         ]
         @
         if List.is_empty dropped

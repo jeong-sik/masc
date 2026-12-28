@@ -142,14 +142,17 @@ let support_invalidation_of_json = function
     wire_here Expected_object
 ;;
 
-let change_to_json change =
+let change_json ~added ~removed ~retained ~invalidated =
   `Assoc
-    [ field_added, facts_to_json change.added
-    ; field_removed, facts_to_json change.removed
-    ; field_retained, `Int change.retained
-    ; ( field_invalidated
-      , `List (List.map support_invalidation_to_json change.invalidated) )
+    [ field_added, facts_to_json added
+    ; field_removed, facts_to_json removed
+    ; field_retained, Json_encode.int_opt retained
+    ; field_invalidated, `List (List.map support_invalidation_to_json invalidated)
     ]
+;;
+
+let change_to_json { added; removed; retained; invalidated } =
+  change_json ~added ~removed ~retained:(Some retained) ~invalidated
 ;;
 
 let change_of_json = function

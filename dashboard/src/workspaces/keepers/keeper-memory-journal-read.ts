@@ -213,7 +213,7 @@ function entryOf(
         source_kind: source,
         added: entry.change.added.length,
         removed: entry.change.removed.length,
-        retained: entry.change.retained,
+        retained: entry.change.retained ?? null,
         invalidated: entry.change.invalidated.length,
       }
       return ok(committed)

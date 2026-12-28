@@ -171,8 +171,9 @@ let verify_wiki_root_is_regular_dir ~base_path =
 ;;
 
 (* Every regular page file in the wiki, in name order. Only the wiki's own two
-   files ([index.md], [log.md]) are left out; symlinks, directories, non-regular
-   files, and oversized files above [max_page_bytes] are excluded via [lstat].
+   files ([index.md], [log.md]) are left out; symlinks, directories and other
+   non-regular files are excluded via [lstat]. A file above [max_page_bytes] is
+   listed, and [read_page] says why it does not open.
    An [lstat] that fails on a file that is still there fails the listing. *)
 let list_pages ~base_path =
   let dir = wiki_root ~base_path in
@@ -188,12 +189,8 @@ let list_pages ~base_path =
     |> List.filter_map (fun f ->
       let full = Filename.concat dir f in
       match Unix.lstat full with
-      | entry_st ->
-        if entry_st.Unix.st_kind = Unix.S_REG
-           && entry_st.Unix.st_size >= 0
-           && entry_st.Unix.st_size <= max_page_bytes
-        then Some full
-        else None
+      | { Unix.st_kind = Unix.S_REG; _ } -> Some full
+      | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
       | exception Unix.Unix_error (error, operation, _) ->
         raise

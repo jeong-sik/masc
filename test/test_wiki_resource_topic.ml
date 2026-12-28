@@ -456,7 +456,9 @@ let test_unlistable_wiki_root_lists_no_pages () =
     check int "no wiki pages" 0 (List.length (listed state)))
 ;;
 
-let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
+(* A symlink is no page anywhere. A page that is too large is one that does not
+   open: every list names it, and nothing serves or indexes its text. *)
+let test_symlinks_are_no_pages_and_an_oversized_page_does_not_open () =
   with_wiki ~documents:contract_documents (fun state ->
     let base_path = (Lib.Mcp_server.workspace_config state).Lib.Workspace.base_path in
     let wiki_dir = Lib.Tool_wiki.wiki_root ~base_path in
@@ -468,35 +470,51 @@ let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
     Unix.symlink secret_outside link_log;
     let oversized_page = Filename.concat wiki_dir "huge.md" in
     write oversized_page (String.make (Lib.Tool_wiki.max_page_bytes + 1024) 'Z');
-    (* 1. Tool_wiki.list_pages excludes symlinks and oversized pages. *)
+    (* 1. The lists of the Keeper tool and of the dashboard. *)
     let listed_paths = Lib.Tool_wiki.list_pages ~base_path in
     check bool "list_pages excludes symlink" false (List.mem link_page listed_paths);
-    check bool "list_pages excludes oversized file" false (List.mem oversized_page listed_paths);
+    (match Lib.Tool_wiki.read_index_entries ~base_path with
+     | Error detail -> fail detail
+     | Ok entries ->
+       check bool "the Keeper's list names the oversized page" true
+         (List.exists
+            (function
+              | Lib.Wiki_journal.Unreadable { file; _ } -> String.equal file "huge.md"
+              | Lib.Wiki_journal.Page _ -> false)
+            entries));
+    (match Lib.Wiki_pages.load ~base_path with
+     | Error detail -> fail detail
+     | Ok pages ->
+       check bool "the dashboard's list names the oversized page" true
+         (List.exists
+            (function
+              | Lib.Wiki_pages.Loaded_unreadable { file; _ } -> String.equal file "huge.md"
+              | Lib.Wiki_pages.Loaded_readable _ -> false)
+            pages));
     (* 2. Tool_wiki.read_page rejects symlink and oversized page directly. *)
     check bool "read_page rejects symlink" true
       (Result.is_error (Lib.Tool_wiki.read_page link_page));
     check bool "read_page rejects oversized page" true
       (Result.is_error (Lib.Tool_wiki.read_page oversized_page));
-    (* 3. MCP resources refuse masc://wiki/leaked, masc://wiki/leaked.json,
-       masc://wiki/huge, and symlinked masc://wiki/log. *)
+    (* 3. MCP resources know no symlink, and fail to read the oversized page. *)
     List.iter
-      (fun uri ->
+      (fun (uri, code) ->
          let resp = read_resource state uri in
          check (option string) (uri ^ " serves no content") None (served_text resp);
-         check int (uri ^ " returns -32602") (-32602)
+         check int (uri ^ " returns its error") code
            Yojson.Safe.Util.(resp |> member "error" |> member "code" |> to_int))
-      [ "masc://wiki/leaked"
-      ; "masc://wiki/leaked.json"
-      ; "masc://wiki/huge"
-      ; "masc://wiki/huge.json"
-      ; "masc://wiki/log"
+      [ "masc://wiki/leaked", -32602
+      ; "masc://wiki/leaked.json", -32602
+      ; "masc://wiki/huge", -32603
+      ; "masc://wiki/huge.json", -32603
+      ; "masc://wiki/log", -32602
       ];
-    (* 4. wiki_resources listing omits symlinked page, oversized page, and symlinked log. *)
+    (* 4. The resource list omits the symlinks and names the oversized page. *)
     let resources = listed state in
     check bool "symlinked page not listed" true
       (Option.is_none (find_listed "masc://wiki/leaked" resources));
-    check bool "oversized page not listed" true
-      (Option.is_none (find_listed "masc://wiki/huge" resources));
+    check bool "oversized page listed" true
+      (Option.is_some (find_listed "masc://wiki/huge" resources));
     check bool "symlinked log not listed" true
       (Option.is_none (find_listed "masc://wiki/log" resources));
     (* 5. World_memory_curator wiki indexing never indexes symlinks or oversized files. *)
@@ -1138,7 +1156,7 @@ let () =
         ; test_case
             "symlinks and oversized pages are rejected across wiki, MCP, and world curator"
             `Quick
-            test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator
+            test_symlinks_are_no_pages_and_an_oversized_page_does_not_open
         ; test_case
             "unreadable pages keep their index entries"
             `Quick

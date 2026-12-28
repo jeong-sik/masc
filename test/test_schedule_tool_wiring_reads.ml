@@ -549,6 +549,27 @@ let test_an_id_nothing_begins_with_is_refused_without_a_candidate () =
   check_row_untouched config "sched-qqqq"
 ;;
 
+(* While the authorization log cannot be trusted, nobody may read the schedule
+   whose id begins with the given one. The answer is that, not that there is no
+   such schedule. *)
+let test_an_access_nobody_can_judge_hides_no_schedule () =
+  with_config
+  @@ fun config ->
+  ignore
+    (create_service_exn config ~schedule_id:"sched-0f061d3a9c11aaaa" ~due_at:future_due_at
+       ~payload:(keeper_wake_payload "wake") ()
+     : Schedule_domain.schedule_request);
+  Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+    List.iter
+      (fun (what, action, args) ->
+        check bool (what ^ " is refused as a fault of the server") true
+          (Tool_result.failure_class (dispatch_exn config action (`Assoc args))
+           = Some Tool_result.Runtime_failure))
+      [ "the read", Tool_schemas_schedule.Get_request, [ "schedule_id", `String "sched-0f061d3a" ]
+      ; "the list", Tool_schemas_schedule.List_requests, [ "owner", `String "all" ]
+      ])
+;;
+
 let test_a_whole_id_that_begins_another_id_reads_its_own_row () =
   with_config
   @@ fun config ->
@@ -1319,6 +1340,8 @@ let suites =
             test_the_beginning_of_several_schedule_ids_names_none_of_them
       ; test_case "an id nothing begins with is refused without a candidate" `Quick
             test_an_id_nothing_begins_with_is_refused_without_a_candidate
+      ; test_case "an access nobody can judge hides no schedule" `Quick
+            test_an_access_nobody_can_judge_hides_no_schedule
       ; test_case "a whole id that begins another id reads its own row" `Quick
             test_a_whole_id_that_begins_another_id_reads_its_own_row
       ; test_case "an absent id that begins another id never reaches that row" `Quick

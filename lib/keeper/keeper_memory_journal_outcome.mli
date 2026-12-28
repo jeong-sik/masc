@@ -68,10 +68,12 @@ val recent_inline
   :  keepers_dir:string
   -> keeper_id:string
   -> limit:int
-  -> ((int * (Librarian_log.commit * int, Librarian_log_store.undecodable) result) list, string) result
+  -> ( (int * (Librarian_log.commit * int option, Librarian_log_store.undecodable) result) list
+     , string )
+     result
 (** Read the last [limit] committed or undecodable records in journal order
     on the caller's I/O worker. Each pair holds its byte offset and either
     the decode error or a commit with ordinary effects and the number of
-    ordinary facts retained through that change. [Error _] when the journal
-    or the snapshot that anchors those numbers cannot be read, or the two
-    contradict each other. *)
+    ordinary facts retained through that change: [None] when the snapshot
+    that anchors those numbers cannot be read or contradicts the journal.
+    [Error _] when the journal cannot be read. *)

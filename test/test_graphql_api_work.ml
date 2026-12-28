@@ -831,11 +831,11 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
            })
     ]
   in
-  let mk_rejection ~task_id ~committed_at :
+  let mk_rejection ~task_id ~verification_id ~committed_at :
       Masc_domain.pending_completion_rejection =
     {
       task_id;
-      verification_id = "vrf-" ^ task_id;
+      verification_id;
       producer = "keeper-p";
       reason = "needs evidence";
       authority = Masc_domain.Human_operator { operator_id = "op-test" };
@@ -848,9 +848,11 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
       current_backlog with
       tasks;
       pending_completion_rejections =
-        [ mk_rejection ~task_id:"t-claimed" ~committed_at:"2026-01-01T00:01:30Z" ];
+        [ mk_rejection ~task_id:"t-claimed" ~verification_id:"vrf-first"
+            ~committed_at:"2026-01-01T00:01:30Z" ];
       delivered_completion_rejections =
-        [ mk_rejection ~task_id:"t-inprog" ~committed_at:"2026-01-01T00:02:45Z" ];
+        [ mk_rejection ~task_id:"t-inprog" ~verification_id:"vrf-second"
+            ~committed_at:"2026-01-01T00:02:45Z" ];
     };
   Masc_test_deps.write_goal_links config [ "goal-tasks-1", [ "t-todo" ] ];
   let query =
@@ -889,6 +891,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
           unansweredRejection {
             committedAt
             delivery
+            verificationId
           }
           handoff {
             __typename
@@ -982,11 +985,15 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check bool) "t-todo unansweredRejection is null" true
     (r_todo |> member "unansweredRejection" = `Null);
   let r_claim_rej = find_row "t-claimed" |> member "unansweredRejection" in
+  Alcotest.(check string) "pending rejection identifies the submitted work"
+    "vrf-first" (r_claim_rej |> member "verificationId" |> to_string);
   Alcotest.(check string) "t-claimed rejection committedAt"
     "2026-01-01T00:01:30Z" (r_claim_rej |> member "committedAt" |> to_string);
   Alcotest.(check string) "t-claimed rejection delivery"
     "AWAITING_DELIVERY" (r_claim_rej |> member "delivery" |> to_string);
   let r_prog_rej = find_row "t-inprog" |> member "unansweredRejection" in
+  Alcotest.(check string) "delivered rejection identifies the submitted work"
+    "vrf-second" (r_prog_rej |> member "verificationId" |> to_string);
   Alcotest.(check string) "t-inprog rejection committedAt"
     "2026-01-01T00:02:45Z" (r_prog_rej |> member "committedAt" |> to_string);
   Alcotest.(check string) "t-inprog rejection delivery"
@@ -1021,6 +1028,33 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_prog_handoff |> member "__typename" |> to_string);
   Alcotest.(check string) "t-inprog handoff detail" expected_unreadable_reason
     (r_prog_handoff |> member "detail" |> to_string);
+  (* Delivery changes the queue. Another submission changes the verification
+     even if both verdicts have the same Task, time and producer. *)
+  let read_delivered verification_id =
+    let state = Workspace_backlog.read_backlog config in
+    let rejection =
+      mk_rejection ~task_id:"t-claimed" ~verification_id
+        ~committed_at:"2026-01-01T00:01:30Z"
+    in
+    Workspace_backlog.write_backlog config
+      { state with
+        pending_completion_rejections = [];
+        delivered_completion_rejections = [ rejection ] };
+    let items =
+      exec_ok ~config query |> member "data" |> member "tasks"
+      |> member "currentTasks" |> to_list
+    in
+    match List.find_opt (fun r -> r |> member "taskId" = `String "t-claimed") items with
+    | None -> Alcotest.fail "the task disappeared after delivery"
+    | Some item ->
+      let rejected = item |> member "unansweredRejection" in
+      rejected |> member "delivery" |> to_string,
+      rejected |> member "verificationId" |> to_string
+  in
+  Alcotest.(check (pair string string)) "delivery keeps the submission"
+    ("DELIVERED", "vrf-first") (read_delivered "vrf-first");
+  Alcotest.(check (pair string string)) "another rejection of the same Task"
+    ("DELIVERED", "vrf-revision") (read_delivered "vrf-revision");
   (* Corrupt primary & recovery backlog -> TasksBacklogUnavailable *)
   let recovery_path = Workspace_backlog.backlog_recovery_path config in
   if Sys.file_exists recovery_path then Unix.unlink recovery_path;

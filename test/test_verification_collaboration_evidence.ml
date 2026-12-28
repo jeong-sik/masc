@@ -871,6 +871,8 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
     (fun () -> with_fixture Goal_image_limit_cases.incomplete_images);
   test_case "a changed attachment byte count refuses capture" `Quick
     (fun () -> with_fixture Goal_image_limit_cases.wrong_byte_count);
+  test_case "a failed second write removes only the new copies" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.interrupted_filing);
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;

@@ -96,6 +96,26 @@ let wrong_byte_count config =
   | Error failure -> fail (Evidence.capture_error_to_string failure)
   | Ok _ -> fail "the byte count in the attachment record was trusted over the original"
 
+let interrupted_filing config =
+  let post = post_bytes config ~retention:Durable in
+  let ((_, left, _) as first) = post ~content:"Left" (one_pixel 'l') in
+  let ((_, right, _) as second) = post ~content:"Right" (one_pixel 'r') in
+  let request_id = Random_id.hex ~bytes:16 in
+  let path = request_path config request_id in
+  (* Filing follows reference order. A directory blocks only the second
+     atomic rename, after the first image has reached the request folder. *)
+  Fs_compat.mkdir_p (Filename.concat path "1.bin");
+  (match capture ~request_id config [first; second] with
+   | Error { source_reference; cause = Storage_failed _ } ->
+     let last = if String.compare left right > 0 then left else right in
+     check (option string) "the failed write identifies the second image" (Some last) source_reference
+   | Error failure -> fail (Evidence.capture_error_to_string failure)
+   | Ok _ -> fail "a partially filed request was returned");
+  check bool "the first copy and failed request directory are removed" false (Sys.file_exists path);
+  match capture config [first; second] with
+  | Ok _ -> ()
+  | Error failure -> fail (Evidence.capture_error_to_string failure)
+
 let at_capacity config =
   let size = Store.verification_evidence_max_bytes in
   let images = List.init 10 (fun i ->

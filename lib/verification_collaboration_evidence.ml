@@ -10,12 +10,14 @@ type error =
 
 type capture_error = { source_reference : string option; cause : error }
 
+let error_fields = function
+  | Invalid_request detail -> "verification_source_invalid_request", detail
+  | Access_denied detail -> "verification_source_access_denied", detail
+  | Source_unavailable detail -> "verification_source_unavailable", detail
+  | Storage_failed detail -> "verification_source_storage_failed", detail
+
 let encode_error source_reference error =
-  let code, detail = match error with
-    | Invalid_request detail -> "verification_source_invalid_request", detail
-    | Access_denied detail -> "verification_source_access_denied", detail
-    | Source_unavailable detail -> "verification_source_unavailable", detail
-    | Storage_failed detail -> "verification_source_storage_failed", detail in
+  let code, detail = error_fields error in
   let fields = ["code", `String code; "detail", `String detail] in
   Yojson.Safe.to_string (`Assoc (match source_reference with
     | None -> fields
@@ -276,21 +278,25 @@ let capture_goal ~config ~request_id ~references =
       let* image = observe (Some reference) (fun () -> read reference) in
       read_all (image :: captured) rest in
   let* captured = read_all [] images in
-  let persisted = observe None (fun () ->
-    let rec persist index acc = function
-      | [] -> Ok (List.rev acc)
-      | (reference, data, bytes, sha256, format) :: rest ->
-        let* body = match Store.persist_binary_body ~base_path ~request_id ~index data with
-          | Some _ as path -> Ok path
-          | None -> Error (Storage_failed "could not file the Goal image body") in
-        let item = Store.Evidence_artifact_binary { reference; bytes; sha256; format; body } in
-        persist (index + 1) (item :: acc) rest in
-    persist 0 [] captured) in
-  match persisted with
+  let rec persist index acc = function
+    | [] -> Ok (List.rev acc)
+    | (reference, data, bytes, sha256, format) :: rest ->
+      let* path = observe (Some reference) (fun () ->
+        Store.persist_binary_body ~base_path ~request_id ~index data
+        |> Option.to_result ~none:(Storage_failed "could not file the Goal image body")) in
+      let item = Store.Evidence_artifact_binary
+          { reference; bytes; sha256; format; body = Some path } in
+      persist (index + 1) (item :: acc) rest in
+  match persist 0 [] captured with
   | Ok images -> Ok (items @ images)
-  | Error _ as error ->
-    ignore (Store.delete_filed_bodies ~base_path ~request_id);
-    error
+  | Error failure ->
+    (match Store.delete_filed_bodies ~base_path ~request_id with
+     | Ok () -> Error failure
+     | Error cleanup ->
+       let _, detail = error_fields failure.cause in
+       let cause = Storage_failed (Printf.sprintf
+           "%s (could not remove the incomplete image selection: %s)" detail cleanup) in
+       Error { failure with cause })
 
 let submitted_source ~submitted_evidence reference =
   let contents = List.filter_map (function

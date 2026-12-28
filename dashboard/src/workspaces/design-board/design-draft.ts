@@ -225,6 +225,7 @@ export function DesignDraft({ board, design: name, draft: number, initialCompare
   const trouble = troubleIn(known)
   if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
     if (flowFrame !== undefined) return html`<${DesignFlow} board=${board}
+      saveNotice="저장하면 이 시안을 읽는 Keeper와 단계별 의견도 공유합니다."
       design=${known.value} draft=${number} frame=${flowFrame} onClose=${() => setFlowFrame(undefined)} />`
     // Each set of sheets has its own scroll stops, held seam and keyboard positions.
     return html`<${Beside} key=${image ? 'reference' : before?.n ?? 'alone'} board=${board} design=${known.value}

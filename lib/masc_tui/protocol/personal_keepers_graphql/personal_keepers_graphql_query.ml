@@ -5,10 +5,10 @@
 let operation_name = "TuiPersonalKeepersQuery"
 
 let query =
-  "query TuiPersonalKeepersQuery {\n  personalKeepers {\n    keeperId\n    runtimeId\n  }\n}\n"
+  "query TuiPersonalKeepersQuery {\n  personalKeepers {\n    keeperId\n    engineName\n    runtimeId\n  }\n}\n"
 
 let compact_query =
-  "query TuiPersonalKeepersQuery{personalKeepers{keeperId runtimeId}}"
+  "query TuiPersonalKeepersQuery{personalKeepers{keeperId engineName runtimeId}}"
 
 let get_path =
-  "/graphql?query=query%20TuiPersonalKeepersQuery%7BpersonalKeepers%7BkeeperId%20runtimeId%7D%7D"
+  "/graphql?query=query%20TuiPersonalKeepersQuery%7BpersonalKeepers%7BkeeperId%20engineName%20runtimeId%7D%7D"

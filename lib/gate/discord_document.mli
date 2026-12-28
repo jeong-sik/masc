@@ -1,6 +1,8 @@
 (** Keeper-authored Discord Components V2 presentations. All input, including
     replay, must pass {!make}. Only the dedicated question path may produce
-    callbacks. Link buttons and link menus are presentation controls.
+    callbacks. Link buttons and link menus can include a Unicode or
+    custom emoji. A link button can use an emoji alone. Menu items
+    always need a label.
 
     @see <https://docs.discord.com/developers/components/reference> Components *)
 

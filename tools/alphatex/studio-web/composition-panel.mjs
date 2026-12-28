@@ -1,6 +1,7 @@
 import { makeOption } from './gp-option.mjs'
 import { avoidTones, checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { scaleFinder, selectScale } from './scale-finder-panel.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
 import { continuation, questionFor, topics } from './composition-conversation.mjs'
@@ -97,11 +98,13 @@ function neck(board, play) {
     for (const { pitch, string, button, dot, location } of cells) {
       const tone = hearingAt(harmony, pitch)
       const label = location + ' · ' + tone.name + ' · ' + kindLabel[tone.kind] + (tone.resolves ? ' → ' + tone.resolves : '')
-      button.title = label
-      button.setAttribute('aria-label', label)
-      button.dataset.tone = tone.kind
+      if (button.title !== label) {
+        button.title = label
+        button.setAttribute('aria-label', label)
+      }
+      if (button.dataset.tone !== tone.kind) button.dataset.tone = tone.kind
       button.classList.toggle('ms-picked-pitch', suggested ? suggested.get(pitch) === string : picked.has(pitch))
-      dot.textContent = instrument.chromatic ? pitchName(pitch) : tone.name
+      writeLabel(dot, instrument.chromatic ? pitchName(pitch) : tone.name)
     }
     if (instrument.chromatic) {
       const target = [...picked][0] ?? 60
@@ -194,9 +197,8 @@ export function compositionPanel(host, actions) {
   ui.topic.append(...Array.from(topics, ([value, { label }]) => makeOption(label, value)))
   ui.ask.hidden = !actions.ask
   const finder = scaleFinder(ui.find, {
-    audition: actions.listenScale, stop: actions.stopSample, change: draw,
+    audition: actions.listenScale, stop: actions.stopSample, change: draw, preview: drawBoard,
     stage(scale) {
-      ui.find.open = false
       stage(scale)
       draw()
       ui.apply.focus()
@@ -219,7 +221,7 @@ export function compositionPanel(host, actions) {
   function play(pitch, tick, insert, string) {
     if (!state || state.busy || state.track.channel === drumChannel) return
     if (!insert) actions.preview({ pitch, tick })
-    else if (mayWrite(state, tick === analysis.destination))
+    else if (!ui.find.open && mayWrite(state, tick === analysis.destination))
       actions.insert({ pitch, tick, ...(string ? { string } : {}) })
   }
   const drawNeck = neck(panel.querySelector('.ms-fretboard'), (pitch, string) => {
@@ -231,7 +233,7 @@ export function compositionPanel(host, actions) {
   function drawIdeas() {
     const { ideas, borrowed, current, next, destination } = analysis
     const { nextBar, busy } = state
-    const writable = mayWrite(state, true)
+    const writable = !ui.find.open && mayWrite(state, true)
     const fretting = state.fretboard.stringed
     ui.next.textContent = (nextBar ? nextBar.bar + '마디' : '새 마디') + ' 첫 음'
     ui.nextHarmony.textContent = borrowed ? '앞 음계로 제안 · ' + scaleText(current) :
@@ -340,14 +342,22 @@ export function compositionPanel(host, actions) {
 
   function paint() {
     if (!state || !panel.open) return
-    const { track, instrument, picked, entry, busy } = state
+    const { instrument } = state
     ui.ahead.textContent = instrument.chromatic ? '다음 마디 건반' : '다음 마디 지판'
     ui.write.textContent = instrument.chromatic ? '건반으로 입력' : '지판으로 입력'
     const fingers = state.fretboard.stringed ? state.fretboard.positions() : undefined
     analysis = composition({ ...state, fingers }, ui.genre.value, evidence)
-    const { current, target, borrowed } = analysis
     drawForm()
-    const preview = finder.update(state, current.scale)
+    drawBoard(finder.update(state, analysis.current.scale))
+    drawIdeas()
+    drawQuestion()
+  }
+
+  // Changing a candidate only changes which tones are lit. The next
+  // measure and the question still describe the committed section.
+  function drawBoard(preview) {
+    const { track, instrument, picked, entry, busy } = state
+    const { current, target, borrowed } = analysis
     if (!target || ui.find.open) ahead = false
     const displayed = preview ? { ...current, selected: null, scaleSource: 'candidate',
       scale: preview, tensions: avoidTones(preview, current.chord) } : ahead ? target : current
@@ -362,7 +372,7 @@ export function compositionPanel(host, actions) {
     ui.source.hidden = !ui.source.textContent
     ui.ahead.disabled = busy || ui.find.open || !target
     ui.ahead.setAttribute('aria-pressed', String(ahead))
-    ui.ask.disabled = busy
+    ui.ask.disabled = busy || ui.find.open
     ui.audition.disabled = busy
     ui.write.disabled = busy || !writable
     if (!writable) setWriting(false)
@@ -370,10 +380,8 @@ export function compositionPanel(host, actions) {
       new Set(track.notes.filter(note => picked.has(note.id)).map(note => note.pitch))
     if (!ahead && !pitches.size && entry?.pitch !== undefined) pitches.add(entry.pitch)
     ui.mark.textContent = !pitches.size ? '' : ahead ? '◎ 추천 음높이' : '◎ 선택 음높이'
-    const suggested = ahead && fingers ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
+    const suggested = ahead && state.fretboard.stringed ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
     drawNeck(instrument, displayed, pitches, suggested)
-    drawIdeas()
-    drawQuestion()
   }
 
   form.oninput = () => { pending = formKey }

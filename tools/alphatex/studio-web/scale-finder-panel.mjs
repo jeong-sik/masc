@@ -20,7 +20,7 @@ export function selectScale(select, value) {
 const same = (a, b) => a.tonic === b?.tonic && a.scale === b.scale
 const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 1 })
 
-export function scaleFinder(panel, { audition, stop, change, stage }) {
+export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
   panel.innerHTML = `<summary>음계 찾기 · 직접 구성</summary>
     <div class="ms-finder-body">
       <div class="ms-finder-options">
@@ -51,19 +51,17 @@ export function scaleFinder(panel, { audition, stop, change, stage }) {
     button.disabled = !index
     button.onclick = () => {
       if (!state || !panel.open) return
-      const active = switches.filter(b => b === button ? b.getAttribute('aria-pressed') !== 'true' : b.getAttribute('aria-pressed') === 'true')
+      const active = new Set(selected ? scaleSteps(selected).offsets : [0])
+      if (!active.delete(index)) active.add(index)
       const tonic = ui.tonic.value || selected?.tonic || initial?.tonic || 'C'
       if (!ui.tonic.value) {
         ui.tonic.value = tonic
-        rank(selected)
+        list()
       }
-      const scale = active.map(b => b.dataset.degree).join(' ')
+      const scale = steps.filter((_, offset) => active.has(offset)).join(' ')
       stop()
-      if (!customScale(scale)) {
-        button.setAttribute('aria-pressed', 'false')
-        display(null)
-      } else display(scaleOf({ tonic, scale }))
-      change()
+      display(active.size > 1 ? scaleOf({ tonic, scale }) : null)
+      preview(selected)
     }
     ui.intervals.append(button)
     return button
@@ -75,9 +73,20 @@ export function scaleFinder(panel, { audition, stop, change, stage }) {
     ui.listen.disabled = !audition || !pitches || state.busy || state.playing
     ui.stop.disabled = !audition || state.playing
     ui.use.disabled = !scale || state.busy || state.playing || state.canSetSection === false
-    ui.matches.selectedIndex = rows.findIndex(row => same(row.scale, scale))
+    const index = rows.findIndex(row => same(row.scale, scale))
+    if (ui.matches.options.length > rows.length) ui.matches.options[rows.length].remove()
+    if (index < 0 && rows.length) {
+      const label = makeOption(scale ? '직접 구성 · ' + scale.tonic + ' ' + scale.scale : '음계를 고르세요.', '')
+      label.disabled = true
+      ui.matches.append(label)
+      ui.matches.selectedIndex = rows.length
+    } else ui.matches.selectedIndex = index
     ui.intervals.hidden = !scale && !rows.length
     if (!scale) {
+      for (const [index, button] of switches.entries()) {
+        button.setAttribute('aria-pressed', String(!index))
+        writeLabel(button, steps[index])
+      }
       writeLabel(ui.summary, rows.length ? '으뜸음 외에 한 음 이상을 고르세요.' : '검색 조건에 맞는 음계가 없습니다.')
       writeLabel(ui.gaps, '')
       writeLabel(ui.outside, '')
@@ -106,12 +115,16 @@ export function scaleFinder(panel, { audition, stop, change, stage }) {
     ].filter(Boolean).join(' '))
   }
 
-  function rank(preferred) {
-    pool = scaleCounts(ui.part.value === 'track' ? [state.track] : state.tracks, state.range)
+  function list() {
     rows = findScales(pool, ui.tonic.value, ui.search.value)
     ui.matches.replaceChildren(...rows.map(({ scale, hits, total }, index) =>
       makeOption((total ? hits + '/' + total + ' · ' : '') + scale.tonic + ' ' + scale.scale, index)))
     ui.matches.disabled = !rows.length
+  }
+
+  function rank(preferred, recount) {
+    if (recount) pool = scaleCounts(ui.part.value === 'track' ? [state.track] : state.tracks, state.range)
+    list()
     const direct = preferred && customScale(preferred.scale) && !ui.search.value
     const choice = direct ? preferred : rows.find(row => same(row.scale, preferred))?.scale
     display(choice ?? rows[0]?.scale ?? null)
@@ -122,25 +135,36 @@ export function scaleFinder(panel, { audition, stop, change, stage }) {
     stop()
     const handBuilt = event.target !== ui.search && selected && customScale(selected.scale)
     if (handBuilt) ui.search.value = ''
-    rank(handBuilt ? scaleOf({ tonic: ui.tonic.value || selected.tonic, scale: selected.scale }) : null)
-    change()
+    rank(handBuilt ? scaleOf({ tonic: ui.tonic.value || selected.tonic, scale: selected.scale }) : null, event.target === ui.part)
+    preview(selected)
   }
   ui.matches.onchange = () => {
     if (!state || !panel.open) return
     stop()
     display(rows[ui.matches.selectedIndex]?.scale ?? null)
-    change()
+    preview(selected)
   }
   ui.listen.onclick = () => {
     if (state && panel.open && !ui.listen.disabled) audition(pitches)
   }
   ui.stop.onclick = stop
+  function endPreview() {
+    if (scope === undefined) return
+    stop()
+    scope = undefined
+  }
   ui.close.onclick = () => { panel.open = false }
   ui.use.onclick = () => {
-    if (state && panel.open && !ui.use.disabled) stage(selected)
+    if (!state || !panel.open || ui.use.disabled) return
+    endPreview()
+    panel.open = false
+    stage(selected)
   }
   panel.ontoggle = () => {
-    if (!panel.open) { stop(); scope = undefined }
+    if (!panel.open) {
+      if (scope === undefined) return
+      endPreview()
+    }
     change()
   }
 
@@ -154,11 +178,11 @@ export function scaleFinder(panel, { audition, stop, change, stage }) {
         state = next
         ui.search.value = ''
         ui.tonic.value = ''
-        rank(current)
+        rank(current, true)
       } else if (state !== next) {
         const recalculate = state.tracks !== next.tracks || state.track !== next.track || state.song.revision !== next.song.revision
         state = next
-        if (recalculate) rank(selected)
+        if (recalculate) rank(selected, true)
         else display(selected)
       }
       return selected

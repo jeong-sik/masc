@@ -130,6 +130,18 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   }
   field('find').open = true
   await vi.waitFor(() => expect(find('matches').options.length).toBeGreaterThan(0))
+  const next = field('ideas').querySelector('[data-insert-idea]')
+  expect(next.disabled).toBe(true)
+  next.click()
+  const search = value => {
+    find('search').value = value
+    find('search').dispatchEvent(new Event('input'))
+  }
+  search('없는 음계')
+  expect(find('listen').disabled).toBe(true)
+  expect(find('use').disabled).toBe(true)
+  expect(find('intervals').hidden).toBe(true)
+  search('장음계')
   choose('tonic', 'C')
   const major = [...find('matches').options].find(row => row.textContent.endsWith(' · C major'))
   choose('matches', major.value)
@@ -137,6 +149,14 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   expect(find('outside').textContent).toContain('F# 1회')
   expect(field('write').disabled).toBe(true)
   expect(field('apply').disabled).toBe(true)
+  const degree = name => host.querySelector('[data-degree="' + name + '"]')
+  for (const name of ['2', '3', '4', '5', '6', '7']) degree(name).click()
+  expect(find('use').disabled).toBe(true)
+  expect(find('listen').disabled).toBe(true)
+  degree('5').click()
+  expect(find('use').disabled).toBe(false)
+  expect(find('summary').textContent).toContain('C 1 5 ·')
+  expect(field('ideas').querySelector('[data-insert-idea]')).toBe(next)
   choose('part', 'track')
   choose('matches', [...find('matches').options].find(row => row.textContent.endsWith(' · C major')).value)
   expect(find('summary').textContent).toContain('1/2')
@@ -155,6 +175,7 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   find('use').click()
   expect(field('find').open).toBe(false)
   expect(field('apply').disabled).toBe(false)
+  expect(field('ideas').querySelector('[data-insert-idea]').disabled).toBe(false)
   expect(setHarmony).not.toHaveBeenCalled()
   field('apply').form.dispatchEvent(new Event('submit', { cancelable: true }))
   expect(setHarmony).toHaveBeenCalledWith({ first: 0, last: 0 },

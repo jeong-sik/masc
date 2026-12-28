@@ -232,7 +232,8 @@ export function scaleTools(context) {
       } }
     },
     load({ value, current: active }) {
-      for (const key of ['name', 'first', 'frets', 'tonic', 'scale']) ui[key].value = value[key]
+      for (const key of ['name', 'first', 'frets', 'tonic']) ui[key].value = value[key]
+      selectScale(ui.scale, value.scale)
       for (const key of ['vertical', 'markers']) ui[key].checked = value[key]
       points = new Map(value.points.map(p => [pointId(p), p]))
       select(active)

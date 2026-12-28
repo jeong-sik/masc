@@ -54,15 +54,17 @@ test('only a GP copy accepts written harmony and maps the choice onto every perf
   const row = { index: 1, ...choice }
   const save = { ...original, gpCopy: true, gpHarmony: [row] }
   await assert.rejects(run({ ...original, gpHarmony: [row] }))
-  for (const gpHarmony of [[row, row], [{ ...row, index: 4 }], [{ ...row, chord: 'unknown' }]])
+  for (const gpHarmony of [[row, row], [{ ...row, index: 4 }], [{ ...row, chord: 'unknown' }], [{ ...row, scale: '1 5 4' }]])
     await assert.rejects(run({ ...save, gpHarmony }))
   assert.equal((await run({ op: 'list' })).projects.length, 0)
-  const { id } = await run(save)
-  const project = await run({ op: 'open', id })
-  assert.deepEqual(project.bars.map(bar => bar.index), [0, 1, 0, 1])
-  assert.deepEqual(project.sheet.sections, project.bars.filter(bar => bar.index === 1)
-    .map(bar => ({ startTick: bar.tick, endTick: bar.end, ...choice })))
-  assert.equal(project.source.data, data)
+  for (const harmony of [choice, { ...choice, scale: '1 2 b3 4 5 b7' }]) {
+    const { id } = await run({ ...save, gpHarmony: [{ index: row.index, ...harmony }] })
+    const project = await run({ op: 'open', id })
+    assert.deepEqual(project.bars.map(bar => bar.index), [0, 1, 0, 1])
+    assert.deepEqual(project.sheet.sections, project.bars.filter(bar => bar.index === row.index)
+      .map(bar => ({ startTick: bar.tick, endTick: bar.end, ...harmony })))
+    assert.equal(project.source.data, data)
+  }
 })
 
 test('the library can reopen each saved GP copy by its own title without renaming the score', async t => {

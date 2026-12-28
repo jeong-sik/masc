@@ -7,3 +7,7 @@ Print Assumptions a_line_and_this_machine_give_nobody_a_rest.
 Print Assumptions no_service_can_ask_for_an_endless_rest.
 Print Assumptions the_voice_of_the_system_is_the_last_resort.
 Print Assumptions a_preset_station_asks_nobody_else.
+Print Assumptions explicit_routes_exclude_the_default.
+Print Assumptions a_shared_model_needs_a_conversation.
+Print Assumptions a_number_only_selects_a_service_voice.
+Print Assumptions a_recording_keeps_its_speaker_and_measurement.

@@ -244,13 +244,6 @@ let use_again t file =
   | Ok None -> Error (Laws.N_here, "the recording is gone")
   | Error reason -> Error (Laws.N_here, reason)
 
-let record t limits line candidate =
-  if kept t candidate.file then use_again t candidate.file
-  else
-    let* sound = ask t limits line candidate in
-    let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
-    sound
-
 (* -- Whose turn it is. -- *)
 
 let shortest_rest = 10
@@ -261,11 +254,9 @@ let rest_of_a_program = 60
 let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
 
 let rests t line candidate =
-  (* A recording that is there needs nobody. *)
-  (not (kept t candidate.file))
-  && match Hashtbl.find_opt t.rests (resting line candidate) with
-    | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
-    | None -> false
+  match Hashtbl.find_opt t.rests (resting line candidate) with
+  | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
+  | None -> false
 
 let give_rest t line candidate trouble =
   let rest = Laws.rest shortest_rest longest_rest usual_rest rest_of_a_program trouble in
@@ -274,20 +265,40 @@ let give_rest t line candidate trouble =
       (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds)) rest;
   rest
 
-let read_checked t limits plan line ~wanted =
+(* Decide once, after permission, whether an attempt needs the reader.
+   A damaged copy can require a new call even though the file exists. *)
+type 'a source = Disk_result of 'a | Needs_reader of (unit -> 'a)
+
+let try_voices t line ~wanted ~withdrawn ~unvoiced source all =
+  let waiting (candidate, choice) = match Lazy.force choice with
+    | Disk_result _ -> false
+    | Needs_reader _ -> rests t line candidate in
   let rec go failures left =
     let* permitted = wanted () in
-    match Laws.next permitted (rests t line) left with
-    | T_withdrawn -> Ok (Withdrawn, List.rev failures)
-    | T_nobody -> Ok (Unvoiced, List.rev failures)
-    | T_reads (candidate, later) ->
-      (match record t limits line candidate with
-       | Ok sound -> Ok (Read { file = candidate.file; seconds = seconds sound }, List.rev failures)
+    match Laws.next permitted waiting left with
+    | T_withdrawn -> Ok (withdrawn, List.rev failures)
+    | T_nobody -> Ok (unvoiced, List.rev failures)
+    | T_reads ((candidate, choice), later) ->
+      let result = match Lazy.force choice with
+        | Disk_result result -> result
+        | Needs_reader read -> read () in
+      (match result with
+       | Ok result -> Ok (result, List.rev failures)
        | Error (trouble, why) ->
          let rest = give_rest t line candidate trouble in
          go ({ by = Some candidate.reader; why; rest } :: failures) later) in
+  go [] (List.map (fun candidate -> candidate, lazy (source candidate)) all)
+
+let read_checked t limits plan line ~wanted =
+  let read candidate =
+    let heard sound = Read { file = candidate.file; seconds = seconds sound } in
+    if kept t candidate.file then Disk_result (Result.map heard (use_again t candidate.file))
+    else Needs_reader (fun () ->
+        let* sound = ask t limits line candidate in
+        let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
+        heard sound) in
   match candidates (t.voices.numbers ()) plan line with
-  | Ok all -> go [] all
+  | Ok all -> try_voices t line ~wanted ~withdrawn:Withdrawn ~unvoiced:Unvoiced read all
   | Error why -> Ok (Unvoiced, [ { by = None; why; rest = None } ])
 
 type never = |
@@ -297,3 +308,111 @@ let read t limits plan line ~wanted =
   match read_checked t limits plan line ~wanted:check with
   | Ok answer -> answer
   | Error _ -> .
+
+(* -- A script that must survive a wait for a voice. -- *)
+
+type role = Announcer | Solo | Dialogue
+
+type preparation = {
+  studio : t;
+  role : role;
+  line : line;
+  profile : Config.speech option;
+  routing : plan;
+  bindings : string option list;
+  choices : candidate list;
+  budget : limits;
+}
+
+type take = {
+  preparation : preparation;
+  name : Voice.t;
+  duration : float;
+  measured : Fs_compat.owned_regular_file_snapshot;
+}
+
+type capture = Captured of take | Abandoned | No_voice
+
+let profile (station : Config.t) role speaker =
+  match role with
+  | Announcer -> None
+  | Solo | Dialogue -> List.assoc_opt speaker station.speech
+
+(* Resolve the exact candidates once. A name that no reader uses
+   cannot invalidate a recording. The selected names must still be
+   readable for the final check, even when the TOML did not change. *)
+let resolve t routing line =
+  let numbers = t.voices.numbers () in
+  let* readers = candidates numbers routing line in
+  let paid = List.filter (fun c -> Laws.numbered c.reader) readers in
+  let* () = if List.is_empty paid then Ok () else Result.map ignore numbers in
+  let bindings = List.map (fun c -> Result.to_option c.number) paid in
+  Ok (bindings, readers)
+
+let prepare studio (station : Config.t) ~role ~live ~speaker ~words ~about ~timing =
+  let profile = profile station role speaker in
+  let personal = Option.fold ~none:false ~some:(fun (p : Config.speech) -> p.models <> []) profile in
+  let routing = match Laws.route personal (role = Dialogue) live with
+    | Personal -> plan profile ~live:None timing
+    | Conversation model -> Live model
+    | Ordinary -> Recorded in
+  let line = { speaker; words; about; timing; language = station.language } in
+  let* bindings, readers = resolve studio routing line in
+  let name candidate =
+    (* Even the shared voice plan must not reuse a previous number's
+       audio. Keep the actual numbers out of the file name. *)
+    let+ file = file (Json.digest_of_values [
+        `String "radio-approved-voice-v1"; `String (candidate.file : Voice.t :> string);
+        `List (List.map or_null bindings) ]) in
+    { candidate with file } in
+  let+ choices = Masc_result_list.map name readers in
+  { studio; role; line; profile; routing; bindings; choices; budget = limits station }
+
+let selected p (station : Config.t) =
+  let language = String.equal p.line.language station.language in
+  let same = p.profile = profile station p.role p.line.speaker in
+  let+ bindings, _ = resolve p.studio p.routing p.line in
+  Laws.selected language same (bindings = p.bindings)
+
+let valid take station =
+  let p = take.preparation in
+  let* current = selected p station in
+  let+ present = Voice.look ~folder:p.studio.voices.folder take.name in
+  Laws.audible current (present = Some take.measured)
+
+let line_of take = take.preparation.line
+let sound take = take.name, take.duration
+
+(* A queued voice needs a measured end. Nothing is saved on the
+   strength of a provider's success status or its byte count. *)
+let measure audio = Radio_sounds.Mp3.seconds ~live:false audio
+
+let sample p candidate =
+  let folder = p.studio.voices.folder in
+  let fresh () =
+    let* audio = ask p.studio p.budget p.line candidate in
+    let+ duration = here (measure audio) in
+    `Heard (candidate.file, audio, duration) in
+  match Voice.read ~folder candidate.file ~most:Voice.most_bytes with
+  | Error reason -> Disk_result (Error (Laws.N_here, reason))
+  | Ok None -> Needs_reader fresh
+  | Ok (Some { content; _ }) ->
+    match measure content with
+    | Ok duration -> Disk_result (Ok (`Heard (candidate.file, content, duration)))
+    | Error _ -> Needs_reader fresh
+
+let capture p ~current =
+  let wanted () =
+    let* now = current () in
+    match now with None -> Ok false | Some station -> selected p station in
+  let* result, errors =
+    try_voices p.studio p.line ~wanted ~withdrawn:`Gone ~unvoiced:`Silent (sample p) p.choices in
+  match result with
+  | `Gone -> Ok (Abandoned, errors)
+  | `Silent -> Ok (No_voice, errors)
+  | `Heard (name, audio, duration) ->
+    let* keep = wanted () in
+    if not keep then Ok (Abandoned, errors)
+    else
+      let+ measured = Voice.install ~folder:p.studio.voices.folder name audio in
+      Captured { preparation = p; name; duration; measured }, errors

@@ -181,3 +181,48 @@ Proof.
   - symmetry. exact Same.
   - destruct There.
 Qed.
+
+(** A personal route is exclusive. Only a conversation may use the
+    station's live model in the absence of such a route. *)
+Inductive speech := Personal | Conversation (model : choice) | Ordinary.
+
+Definition route (personal conversation : bool) (live : option choice) : speech :=
+  if personal then Personal else
+  match live with
+  | Some model => if conversation then Conversation model else Ordinary
+  | None => Ordinary
+  end.
+
+Definition numbered (one : reader) : bool :=
+  match one with
+  | R_paid | R_flash | R_turbo => true
+  | R_masc | R_preset | R_engine | R_system => false
+  end.
+
+Definition selected (language profile numbers : bool) : bool :=
+  language && profile && numbers.
+
+Definition audible (current measured : bool) : bool := current && measured.
+
+Theorem explicit_routes_exclude_the_default : forall conversation live,
+    route true conversation live = Personal.
+Proof. reflexivity. Qed.
+
+Theorem a_shared_model_needs_a_conversation :
+  forall personal conversation live model,
+    route personal conversation live = Conversation model ->
+    personal = false /\ conversation = true /\ live = Some model.
+Proof.
+  intros [] [] [chosen |] model H; simpl in H; try discriminate.
+  injection H as H. now subst.
+Qed.
+
+Theorem a_number_only_selects_a_service_voice : forall one,
+    numbered one = true <-> one = R_paid \/ one = R_flash \/ one = R_turbo.
+Proof. destruct one; simpl; split; intros; intuition discriminate. Qed.
+
+Theorem a_recording_keeps_its_speaker_and_measurement :
+  forall language profile numbers measured,
+    audible (selected language profile numbers) measured = true <->
+    language = true /\ profile = true /\ numbers = true /\ measured = true.
+Proof. intros. unfold audible, selected. rewrite !andb_true_iff. tauto. Qed.

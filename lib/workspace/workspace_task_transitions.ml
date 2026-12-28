@@ -645,7 +645,8 @@ let perform_task_transition
             Option.map
               (fun ((obligation : obligation), _) ->
                 (obligation.verification_id,
-                 { Patchbay_task_input.recorded_at = now_ts; entry = transition_entry }))
+                 { Patchbay_task_input.recorded_at = now_ts;
+                   entry = Safe_ops.sanitize_json_utf8 transition_entry }))
               submitted
           in
           let committed_backlog, after_primary_commit =
@@ -1342,7 +1343,7 @@ let commit_verdict_r
                verdict_record ~authority_kind ~authority_actor ~producer ~verification_id in
              let history =
                { Patchbay_task_input.recorded_at;
-                 entry =
+                 entry = Safe_ops.sanitize_json_utf8 @@
                    `Assoc
                      (( Workspace_task_loop_event.Key.event_type
                       , `String Workspace_task_loop_event.verdict_type )

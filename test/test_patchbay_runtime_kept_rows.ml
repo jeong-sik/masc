@@ -407,7 +407,8 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
     "the shutdown-refused event was not queued" 1
     (List.length (queued_events ~config "watcher"))
 
-let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
+let test_recovered_submissions_resolve_their_own_handoffs
+    ?(ledger_unavailable = true) ~missed_verdict () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config_root ~config ->
   write_carry_patch ~config_root ~name:"handoff"
@@ -423,7 +424,7 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
   in
   let producer = "builder-a" in
   let handoff reference : Masc_domain.task_handoff_context =
-    { summary = "Recorded evidence"; evidence_refs = [ reference ]; reason = None
+    { summary = "Recorded evidence\xFF"; evidence_refs = [ reference ]; reason = None
     ; next_step = None; failure_mode = None; updated_at = None; updated_by = Some producer
     }
   in
@@ -436,8 +437,9 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
                     ~auto_start:true ()));
   let ledger = Dated_jsonl.Store.dir (Workspace.task_ledger config) in
   let saved_ledger = ledger ^ ".fixture" in
-  Unix.rename ledger saved_ledger;
-  write_raw ledger "temporarily unavailable";
+  if ledger_unavailable then (
+    Unix.rename ledger saved_ledger;
+    write_raw ledger "temporarily unavailable");
   mkdir_p queue_path;
   let first, final =
     with_installed_runtime ~config (fun () ->
@@ -456,7 +458,11 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
   in
   let decide () =
     with_installed_runtime ~config (fun () ->
-      decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved)
+      Workspace_task.commit_verdict_r config ~task_id ~verification_id:final
+        ~verdict:Masc_domain.Verdict_approved ~notes:"Reviewed evidence\xFF"
+        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" }) ()
+      |> Result.map_error Masc_domain.masc_error_to_string
+      |> Result.get_ok |> ignore)
   in
   if missed_verdict then decide ();
   with_installed_runtime ~config (fun () ->
@@ -484,8 +490,9 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
   Alcotest.(check bool) "the public queue projection omits private history rows" true
     (List.for_all (fun row -> row |> member "input" |> member "verification_history" = `Null)
        public_rows);
-  Unix.unlink ledger;
-  Unix.rename saved_ledger ledger;
+  if ledger_unavailable then (
+    Unix.unlink ledger;
+    Unix.rename saved_ledger ledger);
   if not missed_verdict then decide ();
   with_installed_runtime ~config (fun () ->
       Patchbay_kept_sources.recover_sources ~config);
@@ -532,7 +539,10 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
     Tool_result.data result |> member "changes" |> to_list
   in
   let check_handoff expected row =
-    let refs = row |> member "handoff_context" |> member "evidence_refs" |> to_list in
+    let handoff = row |> member "handoff_context" in
+    Alcotest.(check string) "the handoff summary is valid UTF-8"
+      "Recorded evidence\xEF\xBF\xBD" (handoff |> member "summary" |> to_string);
+    let refs = handoff |> member "evidence_refs" |> to_list in
     Alcotest.(check (list string)) "the evidence references are from the requested submission"
       [ expected ] (List.map to_string refs)
   in
@@ -545,6 +555,8 @@ let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
          (verdict |> member "verdict" |> to_string);
        Alcotest.(check string) "the replacement records its predecessor" first
          (submission |> member "supersedes_verification_id" |> to_string);
+       Alcotest.(check string) "the verdict notes are valid UTF-8"
+         "Reviewed evidence\xEF\xBF\xBD" (verdict |> member "notes" |> to_string);
        check_handoff final_ref submission
    | _ -> Alcotest.fail "expected the corrected submission and its verdict");
   Alcotest.(check bool) "another Task cannot match this verification" true
@@ -578,6 +590,10 @@ let suites =
       ; Alcotest.test_case
             "a verdict stays newer than its recovered submission"
             `Quick (test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict:false)
+      ; Alcotest.test_case
+            "replay after the ledger append reuses normalized verification history"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs
+                      ~ledger_unavailable:false ~missed_verdict:true)
       ; Alcotest.test_case
             "Korean operator summaries render in waiting inventory without altering prompts"
             `Quick test_operator_summary_and_waiting_inventory_ko

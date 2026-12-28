@@ -139,6 +139,23 @@ describe('the dashboard service worker', () => {
     expect(kept.close).not.toHaveBeenCalled()
   })
 
+  it('returns a page display ID only to a focused window and keeps it out of new URLs', async () => {
+    const postMessage = vi.fn()
+    windows = [{ url: 'https://masc.example/dashboard/', focus: async () => ({ postMessage }) }]
+    const data = { ...waitData(wait.path), pageNoticeId: 'page-display' }
+    await fire('notificationclick', { notification: { data, close: vi.fn() } })
+    expect(postMessage).toHaveBeenCalledWith({
+      kind: 'open-wait', path: wait.path, pageNoticeId: 'page-display',
+    })
+
+    windows = []
+    await fire('notificationclick', { notification: { data, close: vi.fn() } })
+    expect(scope.clients.openWindow).toHaveBeenCalledWith(`/dashboard/#${wait.path}`)
+
+    await fire('push', pushText({ ...wait, pageNoticeId: 'page-display' }))
+    expect(shown[0]?.options.data).toEqual(waitData(wait.path))
+  })
+
   it('brings a dashboard window forward on a click and tells it the path, or opens a new one', async () => {
     const postMessage = vi.fn()
     windows = [{ url: 'https://masc.example/dashboard/', focus: async () => ({ postMessage }) }]

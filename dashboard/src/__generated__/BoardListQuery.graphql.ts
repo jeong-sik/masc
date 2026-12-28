@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5e5523d7e5ff5dd123ce3bc4f321509e>>
- * @relayHash f8deda9e38a24df194c600a88a7ae346
+ * @generated SignedSource<<a4cce0b9f37f055d56aa2830f059b36e>>
+ * @relayHash c40c2f29331f719fc39fc66007254e66
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID df6df1fcfce8834be37720d3e39c1be3e803d8a9a4f6641574a418e7eead3c85
+// @relayRequestID 2ea3eaca6011ea818ec81cdb4a8330c88019216c52cf256d9bd68a0789bced94
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -196,6 +196,13 @@ return {
                     "args": null,
                     "kind": "ScalarField",
                     "name": "author",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "visibility",
                     "storageKey": null
                   },
                   {
@@ -469,12 +476,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "f8deda9e38a24df194c600a88a7ae346",
-    "id": "df6df1fcfce8834be37720d3e39c1be3e803d8a9a4f6641574a418e7eead3c85",
+    "cacheID": "c40c2f29331f719fc39fc66007254e66",
+    "id": "2ea3eaca6011ea818ec81cdb4a8330c88019216c52cf256d9bd68a0789bced94",
     "metadata": {},
     "name": "BoardListQuery",
     "operationKind": "query",
-    "text": "query BoardListQuery(\n  $count: Int!\n  $excludeSystem: Boolean!\n  $hearth: String\n  $search: String\n  $sortBy: BoardSortOrder!\n) {\n  ...BoardFeed_query_uoiMA\n  ...BoardHearths_query\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardFeed_query_uoiMA on Query {\n  boardPosts(first: $count, excludeSuperseded: true, excludeSystem: $excludeSystem, hearth: $hearth, query: $search, sortBy: $sortBy) {\n    edges {\n      node {\n        postId\n        ...BoardPostHead_post\n        ...BoardRow_post\n        id\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableSources\n  }\n}\n\nfragment BoardHearths_query on Query {\n  boardHearths {\n    name\n    count\n  }\n  boardSubBoards {\n    __typename\n    ... on BoardSubBoardsReady {\n      subBoards {\n        slug\n        name\n        description\n        postCount\n        id\n      }\n    }\n    ... on BoardSubBoardsUnavailable {\n      detail\n    }\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardRow_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  votes\n  replyCount\n  attachmentCount\n  predecessorCount\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n}\n"
+    "text": "query BoardListQuery(\n  $count: Int!\n  $excludeSystem: Boolean!\n  $hearth: String\n  $search: String\n  $sortBy: BoardSortOrder!\n) {\n  ...BoardFeed_query_uoiMA\n  ...BoardHearths_query\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardFeed_query_uoiMA on Query {\n  boardPosts(first: $count, excludeSuperseded: true, excludeSystem: $excludeSystem, hearth: $hearth, query: $search, sortBy: $sortBy) {\n    edges {\n      node {\n        postId\n        ...BoardPostHead_post\n        ...BoardRow_post\n        id\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableSources\n  }\n}\n\nfragment BoardHearths_query on Query {\n  boardHearths {\n    name\n    count\n  }\n  boardSubBoards {\n    __typename\n    ... on BoardSubBoardsReady {\n      subBoards {\n        slug\n        name\n        description\n        postCount\n        id\n      }\n    }\n    ... on BoardSubBoardsUnavailable {\n      detail\n    }\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  visibility\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardRow_post on BoardPost {\n  title\n  author\n  visibility\n  hearth\n  pinned\n  votes\n  replyCount\n  attachmentCount\n  predecessorCount\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n}\n"
   }
 };
 })();

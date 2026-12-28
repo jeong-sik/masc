@@ -137,7 +137,7 @@ keeper = "builder"
 port = 8935
 installation = "compute-ready"
 binding = "builder"
-key_file = "/absolute/path/to/masc/secrets/lane-webhooks/compute-ready/builder/signing"
+key_file = "/absolute/path/to/workspace/.masc/secrets/lane-webhooks/compute-ready/builder/signing"
 ```
 
 The Add-on signs a local event containing the settled job ID, request ID

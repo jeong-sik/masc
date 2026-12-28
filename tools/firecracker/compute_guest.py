@@ -38,6 +38,10 @@ class GuestTransportError(Exception):
     """A command outcome cannot be inferred from an incomplete exchange."""
 
 
+class GuestStreamEnded(GuestTransportError):
+    """The relay closed before sending a complete frame."""
+
+
 @dataclass(frozen=True)
 class Profile:
     image: str
@@ -104,7 +108,7 @@ def guest_path(path: str) -> str:
 def read_exact(stream: BinaryIO, size: int) -> bytes:
     data = stream.read(size)
     if len(data) != size:
-        raise GuestTransportError("guest response ended before the finish frame")
+        raise GuestStreamEnded("guest response ended before a complete frame")
     return data
 
 
@@ -158,7 +162,10 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                         raise ConnectionError("guest relay is not listening yet")
                     if not ack.startswith(b"OK "):
                         raise GuestTransportError("vsock did not acknowledge the connection")
-                    kind, hello = chunk(stream)
+                    try:
+                        kind, hello = chunk(stream)
+                    except GuestStreamEnded as error:
+                        raise ConnectionError("guest relay closed before hello") from error
                     if kind != 1:
                         raise GuestTransportError("missing guest hello")
                     peer = json.loads(hello)
@@ -175,6 +182,9 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                     except OSError as error:
                         cancellation.check()
                         raise GuestTransportError("guest connection interrupted during execution") from error
+            except GuestTransportError:
+                cancellation.check()
+                raise
             except OSError as error:
                 cancellation.check()
                 if time.monotonic() >= deadline:

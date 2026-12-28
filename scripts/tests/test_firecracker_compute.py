@@ -17,7 +17,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Condition, Thread
+from threading import Condition, Event, Thread
 import time
 import unittest
 
@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "addons/compute"))
 sys.path.insert(0, str(ROOT / "addons"))
 
 from boot_plan import Refusal  # noqa: E402
-from compute_guest import Cancellation, GuestTransportError, Profile, run_on_guest  # noqa: E402
+from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, packet  # noqa: E402
 from completion import Route, deliver_one  # noqa: E402
@@ -247,8 +247,20 @@ class ComputeJobsTest(unittest.TestCase):
 
 
 class GuestRelayTest(unittest.TestCase):
+    identity = "a" * 40 + "/clean"
+
+    def receive_request(self, connection, incoming):
+        self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+        hello = json.dumps({
+            "relay_version": 2, "source_identity": self.identity, "root_read_only": True,
+            "no_new_privs": True, "uid": os.getuid(), "gid": os.getgid(),
+        }).encode()
+        connection.sendall(b"OK 1073741824\n" + struct.pack(">BI", 1, len(hello)) + hello)
+        self.assertEqual(incoming.read(1), b"R")
+        length = struct.unpack(">Q", incoming.read(8))[0]
+        return incoming.read(length)
+
     def test_command_frame_includes_stdin_and_a_partial_result_is_not_replayed(self):
-        identity = "a" * 40 + "/clean"
         state = Path(self.enterContext(TemporaryDirectory()))
         address = str(state / "relay")
         received = []
@@ -258,33 +270,53 @@ class GuestRelayTest(unittest.TestCase):
             listener.settimeout(2)
 
             def relay():
-                pending, _ = listener.accept()
-                with pending, pending.makefile("rb") as incoming:
-                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
-                    # Firecracker can accept the host connection before
-                    # the guest relay is listening. No request was sent.
+                for partial in (b"", b"OK 1073741824\n"):
+                    pending, _ = listener.accept()
+                    with pending, pending.makefile("rb") as incoming:
+                        self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+                        if partial:
+                            pending.sendall(partial)
                 connection, _ = listener.accept()
                 with connection, connection.makefile("rb") as incoming:
-                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
-                    hello = json.dumps({
-                        "relay_version": 2, "source_identity": identity, "root_read_only": True,
-                        "no_new_privs": True, "uid": os.getuid(), "gid": os.getgid(),
-                    }).encode()
-                    connection.sendall(b"OK 1073741824\n" + struct.pack(">BI", 1, len(hello)) + hello)
-                    self.assertEqual(incoming.read(1), b"R")
-                    length = struct.unpack(">Q", incoming.read(8))[0]
-                    received.append(incoming.read(length))
+                    received.append(self.receive_request(connection, incoming))
                     connection.sendall(struct.pack(">BI", 2, 2) + b"ok")
                 # Never sends a terminal relay frame.
 
             future = pool.submit(relay)
             with self.assertRaises(GuestTransportError):
-                run_on_guest(address, identity, "/masc-work/fixture", ["cat"],
+                run_on_guest(address, self.identity, "/masc-work/fixture", ["cat"],
                              cancellation=Cancellation(), timeout=1, stdin=b"file")
             future.result(timeout=4)
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0][-4:], b"file")
         self.assertEqual(json.loads(received[0][:-4])["stdin_len"], 4)
+
+    def test_guest_cancellation_interrupts_reading_the_command_result(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        cancellation = Cancellation()
+        started = Event()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(2)
+
+            def relay():
+                connection, _ = listener.accept()
+                with connection, connection.makefile("rb") as incoming:
+                    connection.settimeout(2)
+                    self.receive_request(connection, incoming)
+                    started.set()
+                    self.assertEqual(incoming.read(1), b"")
+
+            relay_result = pool.submit(relay)
+            command = pool.submit(run_on_guest, address, self.identity, "/masc-work/fixture", ["cat"],
+                                  cancellation=cancellation, timeout=2)
+            self.assertTrue(started.wait(2))
+            cancellation.cancel()
+            with self.assertRaises(Cancelled):
+                command.result(timeout=2)
+            relay_result.result(timeout=2)
 
 
 if __name__ == "__main__":

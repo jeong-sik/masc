@@ -53,7 +53,7 @@ class Transmission:
         self.advanced = asyncio.Event()
         self.ended = False
         self.confirmed = 0
-        self.screens: set[web.WebSocketResponse] = set()
+        self.screens: set[asyncio.Event] = set()
 
     def invalidate(self) -> None:
         self.programme = None
@@ -63,6 +63,8 @@ class Transmission:
         self.ended = True
         self.invalidate()
         self.advanced.set()
+        for screen in self.screens:
+            screen.set()
 
     def current(self, programme: Programme) -> bool:
         return (not self.ended and programme is self.programme
@@ -105,7 +107,17 @@ class Transmission:
     async def watch(self, socket: web.WebSocketResponse) -> None:
         previous: Frame | None = None
         confirmed = False
-        self.screens.add(socket)
+        stopped = asyncio.Event()
+        self.screens.add(stopped)
+
+        # The publisher's request can be cancelled as soon as its tab closes.
+        # Each viewer owns its close handshake, even while waiting for "shown".
+        async def close_on_end() -> None:
+            await stopped.wait()
+            if self.ended:
+                await socket.close(drain=False)
+
+        closing = asyncio.create_task(close_on_end())
         try:
             while not self.ended and not socket.closed:
                 frame = self.picture
@@ -124,9 +136,11 @@ class Transmission:
                     self.confirmed += 1
                     confirmed = True
         finally:
-            self.screens.discard(socket)
+            self.screens.discard(stopped)
             if confirmed:
                 self.confirmed -= 1
+            stopped.set()
+            await closing
 
 
 class Studios:
@@ -168,10 +182,6 @@ class Studios:
                     finally:
                         room.end()
                         del self.active[channel]
-                        # end() wakes screens waiting for a picture. Closing the
-                        # socket wakes a screen still waiting for its last ack.
-                        # A replacement publisher already owns a different room.
-                        await asyncio.gather(*(screen.close(drain=False) for screen in tuple(room.screens)))
             elif (room := self.active.get(channel)) is not None:
                 await room.watch(socket)
             else:

@@ -2027,10 +2027,11 @@ describe('a new post', () => {
     expect(board.posts[0]).toMatchObject(text)
   })
 
+  const directPost = (id: string, targets: string[]) => fakePost(id, {
+    visibility: 'DIRECT', audience: { __typename: 'BoardAudienceTargets', targets },
+  })
+
   it('uses one requested lookup across saved posts and forgets the names on account change', async () => {
-    const directPost = (id: string, targets: string[]) => fakePost(id, {
-      visibility: 'DIRECT', audience: { __typename: 'BoardAudienceTargets', targets },
-    })
     openBoard([directPost('one', [east.engineName, west.keeperId]), directPost('two', [west.engineName])])
     board.personalKeepers = [east, west]
     await post().findByText('Body of one')
@@ -2056,6 +2057,36 @@ describe('a new post', () => {
     await post().findByText('내 Keeper와 일치하는 주소가 없습니다.')
     expect(board.variablesOf(roster)).toHaveLength(2)
     expect(post().getByText('@kp-east')).toBeTruthy()
+    expect(board.variablesOf(direct)).toEqual([])
+  })
+
+  it.each([
+    { known: [], situation: 'no names match' },
+    { known: [east], situation: 'only one name matches' },
+  ])('can request new names from the post when $situation', async ({ known }) => {
+    openBoard([directPost('earlier', ['another-reader'])])
+    board.personalKeepers = known
+    await post().findByText('Body of earlier')
+    press(post().getByRole('button', { name: '내 Keeper 이름 확인' }))
+    await post().findByText('내 Keeper와 일치하는 주소가 없습니다.')
+
+    // Another tab creates a Keeper and publishes a post after the first read.
+    board.personalKeepers = [east, west]
+    const latest = directPost('latest', [east.engineName, west.engineName])
+    board.posts.unshift(latest)
+    announce(latest.postId)
+    press(await list().findByText('Title of latest'))
+    await post().findByText('Body of latest')
+    expect(post().getByText(known.length ? 'east-checker (@kp-east)' : '@kp-east')).toBeTruthy()
+    expect(post().getByText('@kp-west')).toBeTruthy()
+    expect(board.variablesOf(roster)).toHaveLength(1)
+    const again = '내 Keeper 이름 다시 확인'
+    press(post().getByRole('button', { name: again }))
+    await post().findByText('west-checker (@kp-west)')
+    expect(post().getByText('east-checker (@kp-east)')).toBeTruthy()
+    expect(list().getByTitle('east-checker (@kp-east), west-checker (@kp-west)')).toBeTruthy()
+    expect(post().queryByRole('button', { name: again })).toBeNull()
+    expect(board.variablesOf(roster)).toHaveLength(2)
     expect(board.variablesOf(direct)).toEqual([])
   })
 

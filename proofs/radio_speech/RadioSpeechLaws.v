@@ -80,5 +80,8 @@ Theorem the_previous_track_must_be_adjacent : forall song heard waiting,
     previous song heard waiting = true <->
     song = true /\ heard = true /\ waiting = false.
 Proof.
-  intros. unfold previous. rewrite !andb_true_iff, negb_true_iff. tauto.
+  intros song heard waiting. split.
+  - destruct song, heard, waiting; simpl; intro adjacent; try discriminate adjacent.
+    split; [ reflexivity | split; reflexivity ].
+  - intros [-> [-> ->]]. reflexivity.
 Qed.

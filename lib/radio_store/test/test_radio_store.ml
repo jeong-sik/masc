@@ -715,6 +715,10 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "song notes", [
+        station "the song page remains open across a clock reversal" Radio_card_cases.page_after_clock_change;
+        station "a completed introduction survives clock reversal" Radio_card_cases.introduction_after_clock_change;
+        station "an introduction must be complete and belong to the broadcast" Radio_card_cases.introduction_filter;
+        station "song history retains the original credits and start order" Radio_card_cases.original_credits;
         case "retain two starts even after a catalogue entry disappears" (fun ~state ~file:_ ->
           using state (Radio_card_cases.recent ~directory:state));
         case "a missing reply differs from a cached null and an expired reply" (fun ~state ~file:_ ->

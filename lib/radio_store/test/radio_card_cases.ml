@@ -2,6 +2,7 @@ module Cards = Radio_store.Cards
 module Db = Addon_database
 module Fields = Radio_store.Fields
 module Notes = Radio_store.Notes
+module Page = Radio_store.Song_page
 
 open Radio_desk_fixture
 
@@ -25,6 +26,15 @@ let add db n =
     [ Db.text id; Db.text ("Example " ^ string_of_int n); Db.text code ];
   id, key
 
+let broadcast db id ~sequence ~at =
+  change db
+    "INSERT INTO segments(id,kind,status,track_id,duration,created_at,started_at,start_seq) \
+     VALUES(?1,'track','finished',?1,120,0,?2,?3)"
+    [ Db.text id; Db.real at; Db.number sequence ];
+  change db
+    "INSERT INTO track_air_credits(segment_id,artist,title) SELECT id,artist,title FROM tracks WHERE id=?"
+    [ Db.text id ]
+
 let recent ~directory db = with_notes directory (fun notes ->
   let artist = "11111111-1111-1111-1111-111111111111" in
   let profile = Notes.Performer (ok (Notes.entity artist)) in
@@ -34,13 +44,7 @@ let recent ~directory db = with_notes directory (fun notes ->
     let id, key = add db n in
     let answer = `Assoc [ "artist", `String artist; "work", `Null; "people", `List [ contributor ] ] in
     ok (Notes.keep notes key answer ~at:0.);
-    change db
-      "INSERT INTO segments(id,kind,status,track_id,duration,created_at,started_at,start_seq) \
-       VALUES(?1,'track','finished',?1,120,0,?2,?3)"
-      [ Db.text id; Db.real at; Db.number n ];
-    change db
-      "INSERT INTO track_air_credits(segment_id,artist,title) SELECT id,artist,title FROM tracks WHERE id=?"
-      [ Db.text id ] in
+    broadcast db id ~sequence:n ~at in
   let read () =
     let activity _ = Alcotest.fail "both replies are present" in
     let cards = ok (Database.snapshot db (fun db ->
@@ -57,6 +61,82 @@ let recent ~directory db = with_notes directory (fun notes ->
   (* ON DELETE SET NULL leaves the start and its original credit on file. *)
   change db "DELETE FROM tracks WHERE id='apple:2'" [];
   check "a missing catalogue id still counts" [ "apple:3" ] (read ()))
+
+let page db segment ~now =
+  ok (Page.read db ~enabled:(String.equal "main") ~now segment)
+
+let programme db =
+  let id, _ = add db 1 in
+  change db
+    "INSERT INTO segments(id,kind,status,speaker,speaker_name,text,audio_file,duration,programme_key, \
+                          created_at,started_at,ends_at,start_seq) \
+     VALUES ('intro','voice','finished','host','Presenter','Introduction','clip',5,'morning',100,120,125,1)" [];
+  (* The clock went back between the introduction and the recording. *)
+  broadcast db id ~sequence:2 ~at:110.;
+  change db "INSERT INTO track_intros(track_segment_id,intro_segment_id) VALUES (?,'intro')" [ Db.text id ];
+  id
+
+let story db id ~now =
+  let aired = require "the track was broadcast" (page db id ~now) in
+  Option.map (fun (intro : Page.introduction) -> intro.speaker, intro.words) aired.introduction
+
+let page_after_clock_change db =
+  let id = programme db in
+  let read now = (require "the page opens" (page db id ~now)).broadcast.name in
+  Alcotest.(check string) "before clock change" "Example 1" (read 300.);
+  Alcotest.(check string) "a positive start sequence survives clock reversal" "Example 1" (read 90.);
+  let week = 7. *. 86400. in
+  Alcotest.(check string) "last instant of the replay window" "Example 1" (read (110. +. week));
+  Alcotest.(check bool) "the page still expires" true
+    (Option.is_none (page db id ~now:(111. +. week)))
+
+let introduction_after_clock_change db =
+  let id = programme db in
+  let check = Alcotest.(check (option (pair (option string) string))) in
+  let shown = Some (Some "Presenter", "Introduction") in
+  check "finished" shown (story db id ~now:300.);
+  check "still finished after clock reversal" shown (story db id ~now:115.)
+
+let introduction_filter db =
+  let id = programme db in
+  let check label expected =
+    Alcotest.(check bool) label expected (Option.is_some (story db id ~now:300.)) in
+  check "the attached introduction" true;
+  change db "UPDATE segments SET ends_at=124 WHERE id='intro'" [];
+  check "cut one second short" false;
+  change db "UPDATE segments SET ends_at=125,channel='other' WHERE id='intro'" [];
+  check "a different channel" false;
+  change db "UPDATE segments SET channel='main',start_seq=3 WHERE id='intro'" [];
+  check "a later voice" false;
+  change db "UPDATE segments SET start_seq=1 WHERE id='intro'" [];
+  check "the original channel and order" true;
+  change db "INSERT INTO newsroom_host_reads(segment_id,shift_id) VALUES ('intro','morning')" [];
+  check "the presenter read the news" false;
+  Alcotest.(check bool) "a disabled channel has no page" true
+    (Option.is_none (ok (Page.read db ~enabled:(Fun.const false) ~now:300. id)))
+
+let original_credits db =
+  let start n at =
+    let id, _ = add db n in
+    broadcast db id ~sequence:n ~at in
+  List.iteri (fun index -> start (index + 1)) [100.; 200.; 300.; 400.; 600.; 500.; 700.; 800.; 900.];
+  change db "UPDATE segments SET channel='other' WHERE id='apple:7'" [];
+  change db "UPDATE segments SET status='skipped' WHERE id='apple:8'" [];
+  let read () = require "a retained start" (page db "apple:9" ~now:1000.) in
+  Alcotest.(check bool) "the original recording is available" true
+    (Option.is_some (read ()).broadcast.current);
+  change db "UPDATE tracks SET title='New title',artist='Other' WHERE id='apple:9'" [];
+  Alcotest.(check bool) "no artwork from another recording" true
+    (Option.is_none (read ()).broadcast.current);
+  change db "DELETE FROM tracks WHERE id='apple:9'" [];
+  change db "DELETE FROM tracks WHERE id='apple:6'" [];
+  let heard = read () in
+  Alcotest.(check (pair string string)) "original credits" ("Guest", "Example 9")
+    (heard.broadcast.performer, heard.broadcast.name);
+  Alcotest.(check int) "all earlier plays by this artist in this channel" 6 heard.count;
+  Alcotest.(check (list string)) "the latest five in start order"
+    ["Example 6"; "Example 5"; "Example 4"; "Example 3"; "Example 2"]
+    (List.map (fun (play : Page.play) -> play.title) heard.recent)
 
 let replies ~directory db = with_notes directory (fun notes ->
   let id, key = add db 1 in

@@ -222,30 +222,46 @@ let claimed_run ~base_path ~keeper_name ~operation_id ~pending_continuation memb
       member_ids
   in
   let* pending = pending_continuation () in
-  let next_sequence journal =
-    Keeper_chat_event_log.next_sequence journal
-    |> Result.map_error (function
-      | Keeper_chat_event_log.Journal_missing -> "operation journal disappeared"
-      | Journal_unreadable detail | Journal_corrupt detail -> detail
-      | Journal_unsupported_version version ->
-        Keeper_chat_event_log.version_mismatch_to_string version)
+  let read_result result =
+    Result.map_error
+      (function
+        | Keeper_chat_event_log.Journal_missing -> "operation journal disappeared"
+        | Journal_unreadable detail | Journal_corrupt detail -> detail
+        | Journal_unsupported_version version ->
+          Keeper_chat_event_log.version_mismatch_to_string version)
+      result
+  in
+  let runs () =
+    (match
+       Keeper_chat_event_log.read_journal_path_result
+         (Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name
+            ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id))
+     with
+     | Error Keeper_chat_event_log.Journal_missing -> Ok []
+     | ( Ok _
+       | Error
+           ( Keeper_chat_event_log.Journal_unreadable _
+           | Keeper_chat_event_log.Journal_corrupt _
+           | Keeper_chat_event_log.Journal_unsupported_version _ ) ) as journal ->
+       read_result journal)
+    |> Result.map Keeper_chat_runs.of_journal
   in
   let* first_seq =
     List.fold_left
       (fun highest (_, journal) ->
         let* highest = highest in
-        let+ next = next_sequence journal in
+        let+ next = Keeper_chat_event_log.next_sequence journal |> read_result in
         max highest next)
       (Ok 0) journals
   in
-  let+ native_call =
+  let* native_call =
     Keeper_owner_registry.direct_native_call ~base_path ~keeper_name ~operation_id
     |> Result.map_error Keeper_owner_registry.command_error_to_string
   in
-  { journals
-  ; first_seq
-  ; run = Server_keeper_operation_transcript.run_of_claim ~first_seq ~pending ~native_call
-  }
+  let+ run =
+    Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call
+  in
+  { journals; first_seq; run }
 
 let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in

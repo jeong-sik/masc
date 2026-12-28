@@ -27,12 +27,15 @@ type earlier_run =
           tools. *)
   | Cut_off
       (** The end of the process cut it, and the request takes its input
-          again. *)
+          again. So does a request whose next run stored a restart from the
+          input: what that run was told of the cut is gone with it. *)
 
-(** Which run of its operation an attempt is. Every run numbers its tool calls
-    from zero, so a run after the first writes them under a key of its own:
-    the number of its first event in the operation's journal. A run publishes
-    its start before anything else, so no two runs share that number. *)
+(** Which run of its operation an attempt is. A run after the first writes its
+    tool calls under a key of its own ({!Keeper_chat_runs.later_run_key}), made
+    from the number of its first event in the operation's journal. A run
+    publishes its start before anything else, so two runs share that number
+    only when the journal has lost the events of the first one: they could not
+    be appended, or retention removed the journal while the request waited. *)
 type run =
   | First_run
   | Later_run of
@@ -42,16 +45,19 @@ type run =
 
 val run_of_claim :
   first_seq:int ->
+  runs:(unit -> (Keeper_chat_runs.t list, string) result) ->
   pending:Keeper_direct_gate_continuation.pending option ->
   native_call:Keeper_native_call.state ->
-  run
+  (run, string) result
 (** Which run a claimed operation starts, from its journal and from what its
     Owner holds before the run is dispatched. The run changes what the Owner
     holds. A journal can be lost, and then only a stored wait or an open call
-    tells a later run from a first one. *)
+    tells a later run from a first one. [runs] reads the runs in the journal.
+    It is called for a stored restart from the input, which does not say how
+    the runs before it ended. *)
 
 val takes_its_input_again : run -> bool
-(** The run follows one that was {!Cut_off}. *)
+(** The run follows one that was {!Cut_off}, and nothing has told its model. *)
 
 val keep_calls_of_cut_runs :
   base_dir:string ->

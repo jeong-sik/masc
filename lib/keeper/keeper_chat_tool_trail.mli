@@ -35,7 +35,12 @@ val on_event : t -> Keeper_chat_events.keeper_chat_event -> unit
     from the first: [Run_started] ends the occurrences of the run before it
     and keeps its calls. Provider ids are optional correlation data and may
     repeat. An event for an occurrence that never opened is dropped: a row with
-    no tool name would say less than no row. *)
+    no tool name would say less than no row. One of them is not. A run that goes
+    on with a model call that the end of the process left open runs the calls of
+    that answer that had no result, and publishes their results without opening
+    them again. Such a result goes to the call of an earlier run that opened
+    with its provider id, when that is the only call with the id and it has no
+    result. *)
 
 val call_count : t -> int
 (** How many calls opened this turn, including ones whose arguments never
@@ -48,9 +53,8 @@ val executed_calls : t -> Keeper_chat_types.tool_call list
 
 val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
 (** The execution of the one call that opened with this provider id. [None]
-    when that call has no result, and when no call or more than one opened with
-    the id: a provider may repeat its ids, and then the id does not say which
-    call is meant. *)
+    when that call has no result, and when the id is blank or no call or more
+    than one opened with it: then the id does not say which call is meant. *)
 
 val render : ?max_rows:int -> t -> string option
 (** The turn's calls as one text block, or [None] when the turn called no tools.

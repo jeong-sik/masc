@@ -31,9 +31,12 @@ type mismatch_kind =
           joined tool row has no [Tool_result_ready] and
           {!Results_cut_by_stop} does not explain it. *)
   | Seq_gap
-      (** Journal seqs have a gap, or start neither at 0 nor with a
-          [Run_started]: a swallowed hook exception consumed a seq without
-          writing a line. *)
+      (** The numbers of a run have a gap, the next run does not go on with the
+          number after the last one, or the first one starts neither at 0 nor
+          with a [Run_started]: a swallowed hook exception consumed a seq
+          without writing a line. A run may start at a higher number right after
+          one that the end of a process cut. The journals of a batch can have
+          different lengths then, and the run starts after the longest. *)
   | Missing_terminal_row
       (** Terminal events are present in the journal but no store rows join
           the operation at all. *)
@@ -42,13 +45,14 @@ type mismatch_kind =
 type verdict =
   | Match
   | Results_cut_by_stop of string list
-      (** A stop or a restart of the server cut a run of the operation, and
-          the only difference is that the tool rows of these executions have no
-          [Tool_result_ready]. The registry knows whether the last run was cut.
-          An earlier one was when the journal starts the next run before that
-          one ended. The turn accepts a result and then queues its event; a
-          stop writes the row of every accepted result and drops the events
-          that are still queued. The transcript has every result. *)
+      (** The only difference is that the tool rows of these executions have no
+          [Tool_result_ready], and a stop or a restart of the server cut the run
+          that wrote each of them. The turn accepts a result and then queues its
+          event; a stop writes the row of every accepted result and drops the
+          events that are still queued. The transcript has every result. The
+          key of a row says which run wrote it ({!Keeper_chat_runs.owns_key}).
+          A run was cut when the journal starts the next one before it ended,
+          and the registry knows it of the last one. *)
   | Mismatch of mismatch_kind list
   | Journal_missing
       (** Fail-open append may never have created the file. *)
@@ -96,8 +100,13 @@ type operation_liveness =
           nothing can append, the journal is audited. *)
   | Turn_interrupted
       (** Terminal row that says a stop or a restart of the server ended the
-          turn: the journal is audited, and {!Results_cut_by_stop} is
-          possible. *)
+          turn: the journal is audited, and the last run counts as cut
+          ({!Results_cut_by_stop}). *)
+  | Cancelled_in_queue
+      (** Terminal row that says a person cancelled the operation while it
+          waited to run or to go on. No run ended it, so the journal has no end
+          for the transcript to agree with: the last run in it stored a wait,
+          or a restart cut it. The operation is outside the audit. *)
   | Registry_unanswered of string
       (** The registry could not answer (owner fenced, inventory stopping,
           store unavailable): reported as {!Liveness_unknown} and retried on
@@ -121,8 +130,8 @@ val is_surface_post_row :
     operation delivery key). Rows without join keys are dropped from
     consideration when {!is_surface_post_row} accepts them; every other row
     passed in is treated as joined. [interrupted] (default [false]) says that
-    a stop or a restart of the server ended the last run. Without it, only a
-    journal that holds an earlier cut run gives {!Results_cut_by_stop}. *)
+    a stop or a restart of the server cut the last run. Of the runs before it
+    the journal says that itself. *)
 val compare :
   ?interrupted:bool ->
   Keeper_chat_event_log.journaled_event list ->
@@ -163,8 +172,8 @@ type pass =
     keeper's journal files.
 
     A file is read only when [liveness] answers {!Turn_settled} or
-    {!Turn_interrupted} for it; {!Turn_running} leaves it for a later pass
-    without a verdict, and {!Registry_unanswered} is reported as
+    {!Turn_interrupted} for it; {!Turn_running} and {!Cancelled_in_queue} leave
+    it without a verdict, and {!Registry_unanswered} is reported as
     {!Liveness_unknown} without marking the operation audited. Every other
     reported verdict adds the operation to [audited], and an operation already
     in [audited] is not read again.

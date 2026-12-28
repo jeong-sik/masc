@@ -22,32 +22,41 @@ type run =
       ; earlier : earlier_run
       }
 
-let run_of_claim ~first_seq ~(pending : Keeper_direct_gate_continuation.pending option)
+(* The run that stored a restart is the last one with an end. The input starts
+   over there, so a run that was cut before it is as untold as it was. One that
+   was cut after it did not take the restart up and did nothing. *)
+let rec cut_before_an_end = function
+  | [] -> false
+  | run :: later ->
+    (not (Keeper_chat_runs.has_end run) && List.exists Keeper_chat_runs.has_end later)
+    || cut_before_an_end later
+
+let run_of_claim ~first_seq ~runs ~(pending : Keeper_direct_gate_continuation.pending option)
     ~native_call =
+  let open Result.Syntax in
   let later earlier = Later_run { first_seq; earlier } in
   match pending, native_call with
-  | Some _, _ -> later Stored_wait
-  | None, Keeper_native_call.Active _ -> later Open_call
+  | Some (Keeper_direct_gate_continuation.Input_restart _), _ ->
+    let+ runs = runs () in
+    later (if cut_before_an_end runs then Cut_off else Stored_wait)
+  | Some
+      ( Keeper_direct_gate_continuation.Bound_checkpoint _
+      | Keeper_direct_gate_continuation.Bound_official_client _
+      | Keeper_direct_gate_continuation.Checkpoint_reconciliation
+      | Keeper_direct_gate_continuation.Input_wait _ ), _ ->
+    Ok (later Stored_wait)
+  | None, Keeper_native_call.Active _ -> Ok (later Open_call)
   | None, (Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _) ->
-    if first_seq = 0 then First_run else later Cut_off
+    Ok (if first_seq = 0 then First_run else later Cut_off)
 
 let takes_its_input_again = function
   | Later_run { earlier = Cut_off; _ } -> true
   | Later_run { earlier = Stored_wait | Open_call; _ } | First_run -> false
 
-(* JSON framing preserves arbitrary identifiers without ambiguous string
-   concatenation. *)
-let named_run ~operation_id names =
-  let canonical = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) names)) in
-  Agent_core_sha256.hex canonical
-  |> Keeper_chat_delivery_identity.Request_id.of_string
-  |> Result.map (fun continuation_id ->
-    Keeper_chat_delivery_identity.Operation_native {operation_id; continuation_id})
-
 (* A request can stop for an approval more than once, each time in a turn of
    its own. *)
 let words_before_waiting_key ~operation_id ~turn_ref =
-  named_run ~operation_id
+  Keeper_chat_runs.named_key ~operation_id
     [ Keeper_turn_outcome.to_label Keeper_turn_outcome.Awaiting_gate_approval
     ; Ids.Turn_ref.to_string turn_ref ]
 
@@ -55,7 +64,7 @@ let tool_delivery_key ~operation_id ~run =
   match run with
   | First_run -> Ok (Keeper_chat_delivery_identity.Operation operation_id)
   | Later_run { first_seq; earlier = _ } ->
-    named_run ~operation_id [ "run"; string_of_int first_seq ]
+    Keeper_chat_runs.later_run_key ~operation_id ~first_seq
 
 (* A run that goes on with an open call restores the calls of the turn that was
    cut without the executions of their results. The journal has them from the
@@ -107,7 +116,7 @@ let keep_calls_of_cut_runs ~base_dir ~keeper_name ~operation_id ~run ?surface ?c
         ~operation_id:(Keeper_chat_delivery_identity.Request_id.to_string operation_id)
     in
     let* delivery_key =
-      named_run ~operation_id [ "before_run"; string_of_int first_seq ] in
+      Keeper_chat_runs.named_key ~operation_id [ "before_run"; string_of_int first_seq ] in
     let* tool_calls =
       Keeper_chat_tool_trail.executed_calls trail
       |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key

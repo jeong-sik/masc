@@ -5,6 +5,7 @@ module Events = Keeper_chat_events
 module Store = Keeper_chat_store
 module Journal = Keeper_chat_event_log
 module Delivery = Keeper_chat_delivery_identity
+module Runs = Keeper_chat_runs
 
 type mismatch_kind =
   | Terminal_outcome
@@ -47,6 +48,7 @@ type operation_liveness =
   | Turn_running
   | Turn_settled
   | Turn_interrupted
+  | Cancelled_in_queue
   | Registry_unanswered of string
 
 module Audited = Set.Make (struct
@@ -106,65 +108,47 @@ let last_reply_details entries =
   | [] -> None
 ;;
 
-let starts_run (entry : Journal.journaled_event) =
-  match entry.event with
-  | Events.Run_started _ -> true
-  | Events.Tool_result_ready _
-  | Events.Text_message_end | Events.Agent_core_stream_connected
-  | Events.Agent_core_stream_ping | Events.Batch_bound _ | Events.Text_message_start _
-  | Events.Text_delta _ | Events.External_effect_completed _
-  | Events.Run_finished _ | Events.Event_error _
-  | Events.Reply_details _ | Events.Continuation_checkpoint _
-  | Events.Provider_retry_observed _
-  | Events.Agent_core_runtime_attempt_started _
-  | Events.Agent_core_stream_message_start _
-  | Events.Agent_core_stream_message_delta _
-  | Events.Agent_core_stream_message_stop _
-  | Events.Agent_core_content_block_start _
-  | Events.Agent_core_content_block_stop _
-  | Events.Model_content_activity _
-  | Events.Agent_core_thinking_delta _ | Events.Agent_core_thinking_snapshot _
-  | Events.Agent_core_thinking_signature_delta _
-  | Events.Agent_core_media_delta _
-  | Events.Agent_core_stream_protocol_error _
-  | Events.Tool_call_start _ | Events.Tool_call_admitted _ | Events.Tool_call_args _
-  | Events.Tool_call_args_snapshot _ | Events.Tool_call_end _
-  | Events.Native_tool_start _ | Events.Native_tool_end (_, _)
-  | Events.Native_tool_progress (_, _)
-  | Events.Tool_approval_requested _ | Events.Tool_approval_settled _
-  | Events.Tool_transcript_committed _ | Events.Link_block _
-  | Events.Attachment_emitted _ | Events.Image_block _
-  | Events.Status_block _ | Events.Audio_block _ | Events.Tool_context_block _ -> false
-;;
-
-(* The end of a process cuts a run before its terminal event, and the request
-   runs again: its next run starts while the journal still has that one open. *)
-let a_run_was_cut entries =
-  let _, cut =
-    List.fold_left
-      (fun (open_, cut) (entry : Journal.journaled_event) ->
-         if starts_run entry then true, cut || open_
-         else if Option.is_some (terminal_of_event entry.event) then false, cut
-         else open_, cut)
-      (false, false)
-      entries
+(* The runs that the end of a process cut. A run that another follows has no end
+   in the journal then. The last one can have one all the same, which the
+   settlement of the failed request wrote, so the registry has to say it. *)
+let cut_runs ~interrupted runs =
+  let rec cut = function
+    | [] -> []
+    | [ last ] -> if interrupted then [ last ] else []
+    | run :: later -> if Runs.has_end run then cut later else run :: cut later
   in
-  cut
+  cut runs
 ;;
 
-(* Rule 1: seqs must run without a gap in journal order, from 0 or from the
-   start of a run. A message that joins a request whose earlier run was cut
-   shares the numbers of the run that takes both. *)
-let seqs_are_contiguous entries =
-  let rec check expected = function
+(* Rule 1: the numbers inside a run have no gap, and the next run goes on with
+   the number after the last one. The journals of a batch are appended one after
+   another, so the end of the process can leave one shorter than the others, and
+   their next run starts after the longest: a jump is right after a cut run.
+   The first run starts at 0, or anywhere when its start is there: a message
+   that joins a request whose earlier run was cut shares the numbers of the run
+   that takes both. *)
+let seqs_are_contiguous runs =
+  let has_no_gap run =
+    let rec check expected = function
+      | [] -> true
+      | (entry : Journal.journaled_event) :: rest ->
+        entry.seq = expected && check (expected + 1) rest
+    in
+    check (Runs.first_seq run) (Runs.entries run)
+  in
+  let rec goes_on = function
+    | run :: (next :: _ as later) ->
+      let following = Runs.last_seq run + 1 in
+      let start = Runs.first_seq next in
+      (start = following || (start > following && not (Runs.has_end run)))
+      && goes_on later
+    | [ _ ] | [] -> true
+  in
+  let starts_right = function
     | [] -> true
-    | (entry : Journal.journaled_event) :: rest ->
-      entry.seq = expected && check (expected + 1) rest
+    | first :: _ -> Runs.first_seq first = 0 || Runs.has_start first
   in
-  match entries with
-  | [] -> true
-  | (first : Journal.journaled_event) :: _ ->
-    (first.seq = 0 || starts_run first) && check first.seq entries
+  starts_right runs && List.for_all has_no_gap runs && goes_on runs
 ;;
 
 let lifecycle_terminal (row : Store.chat_message) =
@@ -358,9 +342,61 @@ let assistant_text_mismatch ~entries ~reply_details rows =
      | None, [] -> not (String.equal (String.trim details.reply) ""))
 ;;
 
+(* What an event says about the tool rows of its run. *)
+type tool_row_event =
+  | Ran of Ids.Execution_id.t  (* A call ran, so it has a row. *)
+  | Bound of
+      { operation_id : Keeper_chat_operation.Operation_id.t
+      ; execution_id : Keeper_chat_operation.Operation_id.t
+      }  (* The run is one of the batch that [execution_id] heads. *)
+  | Committed of Delivery.delivery_key  (* The key of its rows. *)
+
+let tool_row_event (entry : Journal.journaled_event) =
+  match entry.event with
+  | Events.Tool_result_ready { execution_id; _ } -> Some (Ran execution_id)
+  | Events.Batch_bound { operation_id; execution_id } ->
+    Some (Bound { operation_id; execution_id })
+  | Events.Tool_transcript_committed { delivery_key; _ } -> Some (Committed delivery_key)
+  | Events.Text_message_end | Events.Agent_core_stream_connected
+  | Events.Agent_core_stream_ping | Events.Run_started _
+  | Events.Text_message_start _
+  | Events.Text_delta _ | Events.External_effect_completed _
+  | Events.Run_finished _ | Events.Event_error _
+  | Events.Reply_details _ | Events.Continuation_checkpoint _
+  | Events.Provider_retry_observed _
+  | Events.Agent_core_runtime_attempt_started _
+  | Events.Agent_core_stream_message_start _
+  | Events.Agent_core_stream_message_delta _
+  | Events.Agent_core_stream_message_stop _
+  | Events.Agent_core_content_block_start _
+  | Events.Agent_core_content_block_stop _
+  | Events.Model_content_activity _
+  | Events.Agent_core_thinking_delta _ | Events.Agent_core_thinking_snapshot _
+  | Events.Agent_core_thinking_signature_delta _
+  | Events.Agent_core_media_delta _
+  | Events.Agent_core_stream_protocol_error _
+  | Events.Tool_call_start _ | Events.Tool_call_admitted _ | Events.Tool_call_args _
+  | Events.Tool_call_args_snapshot _ | Events.Tool_call_end _
+  | Events.Native_tool_start _ | Events.Native_tool_end (_, _)
+  | Events.Native_tool_progress (_, _)
+  | Events.Tool_approval_requested _ | Events.Tool_approval_settled _
+  | Events.Link_block _
+  | Events.Attachment_emitted _ | Events.Image_block _
+  | Events.Status_block _ | Events.Audio_block _ | Events.Tool_context_block _ -> None
+;;
+
+let journaled_executions entries =
+  List.filter_map
+    (fun entry ->
+       match tool_row_event entry with
+       | Some (Ran execution_id) -> Some (Ids.Execution_id.to_string execution_id)
+       | Some (Bound _ | Committed _) | None -> None)
+    entries
+;;
+
 type tool_rows =
   | Same_executions
-  | Rows_beyond_journal of string list
+  | Rows_beyond_journal of (string * Store.chat_message) list
   | Different_executions
 
 (* Rule 4: the sorted execution_id multisets of Tool_result_ready events and
@@ -370,58 +406,32 @@ type tool_rows =
    rows, each for an execution of its own, is told apart, because a stop
    leaves exactly that. *)
 let compare_tool_rows entries rows =
-  let sorted_execution_ids ids =
-    ids |> List.map Ids.Execution_id.to_string |> List.sort String.compare
-  in
-  let journal_ids =
+  let journal_ids = List.sort String.compare (journaled_executions entries) in
+  let executed =
     List.filter_map
-      (fun (entry : Journal.journaled_event) ->
-         match entry.event with
-         | Events.Tool_result_ready { execution_id; _ } -> Some execution_id
-         | Keeper_chat_events.Text_message_end | Keeper_chat_events.Agent_core_stream_connected
-         | Keeper_chat_events.Agent_core_stream_ping | Keeper_chat_events.Run_started _
-         | Keeper_chat_events.Batch_bound _ | Keeper_chat_events.Text_message_start _
-         | Keeper_chat_events.Text_delta _ | Keeper_chat_events.External_effect_completed _
-         | Keeper_chat_events.Run_finished _ | Keeper_chat_events.Event_error _
-         | Keeper_chat_events.Reply_details _ | Keeper_chat_events.Continuation_checkpoint _
-         | Keeper_chat_events.Provider_retry_observed _
-         | Keeper_chat_events.Agent_core_runtime_attempt_started _
-         | Keeper_chat_events.Agent_core_stream_message_start _
-         | Keeper_chat_events.Agent_core_stream_message_delta _
-         | Keeper_chat_events.Agent_core_stream_message_stop _
-         | Keeper_chat_events.Agent_core_content_block_start _
-         | Keeper_chat_events.Agent_core_content_block_stop _
-         | Keeper_chat_events.Model_content_activity _
-         | (Keeper_chat_events.Agent_core_thinking_delta _ | Keeper_chat_events.Agent_core_thinking_snapshot _)
-         | Keeper_chat_events.Agent_core_thinking_signature_delta _
-         | Keeper_chat_events.Agent_core_media_delta _
-         | Keeper_chat_events.Agent_core_stream_protocol_error _
-         | Keeper_chat_events.Tool_call_start _ | Keeper_chat_events.Tool_call_admitted _ | Keeper_chat_events.Tool_call_args _
-         | Keeper_chat_events.Tool_call_args_snapshot _ | Keeper_chat_events.Tool_call_end _
-         | Keeper_chat_events.Native_tool_start _ | Keeper_chat_events.Native_tool_end (_, _)
-         | Keeper_chat_events.Native_tool_progress (_, _)
-         | Keeper_chat_events.Tool_approval_requested _ | Keeper_chat_events.Tool_approval_settled _
-         | Keeper_chat_events.Tool_transcript_committed _ | Keeper_chat_events.Link_block _
-         | Keeper_chat_events.Attachment_emitted _ | Keeper_chat_events.Image_block _
-         | Keeper_chat_events.Status_block _
-         | Keeper_chat_events.Audio_block _ | Keeper_chat_events.Tool_context_block _ -> None)
-      entries
-    |> sorted_execution_ids
+      (fun (row : Store.chat_message) ->
+         Option.map (fun id -> Ids.Execution_id.to_string id, row) row.execution_id)
+      rows
+    |> List.stable_sort (fun (left, _) (right, _) -> String.compare left right)
   in
-  let store_ids =
-    List.filter_map (fun (row : Store.chat_message) -> row.execution_id) rows
-    |> sorted_execution_ids
+  let journaled, beyond =
+    List.partition (fun (id, _) -> List.mem id journal_ids) executed
   in
-  if List.equal String.equal journal_ids store_ids
+  let beyond_ids = List.map fst beyond in
+  if not (List.equal String.equal journal_ids (List.map fst journaled))
+  then Different_executions
+  else if List.is_empty beyond
   then Same_executions
-  else (
-    let journaled, beyond =
-      List.partition (fun id -> List.mem id journal_ids) store_ids
-    in
-    if List.equal String.equal journal_ids journaled
-       && List.equal String.equal beyond (List.sort_uniq String.compare beyond)
-    then Rows_beyond_journal beyond
-    else Different_executions)
+  else if List.equal String.equal beyond_ids (List.sort_uniq String.compare beyond_ids)
+  then Rows_beyond_journal beyond
+  else Different_executions
+;;
+
+let is_row_of_a_run runs (row : Store.chat_message) =
+  match row.delivery_provenance with
+  | None -> false
+  | Some { Delivery.delivery_key; _ } ->
+    List.exists (fun run -> Runs.owns_key run delivery_key) runs
 ;;
 
 let compare ?(interrupted = false) entries rows =
@@ -439,15 +449,18 @@ let compare ?(interrupted = false) entries rows =
     (match last_terminal entries with
      | None -> Journal_truncated
      | Some terminal ->
-       let interrupted = interrupted || a_run_was_cut entries in
+       let runs = Runs.of_journal entries in
+       let cut_runs = cut_runs ~interrupted runs in
        let cut_by_stop, tool_rows_mismatch =
          match compare_tool_rows entries joined with
          | Same_executions -> [], []
-         | Rows_beyond_journal executions when interrupted -> executions, []
+         | Rows_beyond_journal rows
+           when List.for_all (fun (_, row) -> is_row_of_a_run cut_runs row) rows ->
+           List.map fst rows, []
          | Rows_beyond_journal _ | Different_executions -> [], [ Tool_rows ]
        in
        let mismatches =
-         (if seqs_are_contiguous entries then [] else [ Seq_gap ])
+         (if seqs_are_contiguous runs then [] else [ Seq_gap ])
          @
          match joined with
          | [] -> [ Missing_terminal_row ]
@@ -501,106 +514,72 @@ let delivery_key_operation_id = function
   | Delivery.Operator_reply _ -> None
 ;;
 
-(* Tool rows belong to one turn execution: on a coalesced batch the execution
-   leader owns them once under [Batch_bound.execution_id] rather than copying
-   them under every member's id, and a run after the first writes them under
-   the [Operation_native] key of
-   {!Server_keeper_operation_transcript.tool_delivery_key} (or records the
-   exact key in [Tool_transcript_committed]). Only tool rows are joined by these
-   owners:
-   terminal rows (assistant / request_failure) remain bound to [operation_id]
-   so a batch leader's terminal row can never hide a missing member row. *)
-let tool_row_owners ~operation_id entries =
-  let own_ids =
-    match Delivery.Request_id.of_string operation_id with
-    | Ok request_id -> [ request_id ]
-    | Error _ -> []
-  in
-  let batch_ids, committed_keys =
-    List.fold_left
-      (fun (batch_ids, committed_keys) (entry : Journal.journaled_event) ->
-         match entry.event with
-         | Events.Batch_bound { operation_id = bound_op; execution_id } ->
-           if String.equal (Keeper_chat_operation.Operation_id.to_string bound_op) operation_id
-           then (
-             match
-               Delivery.Request_id.of_string
-                 (Keeper_chat_operation.Operation_id.to_string execution_id)
-             with
-             | Ok exec_id ->
-               let batch_ids =
-                 if List.exists (Delivery.Request_id.equal exec_id) batch_ids
-                 then batch_ids
-                 else exec_id :: batch_ids
-               in
-               batch_ids, committed_keys
-             | Error _ -> batch_ids, committed_keys)
-           else batch_ids, committed_keys
-         | Events.Tool_transcript_committed { delivery_key; _ } ->
-           let committed_keys =
-             if List.exists (Delivery.delivery_key_equal delivery_key) committed_keys
-             then committed_keys
-             else delivery_key :: committed_keys
-           in
-           batch_ids, committed_keys
-         | Keeper_chat_events.Tool_result_ready _
-         | Keeper_chat_events.Text_message_end
-         | Keeper_chat_events.Agent_core_stream_connected
-         | Keeper_chat_events.Agent_core_stream_ping
-         | Keeper_chat_events.Run_started _
-         | Keeper_chat_events.Text_message_start _
-         | Keeper_chat_events.Text_delta _
-         | Keeper_chat_events.External_effect_completed _
-         | Keeper_chat_events.Run_finished _
-         | Keeper_chat_events.Event_error _
-         | Keeper_chat_events.Reply_details _
-         | Keeper_chat_events.Continuation_checkpoint _
-         | Keeper_chat_events.Provider_retry_observed _
-         | Keeper_chat_events.Agent_core_runtime_attempt_started _
-         | Keeper_chat_events.Agent_core_stream_message_start _
-         | Keeper_chat_events.Agent_core_stream_message_delta _
-         | Keeper_chat_events.Agent_core_stream_message_stop _
-         | Keeper_chat_events.Agent_core_content_block_start _
-         | Keeper_chat_events.Agent_core_content_block_stop _
-         | Keeper_chat_events.Model_content_activity _
-         | Keeper_chat_events.Agent_core_thinking_delta _
-         | Keeper_chat_events.Agent_core_thinking_snapshot _
-         | Keeper_chat_events.Agent_core_thinking_signature_delta _
-         | Keeper_chat_events.Agent_core_media_delta _
-         | Keeper_chat_events.Agent_core_stream_protocol_error _
-         | Keeper_chat_events.Tool_call_start _
-         | Keeper_chat_events.Tool_call_admitted _
-         | Keeper_chat_events.Tool_call_args _
-         | Keeper_chat_events.Tool_call_args_snapshot _
-         | Keeper_chat_events.Tool_call_end _
-         | Keeper_chat_events.Native_tool_start _
-         | Keeper_chat_events.Native_tool_end (_, _)
-         | Keeper_chat_events.Native_tool_progress (_, _)
-         | Keeper_chat_events.Tool_approval_requested _
-         | Keeper_chat_events.Tool_approval_settled _
-         | Keeper_chat_events.Link_block _
-         | Keeper_chat_events.Attachment_emitted _
-         | Keeper_chat_events.Image_block _
-         | Keeper_chat_events.Status_block _
-         | Keeper_chat_events.Audio_block _
-         | Keeper_chat_events.Tool_context_block _ -> batch_ids, committed_keys)
-      ([], [])
-      entries
-  in
-  own_ids @ batch_ids, committed_keys
+(* The heads of the batches that a run of this operation was bound to. *)
+let batch_heads ~operation_id run =
+  List.filter_map
+    (fun entry ->
+       match tool_row_event entry with
+       | Some (Bound bound)
+         when String.equal
+                (Keeper_chat_operation.Operation_id.to_string bound.operation_id)
+                operation_id ->
+         Keeper_chat_operation.Operation_id.to_string bound.execution_id
+         |> Delivery.Request_id.of_string
+         |> Result.to_option
+       | Some (Bound _ | Ran _ | Committed _) | None -> None)
+    (Runs.entries run)
 ;;
 
-let tool_row_matches ~tool_owner_ids ~committed_tool_keys (row : Store.chat_message) =
-  Store.Role.equal row.role Store.Role.Tool
-  &&
-  match row.delivery_provenance with
-  | None -> false
-  | Some provenance ->
-    List.exists (Delivery.delivery_key_equal provenance.delivery_key) committed_tool_keys
-    ||
-    (match delivery_key_operation_id provenance.delivery_key with
-     | Some row_op_id -> List.exists (Delivery.Request_id.equal row_op_id) tool_owner_ids
-     | None -> false)
+let committed_keys entries =
+  List.filter_map
+    (fun entry ->
+       match tool_row_event entry with
+       | Some (Committed delivery_key) -> Some delivery_key
+       | Some (Bound _ | Ran _) | None -> None)
+    entries
+  |> List.sort_uniq Delivery.delivery_key_compare
+;;
+
+(* A run writes its tool rows once, under the request it was claimed for: the
+   head of a batch, not every member. So the rows of this operation are the ones
+   that carry its id, and of the rows of a batch head the ones that a run they
+   shared wrote or that this journal has the result of. The head can have run
+   before the batch was made, and the rows of that run are not this
+   operation's. [Keeper_chat_runs] says under which key a run writes, and
+   [Tool_transcript_committed] records the exact one.
+
+   Only tool rows are joined this way: terminal rows (assistant /
+   request_failure) remain bound to [operation_id], so a batch leader's terminal
+   row can never hide a missing member row. *)
+let tool_row_matches ~operation_id entries =
+  let own_id = Result.to_option (Delivery.Request_id.of_string operation_id) in
+  let committed_keys = committed_keys entries in
+  let journaled = journaled_executions entries in
+  let shared_runs =
+    List.concat_map
+      (fun run -> List.map (fun head -> head, run) (batch_heads ~operation_id run))
+      (Runs.of_journal entries)
+  in
+  let has_journaled_result (row : Store.chat_message) =
+    Option.exists (fun id -> List.mem (Ids.Execution_id.to_string id) journaled) row.execution_id
+  in
+  fun (row : Store.chat_message) ->
+    Store.Role.equal row.role Store.Role.Tool
+    &&
+    match row.delivery_provenance with
+    | None -> false
+    | Some { Delivery.delivery_key; _ } ->
+      List.exists (Delivery.delivery_key_equal delivery_key) committed_keys
+      ||
+      (match delivery_key_operation_id delivery_key with
+       | None -> false
+       | Some row_operation ->
+         let is_of = Delivery.Request_id.equal row_operation in
+         Option.exists is_of own_id
+         || List.exists
+              (fun (head, run) ->
+                 is_of head && (Runs.owns_key run delivery_key || has_journaled_result row))
+              shared_runs)
 ;;
 
 let dedupe_by_id rows =
@@ -614,9 +593,8 @@ let dedupe_by_id rows =
 
 (* Join the store rows that belong to this operation: the transcript join on
    [turn_ref] (user + assistant), any row carrying the operation's delivery
-   key or [turn_ref] directly, tool rows owned by this operation, its bound
-   batch execution ([Batch_bound.execution_id]), or its resumed continuation
-   keys, and the in-window key-less assistant rows so [compare] can apply the
+   key or [turn_ref] directly, the tool rows of its runs ({!tool_row_matches}),
+   and the in-window key-less assistant rows so [compare] can apply the
    surface-post exclusion on the exact same window. *)
 let join_rows ~operation_id entries all =
   let turn_ref =
@@ -625,7 +603,7 @@ let join_rows ~operation_id entries all =
       (last_reply_details entries)
   in
   let delivery_key = operation_delivery_key operation_id in
-  let tool_owner_ids, committed_tool_keys = tool_row_owners ~operation_id entries in
+  let is_tool_row = tool_row_matches ~operation_id entries in
   let transcript_rows =
     match turn_ref with
     | Some turn_ref ->
@@ -638,7 +616,7 @@ let join_rows ~operation_id entries all =
       (fun row ->
          turn_ref_matches turn_ref row
          || delivery_key_matches delivery_key row
-         || tool_row_matches ~tool_owner_ids ~committed_tool_keys row)
+         || is_tool_row row)
       all
   in
   let window_rows =
@@ -724,10 +702,10 @@ let sweep_file ~base_dir ~keeper_name ~operation_id ~path ~liveness ~rows =
   let interrupted =
     match liveness with
     | Turn_interrupted -> true
-    | Turn_running | Turn_settled | Registry_unanswered _ -> false
+    | Turn_running | Turn_settled | Cancelled_in_queue | Registry_unanswered _ -> false
   in
   match liveness with
-  | Turn_running -> Leave
+  | Turn_running | Cancelled_in_queue -> Leave
   | Registry_unanswered detail -> Report (Liveness_unknown detail)
   | Turn_settled | Turn_interrupted ->
     (try

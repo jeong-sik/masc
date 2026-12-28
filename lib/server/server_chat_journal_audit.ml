@@ -14,11 +14,11 @@ let liveness ~base_path ~keeper_name ~operation_id
      | Ok (Some { state = Queued | Running _; _ }) -> Turn_running
      | Ok (Some { state = Failed { failure = { kind = Interrupted_by_restart; _ }; _ }; _ }) ->
        Turn_interrupted
+     | Ok (Some { state = Cancelled _; _ }) -> Cancelled_in_queue
      | Ok
          (Some
             { state =
                 ( Succeeded _
-                | Cancelled _
                 | Failed
                     { failure =
                         { kind =

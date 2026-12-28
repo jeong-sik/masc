@@ -174,14 +174,14 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_o
   keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note; read_off }
 
-let draw kit ~keeper ((asked : Tools.draw), sent) =
+let draw kit ~keeper ~files ((asked : Tools.draw), sent) =
   let* whose = whose kit ~keeper asked.design asked.brief in
-  let* pictures = Pictures.given kit asked.pictures in
-  let* fonts = Fonts.given kit asked.fonts in
-  let files =
+  let* pictures = Pictures.given kit ~files asked.pictures in
+  let* fonts = Fonts.given kit ~files asked.fonts in
+  let shas =
     List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[])
     @ List.map (fun (font : Words.font) -> font.bytes) (Option.value fonts ~default:[]) in
-  let call = call ~keeper Tools.draw_name sent files in
+  let call = call ~keeper Tools.draw_name sent shas in
   once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures fonts whose ~read_off:None)
 
 (* -- What was made elsewhere. -- *)

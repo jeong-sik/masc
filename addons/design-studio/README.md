@@ -31,7 +31,7 @@ Keepers can call. `arguments` can hold two options, each with a whole path:
 
 | Option | What it names |
 | --- | --- |
-| `--folder` | A folder of this machine for the files that Keepers hand over: pictures and fonts of a page, and what is to be imported. Register the same folder as a shared folder and give it to the Keepers that draw. They put files there with `keeper_artifact_transfer`. |
+| `--folder` | A folder of this machine out of which Keepers can hand over files, beside those that masc keeps. Register the same folder as a shared folder and give it to the Keepers that draw. |
 | `--browser` | The Chromium to draw with, when it should not be the one that is found. |
 
 A masc that you build yourself has the program that draws when
@@ -64,6 +64,19 @@ further: how to find a direction in the subject, what gives a page its form, the
 language of a foundation line by line, Korean type, and what is different about a
 card, a poster, a slide or a screen to work with.
 
+## Files that a Keeper hands over
+
+`design_draw` takes the pictures and fonts of a page, and `design_import` what it
+begins with. masc keeps finished downloads, long tool results, what a Keeper
+exported from its workspace, and attachments. The Keeper names such a file by its
+SHA-256 or its id, and masc hands it over with the call. A file of the shared
+folder is named by its path in there.
+
+With one call masc hands over 32 MiB at most for all pictures together, as much for
+all fonts, and as much for what is imported. It refuses more before anybody is
+asked for an approval. Design Studio reads 20 MiB of one font at most, and 1 MiB of
+a page, a style sheet or tokens. It refuses more afterwards.
+
 ## What it takes and what it sends
 
 A page is drawn without scripts and without a network, in a Chromium that keeps
@@ -94,13 +107,7 @@ meanwhile waits for one of them at most.
 
 A change to a screen that exists begins with its page. It becomes the first
 draft, and what is to be otherwise is an edit of it. `design_import` takes the
-text itself, a file that masc keeps, or a file of the shared folder, of 1 MiB at
-most. masc keeps finished downloads, long tool results, what a Keeper exported
-from its workspace, and attachments. The Keeper names one by its SHA-256 or its
-id, and masc hands it over. masc itself refuses only what has more than 32 MiB,
-so that a picture can come this way. It does so before anybody is asked for an
-approval, and Design Studio refuses a page that is too large afterwards. `from`
-says what it is:
+text itself or a file, and `from` says what it is:
 
 | `from` | What it is |
 | --- | --- |

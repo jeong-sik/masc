@@ -1,22 +1,26 @@
 open Result.Syntax
 module Call = Lane_addon_call_context
 
-type mark = { property : string; max_bytes : int }
+type step = Member of string | Each
+type mark = { path : step list; max_bytes : int }
+
+let written path = String.concat "/" (List.map (function Member name -> name | Each -> "*") path)
+let place { path; max_bytes = (_ : int) } = written path
 
 (* Every word that masc adds to JSON Schema begins with this. *)
 let family = "x-io.github.jeong-sik/masc."
 let largest = Tool_blob_store.max_served_bytes
 
-let mark_of property words =
+let mark_of path words =
   match
     List.filter (fun (key, _) -> String.equal key Call.stored_file_marker) words, List.assoc_opt "type" words
   with
   | [], _ -> Ok None
   | [ _, `Assoc [ "max_bytes", `Int max_bytes ] ], Some (`String "string")
-    when 1 <= max_bytes && max_bytes <= largest -> Ok (Some { property; max_bytes })
+    when 1 <= max_bytes && max_bytes <= largest -> Ok (Some { path; max_bytes })
   | _ :: _, _ ->
       Error (Printf.sprintf {|%s: %s goes on a string, as {"max_bytes": N} with N from 1 to %d|}
-        property Call.stored_file_marker largest)
+        (written path) Call.stored_file_marker largest)
 
 let rec unknown_word : Yojson.Safe.t -> string option = function
   | `Assoc fields -> List.find_map (fun (key, value) ->
@@ -24,27 +28,37 @@ let rec unknown_word : Yojson.Safe.t -> string option = function
   | `List values -> List.find_map unknown_word values
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> None
 
-let take_marks properties =
-  List.fold_right (fun (property, shape) rest ->
-    let* marks, properties = rest in
-    match shape with
-    | `Assoc words ->
-        let+ mark = mark_of property words in
-        Option.to_list mark @ marks,
-        (property, `Assoc (List.remove_assoc Call.stored_file_marker words)) :: properties
-    | _ -> Ok (marks, (property, shape) :: properties)) properties (Ok ([], []))
+(* What [take] makes of each value, and the marks that it found in all of them. *)
+let collect take fields =
+  let+ taken = Masc_result_list.map (fun (key, value) ->
+    let+ marks, value = take key value in
+    marks, (key, value)) fields in
+  let marks, fields = List.split taken in
+  List.concat marks, fields
+
+(* A mark stands on a property or on the items of a list, however deep. One in
+   another place is left there, where [unknown_word] finds it. *)
+let rec take_marks path : Yojson.Safe.t -> (mark list * Yojson.Safe.t, string) result = function
+  | `Assoc words ->
+      let* mark = mark_of path words in
+      let+ marks, words = marks_within path (List.remove_assoc Call.stored_file_marker words) in
+      Option.to_list mark @ marks, `Assoc words
+  | other -> Ok ([], other)
+
+and marks_within path words =
+  collect (fun word (value : Yojson.Safe.t) ->
+    match word, value with
+    | "properties", `Assoc properties ->
+        let+ marks, properties = collect (fun name -> take_marks (path @ [ Member name ])) properties in
+        marks, `Assoc properties
+    | "items", _ -> take_marks (path @ [ Each ]) value
+    | _ -> Ok ([], value)) words
 
 let of_input_schema schema =
   let* unmarked = Call.webhook_input_schema schema in
   match Option.value unmarked ~default:schema with
   | `Assoc fields ->
-      let* marks, fields = match List.assoc_opt "properties" fields with
-        | Some (`Assoc properties) ->
-            let+ marks, properties = take_marks properties in
-            marks, List.map (function
-              | "properties", _ -> "properties", `Assoc properties
-              | field -> field) fields
-        | Some _ | None -> Ok ([], fields) in
+      let* marks, fields = marks_within [] fields in
       (* A package may export a tool under the name of the effects port. The
          port's mark is known here and says nothing of that tool. *)
       (match unknown_word (`Assoc (List.remove_assoc Call.effects_marker fields)) with
@@ -57,31 +71,28 @@ type refusal =
   | Not_kept
   | Pushed_out
   | Not_yours
-  | Too_large of { name : string; bytes : int }
   | Unreadable of string
 
-let refuse { property; max_bytes } reference refusal =
-  let rejected why = Call.Rejected (Printf.sprintf "%s: %s" property why) in
-  match refusal with
-  | No_reference detail -> rejected (Printf.sprintf
+let rejected place why = Call.Rejected (Printf.sprintf "%s: %s" place why)
+
+let refuse place reference = function
+  | No_reference detail -> rejected place (Printf.sprintf
       "this is not the id of a stored file: %s. Send the sha256 of a tool result or of a finished download, or the id \
        of an attachment. A download that is still running has no sha256 yet." detail)
-  | Not_kept -> rejected (Printf.sprintf
+  | Not_kept -> rejected place (Printf.sprintf
       "masc has no file %s. One that nothing mentions any more is deleted after two days. Make it again and send what \
        names it then." reference)
-  | Pushed_out -> rejected (Printf.sprintf
+  | Pushed_out -> rejected place (Printf.sprintf
       "%s was dropped when newer temporary files needed the room. Make or attach it again, and send this call right \
        after that." reference)
-  | Not_yours -> rejected (Printf.sprintf
+  | Not_yours -> rejected place (Printf.sprintf
       "%s is a file of another Keeper. It opens to you when that Keeper posts it." reference)
-  | Too_large { name; bytes } -> rejected (Printf.sprintf
-      "%s has %d bytes, and at most %d can be sent here." name bytes max_bytes)
   | Unreadable detail ->
       (* What the store says names folders of this machine. That is for the log. *)
       Log.Misc.error "Lane Add-on: the stored file %s cannot be read: %s" reference detail;
       Call.Unavailable (Printf.sprintf
         "%s: masc cannot read %s now. Send the same call again. If that does not help, tell the operator: the log says \
-         why." property reference)
+         why." place reference)
 
 type found =
   | Kept of { sha256 : Agent_core_sha256.t; bytes : int }
@@ -125,36 +136,72 @@ let look_up ~base_path ~keeper reference =
        | Not_regular (_ : Unix.file_kind) -> Error (Unreadable "it is not a regular file")
        | Stat_failed detail -> Error (Unreadable detail))
 
-type named = { mark : mark; reference : string; found : found }
+(* [place] is where the call has it, such as [pictures/0/artifact]. *)
+type named = { place : string; reference : string; found : found }
 
-(* The marked arguments of a call, as they were sent. *)
-let sent marks = function
-  | `Assoc given -> List.filter_map (fun mark ->
-      Option.map (fun value -> mark, value) (List.assoc_opt mark.property given)) marks
-  | _ -> []
+(* What a call has where a mark stands, each with its place. *)
+let rec given_at place path (value : Yojson.Safe.t) =
+  match path, value with
+  | [], _ -> [ String.concat "/" (List.rev place), value ]
+  | Member name :: path, `Assoc fields ->
+      Option.fold ~none:[] ~some:(given_at (name :: place) path) (List.assoc_opt name fields)
+  | Each :: path, `List items ->
+      List.concat (List.mapi (fun n -> given_at (string_of_int n :: place) path) items)
+  | (Member _ | Each) :: _, _ -> []
 
-let find ~base_path ~keeper (mark, value) =
-  match value with
-  | `String reference ->
-      let found =
-        let* found = look_up ~base_path ~keeper reference in
-        let bytes = size found in
-        if bytes <= mark.max_bytes then Ok found else Error (Too_large { name = name found; bytes }) in
-      Result.map (fun found -> { mark; reference; found }) found
-      |> Result.map_error (refuse mark reference)
-  | _ -> Error (Call.Rejected (mark.property ^ ": the id of a stored file is text."))
+(* The marks that this call makes use of, each with what it has there. *)
+let sent marks arguments =
+  List.filter_map (fun mark ->
+    match given_at [] mark.path arguments with
+    | [] -> None
+    | given -> Some (mark, given)) marks
 
-let read ~base_path { mark; reference; found } =
+(* A call can name the same file twice. It is read once, and sent once. *)
+let each_file_once named =
+  List.fold_left (fun kept one ->
+    if List.exists (fun { reference; _ } -> String.equal reference one.reference) kept then kept else one :: kept)
+    [] named
+  |> List.rev
+
+(* All that comes with a call is in memory at the same time. So a mark bounds its
+   files together, and not each of them. *)
+let within { path; max_bytes } named =
+  let files = List.sort (fun one other -> Int.compare (size other.found) (size one.found)) (each_file_once named) in
+  let bytes = List.fold_left (fun sum { found; _ } -> sum + size found) 0 files in
+  match files with
+  | largest :: others when bytes > max_bytes ->
+      Error (match others with
+        | [] -> rejected largest.place (Printf.sprintf
+            "%s has %d bytes, and at most %d can be sent here." (name largest.found) bytes max_bytes)
+        | _ :: _ -> rejected (written path) (Printf.sprintf
+            "%d files have %d bytes together, and at most %d can be sent here in one call. The largest is %s with %d."
+            (List.length files) bytes max_bytes (name largest.found) (size largest.found)))
+  | [] | _ :: _ -> Ok named
+
+let find ~base_path ~keeper sent =
+  let one (place, value) =
+    match value with
+    | `String reference ->
+        look_up ~base_path ~keeper reference
+        |> Result.map (fun found -> { place; reference; found })
+        |> Result.map_error (refuse place reference)
+    | _ -> Error (rejected place "the id of a stored file is text.") in
+  let+ named = Masc_result_list.map (fun (mark, given) ->
+    let* named = Masc_result_list.map one given in
+    within mark named) sent in
+  List.concat named
+
+let read ~base_path { place; reference; found } =
   let bytes = match found with
-    | Kept { sha256; bytes = (_ : int) } ->
-        Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256 ~max_bytes:mark.max_bytes
+    | Kept { sha256; bytes } ->
+        Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256 ~max_bytes:bytes
         |> Result.map_error Tool_blob_store.fetch_error_to_string
     | Attached meta ->
         Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path) ~sha256:meta.sha256
         |> Result.map_error Attachment_store.get_error_to_string in
   match bytes with
-  | Error detail -> Error (refuse mark reference (Unreadable detail))
-  | Ok None -> Error (refuse mark reference Not_kept)
+  | Error detail -> Error (refuse place reference (Unreadable detail))
+  | Ok None -> Error (refuse place reference Not_kept)
   | Ok (Some bytes) ->
       let content = match found with
         | Attached meta -> meta.content
@@ -162,13 +209,6 @@ let read ~base_path { mark; reference; found } =
             | Some mime -> Known mime
             | None -> Opaque_binary) in
       Ok (reference, { Call.mime_type = Attachment_store.mime_type_of_content content; bytes })
-
-(* Two arguments can name the same file. It is read once, and sent once. *)
-let each_file_once named =
-  List.fold_left (fun kept one ->
-    if List.exists (fun { reference; _ } -> String.equal reference one.reference) kept then kept else one :: kept)
-    [] named
-  |> List.rev
 
 type reader =
   principal:Call.principal -> mark list -> Yojson.Safe.t -> (Call.sent_files, Call.host_refusal) result
@@ -180,7 +220,7 @@ let reader ~base_path ~principal marks arguments =
       Error (Call.Rejected "Only a Keeper can send a stored file.")
   | (_ :: _ as sent), Keeper keeper ->
       Systhread_host.run ~label:"addon-stored-file" (fun () ->
-        let* named = Masc_result_list.map (find ~base_path ~keeper) sent in
+        let* named = find ~base_path ~keeper sent in
         let+ files = Masc_result_list.map (read ~base_path) (each_file_once named) in
         Call.files_to_send files)
 
@@ -192,14 +232,24 @@ let no_reader ~principal:(_ : Call.principal) marks arguments =
 let text = function
   | Call.Rejected why | Unavailable why | Activity_disabled why | Activity_unobserved why -> why
 
+let rec change_at path change (value : Yojson.Safe.t) : Yojson.Safe.t =
+  match path, value with
+  | [], _ -> change value
+  | Member name :: path, `Assoc fields ->
+      `Assoc (List.map (fun (key, value) ->
+        key, (if String.equal key name then change_at path change value else value)) fields)
+  | Each :: path, `List items -> `List (List.map (change_at path change) items)
+  | (Member _ | Each) :: _, _ -> value
+
 let shown ~base_path ~keeper_name ~schema arguments =
   let* marks, (_ : Yojson.Safe.t) = of_input_schema schema in
-  match arguments, sent marks arguments with
-  | `Assoc given, (_ :: _ as sent) ->
+  match sent marks arguments with
+  | [] -> Ok arguments
+  | _ :: _ as sent ->
       Systhread_host.run ~label:"addon-stored-file-look-up" (fun () ->
-        let+ named = Masc_result_list.map (find ~base_path ~keeper:keeper_name) sent |> Result.map_error text in
-        let stands_in = List.map (fun { mark; found; reference = (_ : string) } ->
-          mark.property, `String (Printf.sprintf "%s (%d bytes)" (name found) (size found))) named in
-        `Assoc (List.map (fun (key, value) ->
-          key, Option.value (List.assoc_opt key stands_in) ~default:value) given))
-  | _, ([] | _ :: _) -> Ok arguments
+        let+ named = find ~base_path ~keeper:keeper_name sent |> Result.map_error text in
+        let in_words value =
+          match List.find_opt (fun { reference; _ } -> Yojson.Safe.equal (`String reference) value) named with
+          | Some { found; _ } -> `String (Printf.sprintf "%s (%d bytes)" (name found) (size found))
+          | None -> value in
+        List.fold_left (fun shown (mark, _) -> change_at mark.path in_words shown) arguments sent)

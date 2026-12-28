@@ -1,4 +1,4 @@
-(** Arguments of an exported tool that name a stored file.
+(** Arguments of an exported tool that name stored files.
 
     A Keeper knows a long tool result, a finished download or an attachment by
     a reference only. A package marks the argument that takes such a reference
@@ -6,10 +6,16 @@
     calls and hands the worker its bytes beside the arguments. A worker sees no
     path of the store and cannot ask for another file. *)
 
-type mark = private { property : string; max_bytes : int }
-(** A string property directly under the schema's [properties]:
-    ["x-io.github.jeong-sik/masc.stored-file": {"max_bytes": N}]. [N] is what
-    this argument takes, at most {!Tool_blob_store.max_served_bytes}. *)
+type mark
+(** ["x-io.github.jeong-sik/masc.stored-file": {"max_bytes": N}] on a string of
+    the input schema: on an argument, or on what stands in every item of a list,
+    however deep under [properties] and [items]. [N] is what the files that one
+    call names there may have together, at most
+    {!Tool_blob_store.max_served_bytes}. *)
+
+val place : mark -> string
+(** Where it stands, as refusals write it: [page], or [pictures/*/artifact] in
+    every item of a list. *)
 
 val of_input_schema : Yojson.Safe.t -> (mark list * Yojson.Safe.t, string) result
 (** The marks of a tool's input schema, and the schema without them and without

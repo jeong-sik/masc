@@ -103,9 +103,10 @@ let pictures_come_out_of_the_shared_folder ~sw folder =
            (ok (Words.get run.kit.kept draft.words)).pictures)) (drafts run);
   numbers "one draft" [ 1 ] (kept run)
 
+let woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x00\x30\x00\x01\x00\x00" ^ String.make 32 '\000'
+
 let fonts_come_out_of_the_shared_folder ~sw folder =
   let shared = Filename.concat folder "shared" in
-  let woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x00\x30\x00\x01\x00\x00" ^ String.make 32 '\000' in
   let bad_woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x00\x40\x00\x01\x00\x00" ^ String.make 32 '\000' in
   let ttf = "\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" ^ String.make 16 '\000' in
   let otf = "OTTO\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" ^ String.make 16 '\000' in
@@ -148,6 +149,30 @@ let fonts_come_out_of_the_shared_folder ~sw folder =
   texts "inherited fonts stay the same" [ "Pretendard"; "Pretendard"; "SUIT" ]
     (List.map (fun (font : Words.font) -> font.family) (stored_fonts 2));
   numbers "two drafts" [ 2; 1 ] (kept run)
+
+(* Without a shared folder. *)
+let files_that_masc_keeps_come_with_the_call ~sw folder =
+  let run = start ~sw folder and gif = "GIF89a and what is on it" in
+  let stored bytes = [ "artifact", string (Bytes.name bytes) ] in
+  let draw ~along picture font =
+    let files = List.map (fun bytes -> Bytes.name bytes, bytes) along in
+    call ~files run "design_draw" (
+      ("pictures", `List [ `Assoc (("name", string "loaf.gif") :: picture) ])
+      :: ("fonts", `List [ `Assoc (("family", string "Rye Brand") :: font) ]) :: first) in
+  let along = [ gif; woff2 ] in
+  List.iter (fun (what, told) -> Alcotest.(check bool) what true told.refused) [
+    "a picture that is no file at all", draw ~along [] (stored woff2);
+    "a font that is two files", draw ~along (stored gif) (("file", string "rye.woff2") :: stored woff2);
+    "a font that masc did not send along", draw ~along:[ gif ] (stored gif) (stored woff2);
+    "a font in the place of a picture", draw ~along (stored woff2) (stored woff2) ];
+  numbers "nothing is kept" [] (kept run);
+  Alcotest.(check bool) "one of each" false (draw ~along (stored gif) (stored woff2)).refused;
+  let its_files (draft : Drafts.t) =
+    let words = ok (Words.get run.kit.kept draft.words) in
+    List.map (fun (picture : Words.picture) -> picture.bytes) words.pictures
+    @ List.map (fun (font : Words.font) -> font.bytes) words.fonts in
+  texts "their bytes are kept with the draft" [ gif; woff2 ]
+    (List.map (fun bytes -> ok (Bytes.get run.kit.kept bytes)) (List.concat_map its_files (drafts run)))
 
 let a_page_is_kept_without_the_engine ~sw folder =
   let broken = start ~sw folder ~begins:(fun _ () -> Error "node is not on PATH") in
@@ -463,6 +488,7 @@ let () =
       test "is kept as a design with its first draft" a_design_comes_with_its_first_draft;
       test "has its pictures" pictures_come_out_of_the_shared_folder;
       test "has its fonts" fonts_come_out_of_the_shared_folder;
+      test "has files that masc keeps" files_that_masc_keeps_come_with_the_call;
       test "is kept without the engine" a_page_is_kept_without_the_engine;
       test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [

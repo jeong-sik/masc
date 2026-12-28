@@ -115,6 +115,8 @@ let descriptors worker =
   List.map (fun tool -> Keeper_lane_addon_descriptor.create (Lane_addon_tool_export.create ~owner ~tool))
     (Protocol.exported_tools worker.protocol)
 
+let known_tools worker = Keeper_identity_tool_index.of_tools ~descriptors:(descriptors worker) []
+
 (* What the Keeper's approval gate makes of the call before it runs. *)
 let ask worker ~keeper arguments =
   let gate =
@@ -131,7 +133,7 @@ let ask worker ~keeper arguments =
         ~completion:Continue_after_success)
   in
   gate.Keeper_tool_approval_gate.pre_tool_use
-    ~identity_tool_index:(Keeper_identity_tool_index.of_tools ~descriptors:(descriptors worker) [])
+    ~identity_tool_index:(known_tools worker)
     (Agent_core.Hooks.PreToolUse { invocation; tool_name; input = arguments; usage = None })
 
 let question = function
@@ -143,12 +145,16 @@ let contains = String_util.contains_substring
 let keeper = "keeper-a"
 let page = "<!doctype html><title>Orders</title>" ^ String.make 3000 'a'
 
+let json = testable Yojson.Safe.pp Yojson.Safe.equal
+
+let check_what_a_model_reads worker properties =
+  check (list json) "a model reads the tool without the marks" [ schema_of properties ]
+    (List.map (fun (tool : Keeper_tool_descriptor.t) -> tool.input_schema) (descriptors worker))
+
 let test_the_whole_way () =
   with_worker [ "page", marked ~max_bytes:4096; "orders", marked ~max_bytes:4096; "why", plain ]
   @@ fun worker ->
-  check (list (testable Yojson.Safe.pp Yojson.Safe.equal)) "a model reads the tool without the marks"
-    [ schema_of [ "page", plain; "orders", plain; "why", plain ] ]
-    (List.map (fun (tool : Keeper_tool_descriptor.t) -> tool.input_schema) (descriptors worker));
+  check_what_a_model_reads worker [ "page", plain; "orders", plain; "why", plain ];
   let stored = store worker page in
   let rows = "id,total\n1,20\n" in
   let orders = attach worker ~keeper ~filename:"orders.csv" rows in
@@ -210,6 +216,33 @@ let test_a_file_over_the_bound () =
   check string "the worker heard nothing of it" "" (worker.called ());
   ignore (envelope (send (String.make 100 'a')))
 
+let test_the_files_of_a_list () =
+  let pictures artifact =
+    [ "pictures", `Assoc [ "type", `String "array"; "items", schema_of [ "name", plain; "artifact", artifact ] ] ]
+  in
+  with_worker (pictures (marked ~max_bytes:100)) @@ fun worker ->
+  check_what_a_model_reads worker (pictures plain);
+  let of_files references =
+    let picture reference = `Assoc [ "name", `String "loaf"; "artifact", `String reference ] in
+    `Assoc [ "pictures", `List (List.map picture references) ]
+  in
+  let send references = call worker ~principal:(Call.Keeper keeper) (of_files references) in
+  let loaf = store worker (String.make 40 'a') in
+  let oven = (attach worker ~keeper ~filename:"oven.txt" (String.make 60 'b')).id in
+  check (result json string) "whoever approves the call reads a name and a size for each"
+    (Ok (of_files [ String.sub loaf 0 12 ^ " (40 bytes)"; "oven.txt (60 bytes)" ]))
+    (Keeper_outside_text.shown_input ~base_path:worker.base_path ~keeper_name:keeper
+       ~identity_tool_index:(known_tools worker) ~tool_name ~input:(of_files [ loaf; oven ]));
+  let came = brought (send [ loaf; oven; loaf ]) in
+  check json "the arguments are the ones the Keeper wrote" (of_files [ loaf; oven; loaf ]) came.arguments;
+  check (list string) "each file comes once, and counts once" [ loaf; oven ] (List.map fst came.files);
+  let why = rejected (send [ loaf; store worker "c"; oven ]) in
+  check (pair bool bool) "the bound is on all of them together" (true, true)
+    (contains why "101 bytes", contains why "at most 100");
+  let theirs = (attach worker ~keeper:"keeper-b" ~filename:"draft.txt" "not posted yet").id in
+  check bool "a refusal says which one it is" true (contains (rejected (send [ loaf; theirs ])) "pictures/1/artifact");
+  check string "the worker heard of one call" "lane_call\n" (worker.called ())
+
 let test_a_package_without_a_mark () =
   with_worker [ "page", plain ] @@ fun worker ->
   let arguments = `Assoc [ "page", `String (store worker page) ] in
@@ -230,7 +263,8 @@ let test_a_mark_this_host_does_not_know () =
     ; "a bound that lets nothing in", marked ~max_bytes:0
     ; "a bound that stands alone", `Assoc [ "type", `String "string"; Call.stored_file_marker, `Int 1 ]
     ; "a number", `Assoc [ "type", `String "integer"; mark ]
-    ; "the items of a list", `Assoc [ "type", `String "array"; "items", marked ~max_bytes:1 ]
+    ; "a list", `Assoc [ "type", `String "array"; "items", plain; mark ]
+    ; "one of several forms", `Assoc [ "oneOf", `List [ marked ~max_bytes:1; plain ] ]
     ; "another word", `Assoc [ "type", `String "string"; "x-io.github.jeong-sik/masc.stored-folder", `Bool true ]
     ];
   check bool "a worker that is not told who calls" false
@@ -238,18 +272,18 @@ let test_a_mark_this_host_does_not_know () =
   (* No mark can stand on it, and no turn can offer the tool. *)
   check bool "an argument that is no schema" false (starts (`String "string"))
 
-let test_the_import_of_design_studio () =
+let test_the_files_of_design_studio () =
   let open Design_studio_worker in
   let exported = List.map (fun (export : Exports.t) -> export.name) Exports.all in
   let marked (tool : Mcp_protocol.Mcp_types.tool) =
     match Lane_addon_tool_hooks.prepare ~hooks:[ Lane_addon_types.Validate_input ] tool with
     | Ok hooks ->
-      List.map (fun (mark : Lane_addon_stored_file.mark) -> tool.name, mark.property)
+      List.map (fun mark -> tool.name, Lane_addon_stored_file.place mark)
         (Lane_addon_tool_hooks.stored_files hooks)
     | Error why -> fail why
   in
   check (list (pair string string)) "this host reads the tools of the package that it carries"
-    [ "design_import", "artifact" ]
+    [ "design_draw", "pictures/*/artifact"; "design_draw", "fonts/*/artifact"; "design_import", "artifact" ]
     (List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) -> List.mem tool.name exported) Ports.all
      |> List.concat_map marked)
 
@@ -260,8 +294,9 @@ let () =
       ; test_case "a file of another Keeper goes nowhere" `Quick test_a_file_of_another_keeper
       ; test_case "what names no file goes nowhere" `Quick test_what_names_no_file
       ; test_case "a file over the bound goes nowhere" `Quick test_a_file_over_the_bound
+      ; test_case "the files of a list come with one call" `Quick test_the_files_of_a_list
       ; test_case "a package without a mark" `Quick test_a_package_without_a_mark
       ; test_case "a mark that this host does not know" `Quick test_a_mark_this_host_does_not_know
-      ; test_case "Design Studio marks the file of an import" `Quick test_the_import_of_design_studio
+      ; test_case "Design Studio marks the files that it takes" `Quick test_the_files_of_design_studio
       ]
     ]

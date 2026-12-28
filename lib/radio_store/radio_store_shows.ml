@@ -31,6 +31,22 @@ let at db station channel ~current ~start =
   let* place = Presenters.now db station channel ~at:(float_of_int start) in
   of_place station place ~current ~start
 
+type prepared = { occurrence : t; note : Briefs.note }
+
+let prepared db station (place : Presenters.t) ~current ~host =
+  let* show = at db station place.channel ~current ~start:place.on_air.starts in
+  match show with
+  | Some occurrence when String.equal host occurrence.host ->
+    let+ notes = Briefs.notes db occurrence.slot in
+    Option.map (fun note -> { occurrence; note }) notes.now
+  | None | Some _ -> Ok None
+
+let cited prepared ~rights id =
+  let+ passage = Briefs.passage prepared.occurrence.slot ~rights prepared.note in
+  match passage with
+  | Some passage when String.equal passage.id id -> Some passage
+  | Some _ | None -> None
+
 let editor_line (station : Config.t) ~outputs = function
   | None -> Ok None
   | Some editor ->

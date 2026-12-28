@@ -39,6 +39,14 @@ val versions : Radio_store_database.t -> slot -> (Radio_briefs_laws.version list
 
 val notes : Radio_store_database.t -> slot -> (notes, string) result
 
+type passage = private { id : string; prepared_by : string; item : Radio_store_excerpt.t }
+
+val passage : slot -> rights:Radio_store_excerpt.rights option -> note -> (passage option, string) result
+(** Only a passage allowed by the current rights. Resolve the assigned
+    programme and the latest note before calling. *)
+
+val passage_json : passage -> Yojson.Safe.t
+
 val preparation :
   slot -> rights:Radio_store_excerpt.rights option -> notes -> (Yojson.Safe.t option, string) result
 (** The current notes of the selected occurrence. A passage requires

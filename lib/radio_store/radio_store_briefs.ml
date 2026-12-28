@@ -101,16 +101,24 @@ let notes db slot = Result.bind (versions db slot) (notes_of db slot)
 let excerpt_id slot note excerpt =
   digest [ `String "radio-report"; `String slot.name; `Int note.number; Excerpt.to_json excerpt ]
 
+type passage = { id : string; prepared_by : string; item : Excerpt.t }
+
+let passage slot ~rights note =
+  match rights, note.excerpt with
+  | Some permissions, Some item when Excerpt.still_allowed permissions item ->
+    let+ id = excerpt_id slot note item in
+    Some { id; prepared_by = note.author; item }
+  | (Some _ | None), (Some _ | None) -> Ok None
+
+let passage_json p =
+  `Assoc (Excerpt.fields p.item @ [ "prepared_by", `String p.prepared_by; "id", `String p.id ])
+
 let preparation slot ~rights notes =
   match notes.now with
   | None -> Ok None
   | Some note ->
-    let* passage = match rights, note.excerpt with
-      | Some permissions, Some item when Excerpt.still_allowed permissions item ->
-        let* id = excerpt_id slot note item in
-        let fields = Excerpt.fields item @ [ "prepared_by", `String note.author; "id", `String id ] in
-        Ok [ "excerpt", `Assoc fields ]
-      | (Some _ | None), (Some _ | None) -> Ok [] in
+    let* excerpt = passage slot ~rights note in
+    let passage = Option.fold ~none:[] ~some:(fun p -> [ "excerpt", passage_json p ]) excerpt in
     let sources = match note.research with
       | Some research -> [ "music_research", Research.to_json research ]
       | None -> [] in

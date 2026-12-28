@@ -7,6 +7,13 @@ type recording = {
   seconds : int;
 }
 
+val matches : Radio_store_tracks.kept -> recording -> bool
+(** Same typed id, artist, title and duration as the submission. *)
+
+val in_catalog :
+  Radio_store_database.t -> recording -> (Radio_store_tracks.kept option, string) result
+(** The matching catalogue row, if still present. *)
+
 (** What a presenter noticed in a line of theirs that was heard. *)
 type reflection = {
   heard : string;  (** That piece of the playout. *)

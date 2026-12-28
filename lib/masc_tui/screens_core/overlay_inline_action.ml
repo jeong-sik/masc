@@ -8,7 +8,7 @@ let caps = Presenter.default_capabilities
 
 (* ---------- Inline Action & /btw Side-Query Modal ---------- *)
 
-let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
+let inline_action_title ~lang ~knowledge ~board_draft (kind : Nav.inline_action_kind) =
   match kind with
   | Nav.Board_goal_proposal ->
       Say.resolve lang
@@ -100,8 +100,7 @@ let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
       Say.resolve lang (Say.make ~ko:"새 커넥터 연결" ~en:"Add Connector")
   | Nav.Repo_add_form ->
       Say.resolve lang (Say.make ~ko:"저장소 추가" ~en:"Add Repository")
-  | Nav.Board_new_post ->
-      Say.resolve lang (Say.make ~ko:"Board 새 글 작성" ~en:"New Board Post")
+  | Nav.Board_new_post -> Board_post_form.title ~lang board_draft
   | Nav.Board_author_form { post_id; action; _ } ->
       let label =
         match action with
@@ -467,6 +466,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | None -> 0
   in
   let w = Inline_card.width rect in
+  let confirmation = lazy (Confirmation_page.lay_out ~lang ~overlay:rect modal) in
   let desired_h =
     match kind with
     | Nav.Btw_query -> (
@@ -476,8 +476,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Drafts.Btw_streaming _ | Drafts.Btw_answered _ | Drafts.Btw_failed _ ->
             Inline_card.reply_height rect)
     | Nav.Code_finder_form -> 14 + if has_focused_help then 1 else 0
-    | Nav.Goal_confirm _ ->
-        (Goal_proof_page.lay_out ~lang ~overlay:rect modal).card_h
+    | Nav.Goal_confirm _ -> (Lazy.force confirmation).card_h
+    | Nav.Board_new_post when Modal_form.reviewing_board modal ->
+        (Lazy.force confirmation).card_h
     | Nav.Gate_reject _
     | Nav.Verification_reject _
     | Nav.Harness_overrule _
@@ -539,7 +540,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let modal_r = Rect.make ~x ~y ~w ~h in
   if Rect.is_empty modal_r then ()
   else
-    let title = inline_action_title ~lang ~knowledge:model.knowledge kind in
+    let title = inline_action_title ~lang ~knowledge:model.knowledge
+        ~board_draft:modal.board_draft kind in
     let loading_note = Option.is_some modal.note_prefill_id in
     let hotkey =
       match kind with
@@ -598,9 +600,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           Say.resolve lang
             (Say.make ~ko:"[Enter] 다시 열기 · [Esc] 취소"
                ~en:"[Enter] Reopen · [Esc] Cancel")
+      | Nav.Board_new_post -> Board_post_form.keys ~lang modal
       | Nav.Board_author_form { action = (Nav.Edit_board_post _ | Nav.Close_board_post); _ }
-      | Nav.Board_comment _
-      | Nav.Board_new_post ->
+      | Nav.Board_comment _ ->
           Say.resolve lang
             (if modal.submitting then Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close"
              else Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Tab] 이동 · [Enter] 전송 · [Esc] 취소"
@@ -711,6 +713,11 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Grapheme.truncate_to_width ~max_width:r.w line)))
           rows
       in
+      let draw_confirmation () =
+        Lazy.force confirmation
+        |> Confirmation_page.shown ~lang ~scroll:model.nav.dialog_scroll_offset
+        |> draw_toned_rows padded
+      in
       let draw_btw_header ~style ~max_s header_txt =
         let header_txt =
           String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c) header_txt
@@ -817,10 +824,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Printf.sprintf "%s @%s: %s"
                            (Glyph.to_utf8 Glyph.Live_failing) keeper
                            (Chat_secrets.scrub_secrets_in_text reason)))))
-      | Nav.Goal_confirm _ ->
-          Goal_proof_page.lay_out ~lang ~overlay:rect modal
-          |> Goal_proof_page.shown ~lang ~scroll:model.nav.dialog_scroll_offset
-          |> draw_toned_rows padded
+      | Nav.Goal_confirm _ -> draw_confirmation ()
+      | Nav.Board_new_post when Modal_form.reviewing_board modal -> draw_confirmation ()
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
@@ -1082,36 +1087,16 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      ~style:whisper_st
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
             | Nav.Board_new_post ->
-                let chips =
-                  List.map Wire_attachment.format_chip
-                    modal.board_attachments.files
-                in
-                let pending = List.length modal.board_attachments.pending_uploads in
-                let up_s =
-                  if pending > 0 then
-                    [
-                      Say.resolve lang
-                        (Say.make
-                           ~ko:(Printf.sprintf "업로드 중(%d)…"
-                                  pending)
-                           ~en:(Printf.sprintf "Uploading(%d)…"
-                                  pending));
-                    ]
-                  else []
-                in
-                let hint =
-                  match chips @ up_s with
-                  | [] ->
-                      Say.resolve lang
-                        (Say.make
-                           ~ko:"첨부: [Ctrl+V] 클립보드 이미지 또는 파일 경로 붙여넣기"
-                           ~en:"Attachments: [Ctrl+V] clipboard image or paste file path")
-                  | parts ->
-                      "📎 " ^ String.concat " " parts ^ " · [Ctrl+V]"
+                let hint = Board_post_form.hint ~lang modal.board_draft in
+                let style =
+                  match modal.board_draft with
+                  | Model.Attachment_conflict _ -> attn_st
+                  | Model.Workspace_post { files = _ :: _; _ } -> acc_st
+                  | Model.Workspace_post { files = []; _ }
+                  | Model.Direct_draft | Model.Direct_review _ -> whisper_st
                 in
                 ignore
-                  (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
-                     ~style:(if chips <> [] then acc_st else whisper_st)
+                  (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y ~style
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
             | Nav.Board_author_form _ | Nav.Discord_reply_form _
             | Nav.Addon_detach_confirm _ | Nav.Harness_overrule _ ->

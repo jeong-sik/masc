@@ -62,8 +62,8 @@ it('has what there is to connect on the page of a workspace without a model, unt
 
 const own = makeService('desk', [makeAccount('desk', 0, { billing: 'LOCAL', listsModels: true })], { kind: 'API' })
 
-function openOwnServer() {
-  server.begin({ ...withoutModel, services: [own] })
+function openOwnServer(service = own) {
+  server.begin({ ...withoutModel, services: [service] })
   render(html`<${Scene} />`)
   return within(screen.getByTestId('models-new-order'))
 }
@@ -111,6 +111,22 @@ it('shows an empty list only when the account returns one and still accepts a ty
   expect(form.queryAllByRole('option')).toHaveLength(0)
   fireEvent.change(form.getByRole('combobox'), { target: { value: 'nova' } })
   expect(form.getByRole('option', { name: /desk/ })).toBeTruthy()
+  expect(server.sent).toHaveLength(0)
+})
+
+it('takes a name without asking a server that has no catalogue', () => {
+  const list = vi.spyOn(catalogue, 'listModels')
+  const form = openOwnServer(makeService('desk', [
+    makeAccount('desk', 0, { billing: 'LOCAL', listsModels: false }),
+  ], { kind: 'API' }))
+  expect(form.queryAllByRole('option')).toHaveLength(0)
+  expect(form.queryByText('맞는 모델이 없습니다.')).toBeNull()
+  const input = form.getByRole('combobox')
+  fireEvent.change(input, { target: { value: 'nova' } })
+  expect(form.getByRole('option', { name: /desk/ })).toBeTruthy()
+  fireEvent.change(input, { target: { value: '' } })
+  expect(form.queryAllByRole('option')).toHaveLength(0)
+  expect(list).not.toHaveBeenCalled()
   expect(server.sent).toHaveLength(0)
 })
 

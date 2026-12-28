@@ -1,5 +1,5 @@
 import { simileReference } from './gp-range-structure.mjs'
-import { groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
+import { expandRestGroups, groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
 
 // Boundary numbers are the 1-based written bars before a line break.
 // Users can keep the same list while printing different excerpts.
@@ -92,10 +92,8 @@ export function renderWithBreaks(engine, copy, settings, options, render) {
   const active = [...requested, ...keep].some(i => i >= first && i < last)
   // A compressed run of empty measures can hide a simile or requested
   // boundary and counts as one bar towards the specified bars per system.
-  if (layout !== 'auto' || active || groupsEnabled(copy, tracks) && hasRestCues(parts, first - 1, last)) {
-    copy.stylesheet.multiTrackMultiBarRest = false
-    copy.stylesheet.perTrackMultiBarRest = new Set()
-  }
+  if (layout !== 'auto' || active || groupsEnabled(copy, tracks) && hasRestCues(parts, first - 1, last))
+    expandRestGroups(copy)
   if (!active) return render()
   const forced = new Set()
   for (const i of requested) {

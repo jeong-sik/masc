@@ -30,7 +30,7 @@ import { openAsciiImport } from './ascii-import.mjs'
 import { openBatchDialog } from './batch-dialog.mjs'
 import { convertBatch } from './batch-run.mjs'
 import { showGpEditor } from './gp-editor.mjs'
-import { drawWrittenScore } from './gp-preview.mjs'
+import { drawOriginalPart } from './gp-preview.mjs'
 import { watchScoreWidth } from './score-width.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
@@ -1279,7 +1279,7 @@ export function mountStudio(host, bridge) {
         written.colors === colors && scoreWidth === ui.score.clientWidth && scoreCursor?.parentNode === ui.score) return
     if (score.tracks[index]) {
       scoreWidth = ui.score.clientWidth
-      barBoxes = drawWrittenScore(ui.score, bridge.drawScore, score, index, ui.profile.value)
+      barBoxes = drawOriginalPart(ui.score, bridge, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)
@@ -1639,7 +1639,7 @@ export function mountStudio(host, bridge) {
     const r = ui.score.getBoundingClientRect()
     const x = event.clientX - r.left + ui.score.scrollLeft,
       y = event.clientY - r.top + ui.score.scrollTop
-    const cell = [...barBoxes].find(([, b]) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
+    const cell = [...barBoxes].find(([, b]) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
     if (!cell) return
     const occurrences = song.bars.filter((b) => b.index === cell[0])
     return occurrences.find((b) => b.tick <= tick && tick < b.end) ??

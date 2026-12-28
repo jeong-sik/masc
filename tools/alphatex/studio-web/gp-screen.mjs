@@ -1,7 +1,7 @@
 import { scoreDesign } from './gp-design-panel.mjs'
 import { stylesheetPanel } from './gp-stylesheet-panel.mjs'
 import { ConcertKeyError, concertPlan } from './gp-concert.mjs'
-import { groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
+import { expandRestGroups, groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
 import { groupedRests, setGroupedRests } from './gp-track-views.mjs'
 
 // These settings are local to an editing window. A visible part can be
@@ -57,10 +57,7 @@ function displayNotation(engine, source, tracks, profile, expandRests, project) 
   const converter = engine.model.JsonConverter
   const score = converter.jsObjectToScore(converter.scoreToJsObject(source), new engine.Settings())
   project?.(score, engine)
-  if (expandRests) {
-    score.stylesheet.multiTrackMultiBarRest = false
-    score.stylesheet.perTrackMultiBarRest = new Set()
-  }
+  if (expandRests) expandRestGroups(score)
   for (const i of tracks) for (const [index, staff] of score.tracks[i].staves.entries()) {
     const original = source.tracks[i].staves[index]
     if (profile === 'score-tab' && showsStaff(original, profile)) {

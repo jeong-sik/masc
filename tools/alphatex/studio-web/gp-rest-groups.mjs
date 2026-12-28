@@ -4,6 +4,13 @@ export function groupsEnabled(score, tracks) {
   return groupedRests(score, tracks.length === 1 ? tracks[0] : 'ensemble')
 }
 
+// Only call this with a display or print copy. The saved flags belong to
+// the source score and must survive changing views.
+export function expandRestGroups(copy) {
+  copy.stylesheet.multiTrackMultiBarRest = false
+  copy.stylesheet.perTrackMultiBarRest = new Set()
+}
+
 // A rest can still be performing a previous measure, carrying a chord or
 // showing a cue. alphaTab's rest-only test doesn't inspect those details.
 export function hasRestCues(tracks, start, end) {

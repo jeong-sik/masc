@@ -3,7 +3,7 @@ import { findSymbol, sameBeat, sameVoice, scoreGesture, stringCursor, symbolAddr
 import { ticksPerQuarter } from '../score-performance.mjs'
 import { beatPositions } from './gp-playhead.mjs'
 import { watchScoreWidth } from './score-width.mjs'
-import { restGeometry, restHit } from './gp-rest-groups.mjs'
+import { expandRestGroups, groupsEnabled, hasRestCues, restGeometry, restHit } from './gp-rest-groups.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
@@ -18,6 +18,22 @@ export function drawWrittenScore(host, render, score, track, profile, visit, vie
       position: 'absolute', top: origin.y + 'px', left: origin.x + 'px',
     })
   }
+  return bars
+}
+
+// The main source viewer also seeks by written measure. A saved rest group
+// supplies just one box, even when the selection spans several occurrences.
+export function drawOriginalPart(host, bridge, score, track, profile) {
+  const draw = part => drawWrittenScore(host, bridge.drawScore, part, track, profile)
+  if (!groupsEnabled(score, [track])) return draw(score)
+  if (hasRestCues([score.tracks[track]], 0, score.masterBars.length)) {
+    const engine = bridge.notationEngine, converter = engine.model.JsonConverter
+    const copy = converter.jsObjectToScore(converter.scoreToJsObject(score), new engine.Settings())
+    expandRestGroups(copy)
+    return draw(copy)
+  }
+  const bars = draw(score)
+  restGeometry(bars, score, [track])
   return bars
 }
 

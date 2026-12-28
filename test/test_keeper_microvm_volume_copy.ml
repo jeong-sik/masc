@@ -261,7 +261,7 @@ let copying_with ?(source = legacy) ?(run = run) ~run_helper machine =
       Ok machine.free)
     ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ~created_at
     ~now:(fun () -> copied_at)
-    ~source ~image:"image" ~expected:(record machine)
+    ~source ~image:"image" ~expected:(record machine) ~while_working:false
 ;;
 
 let copying ?source machine = copying_with ?source ~run_helper:(run_helper machine) machine
@@ -348,6 +348,54 @@ let test_a_copy_that_stopped_starts_over () =
     ; "before the helper", Before_the_helper
     ; "after the helper", After_the_helper
     ]
+;;
+
+let test_a_copy_cannot_target_its_source () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let source = copy_name ~base_path 1 in
+    machine.volumes <- [ source ];
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:source);
+    let current = Option.get (record machine) in
+    let primary = Record.path ~base_path ~keeper_name in
+    let kept = primary ^ ".kept" in
+    let saved = read primary and preserved = read kept in
+    let contradictory = { current with Record.copying_to = Some source } in
+    Alcotest.(check bool) "a new copy needs a different destination" true
+      (Result.is_error
+         (Record.copying ~base_path ~created_at ~source ~copy:source ~given_up:false
+            ~at:copied_at (Some current)));
+    let refuse_update candidate =
+      Alcotest.(check bool) "invalid copy cannot replace either record" true
+        (Result.is_error (Record.update ~base_path ~keeper_name (fun _ -> Some candidate)));
+      Alcotest.(check string) "primary untouched" saved (read primary);
+      Alcotest.(check string) "preservation file untouched" preserved (read kept)
+    in
+    refuse_update contradictory;
+    refuse_update { contradictory with Record.used = None };
+    (* The disk still holds the valid source. This refusal must happen before
+       a listing or even a stale-record check could mask the bad retry. *)
+    let no_run ~timeout_sec:_ _ = Alcotest.fail "retry called the container runtime" in
+    Alcotest.(check bool) "retry cannot reuse its source" true
+      (Result.is_error
+         (Copying.copy ~run:no_run
+            ~run_helper:(fun _ -> Alcotest.fail "retry started the copy helper")
+            ~available_bytes:(fun _ -> Alcotest.fail "retry checked available space")
+            ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at ~now:(fun () -> copied_at)
+            ~source ~image:"image" ~expected:(Some contradictory) ~while_working:false));
+    (* Simulate an inconsistent file from outside the current writer. *)
+    let fields = Yojson.Safe.from_string saved |> Yojson.Safe.Util.to_assoc in
+    write primary
+      (Yojson.Safe.to_string
+         (`Assoc (("copying_to", `String source) :: List.remove_assoc "copying_to" fields)));
+    Alcotest.(check bool) "the contradictory file cannot authorize a boot" true
+      (Result.is_error (Record.load ~base_path ~keeper_name));
+    Alcotest.(check bool) "a removal cannot replace it with a new mark" true
+      (Result.is_error (Record.note_keeper_removed ~base_path ~keeper_name));
+    Alcotest.(check string) "the recovery file remains" preserved (read kept);
+    write primary saved;
+    Alcotest.(check bool) "restoring the original record permits the original volume" true
+      (decide machine = Choice.Use source))
 ;;
 
 let test_a_copy_can_become_current_during_an_external_command () =
@@ -459,6 +507,43 @@ let test_forgetting_one_copy_keeps_an_earlier_one () =
     Alcotest.(check (list string)) "the first remains on disk" [ first; legacy ] machine.volumes;
     Alcotest.(check (list string)) "the first remains on the record" [ first ]
       (Record.partial_copies (record machine)))
+;;
+
+let test_losing_the_original_during_a_copy () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let copy = copy_name ~base_path 1 in
+    let lose_source argv =
+      let answer = run_helper machine argv in
+      machine.volumes <- [ copy ];
+      ok (Record.update ~base_path ~keeper_name (fun _ -> None));
+      answer
+    in
+    Alcotest.(check bool) "the unowned result cannot be published" true
+      (Result.is_error (copying_with ~run_helper:lose_source machine));
+    Alcotest.(check (list string)) "the only volume stays" [ copy ] machine.volumes;
+    Alcotest.(check (list string)) "it is tracked" [ copy ] (Record.partial_copies (record machine));
+    Alcotest.(check (list string)) "no automatic delete" [] machine.deleted);
+  with_machine (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    machine.stop <- Before_the_helper;
+    (match copying machine with
+     | exception Server_stopped -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the server did not stop");
+    machine.stop <- Never;
+    let lose_source machine ~timeout_sec argv =
+      let result = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "list"; "--all"; "--format"; "json" ] -> machine.volumes <- [ copy ]
+       | _ -> ());
+      result
+    in
+    Alcotest.(check bool) "a retry cannot reuse the destination without its source" true
+      (Result.is_error (copying_with ~run:lose_source ~run_helper:(run_helper machine) machine));
+    Alcotest.(check (list string)) "the retry did not erase the copy" [] machine.deleted;
+    Alcotest.(check (list string)) "the existing copy remains" [ copy ] machine.volumes;
+    Alcotest.(check (option string)) "the next decision still concerns this copy" (Some copy)
+      (Option.bind (record machine) (fun record -> record.Record.copying_to)))
 ;;
 
 let test_a_copy_for_a_removed_keeper_is_not_used () =
@@ -617,10 +702,124 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
                (run [] ~script:(Scripts.volume_workspaces_read_script_with ~marker)))))
 ;;
 
-let remove machine =
-  ok
-    (Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
-       ~run:(run machine) ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ())
+let try_remove ?sandbox_image ~run machine =
+  Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
+    ~run ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ?sandbox_image ()
+;;
+
+let remove machine = ok (try_remove ~run:(run machine) machine)
+
+let boot machine =
+  let module Asking = Masc.Keeper_microvm_volume_asking in
+  Asking.for_boot
+    { Asking.run = run machine
+    ; run_helper = run_helper machine
+    ; available_bytes = (fun _ -> Ok machine.free)
+    ; in_background = (fun _ -> Alcotest.fail "boot started copying without a decision")
+    ; timeout_sec = 5.0
+    ; base_path = machine.base_path
+    ; keeper_name
+    ; created_at
+    ; image = "image"
+    }
+;;
+
+let test_removal_needs_the_marked_record () =
+  with_machine ~volumes:[] (fun machine ->
+    let base_path = machine.base_path in
+    let original = own ~base_path in
+    let current = ok (Microvm.numbered_work_volume_name ~base_path ~keeper_name ~number:1) in
+    machine.volumes <- [ original; current ];
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:original);
+    ok
+      (Record.update ~base_path ~keeper_name (fun record ->
+         Some
+           (Record.starting_empty ~base_path ~created_at ~source:(Some original) ~volume:current
+              ~legacy_work:legacy ~at:copied_at record)));
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:current);
+    let path = Record.path ~base_path ~keeper_name in
+    let saved = read path in
+    let refused label result =
+      Alcotest.(check bool) label true (Result.is_error result);
+      Alcotest.(check (list string)) "neither volume was removed" [] machine.deleted;
+      Alcotest.(check (list string)) "both are still there" [ original; current ] machine.volumes
+    in
+    write path "{";
+    refused "teardown cannot continue past a failed mark"
+      (Masc.Keeper_shutdown_finalize.For_testing.remove_volumes_after_teardown
+         ~base_path ~keeper_name ~teardown:(Ok ())
+         ~remove:(fun () -> Alcotest.fail "the unmarked cleanup was called"));
+    refused "the direct removal reports the unreadable record" (try_remove ~run:(run machine) machine);
+    write path saved;
+    let lose_mark ~timeout_sec argv =
+      let answer = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "volume"; "list"; "--format"; "json" ] -> Sys.remove path
+       | _ -> ());
+      answer
+    in
+    refused "the mark disappeared during the listing" (try_remove ~run:lose_mark machine);
+    let kept = path ^ ".kept" in
+    let preserved = read kept in
+    refused "a lone preservation file is not an empty record" (Record.load ~base_path ~keeper_name);
+    refused "a reboot cannot fall back to the original" (boot machine);
+    refused "a second teardown cannot mark an empty record" (try_remove ~run:(run machine) machine);
+    Alcotest.(check bool) "the missing primary was not reconstructed" false (Sys.file_exists path);
+    Alcotest.(check string) "the preservation file was not overwritten" preserved (read kept);
+    (* Even without either file, only a record can explain the numbered volume. *)
+    Sys.remove kept;
+    refused "boot notices the unaccounted volume" (boot machine);
+    refused "a fresh removal mark still cannot identify the owner" (try_remove ~run:(run machine) machine);
+    refused "the empty mark is no authority to boot" (boot machine);
+    write path saved;
+    let replace_mark ~timeout_sec argv =
+      let answer = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "list"; "--all"; "--format"; "json" ] -> write path saved
+       | _ -> ());
+      answer
+    in
+    refused "the mark changed during the owner check" (try_remove ~run:replace_mark machine);
+    Alcotest.(check string) "the replacement survives" saved (read path);
+    remove machine;
+    Alcotest.(check (list string)) "the restored record selects the new volume" [ current ]
+      machine.deleted;
+    Alcotest.(check (list string)) "the set-aside original remains" [ original ] machine.volumes;
+    (* No Keeper or container remains. General GC must still leave the
+       superseded original to the individual volume-removal workflow. *)
+    let module Gc = Masc.Keeper_volume_gc in
+    let after_removal request =
+      let report =
+        ok
+          (Gc.apple_keeper_volume_gc_for_workspace
+             ~workspace_hash:(Microvm.base_path_volume_hash ~base_path)
+             ~run:(run machine) ~timeout_sec:5.0 ~registered_keeper:(fun _ -> false)
+             ~claims_image:None ~request ())
+      in
+      (match report.Gc.keepers with
+       | [ { Gc.outcome = Gc.Kept _; work_volume = Some volume; _ } ] ->
+         Alcotest.(check string) "the report identifies the protected original" original volume
+       | _ -> Alcotest.fail "general GC did not preserve the retired work volume");
+      Alcotest.(check (list string)) "no further deletion was requested" [ current ] machine.deleted;
+      Alcotest.(check (list string)) "the original is still on disk" [ original ] machine.volumes;
+      Alcotest.(check bool) "and in the record" true
+        (Record.left_behind (record machine) ~volume:original)
+    in
+    after_removal Gc.Report_only;
+    after_removal (Gc.Reclaim_named [ keeper_name ]));
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:legacy);
+    let second = Record.path ~base_path ~keeper_name ^ ".kept" in
+    Sys.remove second;
+    Unix.mkdir second 0o700;
+    let no_release ~timeout_sec = function
+      | "container" :: "run" :: _ -> Alcotest.fail "the claim helper was started"
+      | argv -> run machine ~timeout_sec argv
+    in
+    Alcotest.(check bool) "a mark that cannot be saved stops removal" true
+      (Result.is_error (try_remove ~sandbox_image:"image" ~run:no_release machine));
+    Alcotest.(check (list string)) "the claim was not released" [] machine.told)
 ;;
 
 let test_removal_deletes_the_copies_and_not_the_original () =
@@ -746,12 +945,16 @@ let () =
             test_the_record_says_first_that_a_copy_is_made
         ; Alcotest.test_case "a copy that stopped starts over" `Quick
             test_a_copy_that_stopped_starts_over
+        ; Alcotest.test_case "a copy cannot target its source" `Quick
+            test_a_copy_cannot_target_its_source
         ; Alcotest.test_case "a copy becomes current while a command runs" `Quick
             test_a_copy_can_become_current_during_an_external_command
         ; Alcotest.test_case "a finished copy needs the same record" `Quick
             test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one
+        ; Alcotest.test_case "losing the original during publication or retry preserves the copy" `Quick
+            test_losing_the_original_during_a_copy
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
             test_a_keeper_whose_removal_stopped_can_copy
         ; Alcotest.test_case "a copy for a removed Keeper is not used" `Quick
@@ -760,6 +963,8 @@ let () =
             test_nothing_is_written_when_it_cannot_start
         ; Alcotest.test_case "a guest elsewhere does not hold a volume with a workspace" `Quick
             test_a_guest_elsewhere_does_not_hold_a_volume_with_a_workspace
+        ; Alcotest.test_case "removal needs a readable and durable mark" `Quick
+            test_removal_needs_the_marked_record
         ; Alcotest.test_case "removal deletes the copies and not the original" `Quick
             test_removal_deletes_the_copies_and_not_the_original
         ; Alcotest.test_case "removal leaves the copy of a workspace at the old path" `Quick

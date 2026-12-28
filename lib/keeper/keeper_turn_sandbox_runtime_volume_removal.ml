@@ -83,15 +83,23 @@ let remove_apple_keeper_volumes_for_workspace_with
     Keeper_sandbox_microvm.work_volume_name ~keeper_name
     |> Result.map_error (fun detail -> "microvm_volume_removal_unnamed: " ^ detail)
   in
-  (* An unreadable record does not keep the volumes: it is reported at the
-     end, after what can be removed is. *)
-  let loaded = Record.load ~base_path ~keeper_name in
-  let record =
-    match loaded with
-    | Ok record -> Record.of_this_folder ~base_path record
-    | Error _ -> None
+  (* The default name may be the original the operator set aside. Even when
+     called without shutdown finalization, mark the removal before listing and
+     decide from the marked record that is still there after the listing. *)
+  let* () = Record.note_keeper_removed ~base_path ~keeper_name in
+  let* loaded = Record.load ~base_path ~keeper_name in
+  let* record =
+    match Record.of_this_folder ~base_path loaded with
+    | Some { Record.removal = Record.Unfinished; _ } as marked -> Ok marked
+    | None | Some { Record.removal = Record.Settled; _ } ->
+      Error
+        (Printf.sprintf "microvm_volume_removal_not_marked: %s"
+           (Record.path ~base_path ~keeper_name))
   in
+  let still_marked () = Record.require_current ~base_path ~keeper_name ~expected:record in
   let* listed = list_apple_volumes_with ~run ~timeout_sec in
+  let* () = still_marked () in
+  let* () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed record in
   (* A volume on the list of leftovers may hold another Keeper's files, so it
      is not deleted with this one. No Keeper started on a copy that did not
      finish, but one named by the path the folder had before may since be a
@@ -109,15 +117,6 @@ let remove_apple_keeper_volumes_for_workspace_with
   let present_scoped =
     List.filter (fun name -> List.mem name listed) (work_volumes @ [ scoped_build ])
   in
-  (* Tried before any volume is touched, so that the next boot sees a removal
-     that stopped halfway. When the mark cannot be written the removal
-     still goes on: a volume that is gone cannot be handed to a new Keeper. *)
-  let write change =
-    match loaded with
-    | Error _ as unreadable -> Result.map ignore unreadable
-    | Ok _ -> Record.update ~base_path ~keeper_name change
-  in
-  let marked = write (fun record -> Some (Record.removing ~base_path record)) in
   let scoped_result =
     match present_scoped with
     | [] -> Ok Finished
@@ -139,6 +138,7 @@ let remove_apple_keeper_volumes_for_workspace_with
            (String.concat ", " owners);
          Ok Kept_while_referenced
        | Ok [] ->
+         let* () = still_marked () in
          Keeper_sandbox_microvm.remove_apple_volumes_by_names
            ~run
            ~timeout_sec
@@ -149,32 +149,21 @@ let remove_apple_keeper_volumes_for_workspace_with
     if not (uses_legacy_work record ~listed ~scoped_work ~legacy_work)
     then Ok ()
     else
+      let* () = still_marked () in
       release_legacy_claim ~run ~timeout_sec ~base_path ~keeper_name ~legacy_work ~sandbox_image
   in
-  let recorded =
-    match marked, scoped_result, legacy_result with
-    | Error _, _, _ -> marked
-    | Ok (), Ok Finished, Ok () ->
-      write
-        (Record.removed ~base_path ~deleted:work_volumes ~kept:[] ~legacy_work
-           ~legacy_present:(List.mem legacy_work listed))
-    | Ok (), (Ok Kept_while_referenced | Error _), _ | Ok (), Ok Finished, Error _ -> Ok ()
-  in
-  let volumes =
-    match scoped_result, legacy_result with
-    | Ok (Finished | Kept_while_referenced), result -> result
-    | Error detail, Ok () -> Error detail
-    | Error detail, Error legacy_detail ->
-      Log.Keeper.warn ~keeper_name
-        "keeper removed; legacy volume claim release also failed: %s" legacy_detail;
-      Error detail
-  in
-  match volumes, recorded with
-  | Ok (), result -> result
-  | (Error _ as err), Ok () -> err
-  | (Error _ as err), Error detail ->
-    Log.Keeper.warn ~keeper_name "keeper removed; its volume record also failed: %s" detail;
-    err
+  match scoped_result, legacy_result with
+  | Ok Finished, Ok () ->
+    Record.update ~base_path ~keeper_name ~expected:record
+      (Record.removed ~base_path ~deleted:work_volumes ~kept:[] ~legacy_work
+         ~legacy_present:(List.mem legacy_work listed))
+  | Ok Kept_while_referenced, Ok () -> Ok ()
+  | Ok (Finished | Kept_while_referenced), Error detail
+  | Error detail, Ok () -> Error detail
+  | Error detail, Error legacy_detail ->
+    Log.Keeper.warn ~keeper_name
+      "keeper removed; legacy volume claim release also failed: %s" legacy_detail;
+    Error detail
 ;;
 
 let finish_apple_volume_removal_with
@@ -206,7 +195,7 @@ let finish_apple_volume_removal_with
             Keeper starts on another volume"
            volume)
       kept;
-    Record.update ~base_path ~keeper_name
+    Record.update ~base_path ~keeper_name ~expected:record
       (Record.removed ~base_path ~deleted ~kept ~legacy_work
          ~legacy_present:(List.mem legacy_work listed))
   in
@@ -215,9 +204,11 @@ let finish_apple_volume_removal_with
      {!Keeper_microvm_volume_choice} asks. *)
   | Record.Nothing_left | Record.Record_not_marked _ -> Ok ()
   | Record.Removal_given_up ->
-    Record.update ~base_path ~keeper_name Record.removal_given_up
+    Record.update ~base_path ~keeper_name ~expected:record Record.removal_given_up
   | Record.Removal_unfinished ->
     let* listed = list_apple_volumes_with ~run ~timeout_sec in
+    let* () = Record.require_current ~base_path ~keeper_name ~expected:record in
+    let* () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed record in
     if uses_legacy_work record ~listed ~scoped_work ~legacy_work
     then (
       match

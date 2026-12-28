@@ -4,6 +4,7 @@ import {
 } from './schedule-status'
 import { repeatWords } from './schedule-words'
 import { type ScheduleFailureItem } from './types'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { isRecord } from '../../lib/type-guards'
 import { asNonBlankStrings, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
@@ -372,7 +373,7 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
         || !row.lastWake || (wakeStatus !== 'running' && wakeStatus !== 'succeeded' && wakeStatus !== 'failed')) {
       throw new Error('예약 실패 기록의 식별자 또는 상태를 확인할 수 없습니다.')
     }
-    const failure = scheduleRunFailure(row.lastWake)
+    const failure = scheduleFailureDetail(row.lastWake)
     if (failure === null) throw new Error('예약 실패의 근거를 확인할 수 없습니다.')
     return {
       scheduleId: row.scheduleId,
@@ -380,7 +381,7 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
       attemptId: row.lastWake.attemptId,
       summary: row.summary,
       target: row.target,
-      error: failure.reason ?? failure.label,
+      error: failure.reason,
       failedAt: failure.at,
       failureLabel: failure.label,
     }
@@ -417,6 +418,11 @@ export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceI
 
 type Tone = 'idle' | 'info' | 'ok' | 'warn' | 'err'
 export type ScheduleLabel = readonly [text: string, tone: Tone]
+type ScheduleReading = readonly [text: BilingualCopy, tone: Tone]
+
+function localLabel([words, tone]: ScheduleReading): ScheduleLabel {
+  return [resolveCopy(words), tone]
+}
 
 export function isTerminalSchedule(status: ScheduleStatus | UnknownStatus | null): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'expired'
@@ -453,17 +459,22 @@ export function observedKeeperReaction(run: ScheduleRun): ScheduleReaction | nul
   }
 }
 
-export function scheduleRunFailure(run: ScheduleRun) {
+function scheduleFailureDetail(run: ScheduleRun) {
   const reaction = observedKeeperReaction(run)
   if (reaction?.outcome === 'failed'
       && (reaction.status === 'matched_turn_finished' || reaction.status === 'matched_consumed_ack')) {
-    return { label: 'Keeper 턴 실패', at: reaction.turnFinishedAt, reason: reaction.reason }
+    return { label: { ko: 'Keeper 턴 실패', en: 'Keeper turn failed' }, at: reaction.turnFinishedAt, reason: reaction.reason }
   }
-  const [label, tone] = dispatchOutcome(run)
+  const [label, tone] = dispatchReading(run)
   if (tone === 'err') {
     return { label, at: run.dispatchFinishedAt, reason: run.error }
   }
   return null
+}
+
+export function scheduleRunFailure(run: ScheduleRun) {
+  const failure = scheduleFailureDetail(run)
+  return failure === null ? null : { ...failure, label: resolveCopy(failure.label) }
 }
 
 export function latestScheduleObservation(run: ScheduleRun): string | null {
@@ -474,15 +485,19 @@ export function latestScheduleObservation(run: ScheduleRun): string | null {
 }
 
 export function scheduleStatus(status: ScheduleStatus | UnknownStatus | null): ScheduleLabel {
+  return localLabel(scheduleReading(status))
+}
+
+function scheduleReading(status: ScheduleStatus | UnknownStatus | null): ScheduleReading {
   switch (status) {
-    case 'scheduled': return ['예정', 'idle']
-    case 'due': return ['예정 시각 도달', 'warn']
-    case 'running': return ['전달 시도 중', 'info']
-    case 'succeeded': return ['전달 성공', 'ok']
-    case 'failed': return ['전달 실패', 'err']
-    case 'cancelled': return ['취소', 'idle']
-    case 'expired': return ['만료', 'idle']
-    default: return ['상태 미확인', 'idle']
+    case 'scheduled': return [{ ko: '예정', en: 'Scheduled' }, 'idle']
+    case 'due': return [{ ko: '예정 시각 도달', en: 'Due' }, 'warn']
+    case 'running': return [{ ko: '전달 시도 중', en: 'Delivering' }, 'info']
+    case 'succeeded': return [{ ko: '전달 성공', en: 'Delivered' }, 'ok']
+    case 'failed': return [{ ko: '전달 실패', en: 'Delivery failed' }, 'err']
+    case 'cancelled': return [{ ko: '취소', en: 'Cancelled' }, 'idle']
+    case 'expired': return [{ ko: '만료', en: 'Expired' }, 'idle']
+    default: return [{ ko: '상태 미확인', en: 'Status unknown' }, 'idle']
   }
 }
 
@@ -500,11 +515,15 @@ export function holdLabel(kind: ScheduleHoldKind): string {
 }
 
 export function dispatchOutcome(run: ScheduleRun): ScheduleLabel {
+  return localLabel(dispatchReading(run))
+}
+
+function dispatchReading(run: ScheduleRun): ScheduleReading {
   switch (run.settlement) {
-    case 'cancelled_schedule': return ['회차 취소', 'idle']
-    case 'orphaned_attempt': return ['회차 정리', 'idle']
-    case 'process_interrupted': return ['전달 중단', 'err']
-    default: return scheduleStatus(run.status)
+    case 'cancelled_schedule': return [{ ko: '회차 취소', en: 'Run cancelled' }, 'idle']
+    case 'orphaned_attempt': return [{ ko: '회차 정리', en: 'Orphaned run cleared' }, 'idle']
+    case 'process_interrupted': return [{ ko: '전달 중단', en: 'Delivery interrupted' }, 'err']
+    default: return scheduleReading(run.status)
   }
 }
 

@@ -1,4 +1,5 @@
 import type { PortraitSlot } from '../../lib/keeper-portrait'
+import type { BilingualCopy } from '../../lib/copy'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
 import { isRecord, isStringArray } from '../../lib/type-guards'
@@ -831,13 +832,13 @@ export interface GateResolvedAuditRow {
 
 export interface ScheduleFailureItem {
   readonly scheduleId: string
-  readonly scheduleInstanceId: string | null
+  readonly scheduleInstanceId: string
   readonly attemptId: string | null
   readonly summary: string | null
   readonly target: string | null
-  readonly error: string
+  readonly error: string | null
   readonly failedAt: string | null
-  readonly failureLabel: string
+  readonly failureLabel: BilingualCopy
 }
 
 /** What the Inbox has open, as it was last read. */

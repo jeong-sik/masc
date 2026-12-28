@@ -178,11 +178,18 @@ export function entityPath(tabPath: string, entityId: string): string {
 export type InboxItemSource =
   | 'tool_approval' | 'keeper_ask' | 'addon_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
 
-/** Opens one Inbox item. A Keeper's question is addressed by its id alone; any
- *  other item also names its list, because an id does not say which it is from. */
-export function inboxItemPath(source: InboxItemSource, id: string): string {
+/** A Keeper question uses its id alone. Every other item names its list.
+ * A schedule name can be reused, so a failure also names the registration. */
+export function inboxItemPath(...address:
+  | [source: Exclude<InboxItemSource, 'schedule_failure'>, id: string]
+  | [source: 'schedule_failure', id: string, instance: string]
+): string {
+  const [source, id, instance] = address
   const path = entityPath(ROUTE.workInbox, id)
-  return source === 'keeper_ask' ? path : `${path}?source=${source}`
+  if (source === 'keeper_ask') return path
+  const params = new URLSearchParams({ source })
+  if (source === 'schedule_failure') params.set('instance', instance)
+  return `${path}?${params}`
 }
 
 /** Show the saved declaration even if the installation's last worker is in history. */

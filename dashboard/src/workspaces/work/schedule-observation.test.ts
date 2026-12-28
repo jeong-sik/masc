@@ -154,7 +154,7 @@ describe('schedule observations', () => {
       expect(() => decodeScheduleFailures({ ...envelope, requests: [failed, invalid] })).toThrow()
     }
     expect(decodeScheduleFailures({ ...envelope, requests: [{ ...failed, last_wake: { status: 'failed' } }] }))
-      .toMatchObject([{ attemptId: null, failedAt: null, failureLabel: '전달 실패' }])
+      .toMatchObject([{ attemptId: null, failedAt: null, failureLabel: { ko: '전달 실패', en: 'Delivery failed' }, error: null }])
     expect(decodeScheduleFailures({ ...envelope, requests: [failed] })).toEqual([{
       scheduleId: 'operator-quiz-0830',
       scheduleInstanceId: 'quiz-instance',
@@ -163,8 +163,24 @@ describe('schedule observations', () => {
       target: 'lane:operator-quiz',
       error: 'lane_act declaration_missing',
       failedAt: '2026-12-03T08:30:00.000Z',
-      failureLabel: '전달 실패',
+      failureLabel: { ko: '전달 실패', en: 'Delivery failed' },
     }])
+    const [interrupted] = decodeScheduleFailures({ ...envelope, requests: [{
+      ...failed, last_wake: { status: 'running', settlement_kind: 'process_interrupted' },
+    }] })
+    expect(interrupted).toMatchObject({ error: null, failureLabel: { ko: '전달 중단', en: 'Delivery interrupted' } })
+    const [afterDelivery] = decodeScheduleFailures({ ...envelope, requests: [{
+      ...failed,
+      last_wake: { status: 'succeeded', finished_at: 1200 },
+      keeper_reaction_evidence: {
+        projection_status: 'matched_consumed_ack', turn_finished_disposition: 'failed', turn_finished_recorded_at: 1235,
+      },
+    }] })
+    expect(afterDelivery).toMatchObject({
+      error: null, failedAt: new Date(1_235_000).toISOString(),
+      failureLabel: { ko: 'Keeper 턴 실패', en: 'Keeper turn failed' },
+    })
+    expect(() => decodeScheduleFailures({ ...envelope, requests: [{ ...failed, schedule_instance_id: null }] })).toThrow()
     expect(() => decodeScheduleFailures({ status: 'error', requests: [] })).toThrow('예약 원장을 읽지 못했습니다.')
   })
 

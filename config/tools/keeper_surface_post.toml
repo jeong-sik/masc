@@ -146,7 +146,10 @@ Discord Components V2 only. Supply a nonempty array of presentation objects. \
 Use 10 (Text Display), 9 (Section with accessory), 11 (Thumbnail), 12 (Media \
 Gallery), 13 (File), 14 (Separator), 17 (Container), 24 (Collapsible), or \
 1 (Action Row) with HTTPS link buttons (type 2, style 5) and overflow menus \
-(type 25 with type 26, style 3 links). Use masc_ask for choices and replies. \
+(type 25 with type 26, style 3 links). A link can include an emoji object. \
+Set name to one Unicode emoji. For a custom emoji, supply its name and id \
+as strings. A button can show just the emoji. A menu link needs a label. \
+Use masc_ask for choices and replies. \
 Do not set custom_id or flags. Use attachment://<attachment_id> as file.url \
 or media.url for an attachment_ids entry. Unplaced files appear at the end. \
 The whole post must fit 40 components including nested items and the summary, \

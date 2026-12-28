@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-en="Station studio">방송국 콘솔</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/studio/style.css">
+  <script src="/studio/art.js" defer></script>
+  <script src="/studio/clip.js" defer></script>
+  <script src="/studio/console.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" id="listen" href="/" target="_blank" rel="noopener noreferrer">
+      <img src="/mark.svg" width="30" height="30" alt="">
+      <span id="station">MASC Radio</span>
+      <span aria-hidden="true">↗</span>
+    </a>
+    <span class="local" data-en="On this device only">이 기기에서만</span>
+  </header>
+  <div class="titlebar">
+    <h1 data-en="Station studio">방송국 콘솔</h1>
+    <label class="tuner"><span data-en="Channel">채널</span><select id="channel" disabled></select></label>
+  </div>
+  <div role="alert" id="problem" hidden></div>
+  <div class="workbench">
+    <section class="preview" aria-labelledby="preview-heading">
+      <div class="strip">
+        <h2 id="preview-heading" data-en="Preview">미리보기</h2>
+        <span class="technical">960 × 540 <span aria-hidden="true"> / </span> <span data-en="Silent">무음</span></span>
+      </div>
+      <div class="screen">
+        <canvas width="960" height="540" id="preview" aria-labelledby="preview-heading"></canvas>
+      </div>
+      <div class="strip">
+        <h2 id="look" data-en="Scene">장면</h2>
+        <button class="text" id="take" type="button" hidden data-en="Switch to preview →">선택한 장면으로 전환 →</button>
+      </div>
+      <div class="choices" role="group" aria-labelledby="look">
+        <button type="button" data-scene="rain" aria-pressed="true">
+          <canvas width="256" height="144" aria-hidden="true"></canvas>
+          <span data-en="Rainy city">비 내리는 도시</span>
+        </button>
+        <button type="button" data-scene="tide" aria-pressed="false">
+          <canvas width="256" height="144" aria-hidden="true"></canvas>
+          <span data-en="First light">새벽 바다</span>
+        </button>
+        <button type="button" data-scene="vinyl" aria-pressed="false">
+          <canvas width="256" height="144" aria-hidden="true"></canvas>
+          <span data-en="Turntable">턴테이블</span>
+        </button>
+      </div>
+      <div class="export">
+        <button type="button" id="record" data-en="Make a 10s clip" disabled>10초 영상 만들기</button>
+        <span id="record-state" role="status" data-en="Save a silent video of the preview.">미리보기를 무음 영상으로 저장합니다.</span>
+        <a href="#" id="save" hidden data-en="Download video">영상 받기</a>
+      </div>
+    </section>
+    <section class="bus" aria-labelledby="output-heading">
+      <div class="strip">
+        <h2 id="output-heading" data-en="Video output">영상 송출</h2>
+        <span id="state" role="status" data-en="Standby">대기</span>
+      </div>
+      <div class="screen monitor">
+        <canvas id="output" width="960" height="540" aria-labelledby="output-heading"></canvas>
+        <div class="slate" id="idle">
+          <svg width="38" height="34" viewBox="0 0 38 34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="2" y="2" width="34" height="24" rx="4"/>
+            <path d="M13 32h12M19 26v6M16 9l8 5-8 5z"/>
+          </svg>
+          <span data-en="The preview is private.">미리보기만 열려 있습니다.</span>
+        </div>
+      </div>
+      <div class="readouts">
+        <span><span data-en="Elapsed">송출 시간</span> <b id="elapsed">00:00</b></span>
+        <span><span data-en="Screens confirmed">수신 확인</span> <b id="viewers">–</b></span>
+      </div>
+      <button id="toggle" type="button" disabled data-en="Start local video">이 기기에 송출 시작</button>
+      <a id="open-screen" hidden target="_blank" rel="noopener noreferrer" data-en="Open receiving window ↗">수신 창 열기 ↗</a>
+      <p class="note" data-en="Only graphics go to local receivers. Radio audio and programming stay on air.">이 기기의 수신기에 그래픽만 보냅니다. 라디오 소리와 편성은 그대로 유지됩니다.</p>
+    </section>
+    <section class="lineup" aria-labelledby="show-heading">
+      <div class="strip">
+        <h2 id="show-heading" data-en="Radio">라디오</h2>
+        <span id="air-state" data-en="Connecting">연결 중</span>
+      </div>
+      <h3 id="programme"></h3>
+      <p id="host"></p>
+      <div id="now"></div>
+      <div class="next"><span data-en="Up next">다음 순서</span><span id="up-next">–</span></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

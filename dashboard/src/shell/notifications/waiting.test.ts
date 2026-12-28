@@ -20,6 +20,7 @@ import { inboxItemPath } from '../../routes/paths'
 import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../../workspaces/runtime/addon-asks-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { browserLocks } from '../../test-support/browser-locks'
 import { makePendingAsk } from '../../test-support/pending-ask'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
@@ -109,11 +110,13 @@ describe('what began to wait for a person', () => {
 
   beforeEach(() => {
     resetShellStateForTests()
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: browserLocks() })
     waiting = watchWaitingNotifications()
   })
 
   afterEach(() => {
     waiting.stop()
+    Reflect.deleteProperty(navigator, 'locks')
     Reflect.deleteProperty(navigator, 'serviceWorker')
     vi.unstubAllGlobals()
     pushPermission.value = 'unsupported'
@@ -538,6 +541,54 @@ describe('what began to wait for a person', () => {
     answer([notice])
     await settle()
     expect(notice.close).not.toHaveBeenCalled()
+  })
+
+  it.each(['shared', 'missing', 'refused'])('preserves a push when the browser replaces matching tags with %s locks', async mode => {
+    const locks = browserLocks()
+    const refused = { request: async () => { throw new DOMException('No access', 'SecurityError') } }
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: mode === 'shared' ? locks : mode === 'refused' ? refused : undefined,
+    })
+    const notices: WorkerNotice[] = []
+    const worker = stubWorker(notices)
+    // Native replacement happens before showNotification resolves. It does
+    // not consult the page id in the notification data.
+    const visible = new Map<string, WorkerNotice>()
+    const display = (tag: string, data: unknown): WorkerNotice => {
+      const notice: WorkerNotice = { data, close: vi.fn(() => {
+        if (visible.get(tag) === notice) visible.delete(tag)
+      }) }
+      visible.set(tag, notice)
+      return notice
+    }
+    worker.listWith(async () => [...visible.values()])
+    let finish = () => {}
+    worker.registration.showNotification.mockImplementationOnce((_title, options) => new Promise<void>(resolve => {
+      finish = () => {
+        if (options.tag === undefined) throw new Error('A wait needs a replacement tag')
+        display(options.tag, options.data)
+        resolve()
+      }
+    }))
+    grant()
+    readAsks()
+    readAsks(ask('ask-5'))
+    await settle()
+    expect(worker.registration.showNotification).toHaveBeenCalledOnce()
+    readAsks()
+    await settle()
+    const path = inboxItemPath('keeper_ask', 'ask-5')
+    const tag = waitNoticeTag(path)
+    // A worker with Web Locks can also meet a page that was refused one.
+    const pushed = locks.request(tag, async () => display(tag, { kind: 'wait', source: 'asks', path }))
+    await settle()
+    expect(visible.size).toBe(mode === 'shared' ? 0 : 1)
+    finish()
+    const latest = await pushed
+    await settle()
+    expect([...visible.values()]).toEqual([latest])
+    expect(latest.close).not.toHaveBeenCalled()
   })
 
   it('closes only its own late notice when a push arrived for the same address', async () => {

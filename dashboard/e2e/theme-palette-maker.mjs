@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { waitForColours } from './theme-inspection.mjs'
+import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { checkPaletteConsumers } from './theme-routes.mjs'
 
 async function save(page, button, directory) {
@@ -109,10 +109,10 @@ export async function draftPalette({ page, dialog, directory, size, capture }) {
   }
   const colors = await inspect(size + '-palette-maker')
   if (size === 'phone') {
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await correct('narrow')
     assert.deepEqual(await inspect('narrow-palette-maker'), colors)
-    await page.setViewportSize(viewport)
+    await resizeDashboard(page, viewport)
   }
   const data = await save(page, download, directory)
   assert.deepEqual(data, file)
@@ -153,10 +153,10 @@ export async function checkMadePalette(page, details, draft, capture) {
   try {
     const colors = await sample()
     assert.deepEqual(colors, draft.colors)
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await selected.waitFor({ state: 'detached' })
     assert.notDeepEqual(await sample(), colors)
-    await page.emulateMedia({ contrast: 'no-preference' })
+    await setContrast(page, 'no-preference')
     await selected.waitFor()
     assert.deepEqual(await sample(), colors)
     await checkPaletteConsumers(page, colors.slice(-2), capture)

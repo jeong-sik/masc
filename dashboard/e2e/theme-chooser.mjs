@@ -1,20 +1,29 @@
 import assert from 'node:assert/strict'
-import { COLOR_THEMES, PICTURE_THEMES } from '../src/lib/appearance-names.ts'
+import { raw, themes } from '../design-system/tokens/source.ts'
+import { COLOR_THEMES, PICTURE_THEMES, THEME_PRESETS, THEMES, isPictureTheme } from '../src/lib/appearance-names.ts'
+import { checkLanesControls, waitForColours } from './theme-inspection.mjs'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
 
-// The centre can be reachable while a label or focus ring is clipped.
+// Home and End can move focus before the list scrolls. Keep the original
+// target and wait for its bounds and hit test without scrolling it in code.
 async function checkFocus(dialog, id) {
-  const state = await focusedChoice(dialog).evaluate(button => {
-    const rect = button.getBoundingClientRect()
-    const heading = button.closest('[role=dialog]').querySelector('.dl-heading').getBoundingClientRect()
-    const list = button.closest('.dl-gallery-body').getBoundingClientRect()
-    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-    const visible = rect.top >= Math.max(heading.bottom, list.top) && rect.bottom <= list.bottom
-      && rect.left >= list.left && rect.right <= list.right
-    return { id: button.dataset.themeOption, reachable: button.contains(hit), visible }
-  })
-  assert.deepEqual(state, { id, reachable: true, visible: true })
+  const target = await focusedChoice(dialog).elementHandle()
+  try {
+    assert.equal(await target.getAttribute('data-theme-option'), id)
+    const ready = await dialog.page().waitForFunction(button => {
+      if (document.activeElement !== button) throw new Error('Focus left ' + button.dataset.themeOption)
+      const rect = button.getBoundingClientRect()
+      const heading = button.closest('[role=dialog]').querySelector('.dl-heading').getBoundingClientRect()
+      const list = button.closest('.dl-gallery-body').getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return rect.top >= Math.max(heading.bottom, list.top) && rect.bottom <= list.bottom
+        && rect.left >= list.left && rect.right <= list.right && button.contains(hit)
+    }, target)
+    await ready.dispose()
+  } finally {
+    await target.dispose()
+  }
 }
 
 async function checkClosed(page, dialog, id) {
@@ -101,6 +110,126 @@ export async function checkNarrowChooser(page, capture) {
   await checkFocus(dialog, 'dark')
   await dialog.locator('[data-theme-option=machine]').tap()
   await dialog.waitFor({ state: 'detached' })
+}
+
+async function readCard(page, card) {
+  // The choice under the pointer disappears on selection. Move away
+  // from the card under it before comparing its resting colour.
+  await page.locator('.dl-trigger').hover()
+  await waitForColours(page.locator('.ap-topbar'))
+  await waitForColours(card)
+  return card.evaluate(el => {
+    if (el.matches(':hover')) throw new Error('The saved card is still hovered')
+    const root = document.documentElement
+    const style = getComputedStyle(el)
+    const illustrated = [style, getComputedStyle(document.querySelector('.ap-stage'), '::before'),
+      getComputedStyle(document.querySelector('.ap-topbar-left'), '::after')].some(surface =>
+      surface.display !== 'none' && surface.backgroundImage && surface.backgroundImage !== 'none')
+    return {
+      preset: root.dataset.themePreset, picture: root.dataset.dashboardLook ?? null, illustrated,
+      text: style.color, panel: style.backgroundColor,
+      header: getComputedStyle(document.querySelector('.ap-topbar')).backgroundColor,
+    }
+  })
+}
+
+// Compare the rendered colours to the design source. Reading the page's
+// own CSS variables as the reference would also accept a stale palette.
+async function checkUnillustrated(page, current, tokens) {
+  const text = tokens.find(t => t.name === 'fg-1').value
+  const panel = tokens.find(t => t.name === 'bg-1').value
+  const reference = await page.evaluate(({ text, panel }) => {
+    const probe = document.createElement('span')
+    probe.style.color = text
+    probe.style.backgroundColor = panel
+    document.body.append(probe)
+    try {
+      const style = getComputedStyle(probe)
+      return { text: style.color, panel: style.backgroundColor }
+    } finally { probe.remove() }
+  }, { text, panel })
+  assert.equal(current.picture, null)
+  assert.equal(current.illustrated, false)
+  assert.equal(current.text, reference.text)
+  assert.equal(current.panel, reference.panel)
+  assert.equal(current.header, reference.panel)
+}
+
+export async function checkDefaultCard(page) {
+  const current = await readCard(page, page.getByTestId('lanes-spotlight-card-dawn'))
+  assert.equal(current.preset, 'dark')
+  await checkUnillustrated(page, current, raw)
+  return current
+}
+
+function checkPalettes(results) {
+  const colours = id => {
+    const { text, panel, header } = results.find(row => row.id === id)
+    return { text, panel, header }
+  }
+  assert.deepEqual(colours('system'), colours('light'), 'System follows the last simulated brightness')
+  const fixed = COLOR_THEMES.filter(id => id !== 'system')
+  const distinct = new Set(fixed.map(id => JSON.stringify(colours(id))))
+  assert.equal(distinct.size, fixed.length, 'Each fixed palette must paint different colours')
+}
+
+// A theme query would save the selection again on every load. Read the
+// rendered card as well as the picker's own choice on an unqualified URL.
+export async function checkSavedThemes(page, choose, card, mobile, captureSaved) {
+  const dialog = page.locator('[role=dialog].dl-gallery')
+  const results = []
+  for (const id of THEME_PRESETS) {
+    await choose(id)
+    if (id === 'system') {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.locator('html[data-theme-preset="' + colorScheme + '"]').waitFor()
+      }
+    }
+    const before = await readCard(page, card)
+    assert.equal(before.preset, id === 'system' ? 'light' : id)
+    assert.equal(before.picture, isPictureTheme(id) ? id : null)
+    assert(!new URL(page.url()).searchParams.has('theme'))
+    await page.reload()
+    await card.waitFor()
+    const restored = await readCard(page, card)
+    assert.deepEqual(restored, before, 'Restore the same painted surfaces after choosing ' + id)
+    assert.equal(restored.illustrated, isPictureTheme(id), 'Saved artwork for ' + id)
+    if (mobile) await checkLanesControls(page, { singleRow: true })
+    if (!isPictureTheme(id)) await captureSaved(id)
+    await page.locator('.dl-trigger').click()
+    await checkFocus(dialog, id)
+    assert.equal(await focusedChoice(dialog).getAttribute('aria-pressed'), 'true')
+    await page.keyboard.press('Escape')
+    await checkClosed(page, dialog, before.preset)
+    results.push({ id, ...restored })
+  }
+  checkPalettes(results)
+  // Read an existing choice on a fresh document with just the system
+  // contrast changed. Its stored preset must survive both reloads.
+  for (const mode of ['dark', 'light']) {
+    const theme = themes.find(entry => entry.id === 'high-contrast-' + mode)
+    assert(theme)
+    const saved = results.findLast(row => row.picture && THEMES[row.id].scheme === theme.mode)
+    assert(saved)
+    const { id, ...paint } = saved
+    await choose(id)
+    for (const contrast of ['more', 'no-preference']) {
+      await page.emulateMedia({ contrast })
+      await page.reload()
+      await card.waitFor()
+      const current = await readCard(page, card)
+      const high = contrast === 'more'
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-contrast: more)').matches), high)
+      assert.equal(current.preset, saved.preset)
+      if (high) {
+        await checkUnillustrated(page, current, theme.tokens)
+        await captureSaved('contrast-' + mode)
+      } else assert.deepEqual(current, paint)
+    }
+    console.info('Only system contrast changed across both reloads', theme.mode, id)
+  }
+  return results
 }
 
 // A computed animation name also exists when its keyframes never ran.

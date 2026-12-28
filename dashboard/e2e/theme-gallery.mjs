@@ -1,16 +1,17 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
-// One Chromium process. Each viewport has its own storage, media and session.
+// One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { parseArgs } from 'node:util'
+import { chromium, firefox, webkit } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
-import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
+import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -23,10 +24,15 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
-import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
+import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
+const { values } = parseArgs({ options: {
+  built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
+} })
+const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
+assert(engine, 'Unknown Playwright browser: ' + values.browser)
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
 console.info('Captures', directory)
@@ -78,7 +84,7 @@ async function checkLanesPicture(page, choose) {
 }
 
 async function checkNarrowBar(page) {
-  await page.setViewportSize({ width: 320, height: 568 })
+  await resizeDashboard(page, { width: 320, height: 568 })
   await page.route(url => url.pathname === '/health/ready', route =>
     route.fulfill({ json: { ready: true, phase: 'degraded' } }))
   await page.route(url => url.pathname === '/graphql', route => {
@@ -94,6 +100,8 @@ async function checkNarrowBar(page) {
   await page.reload()
   await page.getByTestId('server-boot-pill').waitFor()
   await page.getByTestId('topbar-disk-pressure-pill').waitFor()
+  await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
+  await checkLanesControls(page, { singleRow: false })
   await capture(page, 'phone-alerts')
   for (const selector of ['.ap-switcher-trigger', '.dl-trigger', '[data-testid=cmdk-trigger]', '[data-disk-level]', '[data-boot]']) {
     const reachable = await page.locator('.ap-topbar ' + selector).evaluate(el => {
@@ -125,12 +133,15 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, journey) {
+async function scenario(origin, mobile, journey, route) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
-  const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
-    deviceScaleFactor: journey === 'design-near-twice' ? 2 : 1,
+  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
+  // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
+  const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
+    deviceScaleFactor,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
+  let crashed = false
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
@@ -145,10 +156,25 @@ async function scenario(origin, mobile, journey) {
       return route.continue()
     })
     const page = await context.newPage()
-    page.on('pageerror', error => errors.push(String(error)))
+    const label = [engine.name(), size, journey].join(' ')
+    page.once('crash', () => { crashed = true })
+    page.on('pageerror', error => {
+      console.error('Page error', label, error.message)
+      errors.push(label + ': ' + error)
+    })
+    // Keep the timing of interrupted reads alongside the actual navigation.
+    // A cancelled request and an exception in the document are distinct.
+    if (journey === 'gallery') {
+      page.on('domcontentloaded', () => console.info('Document ready', label, Date.now()))
+      page.on('requestfailed', request => {
+        const url = new URL(request.url())
+        const name = graphqlOperation(url, { body: request.postData() }) ?? url.pathname
+        console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
+      })
+    }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
-    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
+    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
@@ -172,14 +198,9 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
-    if (journey === 'palettes') {
-      // Start without toast notifications or saved files from the route tour.
-      const folder = join(directory, 'routes', size)
-      await mkdir(folder, { recursive: true })
-      return await checkCustomPalettes(page, choose, size, capture, folder)
-    }
     if (journey === 'conversation') {
       await checkConversations({ page, mobile, size, visit, choose, capture })
       return
@@ -188,6 +209,24 @@ async function scenario(origin, mobile, journey) {
     if (journey === 'study') {
       await checkStudy({ page, mobile, choose, capture, notify: fixtures.notifyDataset })
       return
+    }
+    if (journey === 'saved') {
+      const saved = await checkSavedThemes(page, choose, dawn, mobile, name =>
+        capture(page, size + '-saved-' + name))
+      await writeFile(join(directory, size + '-saved.json'), JSON.stringify(saved, null, 2))
+      console.info(label, saved.length, 'choices survived reload without a URL override')
+      return
+    }
+    if (route) return await route(page, choose)
+    if (journey === 'studio' || journey === 'editor') {
+      await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
+      return await checkMusicScore(page, choose, directory, size, journey)
+    }
+    if (journey === 'palettes') {
+      // Start without toast notifications or saved files from the route tour.
+      const folder = join(directory, 'routes', size)
+      await mkdir(folder, { recursive: true })
+      return await checkCustomPalettes(page, choose, size, capture, folder)
     }
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
@@ -225,7 +264,9 @@ async function scenario(origin, mobile, journey) {
       await capture(page, size + '-' + id)
     }
 
-    await checkExtension(page, choose, PICTURE_THEMES)
+    const extension = await checkExtension(page, choose)
+    await writeFile(join(directory, size + '-extension.json'), JSON.stringify(extension, null, 2))
+    console.info('Late-mounted shadow root and shared card follow the same themes', size, extension.length)
     // On the phone, finish editing before the schedule success toast appears.
     if (mobile) await checkWorkshop({ page, size, capture, fixtures })
     else await checkLanesPicture(page, choose)
@@ -241,9 +282,9 @@ async function scenario(origin, mobile, journey) {
     assert.equal((await inspect(page, mobile)).selected, schedulePicture)
     await capture(page, size + '-schedules')
     await checkScheduleReturn(page)
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    await page.emulateMedia({ contrast: 'no-preference' })
+    await setContrast(page, 'no-preference')
     await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await page.emulateMedia({ forcedColors: 'active' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
@@ -279,22 +320,25 @@ async function scenario(origin, mobile, journey) {
       assert.equal((await inspect(page, false)).selected, 'btop')
       await checkWorkshop({ page, size, capture, fixtures })
     }
-    await checkRoutes({ page, choose, size, directory, capture, errors })
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)
     }
     await choose('dark')
     assert.equal((await inspect(page, mobile)).background, original.background)
-    await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
-    await checkMusicScore(page, choose, directory, size)
     await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
-    if (page) await capture(page, size + '-' + journey + '-failure')
+    if (page && !crashed && !page.isClosed()) {
+      try {
+        await capture(page, size + '-' + journey + '-failure')
+      } catch (captureError) {
+        console.error('Could not capture the failed scenario', captureError)
+      }
+    }
     throw error
   } finally {
     await context.close()
@@ -303,20 +347,36 @@ async function scenario(origin, mobile, journey) {
 
 try {
   const local = { host: '127.0.0.1', port: 0 }
-  if (process.argv.includes('--built')) {
+  if (values.built) {
     vite = await preview({ preview: local, logLevel: 'error' })
   } else {
     vite = await createServer({ server: { ...local, hmr: false, watch: null }, logLevel: 'error' })
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'palettes', 'gallery']) {
+  browser = await engine.launch({ headless: !values.headed })
+  const runtime = {
+    browser: engine.name(), version: browser.version(), platform: process.platform, arch: process.arch,
+    built: Boolean(values.built), headed: Boolean(values.headed),
+  }
+  console.info('Theme browser', runtime)
+  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
+    if (journey !== 'palettes') continue
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
-        await scenario(origin, mobile, journey)
+        if (journey === 'routes') {
+          const size = mobile ? 'phone' : 'desktop'
+          const withView = (id, check) => scenario(origin, mobile, id, check)
+          await checkRoutes({ withView, size, directory, capture, errors })
+        } else {
+          await scenario(origin, mobile, journey)
+        }
       } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
+        const failure = [engine.name(), mobile ? 'phone' : 'desktop', journey,
+          error instanceof Error ? error.stack : String(error)].join(' ')
+        console.error(failure)
+        errors.push(failure)
       }
     }
   }

@@ -21,7 +21,8 @@ CATALOGUE = "https://musicbrainz.org"
 MUSICBRAINZ = f"{CATALOGUE}/ws/2"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
 PICTURE_HOSTS = frozenset({"i.ytimg.com", "upload.wikimedia.org", "thumb.wikimedia.org"})
-PICTURE_KINDS = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif"))
+PICTURE_KINDS = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"),
+                 (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
 MAX_PICTURE_BYTES = 400 * 1024
 PHOTO_WIDTH = 330
 # MusicBrainz declines every request from an address that sends more than one a second.
@@ -72,6 +73,11 @@ def fetch_picture(url: str) -> Picture | None:
         raise Unanswered(where.hostname) from exc
     except (OSError, HTTPException) as exc:
         raise Unanswered(where.hostname) from exc
+    return picture_from_bytes(body)
+
+
+def picture_from_bytes(body: bytes) -> Picture | None:
+    """Use the same media types and size limit when collecting and serving a picture."""
     kind = next((name for start, name in PICTURE_KINDS if body.startswith(start)), None)
     if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
         kind = "image/webp"

@@ -1520,12 +1520,18 @@ def build_app(
     async def handle_notes_picture(request: web.Request) -> web.Response:
         if not picture_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
-        found = await asyncio.to_thread(notes.picture, request.match_info["key"]) if notes else None
+        if notes is None:
+            raise web.HTTPNotFound()
+        found = await asyncio.to_thread(notes.picture, request.match_info["key"], float(air.clock()))
         if found is None:
             raise web.HTTPNotFound()
-        # The key names the address it came from, so a page may keep the picture.
-        return web.Response(body=found.body, content_type=found.kind,
-                            headers={"Cache-Control": f"public, max-age={PICTURE_CACHE_SECONDS}"})
+        picture, expires = found
+        remaining = expires - float(air.clock())
+        if remaining <= 0:
+            raise web.HTTPNotFound()
+        seconds = min(PICTURE_CACHE_SECONDS, math.floor(remaining))
+        return web.Response(body=picture.body, content_type=picture.kind,
+                            headers={"Cache-Control": f"public, max-age={seconds}"})
 
     async def handle_scripts(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)

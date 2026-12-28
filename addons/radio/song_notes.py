@@ -20,7 +20,8 @@ import sqlite3
 
 from models import normalize_isrc
 from replay import SPOKEN, archive
-from song_sources import (Fetch, FetchPicture, Picture, artist_notes, cover_url, recording, song_story)
+from song_sources import (MAX_PICTURE_BYTES, Fetch, FetchPicture, Picture, artist_notes, cover_url,
+                          picture_from_bytes, recording, song_story)
 
 LOG = logging.getLogger("radio.song_notes")
 
@@ -57,6 +58,12 @@ def picture_path(key: str) -> str:
     return f"/notes/pictures/{key}"
 
 
+@dataclass(frozen=True, slots=True)
+class _Answer[T]:
+    value: T
+    picture: tuple[str, Picture] | None = None
+
+
 class NotesShelf:
     """What the outside services answered, kept beside the station's settings. Each
     call opens its own connection, because calls come from several threads."""
@@ -84,20 +91,26 @@ class NotesShelf:
         """The kept answers by key. A service that had nothing left a None."""
         return {key: json.loads(body) for key, (body, _) in self.retained(keys, since).items()}
 
-    def keep(self, key: str, body: object, at: float) -> None:
+    def keep(self, key: str, answer: _Answer[object], at: float) -> None:
+        """Publish an answer and its picture in one transaction, after both service calls."""
+        body = json.dumps(answer.value, ensure_ascii=False, allow_nan=False)
         with self._open() as db:
-            db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?)", (key, json.dumps(body, ensure_ascii=False), at))
+            if answer.picture:
+                address, picture = answer.picture
+                db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?,?)", (address, picture.kind, picture.body, at))
+            db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?)", (key, body, at))
 
-    def keep_picture(self, url: str, picture: Picture, at: float) -> str:
-        key = picture_key(url)
+    def picture(self, key: str, now: float) -> tuple[Picture, float] | None:
         with self._open() as db:
-            db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?,?)", (key, picture.kind, picture.body, at))
-        return key
-
-    def picture(self, key: str) -> Picture | None:
-        with self._open() as db:
-            row = db.execute("SELECT kind, body FROM pictures WHERE key=?", (key,)).fetchone()
-        return Picture(*row) if row else None
+            row = db.execute("SELECT kind, body, kept_at FROM pictures WHERE key=? AND kept_at>? AND length(body)<=?",
+                             (key, now - KEEP_SECONDS, MAX_PICTURE_BYTES)).fetchone()
+        if row is None:
+            return None
+        kind, body, at = row
+        image = picture_from_bytes(body) if isinstance(body, bytes) else None
+        if image is None or image.kind != kind:
+            raise sqlite3.DataError("The stored song picture does not match its media type")
+        return image, at + KEEP_SECONDS
 
     def forget(self, before: float) -> None:
         with self._open() as db:
@@ -111,7 +124,7 @@ def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: floa
     since = now - KEEP_SECONDS
     expiries: list[float] = []
 
-    def known[T](key: str, find: Callable[[], T]) -> T:
+    def known[T](key: str, find: Callable[[], _Answer[T]]) -> T:
         if saved := shelf.retained([key], since).get(key):
             body, expires = saved
             expiries.append(expires)
@@ -119,25 +132,34 @@ def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: floa
         answer = find()
         shelf.keep(key, answer, now)
         expiries.append(now + KEEP_SECONDS)
-        return answer
+        return answer.value
 
-    def picture(url: str) -> str | None:
+    def illustrated[T](url: str, value: Callable[[str | None], T]) -> _Answer[T]:
         found = pictures(url)
-        return shelf.keep_picture(url, found, now) if found else None
+        if found is None:
+            return _Answer(value(None))
+        key = picture_key(url)
+        return _Answer(value(key), (key, found))
 
-    def notes(artist: str) -> dict:
+    def notes(artist: str) -> _Answer[dict]:
         found = artist_notes(fetch, artist, languages)
-        if (story := found["about"]) and (photo := story["photo"]):
-            key = picture(photo.pop("url"))
-            story["photo"] = {**photo, "key": key} if key else None
-        return found
+        story = found["about"]
+        if not story or not story["photo"]:
+            return _Answer(found)
+        photo = story["photo"]
+
+        def credited(key: str | None) -> dict:
+            shown = {"source": photo["source"], "credit": photo["credit"], "key": key} if key else None
+            return {**found, "about": {**story, "photo": shown}}
+
+        return illustrated(photo["url"], credited)
 
     if video := song.video:
-        known(f"cover:{video}", lambda: picture(cover_url(video)))
+        known(f"cover:{video}", lambda: illustrated(cover_url(video), lambda key: key))
     if isrc := song.isrc:
-        made = known(f"recording:{isrc}", lambda: recording(fetch, isrc))
+        made = known(f"recording:{isrc}", lambda: _Answer(recording(fetch, isrc)))
         if work := made["work"]:
-            known(f"work:{work}", lambda: song_story(fetch, work, languages))
+            known(f"work:{work}", lambda: _Answer(song_story(fetch, work, languages)))
         if artist := made["artist"]:
             known(f"performer:{artist}", lambda: notes(artist))
     return min(expiries, default=None)

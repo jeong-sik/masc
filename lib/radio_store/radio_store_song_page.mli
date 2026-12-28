@@ -1,0 +1,28 @@
+(** The public history of one song, as credited at the time of playout. *)
+
+type introduction = { speaker : string option; words : string }
+type play = { title : string; started : float }
+type t = {
+  broadcast : Radio_store_cards.airing;
+  introduction : introduction option;
+  count : int;
+  recent : play list;
+}
+
+val read :
+  Radio_store_database.t -> now:float -> enabled:(string -> bool) -> string -> (t option, string) result
+(** Read one station snapshot. Only an enabled channel and a song
+    in the replay window can open this page. *)
+
+type path = string -> (string, string) result
+
+val additions :
+  Radio_store_notes.t -> now:float -> path:path -> Radio_store_cards.airing ->
+  (string option * Yojson.Safe.t option, string) result
+(** The recording's cover and artist profile. Each picture is still
+    present in the snapshot that supplied its local address. *)
+
+val covers :
+  Radio_store_notes.t -> now:float -> path:path -> Radio_store_cards.airing list ->
+  ((string * string) list, string) result
+(** Associate each retained cover with its aired segment. *)

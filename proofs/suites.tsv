@@ -69,11 +69,12 @@ proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comp
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	10
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	50
+proofs/radio_credits	MascRadioCredits	RadioCreditsLaws.v	radio_credits_laws	lib/radio_credits_laws	7
 proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	36
 proofs/radio_asks	MascRadioAsks	RadioAsksLaws.v	radio_asks_laws	lib/radio_asks_laws	11
 proofs/radio_briefs	MascRadioBriefs	RadioBriefsLaws.v	radio_briefs_laws	lib/radio_briefs_laws	39
 proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	56
-proofs/radio_aircheck	MascRadioAircheck	RadioAircheckLaws.v	radio_aircheck_laws	lib/radio_aircheck_laws	35
+proofs/radio_aircheck	MascRadioAircheck	RadioAircheckLaws.v	radio_aircheck_laws	lib/radio_aircheck_laws	40
 proofs/radio_schedule	MascRadioSchedule	RadioScheduleLaws.v	radio_schedule_laws	lib/radio_schedule_laws	29
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	17
 proofs/radio_signals	MascRadioSignals	RadioSignalsLaws.v	radio_signals_laws	lib/radio_signals_laws	37
@@ -97,7 +98,7 @@ proofs/radio_reel	MascRadioReel	RadioReelLaws.v	radio_reel_laws	lib/radio_reel_l
 proofs/radio_player	MascRadioPlayer	RadioPlayerLaws.v	radio_player_laws	lib/radio_player_laws	11
 proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	24
 proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	lib/radio_newsroom_laws	25
-proofs/radio_web	MascRadioWeb	RadioWebLaws.v	radio_web_laws	lib/radio_web_laws	23
+proofs/radio_web	MascRadioWeb	RadioWebLaws.v	radio_web_laws	lib/radio_web_laws	26
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	22
 proofs/slack_audience	MascSlackAudience	SlackAudienceLaws.v	slack_audience_laws	lib/slack_audience_laws	5
 proofs/judge_evidence	MascJudgeEvidence	JudgeEvidenceLaws.v	judge_evidence_laws	lib/judge_evidence_laws	6

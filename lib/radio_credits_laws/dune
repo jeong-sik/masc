@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Crediting exact editions and complete album catalogues. Extracted from proofs/radio_credits.
+(library
+ (name masc_radio_credits_laws)
+ (public_name masc.radio_credits_laws)
+ (wrapped false))

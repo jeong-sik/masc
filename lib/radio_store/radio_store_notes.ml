@@ -75,18 +75,27 @@ let consult db ~since address =
         { body; kept_at }) in
   match answers with [] -> Ok None | _ :: _ -> Result.map Option.some (Db.only answers)
 
-let read t ~now f =
+let max_picture_bytes = 400 * 1024
+
+let read_assets t ~now f =
   let* since = cutoff now in
   using t (fun db ->
     Db.within db "BEGIN" (fun db ->
       let active = ref true in
-      let ask key =
-        if !active then consult db ~since key else Error "The song notes snapshot is over" in
-      Fun.protect ~finally:(fun () -> active := false) (fun () -> f ask)))
+      let within_snapshot read value =
+        if !active then read value else Error "The song notes snapshot is over" in
+      let present key =
+        let* key = Text.sha256 key in
+        let+ rows = Db.rows db
+            "SELECT 1 FROM pictures WHERE key=? AND kept_at>? AND length(body) BETWEEN 1 AND ?"
+            [ Db.text key; Db.real since; Db.number max_picture_bytes ] (fun _ -> Ok ()) in
+        not (List.is_empty rows) in
+      Fun.protect ~finally:(fun () -> active := false) (fun () ->
+        f (within_snapshot (consult db ~since)) ~present:(within_snapshot present))))
+
+let read t ~now f = read_assets t ~now (fun ask ~present:_ -> f ask)
 
 type picture = { key : string; mime : string; data : string }
-
-let max_picture_bytes = 400 * 1024
 
 let kind data =
   let starts prefix = String.starts_with ~prefix data in
@@ -140,6 +149,13 @@ let reference address value =
     else Error "The cover does not belong to this video"
   | Performer _ -> Fields.as_object about "performer" value
   | Recording _ | Work _ -> Error "This answer cannot carry a song picture"
+
+let cover ask video =
+  let address = Cover video in
+  let* entry = ask address in
+  match entry with
+  | None | Some { body = `Null; _ } -> Ok None
+  | Some entry -> Result.map Option.some (reference address entry.body)
 
 let store_image db address value at = function
   | None -> Ok ()

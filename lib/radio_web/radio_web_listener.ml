@@ -38,6 +38,9 @@ type t = {
   requests : Visits.t;
   clicks : Visits.t;
   reports : Visits.t;
+  pages : Visits.t;
+  notes : Radio_store.Notes.t option;
+  pictures : Radio_web_pictures.t;
   searching : Eio.Semaphore.t;
   mutable receivers : Audience.t;
 }
@@ -47,8 +50,10 @@ open Result.Syntax
 (* So many listeners' searches ask the music services at once. *)
 let most_searching = 2
 
-let create ~mono station live =
-  { station; live; seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
+let create ?notes ~mono station live =
+  let pictures = Radio_web_pictures.create ~mono ~now:station.now ~warn:station.warn notes in
+  { station; live; notes; pictures; pages = Visits.create ();
+    seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
     requests = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
     searching = Eio.Semaphore.make most_searching; receivers = Audience.nobody }
 
@@ -341,11 +346,20 @@ let report t limits _ sent =
      | Audience.Counted receivers -> t.receivers <- receivers; Reply.done_
      | Audience.Full -> Reply.problem 503 "Listener count is full")
 
+let pages_a_minute = 30
+
 let page t path : Server.page =
   match path with
   | [ "playlist" ] ->
     Shown (fun asked ->
-      Radio_web_history.playlist t.station.records (t.station.config ()) ~now:(t.station.now ()) ~warn:t.station.warn asked)
+      Radio_web_history.playlist ?notes:t.notes t.station.records (t.station.config ())
+        ~now:(t.station.now ()) ~warn:t.station.warn asked)
+  | [ "notes"; segment ] when Result.is_ok (Text.sha256 segment) ->
+    Shown (fun asked ->
+      if not (allows t t.pages ~most:pages_a_minute asked) then Reply.problem 429 "Slow down"
+      else Radio_web_history.notes ?shelf:t.notes t.station.records (t.station.config ())
+          ~now:(t.station.now ()) ~warn:t.station.warn segment)
+  | "notes" :: "pictures" :: _ -> Radio_web_pictures.page t.pictures path
   | [ "scripts" ] ->
     Shown (fun asked -> Radio_web_history.scripts t.station.records (t.station.config ()) ~warn:t.station.warn asked)
   | [ "discover" ] -> Shown (discover t)

@@ -2,8 +2,11 @@
 
 module Laws = Radio_panel_laws
 
+type credit = { performer : string; title : string }
+
 type song = {
   piece : Radio_store_piece.kept;
+  credit : credit option;
   recording : Radio_store_tracks.kept option;
   original : bool;
   started : float;
@@ -13,7 +16,9 @@ type song = {
 val playlist :
   Radio_store_database.t -> channel:string -> now:float -> before:float option ->
   most:int -> (song list, string) result
-(** A station original starts at the first note after its introduction.
+(** A catalogue credit remains after the entry is removed or renamed.
+    Only a matching entry supplies a recording. A station original
+    keeps its own title and starts at the first note after its introduction.
     [before] is exclusive and applies to the music itself. *)
 
 type kind = Words | Voices | Spots

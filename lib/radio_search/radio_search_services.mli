@@ -9,6 +9,10 @@ type request = {
   form : string option;  (** Sent with POST. Without one the request is a GET. *)
 }
 
+val get : ?headers:(string * string) list -> string -> (string * string) list -> request
+(** Assemble a GET request with the service's public address and
+    percent-encoded query parameters. Does not contact the service. *)
+
 type reply = { status : int; body : string }
 
 type send = request -> (reply, string) result

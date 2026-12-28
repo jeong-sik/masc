@@ -23,3 +23,6 @@ Print Assumptions another_programme_gets_no_praise.
 Print Assumptions a_closed_channel_keeps_its_scripts.
 Print Assumptions a_history_page_is_bounded.
 Print Assumptions the_cursor_names_the_last_sent_script.
+Print Assumptions a_picture_expires_even_during_a_read.
+Print Assumptions a_picture_can_only_be_cached_while_retained.
+Print Assumptions a_fresh_picture_is_served.

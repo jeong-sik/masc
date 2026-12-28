@@ -16,7 +16,20 @@ spoil what is there.
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
 | See one closer, or several beside each other | `design_look` |
+| Read a recorded interaction and its comments | `design_read` with `"of":"slow-bread/4","what":"flows"` |
+| Save the next revision | `design_flow` with the edited `flow` and the file's `revision` as `previous` |
 | Put drafts before a person | `design_show`, with what they decide; the answer comes as that person's message |
+
+## Recording a path through a draft
+
+Give each interactive control a unique HTML `id`. Use `details` with a `summary`, a checkbox or a
+radio input for changes on the page. Draw a destination draft at the same frame for a button or
+link. Its number goes in `to`. Keep alternate outcomes in separately named flows. The board
+replays the controls without running scripts, following URLs or writing to the product.
+
+Read the numbered draft's flows before editing. Start a new name with `previous: 0`. The board
+and Keeper share the same revisions, including comments. If someone else has saved a revision,
+read it first. A release does not carry these private records.
 
 ## Starting from a screen or an earlier drawing
 

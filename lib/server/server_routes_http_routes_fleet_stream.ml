@@ -110,7 +110,6 @@ let serve ~sw ~clock ~(config : Workspace.config) ~request reqd =
       (* Subscribed before the first scan: a change that lands while it runs is
          scanned again. *)
       Input.subscribe ~sw:stream_sw ~base_path:config.base_path
-        ~observer_instance_id:Server_observer_instance.id
         (fun input ->
           if can_change_the_reading input
           then

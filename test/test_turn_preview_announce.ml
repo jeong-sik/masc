@@ -292,7 +292,7 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
   let elapsed = ref 0.0 in
   let told = ref [] in
   let unsubscribe =
-    Sse.subscribe_publication_inputs ~observer_instance_id:"person-turn-progress"
+    Sse.subscribe_publication_inputs
       (fun (event : Sse.external_event) ->
         match event.ext_payload with
         | `Assoc fields

@@ -95,7 +95,7 @@ let setup ?(location = `Workspace) base_path ~access =
   let snapshot =
     match refresh () with
     | Ok (Service.Published snapshot | Unchanged snapshot) -> snapshot
-    | Ok Workspace_retired | Error _ -> fail "snapshot fixture was not published"
+    | Error _ -> fail "snapshot fixture was not published"
   in
   let reference =
     match Snapshot.effective_entries snapshot with
@@ -384,7 +384,7 @@ let test_missing_writable_source_is_discoverable_without_initializing_it () =
       ~read_config:(fun () -> { Service.path = "/fixture/runtime.toml"; source_text = config_text })) in
   (match refresh () with
    | Ok (Service.Published _ | Unchanged _) -> ()
-   | Ok Workspace_retired | Error _ -> fail "snapshot fixture was not published");
+   | Error _ -> fail "snapshot fixture was not published");
   let snapshot = match Service.current ~workspace with
     | Some snapshot -> snapshot | None -> fail "fixture snapshot disappeared" in
   check (list string) "fixture covers each source observation"
@@ -512,7 +512,7 @@ let test_create_behind_an_earlier_source_names_the_winner () =
   in
   (match refresh () with
    | Ok (Service.Published _ | Unchanged _) -> ()
-   | Ok Workspace_retired | Error _ -> fail "snapshot fixture was not published");
+   | Error _ -> fail "snapshot fixture was not published");
   let source_id =
     match Skill_source_config.source_id_of_string "workspace" with
     | Ok value -> value
@@ -623,7 +623,7 @@ let test_private_history () =
           | Ok (Service.Published snapshot | Unchanged snapshot) ->
             check int "history is absent from the catalog" 1
               (List.length (Snapshot.effective_entries snapshot))
-          | Error _ | Ok Workspace_retired -> fail "publication failed")
+          | Error _ -> fail "publication failed")
        | Ok (Unchanged _ | Saved_but_unpublished _) -> fail "replacement not published"
        | Error error -> fail (Editor.error_to_string error))
     [ `Home; `Absolute ]
@@ -1427,8 +1427,6 @@ let test_server_skill_snapshot_runtime_refresh () =
           1
           (List.length (Skill_catalog_snapshot.entries snapshot));
         rev
-      | Ok Skill_catalog_snapshot_service.Workspace_retired ->
-        fail "unexpected workspace retired"
     in
     let updated_text = skill_text "Updated description." "# Updated body" in
     write_file skill_path updated_text;
@@ -1449,9 +1447,7 @@ let test_server_skill_snapshot_runtime_refresh () =
          true
          (not (String.equal rev1 rev2))
      | Ok (Skill_catalog_snapshot_service.Unchanged _) ->
-       fail "expected published after skill file mutation, got unchanged"
-     | Ok Skill_catalog_snapshot_service.Workspace_retired ->
-       fail "unexpected workspace retired")
+       fail "expected published after skill file mutation, got unchanged")
 ;;
 
 let () =

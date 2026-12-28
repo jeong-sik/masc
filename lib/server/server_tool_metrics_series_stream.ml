@@ -34,7 +34,6 @@ let serve ~sw ~clock ~config ~request ~may_read reqd =
       (* Register before the pool read. A write during that read retains
          one wake, so the first snapshot cannot swallow the newest commit. *)
       Sse.subscribe_external ~id ~may_read ~callback
-        ~observer_instance_id:Server_observer_instance.id
         ~is_alive:(fun () -> Atomic.get active) ();
       let send frame =
         match Server_sse_response.send output frame with

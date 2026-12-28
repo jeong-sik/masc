@@ -63,8 +63,6 @@ type session_kind = Transport_metrics.sse_session_kind =
 type broadcast_target =
   | All          (** Observer delivery, plus agent streams for JSON-RPC payloads. *)
   | Observers    (** Only [Observer] sessions *)
-  | Instance_observers of string
-      (** Only [Observer] sessions registered for this workspace instance *)
   | Presence_only (** Only [Presence] sessions; never replay-buffered *)
 
 module About = Sse_about
@@ -124,7 +122,6 @@ type client = {
   kind: session_kind;
   agent_name: string;
   role: Masc_domain.agent_role;
-  observer_instance_id: string option;
   event_stream: delivery_stream;
   last_event_id: int Atomic.t;
   created_at: float;
@@ -302,7 +299,7 @@ let buffer_event delivery =
     in
     { next_state = { events_by_id; count; evicted_through }; result = () })
 
-let session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload kind =
+let session_kind_matches_target target ~jsonrpc_payload kind =
   match target with
   | All -> (
       match kind with
@@ -310,8 +307,6 @@ let session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload ki
       | Agent_stream -> jsonrpc_payload
       | Presence -> false)
   | Observers -> kind = Observer
-  | Instance_observers instance_id ->
-      kind = Observer && Option.exists (String.equal instance_id) observer_instance_id
   | Presence_only -> kind = Presence
 
 type event_visibility =
@@ -361,7 +356,7 @@ let visibility_permitted identity = function
        | Some (agent_name, Masc_domain.Worker) -> String.equal agent_name owner
        | Some (_, Masc_domain.Player) | None -> false)
 
-let event_matches_session ?identity ~observer_instance_id ~session_id ~kind event =
+let event_matches_session ?identity ~session_id ~kind event =
   match event.audience with
   | Session_audience target_session_id ->
     kind = Agent_stream && String.equal target_session_id session_id
@@ -374,7 +369,7 @@ let event_matches_session ?identity ~observer_instance_id ~session_id ~kind even
     let jsonrpc_payload =
       Sse_jsonrpc_filter.jsonrpc_message_for_agent_stream event.payload
     in
-    session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload kind
+    session_kind_matches_target target ~jsonrpc_payload kind
     && visibility_permitted identity (event_visibility event.payload)
 
 (** Get events after given ID for replay (MCP spec MUST) *)
@@ -404,8 +399,7 @@ let replay_after last_id ~keep =
   in
   { deliveries; continuity }
 
-let replay_after_for_session ?observer_instance_id ?client_id ~may_read ~session_id ~kind
-    last_id =
+let replay_after_for_session ?client_id ~may_read ~session_id ~kind last_id =
   let identity = match client_id with
     | Some client_id ->
         (match SMap.find_opt session_id (Atomic.get clients).entries with
@@ -414,20 +408,18 @@ let replay_after_for_session ?observer_instance_id ?client_id ~may_read ~session
          | Some _ | None -> None)
     | None -> None in
   replay_after last_id ~keep:(fun event ->
-    event_matches_session ?identity ~observer_instance_id ~session_id ~kind event
+    event_matches_session ?identity ~session_id ~kind event
     && delivery_readable ~may_read event)
 
-(* What a publication input of [observer_instance_id] received live, an
-   Observer's broadcasts read without an identity, kept only where the account
-   observer's reader function admits the topic. *)
-let replay_after_for_account_observer ~observer_instance_id ~may_read last_id =
+(* What a publication input received live, an Observer's broadcasts read
+   without an identity, kept only where the account observer's reader function
+   admits the topic. *)
+let replay_after_for_account_observer ~may_read last_id =
   replay_after last_id ~keep:(fun event ->
     match event.audience with
     | Session_audience _ -> false
     | Broadcast_audience { target; about } ->
-      session_kind_matches_target target
-        ~observer_instance_id:(Some observer_instance_id)
-        ~jsonrpc_payload:false Observer
+      session_kind_matches_target target ~jsonrpc_payload:false Observer
       && visibility_permitted None (event_visibility event.payload)
       && about_readable ~may_read about)
 
@@ -530,7 +522,7 @@ let validate_registration ~(principal : Request_principal.t) session_id =
         Error (Session_owner_mismatch { session_agent; token_agent = principal.agent_name })
       | Some _ | None -> Ok principal
 
-let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
+let register_validated_client ~kind ~on_disconnect ~may_read
     (principal : Request_principal.t) session_id ~last_event_id =
   let client_id = fresh_client_id () in
   (* Ids only grow within one process, so a cursor above the last id handed
@@ -547,7 +539,6 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_re
     kind;
     agent_name = principal.agent_name;
     role = principal.role;
-    observer_instance_id;
     event_stream;
     last_event_id;
     created_at = 0.0;
@@ -628,46 +619,46 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_re
          ());
     Ok (client, previous)
 
-let register_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~may_read ~principal session_id ~last_event_id =
+let register_with_client ?(kind = Agent_stream) ~on_disconnect ~may_read
+    ~principal session_id ~last_event_id =
   match validate_registration ~principal session_id with
   | Error error -> Error error
   | Ok principal ->
-    register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
+    register_validated_client ~kind ~on_disconnect ~may_read
       principal session_id ~last_event_id
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
   | Admission_refused of 'admission_error
 
-let register_admitted_client ~kind ~on_disconnect ?observer_instance_id ~may_read
+let register_admitted_client ~kind ~on_disconnect ~may_read
     ~admit session_id ~last_event_id = function
   | Error error -> Error (Credential_refused error)
   | Ok principal ->
     match admit principal with
     | Error error -> Error (Admission_refused error)
     | Ok () ->
-      register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
+      register_validated_client ~kind ~on_disconnect ~may_read
         principal session_id ~last_event_id
       |> Result.map_error (fun error -> Credential_refused error)
 
-let register_standalone_observer_with_client ~on_disconnect ~observer_instance_id
+let register_standalone_observer_with_client ~on_disconnect
     ~may_read ~admit ~principal session_id ~last_event_id =
   Ok principal
-  |> register_admitted_client ~kind:Observer ~on_disconnect ~observer_instance_id
+  |> register_admitted_client ~kind:Observer ~on_disconnect
        ~may_read ~admit session_id ~last_event_id
 
-let register_session_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
+let register_session_with_client ?(kind = Agent_stream) ~on_disconnect
     ~may_read ~admit ~principal session_id ~last_event_id =
   validate_registration ~principal session_id
-  |> register_admitted_client ~kind ~on_disconnect ?observer_instance_id
+  |> register_admitted_client ~kind ~on_disconnect
        ~may_read ~admit session_id ~last_event_id
 
 (** Register a new SSE client.
     Returns (client_id, event_stream). *)
-let register ?kind ~on_disconnect ?observer_instance_id ~may_read
+let register ?kind ~on_disconnect ~may_read
     ~principal session_id ~last_event_id =
-  match register_with_client ?kind ~on_disconnect ?observer_instance_id ~may_read
+  match register_with_client ?kind ~on_disconnect ~may_read
     ~principal session_id ~last_event_id with
   | Error _ as error -> error
   | Ok (client, _) -> Ok (client.id, client.event_stream)
@@ -753,8 +744,7 @@ let touch session_id =
   | None -> ()
 
 let client_matches_target target ~jsonrpc_payload ~visibility (client : client) =
-  session_kind_matches_target target ~observer_instance_id:client.observer_instance_id
-    ~jsonrpc_payload client.kind
+  session_kind_matches_target target ~jsonrpc_payload client.kind
   && visibility_permitted (Some (client.agent_name, client.role)) visibility
 
 (** {1 External Subscriber Hook}
@@ -783,7 +773,6 @@ type external_event = {
 
 type external_subscriber = {
   sub_id: string;
-  observer_instance_id: string option;
   callback: external_event -> unit;
   is_alive: unit -> bool;
   (** Returns false if the subscriber should be removed.
@@ -821,9 +810,9 @@ let current_external_subscriber_count_with_prefix prefix =
     [is_alive] is called before each delivery; returning [false] triggers
     automatic unsubscription, preventing resource leaks when the consumer
     disconnects without an explicit [unsubscribe_external] call. *)
-let subscribe_external ?observer_instance_id ~id ~may_read ~callback
+let subscribe_external ~id ~may_read ~callback
     ?(is_alive = fun () -> true) () =
-  let subscriber = { sub_id = id; observer_instance_id; callback; is_alive; may_read } in
+  let subscriber = { sub_id = id; callback; is_alive; may_read } in
   let replaced, count =
     Lockfree_atomic.update_with_commit external_subscribers (fun state ->
       let replaced = SMap.mem id state.subscribers in
@@ -903,44 +892,24 @@ let remove_external_subscribers dead_subs =
 (** Fan out an event to all external subscribers.
     Dead subscribers (where [is_alive] returns [false]) are automatically
     removed during iteration, preventing resource leaks. *)
-let instance_matches_target target ~observer_instance_id =
-  match target with
-  | Instance_observers instance_id ->
-      Option.exists (String.equal instance_id) observer_instance_id
-  | All | Observers | Presence_only -> true
-
-let external_matches_target target (subscriber : external_subscriber) =
-  instance_matches_target target ~observer_instance_id:subscriber.observer_instance_id
-
 (* A server-internal consumer: it receives every topic and judges or re-emits
    each event itself (RFC keeper-events-reach-their-readers D2), so it holds no
    reader function. *)
-type publication_input = {
-  input_observer_instance_id : string option;
-  input_callback : external_event -> unit;
-}
+let publication_inputs : (external_event -> unit) Subscriber_list.t = Subscriber_list.create ()
 
-let publication_input_matches_target target (input : publication_input) =
-  instance_matches_target target ~observer_instance_id:input.input_observer_instance_id
-
-let publication_inputs : publication_input Subscriber_list.t = Subscriber_list.create ()
-
-let subscribe_publication_inputs ?observer_instance_id callback =
-  Subscriber_list.add publication_inputs
-    { input_observer_instance_id = observer_instance_id; input_callback = callback }
+let subscribe_publication_inputs callback = Subscriber_list.add publication_inputs callback
 ;;
 
 let notify_publication_inputs ~target event =
   match target with
   | Presence_only -> ()
-  | All | Observers | Instance_observers _ ->
+  | All | Observers ->
     let visibility = event_visibility event.ext_payload in
-    Subscriber_list.notify publication_inputs ~name:"SSE publications" (fun input ->
-      if publication_input_matches_target target input && visibility_permitted None visibility
-      then input.input_callback event)
+    if visibility_permitted None visibility then
+      Subscriber_list.notify publication_inputs ~name:"SSE publications" (fun callback -> callback event)
 ;;
 
-let notify_external_subscribers ~target event =
+let notify_external_subscribers event =
   let t0 = Time_compat.now () in
   let record_duration () =
     Transport_metrics.observe_external_subscriber_fanout_duration
@@ -967,8 +936,7 @@ let notify_external_subscribers ~target event =
         try
           if not (sub.is_alive ())
           then dead := sub :: !dead
-          else if external_matches_target target sub
-                  && visibility_permitted None visibility
+          else if visibility_permitted None visibility
                   && about_readable ~may_read:sub.may_read event.ext_about
           then sub.callback event
         with
@@ -1071,14 +1039,13 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
             (fun _ (client : client) ->
               session_kind_matches_target
                 target
-                ~observer_instance_id:client.observer_instance_id
                 ~jsonrpc_payload:false
                 client.kind)
             state.entries)
   (* Not skipped: these arms need [jsonrpc_payload], which costs a filter pass
      over the payload, so the check would no longer be the O(1) it has to be on
      this path. *)
-  | All | Observers | Instance_observers _ -> false
+  | All | Observers -> false
 
 let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about target json =
   let t0 = Time_compat.now () in
@@ -1088,7 +1055,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about 
   let visibility = event_visibility json in
   let target_label = match target with
     | All -> "all"
-    | Observers | Instance_observers _ -> "observers"
+    | Observers -> "observers"
     | Presence_only -> "presence"
   in
   let delivery, failed =
@@ -1177,7 +1144,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about 
   (* Notify external subscribers for durable broadcast
      traffic only. Presence is intentionally live-only and bufferless. *)
   if notify_external then
-    notify_external_subscribers ~target
+    notify_external_subscribers
       { ext_frame = delivery.frame
       ; ext_payload = delivery.payload
       ; ext_event_id = delivery.event_id
@@ -1208,7 +1175,7 @@ let broadcast_to_with_commit ~about target ~on_committed json =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
-  | All | Observers | Instance_observers _ ->
+  | All | Observers ->
       broadcast_impl ~about ~on_committed:(fun _ -> on_committed ()) target json
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live

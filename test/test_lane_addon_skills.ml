@@ -131,7 +131,6 @@ let refresh_base fixture =
   match Service.refresh ~workspace:fixture.workspace ~user_home:None
     ~read_config:(fun () -> { Service.path = "/fixture/runtime.toml"; source_text = read fixture.runtime_config }) with
   | Service.Published snapshot | Unchanged snapshot -> snapshot
-  | Workspace_retired -> fail "fixture workspace retired"
 let skill snapshot name =
   match Snapshot.find_effective_by_name snapshot name with
   | Some entry -> entry
@@ -225,14 +224,13 @@ sources = %s
               ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
                 Lane_addon_runtime.For_testing.reset ();
                 let workspace = Service.workspace_of_base_path ~base_path:root |> get in
-                Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-                  let fixture = { config=Workspace.default_config root; workspace; declarations;
-                    declaration; runtime_config; package; stops=ref 0; starts=ref 0;
-                    cleanup_available=ref true; observation_available=ref true } in
-                  ignore (refresh_base fixture);
-                  Lane_addon_exports.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
-                  Lane_addon_runtime.For_testing.with_backend (backend fixture)
-                    (fun () -> f (Eio.Stdenv.clock env) fixture))))))))
+                let fixture = { config=Workspace.default_config root; workspace; declarations;
+                  declaration; runtime_config; package; stops=ref 0; starts=ref 0;
+                  cleanup_available=ref true; observation_available=ref true } in
+                ignore (refresh_base fixture);
+                Lane_addon_exports.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
+                Lane_addon_runtime.For_testing.with_backend (backend fixture)
+                  (fun () -> f (Eio.Stdenv.clock env) fixture)))))))
 
 let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture ->
   let original_config = read fixture.runtime_config in

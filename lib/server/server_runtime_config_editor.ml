@@ -92,11 +92,6 @@ let skill_application_json = function
         ]
     in
     (match publication with
-     | Workspace_retired ->
-       `Assoc
-         [ "state", `String "workspace_retired"
-         ; "input_source_revision", input_revision
-         ]
      | Published snapshot -> ready "published" snapshot
      | Unchanged snapshot -> ready "unchanged" snapshot)
 ;;

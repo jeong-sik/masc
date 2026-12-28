@@ -736,24 +736,20 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             Some handshake, cursor
         | `Agent_stream -> None, last_event_id
       in
-      let observer_instance_id = Option.map
-          (fun handshake -> handshake.Sse_wire.instance_id) observer_handshake in
-      let standalone_observer_instance =
-        match sse_kind, requested_session_id, observer_instance_id with
-        | `Observer, None, Some instance -> Some instance
-        | `Observer, None, None
-        | `Observer, Some _, _
-        | `Agent_stream, _, _ -> None
+      let standalone_observer =
+        match sse_kind, requested_session_id with
+        | `Observer, None -> true
+        | `Observer, Some _
+        | `Agent_stream, _ -> false
       in
       let otel_transport_context = transport_context_of_reqd reqd in
       (* Reconnect cooldown is checked inside registration after
          validate_registration confirms the session exists and belongs to the
          admitted credential, so unknown session ids return 404 without
          mutating guard state. *)
-      (match standalone_observer_instance with
-       | Some _ -> ()
-       | None -> ensure_sse_backing_session_for_known_transport_session
-           ~transport_session_id:session_id ~sse_session_id:session_id);
+      if not standalone_observer then
+        ensure_sse_backing_session_for_known_transport_session
+          ~transport_session_id:session_id ~sse_session_id:session_id;
           let owned_info = Atomic.make None in
           let disconnected = Atomic.make false in
           let play_registration = Atomic.make None in
@@ -851,24 +847,18 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
           in
           (match
              (let last_event_id = Option.value ~default:0 last_event_id in
-               match standalone_observer_instance with
-               | Some observer_instance_id ->
-                 Sse.register_standalone_observer_with_client ~principal
-                    ~observer_instance_id ~may_read
-                    ~admit:(fun principal ->
-                      check_standalone_observer_connect_guard ~observer_instance_id ~principal)
+               if standalone_observer then
+                 Sse.register_standalone_observer_with_client ~principal ~may_read
+                    ~admit:check_standalone_observer_connect_guard
                     ~on_disconnect session_id ~last_event_id
-               | None ->
-                 Sse.register_session_with_client ~kind:session_kind ~principal ?observer_instance_id
-                    ~may_read
+               else
+                 Sse.register_session_with_client ~kind:session_kind ~principal ~may_read
                     ~admit:(fun (_ : Request_principal.t) -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with
             | Error (Sse.Admission_refused (reason, retry_after_s)) ->
                 let rate_limited_session_id =
-                  match standalone_observer_instance with
-                  | Some _ -> None
-                  | None -> Some session_id
+                  if standalone_observer then None else Some session_id
                 in
                 respond_sse_rate_limited ~deps ~origin
                   ~session_id:rate_limited_session_id ~protocol_version
@@ -888,11 +878,9 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               cleanup_previous ();
               respond_not_ready ~deps request reqd
            | Ok (client, previous) ->
-              (match standalone_observer_instance with
-               | Some _ -> ()
-               | None ->
-                   Server_mcp_transport_http_session.remember_mcp_profile
-                     ~otel_transport_context session_id profile);
+              if not standalone_observer then
+                Server_mcp_transport_http_session.remember_mcp_profile
+                  ~otel_transport_context session_id profile;
               with_play_presence previous client (fun () ->
               let client_id = client.id in
               let event_stream = client.event_stream in
@@ -910,7 +898,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               let replay =
                 Option.map
                   (Sse.replay_after_for_session
-                     ?observer_instance_id ~client_id ~may_read ~session_id ~kind:session_kind)
+                     ~client_id ~may_read ~session_id ~kind:session_kind)
                   last_event_id
               in
               let observer_headers =
@@ -936,9 +924,8 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               in
               let stream_headers =
                 let headers = sse_stream_headers ~deps session_id protocol_version origin in
-                match standalone_observer_instance with
-                | None -> headers
-                | Some _ ->
+                if not standalone_observer then headers
+                else
                   (* This id belongs only to the live SSE connection, not an MCP
                      session. Returning it as a cookie or session header would
                      cause a subsequent Observer request to fail session lookup. *)

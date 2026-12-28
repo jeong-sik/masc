@@ -164,7 +164,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let wake_expiry () = Stdlib.Mutex.protect expiry_mu (fun () ->
         if Eio.Stream.is_empty expiry_wake then Eio.Stream.add expiry_wake ()) in
       Sse.subscribe_external
-        ~observer_instance_id:Server_observer_instance.id ~id ~may_read
+        ~id ~may_read
         ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
         ~callback:(fun event -> Option.iter (fun change ->
           Server_sse_pump.Queue.push queue change;

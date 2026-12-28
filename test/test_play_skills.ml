@@ -236,7 +236,6 @@ let refresh fx source_text =
         { Service.path = Filename.concat fx.root ".masc/config/runtime.toml"; source_text })
   with
   | Service.Published _ | Unchanged _ -> ()
-  | Workspace_retired -> fail "the fixture workspace retired"
 
 let reconcile fx = ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config:fx.config ~directory:fx.declarations))
 
@@ -303,12 +302,11 @@ let with_fixture f =
               | Ok workspace -> workspace
               | Error _ -> fail "the fixture workspace path is not canonical"
             in
-            Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-              Lane_addon_exports.register_skill_export_handler Masc.Server_skill_snapshot_runtime.publish_lane_skills;
-              let stops = ref 0 in
-              Lane_addon_runtime.For_testing.with_backend (backend ~stops) (fun () ->
-                f { root; state; config; workspace; declarations; package; player; stops;
-                    sleep = Eio.Time.sleep clock }))))))))))
+            Lane_addon_exports.register_skill_export_handler Masc.Server_skill_snapshot_runtime.publish_lane_skills;
+            let stops = ref 0 in
+            Lane_addon_runtime.For_testing.with_backend (backend ~stops) (fun () ->
+              f { root; state; config; workspace; declarations; package; player; stops;
+                  sleep = Eio.Time.sleep clock })))))))))
 
 let guide fx =
   let response = get fx Masc.Play_invite.agent_guide_path in

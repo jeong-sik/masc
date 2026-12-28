@@ -34,11 +34,11 @@ let test_format_event_preserves_multiline_data () =
   | Error Sse.Missing_data_payload ->
       Alcotest.fail "format_event emitted a frame without a data field"
 
-let register_exn ~principal:auth ?kind ?(on_disconnect = ignore) ?observer_instance_id session_id ~last_event_id =
+let register_exn ~principal:auth ?kind ?(on_disconnect = ignore) session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   Mcp_session_store.touch ~id:session_id ();
-  match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ?observer_instance_id ~principal:auth session_id ~last_event_id with
+  match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ~principal:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail
@@ -466,41 +466,6 @@ let test_concurrent_enqueue_and_drain_metrics ~principal:auth () =
         Atomic.set acknowledged n
       done)
 
-let test_observer_instance_scope ~principal:auth () =
-  reset ();
-  let original_buffer = Sse.event_buffer_events_for_test () in
-  let sessions = ["scope-old"; "scope-current"; "scope-unbound"; "scope-agent"] in
-  Fun.protect
-    ~finally:(fun () -> List.iter Sse.unregister sessions; Sse.set_event_buffer_for_test original_buffer)
-    (fun () ->
-      Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~principal:auth ~kind:Observer ~observer_instance_id:"old" "scope-old" ~last_event_id:0);
-      ignore (register_exn ~principal:auth ~kind:Observer ~observer_instance_id:"current" "scope-current" ~last_event_id:0);
-      ignore (register_exn ~principal:auth ~kind:Observer "scope-unbound" ~last_event_id:0);
-      ignore (register_exn ~principal:auth ~kind:Agent_stream ~observer_instance_id:"old"
-                "scope-agent" ~last_event_id:0);
-      let before = Sse.current_id () in
-      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "old") (`Assoc ["type", `String "scope-change"]);
-      let received id = Option.is_some (Sse.try_pop id) in
-      Alcotest.(check (list bool)) "only the exact instance receives the live event"
-        [true; false; false; false] (List.map received sessions);
-      let replay ?observer_instance_id () =
-        (Sse.replay_after_for_session ~may_read:(fun _ -> true) ?observer_instance_id
-           ~session_id:"scope-replay" ~kind:Observer before).deliveries in
-      Alcotest.(check int) "matching instance can replay" 1
-        (List.length (replay ~observer_instance_id:"old" ()));
-      Alcotest.(check int) "replacement instance cannot replay" 0
-        (List.length (replay ~observer_instance_id:"current" ()));
-      Alcotest.(check int) "unbound instance cannot replay" 0
-        (List.length (replay ()));
-      Alcotest.(check int) "agent streams cannot replay Observer events" 0
-        (List.length (Sse.replay_after_for_session ~may_read:(fun _ -> true)
-          ~observer_instance_id:"old" ~session_id:"scope-agent" ~kind:Agent_stream before).deliveries);
-      Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "workspace-change"]);
-      Alcotest.(check (list bool)) "workspace-wide events reach every observer"
-        [true; true; true; false] (List.map received sessions))
-;;
-
 let test_keeper_composite_reaches_observer_and_presence ~workspace:base ~principal:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
@@ -599,8 +564,6 @@ let () =
             ] );
           ( "broadcast_to_targeting",
             [
-              Alcotest.test_case "observer instance live and replay" `Quick
-                (test_observer_instance_scope ~principal:auth);
               Alcotest.test_case "keeper composite reaches observer and presence" `Quick
                 (test_keeper_composite_reaches_observer_and_presence ~workspace ~principal:auth);
               Alcotest.test_case "observers only" `Quick (test_broadcast_to_observers_only ~principal:auth);

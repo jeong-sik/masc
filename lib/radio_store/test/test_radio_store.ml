@@ -569,6 +569,45 @@ let test_stop_recovery close_after ~state ~file =
     check_end "a retry leaves the new cue alone" later original_end;
     Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
 
+let test_guest_playout_order db =
+  let module Panel = Radio_store.Panel in
+  let module Piece = Radio_store.Piece in
+  let thread = "guest-history" in
+  let invite question at =
+    Radio_recap_cases.voice db ~thread ~panel:false question at;
+    Radio_desk_fixture.write db (fun w ->
+      Panel.ask w ~question ~guest:"guest" ~prompt:"private" ~review:false ~at) in
+  let exchange n =
+    let question = "q" ^ string_of_int n and reply = "r" ^ string_of_int n in
+    let at = float_of_int (2 * n) in
+    let invitation = invite question at in
+    Radio_recap_cases.answer db ~thread invitation.ask.ak_id reply (at +. 1.);
+    [question; reply] in
+  let first = exchange 1 in
+  let later = List.concat (List.init 10 (fun i -> exchange (i + 2))) in
+  let current_id = (invite "now" 30.).ask.ak_id in
+  let id (line : Piece.kept) = line.piece.pc_id in
+  let check label guest queue playable lines replies =
+    let preview = ok (Database.snapshot db (fun reading ->
+      let current = Radio_desk_fixture.require current_id (ok (Radio_store.Ask.find reading current_id)) in
+      let waiting = List.map (fun key ->
+        Radio_desk_fixture.require key (ok (Piece.find reading key))) queue in
+      Radio_store.Transcript.for_invitation reading ~delivery:true ~preparing_for:(Some guest)
+        ~waiting ~ready:(fun line -> Ok (List.mem (id line) playable)) current)) in
+    Alcotest.(check (list string)) label lines (List.map id preview.lines);
+    Alcotest.(check (list string)) "only answers in the preview" replies preview.private_replies in
+  let queue = first @ ("now" :: later) in
+  check "ten later replies play after the question" "guest" queue (first @ later)
+    ["q1"; "r1"; "now"] ["r1"];
+  check "ten unavailable replies do not hide an earlier recording" "guest"
+    (first @ later @ ["now"]) first ["q1"; "r1"; "now"] ["r1"];
+  let heard_next = first @ later in
+  check "the question takes the last of ten lines" "guest" (heard_next @ ["now"]) heard_next
+    ["r7"; "q8"; "r8"; "q9"; "r9"; "q10"; "r10"; "q11"; "r11"; "now"]
+    ["r7"; "r8"; "r9"; "r10"; "r11"];
+  check "no preview after removal from the queue" "guest" first first [] [];
+  check "another guest cannot see the queued exchange" "other" queue first [] []
+
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   let station name test = case name (fun ~state ~file:_ -> using state test) in
@@ -583,6 +622,7 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "panel recap", [
+        station "a guest sees ready replies in playout order before the current question" test_guest_playout_order;
         station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;
         station "the decision time places a carried question in one slot" Radio_recap_cases.decisions;
         station "a later turn cannot reopen its thread after a stop" Radio_recap_cases.restart ];

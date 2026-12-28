@@ -85,6 +85,7 @@ proofs/radio_reserve	MascRadioReserve	RadioReserveLaws.v	radio_reserve_laws	lib/
 proofs/radio_breaks	MascRadioBreaks	RadioBreaksLaws.v	radio_breaks_laws	lib/radio_breaks_laws	9
 proofs/radio_scripts	MascRadioScripts	RadioScriptsLaws.v	radio_scripts_laws	lib/radio_scripts_laws	28
 proofs/radio_reports	MascRadioReports	RadioReportsLaws.v	radio_reports_laws	lib/radio_reports_laws	9
+proofs/radio_notes	MascRadioNotes	RadioNotesLaws.v	radio_notes_laws	lib/radio_notes_laws	6
 proofs/radio_recipients	MascRadioRecipients	RadioRecipientsLaws.v	radio_recipients_laws	lib/radio_recipients_laws	38
 proofs/radio_audience	MascRadioAudience	RadioAudienceLaws.v	radio_audience_laws	lib/radio_audience_laws	22
 proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_calls_laws	20

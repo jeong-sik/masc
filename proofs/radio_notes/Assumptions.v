@@ -1,0 +1,8 @@
+From MascRadioNotes Require Import RadioNotesLaws.
+
+Print Assumptions ready_requires_a_complete_answer_with_material.
+Print Assumptions no_notes_is_a_definitive_answer.
+Print Assumptions only_a_pending_search_can_promise_more.
+Print Assumptions no_number_does_not_claim_an_empty_search.
+Print Assumptions a_short_card_cannot_crowd_out_the_song.
+Print Assumptions a_recent_song_has_its_own_credits.

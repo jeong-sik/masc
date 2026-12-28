@@ -63,26 +63,33 @@ to inspect the script first or update an existing workspace.
 
 ### Meet your first Keeper
 
-1. **Choose a workspace and sandbox.** If the wizard did not open, run `masc setup`.
-   Choose the directory that will hold `.masc/` and an execution environment
-   you can start on this machine.
-2. **Connect a model.** Review the selected CLI logins and API keys. Use Space
-   to select a local model, then Enter to connect the marked accounts. Setup
-   checks the connection and opens **Patchbay**. If your version offers
-   **Later, on the Models screen** and you choose it, setup opens **Models**.
-   Connect your first account there to create the `main` order, then open
-   **Lanes → Workflows → Patchbay**.
-3. **Create a Keeper.** As an operator, choose **+ Keeper 만들기** and name
-   the Keeper `dawn`. In **개별 지시문**
-   (instructions), enter “Keep an observing log. Cite the source for each entry
-   and flag missing details.” Choose the environment you prepared.
-   For Docker or microVM, choose the `base` image. Keep the default model
-   order, select **Answers when called** (부르면 답하기) under **언제 일하나**
-   and press **만들기**.
-4. **Check a result.** Open **Keepers → dawn → Chat** and ask “Run `pwd` and
-   `ls` in your sandbox. What do you see?” Then ask for a Board post titled
-   *First observation*. Check **Work → Inbox** for any pending approvals and
-   **Knowledge → Board** for the post.
+If the wizard did not open, run `masc setup`. In a new workspace, follow these
+steps.
+
+1. **Choose a workspace.** Pick the directory that will hold `.masc/`.
+   If offered, **Start quick setup** accepts the suggested directory and
+   sandbox together. **Choose each step** lets you pick them separately.
+2. **Connect your models.** Review the selected CLI logins and API keys.
+   Press Space to mark a local model and Enter to connect the marked accounts.
+   To defer this step, choose **Later, on the Models screen** if available.
+3. **Prepare a sandbox.** Quick setup tries the suggested sandbox. If prompted,
+   select an execution environment and follow the preparation steps.
+4. **Open Patchbay.** Setup starts or connects to the workspace server. With
+   a model connected, it opens **Patchbay**. If you deferred the connection,
+   it opens **Models**. Connect your first account there to create the `main`
+   order, then open **Lanes → Workflows → Patchbay**.
+
+**Create a Keeper.** As an operator, choose **+ Keeper 만들기** and name the
+Keeper `dawn`. In **개별 지시문** (instructions), enter “Keep an observing log.
+Cite the source for each entry and flag missing details.” Choose the environment
+you prepared. For Docker or microVM, choose the `base` image. Keep the default
+model order, select **Answers when called** (부르면 답하기) under **언제 일하나**
+and press **만들기**.
+
+**Check a result.** Open **Keepers → dawn → Chat** and ask “Run `pwd` and
+`ls` in your sandbox. What do you see?” Then ask for a Board post titled
+*First observation*. Check **Work → Inbox** for any pending approvals and
+**Knowledge → Board** for the post.
 
 If setup stalls, run `masc doctor --base-path /path/to/your/workspace`.
 See [the first Keeper walkthrough](docs/INSTALL.md#your-first-keeper-on-the-patchbay),
@@ -95,7 +102,7 @@ See [the first Keeper walkthrough](docs/INSTALL.md#your-first-keeper-on-the-patc
 In **Connect a model account**, search for your service. Sign in through
 the browser, paste a key or enter a server address, depending on the service.
 The options depend on your workspace and host. Once the new `main` order
-appears, return to step 3 via **Lanes → Workflows → Patchbay**.
+appears, open **Lanes → Workflows → Patchbay** and select **+ Keeper 만들기**.
 
 <p align="center">
   <img src="docs/assets/models-first-connection.png" width="760" alt="The first connection screen lists browser sign-in, API key and local server options.">

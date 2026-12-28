@@ -1,3 +1,3 @@
 ### Added
 
-- The OCaml script desk can show a prepared guest reply to its invited editor only while the same turn is still shared and queued on the current programme. It reads previously aired exchanges separately by their recorded references.
+- The OCaml radio store now provides two functions for the script desk. One checks whether an invited editor may read the same guest reply still shared and queued on the current programme. The other reads previously aired exchanges by their recorded references. The running worker does not call them yet.

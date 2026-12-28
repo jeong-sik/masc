@@ -3900,16 +3900,23 @@ describe('workspaces/work', () => {
     { kind: 'gate', first: 'gate-a', next: 'gate-b' },
   ] as const
 
-  /** Opens the Inbox on two requests of one kind. */
-  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number]) {
+  /** The list can change before the receipt arrives. Only the first POST is held. */
+  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void | Response>) {
     const answered: string[] = []
+    const settled = new Set<string>()
     let isReadHeld = false
-    const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
+    const waiting = (of: string) => kind === of ? [first, next].filter((id) => !settled.has(id)) : []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
-        answered.push(String(body.approval_id ?? body.id))
+        const id = String(body.approval_id ?? body.id)
+        answered.push(id)
+        if (reply && answered.length === 1) {
+          const refusal = await reply
+          if (refusal) return refusal
+        }
+        settled.add(id)
         if (url === '/api/v1/dashboard/gate/resolve') {
           return jsonResponse({
             ok: true,
@@ -3931,7 +3938,6 @@ describe('workspaces/work', () => {
           }))),
         })
       }
-      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({
@@ -3949,15 +3955,107 @@ describe('workspaces/work', () => {
       return jsonResponse({ goals: [] })
     }) as typeof fetch
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const openInbox = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openInbox()
     const decide = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
       .find((button) => button.textContent?.trim() === '승인')
     const ready = (id: string) => vi.waitFor(() => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    return { answered, decide, ready, holdReads: () => { isReadHeld = true } }
+    return {
+      answered, decide, ready, openInbox,
+      removeFirst: () => settled.add(first),
+      holdReads: () => { isReadHeld = true },
+    }
   }
+
+  async function leaveWhileSending(pair: (typeof waitingPairs)[number]) {
+    const clock = stillClock()
+    let deliver!: (refusal?: Response) => void
+    const reply = new Promise<Response | undefined>((resolve) => { deliver = resolve })
+    const inbox = openWaitingPair(pair, reply)
+    await inbox.ready(pair.first)
+    clock.pass(500)
+    inbox.decide()!.click()
+    await vi.waitFor(() => expect(inbox.answered).toEqual([pair.first]))
+    render(null, { container })
+    return { ...inbox, clock, deliver }
+  }
+
+  it.each(waitingPairs)('moves on when our $kind reply reaches an Inbox we have reopened', async (pair) => {
+    const { clock, answered, decide, ready, openInbox, deliver } = await leaveWhileSending(pair)
+    openInbox()
+    await vi.waitFor(() => expect(decide()?.disabled).toBe(true))
+    clock.pass(500)
+    decide()!.click()
+    expect(answered).toEqual([pair.first])
+    deliver()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
+    expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
+  })
+
+  it.each(waitingPairs)('waits for our $kind receipt when a reread loses the request first', async (pair) => {
+    const { answered, decide, ready, openInbox, removeFirst, deliver } = await leaveWhileSending(pair)
+    removeFirst()
+    openInbox()
+    await rereadScreen()
+    await vi.waitFor(() => {
+      const rows = [...container.querySelectorAll('.wk-row-title')].map(row => row.textContent)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toContain(pair.next)
+      expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(pair.first)
+      expect(decide()?.disabled).toBe(true)
+      expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
+    })
+    deliver()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
+  })
+
+  it('lets the reader retry the same tool decision after a refusal reaches the reopened Inbox', async () => {
+    const pair = waitingPairs[0]
+    const { clock, answered, decide, ready, openInbox, deliver } = await leaveWhileSending(pair)
+    openInbox()
+    await vi.waitFor(() => expect(decide()?.disabled).toBe(true))
+    deliver(jsonResponse({ error: 'decision rejected' }, 400))
+    await ready(pair.first)
+    expect(answered).toEqual([pair.first])
+    clock.pass(500)
+    decide()!.click()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first, pair.first])
+  })
+
+  it('does not move the new session when a receipt for the same key arrives', async () => {
+    const pair = waitingPairs[0]
+    const { deliver } = await leaveWhileSending(pair)
+    act(() => { bumpSessionEpoch() })
+    const second = openWaitingPair(pair)
+    await second.ready(pair.first)
+    deliver()
+    await flushUi()
+    await second.ready(pair.first)
+    expect(second.answered).toEqual([])
+  })
+
+  it('leaves a decided item behind when the reader has opened the audit list', async () => {
+    const clock = stillClock()
+    const pair = waitingPairs[0]
+    const { ready, decide, openInbox, answered } = openWaitingPair(pair)
+    await ready(pair.first)
+    clock.pass(500)
+    decide()!.click()
+    const chip = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
+      .find((button) => button.textContent?.includes(label))
+    chip('24시간 결정')!.click()
+    await vi.waitFor(() => expect(chip('도구 승인')?.textContent).toContain('1'))
+    render(null, { container })
+    openInbox()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
+  })
 
   it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
     const clock = stillClock()
@@ -3998,7 +4096,9 @@ describe('workspaces/work', () => {
     await vi.waitFor(() => expect(answered).toEqual([pair.first]))
   })
 
-  it('a second press does not send the answer picked for the next question', async () => {
+  it.each(['same', 'reopened'] as const)('keeps the next answer unsent in the %s Inbox', async (where) => {
+    let arrive!: () => void
+    const receipt = new Promise<void>((resolve) => { arrive = resolve })
     const clock = stillClock()
     const answered: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4006,6 +4106,7 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/keepers/ask-answer' && init?.method === 'POST') {
         const id = String((JSON.parse(String(init.body)) as Record<string, unknown>).ask_id)
         answered.push(id)
+        if (where === 'reopened') await receipt
         return jsonResponse({ ask_id: id, state: 'answered', recorded: true })
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
@@ -4024,7 +4125,8 @@ describe('workspaces/work', () => {
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const openInbox = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openInbox()
     const press = async (selector: string, text: string) => {
       const target = () => [...container.querySelectorAll<HTMLButtonElement>(selector)].find((button) => button.textContent?.includes(text))
       await vi.waitFor(() => expect(target()).toBeDefined())
@@ -4039,6 +4141,13 @@ describe('workspaces/work', () => {
     clock.pass(500)
 
     await press('.md-detail button', '답변 제출')
+    if (where === 'reopened') {
+      await vi.waitFor(() => expect(answered).toEqual(['ask-a']))
+      render(null, { container })
+      openInbox()
+      await flushUi()
+      arrive()
+    }
     await vi.waitFor(() => expect(shownAsk()).toBe('ask-b'))
     await press('.md-detail button', '답변 제출')
     expect(answered).toEqual(['ask-a'])

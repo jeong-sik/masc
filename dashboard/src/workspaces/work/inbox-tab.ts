@@ -61,7 +61,7 @@ import { decodeScheduleFailures, scheduleFailuresPath, scheduleTime } from './sc
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
-  isMobileViewport, pushShellToast, recordedAsks, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk,
+  isMobileViewport, pushShellToast, recordedAsks, refreshPendingHitl, rereadHitlAfterDecision, sendingInboxDecisions, visibleInboxAsk,
 } from '../../shell/shell-state'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
@@ -120,7 +120,7 @@ import { AddonAskDetail, AddonAskRow, placeOfAddonAsk } from './inbox-addon-asks
 import './inbox.css'
 import { ASK_OVER } from './ask-answer'
 import { InboxAsk } from './inbox-ask'
-import { useInboxSelection, useItemFocus } from './inbox-selection'
+import { useInboxReceipts, useInboxSelection, useItemFocus } from './inbox-selection'
 import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../runtime/addon-asks-read'
 import type { LaneAddonAsksResponse } from '../runtime/types'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -909,8 +909,12 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [rejectReasons, setRejectReasons] = useState<Readonly<Record<string, string>>>({})
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  /** The decisions on their way to the server: the entry keys of their items, and null for the approval mode and the rules. */
-  const [sending, setSending] = useState<ReadonlySet<string | null>>(new Set())
+  const inFlight = sendingInboxDecisions.value
+  const sending = inFlight?.epoch === epoch ? inFlight.keys : null
+  const pending = () => {
+    const current = sendingInboxDecisions.peek()
+    return current?.epoch === epoch ? current.keys : null
+  }
   /** Why a decision did not come through, by the same keys. It stays with its item until the next try. */
   const [failures, setFailures] = useState<ReadonlyMap<string | null, string>>(new Map())
   /** What the last decision that came through did. */
@@ -921,10 +925,16 @@ export function InboxTab(props: WorkspaceViewProps) {
     setDone(null)
   }
   const begin = (about: string | null) => {
-    setSending((before) => new Set(before).add(about))
+    if (!isEpochCurrent(epoch)) return
+    sendingInboxDecisions.value = { epoch, keys: new Set(pending()).add(about) }
     clearNews(about)
   }
-  const end = (about: string | null) => setSending((before) => new Set([...before].filter((key) => key !== about)))
+  const end = (about: string | null) => {
+    if (!isEpochCurrent(epoch)) return
+    const remaining = new Set(pending())
+    remaining.delete(about)
+    sendingInboxDecisions.value = remaining.size === 0 ? null : { epoch, keys: remaining }
+  }
   const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
@@ -942,7 +952,6 @@ export function InboxTab(props: WorkspaceViewProps) {
   useEffect(() => {
     setDecided(new Set())
     setRejectReasons({})
-    setSending(new Set())
     setFailures(new Map())
     setDone(null)
     void loadInbox('mount')
@@ -1059,7 +1068,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     isLinkInView: requestedFilter === 'all' || requestedFilter === linkedSource,
     openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxEntryPath(entry)),
   })
-  const isDeciding = sending.has(selectedKey) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
+  const isDeciding = Boolean(sending?.has(selectedKey)) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
   const isOver = selectedEntry !== null && !isWaiting && !isDeciding
     && observations[selectedEntry.kind].kind === 'value' && problemOf(selectedEntry.kind) === null
@@ -1088,7 +1097,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   useEffect(() => { setGateRememberRule(false) }, [selectedKey])
 
   const isAdminNow = () => canAccessAdmin(authSession.peek())
-  const canSend = (about: string | null) => !sending.has(about) && isEpochCurrent(epoch)
+  const canSend = (about: string | null) => !pending()?.has(about) && isEpochCurrent(epoch)
 
   const seen = useRef<string | null>(null)
   useLayoutEffect(() => { seen.current = shownKey }, [shownKey])
@@ -1100,10 +1109,11 @@ export function InboxTab(props: WorkspaceViewProps) {
     else if (kind === 'ok') setDone(message)
     else setFailures((before) => new Map(before).set(about, message))
   }
-  const goOnFrom = (key: string) => {
+  const goOnFrom = useInboxReceipts(epoch, (key) => {
+    if (readEntries.some((entry) => entry.key === key)) markDecided(key)
     const went = goOn(key)
     if (went !== null) focusNext(went.next?.key ?? null)
-  }
+  })
 
   // A phone's buttons come with the detail.
   const decide = useSettledDecision(`${detailVisible} ${selectedEntry?.key ?? ''}`)
@@ -1132,7 +1142,6 @@ export function InboxTab(props: WorkspaceViewProps) {
       report(key, 'ok', isSettled
         ? `${label} → ${decision === 'approve' ? '승인됨' : '거절됨'}`
         : `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.`)
-      markDecided(key)
       goOnFrom(key)
     } else {
       report(key, 'err', `${label} · 결정 접수를 확인하지 못했습니다.`)
@@ -1182,7 +1191,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     const outcome = `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`
     // The request is decided either way, so what failed is told for the whole Inbox and not on the item it leaves.
     report(null, auditFailed ? 'err' : 'ok', auditFailed ? `${outcome} · 감사 기록 저장 실패` : outcome)
-    markDecided(key)
     goOnFrom(key)
     rereadHitlAfterDecision(['gate'])
     await loadInbox('manual', ['channel_gate'])
@@ -1289,7 +1297,6 @@ export function InboxTab(props: WorkspaceViewProps) {
       return
     }
     report(key, 'ok', `목표 "${title}" 완료 확정됨`)
-    // The answer has moved the Goal in the Relay store, which its list follows, so nothing marks it as decided here.
     goOnFrom(key)
   }
 
@@ -1338,7 +1345,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'schedule_failure', label: resolveCopy(SCHEDULE_FAILURE_LABEL), count: countOf('schedule_failure'), ready: shown.schedule_failure },
     { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
-  const areGateSettingsSending = sending.has(null)
+  const areGateSettingsSending = Boolean(sending?.has(null))
   const decisionPill = isDeciding || areGateSettingsSending
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
     : done !== null

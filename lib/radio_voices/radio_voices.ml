@@ -1,3 +1,4 @@
+module Approved = Radio_voices_approved
 module Desk = Radio_voices_desk
 module Dialogue = Radio_voices_dialogue
 module Eleven = Radio_voices_eleven

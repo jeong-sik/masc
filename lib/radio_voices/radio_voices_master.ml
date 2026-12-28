@@ -1,6 +1,6 @@
 module Program = Radio_outside.Program
 
-type timing = Normal | Question | Reply | Backchannel | Pickup | Closing
+type timing = Radio_voices_laws.timing = Normal | Question | Reply | Backchannel | Pickup | Closing
 
 let filter = function
   | Normal -> "adelay=1000:all=1,apad=pad_dur=0.9"

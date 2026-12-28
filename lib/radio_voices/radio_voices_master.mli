@@ -1,7 +1,7 @@
 (** From what a service gives to a recording that the station plays. *)
 
 (** What comes around the words. *)
-type timing =
+type timing = Radio_voices_laws.timing =
   | Normal
   | Question  (** The answer follows soon. *)
   | Reply

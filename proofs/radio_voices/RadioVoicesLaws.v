@@ -226,3 +226,33 @@ Theorem a_recording_keeps_its_speaker_and_measurement :
     audible (selected language profile numbers) measured = true <->
     language = true /\ profile = true /\ numbers = true /\ measured = true.
 Proof. intros. unfold audible, selected. rewrite !andb_true_iff. tauto. Qed.
+
+(** A presenter can pick up only the neighbouring guest in this very
+    conversation. Wording and punctuation do not establish a turn. *)
+Inductive role := Announcer | Solo | Dialogue.
+Inductive timing := Normal | Question | Reply | Backchannel | Pickup | Closing.
+
+Definition presenter (ongoing asks adjacent : bool) : role * timing :=
+  if ongoing then
+    if adjacent then (Dialogue, if asks then Pickup else Closing)
+    else (Dialogue, if asks then Question else Normal)
+  else if asks then (Dialogue, Question) else (Solo, Normal).
+
+Theorem only_a_return_can_pick_up_a_guest : forall ongoing asks adjacent,
+    snd (presenter ongoing asks adjacent) = Pickup <->
+    ongoing = true /\ asks = true /\ adjacent = true.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.
+
+Theorem closing_needs_the_answer_next_to_it : forall ongoing asks adjacent,
+    snd (presenter ongoing asks adjacent) = Closing <->
+    ongoing = true /\ asks = false /\ adjacent = true.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.
+
+Theorem an_opening_question_never_closes_the_previous_exchange : forall previous,
+    presenter false true previous = (Dialogue, Question).
+Proof. reflexivity. Qed.
+
+Theorem only_a_conversation_uses_the_dialogue_voice : forall ongoing asks adjacent,
+    fst (presenter ongoing asks adjacent) = Dialogue <->
+    ongoing = true \/ asks = true.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.

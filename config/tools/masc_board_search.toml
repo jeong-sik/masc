@@ -47,9 +47,9 @@ name = "compact"
 type = "boolean"
 default = true
 description = """
-Compact one-line per hit. Set false for full bodies; the first hits \
-whose full text fits the result size stay full and the rest remain one \
-line each, with their post_id."""
+Use a one-line summary per match. Set false for full bodies where they fit. \
+If summaries exceed the response budget, later matches keep the post_id \
+and, for replies, the comment id and comment_offset."""
 
 [keeper_projection]
 description = """
@@ -96,6 +96,6 @@ name = "compact"
 type = "boolean"
 default = true
 description = """
-Compact one-line per hit. Set false for full \
-body/TTL/visibility; the first hits whose full text fits the result \
-size stay full and the rest remain one line each, with their post_id."""
+Use a one-line summary per match. Set false for full bodies where they fit. \
+If summaries exceed the response budget, later matches keep the post_id \
+and, for replies, the comment id and comment_offset."""

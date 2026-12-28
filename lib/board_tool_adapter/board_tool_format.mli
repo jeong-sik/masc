@@ -62,22 +62,19 @@ val format_post
 
 val format_post_compact : replies:int -> intake:Board.comment_intake -> Board.post -> string
 
-(** One search hit in the two shapes a result can carry it: with the whole text of
-    the post or comment, and as one line that starts with the post_id. *)
-type search_hit =
-  { full : string
-  ; one_line : string
-  }
-
-val join_search_hits : max_bytes:int -> header:string -> search_hit list -> string
-(** [join_search_hits ~max_bytes ~header hits] is [header] followed by the first [k]
-    hits in full, separated by a rule line, then a line saying how many were
-    shortened, then the one-line shape of the remaining hits, one per line. [k] is the
-    largest count for which the text is at most [max_bytes] bytes, and [0] when even
-    that is over, so the rows alone may pass [max_bytes]: a result of rows is what
-    a compact search returns. When every hit fits in full there is no note and the
-    text is [header] followed by every full hit. The order of [hits] is kept, so the
-    full ones are the earlier hits. *)
+val join_search_hits
+  :  max_bytes:int
+  -> header:string
+  -> full:('a -> string) option
+  -> one_line:('a -> string)
+  -> reference:('a -> string)
+  -> 'a list
+  -> string
+(** Show as many leading hits in full as fit alongside summaries of the rest.
+    [None] requests summaries from the start. When summaries exceed the
+    ceiling, keep as many as fit beside the remaining references. Preserve
+    every hit in order, even for a caller with less space than the references
+    alone require. *)
 
 val format_comment_tree
   :  ?viewer_vote_of:(Board.Comment_id.t -> Board.vote_direction option)

@@ -284,9 +284,16 @@ let test_format_timestamp_absolute () =
 (* The rendering of a search that shows the first hits in full and the rest as one
    line. Each hit's full text is a run of its own letter, so a letter run names the
    hit it came from and no run is part of another. *)
+type sample_hit = { full : string; one_line : string }
+
+let join_samples ~max_bytes ~header hits =
+  Board_tool_format.join_search_hits ~max_bytes ~header
+    ~full:(Some (fun hit -> hit.full)) ~one_line:(fun hit -> hit.one_line)
+    ~reference:(fun hit -> hit.one_line) hits
+
 let search_hits_for_join =
   List.init 5 (fun i ->
-    { Board_tool_format.full = String.make (90 + (10 * i)) (Char.chr (Char.code 'a' + i))
+    { full = String.make (90 + (10 * i)) (Char.chr (Char.code 'a' + i))
     ; one_line = Printf.sprintf "row-%d" i
     })
 
@@ -303,23 +310,23 @@ let occurrences haystack needle =
 let full_hits_shown text =
   List.length
     (List.filter
-       (fun (hit : Board_tool_format.search_hit) -> String_util.contains_substring text hit.full)
+       (fun (hit : sample_hit) -> String_util.contains_substring text hit.full)
        search_hits_for_join)
 
 let test_join_search_hits_keeps_every_full_hit_when_they_fit () =
   let text =
-    Board_tool_format.join_search_hits ~max_bytes:max_int ~header:search_join_header
+    join_samples ~max_bytes:max_int ~header:search_join_header
       search_hits_for_join
   in
   Alcotest.(check string)
     "header, then every full hit joined by a rule line"
     (search_join_header
      ^ String.concat "\n---\n"
-         (List.map (fun (hit : Board_tool_format.search_hit) -> hit.full) search_hits_for_join))
+         (List.map (fun (hit : sample_hit) -> hit.full) search_hits_for_join))
     text;
   Alcotest.(check int) "no hit was shortened" 0 (occurrences text "row-");
   Alcotest.(check string) "no hits is just the header" search_join_header
-    (Board_tool_format.join_search_hits ~max_bytes:0 ~header:search_join_header [])
+    (join_samples ~max_bytes:0 ~header:search_join_header [])
 
 (* For every ceiling from 0 to the size of the all-full text: the text is under the
    ceiling unless not even one full hit fits, the count of full hits never falls as
@@ -328,13 +335,13 @@ let test_join_search_hits_keeps_every_full_hit_when_they_fit () =
 let test_join_search_hits_takes_the_most_full_hits_that_fit () =
   let all_full_size =
     String.length
-      (Board_tool_format.join_search_hits ~max_bytes:max_int ~header:search_join_header
+      (join_samples ~max_bytes:max_int ~header:search_join_header
          search_hits_for_join)
   in
   let previous = ref 0 in
   for max_bytes = 0 to all_full_size + 4 do
     let text =
-      Board_tool_format.join_search_hits ~max_bytes ~header:search_join_header search_hits_for_join
+      join_samples ~max_bytes ~header:search_join_header search_hits_for_join
     in
     let shown = full_hits_shown text in
     let at = Printf.sprintf "ceiling %d" max_bytes in
@@ -345,7 +352,7 @@ let test_join_search_hits_takes_the_most_full_hits_that_fit () =
     if shown > !previous then
       Alcotest.(check int) (at ^ ": a new full hit fits to the byte") max_bytes (String.length text);
     List.iteri
-      (fun i (hit : Board_tool_format.search_hit) ->
+      (fun i (hit : sample_hit) ->
         let full = occurrences text hit.full and row = occurrences text hit.one_line in
         let expected_full = if i < shown then 1 else 0 in
         Alcotest.(check (pair int int))
@@ -358,9 +365,38 @@ let test_join_search_hits_takes_the_most_full_hits_that_fit () =
   Alcotest.(check int) "the last ceiling shows every hit in full"
     (List.length search_hits_for_join) !previous
 
+(* Walk the second boundary one byte at a time, including when the number
+   of shortened rows changes from two digits to one. *)
+let test_search_summary_budget_preserves_references () =
+  let header = "결정 검색\n" in
+  let ids = List.init 11 (fun i -> Printf.sprintf "p-%02d" i) in
+  let summary id = id ^ " " ^ String.concat " " (List.init 12 (fun _ -> "안건")) in
+  let render max_bytes =
+    Board_tool_format.join_search_hits ~max_bytes ~header ~full:None
+      ~one_line:summary ~reference:Fun.id ids
+  in
+  let minimum = String.length (header ^ String.concat "\n" ids) in
+  let maximum = String.length (header ^ String.concat "\n" (List.map summary ids)) in
+  let previous = ref 0 in
+  for budget = minimum to maximum do
+    let text = render budget in
+    if String.length text > budget then Alcotest.failf "over budget at %d bytes" budget;
+    let rows =
+      String.split_on_char '\n' text |> List.filter (String.starts_with ~prefix:"p-")
+    in
+    let shown = List.length (List.filter (fun row -> String.contains row ' ') rows) in
+    let expected = List.mapi (fun i id -> if i < shown then summary id else id) ids in
+    if not (List.equal String.equal expected rows) then
+      Alcotest.failf "a result was cut, lost or reordered at %d bytes" budget;
+    if shown < !previous || (shown > !previous && String.length text <> budget) then
+      Alcotest.failf "the summary prefix missed its boundary at %d bytes" budget;
+    previous := shown
+  done;
+  Alcotest.(check int) "all summaries fit at their combined size" (List.length ids) !previous
+
 let test_join_search_hits_says_how_many_were_shortened () =
   let text =
-    Board_tool_format.join_search_hits ~max_bytes:500 ~header:search_join_header
+    join_samples ~max_bytes:500 ~header:search_join_header
       search_hits_for_join
   in
   let shown = full_hits_shown text in
@@ -375,7 +411,7 @@ let test_join_search_hits_says_how_many_were_shortened () =
   let position needle = Str.search_forward (Str.regexp_string needle) text 0 in
   let last_full =
     List.fold_left
-      (fun acc (hit : Board_tool_format.search_hit) ->
+      (fun acc (hit : sample_hit) ->
         match position hit.full with
         | at -> max acc at
         | exception Not_found -> acc)
@@ -4109,6 +4145,154 @@ let search_on_lane lane args =
   Alcotest.(check bool) "search ok" true (Tool_result.is_success result);
   Tool_result.message result
 
+let project_board_text ~model_projection result =
+  match Tool_bridge.to_agent_core_typed_result
+          ~base_path:_test_base_path ~model_projection result with
+  | Error error -> Alcotest.fail error.Agent_core.Types.message
+  | Ok output -> output.Agent_core.Types.content
+
+let search_delivered_to_model ~model_projection ~scope ~compact ~query ~limit =
+  let result =
+    Board_tool.handle_tool
+      ~reader:Masc_board_handlers.Board_access.Operator
+      ~result_boundary:(Tool_output.Projected_for_model model_projection)
+      "masc_board_search"
+      (make_args
+         [ "query", `String query; "scope", `String scope
+         ; "limit", `Int limit; "compact", `Bool compact ])
+  in
+  Alcotest.(check bool) "the search succeeded" true (Tool_result.is_success result);
+  Alcotest.(check bool) "the response fits this caller before projection" true
+    (Tool_bridge.fits_inline ~model_projection result);
+  let text = project_board_text ~model_projection result in
+  Alcotest.(check string) "the model receives the result without a separate fetch"
+    (Tool_result.message result) text;
+  text
+
+let test_large_post_search_preserves_a_closed_post () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let author = "search-writer" and query = "archivedword" in
+  let title = query ^ " " ^ String.make Common.max_tool_result_wire_bytes 't' in
+  let post =
+    match Board_dispatch.create_post ~author ~title ~content:"A decision"
+            ~post_kind:Board.Human_post () with
+    | Ok post -> post
+    | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
+  in
+  let post_id = Board.Post_id.to_string post.id in
+  ignore (close_and_marker ~closed_by:author post_id);
+  List.iter (fun compact ->
+    let delivered = search_delivered_to_model ~scope:"posts"
+        ~model_projection:Tool_output.default_model_projection ~compact ~query ~limit:1 in
+    let id =
+      match String.split_on_char '\n' delivered
+            |> List.filter (fun line -> contains line "[closed]") with
+      | [row] -> Scanf.sscanf row "%s" Fun.id
+      | _ -> Alcotest.fail "the closed post did not keep a readable reference"
+    in
+    Alcotest.(check string) "the reference keeps the actual post id" post_id id;
+    let result =
+      Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator
+        ~result_boundary:official_client_lane "masc_board_post_get"
+        (post_get_args id ["comment_tail", `Int 0])
+    in
+    Alcotest.(check bool) "the oversized post opens" true (Tool_result.is_success result);
+    let text = project_board_text ~model_projection:Tool_output.default_model_projection result in
+    let stored =
+      match Tool_output.decode_from_agent_core text with
+      | Tool_output.Not_marker -> Alcotest.fail "the post alone exceeds the inline budget"
+      | Tool_output.Invalid_marker { detail } -> Alcotest.fail detail
+      | Tool_output.Decoded reference ->
+          let store = Tool_blob_store.create ~base_path:_test_base_path in
+          match Tool_blob_store.fetch store ~sha256:reference.sha256 with
+          | Ok (Some body) -> body
+          | Ok None -> Alcotest.fail "the stored post is absent"
+          | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error)
+    in
+    Alcotest.(check bool) "the reference reopens the unabridged post" true
+      (String.equal stored (Tool_result.message result) && contains stored title))
+    [true; false]
+
+let test_large_comment_search_reopens_every_match () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let author = "search-writer" in
+  let limit = 100 and query = "needleword" in
+  (* The same query also matches the post. Automatic search would stop there. *)
+  let content = query ^ " " ^ String.make 69 't' in
+  let post =
+    match Board_dispatch.create_post ~author ~content
+            ~post_kind:Board.Human_post () with
+    | Ok post -> post
+    | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
+  in
+  let post_id = Board.Post_id.to_string post.id in
+  let ending = "원문에만 남는 결정" in
+  for index = 1 to limit do
+    let body = Printf.sprintf "%s-%03d %s %s" query index (String.make 65 'z') ending in
+    ignore (add_comment_id ~post_id body)
+  done;
+  let marker = close_and_marker ~closed_by:author post_id in
+  let ids = thread_comment_ids post_id |> Array.of_list in
+  let check model_projection compact =
+    let text = search_delivered_to_model ~model_projection ~scope:"comments"
+        ~compact ~query ~limit in
+    let positions =
+      String.split_on_char '\n' text
+      |> List.filter (String.starts_with ~prefix:post_id)
+      |> List.map (fun row ->
+           let offset =
+             match Str.split (Str.regexp_string "comment_offset=") row with
+             | [_; rest] -> Scanf.sscanf rest "%d" Fun.id
+             | _ -> Alcotest.fail "a comment hit lost its read position"
+           in
+           Alcotest.(check bool) "the right comment is addressable" true
+             (offset >= 0 && offset < Array.length ids && contains row ids.(offset));
+           Alcotest.(check bool) "even the shortest form still identifies a closed post"
+             true (contains row marker || contains row "[closed]");
+           offset)
+    in
+    Alcotest.(check (list int)) "the whole result remains in search order"
+      (List.init limit (fun index -> limit - 1 - index)) positions;
+    let earliest = List.fold_left Int.min limit positions in
+    let result =
+      Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator
+        ~result_boundary:(Tool_output.Projected_for_model model_projection)
+        "masc_board_post_get"
+        (post_get_args post_id ["comment_offset", `Int earliest; "comment_limit", `Int 1])
+    in
+    Alcotest.(check bool) "the oldest reply opens" true (Tool_result.is_success result);
+    let body = project_board_text ~model_projection result in
+    let page = page_view_of ~body ~metadata:(Tool_result.metadata result) in
+    Alcotest.(check int) "read just that reply" 1 page.returned;
+    Alcotest.(check bool) "the final result still opens its own reply" true
+      (contains page.body ids.(earliest) && contains page.body ending);
+    text
+  in
+  List.iter (fun compact ->
+    let wide = check Tool_output.agent_core_model_projection compact in
+    let narrow = check Tool_output.default_model_projection compact in
+    let inline = check Tool_output.bounded_inline_model_projection compact in
+    Alcotest.(check bool) "a caller without separate storage can use the same result"
+      true (String.equal narrow inline);
+    let measurement = Printf.sprintf
+        "100 replies compact=%b, bytes wide=%d narrow=%d"
+        compact (String.length wide) (String.length narrow) in
+    Alcotest.(check bool) measurement true
+      (String.length wide > Common.max_tool_result_wire_bytes);
+    Alcotest.(check int) "a caller with room keeps every excerpt" limit (occurrences wide (query ^ "-"));
+    Alcotest.(check int) "only full results include the end of every reply"
+      (if compact then 0 else limit) (occurrences wide ending);
+    Alcotest.(check int) "no reply is partially cut at the smaller ceiling"
+      0 (occurrences narrow ending);
+    let detailed = occurrences narrow (query ^ "-") in
+    Alcotest.(check bool) "the narrower caller still sees the leading excerpts" true
+      (detailed > 0 && detailed < limit))
+    [true; false]
+
 let test_search_full_bodies_stop_at_the_call_ceiling () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4434,6 +4618,8 @@ let () =
             test_join_search_hits_keeps_every_full_hit_when_they_fit;
           Alcotest.test_case "join_search_hits takes the most full hits that fit" `Quick
             test_join_search_hits_takes_the_most_full_hits_that_fit;
+          Alcotest.test_case "summary budgets retain whole results in order" `Quick
+            test_search_summary_budget_preserves_references;
           Alcotest.test_case "join_search_hits says how many were shortened" `Quick
             test_join_search_hits_says_how_many_were_shortened;
           Alcotest.test_case "board actor identity is registry backed"
@@ -4649,6 +4835,10 @@ let () =
           Alcotest.test_case "search no results" `Quick test_search_no_results;
           Alcotest.test_case "search full bodies stop at the call ceiling" `Quick
             test_search_full_bodies_stop_at_the_call_ceiling;
+          Alcotest.test_case "a large title preserves the address of the closed post" `Quick
+            test_large_post_search_preserves_a_closed_post;
+          Alcotest.test_case "both projections can open the last of 100 comment matches" `Quick
+            test_large_comment_search_reopens_every_match;
           Alcotest.test_case "full search row marks a closed post" `Quick
             test_full_search_row_marks_a_closed_post;
           Alcotest.test_case "search names the offset that reads a comment" `Quick

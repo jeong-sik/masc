@@ -14,7 +14,7 @@ import {
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { keeperPortraitUrl } from '../components/keeper-badge'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
-import { authSession, resetAuthStateForTests } from '../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
 import { h } from '../lib/html'
 import { resetPortraitCacheForTests } from '../lib/portrait-cache'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -167,6 +167,42 @@ describe('pending approvals in the Shell', () => {
     expect(pendingApprovals.value).toEqual(stillPending ? [item] : [])
     await pressY()
     expect(sent).toBe(stillPending ? 2 : 1)
+  })
+
+  it('claims a tool before a second call and keeps a new session locked when the old receipt arrives', async () => {
+    authSession.value = makeSignedInSession()
+    pendingApprovals.value = [item]
+    const hold = () => {
+      let finish!: (reply: Response) => void
+      const reply = new Promise<Response>(resolve => { finish = resolve })
+      const fetchImpl = vi.fn(async () => reply)
+      return { fetchImpl, finish: () => finish(Response.json({ settled: true })) }
+    }
+    const old = hold()
+    const next = hold()
+    const duplicate = vi.fn(async () => Response.json({ settled: true }))
+    const before = submitFastToolApproval(item, 'deny', old.fetchImpl)
+    try {
+      const second = submitFastToolApproval(item, 'approve', duplicate)
+      expect((await second).ok).toBe(false)
+      expect(duplicate).not.toHaveBeenCalled()
+      bumpSessionEpoch()
+      pendingApprovals.value = [{ ...item }]
+      const current = submitFastToolApproval(item, 'approve', next.fetchImpl)
+      old.finish()
+      expect((await before).ok).toBe(false)
+      expect(pendingApprovals.value).toEqual([item])
+      expect((await submitFastToolApproval(item, 'deny', duplicate)).ok).toBe(false)
+      expect(duplicate).not.toHaveBeenCalled()
+      next.finish()
+      expect((await current).ok).toBe(true)
+      expect(pendingApprovals.value).toEqual([])
+      expect(old.fetchImpl).toHaveBeenCalledOnce()
+      expect(next.fetchImpl).toHaveBeenCalledOnce()
+    } finally {
+      old.finish()
+      next.finish()
+    }
   })
 
   it('blocks a second press while rechecking and retries only the read after a failed lookup', async () => {

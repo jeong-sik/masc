@@ -35,6 +35,7 @@ import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
 import { useSettled } from '../../lib/settled-press'
+import { sendingToolDecision } from '../../shell/inbox-decisions'
 import { ApprovalRecheck } from '../../shell/approval-recheck'
 import {
   isMobileViewport,
@@ -334,13 +335,12 @@ export function KeeperChatApprovals(props: {
   const decide = async (row: ChatApproval, decision: Decision): Promise<boolean> => {
     if (row.kind === 'tool' && row.item.awaitingDecisionRead) return false
     if (!canDecide(row) || revisionOf(row) === null || replaced(row)) return false
+    if (row.kind === 'tool') return decideTool(row.item, decision)
     if (sendingRef.current.has(row.id)) return false
     sendingRef.current.add(row.id)
     setSending(new Set(sendingRef.current))
     try {
-      return row.kind === 'tool'
-        ? await decideTool(row.item, decision)
-        : await decideGate(row.item, requests?.get(row.id), decision)
+      return await decideGate(row.item, requests?.get(row.id), decision)
     } finally {
       sendingRef.current.delete(row.id)
       setSending(new Set(sendingRef.current))
@@ -415,7 +415,7 @@ export function KeeperChatApprovals(props: {
           const tool = row.kind === 'tool' ? row.item.tool || row.item.toolCallId : request?.tool ?? row.item.toolName
           const input = row.kind === 'tool' ? row.item.args : request?.input ?? null
           const unreadRow = row.kind === 'gate' && request?.phase !== row.item.phase
-          const busy = sending.has(row.id)
+          const busy = row.kind === 'tool' ? sendingToolDecision(row.item) : sending.has(row.id)
           const hint = answers === row.id && !mobile
           return html`
             <li

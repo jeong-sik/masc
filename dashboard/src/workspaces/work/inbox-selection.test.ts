@@ -8,7 +8,8 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { inboxItemPath, ROUTE } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
-import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { FastApprovalStrip } from '../../shell/fast-approval-strip'
+import { pendingApprovals, refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   gqlDashboardGateData,
@@ -420,6 +421,92 @@ describe.each(['tool', 'gate'] as const)('a %s decision across Inbox visits', ki
     await retry(await receipt())
     expect(heading()).toBe('test')
     expect(over()).toBeNull()
+  })
+})
+
+describe('the same tool approval in the Inbox and the quick strip', () => {
+  const quick = () => within(document.querySelector<HTMLElement>('[data-testid="fast-approval-strip"]')!)
+  const stripButton = () => quick().getByRole<HTMLButtonElement>('button', { name: /^승인 Y/ })
+
+  async function both() {
+    tools = ['build', 'test']
+    await refreshPendingHitl(undefined, { sources: ['approvals'] })
+    const strip = render(html`<${FastApprovalStrip} />`)
+    await openInbox()
+    expect(heading()).toBe('build')
+    expect(stripButton().disabled).toBe(false)
+    return strip
+  }
+
+  it.each(['Inbox', 'strip'] as const)('sends just once when the %s sends first', async first => {
+    const strip = await both()
+    let finish!: () => void
+    const held = new Promise<void>(resolve => { finish = resolve })
+    answerDecision = async () => { await held; return json({ settled: true }) }
+    try {
+      await press(first === 'Inbox' ? approve() : stripButton())
+      expect(decided).toEqual(['build'])
+      // Remount the strip. A local ref on the original buttons is gone.
+      strip.unmount()
+      render(html`<${FastApprovalStrip} />`)
+      clock.pass(500)
+      fireEvent.keyDown(window, { key: 'n', code: 'KeyN' })
+      fireEvent.click(approve()!)
+      fireEvent.click(stripButton())
+      expect(decided).toEqual(['build'])
+      expect(approve()).toMatchObject({ disabled: true })
+      expect(stripButton().disabled).toBe(true)
+    } finally {
+      tools = ['test']
+      await act(async () => { finish() })
+    }
+    await vi.waitFor(() => expect(heading()).toBe('test'))
+    expect(pendingApprovals.value.map(row => row.approvalId)).toEqual(['test'])
+    expect(quick().getByText('test')).toBeTruthy()
+    expect(over()).toBeNull()
+    expect(decided).toEqual(['build'])
+  })
+
+  it('offers only a read in the Inbox after the strip lost its receipt and the recheck failed', async () => {
+    await both()
+    answerDecision = () => json({ error: 'delivery failed' }, 503)
+    answerRead = () => json({ data: {} })
+    await press(stripButton())
+    const retry = await within(detail()).findByRole('button', { name: '승인 목록 다시 읽기' })
+    expect(detail().querySelector('.wk-btn-ok')).toBeNull()
+    expect(detail().querySelector('.wk-btn-danger')).toBeNull()
+    expect(heading()).toBe('build')
+    expect(decided).toEqual(['build'])
+
+    answerRead = json
+    await press(retry)
+    await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+    expect(decided).toEqual(['build'])
+    answerDecision = () => {
+      tools = ['test']
+      return json({ settled: true })
+    }
+    await press(approve())
+    await vi.waitFor(() => expect(heading()).toBe('test'))
+    expect(decided).toEqual(['build', 'build'])
+  })
+
+  it('keeps a replacement with the same ID when an earlier revision is accepted', async () => {
+    await both()
+    const answer = holdDecision()
+    await press(approve())
+    // The tool list assigns its askedAt from the position in this fixture.
+    tools = ['earlier', 'build', 'test']
+    await reread()
+    await act(async () => { await refreshPendingHitl(undefined, { sources: ['approvals'] }) })
+    const replacement = pendingApprovals.value.find(row => row.approvalId === 'build')
+    expect(replacement?.askedAt).toBe(1_700_000_001)
+    await answer({ settled: true })
+    expect(heading()).toBe('build')
+    expect(over()).toBeNull()
+    expect(rows()).toContain('build')
+    expect(pendingApprovals.value).toContainEqual(replacement)
+    expect(decided).toEqual(['build'])
   })
 })
 

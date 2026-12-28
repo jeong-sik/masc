@@ -76,3 +76,34 @@ val read : t -> limits -> plan -> line -> wanted:(unit -> bool) -> outcome * fai
     [wanted] is asked before each voice. The plan is not read again in between,
     so [wanted] must also say no once the settings that the plan came from have
     changed or cannot be read. *)
+
+(** {1 An approved script} *)
+
+type role =
+  | Announcer  (** Station voice, including news read for the desk. *)
+  | Solo  (** A named speaker outside a conversation. *)
+  | Dialogue  (** Use the live voice if no personal profile selects one. *)
+
+type preparation
+type take
+type capture = Captured of take | Abandoned | No_voice
+
+val prepare :
+  t -> Radio_station.Config.t -> role:role -> live:Radio_voices_laws.choice option ->
+  speaker:string -> words:string -> about:string -> timing:Radio_voices_master.timing ->
+  (preparation, string) result
+(** Bind the exact words, route and selected voice numbers to this line. *)
+
+val capture :
+  preparation -> current:(unit -> (Radio_station.Config.t option, string) result) ->
+  (capture * failure list, string) result
+(** [current] returns the current settings only while the same line is
+    wanted. Check before each reader and after a successful reading.
+    Only whole MP3 frames with a measured duration can produce a take. *)
+
+val valid : take -> Radio_station.Config.t -> (bool, string) result
+(** Check the language, speaker, voice mappings and measured file again
+    in the writer before queueing the line. *)
+
+val line_of : take -> line
+val sound : take -> Radio_sounds.Voice.t * float

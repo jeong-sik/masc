@@ -70,3 +70,38 @@ let rest shortest longest usual again = function
 | N_slow -> None
 | N_program -> Some again
 | N_here -> None
+
+type speech =
+| Personal
+| Conversation of choice
+| Ordinary
+
+(** val route : bool -> bool -> choice option -> speech **)
+
+let route personal conversation live =
+  if personal
+  then Personal
+  else (match live with
+        | Some model -> if conversation then Conversation model else Ordinary
+        | None -> Ordinary)
+
+(** val numbered : reader -> bool **)
+
+let numbered = function
+| R_paid -> true
+| R_flash -> true
+| R_turbo -> true
+| R_masc -> false
+| R_preset -> false
+| R_engine -> false
+| R_system -> false
+
+(** val selected : bool -> bool -> bool -> bool **)
+
+let selected language profile numbers =
+  (&&) ((&&) language profile) numbers
+
+(** val audible : bool -> bool -> bool **)
+
+let audible current measured =
+  (&&) current measured

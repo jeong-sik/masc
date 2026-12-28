@@ -41,3 +41,16 @@ type trouble =
 val within : int -> int -> int -> int
 
 val rest : int -> int -> int -> int -> trouble -> int option
+
+type speech =
+| Personal
+| Conversation of choice
+| Ordinary
+
+val route : bool -> bool -> choice option -> speech
+
+val numbered : reader -> bool
+
+val selected : bool -> bool -> bool -> bool
+
+val audible : bool -> bool -> bool

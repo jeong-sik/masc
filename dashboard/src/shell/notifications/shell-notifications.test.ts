@@ -181,6 +181,12 @@ describe('shell notifications · feeds to badge to panel', () => {
   it('translates existing notices in place and delivers new ones in the current language', async () => {
     const previous = userPrefs.peek().language
     const dispose = initUserPrefs()
+    const sent: { title: string; body: string | undefined }[] = []
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      constructor(title: string, options: NotificationOptions) { sent.push({ title, body: options.body }) }
+    })
+    pushPermission.value = 'granted'
     const schedule = { schedule_id: 'sched-1', status: 'scheduled', payload_keeper_name: 'sangsu', payload_summary: '내 순찰' }
     const identity = () => shellNotifications.value.map(({ id, at, href, read }) => ({ id, at, href, read }))
     try {
@@ -197,6 +203,8 @@ describe('shell notifications · feeds to badge to panel', () => {
       markShellNotificationRead('board:post:p-2')
       const initial = identity()
       expect(initial).toHaveLength(4)
+      expect(sent).toHaveLength(4)
+      expect(sent).toContainEqual({ title: 'New post · sangsu', body: '글 p-2' })
       expect(unreadNotificationCount.value).toBe(3)
       const ui = render(h(NotificationsOverlayBody, {}), { container })
       const panel = () => ui.getAllByTestId('notification-item').map(row => row.textContent).join(' ')
@@ -214,6 +222,7 @@ describe('shell notifications · feeds to badge to panel', () => {
       await act(async () => { await refreshShellNotifications('manual') })
       expect(identity()).toEqual(initial)
       expect(unreadNotificationCount.value).toBe(3)
+      expect(sent).toHaveLength(4)
 
       world.posts = [post('p-2', T2), post('p-1', T0, { replyCount: 3 })]
       await act(async () => { await refreshShellNotifications('manual') })
@@ -222,7 +231,10 @@ describe('shell notifications · feeds to badge to panel', () => {
       expect(panel()).toContain('2 replies to “글 p-1”')
       expect(panel()).toContain('글 p-2')
       expect(shellNotifications.value).toHaveLength(5)
+      expect(sent).toHaveLength(5)
+      expect(sent[4]?.body).toBe('「글 p-1」에 답글이 2건 달렸습니다.')
     } finally {
+      pushPermission.value = 'unsupported'
       await act(async () => { updateUserPrefs({ language: previous }) })
       dispose()
     }

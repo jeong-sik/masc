@@ -12,7 +12,7 @@ const ACCOUNT_CAUSES: Readonly<Record<RuntimeAccountCause, BilingualCopy>> = {
   },
   payment_refused: {
     ko: '구독이나 결제 문제로 거절됐습니다. 이 제공자의 구독, 결제 수단, 크레딧을 확인하세요. 조직 계정이면 관리자가 구독 로그인을 막았는지도 확인하세요.',
-    en: 'Check your subscription, payment method and credits with this provider. If this is an organization account, check whether the administrator blocked subscription sign-in.',
+    en: 'The provider refused the request because of a billing or subscription problem. Check the payment method and credits. For an organization account, check whether the administrator allows subscription sign-in.',
   },
   every_request_refused: {
     ko: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',

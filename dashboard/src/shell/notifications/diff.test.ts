@@ -438,6 +438,23 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(read(differ, 'inst-1', [account, assignment])).toEqual([])
   })
 
+  it('gives the billing reason on the opening list and when the alert returns', () => {
+    const differ = new NotificationDiffer()
+    const billing: RuntimeAlertRow = { ...account, cause: 'payment_refused' }
+    const opening = read(differ, 'inst-1', [billing])
+    expect(read(differ, 'inst-1', [billing], OBSERVED + 1)).toEqual([])
+    expect(read(differ, 'inst-1', [], OBSERVED + 2)).toHaveLength(1)
+    const again = read(differ, 'inst-1', [billing], OBSERVED + 3)
+    expect(again[0]?.id).not.toBe(opening[0]?.id)
+    for (const notice of [opening, again]) {
+      expect(notice).toHaveLength(1)
+      expect(notice[0]?.body).toEqual({
+        ko: expect.stringContaining('구독이나 결제 문제로 거절됐습니다'),
+        en: expect.stringContaining('refused the request because of a billing or subscription problem'),
+      })
+    }
+  })
+
   it('primes silently on an empty first list', () => {
     const differ = new NotificationDiffer()
     expect(read(differ, 'inst-1', [])).toEqual([])

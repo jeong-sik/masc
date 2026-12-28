@@ -1,8 +1,8 @@
 import { tunings } from '../studio-sheet.mjs'
 import { makeOption } from './gp-option.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
+import { instrumentPitches as pitches } from './harmony.mjs'
 
-const pitches = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 const octaves = [2, 3, 4, 5, 6]
 const middle = 4
 const steps = pitches.length

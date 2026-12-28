@@ -33,7 +33,8 @@ def read(pull, earlier, *, latest=None):
         cursor = next((a.removeprefix("before=") for a in args if a.startswith("before=")), None)
         if cursor is not None:
             result = earlier.pop(cursor)
-        elif "comments(last:1){totalCount} reviews(last:1){totalCount}" in args[1]:
+        elif any("comments(last:1){totalCount} reviews(last:1){totalCount}" in arg
+                 for arg in args if arg.startswith("query=")):
             result = final
         else:
             result = initial

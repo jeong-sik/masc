@@ -232,7 +232,7 @@ export function comparisonPanel(host, actions, onEvidence = () => {}) {
     if (!changedSong && !next && !state) return
     const key = next && JSON.stringify([next.song.revision, next.track.id, next.selectionKey,
       next.range.startTick, next.range.endTick])
-    const changed = changedSong || next.track !== state?.track || key !== passageKey
+    const changed = changedSong || !next || next.track !== state?.track || key !== passageKey
     state = next
     project = sourceId
     passageKey = key

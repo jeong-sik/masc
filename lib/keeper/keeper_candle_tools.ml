@@ -37,6 +37,7 @@ let operation_of_misc : Tool_schemas_misc.misc_operation -> operation option = f
   | Tool_schemas_misc.Misc_gc
   | Tool_schemas_misc.Misc_sandbox_volume_gc
   | Tool_schemas_misc.Misc_sandbox_volume_choose_again
+  | Tool_schemas_misc.Misc_sandbox_old_volumes
   | Tool_schemas_misc.Misc_keeper_waiting_inventory
   | Tool_schemas_misc.Misc_tool_help
   | Tool_schemas_misc.Misc_web_fetch

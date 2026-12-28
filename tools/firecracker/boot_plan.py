@@ -11,11 +11,14 @@ import re
 import stat
 import tomllib
 from types import MappingProxyType
-from typing import cast
+from typing import TypeAlias, cast
+
+import fc_policy
 
 _LABEL = "masc.mcp."
 _OWNER = _LABEL + "owner_pid"
 _STARTED = _LABEL + "started_at"
+_NETWORK = _LABEL + "network"
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 _VOLUME_SIZE = re.compile(r"([1-9][0-9]*)([mMgG])")
 _MIB = 1024 * 1024
@@ -94,7 +97,7 @@ def label_map(value: object) -> Mapping[str, str]:
     Volume(text(labels, _LABEL + "base_path_hash"), text(labels, _LABEL + "keeper"))
     if not re.fullmatch("[1-9][0-9]*", text(labels, _OWNER)):
         raise Refusal("invalid owner PID")
-    if text(labels, _LABEL + "network") not in ("none", "inherit"):
+    if text(labels, _NETWORK) not in ("none", "inherit", "policy"):
         raise Refusal("unsupported guest network")
     return MappingProxyType(labels)
 
@@ -116,18 +119,36 @@ class Tap:
     name: str
     address: IPv4Interface
     gateway: IPv4Address
+    ifindex: int
+
+    def verify(self) -> None:
+        if _check_tap(self.name) != self.ifindex:
+            raise Refusal("the dedicated TAP was replaced while preparing the guest")
+
+
+Network: TypeAlias = Tap | fc_policy.Policy | None
 
 
 def _usable_unicast(ip: IPv4Address) -> bool:
     return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved)
 
 
-def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
-    mode = text(labels, _LABEL + "network")
+def _network(store: Path, labels: Mapping[str, str], request: Mapping[str, object]) -> Network:
+    mode = labels[_NETWORK]
+    dns = request["dns"]
+    if mode == "policy":
+        policy = mapping(request["policy"], "policy")
+        if (dns is not None or set(policy) != {"socket", "port", "env"}
+                or positive(policy, "port") != fc_policy.PORT):
+            raise Refusal("Firecracker policy requires a private proxy without guest DNS")
+        route = fc_policy.Policy.parse(text(policy, "socket"), mapping(policy["env"], "policy env"))
+        if route is None:
+            raise Refusal("invalid or unavailable Firecracker policy listener or proxy environment")
+        return route
     if mode == "none" and dns is None:
         return None
     if mode != "inherit" or not isinstance(dns, str):
-        raise Refusal("Firecracker requires none without DNS or inherit with DNS")
+        raise Refusal("only Firecracker inherit mode requires guest DNS")
     resolver = IPv4Address(dns)
     if not _usable_unicast(resolver):
         raise Refusal("Firecracker needs a reachable DNS server")
@@ -153,17 +174,55 @@ def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
         if (not _usable_unicast(ip) or (network.prefixlen < 31
                 and ip in (network.network_address, network.broadcast_address))):
             raise Refusal("TAP address and gateway must be usable IPv4 host addresses")
-    _check_tap(name)
-    return Tap(name, address, gateway)
+    return Tap(name, address, gateway, _check_tap(name))
 
 
-def _check_tap(name: str) -> None:
-    # Linux if_tun.h. Firecracker can create TAPs if run with elevated
-    # capabilities. Only accept an interface the operator has already made.
-    iff_tap = 0x0002
-    flags = Path("/sys/class/net") / name / "tun_flags"
-    if not (int(flags.read_text().strip(), 0) & iff_tap):
-        raise Refusal("configured network interface is not a TAP")
+_TUN_DEVICE = Path("/dev/net/tun")
+_NET_CLASS = Path("/sys/class/net")
+# Linux UAPI if_tun.h and if.h. Administrative UP survives a detached
+# single-queue TAP, whereas carrier is absent until the VMM attaches.
+_IFF_TAP = 0x0002
+_IFF_MULTI_QUEUE = 0x0100
+_IFF_UP = 0x0001
+# drivers/net/tun.c owner_show and group_show use -1 for unassigned IDs.
+# An assigned ID outside the caller's user namespace is still assigned.
+_UNASSIGNED_ID = -1
+
+
+def _check_tap(name: str) -> int:
+    # Opening the clone device checks the actual permissions. No TUNSETIFF
+    # is issued here, so this never creates or attaches to an interface.
+    try:
+        fd = os.open(_TUN_DEVICE, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise Refusal("Firecracker needs read/write access to /dev/net/tun") from exc
+    try:
+        if not stat.S_ISCHR(os.fstat(fd).st_mode):
+            raise Refusal("expected the /dev/net/tun character device")
+    finally:
+        os.close(fd)
+    device = _NET_CLASS / name
+    try:
+        index = int((device / "ifindex").read_text())
+        tun = int((device / "tun_flags").read_text(), 0)
+        flags = int((device / "flags").read_text(), 0)
+        owner = int((device / "owner").read_text())
+        group = int((device / "group").read_text())
+        confirmed = int((device / "ifindex").read_text())
+    except (OSError, ValueError) as exc:
+        raise Refusal("cannot inspect the configured TAP in this network namespace") from exc
+    # Firecracker opens a TAP without IFF_MULTI_QUEUE. Linux tun_set_iff
+    # checks the queue mode and both assigned credentials before attaching.
+    if confirmed != index or index <= 0:
+        raise Refusal("TAP changed during inspection")
+    if not (tun & _IFF_TAP) or tun & _IFF_MULTI_QUEUE:
+        raise Refusal("Firecracker needs a dedicated single-queue TAP")
+    if not (flags & _IFF_UP):
+        raise Refusal("bring the dedicated TAP up before starting this guest")
+    if (owner not in (_UNASSIGNED_ID, os.geteuid())
+            or group not in (_UNASSIGNED_ID, os.getegid(), *os.getgroups())):
+        raise Refusal("the TAP owner or group excludes this MASC account")
+    return index
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,9 +240,12 @@ class BootPlan:
     identity_dir: str
     identity_revision: str
     work_root: str
-    dns: str | None
-    tap: Tap | None
+    network: Network
     payload: Mapping[str, bytes] = field(repr=False)
+
+    @property
+    def tap(self) -> Tap | None:
+        return self.network if isinstance(self.network, Tap) else None
 
     @property
     def workspace(self) -> str:
@@ -201,9 +263,14 @@ class BootPlan:
     def fingerprint(self) -> str:
         stable = {k: v for k, v in self.labels.items() if k != _STARTED}
         files = {k: sha256(v).hexdigest() for k, v in self.payload.items()}
-        facts = (self.name, self.image, stable, self.uid, self.gid, self.vcpu_count,
-                 self.memory_mib, volume_bytes(self.work_size), self.work_root,
-                 self.identity_revision, files)
+        facts: tuple[object, ...] = (
+            self.name, self.image, stable, self.uid, self.gid, self.vcpu_count, self.memory_mib,
+            volume_bytes(self.work_size), self.work_root, self.identity_revision, files,
+        )
+        if isinstance(self.network, fc_policy.Policy):
+            facts = (*facts, str(self.network.socket), self.network.listener)
+        elif isinstance(self.network, Tap):
+            facts = (*facts, self.network.ifindex)
         return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
@@ -220,11 +287,14 @@ def _identity(path: Path) -> Mapping[str, bytes]:
 
 def validate_plan(value: object, store: Path) -> BootPlan:
     data = mapping(value, "boot request")
-    if set(data) != {"name", "image", "labels", "uid", "gid", "vcpu_count", "memory_mib",
-                     "work_size", "shim_path", "config_path", "identity_dir",
-                     "identity_revision", "work_root", "dns"}:
+    labels = label_map(data.get("labels"))
+    fields = {"name", "image", "labels", "uid", "gid", "vcpu_count", "memory_mib",
+              "work_size", "shim_path", "config_path", "identity_dir",
+              "identity_revision", "work_root", "dns"}
+    if labels[_NETWORK] == "policy":
+        fields.add("policy")
+    if set(data) != fields:
         raise Refusal("unknown or missing Firecracker boot field")
-    labels = label_map(data["labels"])
     name = text(data, "name")
     if not _SEGMENT.fullmatch(name) or name in (".", ".."):
         raise Refusal("invalid guest name")
@@ -239,8 +309,7 @@ def validate_plan(value: object, store: Path) -> BootPlan:
     shim = text(data, "shim_path")
     config = text(data, "config_path")
     identity = text(data, "identity_dir")
-    dns = data["dns"]
-    tap = _network(store, labels, dns)
+    network = _network(store, labels, data)
     payload = {
         "masc-exec-shim": _owned_bytes(Path(shim)),
         "masc-exec-shim.conf": _owned_bytes(Path(config)),
@@ -248,17 +317,23 @@ def validate_plan(value: object, store: Path) -> BootPlan:
         "work-root": (work_root + "\n").encode(),
         **_identity(Path(identity)),
     }
-    if tap is not None:
+    if isinstance(network, Tap):
         payload.update({
-            "tap": (tap.name + "\n").encode(),
-            "address": (str(tap.address) + "\n").encode(),
-            "gateway": (str(tap.gateway) + "\n").encode(),
-            "resolv.conf": f"nameserver {dns}\n".encode(),
+            "tap": (network.name + "\n").encode(),
+            "address": (str(network.address) + "\n").encode(),
+            "gateway": (str(network.gateway) + "\n").encode(),
+            "resolv.conf": f"nameserver {data['dns']}\n".encode(),
         })
+    elif isinstance(network, fc_policy.Policy):
+        shim_config = payload["masc-exec-shim.conf"]
+        if any(line.partition(b"=")[0].strip() == b"env_file" for line in shim_config.splitlines()):
+            raise Refusal("a Firecracker policy guest requires an unassigned shim env_file")
+        payload["masc-exec-shim.conf"] = shim_config.rstrip(b"\n") + b"\nenv_file=/run/masc/policy.env\n"
+        payload["policy.env"] = network.environment()
     return BootPlan(
         name=name, image=text(data, "image"), labels=labels, uid=uid, gid=gid,
         vcpu_count=positive(data, "vcpu_count"), memory_mib=positive(data, "memory_mib"),
         work_size=size, shim_path=shim, config_path=config, identity_dir=identity,
         identity_revision=text(data, "identity_revision"), work_root=work_root,
-        dns=dns if isinstance(dns, str) else None, tap=tap, payload=MappingProxyType(payload),
+        network=network, payload=MappingProxyType(payload),
     )

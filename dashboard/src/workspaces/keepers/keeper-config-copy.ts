@@ -103,7 +103,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',
-    description: 'macOS의 기본값은 Apple 컨테이너입니다. 다른 서버에서는 직접 고르세요. Firecracker는 Linux KVM에서 실행합니다. 네트워크를 열려면 전용 TAP이 필요합니다.',
+    description: 'macOS의 기본값은 Apple 컨테이너입니다. 다른 서버에서는 직접 고르세요. Firecracker는 Linux KVM에서 실행합니다. 「허용 목록만」은 프록시를 쓰고 「제한 없음」은 전용 TAP이 필요합니다.',
   }],
   ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 모든 Keeper의 크기를 씁니다.' }],
   ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 모든 Keeper의 수를 씁니다.' }],
@@ -163,7 +163,7 @@ export function keeperFieldCopy(field: NamedField): FieldCopy {
 function keeperFieldDescription(field: NamedField): string {
   switch (field.full_key) {
     case 'keeper.microvm_backend':
-      return 'macOS defaults to Apple Container. Choose a backend on other servers. Firecracker requires Linux KVM and a dedicated TAP for network access.'
+      return 'macOS defaults to Apple Container. Choose a backend on other servers. Firecracker requires Linux KVM. It uses a proxy for “Allowed hosts only” and needs a dedicated TAP for “No limit”.'
     case 'keeper.voice_always_allow':
       return 'Skip approval for speech output. Shared approvals still apply when off. Microphone permissions stay unchanged.'
     case 'keeper.telemetry_feedback_enabled':

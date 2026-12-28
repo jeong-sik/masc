@@ -107,8 +107,7 @@ type registry_entry =
   ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
   ; held_result_wakes : Set_util.StringSet.t Atomic.t
   ; started_at : float
-  ; egress_proxy_port : int option Atomic.t
-  ; egress_proxy_auth : string option Atomic.t
+  ; egress_proxy : Keeper_egress_lane.endpoint option Atomic.t
   ; lane : Keeper_lane.t
   ; done_p : done_resolution Eio.Promise.t
   ; done_r : done_resolution Eio.Promise.u

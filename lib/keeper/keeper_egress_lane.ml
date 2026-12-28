@@ -30,7 +30,85 @@ let read_allowlist ~config_path ~keeper_name =
   | Some entry -> Ok entry.Egress_allowlist.allow
 ;;
 
+(* Pin the source once, then read it for each CONNECT. Serializing the reads
+   prevents an older parse finishing after an edit and becoming the last
+   good rule set. A first read failure cannot start a listener. *)
+let open_rules ~base_path ~keeper_name ~on_unreadable =
+  let* config_path = resolve_config_path ~base_path ~keeper_name in
+  let* initial = read_allowlist ~config_path ~keeper_name in
+  let last_good = ref initial and reading = Eio.Mutex.create () in
+  let rules () =
+    Eio.Mutex.use_ro reading @@ fun () ->
+    match read_allowlist ~config_path ~keeper_name with
+    | Ok rules ->
+      last_good := rules;
+      { Egress_proxy_net.rules; freshness = Fresh }
+    | Error detail ->
+      on_unreadable detail;
+      { Egress_proxy_net.rules = !last_good; freshness = Serving_last_good }
+  in
+  Ok (List.length initial, rules)
+;;
+
+type vsock = { path : string; device : int; inode : int }
+type address = Tcp of int | Vsock of vsock
+
+type endpoint =
+  { address : address
+  ; auth : string
+  }
+
 let listen_backlog = 16
 let request_line_read_timeout_s = 10.0
-let listen_address = `Tcp (Eio.Net.Ipaddr.V4.any, 0)
-let generate_proxy_auth () = Random_id.hex ~bytes:24
+let socket_name_bytes = 16
+let auth_bytes = 24
+
+type listener_change = Keep_listener | Restart_lane | Unsupported_policy
+
+let listener_change ~(backend : Keeper_microvm_backend.t option)
+    ~(mode : Keeper_types_profile_sandbox.network_mode) endpoint =
+  match mode, endpoint with
+  | (Network_none | Network_inherit), None -> Keep_listener
+  | (Network_none | Network_inherit), Some _ -> Restart_lane
+  | Network_policy, current ->
+    match Option.bind backend Keeper_microvm_backend.policy_transport, current with
+    | None, _ -> Unsupported_policy
+    | Some Guest_vsock, Some { address = Vsock _; _ }
+    | Some Host_gateway, Some { address = Tcp _; _ } -> Keep_listener
+    | Some _, None
+    | Some Guest_vsock, Some { address = Tcp _; _ }
+    | Some Host_gateway, Some { address = Vsock _; _ } -> Restart_lane
+;;
+
+let with_listener ~net ~(transport : Keeper_microvm_backend.policy_transport) ~slot serve =
+  Eio.Switch.run @@ fun sw ->
+  let socket, address =
+    match transport with
+    | Guest_vsock ->
+      (* Firecracker connects to this private path through its own v_PORT
+         link. Never reuse a path still named by a previous guest. Eio
+         unlinks the Unix socket when this switch closes. *)
+      let path = Filename.concat (Runtime_process_folder.temp_dir ())
+          (Random_id.prefixed ~prefix:"fc-" ~bytes:socket_name_bytes) in
+      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path) in
+      let info = Unix.lstat path in
+      if info.st_kind <> Unix.S_SOCK || info.st_uid <> Unix.geteuid () then
+        failwith "egress listener is not a socket owned by the server";
+      socket, Vsock { path; device = info.st_dev; inode = info.st_ino }
+    | Host_gateway ->
+      (* Host-only guests reach the gateway, not the host loopback. *)
+      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog ~reuse_addr:true
+          net (`Tcp (Eio.Net.Ipaddr.V4.any, 0)) in
+      (match Eio.Net.listening_addr socket with
+       | `Tcp (_, port) when port > 0 -> socket, Tcp port
+       | `Tcp _ | `Unix _ -> failwith "egress proxy did not bind a TCP port")
+  in
+  let endpoint = { address; auth = Random_id.hex ~bytes:auth_bytes } in
+  let published = Some endpoint in
+  Atomic.set slot published;
+  Fun.protect
+    ~finally:(fun () ->
+      (* A replacement listener owns its own registration. *)
+      ignore (Atomic.compare_and_set slot published None : bool))
+    (fun () -> serve endpoint socket)
+;;

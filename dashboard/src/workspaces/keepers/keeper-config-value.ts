@@ -1,4 +1,4 @@
-import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
+import { KEEPER_NETWORK_FIELD as NETWORK_FIELD, serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 
@@ -18,12 +18,8 @@ export function isDockerLimit(field: ConfigFieldSpec): boolean {
 }
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
-const NETWORK_FIELD = 'keeper.network_mode'
 const MICROVM_FIELD = 'keeper.microvm_backend'
-/** The network that is held to the operator's list, and the one microVM that can hold it, as `network_modes` in
- *  `sandbox_readiness.ml` has it. The server picks that one where none is chosen, or asks for a choice. */
-const HELD_TO_A_LIST = 'policy'
-const HOLDS_TO_A_LIST = 'apple_container'
+export const POLICY_NETWORK = 'policy'
 
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
@@ -82,29 +78,35 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
 /** The network each environment can give, as `network_mode_rejection` in `keeper_sandbox_profile_laws.ml` has it. */
 const NETWORK_OF: Readonly<Record<string, readonly string[]>> = {
   docker: ['none', 'inherit'],
-  microvm: ['none', 'inherit', 'policy'],
+  microvm: ['none', 'inherit', POLICY_NETWORK],
   remote_ssh: ['inherit'],
 }
 
-/** Whether a choice can go with the environment chosen on the same form. Everything can while none is chosen. */
+/** Resolve an omitted runtime for this choice without adding it to the patch. */
+export function networkChoiceFits(
+  field: ConfigFieldSpec, profile: string, backend: ConfigFieldSpec | null | undefined, selected: string, choice: string,
+): boolean {
+  if (choice === POLICY_NETWORK && profile === 'microvm') {
+    const runtime = selected || backend?.default_value
+    return typeof runtime === 'string' && field.policy_backends?.includes(runtime) === true
+  }
+  return NETWORK_OF[profile]?.includes(choice) ?? true
+}
+
 export function choiceFits(
   field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
 ): boolean {
   if (field.full_key !== NETWORK_FIELD) return true
-  const chosen = (key: string) => {
-    const other = fields.find(({ full_key }) => full_key === key)
-    return (other && keeperValue(other, drafts[key])) ?? ''
-  }
-  const profile = chosen(PROFILE_FIELD)
-  const microvm = chosen(MICROVM_FIELD)
-  if (choice === HELD_TO_A_LIST && profile === 'microvm' && microvm !== '' && microvm !== HOLDS_TO_A_LIST) return false
-  return NETWORK_OF[profile]?.includes(choice) ?? true
+  const profile = fields.find(f => f.full_key === PROFILE_FIELD)
+  const backend = fields.find(f => f.full_key === MICROVM_FIELD)
+  const chosen = (f: ConfigFieldSpec | undefined) => (f && keeperValue(f, drafts[f.full_key])) ?? ''
+  return networkChoiceFits(field, chosen(profile), backend, chosen(backend), choice)
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */
 export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>): boolean {
   const network = fields.find(({ full_key }) => full_key === NETWORK_FIELD)
-  return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === HELD_TO_A_LIST
+  return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === POLICY_NETWORK
 }
 
 export interface KeeperFieldProblem {
@@ -155,6 +157,10 @@ export function keeperBootProblems(
       problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
     }
     if (profile && chosen !== null && !choiceFits(field, chosen, fields, drafts)) {
+      if (profile === 'microvm' && !microvm && chosen === POLICY_NETWORK) {
+        problems.push({ field, message: '허용 목록을 쓰려면 프록시를 지원하는 microVM 런타임을 선택하세요.' })
+        continue
+      }
       const environment = profile === 'microvm' && microvm
         ? `microVM 백엔드가 「${configChoiceWord(MICROVM_FIELD, microvm)}」`
         : `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」`

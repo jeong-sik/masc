@@ -50,6 +50,22 @@ describe('fetchConfigSchemaApi field kinds', () => {
     expect(res.ok).toBe(false)
   })
 
+  it('requires an explicit list of proxy runtimes for the Keeper network editor', async () => {
+    const read = async (backends: unknown) => {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('enum', 'default', 'inherited', {
+        key: 'network_mode', full_key: 'keeper.network_mode', enum_values: ['none', 'inherit', 'policy'],
+        policy_backends: backends,
+      })))
+      return fetchConfigSchemaApi('keeper:alpha')
+    }
+    for (const invalid of [undefined, null, 'firecracker', [42]]) {
+      expect((await read(invalid)).ok).toBe(false)
+    }
+    const closed = await read([])
+    if (!closed.ok) throw new Error(closed.error.message)
+    expect(closed.value.categories[0]?.fields[0]?.policy_backends).toEqual([])
+  })
+
   // A range read as open would let the editor offer values the server
   // refuses, so a number without its range fails the schema.
   it('reads a number range the server sends and rejects one it cannot', async () => {

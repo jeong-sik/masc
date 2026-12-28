@@ -40,6 +40,7 @@ let toggle_expand ~now (m : Model.t) =
                   | Wire_config.Field_string
                   | Wire_config.Field_text
                   | Wire_config.Field_enum _
+                  | Wire_config.Field_network_mode _
                   | Wire_config.Field_string_list
                   | Wire_config.Field_structured
                   | Wire_config.Field_secret );

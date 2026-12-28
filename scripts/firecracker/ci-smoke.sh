@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only the opt-in job on a disposable hosted runner may change its KVM ACL.
+# Only this opt-in job on a disposable hosted runner prepares KVM and a test TAP.
 set -euo pipefail
 if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ||
       "$(uname -sm)" != 'Linux x86_64' ]]; then
@@ -12,13 +12,26 @@ if [[ ! -c /dev/kvm ]]; then
 fi
 umask 022
 temp=$(mktemp -d "$RUNNER_TEMP/firecracker.XXXXXXXX")
+tap="mfc$$"
+created=false
 finish() {
+    local result=$?
+    if [[ "$created" == true ]]; then
+        if sudo -n ip tuntap del dev "$tap" mode tap && [[ ! -e "/sys/class/net/$tap" ]]; then
+            echo 'Firecracker PASS disposable TAP removed'
+        else
+            echo '::error::Failed to remove the test TAP' >&2
+            result=1
+        fi
+    fi
     if [[ -f "$temp/kvm-acl.log" ]]; then
         cat "$temp/kvm-acl.log"
     fi
     rm -rf -- "$temp"
+    exit "$result"
 }
 trap finish EXIT
+trap 'exit 1' HUP INT TERM
 mkdir "$temp/bin"
 export PATH="$temp/bin:$PATH"
 
@@ -67,7 +80,7 @@ root="$temp/root"
 mkdir -p "$root"/{etc,sbin,opt,usr/bin,usr/local/bin}
 ln -s usr/bin "$root/bin"
 for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env \
-    mktemp flock chmod mv rm sha256sum; do
+    mktemp flock chmod mv rm sha256sum curl; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
 # Inspect one ELF at a time. Batched ldd output also contains absolute
@@ -83,4 +96,25 @@ while IFS= read -r path; do
     cp -L --parents -- "$path" "$root"
 done < "$temp/libraries"
 sh scripts/firecracker/build-rootfs.sh --tree "$root" "$temp/rootfs.ext4"
-bash scripts/firecracker/smoke.sh "$temp/vmlinux" "$temp/rootfs.ext4"
+# One point-to-point /30 from TEST-NET-1. No bridge, forwarding,
+# masquerade or firewall changes. All fixture traffic ends on the runner.
+gateway=192.0.2.1
+guest=192.0.2.2
+if [[ -e "/sys/class/net/$tap" || ! -c /dev/net/tun ]]; then
+    echo '::error::A fresh TAP cannot be created on this runner' >&2
+    exit 1
+fi
+runner_uid=$(id -u)
+sudo -n ip tuntap add dev "$tap" mode tap user "$runner_uid"
+created=true
+# Verify the assigned and unassigned forms on the same TAP the guests use.
+read -r owner < "/sys/class/net/$tap/owner"
+read -r group < "/sys/class/net/$tap/group"
+if [[ "$owner" != "$runner_uid" || "$group" != -1 ]]; then
+    echo '::error::Unexpected TAP owner or group on the disposable runner' >&2
+    exit 1
+fi
+echo 'Firecracker PASS TAP owned by the runner with unassigned group -1'
+sudo -n ip address add "$gateway/30" dev "$tap"
+sudo -n ip link set dev "$tap" up
+bash scripts/firecracker/smoke.sh "$temp/vmlinux" "$temp/rootfs.ext4" "$tap" "$gateway" "$guest"

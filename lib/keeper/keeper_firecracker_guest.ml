@@ -94,8 +94,8 @@ let decode ~base_path value =
     | Some _ | None -> invalid "server PID" in
   let* network = string actual Setup.sandbox_network_label_key in
   let* network_mode = match Profile.network_mode_of_string network with
-    | Some ((Profile.Network_none | Profile.Network_inherit) as mode) -> Ok mode
-    | Some Profile.Network_policy | None -> invalid "network" in
+    | Some mode -> Ok mode
+    | None -> invalid "network" in
   let expected_name =
     Keeper_sandbox_container_name.make
       (Keeper_sandbox_container_name.Micro_vm_persistent
@@ -164,7 +164,7 @@ let inspect ~base_path ~timeout_sec ~keeper_name ~name =
 ;;
 
 (* A controller mutation cannot be replayed through a fallback spawn. The
-   launcher receives paths on stdin and only returns non-secret metadata. *)
+   launcher receives credentials only on stdin and returns non-secret metadata. *)
 let invoke ~timeout_sec ~stdin_content args =
   let open Result.Syntax in
   let* (status, stderr), capture =

@@ -18,6 +18,11 @@ type _ runtime =
 type t = [ `All ] runtime
 type container = [ `Container ] runtime
 
+type policy_transport = Host_gateway | Guest_vsock
+
+val policy_transport : t -> policy_transport option
+(** Only a runtime with a measured proxy route may open a listener. *)
+
 val container : t -> container option
 (** Narrow a backend only where a container CLI is required. *)
 

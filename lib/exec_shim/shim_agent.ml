@@ -2,6 +2,7 @@
    syscalls OCaml's Unix library does not have. *)
 
 module Relay = Exec_ssh_protocol.Relay
+module Policy = Shim_policy_relay
 
 external remount_root_read_only : unit -> unit
   = "ocaml_shim_agent_remount_root_read_only"
@@ -67,6 +68,7 @@ type start_error =
   | Remount_failed of string
   | Root_writable
   | Root_check_failed of string
+  | Policy_unavailable of string
   | Drop_failed of string
 
 let start_error_to_string = function
@@ -87,6 +89,7 @@ let start_error_to_string = function
   | Remount_failed detail -> "re-mount / read-only: " ^ detail
   | Root_writable -> "the Firecracker guest root must already be read-only"
   | Root_check_failed detail -> "check read-only root: " ^ detail
+  | Policy_unavailable detail -> "Firecracker policy relay: " ^ detail
   | Drop_failed detail -> "drop to the Keeper's uid and gid: " ^ detail
 ;;
 
@@ -193,6 +196,19 @@ let prepare_root = function
        Error (Root_check_failed (unix_detail error call argument)))
 ;;
 
+let bind_policy ~uid = function
+  | Published _ -> Ok None
+  | Vsock ->
+    (* The launcher writes this file only on the read-only provision drive
+       of a policy guest. Bind before dropping CAP_NET_BIND_SERVICE. *)
+    (try
+       if Policy.provisioned ~path:"/run/masc/policy.env" ~uid then
+         Ok (Some (Policy.listen_loopback ~port:Relay.policy_port ~backlog:listen_backlog))
+       else Ok None
+     with Unix.Unix_error (error, call, _) ->
+       Error (Policy_unavailable (unix_detail error call "")))
+;;
+
 let start_agent address ~owner =
   let open Result.Syntax in
   let euid = Unix.geteuid () in
@@ -200,17 +216,23 @@ let start_agent address ~owner =
   then Error (Not_root { euid })
   else (
     let* listener = bind address in
-    match
+    let prepare () =
       let* () = prepare_root address in
-      drop owner
-    with
-    | Ok () -> Ok listener
+      let* policy = bind_policy ~uid:owner.uid address in
+      match drop owner with
+      | Ok () -> Ok policy
+      | Error error ->
+        Option.iter Unix.close policy;
+        Error error
+    in
+    match prepare () with
+    | Ok policy -> Ok (listener, policy)
     | Error error ->
       Unix.close listener;
       Error error)
 ;;
 
-let start ~socket ~owner = start_agent (Published socket) ~owner
+let start ~socket ~owner = Result.map fst (start_agent (Published socket) ~owner)
 
 let hello () : Relay.hello =
   { Relay.relay_version = Relay.version
@@ -580,61 +602,77 @@ let relay ~conn ~program ~env ~host_signal_number =
    a forked relay inherits the ignored SIGCHLD. *)
 let reap_interval_sec = 1.0
 
-let rec reap_children () =
+let rec reap_children workers =
   match Unix.waitpid [ Unix.WNOHANG ] (-1) with
-  | 0, _ -> ()
-  | _, _ -> reap_children ()
-  | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap_children ()
+  | 0, _ -> workers
+  | pid, _ -> reap_children (List.filter (fun child -> child <> pid) workers)
+  | exception Unix.Unix_error (Unix.ECHILD, _, _) -> []
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap_children workers
 ;;
 
-let fork_relay ~listener ~conn ~program ~env ~host_signal_number =
+let fork_relay ~listeners ~conn handle =
   match Unix.fork () with
   | 0 ->
-    Unix.close listener;
-    (match relay ~conn ~program ~env ~host_signal_number with
+    (match List.iter Unix.close listeners; handle conn with
      | () -> Unix._exit 0
+     | exception Unix.Unix_error (error, call, _) ->
+       report ("relay: " ^ unix_detail error call "");
+       Unix._exit 1
      | exception exn ->
        (* A forked relay must never return into the accept loop it was
           forked from. *)
        report ("relay: " ^ Printexc.to_string exn);
        Unix._exit 1)
-  | _relay -> Unix.close conn
+  | pid -> Unix.close conn; Some pid
   | exception Unix.Unix_error (error, call, argument) ->
     report (unix_detail error call argument);
-    Unix.close conn
+    Unix.close conn;
+    None
 ;;
 
-let accept_published listener = Some (fst (Unix.accept ~cloexec:true listener))
+let accept_stream listener = Some (fst (Unix.accept ~cloexec:true listener))
 
-let serve_with accept ~listener ~program ~host_signal_number =
+let accept_one ~listeners listener accept handle =
+  match accept listener with
+  | Some conn -> fork_relay ~listeners ~conn handle
+  | None -> None
+  | exception Unix.Unix_error
+      ((Unix.EINTR | Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ECONNABORTED | Unix.ECONNRESET), _, _) ->
+    None
+  | exception Unix.Unix_error (error, call, argument) ->
+    (* A broken listener is a failed guest. A new boot can bind it again. *)
+    report (unix_detail error call argument);
+    exit 1
+;;
+
+let serve_with accept ~listener ~policy ~program ~host_signal_number =
   let env = Unix.environment () in
-  let rec loop () =
-    reap_children ();
-    (match Unix.select [ listener ] [] [] reap_interval_sec with
-     | [], _, _ -> ()
-     | _ :: _, _, _ ->
-       (match accept listener with
-        | Some conn -> fork_relay ~listener ~conn ~program ~env ~host_signal_number
-        | None -> ()
-        | exception
-            Unix.Unix_error
-              ((Unix.EINTR | Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ECONNABORTED), _, _) ->
-          ()
-        | exception Unix.Unix_error (error, call, argument) ->
-          (* The agent holds one descriptor between connections, so this is
-             the VM running out of something. Ending the agent ends the VM,
-             and masc boots a new one. *)
-          report (unix_detail error call argument);
-          exit 1)
-     | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
-    loop ()
+  let command conn = relay ~conn ~program ~env ~host_signal_number in
+  let listeners = listener :: Option.to_list policy in
+  let rec loop workers =
+    let workers = reap_children workers in
+    (* Bound TCP workers to one listen backlog. When full, leave new
+       clients in the kernel queue. Always admit commands first, including
+       probes, and close both listener descriptors in every worker. *)
+    let watching = if List.length workers < listen_backlog then listeners else [listener] in
+    let ready =
+      match Unix.select watching [] [] reap_interval_sec with
+      | ready, _, _ -> ready
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> []
+    in
+    if List.memq listener ready then ignore (accept_one ~listeners listener accept command);
+    match policy with
+    | Some tcp when List.memq tcp ready ->
+      (match accept_one ~listeners tcp accept_stream Policy.forward with
+       | Some pid -> loop (pid :: workers)
+       | None -> loop workers)
+    | Some _ | None -> loop workers
   in
-  loop ()
+  loop []
 ;;
 
 let serve ~listener ~program ~host_signal_number =
-  serve_with accept_published ~listener ~program ~host_signal_number
+  serve_with accept_stream ~listener ~policy:None ~program ~host_signal_number
 ;;
 
 let fail message =
@@ -661,9 +699,9 @@ let run_agent address ~host_signal_number ~argv0 ~owner =
     else (
       match start_agent address ~owner with
       | Error error -> fail (start_error_to_string error)
-      | Ok listener ->
-        let accept = match address with Published _ -> accept_published | Vsock -> accept_vsock in
-        serve_with accept ~listener ~program:argv0 ~host_signal_number)
+      | Ok (listener, policy) ->
+        let accept = match address with Published _ -> accept_stream | Vsock -> accept_vsock in
+        serve_with accept ~listener ~policy ~program:argv0 ~host_signal_number)
 ;;
 
 let main ~host_signal_number ~argv0 ~socket ~owner =

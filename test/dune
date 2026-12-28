@@ -1283,7 +1283,7 @@
  (modules test_keeper_supervisor)
  (libraries
   masc_test_deps
-  masc.embedded_config masc.config))
+  masc.embedded_config masc.config masc.egress_proxy_decision))
 
 
 (test
@@ -3792,6 +3792,7 @@
   masc.config
   masc.config_dir_resolver
   masc.egress_host
+  masc.egress_proxy_net
   masc.fs_compat
   masc_test_deps
   unix

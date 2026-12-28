@@ -340,17 +340,9 @@ type registry_entry = {
           attempted effect. This is per registration. A replacement lane
           gets a fresh chance to consume every unread result. *)
   started_at : float;
-  egress_proxy_port : int option Atomic.t;
-      (** The port this keeper's egress proxy bound, once it has.
-
-          It lives here because the two ends have different lifetimes: the
-          proxy is forked once per keeper lane, and a guest boots per turn
-          and has to be handed the address in its environment. [None] on
-          every keeper outside the policy lane, and on one whose proxy has
-          not bound yet -- a guest that boots then reaches nothing, which is
-          the closed direction. *)
-  egress_proxy_auth : string option Atomic.t;
-      (** Per-listener random credential paired with {!egress_proxy_port}. *)
+  egress_proxy : Keeper_egress_lane.endpoint option Atomic.t;
+      (** Address and credential of one live listener, published and withdrawn
+          together. A closed or unstarted lane offers no route to a guest. *)
   lane : Keeper_lane.t;
       (** Structured-concurrency scope owned by this exact registry entry.
           Its exit promise is the authoritative lane join signal. *)

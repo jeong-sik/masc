@@ -93,6 +93,8 @@ type field_kind =
   | Field_string  (** One line of text. A line break is not part of the value. *)
   | Field_text  (** Text of any number of lines. Line breaks are part of the value. *)
   | Field_enum of string list
+  | Field_network_mode of { options : string list; policy_backends : string list }
+      (** The Keeper's network modes and the backends that offer its proxy. *)
   | Field_string_list
   | Field_structured
   | Field_secret
@@ -164,6 +166,8 @@ type field_entity_meta = {
   entity : entity;
   entity_title : string;
 }
+
+val keeper_network_key : string
 
 val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
 (** The settings changed in the Settings window. Accounts, models and orders

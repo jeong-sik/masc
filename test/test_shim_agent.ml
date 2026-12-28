@@ -9,6 +9,7 @@
 
 open Alcotest
 module Relay = Exec_ssh_protocol.Relay
+module Policy = Shim_policy_relay
 
 let shim_binary = ref ""
 
@@ -295,6 +296,98 @@ let test_serve_argv_reaches_the_agent () =
     check_refused ~what:"a root owner" (start "0:0") ~needle:"names root";
     check_refused ~what:"a start without root" (start "502:20") ~needle:"effective uid")
     [ [| "--serve"; socket |]; [| "--serve-vsock" |] ]
+
+let test_policy_provision_refuses_untrusted_files () =
+  with_temp_dir @@ fun dir ->
+  let provisioned path = Policy.provisioned ~path ~uid:(Unix.geteuid ()) in
+  let missing = Filename.concat dir "missing" in
+  check bool "only an absent policy disables the listener" false (provisioned missing);
+  let refused path =
+    match provisioned path with
+    | true | false -> fail "untrusted provision file passed startup"
+    | exception Unix.Unix_error (Unix.EACCES, _, "") -> ()
+  in
+  let link = Filename.concat dir "dangling" and pipe = Filename.concat dir "fifo" in
+  Unix.symlink missing link;
+  Unix.mkfifo pipe 0o400;
+  let writable_mount = Filename.concat dir "policy.env" in
+  write_file ~perm:0o400 writable_mount "untrusted";
+  List.iter refused [dir; link; pipe; writable_mount]
+
+(* Only the AF_VSOCK connection is replaced. Use a real TCP client and the
+   same nonblocking loopback listener and pump as the guest. *)
+let with_policy_relay use =
+  let listener = Policy.listen_loopback ~port:0 ~backlog:1 in
+  let address = Unix.getsockname listener in
+  (match address with
+   | Unix.ADDR_INET (ip, _) ->
+     check bool "loopback only" true (ip = Unix.inet_addr_loopback)
+   | Unix.ADDR_UNIX _ -> fail "expected a TCP listener");
+  let tcp = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.connect tcp address;
+  let client, _ = Unix.accept ~cloexec:true listener in
+  Unix.close listener;
+  let upstream, host = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  (* Make a full block take multiple writes. *)
+  Unix.setsockopt_int host Unix.SO_SNDBUF 4096;
+  match Unix.fork () with
+  | 0 ->
+    Unix.close tcp;
+    Unix.close upstream;
+    (match Policy.relay ~client ~host with
+     | () -> Unix._exit 0
+     | exception exn -> prerr_endline (Printexc.to_string exn); Unix._exit 3)
+  | pid ->
+    Unix.close client;
+    Unix.close host;
+    let reaped = ref false in
+    Fun.protect ~finally:(fun () ->
+      Unix.close tcp;
+      Unix.close upstream;
+      if not !reaped then (
+        (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+        (try ignore (Unix.waitpid [] pid) with Unix.Unix_error (Unix.ECHILD, _, _) -> ())))
+    @@ fun () ->
+    use ~tcp ~upstream;
+    let status = wait_exit pid in
+    reaped := true;
+    check bool "policy worker exited" true (status = Unix.WEXITED 0)
+
+let test_policy_backpressure_and_half_close () =
+  with_policy_relay @@ fun ~tcp ~upstream ->
+  let block = String.init Relay.max_payload_bytes (fun i -> Char.chr (i mod 256)) in
+  let sent = Buffer.create (String.length block) in
+  Unix.set_nonblock tcp;
+  let rec fill () =
+    if Buffer.length sent >= backpressure_bytes_limit then fail "input was not backpressured";
+    match Unix.single_write_substring tcp block 0 (String.length block) with
+    | count -> Buffer.add_substring sent block 0 count; fill ()
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill ()
+    | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()
+  in
+  fill ();
+  Unix.clear_nonblock tcp;
+  check bool "the upload started before backpressure" true (Buffer.length sent > 0);
+  send upstream "ready";
+  check string "a stalled upload cannot block a reply" "ready" (read_exact tcp 5);
+  Unix.shutdown tcp Unix.SHUTDOWN_SEND;
+  check bool "the entire upload preceded FIN" true
+    (String.equal (Buffer.contents sent) (read_until_eof upstream));
+  let tail = "after FIN\000\255" in
+  send upstream tail;
+  Unix.shutdown upstream Unix.SHUTDOWN_SEND;
+  check string "binary reply after TCP FIN" tail (read_until_eof tcp)
+
+let test_policy_host_eof_ends_the_worker () =
+  with_policy_relay @@ fun ~tcp ~upstream ->
+  let request = "CONNECT example.invalid:443 HTTP/1.1\r\n\r\n\000\255" in
+  send tcp request;
+  check string "transparent request" request (read_exact upstream (String.length request));
+  let refusal = "HTTP/1.1 403 Forbidden\r\n\r\n" in
+  send upstream refusal;
+  Unix.shutdown upstream Unix.SHUTDOWN_SEND;
+  check string "host closure delivers the refusal without waiting for TCP EOF"
+    refusal (read_until_eof tcp)
 
 let test_relay_runs_a_request () =
   with_temp_dir @@ fun dir ->
@@ -821,6 +914,12 @@ let () =
             test_start_refuses_before_touching_anything
         ; test_case "--serve reaches the agent" `Quick test_serve_argv_reaches_the_agent
         ] )
+    ; ( "Firecracker policy"
+      , [ test_case "refuses untrusted provision files" `Quick
+            test_policy_provision_refuses_untrusted_files
+        ; test_case "backpressure preserves duplex traffic and FIN" `Quick
+            test_policy_backpressure_and_half_close
+        ; test_case "host EOF ends the worker" `Quick test_policy_host_eof_ends_the_worker ] )
     ; ( "relay"
       , [ test_case "runs a request" `Quick test_relay_runs_a_request
         ; test_case "reserves closed standard descriptors" `Quick

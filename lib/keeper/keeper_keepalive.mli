@@ -47,29 +47,13 @@ val wakeup_relevant_keeper_for_board_signal :
     the callback, established owners use their cursor and initial owners retain
     the synchronous persistence fallback. *)
 
-(** Fork the Board-attention judgment worker as a sibling of the heartbeat
-    loop on the same Keeper lane switch. Both lane-start paths call this, so
-    the lane's sidecar set has one definition: a lane reached through
-    [start_keepalive] recovery judges Board candidates exactly as a supervised
-    one does. Resolve [stop] when the lane's heartbeat ends.
-
-    A worker fatal stops the worker and is recorded; the lane continues
-    (tool/persistence/resource failures are observations and never
-    produce an implicit lifecycle transition). *)
-val fork_board_attention_worker :
-  sw:Eio.Switch.t ->
-  ctx:'a context ->
-  keeper_name:string ->
-  stop:unit Eio.Promise.t ->
-  unit
-
-(** The heartbeat loop body, extracted for reuse by the supervisor.
-    Runs synchronously in the calling fiber until [stop] becomes true. *)
-val run_heartbeat_loop :
+(** Run the heartbeat, Board worker and the configured egress proxy under
+    the same Keeper switch on both initial launch and recovery. The heartbeat
+    ending releases both sibling workers, including accepted proxy tunnels. *)
+val run_lane :
   first_self_wake:Keeper_keepalive_signal.first_self_wake ->
   registry_entry:Keeper_registry.registry_entry ->
-  'a context -> keeper_meta -> bool Atomic.t ->
-  wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
+  'a context -> keeper_meta -> unit
 
 type start_keepalive_outcome =
   | Keepalive_started of Keeper_registry.registry_entry

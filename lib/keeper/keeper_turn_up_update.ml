@@ -157,40 +157,46 @@ let runtime_synced_result ~keeper_name (updated : keeper_meta) runtime_sync =
    update up without a restart -- but only a running lane, and not the egress
    proxy: it is forked only when a lane starts in the policy network mode
    ([Keeper_keepalive.fork_egress_proxy]). Nothing restarts the lane after the
-   turn ends. The registry's bound port is the lane's own answer; comparing
+   turn ends. The registry's listener is the lane's own answer; comparing
    old and new meta would miss an earlier update that also skipped the
    restart. *)
 type deferral_blocker =
   | No_running_lane
-  | Policy_lane_without_egress_proxy
+  | Egress_proxy_change_required
+  | Policy_runtime_required
 
 let deferral_blocker ~base_path (updated : keeper_meta) =
-  match Keeper_registry.get ~base_path updated.name with
-  | None -> Some No_running_lane
-  | Some entry ->
-    (match updated.network_mode with
-     | Keeper_types_profile_sandbox.Network_none
-     | Keeper_types_profile_sandbox.Network_inherit -> None
-     | Keeper_types_profile_sandbox.Network_policy ->
-       (match Atomic.get entry.egress_proxy_port with
-        | Some _ -> None
-        | None -> Some Policy_lane_without_egress_proxy))
+  let backend = Keeper_meta_contract.microvm_backend_for_profile
+      ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
+  let lane = Keeper_registry.get ~base_path updated.name in
+  let endpoint = match lane with
+    | None -> None
+    | Some entry -> Atomic.get entry.egress_proxy in
+  match Keeper_egress_lane.listener_change ~backend ~mode:updated.network_mode endpoint, lane with
+  | Unsupported_policy, _ -> Some Policy_runtime_required
+  | (Keep_listener | Restart_lane), None -> Some No_running_lane
+  | Restart_lane, Some _ -> Some Egress_proxy_change_required
+  | Keep_listener, Some _ -> None
 ;;
 
 let deferral_blocker_message ~keeper_name = function
+  | Policy_runtime_required ->
+    Printf.sprintf
+      "keeper %s configuration was saved and published, but the selected \
+       runtime cannot open a policy proxy. Choose a microvm_backend that \
+       supports policy or change network_mode before calling masc_keeper_up again."
+      keeper_name
   | No_running_lane ->
     Printf.sprintf
       "keeper %s configuration was saved and published, but a turn holds the \
        keeper's slot and no keepalive lane is running, so none was started. \
        Call masc_keeper_up again when the keeper is idle."
       keeper_name
-  | Policy_lane_without_egress_proxy ->
+  | Egress_proxy_change_required ->
     Printf.sprintf
       "keeper %s configuration was saved and published, but a turn holds the \
-       keeper's slot, so the keepalive lane was not restarted. The running \
-       lane has no egress proxy, and network_mode=policy needs one: it takes \
-       effect only when the lane restarts. Call masc_keeper_up again when the \
-       keeper is idle."
+       keeper's slot. The running lane must restart to open, replace or \
+       close its egress proxy. Call masc_keeper_up again when the keeper is idle."
       keeper_name
 ;;
 

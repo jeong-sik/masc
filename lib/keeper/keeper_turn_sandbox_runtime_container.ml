@@ -121,23 +121,17 @@ let microvm_container_name ~(config : Workspace.config) ~keeper_name ~network_mo
   |> Keeper_sandbox_container_name.to_string
 ;;
 
-(* The port is read from the keeper's registry entry rather than carried in
-   the turn state: the proxy is bound once per keeper lane and a guest boots
-   per turn, so the two ends have different lifetimes and the entry is what
-   both can see. [None] means no listener -- the lane is down, or its fiber
-   died -- and no guest may be pointed at it. *)
-let bound_egress_proxy_port (t : t) =
-  Keeper_registry.get ~base_path:t.config.base_path t.meta.name
-  |> Option.map (fun (entry : Keeper_registry_types.registry_entry) ->
-       Atomic.get entry.egress_proxy_port)
-  |> Option.join
+let bound_tcp_proxy (t : t) =
+  match Keeper_registry.bound_egress_proxy ~base_path:t.config.base_path ~keeper_name:t.meta.name with
+  | Some { address = Tcp port; auth } -> Some (port, auth)
+  | Some { address = Vsock _; _ } | None -> None
 ;;
 
-let bound_egress_proxy_auth (t : t) =
-  Keeper_registry.get ~base_path:t.config.base_path t.meta.name
-  |> Option.map (fun (entry : Keeper_registry_types.registry_entry) ->
-       Atomic.get entry.egress_proxy_auth)
-  |> Option.join
+let gateway_proxy t gateway =
+  match gateway, bound_tcp_proxy t with
+  | Some gateway, Some (port, auth) ->
+    Some { Keeper_sandbox_microvm.gateway; port; proxy_auth = Some auth }
+  | Some _, None | None, _ -> None
 ;;
 
 let keeper_vm_name (t : t) =

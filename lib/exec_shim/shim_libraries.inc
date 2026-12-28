@@ -45,7 +45,7 @@
 (library
  (name shim_agent)
  (wrapped false)
- (modules shim_agent)
+ (modules shim_agent shim_policy_relay)
  (libraries exec_ssh_protocol shim_stream shim_clock unix)
  (foreign_stubs
   (language c)

@@ -133,12 +133,16 @@ export type ConfigFieldKind =
   | { readonly type: 'structured' }
   | { readonly type: 'secret' }
 
+export const KEEPER_NETWORK_FIELD = 'keeper.network_mode'
+
 export interface ConfigFieldSpec {
   readonly table: string
   readonly key: string
   readonly full_key: string
   readonly env: ConfigEnvBinding | null
   readonly kind: ConfigFieldKind
+  /** Only keeper.network_mode names the runtimes that can start an authenticated proxy. */
+  readonly policy_backends?: readonly string[]
   readonly current_value: unknown
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
@@ -342,6 +346,12 @@ function decodeFieldKind(fullKey: string, type: string, enumValues: unknown, uni
   }
 }
 
+function decodePolicyBackends(fullKey: string, value: unknown): readonly string[] | undefined {
+  if (fullKey !== KEEPER_NETWORK_FIELD) return undefined
+  if (!isStringArray(value)) throw new Error(`Configuration field ${fullKey} needs policy_backends`)
+  return value
+}
+
 function decodeFields(raw: unknown): ConfigFieldSpec[] {
   if (!Array.isArray(raw)) return []
   const fields: ConfigFieldSpec[] = []
@@ -358,6 +368,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       full_key: field.full_key,
       env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
       kind: decodeFieldKind(field.full_key, field.type, field.enum_values, field.unit, field.range),
+      policy_backends: decodePolicyBackends(field.full_key, field.policy_backends),
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),

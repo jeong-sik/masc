@@ -599,7 +599,7 @@ first build needs network access to fetch the Debian base image and packages.
 |---|---|---|
 | Linux + Docker Engine or macOS + Docker Desktop | Start the Linux Docker daemon, then run `masc sandbox-image` | Server install and image creation/tool execution are checked separately |
 | Apple Silicon + Apple Container | macOS 26+ and `container` installed, then a build naming the runtime below. See [Apple's requirements](https://github.com/apple/container#requirements). | Check image preparation and guest startup on this backend |
-| Linux + Firecracker | [Prepare KVM, install the launcher and import a kernel and ext4 root](guides/FIRECRACKER.md). Set `microvm_backend = "firecracker"`. | Test the guest separately. `none` needs no TAP. `inherit` needs a dedicated TAP. |
+| Linux + Firecracker | [Prepare KVM, install the launcher and import a kernel and ext4 root](guides/FIRECRACKER.md). Set `microvm_backend = "firecracker"`. | Use `none` for a closed guest or `policy` for the Keeper’s allowlisted CONNECT proxy over vsock. Only `inherit` needs a dedicated TAP. |
 | Linux + nerdctl/Kata | containerd/nerdctl/Kata with virtualization support, an explicit backend, and an image created in that store | Work volume created idempotently and confirmed with inspect; real Kata verification needed, policy networking not supported |
 | remote SSH | A Linux machine, VM, or container with SSH, a shim, and tools. See the [SSH endpoint runbook](operations/ssh-endpoints-runbook.md). | Verify tool execution over SSH on that endpoint. |
 

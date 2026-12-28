@@ -142,6 +142,11 @@ val restore_entry_if_absent_for_lifecycle :
 (** Look up a keeper by name. *)
 val get : base_path:string -> string -> registry_entry option
 
+val bound_egress_proxy :
+  base_path:string -> keeper_name:string -> Keeper_egress_lane.endpoint option
+(** Read the address and credential from the same listener registration
+    in this workspace. A missing or unhealthy registration has no proxy. *)
+
 val current_owner_entry : base_path:string -> string -> registry_entry option
 (** A healthy registration and its live, non-stopping Owner must agree on
     Keeper name and trace before projecting the Owner metadata onto the lane. *)

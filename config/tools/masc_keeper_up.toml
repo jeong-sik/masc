@@ -73,9 +73,11 @@ description = """
 "none" disables network access and is the default for Docker and microVM. \
 "inherit" uses the network supplied by the host. Firecracker requires a \
 dedicated TAP and a guest address for this mode. remote_ssh accepts only \
-"inherit". For an Apple Container guest that needs a few known hosts, use \
-"policy". Its proxy allows destinations in egress_allow and records each \
-request. Other backends refuse "policy"."""
+"inherit". Apple Container and Firecracker support "policy". The Keeper's \
+CONNECT proxy admits only destinations in egress_allow and records each \
+request. Firecracker uses vsock for this mode and needs no TAP. Saving a \
+microVM declaration does not prove its backend can boot. Kata and \
+Microsandbox refuse to start a guest with "policy"."""
 
 [[params]]
 name = "egress_allow"

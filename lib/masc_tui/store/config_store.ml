@@ -721,8 +721,15 @@ let selected_section t =
       | Some _ as hit -> hit
       | None -> List.nth_opt secs 0)
 
+let staged t key = String_map.find_opt key t.dirty_fields
+
+let editor_field t field =
+  match Observed.to_option t.schema with
+  | None -> field
+  | Some schema -> Keeper_network_choices.editor_field ~staged:(staged t) schema field
+
 let selected_section_fields t =
-  match selected_section t with Some s -> s.fields | None -> []
+  match selected_section t with Some s -> List.map (editor_field t) s.fields | None -> []
 
 let cancel_edit_field t =
   {
@@ -1171,7 +1178,7 @@ let visible_fields t =
               s.fields)
           sections
       in
-      sort_fields_by_priority t fields
+      sort_fields_by_priority t fields |> List.map (editor_field t)
 
 let keeper_visible_fields ?lang t =
   match Observed.to_option t.schema with
@@ -1190,7 +1197,7 @@ let keeper_visible_fields ?lang t =
                 s.fields)
             schema.sections
         in
-        sort_fields_by_priority t fields
+        sort_fields_by_priority t fields |> List.map (editor_field t)
 
 let keeper_selected_field ?lang t =
   let fs = keeper_visible_fields ?lang t in
@@ -1552,6 +1559,7 @@ let float_range_miss ~lower ~upper v =
       | Some (Wire_config.Inclusive _ | Wire_config.Exclusive _) | None -> None)
 
 let step_field ~delta (f : Wire_config.schema_field) t =
+  let f = editor_field t f in
   if not f.writable then
     Error (Printf.sprintf "Field %s is read-only" f.full_key)
   else if f.secret then
@@ -1570,7 +1578,8 @@ let step_field ~delta (f : Wire_config.schema_field) t =
         Error
           (Printf.sprintf
              "Structured field %s requires opt-in Ctrl+E editor" f.full_key)
-    | Wire_config.Field_enum allowed -> (
+    | Wire_config.Field_enum allowed
+    | Wire_config.Field_network_mode { options = allowed; _ } -> (
         match allowed with
         | [] -> Ok (t, false)
         | _ :: _ ->
@@ -1810,10 +1819,14 @@ let build_patch_request ~dry_run t =
             | Some s ->
                 if not (equal_config_target s.target t.target) then
                   Error "Loaded configuration schema does not match active target"
-                else Ok (file_revision s)
+                else
+                  Keeper_network_choices.check_patch ~staged:(staged t) s
+                  |> Result.map (fun () -> file_revision s)
             | None -> (
                 match t.target with
-                | Wire_config.Target_keeper_create -> Ok None
+                | Wire_config.Target_keeper_create ->
+                    Keeper_network_choices.without_choices ~staged:(staged t)
+                    |> Result.map (fun () -> None)
                 | Wire_config.Target_runtime | Wire_config.Target_keeper _ ->
                     Error "Configuration schema is still loading for active target")
           in
@@ -1974,13 +1987,14 @@ let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
              "Structured field %s requires opt-in Ctrl+E editor" f.full_key)
     | Wire_config.Field_bool ->
         Result.map fst (step_field ~delta:1 f t)
-    | Wire_config.Field_enum _ when step_enum ->
+    | (Wire_config.Field_enum _ | Wire_config.Field_network_mode _) when step_enum ->
         Result.map fst (step_field ~delta:1 f t)
     | Wire_config.Field_int _
     | Wire_config.Field_float _
     | Wire_config.Field_string
     | Wire_config.Field_text
     | Wire_config.Field_enum _
+    | Wire_config.Field_network_mode _
     | Wire_config.Field_string_list ->
         let initial_buf =
           match String_map.find_opt f.full_key t.dirty_fields with
@@ -2098,6 +2112,7 @@ let commit_edit_field t =
       match field_opt with
       | None -> Error (Printf.sprintf "Field %s is no longer visible" key)
       | Some f -> (
+          let f = editor_field t f in
           let raw = String.trim t.editing_buffer in
           let op_res =
             match f.kind with
@@ -2144,7 +2159,8 @@ let commit_edit_field t =
                 Ok
                   (Wire_config.Set_scalar
                      { table = f.table; key = f.key; value = t.editing_buffer })
-            | Wire_config.Field_enum allowed ->
+            | Wire_config.Field_enum allowed
+            | Wire_config.Field_network_mode { options = allowed; _ } ->
                 if List.exists (String.equal raw) allowed then
                   Ok
                     (Wire_config.Set_scalar

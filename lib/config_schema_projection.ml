@@ -1388,6 +1388,10 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ; current_value =
             (match written with
              | Some value -> toml_value_to_field_value ~secret:false value
+             | None when toml_key = Keeper_toml_key.Microvm_backend ->
+               (* A host default is available to the network picker even
+                  when this Keeper has not declared a guest runtime. *)
+               Val_null
              | None -> default_value)
         ; default_value
         ; provenance = prov_of full_key
@@ -1504,7 +1508,12 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
         ~description:"Docker /tmp size in m or g. Unset uses the workspace limit."
     | Microvm_backend ->
-      field key ~cat:Cat_sandbox_infra ~kind:(enum Keeper_microvm_backend.valid_strings)
+      let default_value =
+        match Keeper_microvm_backend.default_for_host () with
+        | None -> Val_null
+        | Some backend -> Val_string (Keeper_microvm_backend.to_string backend)
+      in
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Keeper_microvm_backend.valid_strings) ~default_value
         ~description:"Choose a microVM runtime. Firecracker requires a Linux server with KVM."
     | Microvm_memory ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
@@ -1812,6 +1821,20 @@ let entity_to_json = function
 ;;
 
 let field_spec_to_json (f : field_spec) =
+  (* Both Keeper editors offer the same policy routes as the host catalog.
+     This uses the supported transports without starting a runtime. *)
+  let network_members =
+    if String.equal f.full_key (Keeper_toml_key.full_name Keeper_toml_key.Network_mode)
+    then
+      let module Backend = Keeper_microvm_backend in
+      let supported =
+        Backend.all |> List.filter_map (fun backend ->
+          Option.map (fun _ -> `String (Backend.to_string backend))
+            (Backend.policy_transport backend))
+      in
+      [ "policy_backends", `List supported ]
+    else []
+  in
   let env_members =
     match f.env with
     | Some { name; precedence } ->
@@ -1849,6 +1872,7 @@ let field_spec_to_json (f : field_spec) =
        ; "problem", Json_encode.string_opt f.problem
        ]
      @ Config_field_kind.wire_members f.kind
+     @ network_members
      @ entity_members)
 ;;
 

@@ -200,12 +200,16 @@ let missing_required_sandbox_image_error ~keeper_name
 (* RFC-0405. The keeper TOML names the runtime; a keeper that names none takes
    the host's. Keeper-up reads this to find the image store a new guest would
    start from, so it cannot drift from what the overlay below resolves. *)
+let microvm_backend_for_profile ~sandbox_profile declared =
+  match (sandbox_profile : Keeper_types_profile.sandbox_profile), declared with
+  | Micro_vm, Some _ -> declared
+  | Micro_vm, None -> Keeper_microvm_backend.default_for_host ()
+  | (Docker | Remote_ssh), (None | Some _) -> None
+;;
+
 let microvm_backend_of_profile_defaults
     (defaults : Keeper_types_profile.keeper_profile_defaults) =
-  match defaults.microvm_backend with
-  | Some _ as declared -> declared
-  | None -> Keeper_microvm_backend.default_for_host ()
-
+  microvm_backend_for_profile ~sandbox_profile:Micro_vm defaults.microvm_backend
 ;;
 
 (* The profile facts boot refuses a Keeper without, in boot's order: a
@@ -313,10 +317,7 @@ let effective_meta_of_profile_defaults
              field stays [None]: the TOML load already refuses the key there,
              and carrying a value no dispatch reads would be a second place
              for the answer to live. *)
-          microvm_backend =
-            (match sandbox_profile with
-             | Micro_vm -> microvm_backend_of_profile_defaults defaults
-             | Docker | Remote_ssh -> None);
+          microvm_backend = microvm_backend_for_profile ~sandbox_profile defaults.microvm_backend;
           (* The guest's size is TOML-owned for the same reason, and only a
              Micro_vm keeper has a guest to size. [None] is the workspace
              default, resolved where the guest boots. *)

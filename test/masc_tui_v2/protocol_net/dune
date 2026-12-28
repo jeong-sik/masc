@@ -50,6 +50,7 @@
  (name test_server_config_roundtrip)
  (modules test_server_config_roundtrip)
  (libraries
+  masc_tui_store
   alcotest
   httpun
   masc

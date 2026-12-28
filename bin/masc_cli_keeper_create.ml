@@ -127,9 +127,10 @@ let network_mode_behaviour = function
   | Keeper_types_profile_sandbox.Network_inherit ->
     "the guest uses the network supplied by its host. Firecracker needs a dedicated TAP and guest address."
   | Keeper_types_profile_sandbox.Network_policy ->
-    "the guest reaches only the destinations its egress_allow list names, \
-     through a proxy this server owns; a sandbox profile whose boundary the \
-     server cannot enforce refuses the mode."
+    "Apple Container and Firecracker use the Keeper's CONNECT proxy. \
+     Firecracker needs no TAP for this mode. Set egress_allow in the editor \
+     or manage allowed hosts in Keeper settings. An empty list denies all destinations. \
+     A saved microVM declaration can still fail at boot if its runtime has no policy proxy."
 ;;
 
 let network_mode_behaviours =

@@ -67,6 +67,64 @@ let contains_substr ~needle haystack =
     loop 0)
 ;;
 
+let check_keeper_network_choices (schema : Wc.config_schema) =
+  let module Store = Masc_tui_store.Config_store in
+  let require = function Ok value -> value | Error reason -> Alcotest.fail reason in
+  let fields = List.concat_map (fun (s : Wc.schema_section) -> s.fields) schema.sections in
+  let find key = List.find (fun (f : Wc.schema_field) -> String.equal f.full_key key) fields in
+  let backend = find "keeper.microvm_backend" and network = find Wc.keeper_network_key in
+  let edit field value draft =
+    Store.begin_edit_field ~step_enum:false field draft |> require
+    |> Store.update_edit_buffer value |> Store.commit_edit_field
+  in
+  let draft = Store.empty |> Store.set_target schema.target
+      |> Store.apply_schema ~observed_at:(Masc_tui_core.Clock.Mono.of_ns 0L) schema in
+  let draft =
+    match schema.target with
+    | Wc.Target_keeper _ -> draft
+    | Wc.Target_keeper_create ->
+        Store.begin_edit_new_keeper_name draft |> Store.update_edit_buffer "new-worker"
+        |> Store.commit_edit_field |> require
+        |> edit (find "keeper.sandbox_profile") "microvm" |> require
+    | Wc.Target_runtime -> Alcotest.fail "expected a Keeper schema"
+  in
+  let set (f : Wc.schema_field) value =
+    Wc.Set_scalar { table = f.table; key = f.key; value } in
+  let chosen = edit backend "firecracker" draft |> require in
+  let with_proxy = edit network "policy" chosen |> require in
+  let save = Store.build_patch_request ~dry_run:false with_proxy |> require in
+  Alcotest.(check bool) "a Firecracker policy reaches the save request" true
+    (List.mem (set network "policy") save.ops && List.mem (set backend "firecracker") save.ops);
+  let cleared = Store.stage_patch ~full_key:backend.full_key
+      (Wc.Remove_key { table = backend.table; key = backend.key }) with_proxy in
+  let host_proxy = backend.default_value = Some (Wc.Val_string "apple_container") in
+  Alcotest.(check bool) "removing a backend evaluates the server's default" host_proxy
+    (Result.is_ok (Store.build_patch_request ~dry_run:false cleared));
+  let switch = edit backend "nerdctl_kata" with_proxy |> require in
+  let restored config =
+    config |> Store.set_target Wc.Target_runtime |> Store.set_target schema.target in
+  let reload draft = Store.apply_schema ~observed_at:(Masc_tui_core.Clock.Mono.of_ns 1L) schema draft in
+  let valid = restored with_proxy and invalid = restored switch in
+  Alcotest.(check bool) "a refreshed schema restores the valid policy draft" true
+    (Store.build_patch_request ~dry_run:false (reload valid) = Ok save);
+  List.iter (fun dry_run ->
+      Alcotest.(check bool) "a restored policy cannot be sent while its schema is missing" true
+        (Result.is_error (Store.build_patch_request ~dry_run valid)
+         && Result.is_error (Store.build_patch_request ~dry_run invalid));
+      Alcotest.(check bool) "a refreshed schema still rejects the conflicting draft" true
+        (Result.is_error (Store.build_patch_request ~dry_run (reload invalid)));
+      Alcotest.(check bool) "a runtime switch invalidates the earlier policy choice" true
+        (Result.is_error (Store.build_patch_request ~dry_run switch)))
+    [true; false];
+  Alcotest.(check bool) "the inline editor cannot select a missing proxy" true
+    (Result.is_error (edit network "policy" switch));
+  let stepped, _ = Store.step_field ~delta:1 network switch |> require in
+  let changed = Store.build_patch_request ~dry_run:true stepped |> require in
+  Alcotest.(check bool) "stepping recovers a compatible request" true
+    (List.mem (set backend "nerdctl_kata") changed.ops
+     && not (List.mem (set network "policy") changed.ops))
+;;
+
 let test_config_schema_server_to_tui_roundtrip () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -179,14 +237,14 @@ let test_config_schema_server_to_tui_roundtrip () =
          (match (find_decoded "turn.stall_retry_interval_sec").kind with
           | Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = Some (Wc.Inclusive 3600.0) } -> ()
           | Wc.Field_float _ | Wc.Field_bool | Wc.Field_int _ | Wc.Field_string
-          | Wc.Field_text | Wc.Field_enum _ | Wc.Field_string_list
+          | Wc.Field_text | Wc.Field_enum _ | Wc.Field_network_mode _ | Wc.Field_string_list
           | Wc.Field_structured | Wc.Field_secret ->
             Alcotest.fail "turn.stall_retry_interval_sec expected above 0, up to 3600");
          let body_timeout = find_decoded "heartbeat.body_timeout_sec" in
          (match body_timeout.kind with
           | Wc.Field_float _ -> ()
           | Wc.Field_bool | Wc.Field_int _ | Wc.Field_string | Wc.Field_text
-          | Wc.Field_enum _ | Wc.Field_string_list | Wc.Field_structured
+          | Wc.Field_enum _ | Wc.Field_network_mode _ | Wc.Field_string_list | Wc.Field_structured
           | Wc.Field_secret ->
             Alcotest.fail "heartbeat.body_timeout_sec expected Field_float");
          Alcotest.(check bool) "heartbeat.body_timeout_sec value=Val_null" true
@@ -248,6 +306,7 @@ let test_config_schema_server_to_tui_roundtrip () =
             let keeper_fields =
               List.concat_map (fun (s : Wc.schema_section) -> s.fields) ks.sections
             in
+            check_keeper_network_choices ks;
             let keeper_keys =
               List.map (fun (f : Wc.schema_field) -> f.full_key) keeper_fields
             in
@@ -302,7 +361,8 @@ let test_config_schema_server_to_tui_roundtrip () =
          match Wc.decode_config_schema raw_create with
          | Ok cs ->
            Alcotest.(check bool) "keeper_create target decoded" true
-             (cs.target = Wc.Target_keeper_create)
+             (cs.target = Wc.Target_keeper_create);
+           check_keeper_network_choices cs
          | Error msg -> Alcotest.fail ("keeper_create schema decode failed: " ^ msg)))
 ;;
 
@@ -732,7 +792,7 @@ let test_keeper_instructions_keep_line_breaks () =
     (match before.kind with
      | Wc.Field_text -> ()
      | Wc.Field_bool | Wc.Field_int _ | Wc.Field_float _ | Wc.Field_string
-     | Wc.Field_enum _ | Wc.Field_string_list | Wc.Field_structured
+     | Wc.Field_enum _ | Wc.Field_network_mode _ | Wc.Field_string_list | Wc.Field_structured
      | Wc.Field_secret ->
        Alcotest.fail "keeper.instructions must decode as Field_text");
     Alcotest.(check bool) "the stored line break is read" true

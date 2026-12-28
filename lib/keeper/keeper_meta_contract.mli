@@ -190,6 +190,12 @@ val microvm_backend_of_profile_defaults :
     overlay reads this, so a caller that has no meta yet (keeper up) finds the
     same runtime the overlay would. *)
 
+val microvm_backend_for_profile :
+  sandbox_profile:Keeper_types_profile.sandbox_profile ->
+  Keeper_microvm_backend.t option -> Keeper_microvm_backend.t option
+(** Select a runtime for dispatch and the keepalive proxy. A host default
+    must not turn into an explicit backend in a new Keeper's TOML. *)
+
 val missing_required_sandbox_profile_error :
   keeper_name:string ->
   Keeper_types_profile.keeper_profile_defaults ->

@@ -79,7 +79,7 @@ let form_value_of_wire_field ~lang (f : Wire_config.schema_field) =
       | Wire_config.Val_secret _
       | Wire_config.Val_null ->
           Form.float_val_of_raw "")
-  | Wire_config.Field_enum allowed -> (
+  | Wire_config.Field_enum allowed | Wire_config.Field_network_mode { options = allowed; _ } -> (
       match f.value with
       | Wire_config.Val_string s -> Form.enum_val_of_raw allowed s
       | Wire_config.Val_bool _
@@ -227,7 +227,8 @@ let apply_staged_op_to_value ~lang ~full_key ~(kind : Wire_config.field_kind)
         tui_board_sort_enum_val value
       else
         (match kind with
-        | Wire_config.Field_enum allowed -> Form.enum_val_of_raw allowed value
+        | Wire_config.Field_enum allowed | Wire_config.Field_network_mode { options = allowed; _ } ->
+            Form.enum_val_of_raw allowed value
         | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool
         | Wire_config.Field_int _
@@ -266,7 +267,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
           | Wire_config.Field_text -> Form.Multiline_val m.config.editing_buffer
           | Wire_config.Field_bool
           | Wire_config.Field_string
-          | Wire_config.Field_enum _
+          | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
           | Wire_config.Field_string_list
           | Wire_config.Field_structured ->
               Form.Text_val m.config.editing_buffer)
@@ -287,7 +288,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
     | Wire_config.Field_bool
     | Wire_config.Field_string
     | Wire_config.Field_text
-    | Wire_config.Field_enum _
+    | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
     | Wire_config.Field_string_list
     | Wire_config.Field_structured
     | Wire_config.Field_secret ->

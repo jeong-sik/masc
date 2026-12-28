@@ -481,6 +481,10 @@ module Relay : sig
   (** The guest's reserved port. Binding it on Linux requires
       [CAP_NET_BIND_SERVICE], which the agent drops before serving. *)
 
+  val policy_port : int
+  (** The guest's loopback TCP port and corresponding host vsock port
+      for a Firecracker guest provisioned with an egress proxy. *)
+
   type request_kind =
     | Run  (** a finite request frame follows; queued input precedes EOF *)
     | Probe  (** the agent answers with the shim's [--probe] output *)

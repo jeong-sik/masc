@@ -49,6 +49,7 @@
 #ifdef __linux__
 #include <grp.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -123,6 +124,60 @@ CAMLprim value ocaml_shim_agent_accept_vsock(value vlistener)
   CAMLreturn(caml_alloc_some(Val_int(fd)));
 #else
   caml_unix_error(ENOSYS, "accept4(AF_VSOCK)", Nothing);
+#endif
+}
+
+/* The policy file lives on the immutable provision drive. O_PATH never
+ * reads the credential or opens a special file for I/O. O_NOFOLLOW makes
+ * a dangling symlink an invalid file instead of an absent policy. */
+CAMLprim value ocaml_shim_agent_policy_provisioned(value vpath, value vuid)
+{
+  CAMLparam2(vpath, vuid);
+#ifdef __linux__
+  struct stat file;
+  struct statvfs mount;
+  caml_unix_check_path(vpath, "open(policy)");
+  int fd = open(String_val(vpath), O_PATH | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    if (errno == ENOENT) CAMLreturn(Val_false);
+    caml_uerror("open(policy)", Nothing);
+  }
+  if (fstat(fd, &file) < 0 || fstatvfs(fd, &mount) < 0) {
+    int error = errno;
+    close(fd);
+    caml_unix_error(error, "stat(policy)", Nothing);
+  }
+  if (close(fd) < 0) caml_uerror("close(policy)", Nothing);
+  if (!S_ISREG(file.st_mode) || file.st_size == 0 ||
+      file.st_uid != (uid_t)Long_val(vuid) || (file.st_mode & 07777) != 0400 ||
+      !(mount.f_flag & ST_RDONLY))
+    caml_unix_error(EACCES, "untrusted policy file or mount", Nothing);
+  CAMLreturn(Val_true);
+#else
+  caml_unix_error(ENOSYS, "open(policy)", Nothing);
+#endif
+}
+
+/* Only the host policy listener is reachable through this connect.
+ * OCaml waits for writability and checks SO_ERROR in the worker. */
+CAMLprim value ocaml_shim_agent_connect_vsock_host(value vport)
+{
+  CAMLparam1(vport);
+#ifdef __linux__
+  struct shim_sockaddr_vm addr = {
+    .family = AF_VSOCK, .port = Int_val(vport), .cid = SHIM_VMADDR_CID_HOST
+  };
+  int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (fd < 0) caml_uerror("socket(AF_VSOCK)", Nothing);
+  if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 &&
+      errno != EINPROGRESS) {
+    int error = errno;
+    close(fd);
+    caml_unix_error(error, "connect(AF_VSOCK)", Nothing);
+  }
+  CAMLreturn(Val_int(fd));
+#else
+  caml_unix_error(ENOSYS, "connect(AF_VSOCK)", Nothing);
 #endif
 }
 

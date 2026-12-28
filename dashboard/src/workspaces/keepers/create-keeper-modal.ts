@@ -11,6 +11,7 @@ import {
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import {
+  KEEPER_NETWORK_FIELD,
   fetchConfigSchemaApi,
   isConfigDraftRejection,
   patchOpForField,
@@ -23,7 +24,10 @@ import { err, ok, type Result } from '../../lib/result'
 import { say } from '../models/words'
 import { loadModelSettings, modelSettings } from '../runtime/model-names'
 import { INSTRUCTIONS_FIELD, keeperFieldCopy } from './keeper-config-copy'
-import { KEEPER_ORDER_FIELD, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import {
+  KEEPER_ORDER_FIELD, POLICY_NETWORK,
+  keeperBootProblems, networkChoiceFits, type KeeperFieldDraft,
+} from './keeper-config-value'
 import { OrderChoices, type OrderChoice } from './order-choices'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 // The Patchbay opens this dialog too, and the Keepers page that loads these rules may not have been visited.
@@ -91,6 +95,7 @@ interface CreateFields {
   readonly image: ConfigFieldSpec | null
   readonly endpoint: ConfigFieldSpec | null
   readonly backend: ConfigFieldSpec | null
+  readonly network: ConfigFieldSpec | null
   readonly activation: ConfigFieldSpec | null
 }
 
@@ -104,6 +109,7 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
   const writable = (key: string) => fields.find((f) => f.full_key === key && f.writable && !f.secret) ?? null
   const instructions = writable(INSTRUCTIONS_FIELD)
   const profile = writable(SANDBOX_PROFILE_KEY)
+  const network = writable(KEEPER_NETWORK_FIELD)
   if (instructions?.kind.type !== 'text' || !profile) {
     return err(say('서버에서 개별 지시문이나 실행 환경을 설정할 수 없습니다.', 'The server does not offer both instructions and an execution environment.'))
   }
@@ -112,6 +118,7 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
     order: writable(KEEPER_ORDER_FIELD), orderProblem: fields.find((f) => f.full_key === KEEPER_ORDER_FIELD)?.problem,
     image: writable(SANDBOX_IMAGE_KEY),
     endpoint: writable(REMOTE_ENDPOINT_KEY), backend: writable(MICROVM_BACKEND_KEY),
+    network: network?.kind.type === 'enum' ? network : null,
     activation: writable(ACTIVATION_MODE_KEY),
   })
 }
@@ -126,6 +133,7 @@ function renderSandboxEditor(
   disabled: boolean,
   update: (value: string) => void,
   unsetLabel?: string,
+  fits: (choice: string) => boolean = () => true,
 ) {
   const kind = field.kind
   switch (kind.type) {
@@ -139,7 +147,9 @@ function renderSandboxEditor(
           onChange=${(e: SyntheticEvent) => update((e.currentTarget as HTMLSelectElement).value)}
         >
           <option value="" disabled=${unsetLabel === undefined}>${unsetLabel ?? CHOOSE_ONE}</option>
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
+          ${kind.values.filter(v => v === value || fits(v)).map(v => html`
+            <option key=${v} value=${v} disabled=${!fits(v)}>${configChoiceWord(field.full_key, v)}</option>
+          `)}
         </select>
       `
     case 'string':
@@ -207,6 +217,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [imageValue, setImageValue] = useState('')
   const [endpointValue, setEndpointValue] = useState('')
   const [backendValue, setBackendValue] = useState('')
+  const [networkValue, setNetworkValue] = useState('')
   // Null until the operator chooses; the server's default is shown and sent then.
   const [chosenActivation, setChosenActivation] = useState<string | null>(null)
   const busy = write.running !== null
@@ -256,6 +267,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     })
   }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
+  const network = fields?.network
   const activationDefault = fields?.activation?.default_value
   const activationValue = chosenActivation ?? (typeof activationDefault === 'string' ? activationDefault : '')
 
@@ -277,6 +289,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   }
   const updateBackend = (value: string) => {
     setBackendValue(value)
+    setError(null)
+  }
+  const updateNetwork = (value: string) => {
+    setNetworkValue(value)
     setError(null)
   }
   const updateActivation = (value: string) => {
@@ -301,6 +317,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       [available.image, shown.image, imageValue.trim()],
       [available.endpoint, shown.endpoint, endpointValue.trim()],
       [available.backend, shown.microvmBackend, backendValue.trim()],
+      [available.network, shown.microvmBackend && networkValue !== '', networkValue],
       [available.activation, true, activationValue],
     ]
     const sent = entered.flatMap(([field, isShown, text]) => (field && isShown ? [{ field, text }] : []))
@@ -450,6 +467,20 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       <label className="kp-roster-name" htmlFor=${`${id}-backend`}>${MICROVM_BACKEND_LABEL}</label>
                       ${renderSandboxEditor(fields.backend, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
                     </div>
+                  `}
+                  ${shown.microvmBackend && network && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-network`}>${keeperFieldCopy(network).label}</label>
+                      ${renderSandboxEditor(network, `${id}-network`, networkValue, busy, updateNetwork,
+                        say('기본값 (네트워크 없음)', 'Default (no network)'),
+                        choice => networkChoiceFits(network, profileValue.trim(), fields.backend, backendValue.trim(), choice))}
+                    </div>
+                    ${networkValue === POLICY_NETWORK && html`
+                      <div className="kp-roster-sub">${say(
+                        '생성 후 설정에서 접속을 허용할 주소를 지정하세요. 목록이 비면 외부 연결을 차단합니다.',
+                        'Set allowed hosts in Keeper settings after creation. An empty list blocks outbound connections.',
+                      )}</div>
+                    `}
                   `}
                   ${shown.endpoint && fields.endpoint && html`
                     <div className="kp-field-row">

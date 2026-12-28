@@ -782,6 +782,28 @@ let resolve defaults =
     (placeholder_meta ())
 ;;
 
+let test_lane_and_guest_choose_the_same_transport () =
+  let module Profile = Masc.Keeper_types_profile in
+  let backend sandbox_profile declared =
+    Masc.Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile declared in
+  check Alcotest.bool "an implicit microVM uses the host's backend" true
+    (backend Profile.Micro_vm None = Backend.default_for_host ());
+  check Alcotest.bool "Firecracker wins even on hosts with another default" true
+    (backend Profile.Micro_vm (Some Backend.Firecracker) = Some Backend.Firecracker);
+  List.iter (fun profile ->
+    check Alcotest.bool "only a microVM takes a guest backend" true
+      (backend profile None = None && backend profile (Some Backend.Firecracker) = None))
+    [Profile.Docker; Profile.Remote_ssh]
+;;
+
+let test_policy_transport () =
+  List.iter (fun (backend, expected) ->
+    check Alcotest.bool (Backend.to_string backend) true
+      (Backend.policy_transport backend = expected))
+    Backend.[ Apple_container, Some Host_gateway; Firecracker, Some Guest_vsock
+            ; Microsandbox, None; Nerdctl_kata, None ]
+;;
+
 let test_a_declared_backend_wins () =
   match resolve (profile_defaults ~backend:Backend.Firecracker ()) with
   | Error detail -> Alcotest.failf "a declared backend was refused: %s" detail
@@ -886,6 +908,10 @@ let () =
     ; ( "resolve"
       , [ Alcotest.test_case "a declared backend wins" `Quick
             test_a_declared_backend_wins
+        ; Alcotest.test_case "only measured proxy routes can open a listener" `Quick
+            test_policy_transport
+        ; Alcotest.test_case "keepalive and dispatch resolve the same transport" `Quick
+            test_lane_and_guest_choose_the_same_transport
         ; Alcotest.test_case "a non-microvm profile carries no backend" `Quick
             test_a_non_microvm_profile_carries_no_backend
         ] )

@@ -1036,7 +1036,7 @@ describe('KeeperConfigTab categories', () => {
 
   it('can declare Docker even when the schema projects it as default, without inventing other choices', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), default_value: 'docker', provenance: 'default', value_state: 'inherited', enum_values: ['docker', 'microvm'] }
-    const network = { ...keeperField('network_mode', 'enum', 'none'), default_value: 'none', provenance: 'default', value_state: 'inherited', enum_values: ['none', 'inherit'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: [], default_value: 'none', provenance: 'default', value_state: 'inherited', enum_values: ['none', 'inherit'] }
     const native = { ...keeperField('native', 'enum', null, 'keeper.tools'), provenance: 'default', value_state: 'inherited', enum_values: ['none', 'read'] }
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
@@ -1409,7 +1409,7 @@ describe('KeeperConfigTab categories', () => {
 
   it('offers the networks the chosen environment can give, and does not save one it cannot', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
-    const network = { ...keeperField('network_mode', 'enum', 'none'), enum_values: ['none', 'inherit', 'policy'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
     const endpoint = keeperField('remote_endpoint', 'string', 'work')
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
@@ -1430,10 +1430,69 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
 
-  it.each(['nerdctl_kata', 'firecracker'])('requires a compatible network when changing the runtime to %s', async runtime => {
+  it.each(['firecracker', 'apple_container'])('saves policy on %s and opens the separate allowed hosts editor', async runtime => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', runtime), enum_values: [runtime] }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(network)), { target: { value: 'policy' } })
+    await view.findByTestId('keeper-allowed-hosts')
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string', table: network.table, key: network.key, full_key: network.full_key, value: 'policy' },
+    ]))
+  })
+
+  it.each([{ proxies: [] }, { proxies: ['apple_container'] }])('hides policy for Firecracker when the server lists $proxies', async ({ proxies }) => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: proxies, enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', 'firecracker'), enum_values: ['firecracker'] }
+    stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm])],
+    }) })
+    const { view } = renderAlpha()
+    const access = await view.findByLabelText(nameOf(network)) as HTMLSelectElement
+    expect([...access.options].some(option => option.value === 'policy' && !option.disabled)).toBe(false)
+  })
+
+  it.each([null, 'apple_container'])('checks policy against host default %s when clearing Firecracker', async fallback => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = {
+      ...keeperField('microvm_backend', 'enum', 'firecracker'),
+      default_value: fallback, enum_values: ['firecracker', 'apple_container'],
+    }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(microvm)), { target: { value: '' } })
+    apply()
+    if (fallback === null) {
+      expect(api.patchBodies).toHaveLength(0)
+      fireEvent.change(view.getByLabelText(nameOf(microvm)), { target: { value: 'apple_container' } })
+      apply()
+    }
+    const key = { table: microvm.table, key: microvm.key, full_key: microvm.full_key }
+    const expected = fallback === null
+      ? { ...key, op: 'set_string', value: 'apple_container' }
+      : { ...key, op: 'remove' }
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([expected]))
+  })
+
+  it.each([
+    { runtime: 'nerdctl_kata', proxies: ['firecracker', 'apple_container'] },
+    { runtime: 'apple_container', proxies: ['firecracker'] },
+  ])('requires a compatible network when switching from Firecracker to $runtime without a proxy', async ({ runtime, proxies }) => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
-    const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
-    const microvm = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container', runtime] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: proxies, enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', 'firecracker'), enum_values: ['firecracker', runtime] }
     const image = keeperField('sandbox_image', 'string', 'base')
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
@@ -1453,7 +1512,7 @@ describe('KeeperConfigTab categories', () => {
 
   it('saves another setting of a Keeper whose stored network does not go with its environment', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
-    const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
     const image = keeperField('sandbox_image', 'string', 'base')
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,

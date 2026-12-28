@@ -187,6 +187,7 @@ type field_kind =
   | Field_string
   | Field_text
   | Field_enum of string list
+  | Field_network_mode of { options : string list; policy_backends : string list }
   | Field_string_list
   | Field_structured
   | Field_secret
@@ -300,7 +301,9 @@ let decode_float_range json =
       in
       Ok (lower, upper)
 
-let decode_field_kind json =
+let keeper_network_key = "keeper.network_mode"
+
+let decode_field_kind ~full_key json =
   let* type_str = required_nonblank_string json "type" in
   match type_str with
   | "boolean" -> Ok Field_bool
@@ -316,6 +319,9 @@ let decode_field_kind json =
   | "enum" | "runtime_target" ->
       let* options = required_string_list json "enum_values" in
       if options = [] then Error "enum field must list at least one option"
+      else if String.equal full_key keeper_network_key then
+        let* policy_backends = required_string_list json "policy_backends" in
+        Ok (Field_network_mode { options; policy_backends })
       else Ok (Field_enum options)
   | "string_list" -> Ok Field_string_list
   | "structured" -> Ok Field_structured
@@ -325,7 +331,7 @@ let decode_field_kind json =
 let is_secret_kind = function
   | Field_secret -> true
   | Field_bool | Field_int _ | Field_float _ | Field_string | Field_text
-  | Field_enum _ | Field_string_list | Field_structured ->
+  | Field_enum _ | Field_network_mode _ | Field_string_list | Field_structured ->
       false
 
 let parse_bool_string s =
@@ -361,7 +367,7 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
             if allow_display_string then Ok (Val_string s)
             else Error (Printf.sprintf "invalid float value %S" s))
     | (Field_string | Field_text), `String s -> Ok (Val_string s)
-    | Field_enum options, `String s ->
+    | (Field_enum options | Field_network_mode { options; _ }), `String s ->
         if List.mem s options then Ok (Val_string s)
         else if allow_display_string then Ok (Val_string s)
         else Error (Printf.sprintf "enum value %S is not in allowed options" s)
@@ -380,7 +386,7 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
         Ok (Val_structured v)
     | Field_secret, _ -> decode_secret_state raw
     | (Field_bool | Field_int _ | Field_float _ | Field_string | Field_text
-       | Field_enum _ | Field_string_list | Field_structured),
+       | Field_enum _ | Field_network_mode _ | Field_string_list | Field_structured),
       bad ->
         field_type_error "field value" "matching field type" bad
 
@@ -395,13 +401,13 @@ let value_fits_kind ~kind value =
   | Field_string_list, Val_string_list _
   | Field_structured, Val_structured _ ->
       true
-  | Field_enum options, Val_string s -> List.mem s options
+  | (Field_enum options | Field_network_mode { options; _ }), Val_string s -> List.mem s options
   | Field_bool, (Val_int _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
   | Field_int _, (Val_bool _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
   | Field_float _, (Val_bool _ | Val_string _ | Val_string_list _ | Val_structured _)
   | (Field_string | Field_text),
     (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
-  | Field_enum _, (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
+  | (Field_enum _ | Field_network_mode _), (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
   | Field_string_list, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_structured _)
   | Field_structured, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_string_list _) ->
       false
@@ -477,7 +483,7 @@ let decode_schema_field_with_meta json =
     | Some _, None -> problem
     | Some problem, Some description -> Some (problem ^ ". " ^ description)
   in
-  let* kind = decode_field_kind json in
+  let* kind = decode_field_kind ~full_key json in
   let* secret = required_bool_field json "secret" in
   let* writable = required_bool_field json "writable" in
   let* raw_val = required_member json "current_value" in

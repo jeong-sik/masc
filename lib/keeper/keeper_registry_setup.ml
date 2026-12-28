@@ -555,8 +555,7 @@ let register_with_state_result
     ; event_queue_owner
     ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
-    ; egress_proxy_port = Atomic.make None
-    ; egress_proxy_auth = Atomic.make None
+    ; egress_proxy = Atomic.make None
     ; lane = Keeper_lane.create ()
     ; done_p
     ; done_r
@@ -876,8 +875,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; event_queue_owner
     ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
-    ; egress_proxy_port = Atomic.make None
-    ; egress_proxy_auth = Atomic.make None
+    ; egress_proxy = Atomic.make None
     ; lane = Keeper_lane.create ()
     ; done_p
     ; done_r

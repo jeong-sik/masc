@@ -6,6 +6,7 @@ open Keeper_turn_sandbox_runtime_start_failure
 open Result.Syntax
 
 module Guest = Keeper_firecracker_guest
+module Network = Keeper_firecracker_network
 module Microvm = Keeper_sandbox_microvm
 module Identity = Keeper_github_identity
 module Remote = Keeper_sandbox_remote
@@ -24,6 +25,7 @@ type binding =
   { guest : Guest.t
   ; identity : process_github_identity_snapshot
   ; environment : (string * string) list
+  ; policy_socket : Keeper_egress_lane.vsock option
   }
 
 let bindings : (string * string, binding) Hashtbl.t = Hashtbl.create 0
@@ -67,12 +69,12 @@ let snapshot ~base_path ~keeper_name ~captured =
     Ok ({ args = []; host_dir; revision; cleanup }, true)
 ;;
 
-let request (t : t) ~image ~(size : Size.t) ~container_name ~dns ~config_dir
+let request (t : t) ~image ~(size : Size.t) ~container_name ~network ~config_dir
     ~(identity : process_github_identity_snapshot) =
   let labels = Guest.labels ~base_path:t.config.base_path ~keeper_name:t.meta.name
       ~network_mode:t.network_mode @ Keeper_sandbox_runtime_setup.lifecycle_labels () in
   `Assoc
-    [ "name", `String container_name
+    ([ "name", `String container_name
     ; "image", `String image
     ; "labels", `Assoc (List.map (fun (key, value) -> key, `String value) labels)
     ; "uid", `Int t.uid
@@ -85,8 +87,7 @@ let request (t : t) ~image ~(size : Size.t) ~container_name ~dns ~config_dir
     ; "config_path", `String (Filename.concat config_dir Microvm.shim_config_name)
     ; "identity_dir", `String identity.host_dir
     ; "identity_revision", `String identity.revision
-    ; "dns", Option.fold ~none:`Null ~some:(fun ip -> `String (Ipaddr.to_string ip)) dns
-    ]
+    ] @ Network.fields network)
 ;;
 
 let check_guest ~container_name ~keeper_name ~image ~(size : Size.t) ~revision
@@ -145,13 +146,8 @@ let start ?(launch = Guest.Reconcile) ~timeout_sec (t : t) =
   let* size = Env_config_sandbox.Runtime.microvm_guest_size
       ~memory:t.meta.microvm_memory ~cpus:t.meta.microvm_cpus
     |> Result.map_error (fun detail -> Guest_size_invalid detail) in
-  let* dns =
-    match t.network_mode with
-    | Network_policy -> Error (Network_unexpressible
-        "Firecracker has no proxy-only network. Use a closed guest or a dedicated TAP.")
-    | Network_none | Network_inherit ->
-      Keeper_turn_sandbox_runtime_boot.microvm_boot_nameserver ~backend ~network_mode:t.network_mode
-      |> Result.map_error (fun detail -> Network_unexpressible detail) in
+  let* network = Network.resolve ~base_path ~keeper_name t.network_mode in
+  let policy_socket = Network.policy_socket network in
   let* config_dir = microvm_shim_config_host_dir t
     |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
   (* The launcher may replace a stopped or differently configured guest.
@@ -165,17 +161,22 @@ let start ?(launch = Guest.Reconcile) ~timeout_sec (t : t) =
   let claimed = ref false in
   Eio_guard.protect ~finally:(fun () -> if created && not !claimed then identity.cleanup ())
     (fun () ->
-      let plan = request t ~image ~size ~container_name ~dns ~config_dir ~identity in
+      let check_policy ?host_socket () =
+        Network.check ?host_socket ~base_path ~keeper_name policy_socket
+        |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
+      let* () = check_policy () in
+      let plan = request t ~image ~size ~container_name ~network ~config_dir ~identity in
       let validate = check_guest ~container_name ~keeper_name ~image ~size
           ~revision:identity.revision ~network_mode:t.network_mode in
       let* guest = ensure_agent ~timeout_sec t ~plan ~validate ~launch in
+      let* () = check_policy ~host_socket:guest.host_socket () in
       (match lookup ~base_path ~keeper_name with
        | Some old when old.guest.generation <> guest.generation ->
          forget ~base_path ~container_name:old.guest.name
        | None | Some _ -> ());
       let environment = Identity.captured_git_credential_env captured ~config_dir:gh_config_dir in
       claimed := true;
-      replace ~base_path ~keeper_name (Some {guest; identity; environment});
+      replace ~base_path ~keeper_name (Some {guest; identity; environment; policy_socket});
       bind_github_identity_snapshot t (Firecracker_identity { generation=guest.generation; snapshot=identity });
       Keeper_turn_sandbox_runtime_work_root.mark_microvm_work_root_ready
         ~base_path ~backend ~container_name;
@@ -204,6 +205,12 @@ let resume ~timeout_sec (t : t) ~container_name =
   | None -> stale
   | Some bound when not (bound_to_turn t bound) -> stale
   | Some bound ->
+    let* () =
+      let host_socket = match observed with
+        | Some {state=Guest.Running; host_socket; _} -> Some host_socket
+        | Some {state=Guest.Stopped; _} | None -> None in
+      Network.check ?host_socket ~base_path ~keeper_name bound.policy_socket
+      |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
     match observed with
     | None -> restart Guest.Reconcile
     | Some guest when guest.generation <> bound.guest.generation -> stale
@@ -235,6 +242,8 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
       else
         let* () = verify_microvm_shim ~base_path ~backend ~guest_name:container_name
           |> Result.map_error Keeper_microvm_shim_readiness.error_message in
+        let* () = Network.check ~host_socket:current.host_socket
+            ~base_path ~keeper_name bound.policy_socket in
         Ok (Remote.of_firecracker_socket ~base_path ~keeper_name ~container_name
             ~remote_root:Microvm.work_volume_guest_root ~gh_config_dir
             ~injected_env:bound.environment ~env_allowlist:Microvm.remote_env_allowlist

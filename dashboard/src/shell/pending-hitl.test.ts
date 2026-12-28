@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FastApprovalStrip } from './fast-approval-strip'
+import { toolDecisionPhase } from './inbox-decisions'
 import {
   historicalIncidents,
   hitlLoading,
@@ -14,7 +15,7 @@ import {
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { keeperPortraitUrl } from '../components/keeper-badge'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
-import { authSession, resetAuthStateForTests } from '../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
 import { h } from '../lib/html'
 import { resetPortraitCacheForTests } from '../lib/portrait-cache'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -113,12 +114,14 @@ describe('pending approvals in the Shell', () => {
         : Response.json({ settled: false, remembered: false }))
     expect(badReceipt.ok).toBe(false)
     await vi.waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
-    expect(pendingApprovals.value).toEqual([{ ...item, awaitingDecisionRead: true }])
+    expect(pendingApprovals.value).toEqual([item])
+    expect(toolDecisionPhase(item)).toBe('rechecking')
     await refreshPendingHitl(async () => Response.json({
       data: keeperToolApprovalsData([{ ...item, keeperName: item.keeper }]),
     }), { sources: ['approvals'] })
     expect(pendingApprovals.value).toEqual([item])
 
+    expect(toolDecisionPhase(item)).toBeUndefined()
     const refused = await submitFastToolApproval(item, 'deny', async () =>
       Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 }))
     expect(refused).toMatchObject({ ok: false, tone: 'error' })
@@ -167,6 +170,42 @@ describe('pending approvals in the Shell', () => {
     expect(pendingApprovals.value).toEqual(stillPending ? [item] : [])
     await pressY()
     expect(sent).toBe(stillPending ? 2 : 1)
+  })
+
+  it('claims a tool before a second call and keeps a new session locked when the old receipt arrives', async () => {
+    authSession.value = makeSignedInSession()
+    pendingApprovals.value = [item]
+    const hold = () => {
+      let finish!: (reply: Response) => void
+      const reply = new Promise<Response>(resolve => { finish = resolve })
+      const fetchImpl = vi.fn(async () => reply)
+      return { fetchImpl, finish: () => finish(Response.json({ settled: true })) }
+    }
+    const old = hold()
+    const next = hold()
+    const duplicate = vi.fn(async () => Response.json({ settled: true }))
+    const before = submitFastToolApproval(item, 'deny', old.fetchImpl)
+    try {
+      const second = submitFastToolApproval(item, 'approve', duplicate)
+      expect((await second).ok).toBe(false)
+      expect(duplicate).not.toHaveBeenCalled()
+      bumpSessionEpoch()
+      pendingApprovals.value = [{ ...item }]
+      const current = submitFastToolApproval(item, 'approve', next.fetchImpl)
+      old.finish()
+      expect((await before).ok).toBe(false)
+      expect(pendingApprovals.value).toEqual([item])
+      expect((await submitFastToolApproval(item, 'deny', duplicate)).ok).toBe(false)
+      expect(duplicate).not.toHaveBeenCalled()
+      next.finish()
+      expect((await current).ok).toBe(true)
+      expect(pendingApprovals.value).toEqual([])
+      expect(old.fetchImpl).toHaveBeenCalledOnce()
+      expect(next.fetchImpl).toHaveBeenCalledOnce()
+    } finally {
+      old.finish()
+      next.finish()
+    }
   })
 
   it('blocks a second press while rechecking and retries only the read after a failed lookup', async () => {
@@ -247,7 +286,8 @@ describe('pending approvals in the Shell', () => {
         source: 'approvals', severity: 'warn', detail: result.message,
       })
       await vi.waitFor(() => expect(reads).toBe(2))
-      expect(pendingApprovals.value).toEqual([{ ...item, awaitingDecisionRead: true }])
+      expect(pendingApprovals.value).toEqual([item])
+      expect(toolDecisionPhase(item)).toBe('rechecking')
       const frame = notice ? refreshPendingHitl(fetchImpl, { sources: ['approvals'] }) : undefined
       releaseRecheck()
       await vi.waitFor(() => expect(hitlLoading.value).toBe(false))

@@ -60,9 +60,11 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath, scheduleTime } from './schedule-observation'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
+import { ApprovalRecheck } from '../../shell/approval-recheck'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
-  isMobileViewport, pushShellToast, recordedAsks, refreshPendingHitl, rereadHitlAfterDecision, sendingInboxDecisions, visibleInboxAsk,
+  isMobileViewport, pendingApprovals, pushShellToast, recordedAsks, refreshPendingHitl,
+  rereadHitlAfterDecision, submitInboxToolApproval, visibleInboxAsk,
 } from '../../shell/shell-state'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
@@ -121,7 +123,11 @@ import { AddonAskDetail, AddonAskRow, placeOfAddonAsk } from './inbox-addon-asks
 import './inbox.css'
 import { ASK_OVER } from './ask-answer'
 import { InboxAsk } from './inbox-ask'
-import { useInboxReceipts, useInboxSelection, useItemFocus } from './inbox-selection'
+import {
+  beginInboxDecision, decisionTarget, deliverInboxReceipt, endInboxDecision, INBOX_TOOL_APPROVALS_KEY,
+  inboxDecisions, inboxToolWaits, matchesToolDecision, toolDecisionTarget, watchInboxReceipts,
+} from '../../shell/inbox-decisions'
+import { useInboxSelection, useItemFocus } from './inbox-selection'
 import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../runtime/addon-asks-read'
 import type { LaneAddonAsksResponse } from '../runtime/types'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -155,24 +161,7 @@ const emptyRows: readonly never[] = []
 async function readToolApprovalWaits(signal: AbortSignal, reason: FetchReason): Promise<Result<ToolApprovalWait[], ApiError>> {
   const res = await readKeeperToolApprovals({ signal, noStore: reason === 'manual' })
   if (!res.ok) return res
-  const waits: ToolApprovalWait[] = []
-  for (const row of res.value) {
-    if (!row.toolCallId) continue
-    waits.push({
-      approvalId: row.approvalId,
-      toolCallId: row.toolCallId,
-      keeper: row.keeper,
-      tool: row.tool || 'tool',
-      argsPreview: row.args || '{}',
-      question: row.question,
-      because: row.because || null,
-      askedAt: row.askedAt,
-      timeoutSec: row.timeoutSec,
-      revision: row.revision,
-      viewerCanAnswer: row.viewerCanAnswer,
-    })
-  }
-  return ok(waits)
+  return ok(inboxToolWaits(res.value))
 }
 
 async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<KeeperAskItem[], ApiError>> {
@@ -515,7 +504,7 @@ export async function readInboxDashboardGate(
  */
 const inboxReads: Readonly<Record<InboxSource, { readonly key: string; readonly label: string }>
   & Record<DirectInboxSource, { readonly writeTopics: readonly string[] }>> = {
-  tool_approval: { key: 'work:inbox:tool-approvals', label: '도구 승인', writeTopics: [] },
+  tool_approval: { key: INBOX_TOOL_APPROVALS_KEY, label: '도구 승인', writeTopics: [] },
   keeper_ask: { key: 'work:inbox:keeper-asks', label: 'Keeper 질문', writeTopics: [] },
   addon_ask: { key: LANE_ADDON_ASKS_KEY, label: 'Add-on 질문' },
   channel_gate: { key: 'work:inbox:channel-gate', label: '채널 Gate 대기열', writeTopics: [] },
@@ -902,7 +891,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [detailVisible, setDetailVisible] = useState(false)
   const leaveLinkedItem = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
 
-  // A decided request leaves the list at once, although the list as it was last read still has it. By entry key.
+  // A decided request leaves the list at once, even while the last read still shows that revision.
   const [decided, setDecided] = useState<ReadonlySet<string>>(new Set())
   const markDecided = useCallback((key: string) => {
     setDecided((before) => before.has(key) ? before : new Set(before).add(key))
@@ -910,11 +899,11 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [rejectReasons, setRejectReasons] = useState<Readonly<Record<string, string>>>({})
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const inFlight = sendingInboxDecisions.value
-  const sending = inFlight?.epoch === epoch ? inFlight.keys : null
+  const inFlight = inboxDecisions.value
+  const decisions = inFlight?.epoch === epoch ? inFlight.phases : null
   const pending = () => {
-    const current = sendingInboxDecisions.peek()
-    return current?.epoch === epoch ? current.keys : null
+    const current = inboxDecisions.peek()
+    return current?.epoch === epoch ? current.phases : null
   }
   /** Why a decision did not come through, by the same keys. It stays with its item until the next try. */
   const [failures, setFailures] = useState<ReadonlyMap<string | null, string>>(new Map())
@@ -926,16 +915,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     setDone(null)
   }
   const begin = (about: string | null) => {
-    if (!isEpochCurrent(epoch)) return
-    sendingInboxDecisions.value = { epoch, keys: new Set(pending()).add(about) }
-    clearNews(about)
+    if (beginInboxDecision(epoch, about)) clearNews(about)
   }
-  const end = (about: string | null) => {
-    if (!isEpochCurrent(epoch)) return
-    const remaining = new Set(pending())
-    remaining.delete(about)
-    sendingInboxDecisions.value = remaining.size === 0 ? null : { epoch, keys: remaining }
-  }
+  const end = (about: string | null) => endInboxDecision(epoch, about)
   const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
@@ -1029,12 +1011,12 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [approvals, asks, addonAsks, gates, goals, scheduleFailures, gateReadAtMs])
   const recorded = recordedAsks.value
   const entries = useMemo(
-    () => readEntries.filter((entry) => !decided.has(entry.key) && !(entry.kind === 'keeper_ask' && recorded.has(entry.item.askId))),
+    () => readEntries.filter((entry) => !decided.has(decisionTarget(entry)) && !(entry.kind === 'keeper_ask' && recorded.has(entry.item.askId))),
     [readEntries, decided, recorded],
   )
   useEffect(() => {
     // One that waits again after it had left the list is a new request.
-    const listed = new Set(readEntries.map((entry) => entry.key))
+    const listed = new Set(readEntries.map(decisionTarget))
     setDecided((before) => {
       const left = [...before].filter((key) => listed.has(key))
       return left.length === before.size ? before : new Set(left)
@@ -1064,12 +1046,15 @@ export function InboxTab(props: WorkspaceViewProps) {
     canRead: canReadMember,
     waiting: entries,
     listed: filter === 'audit' ? null : filteredEntries,
+    isCurrent: entry => current[entry.kind],
     view: `${requestedFilter} ${normalizedSearch}`,
     linkedKey,
     isLinkInView: requestedFilter === 'all' || requestedFilter === linkedSource,
     openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxEntryPath(entry)),
   })
-  const isDeciding = Boolean(sending?.has(selectedKey)) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
+  const selectedTarget = selectedEntry && decisionTarget(selectedEntry)
+  const phase = decisions?.get(selectedTarget)
+  const isDeciding = phase === 'sending' || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
   const isOver = selectedEntry !== null && !isWaiting && !isDeciding
     && observations[selectedEntry.kind].kind === 'value' && problemOf(selectedEntry.kind) === null
@@ -1101,7 +1086,8 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canSend = (about: string | null) => !pending()?.has(about) && isEpochCurrent(epoch)
 
   const seen = useRef<string | null>(null)
-  useLayoutEffect(() => { seen.current = shownKey }, [shownKey])
+  const shownTarget = shownEntry && decisionTarget(shownEntry)
+  useLayoutEffect(() => { seen.current = shownTarget }, [shownTarget])
   /** Whether the reader has an item on screen, or the Inbox for null, when an answer arrives. */
   const isOnScreen = (key: string | null) => isHere() && (key === null || seen.current === key)
   /** Tells what came of a decision: with its item, or in a toast when the reader does not have that on screen any more. */
@@ -1110,47 +1096,35 @@ export function InboxTab(props: WorkspaceViewProps) {
     else if (kind === 'ok') setDone(message)
     else setFailures((before) => new Map(before).set(about, message))
   }
-  const goOnFrom = useInboxReceipts(epoch, (key) => {
-    if (readEntries.some((entry) => entry.key === key)) markDecided(key)
-    const went = goOn(key)
+  useLayoutEffect(() => watchInboxReceipts(epoch, (target, source) => {
+    if (readEntries.some(entry => decisionTarget(entry) === target)) markDecided(target)
+    const went = goOn(target)
     if (went !== null) focusNext(went.next?.key ?? null)
-  })
+    if (source === 'shell') void loadInbox('manual', ['tool_approval'])
+  }))
+  const goOnFrom = (target: string) => deliverInboxReceipt(epoch, target, 'inbox')
 
   // A phone's buttons come with the detail.
-  const decide = useSettledDecision(`${detailVisible} ${selectedEntry?.key ?? ''}`)
+  const decide = useSettledDecision(`${detailVisible} ${selectedTarget ?? ''}`)
 
   const handleToolApproval = async (item: ToolApprovalWait, decision: 'approve' | 'deny') => {
-    const key = `tool:${item.approvalId}`
+    const key = toolDecisionTarget(item)
     if (!item.viewerCanAnswer || !canSend(key)) return
-    begin(key)
-    const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
-      name: item.keeper,
-      tool_call_id: item.toolCallId,
-      approval_id: item.approvalId,
-      decision,
-    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    clearNews(key)
+    const res = await submitInboxToolApproval(item, decision)
     if (!isEpochCurrent(epoch)) return
-    end(key)
-    if (!res.ok) {
-      report(key, 'err', decisionFailureText(decision === 'approve' ? '승인' : '거부', res.error))
-      await loadInbox('manual', ['tool_approval'])
-      return
-    }
-    const receipt = isRecord(res.value) ? res.value : null
-    const label = `${item.keeper} / ${item.tool}`
-    const isSettled = receipt?.settled === true
-    if (isSettled || receipt?.remembered === true) {
-      report(key, 'ok', isSettled
+    if (res.ok) {
+      const label = `${item.keeper} / ${item.tool}`
+      report(key, 'ok', res.settled
         ? `${label} → ${decision === 'approve' ? '승인됨' : '거절됨'}`
         : `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.`)
-      goOnFrom(key)
     } else {
-      report(key, 'err', `${label} · 결정 접수를 확인하지 못했습니다.`)
+      report(key, 'err', res.message)
+      // A missing receipt already started a shared, uncached read in the Shell.
+      if (res.rechecking) return
     }
-    rereadHitlAfterDecision(['approvals'])
-    resourceCache.invalidateTopic('tool_approval')
     await loadInbox('manual', ['tool_approval'])
-    void refreshPendingHitl()
+    if (res.ok) void refreshPendingHitl()
   }
 
   const handleGateResolve = async (item: GatePendingItem, decision: 'approve' | 'reject') => {
@@ -1335,7 +1309,11 @@ export function InboxTab(props: WorkspaceViewProps) {
   ], [])
 
   const wsId = activeWorkspaceId.value
-  const actionDisabled = isDeciding || (selectedEntry !== null && (!canDecideInboxEntry(selectedEntry, session) || !shown[selectedEntry.kind]))
+  const sameApproval = selectedEntry?.kind === 'tool_approval' && selectedTarget !== null
+    ? pendingApprovals.value.find(matchesToolDecision(wsId, selectedTarget))
+    : undefined
+  const actionDisabled = isDeciding || sameApproval?.viewerCanAnswer === false
+    || (selectedEntry !== null && (!canDecideInboxEntry(selectedEntry, session) || !shown[selectedEntry.kind]))
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
     { id: 'all', label: '전체 대기', count: entries.length, ready: allShown },
     { id: 'tool_approval', label: '도구 승인', count: countOf('tool_approval'), ready: shown.tool_approval },
@@ -1346,7 +1324,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'schedule_failure', label: resolveCopy(SCHEDULE_FAILURE_LABEL), count: countOf('schedule_failure'), ready: shown.schedule_failure },
     { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
-  const areGateSettingsSending = Boolean(sending?.has(null))
+  const areGateSettingsSending = decisions?.get(null) === 'sending'
   const decisionPill = isDeciding || areGateSettingsSending
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
     : done !== null
@@ -1583,8 +1561,9 @@ export function InboxTab(props: WorkspaceViewProps) {
               label="도구 인자"
               testId="inbox-tool-args"
             />
-            ${failureOf(selectedEntry.key)}
-            ${!isOver && html`<${TargetLockedAction}
+            ${failureOf(selectedTarget)}
+            ${!isOver && phase === 'rechecking' && html`<${ApprovalRecheck} />`}
+            ${!isOver && phase !== 'rechecking' && html`<${TargetLockedAction}
               target=${{
                 workspaceId: wsId,
                 keeper: selectedEntry.item.keeper,
@@ -1816,6 +1795,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               canConfirm=${canDecideInboxEntry(selectedEntry, session) && !isOver}
               visible=${detailVisible}
               disabled=${actionDisabled}
+              confirming=${isDeciding}
               onSend=${() => begin(selectedEntry.key)}
               onAnswer=${(refusal: string | null) => goalAnswered(selectedEntry.key, selectedEntry.goal.title, refusal)}
             >

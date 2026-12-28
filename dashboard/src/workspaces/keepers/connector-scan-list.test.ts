@@ -153,13 +153,16 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     fireEvent.click(view.getByRole('button', { name: /First repository.*여기서 보기/ }))
     view.rerender(output([second, first]))
     expect(view.getByRole('button', { name: /First repository.*접기/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(view.getByRole('link', { name: /First repository.*GitHub에서 열기/ }).getAttribute('href'))
+      .toBe(first.html_url)
     expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
 
     // Filtering now moves the second issue into the first issue's old slot.
     view.rerender(output([first, second]))
-    fireEvent.click(view.getByRole('button', { name: 'closed', exact: true }))
+    fireEvent.click(view.getByRole('button', { name: 'closed' }))
     expect(view.queryByRole('button', { name: /First repository/ })).toBeNull()
     expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('link', { name: /GitHub에서 열기/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
     expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(2)
     expect(view.container.querySelector('.cr-scan-detail')).toBeNull()

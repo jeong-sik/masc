@@ -1,0 +1,150 @@
+"""Disposable stations exercise console access, frame ownership and playout isolation."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
+import test_radio_receiver_version as receiver
+from models import SegmentKind
+from studio_stream import IN_USE, NOT_LIVE
+
+SEND = "/studio/publish?ch="
+WATCH = "/studio/watch?ch="
+STATUS = "/studio/status?ch=main"
+# Opaque frame boundaries for the wire tests. radio_studio_browser uses
+# real canvas JPEGs, decoded on a second browser context.
+FIRST = b"\xff\xd8\xffone\xff\xd9"
+SECOND = b"\xff\xd8\xfftwo\xff\xd9"
+
+
+class LocalStudio(receiver.StationCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        port = receiver.unused_port()
+        self.origin = f"http://127.0.0.1:{port}"
+        self.at = receiver.NOW
+        self.air.clock = lambda: self.at
+        self.app = receiver.build_app(
+            self.store, self.config, receiver.TrackSearcher(self.store, allow_youtube=False), self.air,
+            allowed_origin=self.origin, local_only=True,
+        )
+        self.local = receiver.TestClient(receiver.TestServer(self.app, port=port))
+        await self.local.start_server()
+        self.addAsyncCleanup(self.local.close)
+
+    async def connect(self, path: str) -> ClientWebSocketResponse:
+        sock = await self.local.ws_connect(path, origin=self.origin)
+        self.addAsyncCleanup(sock.close)
+        return sock
+
+    async def test_console_never_crosses_a_proxy_even_when_its_authority_is_local(self) -> None:
+        self.assertEqual((await self.local.get("/studio")).status, 200)
+        for header in ("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP"):
+            for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main"):
+                self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
+        relay = await self.start(receiver.build_receiver(
+            origin=self.origin, port=self.local.server.port, data=self.home, serve_site=True,
+        ))
+        headers = {"Host": self.origin.split("//")[1]}
+        info = await (await relay.get("/station", headers=headers)).json()
+        self.assertNotIn("studio", info["capabilities"])
+        self.assertNotIn("live_voice", info["capabilities"])
+        self.assertEqual((await relay.get("/studio", headers=headers)).status, 404)
+        await self.publish(receiver.RADIO)
+        public = receiver.TestClient(self.station)
+        self.addAsyncCleanup(public.close)
+        self.assertEqual((await public.get(STATUS, headers={"Host": "radio.example"})).status, 404)
+
+    async def test_only_same_origin_sockets_on_a_declared_channel(self) -> None:
+        for role in (SEND, WATCH):
+            for origin in (None, "null", "https://radio.example", self.origin + ".example"):
+                with self.assertRaises(WSServerHandshakeError) as result:
+                    await self.local.ws_connect(role + "main", origin=origin)
+                self.assertEqual(result.exception.status, 403)
+            with self.assertRaises(WSServerHandshakeError) as result:
+                await self.local.ws_connect(role + "missing", origin=self.origin)
+            self.assertEqual(result.exception.status, 400)
+
+    async def test_a_viewer_confirms_after_painting_and_another_channel_stays_independent(self) -> None:
+        async with asyncio.timeout(8):
+            empty = await self.connect(WATCH + "main")
+            self.assertEqual((await empty.receive()).data, NOT_LIVE)
+            main = await self.connect(SEND + "main")
+            self.assertEqual((await main.receive_json())["programme"]["channel"], "main")
+            rival = await self.connect(SEND + "main")
+            self.assertEqual((await rival.receive()).data, IN_USE)
+            other = await self.connect(SEND + "cinema")
+            self.assertEqual((await other.receive_json())["programme"]["channel"], "cinema")
+            viewer = await self.connect(WATCH + "main")
+            await other.send_bytes(SECOND)
+            await main.send_bytes(FIRST)
+            self.assertEqual(await viewer.receive_bytes(), FIRST)
+            self.assertEqual((await main.receive_json())["viewers"], 0)
+            # Hold the viewer while two more frames arrive.
+            await main.send_bytes(FIRST)
+            await main.receive_json()
+            await main.send_bytes(SECOND)
+            self.assertEqual((await main.receive_json())["accepted"], 3)
+            await viewer.send_str("shown")
+            self.assertEqual(await viewer.receive_bytes(), SECOND)
+            await viewer.send_str("shown")
+            await main.send_bytes(FIRST)
+            self.assertEqual((await main.receive_json())["viewers"], 1)
+            self.assertEqual(await viewer.receive_bytes(), FIRST)
+            await viewer.send_str("shown")
+            await main.close()
+            self.assertEqual((await viewer.receive()).type, WSMsgType.CLOSE)
+            status = await (await self.local.get(STATUS)).json()
+            self.assertFalse(status["occupied"])
+            self.assertEqual(status["viewers"], 0)
+            new = await self.connect(SEND + "main")
+            self.assertEqual((await new.receive_json())["accepted"], 0)
+            self.assertEqual((await other.receive_json())["accepted"], 1)
+
+    async def test_a_late_frame_is_dropped_and_video_does_not_change_the_station(self) -> None:
+        async with asyncio.timeout(8):
+            producer = await self.connect(SEND + "main")
+            initial = (await producer.receive_json())["programme"]
+            self.assertIsNone(initial["segment"])
+            viewer = await self.connect(WATCH + "main")
+            segment = self.store.enqueue_segment(
+                kind=SegmentKind.TRACK, channel="main", duration=60.0, speaker="station",
+                title="Window seat", now=self.at,
+            )
+            self.store.start_segment(segment["id"], self.at)
+            self.air.notify_change("main", "playback")
+            await producer.send_bytes(FIRST)
+            after = await producer.receive_json()
+            self.assertEqual(after["accepted"], 0)
+            self.assertEqual(after["programme"]["segment"], segment["id"])
+            self.assertEqual(after["programme"]["title"], "Window seat")
+            self.assertNotIn("audio_url", after["programme"])
+            self.assertNotIn("text", after["programme"])
+            await producer.send_bytes(SECOND)
+            self.assertEqual(await viewer.receive_bytes(), SECOND)
+            await viewer.send_str("shown")
+            self.assertEqual((await producer.receive_json())["accepted"], 1)
+            self.at += 60
+            await producer.send_bytes(FIRST)
+            rotated = await producer.receive_json()
+            self.assertEqual(rotated["accepted"], 1)
+            self.assertIsNone(rotated["programme"]["segment"])
+            await producer.close()
+            self.assertEqual(self.store.current_segment("main")["id"], segment["id"])
+            self.assertEqual(self.store.queued_segments("main"), [])
+
+    async def test_bad_publisher_releases_the_channel_and_stops_the_monitor(self) -> None:
+        async with asyncio.timeout(8):
+            sender = await self.connect(SEND + "main")
+            await sender.receive_json()
+            viewer = await self.connect(WATCH + "main")
+            await sender.send_bytes(b"not an image")
+            self.assertEqual((await sender.receive()).data, 1003)
+            self.assertEqual((await viewer.receive()).type, WSMsgType.CLOSE)
+            replacement = await self.connect(SEND + "main")
+            self.assertEqual((await replacement.receive_json())["accepted"], 0)

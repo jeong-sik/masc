@@ -191,11 +191,12 @@ class LiveReportTests(StationCase):
     async def test_station_page_follows_the_bound_private_receiver(self):
         package = tomllib.loads((RADIO / "lane.toml").read_text(encoding="utf-8"))
         presentation = json.loads(package["interface"]["presentation"])
-        page_spec, = (spec for spec in presentation["readings"] if spec["format"] == "url")
+        pages = {spec["path"][0]: spec["lane_id"] for spec in presentation["readings"] if spec["format"] == "url"}
         search = TrackSearcher(self.store, allow_youtube=False)
         watch = ReceiverWatch(RADIO)
         self.worker = RadioWorker(self.store, self.config, search, self.air, receiver=watch)
         self.assertNotIn("receiver_url", self.card())
+        self.assertNotIn("studio_url", self.card())
         async with ClientSession() as session:
             for mirror in (False, True):
                 port = unused_port()
@@ -207,19 +208,26 @@ class LiveReportTests(StationCase):
                                                 port=port, origin=origin, local_port=local, receiver=watch)
                 try:
                     row = self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]
-                    self.assertEqual(row["lane_id"], page_spec["lane_id"])
-                    url = row["fields"][page_spec["path"][0]]
+                    self.assertEqual(row["lane_id"], pages["receiver_url"])
+                    self.assertEqual(row["lane_id"], pages["studio_url"])
+                    url = row["fields"]["receiver_url"]
                     self.assertEqual(url, f"http://127.0.0.1:{local or port}/")
                     async with session.get(url) as page:
                         self.assertEqual(page.status, 200)
                         self.assertEqual(page.content_type, "text/html")
                     async with session.get(url + "station") as station:
-                        self.assertEqual((await station.json())["capabilities"]["live_voice"], "preview")
+                        features = (await station.json())["capabilities"]
+                        self.assertEqual(features["live_voice"], "preview")
+                        self.assertEqual(row["fields"]["studio_url"], url.rstrip("/") + features["studio"])
+                    async with session.get(row["fields"]["studio_url"]) as console:
+                        self.assertEqual(console.status, 200)
+                        self.assertEqual(console.content_type, "text/html")
                     async with session.get(url + "live/context?ch=main") as context:
                         self.assertEqual(context.status, 200)
                 finally:
                     await close()
                 self.assertNotIn("receiver_url", self.card())
+                self.assertNotIn("studio_url", self.card())
 
     async def test_no_shortcut_for_a_public_or_mismatched_origin(self):
         search = TrackSearcher(self.store, allow_youtube=False)
@@ -230,6 +238,7 @@ class LiveReportTests(StationCase):
                                             port=unused_port(), origin=origin, receiver=watch)
             try:
                 self.assertNotIn("receiver_url", self.card())
+                self.assertNotIn("studio_url", self.card())
             finally:
                 await close()
 

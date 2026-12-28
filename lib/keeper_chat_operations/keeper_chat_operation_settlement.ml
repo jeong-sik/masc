@@ -343,10 +343,10 @@ let settle_running_without_executor_with_journal_terminal
       let interrupt native_call =
         Ok ((operation, failure_command ~now native_call failure) :: interrupted)
       in
-      let close call disposition =
+      let close (call : Keeper_native_call.t) disposition =
         Keeper_chat_native_call.apply_direct_native_call_with_db store ~now ~operation_id:operation.operation_id
           ~execution_digest:operation.execution_digest
-          (Keeper_native_call.Terminal { call_id = call.Keeper_native_call.call_id; disposition })
+          (Keeper_native_call.Terminal { call_id = call.call_id; disposition })
       in
       let fail_call expected =
         let* next = Keeper_chat_execution_record.semantic_transition ~now

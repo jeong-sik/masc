@@ -73,6 +73,7 @@ const pageQuery = graphql`
 `
 
 export type BoardFeedPost = BoardFeed_query$data['boardPosts']['edges'][number]['node']
+export type OpenFeedPost = (post: BoardFeedPost, intent: 'if-empty' | 'pick') => void
 
 /** The list an answer holds, by the id of its connection. */
 export function boardFeedConnection({ excludeSystem, hearth, search, sortBy }: BoardListQuery$variables): string {
@@ -93,7 +94,7 @@ export function BoardFeed(props: {
   /** What `query` was asked. */
   readonly asked: BoardListQuery$variables
   readonly openPostId: string | null
-  readonly onOpen: (post: BoardFeedPost) => void
+  readonly onOpen: OpenFeedPost
 }) {
   const { asked, live, openPostId, onOpen } = props
   const { rows } = live
@@ -111,7 +112,7 @@ export function BoardFeed(props: {
   const first = posts[0]
   const openFirst = useEffectEvent(onOpen)
   useEffect(() => {
-    if (openPostId === null && first !== undefined) openFirst(first)
+    if (openPostId === null && first !== undefined) openFirst(first, 'if-empty')
   }, [first, openPostId])
 
   const steer = useEffectEvent((event: KeyboardEvent) => {
@@ -129,7 +130,7 @@ export function BoardFeed(props: {
     if (target === undefined) return
     setCursor(target.postId)
     if (step === 'enter') {
-      onOpen(target)
+      onOpen(target, 'pick')
       return
     }
     list.current?.scrollToIndex(to)
@@ -162,7 +163,7 @@ export function BoardFeed(props: {
           onCursor=${() => setCursor(post.postId)}
           onOpen=${() => {
             setCursor(post.postId)
-            onOpen(post)
+            onOpen(post, 'pick')
           }}
         />
       `}

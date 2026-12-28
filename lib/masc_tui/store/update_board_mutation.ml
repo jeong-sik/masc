@@ -61,7 +61,7 @@ let matches_form form ~post_id = function
   | Nav.Addon_invoke_action _
   | Nav.Setup_login_input_form _ -> false
 
-let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
+let settle_if_pending form ~post_id ~modal_submission_id result (m : Model.t) =
   match m.inline_modal with
   | Some modal when modal.submitting && Int.equal modal.submission_id modal_submission_id
                     && matches_form form ~post_id modal.kind -> (
@@ -78,11 +78,15 @@ let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
                    | Nav.System_gate _)
             | None -> m.nav
           in
-          { m with nav; inline_modal = None }
+          Some { m with nav; inline_modal = None }
       | Error detail ->
-          { m with inline_modal = Some { modal with submitting = false;
-                                         error = Some detail } })
-  | Some _ | None -> m
+          let modal = { modal with submitting = false; error = Some detail } in
+          Some { m with inline_modal = Some modal })
+  | Some _ | None -> None
+
+let settle_form form ~post_id ~modal_submission_id result m =
+  settle_if_pending form ~post_id ~modal_submission_id result m
+  |> Option.value ~default:m
 
 let viewing_post ~post_id (m : Model.t) =
   Option.is_none (Model.active_inspector m)
@@ -261,14 +265,25 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   next, reads @ commands
 
 let comment ~now ~post_id ~modal_submission_id result m =
-  let m = settle_form Comment ~post_id ~modal_submission_id
-      (Result.map_error Msg.http_error_detail result) m in
+  let settled =
+    settle_if_pending Comment ~post_id ~modal_submission_id
+      (Result.map_error Msg.http_error_detail result) m
+  in
+  let m = Option.value ~default:m settled in
   match result with
   | Ok () ->
       let next = Model.with_toast ~now ~level:Model.Toast_success
           (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") m in
       next, [refresh_thread ~post_id next; refresh_feed next]
-  | Error err -> failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m
+  | Error err ->
+      let failure = failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m in
+      (* A generic refusal cannot tell us whether the post has closed.
+         Only the current submission can request a read for its draft. *)
+      match settled, err with
+      | None, _ | Some _, (Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403 | 429); _ }) ->
+          failure
+      | Some _, (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
+          recheck_post ~now ~post_id failure
 
 let vote ~now ~post_id result m =
   match result with

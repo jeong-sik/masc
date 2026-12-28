@@ -14,7 +14,7 @@ val direct :
 val recheck_post :
   now:Clock.Mono.t -> post_id:string ->
   Model.t * Cmd.t list -> Model.t * Cmd.t list
-(** After a local refusal, ask for the same post if it is still shown
+(** After a local refusal or a failed comment, ask for the same post if it is still shown
     and there is no current read or non-retryable failure. *)
 
 val author :

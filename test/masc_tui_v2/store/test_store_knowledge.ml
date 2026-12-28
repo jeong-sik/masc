@@ -1169,6 +1169,53 @@ let test_board_closes_during_reply () =
   Alcotest.(check (list (triple string (option string) string)))
     "Enter after the reply sends the original draft exactly once"
     [("topic", Some "parent", "ok")] (sends_original reread);
+  (* The close event was lost. The write reply contains no post state. *)
+  let posted, post_cmds = send writing in
+  let reject m error =
+    Update.step ~now:t2 m (Msg.Http_reply {
+      epoch = posted.epoch; reply = board_form_reply post_cmds (Error error) })
+  in
+  let reply m post =
+    Update.step ~now:t2 m (Msg.Http_reply {
+      epoch = posted.epoch;
+      reply = Msg.Reply_board_thread { post_id = closed.id; result = Ok (post, [parent]) } })
+  in
+  let check_comments = Alcotest.(check (list (triple string (option string) string))) in
+  let reason = Msg.Decode_error "generic refusal" in
+  let declined, reads = reject posted reason in
+  Alcotest.(check (list string)) "a refused reply reads its own post once"
+    [closed.id] (thread_reads reads);
+  check_comments "the failed send is never replayed" [] (comments reads);
+  let now_closed, closed_cmds = reply declined closed in
+  check_comments "observing the closure does not post" [] (comments closed_cmds);
+  (match now_closed.inline_modal with
+   | None -> Alcotest.fail "the failed send lost the reply"
+   | Some modal ->
+       Alcotest.(check bool) "the same draft can be edited" false modal.submitting;
+       Alcotest.(check string) "the draft survives the read" "ok"
+         (Modal_form.modal_field_value ~key:"content" modal);
+       Alcotest.(check (option string)) "the last failure survives the read"
+         (Some (Msg.http_error_detail reason)) modal.error);
+  let checking, check_cmds = send now_closed in
+  check_comments "Enter while closed does not write" [] (comments check_cmds);
+  Alcotest.(check (list string)) "Enter checks for reopening" [closed.id] (thread_reads check_cmds);
+  let open_again, open_cmds = reply checking reopened in
+  check_comments "reopening does not retry the failed send" [] (comments open_cmds);
+  check_comments "a new Enter sends the original body to the same parent once"
+    [("topic", Some "parent", "ok")] (sends_original open_again);
+  let no_read label model error =
+    Alcotest.(check (list string)) label [] (thread_reads (snd (reject model error)))
+  in
+  no_read "a late refusal leaves a different selection alone"
+    (feed t2 [board_post "elsewhere"; closed] posted) reason;
+  let next_attempt, next_cmds = send open_again in
+  check_comments "a newer submission targets the same reply"
+    [("topic", Some "parent", "ok")] (comments next_cmds);
+  no_read "a late refusal belongs to the previous attempt" next_attempt reason;
+  List.iter (fun status ->
+      no_read "access and rate limits do not trigger a second request" posted
+        (Msg.Http_error { status; body = ""; api_error = None }))
+    [401; 403; 429];
   let other = { closed with id = "unrelated" } in
   let moved = thread t2 other (feed t1 [open_post; other] on_board) in
   Alcotest.(check bool) "another closed thread does not block this post" true

@@ -14,6 +14,7 @@ import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { fakeBoard, fakeComment, fakePost, type FakePost } from '../../test-support/board-graphql'
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { BoardTab } from './board-tab'
@@ -1921,10 +1922,19 @@ describe('a new post', () => {
 
   it('shows the resolved readers before a separate Direct write, even after repeated keyboard submission', async () => {
     await composeDirect()
+    const lookups: { method: string, search: string, cache: RequestCache | undefined }[] = []
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (graphqlOperation(input, init) === preview) {
+        const url = new URL(input instanceof Request ? input.url : String(input), 'http://dashboard.test')
+        lookups.push({ method: init?.method ?? 'GET', search: url.search, cache: init?.cache })
+      }
+      return board.fetch(input, init)
+    })
     write(destination(), 'ops')
     shortcut()
     const publish = await confirm()
     expect(board.variablesOf(preview)).toEqual([{ title: 'For @a-team', body: '@bob review these counts' }])
+    expect(lookups).toEqual([{ method: 'POST', search: '', cache: 'no-store' }])
     expect(list().getByText(/@alice, @bob/)).toBeTruthy()
     shortcut()
     fireEvent.submit(list().getByRole('form', { name: '새 게시글 작성' }))

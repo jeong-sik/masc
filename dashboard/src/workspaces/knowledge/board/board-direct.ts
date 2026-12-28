@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { graphql, useMutation, useRelayEnvironment } from 'react-relay'
-import { fetchQuery } from 'relay-runtime'
+import { graphql, useMutation } from 'react-relay'
 import type { BoardDirectCreateMutation } from '../../../__generated__/BoardDirectCreateMutation.graphql'
 import type { BoardDirectRecipientsQuery } from '../../../__generated__/BoardDirectRecipientsQuery.graphql'
+import { fetchRelaySnapshot } from '../../../core/relay-environment'
 
 const recipients = graphql`
   query BoardDirectRecipientsQuery($body: String!, $title: String!) {
@@ -38,17 +38,16 @@ const publish = graphql`
 `
 
 export function useDirectPost() {
-  const environment = useRelayEnvironment()
   const [commit, sending] = useMutation<BoardDirectCreateMutation>(publish)
   const [checking, setChecking] = useState(false)
   // A spelling can now belong to a different Keeper. Always ask the server.
   const preview = async (text: BoardDirectRecipientsQuery['variables']) => {
     setChecking(true)
     try {
-      const answer = await fetchQuery<BoardDirectRecipientsQuery>(
-        environment, recipients, text, { fetchPolicy: 'network-only' },
-      ).toPromise()
-      return answer?.boardDirectRecipients
+      const answer = await fetchRelaySnapshot<BoardDirectRecipientsQuery>(
+        recipients, text, { privateVariables: true },
+      )
+      return answer.ok ? answer.value.boardDirectRecipients : null
     } finally {
       setChecking(false)
     }

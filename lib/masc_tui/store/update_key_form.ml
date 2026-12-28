@@ -89,8 +89,44 @@ let read_answer ~now m norm =
   | Some "y" -> Update_actions.execute_action ~now m Keymap.Copy_selected
   | Some _ | None -> read_text ~now m norm
 
+let board_key ~now (m : Model.t) (modal : Model.inline_modal_state) norm =
+  let ctrl name = Update_key_text.holds_only_ctrl name norm in
+  let show ?error board_draft =
+    let nav = { m.nav with dialog_scroll_offset = 0 } in
+    { m with nav; inline_modal = Some { modal with board_draft; error } }, []
+  in
+  let direct (attachments : Drafts.board_attachments) =
+    match attachments.files, attachments.pending_uploads with
+    | [], [] -> show Model.Direct_draft
+    | _ :: _, _ | [], _ :: _ ->
+        let message =
+          Say.make ~ko:"첨부가 있어 지정 글을 보낼 수 없습니다. 게시를 보류했습니다."
+            ~en:"Direct posts cannot have files. Posting is paused."
+        in
+        show ~error:(Say.resolve m.lang message) (Model.Attachment_conflict attachments)
+  in
+  match modal.board_draft with
+  | Model.Direct_review _ ->
+      if ctrl "p" then Update_nav_submit.publish_direct ~now m
+      else if Update_key_text.is_plain_escape norm
+              || Keymap.Input.equal_key norm.key Keymap.Input.Tab
+      then show Model.Direct_draft
+      else if Keymap.Input.equal_key norm.key Keymap.Input.Enter then (m, [])
+      else read_text ~now m norm
+  | Model.Direct_draft when ctrl "o" ->
+      show (Model.Workspace_post Drafts.empty_board_attachments)
+  | Model.Attachment_conflict attachments when ctrl "o" ->
+      show (Model.Workspace_post attachments)
+  | (Model.Workspace_post attachments | Model.Attachment_conflict attachments)
+    when ctrl "d" -> direct attachments
+  | Model.Direct_draft | Model.Workspace_post _ | Model.Attachment_conflict _ ->
+      if ctrl "p" || ctrl "d" || ctrl "o" then m, []
+      else edit ~now m modal norm
+
 let press ~now (m : Model.t) modal (norm : Keymap.Input.key_event) =
   if starts_new_line norm then new_line m modal
+  else if is_kind Nav.Board_new_post modal && not modal.submitting then
+    board_key ~now m modal norm
   else if
     is_kind Nav.Skill_create_form modal
     && Keymap.Input.equal_key norm.key Keymap.Input.Escape

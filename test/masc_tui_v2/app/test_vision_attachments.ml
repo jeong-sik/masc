@@ -1293,12 +1293,13 @@ let board_upload_target cmds =
 
 let board_files (m : Model.t) =
   match m.inline_modal with
-  | Some { board_draft = Model.Workspace_post attachments; _ } -> attachments.files
+  | Some { board_draft = (Model.Workspace_post attachments | Model.Attachment_conflict attachments); _ } ->
+      attachments.files
   | Some { board_draft = (Model.Direct_draft | Model.Direct_review _); _ } | None -> []
 
 let pending_board_uploads (m : Model.t) =
   match m.inline_modal with
-  | Some { board_draft = Model.Workspace_post attachments; _ } ->
+  | Some { board_draft = (Model.Workspace_post attachments | Model.Attachment_conflict attachments); _ } ->
       List.length attachments.pending_uploads
   | Some { board_draft = (Model.Direct_draft | Model.Direct_review _); _ } | None -> 0
 

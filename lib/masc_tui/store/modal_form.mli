@@ -14,7 +14,7 @@ val goal_proof_to_confirm :
 val reviewing_board : Model.inline_modal_state -> bool
 
 val takes_enter : Model.inline_modal_state -> bool
-(** A Goal with no proof and a Direct post showing its readers do not take Enter. *)
+(** A Goal without proof and a post awaiting a different key do not take Enter. *)
 
 val modal_field_value : key:string -> Model.inline_modal_state -> string
 

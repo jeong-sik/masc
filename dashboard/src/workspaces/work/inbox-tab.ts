@@ -125,7 +125,7 @@ import { ASK_OVER } from './ask-answer'
 import { InboxAsk } from './inbox-ask'
 import {
   beginInboxDecision, decisionTarget, deliverInboxReceipt, endInboxDecision, INBOX_TOOL_APPROVALS_KEY,
-  matchesToolDecision, sendingInboxDecisions, toolDecisionTarget, watchInboxReceipts,
+  inboxDecisions, inboxToolWaits, matchesToolDecision, toolDecisionTarget, watchInboxReceipts,
 } from '../../shell/inbox-decisions'
 import { useInboxSelection, useItemFocus } from './inbox-selection'
 import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../runtime/addon-asks-read'
@@ -161,24 +161,7 @@ const emptyRows: readonly never[] = []
 async function readToolApprovalWaits(signal: AbortSignal, reason: FetchReason): Promise<Result<ToolApprovalWait[], ApiError>> {
   const res = await readKeeperToolApprovals({ signal, noStore: reason === 'manual' })
   if (!res.ok) return res
-  const waits: ToolApprovalWait[] = []
-  for (const row of res.value) {
-    if (!row.toolCallId) continue
-    waits.push({
-      approvalId: row.approvalId,
-      toolCallId: row.toolCallId,
-      keeper: row.keeper,
-      tool: row.tool || 'tool',
-      argsPreview: row.args || '{}',
-      question: row.question,
-      because: row.because || null,
-      askedAt: row.askedAt,
-      timeoutSec: row.timeoutSec,
-      revision: row.revision,
-      viewerCanAnswer: row.viewerCanAnswer,
-    })
-  }
-  return ok(waits)
+  return ok(inboxToolWaits(res.value))
 }
 
 async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<KeeperAskItem[], ApiError>> {
@@ -916,11 +899,11 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [rejectReasons, setRejectReasons] = useState<Readonly<Record<string, string>>>({})
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const inFlight = sendingInboxDecisions.value
-  const sending = inFlight?.epoch === epoch ? inFlight.keys : null
+  const inFlight = inboxDecisions.value
+  const decisions = inFlight?.epoch === epoch ? inFlight.phases : null
   const pending = () => {
-    const current = sendingInboxDecisions.peek()
-    return current?.epoch === epoch ? current.keys : null
+    const current = inboxDecisions.peek()
+    return current?.epoch === epoch ? current.phases : null
   }
   /** Why a decision did not come through, by the same keys. It stays with its item until the next try. */
   const [failures, setFailures] = useState<ReadonlyMap<string | null, string>>(new Map())
@@ -1070,7 +1053,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxEntryPath(entry)),
   })
   const selectedTarget = selectedEntry && decisionTarget(selectedEntry)
-  const isDeciding = Boolean(sending?.has(selectedTarget)) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
+  const phase = decisions?.get(selectedTarget)
+  const isDeciding = phase === 'sending' || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
   const isOver = selectedEntry !== null && !isWaiting && !isDeciding
     && observations[selectedEntry.kind].kind === 'value' && problemOf(selectedEntry.kind) === null
@@ -1136,6 +1120,8 @@ export function InboxTab(props: WorkspaceViewProps) {
         : `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.`)
     } else {
       report(key, 'err', res.message)
+      // A missing receipt already started a shared, uncached read in the Shell.
+      if (res.rechecking) return
     }
     await loadInbox('manual', ['tool_approval'])
     if (res.ok) void refreshPendingHitl()
@@ -1338,7 +1324,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'schedule_failure', label: resolveCopy(SCHEDULE_FAILURE_LABEL), count: countOf('schedule_failure'), ready: shown.schedule_failure },
     { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
-  const areGateSettingsSending = Boolean(sending?.has(null))
+  const areGateSettingsSending = decisions?.get(null) === 'sending'
   const decisionPill = isDeciding || areGateSettingsSending
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
     : done !== null
@@ -1576,8 +1562,8 @@ export function InboxTab(props: WorkspaceViewProps) {
               testId="inbox-tool-args"
             />
             ${failureOf(selectedTarget)}
-            ${!isOver && sameApproval?.awaitingDecisionRead && html`<${ApprovalRecheck} />`}
-            ${!isOver && !sameApproval?.awaitingDecisionRead && html`<${TargetLockedAction}
+            ${!isOver && phase === 'rechecking' && html`<${ApprovalRecheck} />`}
+            ${!isOver && phase !== 'rechecking' && html`<${TargetLockedAction}
               target=${{
                 workspaceId: wsId,
                 keeper: selectedEntry.item.keeper,

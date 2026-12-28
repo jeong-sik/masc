@@ -29,7 +29,7 @@ import {
 import { TargetLockedAction, type TargetLockState } from '../components/primitives/target-locked-action'
 import { navigate } from '../routes/router'
 import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
-import { sendingToolDecision } from './inbox-decisions'
+import { toolDecisionPhase } from './inbox-decisions'
 import { ApprovalRecheck } from './approval-recheck'
 import {
   asksOnStage,
@@ -156,7 +156,7 @@ export function FastApprovalStrip(): ReactElement | null {
       if (!answering && event.altKey && key !== 'y' && key !== 'n') return
 
       // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
-      if (!headApproval.viewerCanAnswer || headApproval.awaitingDecisionRead) return
+      if (!headApproval.viewerCanAnswer) return
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -164,7 +164,7 @@ export function FastApprovalStrip(): ReactElement | null {
         epochLocked
         || wsLocked
         || revisionLocked
-        || sendingToolDecision(headApproval)
+        || toolDecisionPhase(headApproval) !== undefined
       ) return
 
       if (key !== 'y' && key !== 'n') return
@@ -199,7 +199,8 @@ export function FastApprovalStrip(): ReactElement | null {
   `
 
   const approvalLine = (approval: PendingApprovalItem) => {
-    const busy = sendingToolDecision(approval)
+    const phase = toolDecisionPhase(approval)
+    const busy = phase === 'sending'
     return html`
       <${TargetLockedAction}
         className="ap-fast-tla"
@@ -228,7 +229,7 @@ export function FastApprovalStrip(): ReactElement | null {
               `}
             </div>
             <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
-              ${approval.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : approval.viewerCanAnswer
+              ${phase === 'rechecking' ? html`<${ApprovalRecheck} />` : approval.viewerCanAnswer
                 ? html`
                     <button
                       type="button"

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FastApprovalStrip } from './fast-approval-strip'
+import { toolDecisionPhase } from './inbox-decisions'
 import {
   historicalIncidents,
   hitlLoading,
@@ -113,12 +114,14 @@ describe('pending approvals in the Shell', () => {
         : Response.json({ settled: false, remembered: false }))
     expect(badReceipt.ok).toBe(false)
     await vi.waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
-    expect(pendingApprovals.value).toEqual([{ ...item, awaitingDecisionRead: true }])
+    expect(pendingApprovals.value).toEqual([item])
+    expect(toolDecisionPhase(item)).toBe('rechecking')
     await refreshPendingHitl(async () => Response.json({
       data: keeperToolApprovalsData([{ ...item, keeperName: item.keeper }]),
     }), { sources: ['approvals'] })
     expect(pendingApprovals.value).toEqual([item])
 
+    expect(toolDecisionPhase(item)).toBeUndefined()
     const refused = await submitFastToolApproval(item, 'deny', async () =>
       Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 }))
     expect(refused).toMatchObject({ ok: false, tone: 'error' })
@@ -283,7 +286,8 @@ describe('pending approvals in the Shell', () => {
         source: 'approvals', severity: 'warn', detail: result.message,
       })
       await vi.waitFor(() => expect(reads).toBe(2))
-      expect(pendingApprovals.value).toEqual([{ ...item, awaitingDecisionRead: true }])
+      expect(pendingApprovals.value).toEqual([item])
+      expect(toolDecisionPhase(item)).toBe('rechecking')
       const frame = notice ? refreshPendingHitl(fetchImpl, { sources: ['approvals'] }) : undefined
       releaseRecheck()
       await vi.waitFor(() => expect(hitlLoading.value).toBe(false))

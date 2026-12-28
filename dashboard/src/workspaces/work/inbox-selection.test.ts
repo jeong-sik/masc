@@ -481,6 +481,73 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     expect(decided).toEqual(['build', 'test'])
   })
 
+  it('will not send an unconfirmed Inbox decision again while the first Shell read is still out', async () => {
+    tools = ['build', 'test']
+    await openInbox()
+    expect(pendingApprovals.value).toEqual([])
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const reading = vi.fn(async (payload: unknown) => {
+      await held
+      return json(payload)
+    })
+    answerRead = reading
+    answerDecision = () => json({ error: 'delivery failed' }, 503)
+    try {
+      await press(approve())
+      expect(reading).toHaveBeenCalledOnce()
+      expect(decided).toEqual(['build'])
+      const again = detail().querySelector<HTMLButtonElement>('.wk-btn-ok')
+      if (again) await press(again)
+      expect(decided).toEqual(['build'])
+    } finally {
+      await act(async () => { release() })
+    }
+    await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+    answerDecision = () => json({ settled: true })
+    await press(approve())
+    expect(decided).toEqual(['build', 'build'])
+  })
+
+  it('retires a stale Inbox action if a lost strip receipt is followed by an empty queue', async () => {
+    await both()
+    answerDecision = () => {
+      tools = []
+      return json({ error: 'delivery failed' }, 503)
+    }
+    await press(stripButton())
+    await vi.waitFor(() => expect(pendingApprovals.value).toEqual([]))
+    expect(heading()).toBe('build')
+    expect(over()).not.toBeNull()
+    expect(approve()).toBeNull()
+    expect(decided).toEqual(['build'])
+  })
+
+  it('uses one fresh queue read after a lost reply and keeps a different POST in flight', async () => {
+    await both()
+    const finishBuild = holdDecision()
+    await press(approve())
+    try {
+      await press(row('test'))
+      const read = vi.fn((payload: unknown) => json(payload))
+      answerRead = read
+      answerDecision = () => json({ error: 'delivery failed' }, 503)
+      await press(approve())
+      await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+      expect(read).toHaveBeenCalledOnce()
+      expect(heading()).toBe('test')
+      await press(row('build'))
+      expect(approve()?.disabled).toBe(true)
+      expect(stripButton().disabled).toBe(true)
+      expect(decided).toEqual(['build', 'test'])
+    } finally {
+      tools = ['test']
+      await finishBuild({ settled: true })
+    }
+    expect(heading()).toBe('test')
+    expect(approve()?.disabled).toBe(false)
+  })
+
   it('offers only a read in the Inbox after the strip lost its receipt and the recheck failed', async () => {
     await both()
     answerDecision = () => json({ error: 'delivery failed' }, 503)

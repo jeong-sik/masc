@@ -35,7 +35,7 @@ import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
 import { useSettled } from '../../lib/settled-press'
-import { sendingToolDecision } from '../../shell/inbox-decisions'
+import { toolDecisionPhase } from '../../shell/inbox-decisions'
 import { ApprovalRecheck } from '../../shell/approval-recheck'
 import {
   isMobileViewport,
@@ -333,7 +333,7 @@ export function KeeperChatApprovals(props: {
 
   const replaced = (row: ChatApproval) => (shownRevisions[row.id] ?? revisionOf(row)) !== revisionOf(row)
   const decide = async (row: ChatApproval, decision: Decision): Promise<boolean> => {
-    if (row.kind === 'tool' && row.item.awaitingDecisionRead) return false
+    if (row.kind === 'tool' && toolDecisionPhase(row.item) !== undefined) return false
     if (!canDecide(row) || revisionOf(row) === null || replaced(row)) return false
     if (row.kind === 'tool') return decideTool(row.item, decision)
     if (sendingRef.current.has(row.id)) return false
@@ -415,7 +415,8 @@ export function KeeperChatApprovals(props: {
           const tool = row.kind === 'tool' ? row.item.tool || row.item.toolCallId : request?.tool ?? row.item.toolName
           const input = row.kind === 'tool' ? row.item.args : request?.input ?? null
           const unreadRow = row.kind === 'gate' && request?.phase !== row.item.phase
-          const busy = row.kind === 'tool' ? sendingToolDecision(row.item) : sending.has(row.id)
+          const phase = row.kind === 'tool' ? toolDecisionPhase(row.item) : undefined
+          const busy = row.kind === 'tool' ? phase === 'sending' : sending.has(row.id)
           const hint = answers === row.id && !mobile
           return html`
             <li
@@ -446,7 +447,7 @@ export function KeeperChatApprovals(props: {
                       ${row.askedAt !== null && html`<${WaitedFor} askedAt=${row.askedAt} />`}
                     </div>
                     <div className="ap-fast-actions">
-                      ${row.kind === 'tool' && row.item.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : revision === null || canDecide(row) ? html`
+                      ${phase === 'rechecking' ? html`<${ApprovalRecheck} />` : revision === null || canDecide(row) ? html`
                         <button
                           type="button"
                           className="btn-primary ap-fast-btn"

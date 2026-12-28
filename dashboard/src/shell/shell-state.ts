@@ -37,8 +37,9 @@ import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../workspaces/runti
 import { awaitingGoals, inboxGoalsRead, type AwaitingGoal } from '../workspaces/work/inbox-goals'
 import type { ToolApprovalWait } from '../workspaces/work/types'
 import {
-  beginInboxDecision, deliverInboxReceipt, endInboxDecision, INBOX_TOOL_APPROVALS_KEY,
-  lastInboxRequest, matchesToolDecision, sendingInboxDecisions, toolDecisionTarget,
+  awaitToolRead, beginInboxDecision, checkingToolDecisions, deliverInboxReceipt, endInboxDecision,
+  finishToolReads, INBOX_TOOL_APPROVALS_KEY, inboxDecisions, inboxToolWaits, lastInboxRequest,
+  matchesToolDecision, toolDecisionPhase, toolDecisionTarget,
 } from './inbox-decisions'
 import type {
   ShellStateHostDiskQuery,
@@ -1004,8 +1005,6 @@ export function openConnectionPanel(): void {
 
 export interface PendingApprovalItem {
   readonly approvalId: string
-  /** Only on the last displayed copy. A fresh queue reply replaces the whole row. */
-  readonly awaitingDecisionRead?: true
   readonly keeper: string
   readonly toolCallId: string
   readonly tool: string
@@ -1369,8 +1368,17 @@ function fetchSingleHitlSource(
           acceptHitlAnswer('approvals')
           clearHitlIncident('approvals')
           pendingApprovals.value = pendingApprovalsOf(approvalsRes.value, workspaceId)
+          if (checkingToolDecisions(startEpoch)) {
+            // Recheck superseded any older Shell read. The same result retires
+            // stale Inbox actions without treating a missing row as a receipt.
+            resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
+            finishToolReads(startEpoch)
+          }
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
+          if (checkingToolDecisions(startEpoch)) {
+            resourceCache.rejectFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, approvalsRes.error)
+          }
           recordHitlReadFailure('approvals', 'Tool approval queue', approvalsRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
@@ -1574,7 +1582,7 @@ function runHitlSource(
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
 
-  const checkingDecision = key === 'approvals' && pendingApprovals.peek().some(row => row.awaitingDecisionRead)
+  const checkingDecision = key === 'approvals' && checkingToolDecisions(startEpoch)
   if (checkingDecision) setHitlSourceState('approvals', { kind: 'unread' })
 
   const isCurrent = (): boolean =>
@@ -1689,7 +1697,7 @@ export function recheckToolApprovals(fetchImpl?: typeof fetch): void {
 
 type ToolDecisionResult =
   | { readonly ok: true; readonly message: string; readonly settled: boolean }
-  | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error' }
+  | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error'; readonly rechecking?: boolean }
 
 export function submitFastToolApproval(item: PendingApprovalItem, decision: 'approve' | 'deny', fetchImpl?: typeof fetch) {
   return submitToolDecision(item, decision, 'shell', fetchImpl)
@@ -1714,7 +1722,7 @@ async function submitToolDecision(
   const current = pendingApprovals.peek().find(sameRequest)
   // The Inbox reads its own queue. The strip and chat must still be showing an answerable Shell row.
   if (item.workspaceId !== activeWorkspaceId.peek() || (source === 'shell' && !current)
-      || current?.awaitingDecisionRead || current?.viewerCanAnswer === false) {
+      || toolDecisionPhase(item) === 'rechecking' || current?.viewerCanAnswer === false) {
     return { ok: false, message: '목록에서 승인 요청을 다시 확인하세요.', tone: 'warning' }
   }
   const startEpoch = currentSessionEpoch()
@@ -1753,12 +1761,10 @@ async function submitToolDecision(
         detail: message,
       })
       if (unconfirmed) batch(() => {
-        pendingApprovals.value = pendingApprovals.peek().map(row =>
-          sameRequest(row) ? { ...row, awaitingDecisionRead: true } : row,
-        )
+        awaitToolRead(startEpoch, target)
         recheckToolApprovals(fetchImpl)
       })
-      return { ok: false, message, tone: unconfirmed ? 'warning' : 'error' }
+      return { ok: false, message, tone: unconfirmed ? 'warning' : 'error', rechecking: unconfirmed }
     }
     batch(() => {
       pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
@@ -1947,7 +1953,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     batch(() => {
       const overlay = activeOverlay.peek()
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
-      sendingInboxDecisions.value = null
+      inboxDecisions.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
@@ -2044,7 +2050,7 @@ export function resetShellStateForTests(): void {
     resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
-    sendingInboxDecisions.value = null
+    inboxDecisions.value = null
     asksOnStage.value = null
     askProgress.value = null
     recordedAsks.value = new Set()

@@ -2020,6 +2020,60 @@ describe('a new post', () => {
     ])
     expect(board.variablesOf(direct)).toEqual([{ input: { ...text, confirmedTargets: board.directRecipients, hearth: null } }])
     expect(board.variablesOf(creation)).toEqual([])
+    press(list().getByText(text.title))
+    await post().findByText('west-checker (@kp-west)')
+    expect(list().getByTitle('@alice, @bob, west-checker (@kp-west)')).toBeTruthy()
+    expect(board.variablesOf(roster)).toHaveLength(1)
+    expect(board.posts[0]).toMatchObject(text)
+  })
+
+  it('uses one requested lookup across saved posts and forgets the names on account change', async () => {
+    const directPost = (id: string, targets: string[]) => fakePost(id, {
+      visibility: 'DIRECT', audience: { __typename: 'BoardAudienceTargets', targets },
+    })
+    openBoard([directPost('one', [east.engineName, west.keeperId]), directPost('two', [west.engineName])])
+    board.personalKeepers = [east, west]
+    await post().findByText('Body of one')
+    expect(board.variablesOf(roster)).toEqual([])
+    const lookup = () => post().getByRole('button', { name: '내 Keeper 이름 확인' })
+    press(lookup())
+    await post().findByText('east-checker (@kp-east)')
+    expect(post().getByText('@west-checker')).toBeTruthy()
+    expect(list().getByTitle('east-checker (@kp-east), @west-checker').textContent).toBe('east-checker +1')
+    press(list().getByText('Title of two'))
+    await post().findByText('Body of two')
+    expect(post().getByText('west-checker (@kp-west)')).toBeTruthy()
+    expect(board.variablesOf(roster)).toHaveLength(1)
+    board.personalKeepers = [{ ...east, engineName: 'kp-other' }]
+    act(() => {
+      authSession.value = makeSignedInSession({ accountId: 'another-owner' })
+      bumpSessionEpoch()
+    })
+    await post().findByText('Body of one')
+    expect(post().getByText('@kp-east')).toBeTruthy()
+    expect(list().queryByTitle('west-checker (@kp-west)')).toBeNull()
+    press(lookup())
+    await post().findByText('내 Keeper와 일치하는 주소가 없습니다.')
+    expect(board.variablesOf(roster)).toHaveLength(2)
+    expect(post().getByText('@kp-east')).toBeTruthy()
+    expect(board.variablesOf(direct)).toEqual([])
+  })
+
+  it('keeps the stored address on a failed lookup and can retry without opening a composer', async () => {
+    openBoard([fakePost('saved', {
+      visibility: 'DIRECT', audience: { __typename: 'BoardAudienceTargets', targets: [east.engineName] },
+    })])
+    await post().findByText('Body of saved')
+    board.personalKeepers = [east]
+    board.instead.set(roster, failing)
+    press(post().getByRole('button', { name: '내 Keeper 이름 확인' }))
+    const retry = await post().findByRole('button', { name: '내 Keeper 이름 다시 확인' })
+    expect(post().getByText('@kp-east')).toBeTruthy()
+    board.instead.delete(roster)
+    press(retry)
+    await post().findByText('east-checker (@kp-east)')
+    expect(board.variablesOf(roster)).toHaveLength(2)
+    expect(board.variablesOf(direct)).toEqual([])
   })
 
   it('keeps a selection through a refused preview and reopening but leaves it out of a workspace post', async () => {

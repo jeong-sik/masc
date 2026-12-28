@@ -13,6 +13,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
+import { checkInboxReturn } from './theme-inbox-reopen.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -134,15 +135,38 @@ async function checkScheduleReturn(page) {
   }
 }
 
+// This branch checks both the passing gallery and the error cleanup contract.
+async function checkRejectedQuestionPicture(browser) {
+  const before = browser.contexts().length
+  const fault = new Error('one failed screenshot')
+  const count = { pages: 0, captures: 0, closed: 0 }
+  const failing = {
+    async newPage(options) {
+      const page = await browser.newPage(options)
+      count.pages++
+      return {
+        setContent: html => page.setContent(html),
+        locator: selector => page.locator(selector),
+        async screenshot() { count.captures++; throw fault },
+        async close() { await page.close(); count.closed++ },
+      }
+    },
+  }
+  await assert.rejects(drawQuestionSheets(failing), error => error === fault)
+  assert.deepEqual(count, { pages: 1, captures: 1, closed: 1 })
+  assert.equal(browser.contexts().length, before)
+  console.info('design question capture failure propagated and the page closed', JSON.stringify(count))
+}
+
 function recordFailure(journey, stage, error) {
   const failure = [engine.name(), stage, journey, error instanceof Error ? error.stack : String(error)].join(' ')
   console.error(failure)
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets } = {}) {
-  const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+async function scenario(origin, mobile, journey, { route, sheets, size = mobile ? 'phone' : 'desktop' } = {}) {
+  const viewport = size === 'compact' ? { width: 320, height: 720 }
+    : mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
@@ -180,6 +204,10 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
       })
     }
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
+    if (journey.startsWith('inbox-')) {
+      const [, kind, step] = journey.split('-')
+      return await checkInboxReturn({ page, origin, size, directory, capture, kind, late: step === 'late', quickFirst: step === 'quick', lost: step === 'lost' })
+    }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
@@ -369,6 +397,16 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
+  await checkRejectedQuestionPicture(browser)
+  for (const journey of ['inbox-tool', 'inbox-tool-quick', 'inbox-tool-lost', 'inbox-gate', 'inbox-goal', 'inbox-tool-late', 'inbox-gate-late']) {
+    for (const size of journey === 'inbox-tool-quick' ? ['desktop'] : ['desktop', 'phone', 'compact']) {
+      try {
+        await scenario(origin, size !== 'desktop', journey, { size })
+      } catch (error) {
+        recordFailure(journey, size, error)
+      }
+    }
+  }
   for (const journey of ['approval-notice', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets

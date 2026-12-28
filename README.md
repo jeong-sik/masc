@@ -131,8 +131,42 @@ minutes.
 | Connect model accounts and arrange model orders | **Models** |
 | Edit workspace defaults and tracked repositories | **Settings → Git repositories** |
 | Manage personal model connections and access tokens | **Account** |
+| [Change the theme or share a palette](#themes-and-palettes) | **Theme** in the top bar |
 
 Press **⌘K** or **Ctrl+K** to jump to any screen.
+
+### Themes and palettes
+
+Open **Theme** (the palette icon) in the top bar. Your browser remembers
+your choice. You can keep **Still landscape** on the dashboard and use
+**Chat picture → Midnight Lodge** to look into a failed Keeper turn.
+Choose **Dashboard theme** in that chat to follow the dashboard again.
+
+<p align="center">
+  <img src="dashboard/src/styles/looks/quiet/panorama.svg" width="32%" alt="Still landscape, sunrise over misty green hills">
+  <img src="dashboard/src/styles/looks/dusk/panorama.svg" width="32%" alt="Afterglow, a crescent moon above a lake at dusk">
+  <img src="dashboard/src/assets/illustrations/lodge.svg" width="32%" alt="Midnight Lodge, red curtains framing a cabin in the woods">
+</p>
+
+Each picture gives you a different bookmark in a workspace Keeper chat.
+The button appears only when the chat shows a matching entry. Select it
+to jump there without losing your draft.
+
+- **Still landscape** takes you to the last message from you or the Keeper.
+- **Afterglow** finds a pending or streaming reply.
+- **Midnight Lodge** finds the latest error, retry, or interrupted connection.
+
+To keep the artwork and change the colors, open **Theme → My palettes → Create palette**.
+Give it a name and a unique ID, choose a base theme, and preview the background,
+panel, text, accent, and button colors.
+
+- **Save and apply** keeps the palette in this browser.
+- **Download JSON** lets you share it without changing your theme. The recipient
+  opens the file under **My palettes → Import palette**.
+- **Download schema** gives you the [file format and examples](dashboard/CSS-ARCHITECTURE.md#palette-files) for your editor.
+
+**Building a plug-in?** Shared cards and buttons follow the theme automatically.
+For custom elements and HTML previews, see the [plug-in styling guide](dashboard/CSS-ARCHITECTURE.md#styling-a-plug-in).
 
 ## Models
 
@@ -512,6 +546,7 @@ persistent server with `masc_keeper_down`.
 |---|---|
 | Install, upgrade, or recover a workspace | [Installation](docs/INSTALL.md) |
 | Sign in to the dashboard, TUI, or an MCP client | [Signing in](docs/guides/sign-in.md) |
+| Customize the dashboard or terminal | [Dashboard themes (Korean)](dashboard/docs/themes.md) · [Adding a picture](dashboard/CSS-ARCHITECTURE.md#adding-a-picture) · [TUI themes](docs/TUI-THEMES.md) |
 | Run multi-account workspaces with personal subscriptions | [Account server setup](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) · [MCP of a person](docs/guides/account-server-mcp.md) |
 | Learn the terminal interface | [TUI guide](docs/TUI-GUIDE.md) |
 | Connect external MCP clients | [MCP templates (Korean)](docs/MCP-TEMPLATE.md) |

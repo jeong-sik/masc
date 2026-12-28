@@ -107,6 +107,9 @@ UTF-8 JSON 객체 하나에 아래 항목을 한 번씩만 넣습니다. 파일 
 - 대시보드의 공용 카드와 버튼은 테마를 따릅니다. 나중에 추가한 화면이나 Shadow DOM 안에서도
   위 CSS 변수를 읽으면 열린 채로 색이 바뀝니다. 직접 지정한 고정색은 유지됩니다.
   [플러그인 CSS 예제](../CSS-ARCHITECTURE.md#styling-a-plug-in)에서 질감과 글꼴 사용법도 볼 수 있습니다.
+- Canvas에 그린 내용은 테마가 바뀌면 색을 다시 읽고 그려야 합니다.
+  [대시보드 차트](../src/components/primitives/uplot-chart.ts)는
+  [useThemeRevision](../src/lib/use-theme-revision.ts)으로 변경을 감지합니다.
 - [HTML 문서 미리보기](../../skills/html-artifact-design/SKILL.md)에서는
   `<html data-masc-foundation="on" data-masc-surfaces>`를 쓰면
   `.masc-card`와 `.masc-action`에 카드 질감과 버튼 색이 적용됩니다.
@@ -114,7 +117,7 @@ UTF-8 JSON 객체 하나에 아래 항목을 한 번씩만 넣습니다. 파일 
 - 별도 웹페이지, 일반 iframe, [터미널](../../docs/TUI-THEMES.md)은 각자의 설정을 씁니다.
   팔레트 파일로 CSS, 스크립트, 외부 이미지나 경로를 등록할 수 없습니다.
   대화의 **전체 테마**는 바탕 그림의 바로가기를 따릅니다.
-  [새 그림 추가](../CSS-ARCHITECTURE.md)와 대화에서 찾을 기록의 정의는 대시보드 소스에서 관리합니다.
+  [새 그림 추가와 대화에서 찾을 기록](../CSS-ARCHITECTURE.md#adding-a-picture)은 대시보드 소스에서 관리합니다.
 
 ## 워크플로의 흐름 카드
 

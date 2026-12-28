@@ -41,20 +41,42 @@ faces for the dashboard are registered in [looks/fonts.css](src/styles/looks/fon
 Each theme can use the files in `src/assets/fonts/` even when another theme
 is removed.
 
-To add an illustration, register its name, search terms and light or dark
-base in [appearance-names.ts](src/lib/appearance-names.ts). In `looks/index.css`
-import its stylesheet and bind the same panorama to the sample and the
-selected theme. The panorama fills a wide sample and the phone header.
-Draw it three times as wide as it is tall.
-The separate vignette fits the space left below the desktop navigation.
-Keep any entrance effect in the motion stylesheet so reduced motion applies
-to samples and the selected theme together.
+## Adding a picture
 
-[Palette v1](docs/themes.md#팔레트-제작-규격-v1) is a data format. The palette
-maker offers a JSON Schema and two working examples from
-[the same definitions used for import](src/lib/palette-format.ts). The
-draft and the installed theme use the same mapping in `looks/palettes.css`.
-Only saving or importing makes a theme available to other views.
+To change the interface colours around an existing picture, [create a palette](#palette-files).
+To ship a new illustration with the dashboard, follow the path used by
+[Still landscape](src/styles/looks/quiet/).
+
+1. Add the ID and both display names to [picture-names.ts](src/lib/picture-names.ts).
+   The dashboard lists its pictures in that order. Reference the shared
+   name in [appearance-names.ts](src/lib/appearance-names.ts) and supply the
+   search terms and light or dark scheme. Lanes has its own catalogue.
+2. Import the theme stylesheet in [looks/index.css](src/styles/looks/index.css).
+   Bind the artwork to the selected theme, the picker sample and
+   `data-illustration`. The panorama is three times as wide as it is tall
+   and fills the sample and phone header. The vignette fits below the desktop
+   navigation. Keep entrance effects in [motion.css](src/styles/looks/motion.css)
+   so the samples and selected theme both respect reduced motion.
+3. Style the chat preview and conversation in
+   [keeper-chat-pictures.css](src/workspaces/keepers/keeper-chat-pictures.css).
+   Map the picture to a bookmark topic in [chat-topics.ts](src/workspaces/keepers/chat-topics.ts).
+   [Workspace chats](src/workspaces/keepers/chat-landmarks.ts) and
+   [personal chats](src/workspaces/keepers/personal-chat-landmarks.ts)
+   find their own destinations in the records they display.
+
+## Palette files
+
+Open **Theme → My palettes → Create palette**. **Download JSON** saves a
+palette that another browser can import. **Download schema** gives your
+editor a JSON Schema with the available bases and two examples. Associate
+the schema with your files in the editor settings. Adding a `$schema` field
+to the palette itself makes the import fail.
+
+[Palette v1](docs/themes.md#팔레트-제작-규격-v1) uses the
+[same definitions for the schema and import](src/lib/palette-format.ts).
+Import also checks contrast against both the background and the panel.
+The preview and the installed theme share [the same colour mapping](src/styles/looks/palettes.css).
+Only saving or importing makes a palette available to other views.
 
 Local palettes are stored under a separate key per ID.
 Tabs share the files and selection through the browser’s storage events.
@@ -90,6 +112,10 @@ the centre is clear or `var(--look-watermark, var(--bg-1))` behind text.
 Keep the fallbacks for colour-only themes and high contrast. A separate
 iframe document owns its styles. A plug-in can mount after a theme change
 and unmount without registering a theme or changing user preferences.
+
+If a component draws pixels on a canvas, read the colours again and redraw
+when the theme changes. The [dashboard chart](src/components/primitives/uplot-chart.ts)
+uses [useThemeRevision](src/lib/use-theme-revision.ts) for this.
 
 A sandboxed HTML artifact can opt in to shared surfaces with
 `<html data-masc-foundation="on" data-masc-surfaces>`. The spelling

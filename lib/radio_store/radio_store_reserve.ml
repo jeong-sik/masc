@@ -22,12 +22,6 @@ type take = {
 
 type stock = { takes : take list; unreadable : int }
 
-let matches (row : Tracks.kept) (copy : Copy.recording) =
-  (* The catalog and the approved revision each check the source
-     against the typed id on input. *)
-  row.id = copy.track && String.equal row.about.de_artist copy.artist &&
-  String.equal row.about.de_title copy.title && Int.equal row.about.de_seconds copy.seconds
-
 let hearing ~before (script : Script.kept) (track : Tracks.kept) (review : Script.review)
     (intro : Piece.kept) (song : Piece.kept) (copy : Copy.song) =
   match intro.started_at, intro.ends_at, song.started_at, song.ends_at with
@@ -43,7 +37,7 @@ let hearing ~before (script : Script.kept) (track : Tracks.kept) (review : Scrip
       let cleared = Laws.reviewed_intro script.script review.by decision introduction in
       let full = Laws.full_hearing introduction left first stop length before in
       let note = Option.equal String.equal song.piece.pc_words copy.listen_for in
-      if Laws.reusable cleared full (matches track copy.recording) note then
+      if Laws.reusable cleared full (Copy.matches track copy.recording) note then
         Ok (Some { channel = script.channel; recording = copy.recording;
                    listen_for = copy.listen_for; heard; script = script.script.sc_id;
                    revision = script.version.revision })

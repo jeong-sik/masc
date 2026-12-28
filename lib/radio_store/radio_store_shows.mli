@@ -17,6 +17,19 @@ val at :
 (** The hosted show that starts exactly then. [current] means the
     settings still load. A substitute's booking is part of the identity. *)
 
+type prepared = private { occurrence : t; note : Radio_store_briefs.note }
+
+val prepared :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_store_presenters.t ->
+  current:bool -> host:string -> (prepared option, string) result
+(** The latest note of the given host's exact occurrence, including
+    a substitute's booking. Call in the script's station transaction. *)
+
+val cited :
+  prepared -> rights:Radio_store_excerpt.rights option -> string ->
+  (Radio_store_briefs.passage option, string) result
+(** A changed revision, permission or reference cannot supply a passage. *)
+
 val editor_line :
   Radio_station.Config.t -> outputs:string list -> string option -> ((string * string) option, string) result
 (** The assigned newsroom member and their installed private desk. *)

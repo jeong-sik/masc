@@ -11,6 +11,18 @@ type recording = {
   seconds : int;
 }
 
+let matches (row : Radio_store_tracks.kept) (copy : recording) =
+  (* Both id parsers check the source. A catalogue edit must not
+     change the identity of an already submitted recording. *)
+  row.id = copy.track && String.equal row.about.de_artist copy.artist &&
+  String.equal row.about.de_title copy.title && Int.equal row.about.de_seconds copy.seconds
+
+let in_catalog db (recording : recording) =
+  let+ song = Radio_store_tracks.find db recording.track in
+  match song with
+  | Some row when matches row recording -> Some row
+  | Some _ | None -> None
+
 type reflection = {
   heard : string;
   observation : string;

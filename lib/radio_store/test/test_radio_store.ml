@@ -701,6 +701,74 @@ let test_guest_playout_order db =
   check "no preview after removal from the queue" "guest" first first [] [];
   check "another guest cannot see the queued exchange" "other" queue first [] []
 
+let test_submitted_recording db =
+  let module Copy = Radio_store.Copy in
+  let id, _ = Radio_card_cases.add db 9 in
+  let track = ok (Radio_station.Track.of_string id) in
+  let original : Copy.recording = { track; artist = "Guest"; title = "Example 9"; seconds = 120 } in
+  let present label expected recording =
+    Alcotest.(check bool) label expected (Option.is_some (ok (Copy.in_catalog db recording))) in
+  present "the recording submitted by the author" true original;
+  present "another performer" false { original with artist = "Other" };
+  present "another title" false { original with title = "Other" };
+  Radio_card_cases.change db "UPDATE tracks SET seconds=121 WHERE id=?" [ Db.text id ];
+  present "same ID, different duration" false original;
+  let revised = { original with seconds = 121 } in
+  present "the revised submission" true revised;
+  Radio_card_cases.change db "DELETE FROM tracks WHERE id=?" [ Db.text id ];
+  present "no longer in the catalogue" false revised
+
+let test_script_citation db =
+  let module Briefs = Radio_store.Briefs in
+  let module Excerpt = Radio_store.Excerpt in
+  let module Shows = Radio_store.Shows in
+  let module Editor = Radio_editor_cases in
+  let require = Radio_desk_fixture.require in
+  let station = Editor.station () in
+  let channel = Radio_recipient_cases.main station in
+  let start = Editor.next_start in
+  let publisher : Excerpt.publisher = { channel_url = "https://example.org/channel"; credit = "Desk" } in
+  let rights : Excerpt.rights = { publishers = [ "example.org", publisher ]; for_listeners = true } in
+  let today = ok (Radio_store.Date.at station.zone start) in
+  let fields = `Assoc [
+      "video_id", `String "example0001"; "published_on", `String (Radio_store.Date.to_string today);
+      "transcript_url", `String "https://example.org/transcript";
+      "corroboration_url", `String "https://example.net/report";
+      "before", `String "Before"; "passage", `String "Report"; "after", `String "After";
+      "start_ms", `Int 1000; "end_ms", `Int 2000; "duration_ms", `Int 3000 ] in
+  let excerpt =
+    match Result.bind (Excerpt.request rights ~today fields)
+            (Excerpt.confirmed ~channel:(Some publisher.channel_url)) with
+    | Ok item -> item
+    | Error _ -> Alcotest.fail "the station must accept the two-source excerpt" in
+  let save words =
+    Editor.save ~author:Editor.editor db station start
+      (Briefs.Write { words; songs_first = None; sources = Briefs.Unchanged; excerpt = Some excerpt }) in
+  let read ~host ~current =
+    ok (Database.snapshot db (fun file ->
+      let open Result.Syntax in
+      let* place = Radio_store.Presenters.now file station channel ~at:(float_of_int start) in
+      Shows.prepared file station place ~current ~host)) in
+  let latest () = require "assigned host's preparation" (read ~host:"rin" ~current:true) in
+  save "Opening";
+  Alcotest.(check bool) "another host" true (Option.is_none (read ~host:"other" ~current:true));
+  Alcotest.(check bool) "stale station settings" true (Option.is_none (read ~host:"rin" ~current:false));
+  let first = latest () in
+  let slot = first.occurrence.slot in
+  let page = ok (Briefs.preparation slot ~rights:(Some rights) (ok (Briefs.notes db slot)))
+             |> require "the editor published a preparation" in
+  let id = Editor.text "id" (Yojson.Safe.Util.member "excerpt" page) in
+  let cite prepared rights = ok (Shows.cited prepared ~rights:(Some rights) id) in
+  let passage = require "the script points to the displayed excerpt" (cite first rights) in
+  Alcotest.(check string) "credited editor" "editor" passage.prepared_by;
+  Alcotest.(check string) "cited words" excerpt.passage passage.item.passage;
+  Alcotest.(check bool) "rights withdrawn" true (Option.is_none (cite first Excerpt.none));
+  save "Revised opening";
+  let second = latest () in
+  Alcotest.(check string) "latest copy" "Revised opening" second.note.words;
+  Alcotest.(check bool) "the same excerpt in a new revision needs a new citation" true
+    (Option.is_none (cite second rights))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   let station name test = case name (fun ~state ~file:_ -> using state test) in
@@ -777,6 +845,8 @@ let () =
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
+      "script material", [ station "the submission still matches the recording" test_submitted_recording;
+                           station "a citation belongs to one authorised revision" test_script_citation ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;

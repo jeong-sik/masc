@@ -21,6 +21,7 @@ function controls(host) {
       <label>코드 이름<input data-gp-chord="name" placeholder="Dm7 또는 G/B" autocomplete="off"></label>
       <label hidden>읽지 못한 운지 교체 허용<input type="checkbox" data-gp-chord="replace"></label>
       <button type="button" data-gp-chord="search">운지 찾기</button>
+      <button type="button" data-gp-chord="preview" disabled>운지 듣기</button>
       <button type="button" class="ms-primary" data-gp-chord="save">이 박에 적용</button>
       <button type="button" data-gp-chord="remove">이 박에서 지우기</button>
       <p>연주할 음표는 그대로 두고 기호만 바꿉니다.</p>
@@ -213,6 +214,7 @@ function diagramEditor(ui, instrument, beat, initial) {
 
   function draw() {
     const { notes, symbol, bass, omitted } = shape
+    ui.preview.disabled = !notes.length
     const first = ui.first.valueAsNumber
     let groups = []
     ui.save.disabled = !ready(ui)
@@ -286,6 +288,7 @@ function diagramEditor(ui, instrument, beat, initial) {
   const visibility = () => ({ showName: ui.showName.checked, showDiagram: ui.showDiagram.checked,
     showFingering: ui.showFingering.checked })
   return {
+    pitches: () => shape.notes.map(n => n.pitch),
     value: () => shape.notes.length
       ? { strings: strings(), fingers: [...fingers], firstFret: ui.first.valueAsNumber, ...visibility() } : {},
     read: () => ({
@@ -355,8 +358,11 @@ export function chordTools(context) {
     ui.replace.parentElement.hidden = !beat.chord?.strings.length
   }
   ui.find.hidden = ui.diagram.hidden = ui.search.hidden = !instrument
-  if (instrument) diagram = diagramEditor(ui, instrument, beat, initial)
-  else {
+  ui.preview.hidden = !instrument || !context.previewVoicing
+  if (instrument) {
+    diagram = diagramEditor(ui, instrument, beat, initial)
+    ui.preview.onclick = () => context.previewVoicing?.(diagram.pitches())
+  } else {
     ui.replace.onchange = ui.name.oninput = () => { ui.save.disabled = !ready(ui) }
     ui.name.oninput()
   }

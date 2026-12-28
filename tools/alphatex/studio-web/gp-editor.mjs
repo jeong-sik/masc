@@ -13,7 +13,7 @@ import { showDiagrams } from './gp-scale-panel.mjs'
 import { pendingLyrics } from './gp-lyrics-panel.mjs'
 import { pendingTuning } from './gp-tuning-panel.mjs'
 import { compositionAudition } from './composition-audition.mjs'
-import { writtenNote } from './gp-composition-audition.mjs'
+import { writtenChord, writtenNote } from './gp-composition-audition.mjs'
 import { writtenMusic } from './gp-composition.mjs'
 import { pendingDiagrams } from './gp-diagram-drafts.mjs'
 import { pendingPerformance } from './gp-performance-panel.mjs'
@@ -165,16 +165,21 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     },
   })
   const stop = rehearsal.stop
-  function previewString(pitch) {
-    if (!active() || pending || !selected() || page !== 'transpose') return
+  const previewString = pitch => previewPitches('transpose', [pitch])
+  const previewVoicing = pitches => previewPitches('chord', pitches)
+  function previewPitches(panel, pitches) {
+    if (!active() || pending || !selected() || page !== panel) return
     const snapshot = archive.current, at = pos
     try {
       const state = writtenMusic(snapshot).state(at)
+      const notes = pitches.map(pitch => ({ pitch, velocity: state.entry.velocity }))
       stringPlayer.listen(() => {
-        if (!active() || archive.current !== snapshot || pos !== at || page !== 'transpose' || ui.inspector.hidden)
-          throw new Error('조율을 미리 듣던 위치가 바뀌었습니다.')
-        return writtenNote(snapshot, at, { pitch, tick: state.entry.tick }, state, archive)
-      }, '개방현 미리 듣는 중')
+        if (!active() || archive.current !== snapshot || pos !== at || page !== panel || ui.inspector.hidden)
+          throw new Error('미리 듣던 위치가 바뀌었습니다.')
+        const tick = state.entry.tick
+        return panel === 'chord' ? writtenChord(snapshot, at, { notes, tick }, state, archive)
+          : writtenNote(snapshot, at, { pitch: pitches[0], tick }, state, archive)
+      }, panel === 'chord' ? '코드 운지 미리 듣는 중' : '개방현 미리 듣는 중')
     } catch (error) { fail(error) }
   }
   function fail(error) {
@@ -276,7 +281,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (page === 'view') return screen.draw(ui.tools)
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
-    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix, previewString })
+    gpInspector(ui.tools, page, archive.current, pos, apply, {
+      engine, zip, stringCursor: entry.state().string, live: mix, previewString, previewVoicing,
+    })
   }
   function clear() {
     if (pending || !selected()) return false

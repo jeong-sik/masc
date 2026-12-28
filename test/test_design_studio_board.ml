@@ -566,11 +566,15 @@ let private_flows ~sw folder =
   let save previous flow =
     let result = confirms Call.May_change run Argument_shape.anything "save_flow" (change previous flow) in
     get "revision" result in
-  let refused fields =
-    let status, _, does_ = operates run (action "save_flow" fields) in
+  let refused ?(at = run) fields =
+    let status, _, does_ = operates at (action "save_flow" fields) in
     check "rejected" "failed_before_effect" status;
     is "no effect" true (does_ = Some Call.Reads_only) in
   let first = body 2 words and second = body 2 "가격은 이미 나옵니다" in
+  let narrow = start ~sw ~max_reply_bytes:1_000 folder in
+  let oversized = change 0 (body 2 (String.make 1_000 'a')) in
+  refused ~at:narrow oversized;
+  is "a Keeper cannot store an unreadable flow either" true (call narrow "design_flow" oversized).refused;
   refused (change 0 (body 3 words));
   refused (change 0 (`Assoc [ "format", string "other" ]));
   is "new" true (save 0 first = `Int 1);
@@ -600,6 +604,18 @@ let private_flows ~sw folder =
     reads again Argument_shape.anything "flow"
       (show [ "draft", `Int 1; "name", string name; "revision", `Int revision ]) |> get "flow" in
   is "both revisions survive restart" true (one 1 = first && one 2 = second);
+  (* Read an old page as a collaborator saves another revision. *)
+  let write previous =
+    is "new revision" true (save previous (body 2 (string_of_int previous)) = `Int (previous + 1)) in
+  let history = 25 in
+  for previous = 2 to history - 1 do write previous done;
+  let read_page extra = reads again Argument_shape.anything "flows" (show (("draft", `Int 1) :: extra)) in
+  let latest = read_page [] in
+  write history;
+  let older = read_page [ "before", get "next_before" latest ] in
+  let listed result = list_of (get "entries" result) |> List.map (get "revision") in
+  is "concurrent save does not shift older rows" true
+    (listed latest @ listed older = List.init history (fun i -> `Int (history - i)));
   let public = does again "design_release" [ "draft", string "slow-bread/1" ] in
   List.iter (fun (_, bytes) -> is "no comments in release" false
       (String_util.contains_substring bytes words)) public.files;

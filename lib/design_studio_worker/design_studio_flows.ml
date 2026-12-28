@@ -127,14 +127,25 @@ let save store ~keeper ~now ~fits { previous; flow } =
                   (args @ [ Store.number revision; Store.json contents; Store.text_or_null keeper; Store.real now ]) in
               Saved revision)
 
-let index db ~design ~draft =
-  let+ entries = Store.rows db
-      "SELECT name, revision FROM flows WHERE design = ? AND draft = ? ORDER BY seq DESC"
-      [ Store.text design; Store.number draft ] (fun row ->
-        let* name = Store.text_at row 0 in
-        let+ revision = Store.number_at row 1 in
-        `Assoc [ "name", `String name; "revision", `Int revision ]) in
-  `Assoc [ "entries", `List entries ]
+let index db ~design ~draft ~before ~at_once ~fits =
+  let+ rows = Store.rows db
+      "SELECT seq, name, revision FROM flows WHERE design = ? AND draft = ? AND seq < ? \
+       ORDER BY seq DESC LIMIT ?"
+      [ Store.text design; Store.number draft; Store.number (Option.value before ~default:max_int);
+        Store.number (at_once + 1) ] (fun row ->
+        let* seq = Store.number_at row 0 in
+        let* name = Store.text_at row 1 in
+        let+ revision = Store.number_at row 2 in
+        seq, `Assoc [ "name", `String name; "revision", `Int revision ]) in
+  let total = List.length rows in
+  let rec page count =
+    let entries = List.take count rows in
+    let next = match List.rev entries with
+      | (seq, _) :: _ when count < total -> [ "next_before", `Int seq ]
+      | [] | _ :: _ -> [] in
+    let result = `Assoc (("entries", `List (List.map snd entries)) :: next) in
+    if count > 1 && not (fits result) then page (count / 2) else result in
+  page (min at_once total)
 
 let version ~design ~draft row =
   let* name = Store.text_at row 0 in

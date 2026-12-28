@@ -31,6 +31,218 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+// Exercise the signed-in product in both phases of each isolated installation.
+async function subBoards(csrfToken) {
+  const calls = { create: 0, post: 0, errors: 0, rateLimited: 0 }
+  const begin = label => {
+    stage = check = 'sub-board-' + label
+    receipt.subBoardCalls = calls
+    writeFileSync(output + '/sub-board-' + phase + '-progress.json', JSON.stringify({
+      stage, calls, checks: receipt.checks.filter(name => name.startsWith('sub-board-')),
+    }))
+  }
+  const done = id => receipt.checks.push('sub-board-' + id)
+  const target = origin + '/graphql'
+  const create = 'BoardSubBoardCreateMutation'
+  const matches = (request, name) => request.method() === 'POST' && request.url() === target
+    && request.postDataJSON()?.operationName === name
+  page.on('request', req => {
+    if (matches(req, create)) calls.create++
+    if (matches(req, 'BoardPostComposerCreateMutation')) calls.post++
+  })
+  page.on('response', res => { if (res.status() === 429) calls.rateLimited++ })
+  page.on('pageerror', () => { calls.errors++ })
+  page.setDefaultTimeout(14500)
+  const board = origin + '/dashboard/#/knowledge/board'
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const post = page.getByLabel('게시글 상세', { exact: true })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const form = list.getByRole('form', { name: '하위 게시판 만들기' })
+  const address = form.getByLabel('짧은 이름 (주소)', { exact: true })
+  const title = '창고별 입고 수량'
+  const paragraph = '동쪽 창고에 상자 열두 개가 도착했습니다.'
+  const slug = 'warehouse-east'
+  const name = '동쪽 창고'
+  const description = '입고 내역과 검수 결과'
+  const destination = list.getByLabel('게시 위치', { exact: true })
+  const selector = list.getByLabel('Hearth', { exact: true })
+  const fill = async () => {
+    await button(list, '하위 게시판 만들기').click()
+    await form.getByLabel('게시판 제목', { exact: true }).fill(name)
+    await address.fill('Warehouse-East')
+    await form.getByLabel('설명 (선택)', { exact: true }).fill(description)
+  }
+  const read = async postId => {
+    const result = await page.evaluate(async ({ csrfToken, postId }) => {
+      const response = await fetch('/graphql', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'content-type': 'application/json', 'x-masc-csrf-token': csrfToken },
+        body: JSON.stringify({
+          query: 'query SavedWarehouse($id:String!) { boardSubBoards { __typename ... on BoardSubBoardsReady { subBoards { id slug name description postCount } } } boardPost(id:$id) { __typename ... on BoardPost { postId title body hearth } } }',
+          operationName: 'SavedWarehouse', variables: { id:postId },
+        }),
+      })
+      if (!response.ok) return { ok: false }
+      const answer = await response.json()
+      return { ok: !answer.errors?.length, data: answer.data }
+    }, { csrfToken, postId })
+    assert.equal(result.ok, true)
+    assert.equal(result.data.boardSubBoards.__typename, 'BoardSubBoardsReady')
+    assert.deepEqual(result.data.boardPost, { __typename: 'BoardPost', postId, title, body: paragraph, hearth: slug })
+    const ours = result.data.boardSubBoards.subBoards.filter(b => b.slug === slug || b.slug === 'lost-reply')
+      .sort((a,b) => a.slug.localeCompare(b.slug))
+    assert.equal(ours.length, 2)
+    assert.equal(ours[0].slug, 'lost-reply')
+    assert.equal(ours[0].postCount, 0)
+    assert.equal(ours[0].name, name)
+    assert.deepEqual(ours[1], { id: ours[1].id, slug, name, description, postCount: 1 })
+    assert.ok(ours[0].id && ours[1].id && ours[0].id !== ours[1].id)
+    return { postId, boards: ours }
+  }
+  begin(phase + '-open')
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.goto(board, { waitUntil: 'domcontentloaded' })
+  await button(list, '하위 게시판 만들기').waitFor()
+  if (phase === 'preset') {
+    begin('draft')
+    await list.getByRole('button', { name: /새 글/ }).click()
+    await list.getByRole('radio',{ name:'지정한 수신자',exact:true }).check()
+    assert.equal(await button(list,'수신자 확인').isDisabled(),true)
+    await list.getByRole('radio',{ name:'작업공간 구성원 모두',exact:true }).check()
+    done('explicit-workspace-selection-before-writing')
+    await list.getByPlaceholder('제목', { exact: true }).fill(title)
+    await destination.fill('incoming')
+    await list.getByPlaceholder(/Markdown 본문/).fill(paragraph)
+    await fill()
+    await form.getByRole('radio', {name:'나와 지정한 구성원', exact:true}).check()
+    const writers = form.getByLabel('작성할 구성원 또는 Keeper의 ID', { exact: true })
+    assert.equal(await button(form,'만들기').isDisabled(), true)
+    await writers.fill('inventory-team\ninventory-team\nkeeper-east')
+    await form.scrollIntoViewIfNeeded()
+    await capture('sub-board-writers')
+    begin('send')
+    const [created] = await Promise.all([
+      page.waitForResponse(r => matches(r.request(), create)), button(form, '만들기').click(),
+    ])
+    assert.equal(created.status(), 200)
+    assert.deepEqual(created.request().postDataJSON().variables.input.members, ['inventory-team','keeper-east'])
+    const reply = (await created.json()).data.createBoardSubBoard
+    assert.equal(reply.__typename, 'BoardSubBoard')
+    assert.equal(reply.slug, slug)
+    begin('received')
+    await button(list, '/' + slug + ' 열기').waitFor()
+    assert.equal(await destination.inputValue(), 'incoming')
+    assert.equal(await list.getByPlaceholder('제목', {exact:true}).inputValue(), title)
+    await button(list, '/' + slug + ' 열기').click()
+    begin('destination')
+    await button(list, slug + '에 게시하도록 변경').waitFor()
+    assert.equal(await destination.inputValue(), 'incoming')
+    await button(list, slug + '에 게시하도록 변경').click()
+    assert.equal(await destination.inputValue(), slug)
+    done('members-and-preserved-draft')
+    begin('publish')
+    await button(list, '게시').click()
+    await list.getByText(title, {exact:true}).click()
+    await post.getByText(paragraph, {exact:true}).waitFor()
+    const postId = await post.locator('.kn-board-reference code').getAttribute('title')
+    assert.ok(postId)
+    await capture('sub-board-posted')
+    done('published-at-selected-address')
+    begin('duplicate')
+    await fill()
+    await form.getByLabel('게시판 제목', { exact: true }).fill('다른 제목')
+    const [duplicate] = await Promise.all([
+      page.waitForResponse(r => matches(r.request(), create)), button(form, '만들기').click(),
+    ])
+    assert.equal((await duplicate.json()).data.createBoardSubBoard.__typename,'BoardWriteFailed')
+    await form.getByRole('alert').waitFor()
+    assert.equal(await address.inputValue(), 'Warehouse-East')
+    assert.equal(await form.getByLabel('게시판 제목',{exact:true}).inputValue(),'다른 제목')
+    done('duplicate-kept-input')
+    begin('lost-answer')
+    await address.fill('lost-reply')
+    await form.getByLabel('게시판 제목', { exact: true }).fill(name)
+    await form.getByRole('radio', { name:'나만',exact:true }).check()
+    let written
+    const loseReply = async route => {
+      if (!matches(route.request(), create)) return route.fallback()
+      const response = await route.fetch()
+      written = (await response.json()).data.createBoardSubBoard
+      await route.abort('failed')
+    }
+    await page.route(target, loseReply)
+    try {
+      await button(form, '만들기').click()
+      await form.getByRole('alert').filter({ hasText: '게시판이 만들어졌는지 확인하지 못했습니다' }).waitFor()
+      assert.equal(written.__typename, 'BoardSubBoard')
+      await selector.locator('option[value="lost-reply"]').waitFor({state:'attached'})
+      assert.equal(await selector.locator('option[value="warehouse-east"]').count(), 1)
+      assert.equal(await address.inputValue(), 'lost-reply')
+      await capture('sub-board-lost-reply')
+    } finally {
+      await page.unroute(target, loseReply)
+    }
+    begin('readback')
+    const result = await read(postId)
+    assert.equal(result.boards[0].id, written.id)
+    assert.equal(result.boards[1].id, reply.id)
+    assert.deepEqual(calls,{ create:3,post:1,errors:0,rateLimited:0 })
+    receipt.savedBoards = result
+    done('lost-success-readback-without-retry')
+  } else {
+    begin('restarted')
+    const saved = JSON.parse(readFileSync(output + '/preset-result.json', 'utf8')).savedBoards
+    const again = await read(saved.postId)
+    assert.deepEqual(again, saved)
+    receipt.savedBoards = again
+    done('same-board-and-post-after-restart')
+    begin('mobile')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await button(list, '하위 게시판 만들기').click()
+    await address.fill('next-shift')
+    await form.getByLabel('게시판 제목', {exact:true}).fill('다음 교대')
+    await form.getByRole('radio', {name:'나만',exact:true}).check()
+    await form.scrollIntoViewIfNeeded()
+    const fits = await form.evaluate(form => [...form.querySelectorAll('input,button,textarea')].every(control => {
+      const r = control.getBoundingClientRect()
+      return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth
+    }))
+    await capture('sub-board-mobile')
+    assert.ok(fits)
+    await button(form,'만들기').click()
+    await button(list, '/next-shift 열기').click()
+    assert.equal(await selector.inputValue(), 'next-shift')
+    done('mobile-created-and-selected')
+    begin('mobile-reopen')
+    await context.grantPermissions(['clipboard-read','clipboard-write'], { origin })
+    const namesCopied = []
+    const doCopy = async selected => {
+      await selector.selectOption(selected)
+      const copy = button(list,'게시판 짧은 이름 복사: ' + selected)
+      await copy.click()
+      await page.waitForFunction(async text => (await navigator.clipboard.readText()) === text, selected)
+      const actual = await page.evaluate(() => navigator.clipboard.readText())
+      const box = await copy.boundingBox()
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 390)
+      assert.equal(actual, selected)
+      namesCopied.push(actual)
+      await list.getByText(name, {exact:true}).first().waitFor()
+    }
+    await doCopy('lost-reply')
+    await doCopy(slug)
+    assert.equal(await selector.inputValue(), slug)
+    receipt.shortNames = namesCopied
+    await capture('sub-board-mobile-copy')
+    done('two-equal-titles-distinct-short-names-copied')
+    await list.getByText(title, {exact:true}).click()
+    await post.getByText(paragraph, {exact:true}).waitFor()
+    assert.equal(await post.locator('.kn-board-reference code').getAttribute('title'), saved.postId)
+    await capture('sub-board-mobile-post')
+    assert.deepEqual(calls,{ create:1,post:0,errors:0,rateLimited:0 })
+    done('mobile-post-survived')
+  }
+  begin(phase + '-complete')
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -352,6 +564,7 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  await subBoards(csrfToken)
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }

@@ -20,4 +20,5 @@ Extraction "radio_panel_laws.ml"
   continues reported missed_turn shows_answer on_record mention
   response_within recap_turn resume_from latest_answer reads_return
   before_question preview_for prepared_lines heard_by opens_for
-  retract cancel_question retire_answer.
+  retract cancel_question retire_answer
+  consent_for guest_route guest_options shared_reply.

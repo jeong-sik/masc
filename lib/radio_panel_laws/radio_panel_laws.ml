@@ -1078,3 +1078,36 @@ let retire_answer = function
 | Skipped -> None
 | Failed -> None
 | Cancelled -> None
+
+(** val consent_for : bool -> bool -> bool -> bool -> bool **)
+
+let consent_for accept consent words extras =
+  if accept
+  then (&&) consent words
+  else negb ((||) ((||) consent words) extras)
+
+type guest_path =
+| Reject_reply
+| File_reply
+| Record_reply
+
+(** val guest_route : bool -> bool -> bool -> guest_path **)
+
+let guest_route review preparing submit =
+  if review
+  then if (&&) preparing submit then File_reply else Reject_reply
+  else if submit then Reject_reply else Record_reply
+
+(** val guest_options :
+    bool -> bool -> bool -> bool -> bool -> bool -> bool **)
+
+let guest_options invited aside mixer share note submit =
+  (&&)
+    ((&&) ((||) invited (negb ((||) ((||) aside share) note)))
+      ((||) (negb aside) mixer))
+    ((||) (negb note) submit)
+
+(** val shared_reply : bool -> bool -> bool **)
+
+let shared_reply =
+  (&&)

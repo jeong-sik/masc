@@ -189,6 +189,10 @@ val for_delivery :
     question and audio clearance. A queue notice alone does not say
     that the recording has survived expiry or cancellation. *)
 
+val guest_wired : outputs:string list -> string -> (bool, string) result
+(** The editor and the invited guest's own panel line. The guest
+    need not have a presenter's script line. *)
+
 val wired : outputs:string list -> string -> (bool, string) result
 (** Whether the presenter and the editor both have a line for scripts.
     An empty list means the host has not reported the installed lines. *)

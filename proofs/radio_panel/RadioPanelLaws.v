@@ -1459,3 +1459,66 @@ Proof. intros []; split; intro H; try discriminate H; reflexivity. Qed.
 Theorem a_cancelled_answer_cannot_have_been_playing : forall s,
     retire_answer s = Some Cancelled <-> s = Queued.
 Proof. intros []; split; intro H; try discriminate H; reflexivity. Qed.
+
+(** An invitation fixes its own review requirement. A change of
+    programme or the start of playback cannot bypass it. *)
+Definition consent_for (accept consent words extras : bool) :=
+  if accept then consent && words else negb (consent || words || extras).
+
+Inductive guest_path := Reject_reply | File_reply | Record_reply.
+
+Definition guest_route (review preparing submit : bool) :=
+  if review then if preparing && submit then File_reply else Reject_reply
+  else if submit then Reject_reply else Record_reply.
+
+Definition guest_options (invited aside mixer share note submit : bool) :=
+  (invited || negb (aside || share || note)) &&
+  (negb aside || mixer) && (negb note || submit).
+
+Definition shared_reply (preparing share : bool) := preparing && share.
+
+Theorem a_spoken_reply_requires_words_and_consent : forall consent words extras,
+    consent_for true consent words extras = true <-> consent = true /\ words = true.
+Proof. intros. unfold consent_for. apply andb_true_iff. Qed.
+
+Theorem declining_carries_no_spoken_material : forall consent words extras,
+    consent_for false consent words extras = true <->
+    consent = false /\ words = false /\ extras = false.
+Proof.
+  intros. unfold consent_for. rewrite negb_true_iff, !orb_false_iff. tauto.
+Qed.
+
+Theorem a_private_invitation_cannot_skip_review : forall preparing submit,
+    guest_route true preparing submit <> Record_reply.
+Proof. intros [] []; discriminate. Qed.
+
+Theorem answering_late_cannot_reopen_review : forall submit,
+    guest_route true false submit = Reject_reply.
+Proof. intros []; reflexivity. Qed.
+
+Theorem only_a_prepared_answer_can_reach_the_editor : forall review preparing submit,
+    guest_route review preparing submit = File_reply <->
+    review = true /\ preparing = true /\ submit = true.
+Proof.
+  intros review preparing submit. split.
+  - destruct review, preparing, submit; simpl; intro H; try discriminate H.
+    split; [reflexivity | split; reflexivity].
+  - intros [-> [-> ->]]. reflexivity.
+Qed.
+
+Theorem an_operator_cannot_share_a_guests_words : forall aside mixer note submit,
+    guest_options false aside mixer true note submit = false.
+Proof. intros [] [] [] []; reflexivity. Qed.
+
+Theorem an_aside_needs_the_guest_and_a_mixer : forall invited mixer share note submit,
+    guest_options invited true mixer share note submit = true ->
+    invited = true /\ mixer = true.
+Proof. intros [] [] [] [] []; simpl; intro H; try discriminate H; auto. Qed.
+
+Theorem personal_observations_stay_with_a_draft : forall invited aside mixer share,
+    guest_options invited aside mixer share true false = false.
+Proof. intros [] [] [] []; reflexivity. Qed.
+
+Theorem sharing_requires_a_prepared_answer : forall preparing share,
+    shared_reply preparing share = true <-> preparing = true /\ share = true.
+Proof. intros. unfold shared_reply. apply andb_true_iff. Qed.

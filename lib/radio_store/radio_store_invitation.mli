@@ -4,6 +4,8 @@
 type question = private {
   item : Radio_store_ask.kept;
   event : string;
+  identity : Radio_store_fields.fields;
+  (** Only the verified delivery and addressee. No prompt or answer. *)
   summary : Radio_store_fields.fields;
 }
 

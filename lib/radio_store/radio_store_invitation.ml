@@ -14,6 +14,7 @@ let text s = `String s
 type question = {
   item : Ask.kept;
   event : string;
+  identity : Fields.fields;
   summary : Fields.fields;
 }
 
@@ -50,10 +51,11 @@ let resolve db ~installation ~event ~guest ~outputs ~now =
   | None -> Command.refused "unknown_invitation" "No matching invitation to this guest"
   | Some (item, output) ->
     let a = item.ask in
-    let summary =
+    let identity =
       [ "webhook_event_id", text event; "installation", text installation; "output", text output;
         "ask_id", text a.ak_id; "guest", text guest; "channel", text a.ak_channel;
-        "thread_id", text a.ak_thread; "turn_index", `Int a.ak_turn; "state", text (Ask.state_to_string a.ak_state) ] in
+        "thread_id", text a.ak_thread ] in
+    let summary = identity @ [ "turn_index", `Int a.ak_turn; "state", text (Ask.state_to_string a.ak_state) ] in
     let final fields = Final (`Assoc (summary @ fields)) in
     match a.ak_state with
     | Answered ->
@@ -68,7 +70,7 @@ let resolve db ~installation ~event ~guest ~outputs ~now =
         match Laws.question (Ask.exchange item) with
         | Some source when List.mem output outputs && Laws.named a.ak_question source.pc_id ->
           let+ current = Command.failed (Talk.context_holds db source.pc_id ~now) in
-          if current then Pending { item; event; summary } else final []
+          if current then Pending { item; event; identity; summary } else final []
         | None | Some _ -> Ok (final [])
 
 let read db station ~installation ~actor ~outputs ~now delivery =

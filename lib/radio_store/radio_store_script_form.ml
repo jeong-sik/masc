@@ -21,9 +21,23 @@ let input_length text =
     Error "Use at most 600 characters"
   else Ok ()
 
+let reply_limit = 480
+
+let guest_words text =
+  if not (String.is_valid_utf_8 text) || List.compare_length_with (Text.scalars text) reply_limit > 0 then
+    Error "Use at most 480 characters for the answer"
+  else Text.spoken ~most:reply_limit text
+
+let aside ~words (cue : Radio_store_copy.aside) =
+  if cue.at_ms < 0 then Error "Give a nonnegative start for the aside"
+  else
+    let left = reply_limit - List.length (Text.scalars words) in
+    let+ says = Text.spoken ~most:left cue.says in
+    { cue with says }
+
 let spoken copy text =
   let* () = input_length text in
-  let most = match copy with Radio_store_copy.Presents _ -> 600 | Answers _ | Reads _ -> 480 in
+  let most = match copy with Radio_store_copy.Presents _ -> 600 | Answers _ | Reads _ -> reply_limit in
   Text.spoken ~most text
 
 let private_note text = Text.plain ~most:2000 text

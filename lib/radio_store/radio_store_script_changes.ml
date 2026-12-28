@@ -5,7 +5,6 @@ module Form = Radio_store_script_form
 module Introduction = Radio_store_introduction
 module Laws = Radio_scripts_laws
 module Script = Radio_store_script
-module Text = Radio_station.Text
 module Track = Radio_station.Track
 
 open Result.Syntax
@@ -156,9 +155,8 @@ let guest ctx req (prior : Copy.answer) reflection ~words =
   let* () = match prior.aside with
     | None -> Ok ()
     | Some aside ->
-      let left = 480 - List.length (Text.scalars words) in
-      let* phrase = checked (Text.spoken ~most:left aside.says) in
-      if String.equal phrase aside.says && aside.at_ms >= 0 then Ok ()
+      let* phrase = checked (Form.aside ~words aside) in
+      if String.equal phrase.says aside.says then Ok ()
       else invalid "The aside must still fit the revised reply" in
   let* more, latest = ctx.answer prior in
   let fresh (note : Copy.reflection) = Option.equal String.equal latest (Some note.heard) in

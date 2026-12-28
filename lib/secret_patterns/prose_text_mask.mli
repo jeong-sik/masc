@@ -19,9 +19,9 @@ val redact : string -> string
     [$(cat t)], the [Bearer] itself, and a name that is made of words, as [sk-prod].
 
     With no quotes the word behind a header name can also be the next one of the sentence, as
-    in [Cookie: see https://h.test/v1] and [Authorization: 401]. So it goes when it holds a
-    letter and a digit, and these secrets stay in view:
-    - a key of letters only: [X-Api-Key: hunter];
+    in [Cookie: see https://h.test/v1] and [Authorization: 401]. A key header has no
+    scheme. Its first word goes even if made of letters alone. This can hide an ordinary
+    word in [X-Api-Key: rotate now]. These secrets can stay in view:
     - a short one behind another word: [X-Api-Key: is pw12];
     - one in a header that is not written as [Name: value]: [HTTP_COOKIE=a=b],
       [{"name":"Cookie","value":"a=b"}] and [{Authorization: a || 'x1'}]. *)

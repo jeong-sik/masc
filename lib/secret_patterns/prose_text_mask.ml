@@ -754,7 +754,21 @@ let value_words text ({ name; value; is_closed; _ } as header) ~stop ~open_quote
   | Some sign when not (closes_a_text sign) -> quoted_words sign ~around:open_quotes
   | Some _ | None ->
     let stop = past_open_quotes text value ~stop ~open_quotes in
-    secret_words text value ~stop:(sentence_past text value ~stop)
+    let spans = secret_words text value ~stop:(sentence_past text value ~stop) in
+    (* The first word of an API key header has no scheme. Even a word of just
+       letters can be the entire key. Keep references, paths and status codes. *)
+    let field = String.sub text name (header.name_stop - name) in
+    if Secret_patterns.is_key_header_name field
+    then (
+      let first, last = trimmed text ~first:value ~past:(field_past text value ~stop) in
+      if first = value && first < last
+         && not (holds text first ~stop:last (fun c -> not (is_letter c)))
+      then (
+        match spans with
+        | (start, _) :: _ when start = first -> spans
+        | [] | _ :: _ -> (first, last) :: spans)
+      else spans)
+    else spans
 ;;
 
 (* Each value is read up to the next name, so that a text full of them takes no longer than

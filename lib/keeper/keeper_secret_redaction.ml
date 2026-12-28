@@ -640,7 +640,11 @@ let redact_values t text = Secret_patterns.render_pieces (redact_exact_pieces t 
 let redact_approval_text t text =
   redact_values t text |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
 
-let redact_prose t text = redact_values t text |> Prose_text_mask.redact
+let redact_prose t text =
+  redact_values t text
+  |> Command_secret_mask.redact_http_login ~in_prose:true
+  |> Prose_text_mask.redact
+;;
 
 let stream_overlap_bytes redaction =
   max structural_pattern_overlap_bytes (max 0 (redaction.max_exact_value_len - 1))

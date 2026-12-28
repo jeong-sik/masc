@@ -343,7 +343,7 @@ let test_subst_child_under_arity_pipeline_is_refused () =
       (Gate.verdict_tag other)
 ;;
 
-let test_flat_stage_words_parent_leads_children () =
+let test_stage_words_parent_leads_children () =
   (* PR review #34929: a substitution-bearing stage keeps its parent binary
      first in the sanitized words — sanitizing [rm $(echo target)] must
      name [rm] (and the placeholder for its argument), not only the child
@@ -355,10 +355,26 @@ let test_flat_stage_words_parent_leads_children () =
             (Masc_exec.Shell_ir.Simple (make_stage "echo" [ "target" ])) ]
     }
   in
-  Alcotest.(check (list string))
+  Alcotest.(check (list (list string)))
     "parent binary leads, placeholder then child words"
-    [ "rm"; "$(...)"; "echo"; "target" ]
-    (Exec_policy_literal_words.flat_stage_words (Masc_exec.Shell_ir.Simple stage))
+    [ [ "rm"; "$(...)" ]; [ "echo"; "target" ] ]
+    (Exec_policy_literal_words.stage_words (Masc_exec.Shell_ir.Simple stage))
+;;
+
+let test_each_stage_owns_its_login_options () =
+  let open Masc_exec.Shell_ir in
+  let fetch = Simple (make_stage "/usr/bin/curl" [ "-u"; "reader:example"; "host" ]) in
+  let parent =
+    Simple { (make_stage "echo" []) with args = [ Subst fetch ] }
+  in
+  let run = Simple (make_stage "docker" [ "run"; "-u"; "reader:group"; "app" ]) in
+  let logged =
+    Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
+      ~fallback_cmd:"unused" (Pipeline [ parent; run; fetch ])
+  in
+  Alcotest.(check string) "a child and the next stage use separate options"
+    ("echo $(...) /usr/bin/curl -u reader:[REDACTED] host docker run -u reader:group app"
+     ^ " /usr/bin/curl -u reader:[REDACTED] host") logged
 ;;
 
 let test_typed_three_stage_matches_raw () =
@@ -597,9 +613,11 @@ let () =
         ] )
     ; ( "subst_review_34929"
       , [ Alcotest.test_case
-            "flat_stage_words: parent binary leads its children"
+            "stage_words: parent binary leads its children"
             `Quick
-            test_flat_stage_words_parent_leads_children
+            test_stage_words_parent_leads_children
+        ; Alcotest.test_case "log each program with its own login options"
+            `Quick test_each_stage_owns_its_login_options
         ] )
     ; ( "phase_0_pr_a2"
       , [ Alcotest.test_case

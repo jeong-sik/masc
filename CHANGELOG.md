@@ -775,8 +775,11 @@
 - A question, an attached file and the copy that a reviewer reads keep the words around a secret,
   as in `Authorization: Bearer [REDACTED] returns 401. Should I rotate the key?`. The value is also
   hidden behind a name in bold or in JSON (`{"Cookie": "a=b"}`) and in a printed request with a
-  written `\r\n`. A key of letters only reads like a word there and now stays in view
-  (`X-Api-Key: hunter`).
+  written `\r\n`. In prose, an API key header hides the word directly after its colon
+  even if it contains only letters. This can also hide an ordinary word.
+- In an approval, a Keeper question, saved tool arguments and the execution
+  log, `curl -u user:password` shows the username and masks the literal
+  password. A Docker user and group remain visible in the same pipeline.
 - `masc_ask` refuses a question when two of its choices read the same after their secrets are
   masked.
 - A Mermaid diagram in the TUI that has a hexagon (`A{{…}}`) is drawn. One hexagon made the whole diagram fall back to its source.

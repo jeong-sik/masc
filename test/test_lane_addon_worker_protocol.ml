@@ -47,7 +47,9 @@ for line in sys.stdin:
             result["tools"].append({"name":"lane_tool_effects","inputSchema":legacy_schema,"outputSchema":schema})
         if mode == "hinted":
             result["tools"][1]["annotations"] = {"readOnlyHint":True}
-        if len(sys.argv) > 2 and sys.argv[2] in ["operator", "operator-duplicate"]:
+        if mode == "output-off":
+            action["x-io.github.jeong-sik/masc.requires-exact-output"] = "sample"
+        if mode in ["operator", "operator-duplicate", "output-off"]:
             tool = {"name":"lane_operator","inputSchema":{"type":"object","additionalProperties":False,
                 "properties":{"value":{"type":"string"},"fail":{"type":"boolean"}},"required":["value","fail"]}}
             result["tools"] += [tool] * (2 if sys.argv[2] == "operator-duplicate" else 1)
@@ -214,7 +216,7 @@ let invalid_contract () =
       ~exported_tools:["increment";"increment"] ~tool_hooks:[] ~max_reply_bytes:4096 with
      | Error (Protocol.Invalid_contract _) -> true | _ -> false)
 
-let private_operator () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+let private_operator ~output_off () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
   List.iter (fun action_tool ->
     check bool "operator port cannot escape through export or action" true
       (Result.is_error (Protocol.contract ~host_requests:false ~action_tool
@@ -222,16 +224,25 @@ let private_operator () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
         ~tool_hooks:[] ~max_reply_bytes:4096))) [None;Some "lane_operator"];
   let calls=Filename.temp_file "addon-private-operator-" ".calls" in
   Fun.protect ~finally:(fun () -> Sys.remove calls) (fun () ->
-    let contract=require (Protocol.contract ~host_requests:false ~action_tool:None
+    let action_tool = if output_off then Some "lane_act" else None in
+    let contract=require (Protocol.contract ~host_requests:false ~action_tool
       ~tool_invocation:Lane_addon_types.Direct ~exported_tools:["increment"] ~tool_hooks:[] ~max_reply_bytes:4096) in
-    let protocol=Protocol.create ~instance_id:"private-operator" ~contract () in
+    let instance_id = "private-operator" in
+    let artifact_store = Lane_addon_store.create ~root:(calls ^ ".store") in
+    let protocol=Protocol.create ~instance_id ~contract ~artifact_store () in
+    let mode = if output_off then "output-off" else "operator" in
     let client=require (Agent_core.Mcp.connect ~sw ~mgr:(Eio.Stdenv.process_mgr env)
-      ~command:"python3" ~args:["-c";server;calls;"operator"] ~max_response_bytes:4096 ()) in
+      ~command:"python3" ~args:["-c";server;calls;mode] ~max_response_bytes:4096 ()) in
     Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Protocol.close protocol)) (fun () ->
       require (Protocol.initialize protocol client);
       check bool "private discovery is separate from model exports" true
         (Option.is_some (Protocol.operator_schema protocol) && List.for_all
           (fun (tool:Mcp_protocol.Mcp_types.tool) -> tool.name<>"lane_operator") (Protocol.exported_tools protocol));
+      if output_off then (
+        check bool "no runnable schema without the named output" true (Protocol.action_schema protocol = None);
+        let arguments = Lane_addon_action.arguments ~instance_id ~request_id:"occurrence"
+            ~action:(`Assoc ["kind", `String "compose"]) in
+        check bool "refuse before any effect" true (Result.is_error (Protocol.act protocol ~arguments)));
       let arguments=`Assoc ["value",`String "PRIVATE_MARKER";"fail",`Bool false] in
       check bool "public exported path cannot call private port" true
         (Result.is_error (Protocol.call_exported_tool protocol ~name:"lane_operator" ~arguments));
@@ -663,7 +674,8 @@ let () = run "Addon engine-independent MCP admission"
     test_case "a legacy action takes precedence over the effect port" `Quick (legacy_effect_name "legacy-action");
     test_case "a legacy export takes precedence over the effect port" `Quick (legacy_effect_name "legacy-export");
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
-    test_case "private operator port never enters model exports or error detail" `Quick private_operator;
+    test_case "private operator port never enters model exports or error detail" `Quick (private_operator ~output_off:false);
+    test_case "an output disabled at installation blocks sends and keeps private reads" `Quick (private_operator ~output_off:true);
     test_case "conflicting export names" `Quick conflicting_names;
     test_case "host-directed webhook shares a tool name" `Quick overlapping_webhooks;
     test_case "webhook revoked while waiting to dispatch" `Quick queued_webhook_revocation;

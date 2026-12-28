@@ -11,11 +11,11 @@ val operation_run_close :
 (** What every path that ends a run sends -- the settle and queue-cancel
     hooks to live and observer streams, the heartbeat, the end after a
     replay -- so they agree (RFC-agui-1-0-conformance D2 「끊긴 item」). A
-    turn whose process stopped wrote no end; a restart requeues it when its
-    native call was active, and a cancel can settle it in the queue with
-    its items open. Their ends come first, stamped with the completion
-    time, with no position. A journal that cannot be read closes nothing,
-    after a warning. [None] while the operation is queued or running. *)
+    turn whose process stopped wrote no end; a restart puts its operation
+    back in the queue, and a cancel can settle it there with its items open.
+    Their ends come first, stamped with the completion time, with no
+    position. A journal that cannot be read closes nothing, after a warning.
+    [None] while the operation is queued or running. *)
 
 val operation_runner :
   state:Mcp_server.server_state ->

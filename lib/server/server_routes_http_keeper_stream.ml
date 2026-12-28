@@ -516,6 +516,7 @@ module For_testing = struct
       ~input_marker
       ~chat_writer
       ~received_at
+      ~after_cut_run:false
       ~source
       ~input
       ()

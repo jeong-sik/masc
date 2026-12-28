@@ -110,9 +110,9 @@ let test_removes_only_what_no_unsettled_execution_names () = with_root (fun root
   check bool "settled copy in another session removed" false (Sys.file_exists released_elsewhere);
   check bool "a file not named <sha>.json is left" true (Sys.file_exists other_file))
 
-(* A restart settles a native call that ended without an Owner receipt and
-   keeps the receipt on the settled execution. That execution never resumes,
-   so its receipt names no file the sweep must keep. *)
+(* A restart ends the request of a native call that somebody stopped and keeps
+   the receipt on the settled execution. That execution never resumes, so its
+   receipt names no file the sweep must keep. *)
 let test_a_settled_native_receipt_names_nothing () = with_root (fun root ->
   let seed = checkpoint "native seed" and latest = checkpoint "native latest"
   and suspended = checkpoint "suspended" in
@@ -130,7 +130,7 @@ let test_a_settled_native_receipt_names_nothing () = with_root (fun root ->
     commit (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call});
     commit (Keeper_native_call.Checkpoint {call_id; observed=seed; checkpoint=latest});
     commit (Keeper_native_call.Terminal {call_id; disposition=
-      {Agent_core.Agent.outcome=Agent_core.Agent.Terminal_failed; recovery=Agent_core.Agent.Retire}});
+      {Agent_core.Agent.outcome=Agent_core.Agent.Terminal_cancelled; recovery=Agent_core.Agent.Retire}});
     ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:13. |> store_ok : Operation.t list);
     ignore (defer_direct_checkpoint store "sweep-suspended" suspended));
   let paths = List.map (retained root ~session:["sweep-trace"]) [seed; latest; suspended] in

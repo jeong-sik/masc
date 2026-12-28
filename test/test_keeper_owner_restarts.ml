@@ -5,6 +5,14 @@ open Test_keeper_owner_fixture
 module Owner_registry = Keeper_owner_registry
 module Chat_operation = Keeper_owner.Chat_operation
 
+(* The operation whose run the end of a process cut. The Owner reads it when it
+   opens its store, so the answer stays the same whatever the start then does
+   with the operation. *)
+let check_cut_off_at_start owner label expected =
+  let id = Option.map Chat_operation.Operation_id.to_string in
+  check (option string) label (id expected) (id (Keeper_owner.operation_cut_off_at_start owner))
+;;
+
 let test_paused_owner_preserves_queue_until_resume () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -174,6 +182,7 @@ let test_startup_requeues_exact_native_call () =
       ~keeper_name:"native-restart"
       ~initial_meta:(Some (make_meta "native-restart")) |> owner_ok in
     check int "witnessed native operation not interrupted" 0 (List.length (Keeper_owner.failed_operations_at_start owner));
+    check_cut_off_at_start owner "the operation was running when the process ended" (Some operation_id);
     let writer label expected =
       match Keeper_owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
       | Keeper_owner.Writer_exited, Keeper_owner.Writer_exited | Keeper_owner.Writer_unproven, Keeper_owner.Writer_unproven -> ()
@@ -185,6 +194,7 @@ let test_startup_requeues_exact_native_call () =
     check int "a journal without a terminal interrupts nothing" 0
       (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
          ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
+    check_cut_off_at_start owner "putting it back in the queue does not change that" (Some operation_id);
     let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check bool "Owner claims original operation" true (Chat_operation.Operation_id.equal operation_id resumed.operation_id);
     check bool "Owner preserves input" true (operation.input = resumed.input);
@@ -276,6 +286,8 @@ let test_startup_proves_the_writers_of_a_call_an_earlier_restart_requeued () =
       ~call_id:"019a0010-1000-7000-8000-000000000012" ~requeued:true in
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"requeued-twice" in
+  check_cut_off_at_start owner "the operation has not run since the first restart cut it"
+    (Some operation.operation_id);
   check_native_call_writer owner call
     "an inherited call was proven before settlement" Keeper_owner.Writer_unproven;
   let journal_reads = ref 0 in
@@ -514,65 +526,110 @@ let test_restart_settlement_reports_what_it_did () =
      && List.assoc_opt "unreadable_journals" fields = Some (`Int 1))
 ;;
 
-let test_startup_interrupts_running_without_requeue () =
-  Eio_main.run @@ fun _env ->
-  let path = Filename.temp_file "keeper-owner-restart-" ".sqlite3" in
-  Unix.unlink path;
-  Fun.protect
-    ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path)
-    (fun () ->
-       let operation_id = operation_id "kmsg-interrupted-restart" in
-       let seed =
-         Keeper_chat_operation_store.open_or_create ~path
-         |> Result.map_error Keeper_chat_operation_store.error_to_string
-         |> Result.get_ok
-       in
-       Keeper_chat_operation_queue.submit
-         seed
-         ~now:10.0
-         ~operation_id
-         ~source:operation_source
-         ~input:(operation_input "running at crash")
-       |> Result.get_ok
-       |> ignore;
-       Keeper_chat_operation_queue.claim_next seed ~now:11.0
-       |> Result.get_ok
-       |> ignore;
-       Keeper_chat_operation_store.close seed |> Result.get_ok;
+exception Server_ended
+
+(* A stop, the end of the switch above the Owners and a process that dies each
+   end the run of a request and not the request. The next Owner on the same
+   store runs it again with its input, ahead of what waited behind it, and
+   nobody hears that it failed. *)
+let test_the_next_start_runs_a_request_again () =
+  let cut = operation_id "kmsg-cut-by-the-server" and waiting = operation_id "kmsg-waited-behind" in
+  let inputs = [ cut, operation_input "running when the server ended"; waiting, operation_input "waiting" ] in
+  let settled = ref [] in
+  let serve ~sw ~path ~name ~execute =
+    Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
+      ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
+      ~now:(fun () -> 20.)
+      ~operation_runner:
+        (Some
+           Keeper_operation_runner.
+             { ready = (fun ~keeper_name:_ -> true)
+             ; execute
+             ; on_execution_settled =
+                 (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
+                   settled := execution :: !settled)
+             ; on_interrupted_by_restart =
+                 (fun ~keeper_name:_ ~operations:_ -> fail "a start failed the request")
+             ; on_queued_operation_cancelled = noop_queued_operation_cancelled
+             })
+      ~keeper_name:name ~initial_meta:(Some (make_meta name))
+    |> owner_ok
+  in
+  let ends_while_it_runs finish ~path ~name =
+    match
+      Eio.Switch.run @@ fun sw ->
+      let started, mark_started = Eio.Promise.create () in
+      let owner =
+        serve ~sw ~path ~name ~execute:(fun ~sw:_ ~keeper_name:_ ~claim ->
+          ignore (Option.get (owner_ok (claim ())) : Chat_operation.t);
+          Eio.Promise.resolve mark_started ();
+          Eio.Fiber.await_cancel ())
+      in
+      List.iter
+        (fun (operation_id, input) ->
+           ignore
+             (owner_ok
+                (Keeper_owner.submit_operation owner ~operation_id ~source:operation_source ~input)))
+        inputs;
+      Eio.Promise.await started;
+      finish ~sw owner
+    with
+    | () -> ()
+    | exception Server_ended -> ()
+  in
+  let died ~path ~name:_ =
+    let left = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
+    List.iter
+      (fun (operation_id, input) ->
+         ignore
+           (Keeper_chat_operation_queue.submit left ~now:10. ~operation_id ~source:operation_source
+              ~input
+            |> Result.get_ok))
+      inputs;
+    ignore (Keeper_chat_operation_queue.claim_next left ~now:11. |> Result.get_ok);
+    Keeper_chat_operation_store.close left |> Result.get_ok
+  in
+  List.iter
+    (fun (name, end_server) ->
+       with_native_restart_store name @@ fun path ->
+       settled := [];
+       end_server ~path ~name;
+       check int (name ^ ": the server that ended told nobody") 0 (List.length !settled);
+       let ran = ref [] in
        Eio.Switch.run @@ fun sw ->
        let owner =
-         owner_ok
-           (Keeper_owner.start ~base_path:(Filename.dirname path)
-              ~sw
-              ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-              ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
-              ~now:(fun () -> 20.0)
-              ~operation_runner:None
-              ~keeper_name:"interrupted-restart"
-              ~initial_meta:(Some (make_meta "interrupted-restart")))
+         serve ~sw ~path ~name ~execute:(fun ~sw:_ ~keeper_name:_ ~claim ->
+           let operation = Option.get (owner_ok (claim ())) in
+           ran := (operation.Chat_operation.operation_id, operation.input) :: !ran;
+           Keeper_operation_runner.Operation_succeeded { outcome_ref = "answered" })
        in
-       let settled = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
-       (match settled.state with
-        | Chat_operation.Failed { failure = { kind; _ }; _ } ->
-          check string
-            "restart failure kind"
-            "Interrupted_by_restart"
-            (Chat_operation.failure_kind_to_string kind)
-        | state -> fail ("restart did not interrupt Running: " ^ Chat_operation.state_to_string state));
-       check bool "interrupted input is scrubbed" true (Option.is_none settled.input);
-       (match Keeper_owner.failed_operations_at_start owner with
-        | [ interrupted ] ->
-          check bool "the owner names the operation the restart cut off" true
-            (Chat_operation.Operation_id.equal interrupted.operation_id operation_id)
-        | interrupted ->
-          failf "expected one restart-interrupted operation, got %d" (List.length interrupted));
-       check bool
-         "restart never requeues Running"
-         true
-         (Option.is_none (owner_ok (Keeper_owner.claim_next_operation owner))))
+       check_cut_off_at_start owner (name ^ ": the start knows which run was cut") (Some cut);
+       check int (name ^ ": the start fails nothing") 0
+         (List.length (Keeper_owner.failed_operations_at_start owner));
+       ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
+       List.iter
+         (fun (operation_id, _) ->
+            match (await_terminal owner operation_id 1_000).state with
+            | Chat_operation.Succeeded _ -> ()
+            | state -> fail (name ^ ": the request ended as " ^ Chat_operation.state_to_string state))
+         inputs;
+       check
+         (list (pair string (option json)))
+         (name ^ ": each request runs once, in its place, with its input")
+         (List.map
+            (fun (operation_id, input) -> Chat_operation.Operation_id.to_string operation_id, Some input)
+            inputs)
+         (List.rev_map
+            (fun (operation_id, input) -> Chat_operation.Operation_id.to_string operation_id, input)
+            !ran))
+    [ "stopped", ends_while_it_runs (fun ~sw:_ owner -> owner_ok (Keeper_owner.begin_stopping owner))
+    ; "switch-ended", ends_while_it_runs (fun ~sw _ -> Eio.Switch.fail sw Server_ended)
+    ; "died", died
+    ]
 ;;
 
-(* A restart hands the runner only the turns it cut off. An older Failed row
+(* A restart hands the runner only the requests it fails. An older Failed row
    stays in [failed_operations_at_start] and never reaches the hook: a runner
    that calls out once per row would repeat it on every start. *)
 let test_startup_hands_the_runner_only_what_it_interrupted () =
@@ -602,7 +659,9 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
          (store_ok
             (Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id:cut_off
                ~source:operation_source ~input:(operation_input "running at crash")));
-       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:11.0));
+       let running = Option.get (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:11.0)) in
+       leave_a_stopped_call seed running ~name:"restart-hook"
+         ~call_id:"019a0010-1000-7000-8000-000000000020";
        store_ok (Keeper_chat_operation_store.close seed);
        let handed = ref [] in
        let runner : Keeper_operation_runner.operation_runner =
@@ -632,7 +691,7 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
        match !handed with
        | [ (keeper_name, [ (operation : Chat_operation.t) ]) ] ->
          check string "hook keeper" "restart-hook" keeper_name;
-         check bool "the hook gets the operation the restart cut off" true
+         check bool "the hook gets the operation the restart failed" true
            (Chat_operation.Operation_id.equal operation.operation_id cut_off);
          (match operation.state with
           | Chat_operation.Failed
@@ -645,7 +704,7 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
 
 let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request () =
   (* The stream that persists a request's failure row dies with the process,
-     so a request the restart cut off used to vanish from the transcript with
+     so a request the restart fails used to vanish from the transcript with
      no answer (msx-retro-mania, three requests on 2026-09-14). The registry
      now leaves the same [Transport_failure] row the stream would have. *)
   let base_path = Filename.temp_dir "keeper-owner-restart-row" "" in
@@ -711,7 +770,10 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          Ok (Some { Keeper_chat_operation_queue.members =
            List.map (fun (op : Chat_operation.t) -> op.operation_id) candidates;
            input = operation_input "combined request" }) in
-       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
+       let running =
+         Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> Option.get in
+       leave_a_stopped_call seed running ~name:"restart-row"
+         ~call_id:"019a0010-1000-7000-8000-000000000021";
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        (* The run the crash cut off had journaled its start and nothing after. *)
        let journal =
@@ -768,8 +830,8 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
            | _ -> fail "the restart-interrupted journal does not end with a terminal error")
         | Error _ -> fail "the restart-interrupted journal could not be read");
        (match Keeper_chat_event_log.next_sequence journal with
-        | Ok seq -> check int "restart terminal follows complete rows with no torn tail" 2 seq
-        | Error _ -> fail "restart left a torn or corrupt journal")) journals;
+        | Ok seq -> check int "a later event would follow the restart terminal" 2 seq
+        | Error _ -> fail "the restart left a corrupt journal")) journals;
        let rows = Keeper_chat_store.load ~base_dir:base_path ~keeper_name in
        let failure_rows =
          List.filter
@@ -1058,9 +1120,13 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
               ; input = operation_input "shared batch"
               })
        in
-       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0
-       |> Result.get_ok
-       |> ignore;
+       let running =
+         Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0
+         |> Result.get_ok
+         |> Option.get
+       in
+       leave_a_stopped_call seed running ~name:"restart-batch"
+         ~call_id:"019a0010-1000-7000-8000-000000000022";
        check int "the batch has two members" 2
          (List.length
             (Keeper_chat_operation_store.batch_operations seed ~operation_id:leader
@@ -1201,9 +1267,9 @@ let suites =
             `Quick
             test_pause_rechecks_pending_claim_admission
       ; test_case
-            "startup interrupts Running without requeue"
+            "the next start runs a request again"
             `Quick
-            test_startup_interrupts_running_without_requeue
+            test_the_next_start_runs_a_request_again
       ; test_case "startup hands the runner only what it interrupted" `Quick
             test_startup_hands_the_runner_only_what_it_interrupted
       ; test_case "native restart and stale callback preserve Owner progress" `Quick test_startup_requeues_exact_native_call

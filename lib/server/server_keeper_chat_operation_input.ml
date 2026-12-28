@@ -288,8 +288,8 @@ let undelivered_replies ~base_path ~keeper_name =
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
-    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
-    ~input () =
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at
+    ~after_cut_run ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -406,7 +406,8 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; received_at
     ; reply_to = source.continuation_channel
     ; quoted =
-        undelivered_replies
+        (if after_cut_run then [ Keeper_input_entry.earlier_run_cut_off () ] else [])
+        @ undelivered_replies
         @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
             connector
     ; blocks =
@@ -431,8 +432,8 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   in
   (* A batch renders every member from its own frozen input; the head's
      combined input still names the batch's attachments. What the head read
-     (undelivered replies, the message it answers, the room's passive lines)
-     goes on the head member. *)
+     (an earlier run that was cut, undelivered replies, the message it answers,
+     the room's passive lines) goes on the head member. *)
   let entries, input_operations =
     match batch with
     | None ->
@@ -534,7 +535,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
         ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
-        ~received_at:operation.created_at
+        ~received_at:operation.created_at ~after_cut_run:false
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
       let source = decoded.source in

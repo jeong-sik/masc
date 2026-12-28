@@ -10,8 +10,17 @@ exception Stop_active_child
     the turn is abandoned, so the processes it started end with SIGKILL and
     no TERM grace (#49684). *)
 
+(** Who stopped a turn on purpose. *)
+type stop =
+  | Server_stop  (** The server is going down. The request goes on after it. *)
+  | Operator_stop  (** A person called the request off. *)
+
+val deliberate_stop : exn -> stop option
+(** Read a cancellation through every Eio wrapper and combined shape. A
+    combined reason is a deliberate stop only when each member is one, and an
+    operator's stop among them counts over the server's. [None] is an
+    unrelated or mixed cancellation. *)
+
 val is_owner_cancel_reason : exn -> bool
-(** Classify a cancellation exception, including Eio wrapper and combined
-    shapes. Both owner shutdown and operator interrupt are deliberate stops;
-    an unrelated or mixed cancellation remains ambiguous to the native
-    session store. *)
+(** Whether {!deliberate_stop} names one. Any other cancellation remains
+    ambiguous to the native session store. *)

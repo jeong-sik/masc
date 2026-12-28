@@ -257,9 +257,9 @@ type action =
   | Resume_runtime_retry of runtime_retry
   | Update_runtime_retry_wait of { observed : runtime_retry; replacement : runtime_retry }
   | Suspend_input_restart of input_restart
-      (** [Running] to [Recovering (Input_restart _)]. Refused while a Gate
-          obligation or an input branch exists: the restart would drop that
-          decision. A native call must already be settled with a retiring
+      (** An execution that runs, to [Recovering (Input_restart _)]. Refused
+          while a Gate obligation or an input branch exists: the restart would
+          drop that decision. A native call must already be settled with a retiring
           disposition; an unknown effect refuses it, because running the turn
           again could repeat that effect. *)
   | Resume_input_restart of input_restart

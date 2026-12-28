@@ -54,6 +54,11 @@ Print Assumptions Admission.revalidated_control.
 Print Assumptions Admission.timed_iff.
 Print Assumptions Admission.observed_once.
 Print Assumptions Admission.witness_iff.
+Print Assumptions Restart.comes_back_iff.
+Print Assumptions Restart.left_running_iff.
+Print Assumptions Restart.fails_iff.
+Print Assumptions Restart.every_request_is_judged.
+Print Assumptions Restart.a_stored_wait_comes_back.
 Print Assumptions Approvals.a_wait_stays_while_someone_can_decide.
 Print Assumptions Approvals.a_decision_releases_the_request.
 Print Assumptions Approvals.a_lost_approval_answers_last.

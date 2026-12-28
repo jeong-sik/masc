@@ -251,7 +251,7 @@ let test_fifo_edit_move_cancel () =
    | Ok _ -> fail "running operation was edited")
 ;;
 
-let test_restart_interrupts_running_once_and_preserves_queued () =
+let test_restart_returns_the_running_request_to_its_place () =
   with_store "restart" @@ fun path store ->
   let running_id = id "kmsg-restart-running" in
   let queued_id = id "kmsg-restart-queued" in
@@ -268,23 +268,22 @@ let test_restart_interrupts_running_once_and_preserves_queued () =
   Fun.protect
     ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened : (unit, Keeper_chat_operation_store.error) result))
     (fun () ->
-       (match store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4.0) with
-        | [ interrupted ] ->
-          check bool "the interrupted operation is returned by identity" true
-            (Operation.Operation_id.equal interrupted.Operation.operation_id running_id)
-        | interrupted ->
-          failf "expected one running operation interrupted, got %d" (List.length interrupted));
-       check int "settlement is idempotent" 0
-         (List.length (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:5.0)));
-       let interrupted = get_exn reopened running_id in
-       (match interrupted.state with
-        | Operation.Failed
-            { failure = { kind = Operation.Interrupted_by_restart; _ }; _ } -> ()
-        | _ -> fail "running operation was not interrupted");
-       check bool "interrupted input scrubbed" true (Option.is_none interrupted.input);
-       let queued = get_exn reopened queued_id in
-       check string "queued survives restart" "queued" (state queued);
-       check bool "queued body survives" true (Option.is_some queued.input))
+       List.iter
+         (fun now ->
+            check int "a restart fails nothing, however often it settles" 0
+              (List.length (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor
+                 ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now))))
+         [ 4.0; 5.0 ];
+       check
+         (list (pair string (option string)))
+         "the running request waits before the later one, each with its input"
+         [ Id.to_string running_id, Some (Yojson.Safe.to_string (input "running"))
+         ; Id.to_string queued_id, Some (Yojson.Safe.to_string (input "queued"))
+         ]
+         (List.map
+            (fun (operation : Operation.t) ->
+               Id.to_string operation.operation_id, Option.map Yojson.Safe.to_string operation.input)
+            (store_ok (Keeper_chat_operation_queue.list_queued reopened ~after_sequence:None ~limit:10))))
 ;;
 
 let test_strict_json_rejects_duplicate_fields () =
@@ -1007,10 +1006,15 @@ let test_batch_restart_and_commit_failure () =
   store_ok (Keeper_chat_operation_store.close store);
   let reopened = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
   Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened)) (fun () ->
-    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4.));
-    List.iter (fun operation_id -> check string "restart settles each identity" "failed"
-      (state (get_exn reopened operation_id))) [first; second];
-    check int "restart does not replay follower" 0 (store_ok (Keeper_chat_operation_store.inventory reopened)).queued_count)
+    check int "the restart fails nothing" 0
+      (List.length (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4.)));
+    let reselect _ _ = fail "a claimed batch was selected again" in
+    let again = Option.get (store_ok (Keeper_chat_operation_queue.claim_next ~batch:reselect reopened ~now:5.)) in
+    check string "the batch runs again under its leader" (Id.to_string first) (Id.to_string again.operation_id);
+    check bool "the run takes the input of the batch" true (again.input = Some (input "combined"));
+    ignore (store_ok (Keeper_chat_operation_settlement.succeed_running reopened ~now:6. ~operation_id:first ~outcome_ref:"answer"));
+    List.iter (fun operation_id -> check string "its answer settles each member" "succeeded"
+      (state (get_exn reopened operation_id))) [first; second])
 ;;
 
 let test_interactive_admission_prioritizes_cohort_atomically () =
@@ -1344,8 +1348,8 @@ let () =
         ; test_case "exact idempotency and terminal dedupe" `Quick
             test_exact_idempotency_and_terminal_dedupe
         ; test_case "FIFO edit move cancel" `Quick test_fifo_edit_move_cancel
-        ; test_case "restart interruption" `Quick
-            test_restart_interrupts_running_once_and_preserves_queued
+        ; test_case "a restart returns the running request to its place" `Quick
+            test_restart_returns_the_running_request_to_its_place
         ; test_case "strict JSON" `Quick test_strict_json_rejects_duplicate_fields
         ; test_case "commit failure and uncertain read-back" `Quick
             test_commit_failure_and_uncertain_readback

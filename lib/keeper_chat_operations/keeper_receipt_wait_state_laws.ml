@@ -406,6 +406,53 @@ module Admission =
   | None -> Discard
  end
 
+module Restart =
+ struct
+  type cause =
+  | Process_ended
+  | Store_lost
+
+  type call =
+  | Unread
+  | Still_open
+  | Settled
+  | Called_off
+  | Effect_unknown
+
+  type start =
+  | Input
+  | Stored of Admission.phase
+  | Nowhere
+
+  type verdict =
+  | Left_running
+  | Comes_back
+  | Fails
+
+  (** val verdict_of : cause -> call -> start -> verdict **)
+
+  let verdict_of why its_call from =
+    match its_call with
+    | Unread ->
+      (match why with
+       | Process_ended -> Left_running
+       | Store_lost -> Fails)
+    | Still_open ->
+      (match why with
+       | Process_ended -> Comes_back
+       | Store_lost -> Fails)
+    | Settled ->
+      (match from with
+       | Input ->
+         (match why with
+          | Process_ended -> Comes_back
+          | Store_lost -> Fails)
+       | Stored p -> if Admission.retain p then Comes_back else Fails
+       | Nowhere -> Fails)
+    | Called_off -> Fails
+    | Effect_unknown -> Fails
+ end
+
 module Approvals =
  struct
   type 'kept reading =

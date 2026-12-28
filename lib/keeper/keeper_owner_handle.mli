@@ -23,6 +23,7 @@ type t = private
   ; resolve_closed : unit Eio.Promise.u
   ; meta_write_unsettled : bool Atomic.t
   ; autonomous_offers : int Atomic.t
+  ; cut_off_at_start : Chat_operation.Operation_id.t option
   ; failed_at_start : Chat_operation.t list
   }
 
@@ -32,6 +33,7 @@ val create :
   admission_root:Keeper_registry_types.Registry_base_path.t ->
   projection:Keeper_owner_reducer.projection ->
   operation_projection:Keeper_operation_inventory.operation_projection ->
+  cut_off_at_start:Chat_operation.Operation_id.t option ->
   failed_at_start:Chat_operation.t list ->
   t
 

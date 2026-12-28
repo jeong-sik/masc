@@ -17,8 +17,8 @@ module Execution : sig
   type t
   val direct_operation : Keeper_chat_operation.Operation_id.t -> t
   (** Allocate once from the claimed operation, outside provider retry loops.
-      Direct operations interrupted by process restart remain terminal under
-      the owner store contract; this does not resurrect their execution. *)
+      A run that takes the input of its operation again has the same scope and
+      keeps what the run before it observed. *)
   val scope : t -> Keeper_execution_scope_id.t
   (** Original producer-supplied identity; never derived from a checkpoint. *)
   val prepare : t -> source:Agent_core.Context.t -> target:Agent_core.Context.t ->

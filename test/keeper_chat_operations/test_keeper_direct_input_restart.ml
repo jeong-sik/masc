@@ -104,18 +104,18 @@ let test_a_claimed_restart_survives_a_crash_before_it_begins () = with_path (fun
     | Some taken -> check int "the count survives the crash" 1 taken.Semantic.attempt
     | None -> fail "the requeued restart reported none"))
 
-let test_a_begun_restart_is_not_replayed_after_a_crash () = with_path (fun path ->
+let test_a_begun_restart_runs_again_after_a_crash () = with_path (fun path ->
   with_open path (fun store ->
     let original = admitted store in
     ignore (defer store original (restart ~attempt:1 ~earliest_start:100.) |> ok);
     ignore (claim store ~now:101.);
     ignore (begin_restart store ~now:102.));
   with_open path (fun store ->
-    check int "a run that began is interrupted, as any running turn is" 1
+    check int "the crash ends the run and not the request" 0
       (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:110. |> ok));
-    check bool "its effects are not replayed blindly" true
-      (Keeper_chat_operation_queue.claim_next store ~now:111. |> ok = None);
-    check bool "no restart stays bound" true (bound_restart store = None)))
+    check bool "the run starts from the admitted input" true ((claim store ~now:111.).input = Some input);
+    check bool "the restart was taken up and is not bound any more" true
+      (bound_restart store = None && begin_restart store ~now:112. = None)))
 
 let test_the_same_restart_commits_once () = with_path (fun path -> with_open path (fun store ->
   let original = admitted store in
@@ -158,8 +158,8 @@ let () = run "Keeper direct input restart" ["durable owner journal", [
     test_a_stalled_turn_waits_then_runs_again_from_its_input;
   test_case "a claimed restart survives a crash before it begins" `Quick
     test_a_claimed_restart_survives_a_crash_before_it_begins;
-  test_case "a begun restart is not replayed after a crash" `Quick
-    test_a_begun_restart_is_not_replayed_after_a_crash;
+  test_case "a begun restart runs again after a crash" `Quick
+    test_a_begun_restart_runs_again_after_a_crash;
   test_case "the same restart commits once" `Quick test_the_same_restart_commits_once;
   test_case "a restart needs the admitted digest" `Quick test_a_restart_needs_the_admitted_digest;
   test_case "cancel settles a queued restart" `Quick test_cancel_settles_a_queued_restart;

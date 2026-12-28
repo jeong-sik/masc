@@ -906,8 +906,11 @@ The extracted writer schedule and line validator agree with a relational
 grammar on arbitrary histories. Even a write interrupted after any whole
 line leaves a legal prefix. The tail projection must match those lines
 before a retry. A store start leaves an open turn alone. Process recovery
-closes it once. A finish with a missing or superseded receipt emits no
-lines. The file id, turn reference and byte offset identify an opening together. The append
+closes it once. It seals the messages the turn left open only when the
+turn's own end would have (`boot_closes_as_exit`): a chat operation goes
+on from what its run had saved. A finish with a missing or superseded
+receipt emits no lines. The file id, turn reference and byte offset
+identify an opening together. The append
 reader samples the first row in the same window that supplies the end
 offset. External replacement between the separate locked reads and
 append with an identical end offset is outside this result, as is reuse
@@ -2672,18 +2675,38 @@ the chosen head standalone or make it the leader. The proof assumes
 a valid start timestamp, validated rows and a committed conditional
 update. It does not verify SQLite or the batch picker.
 
-The store uses the extracted `Admission` functions for eligibility,
-the first move to the tail on release, and whether a running row still
-holds a continuation at restart. The adapter checks the single stored
+The store uses the extracted `Admission` functions for eligibility and
+the first move to the tail on release. The adapter checks the single stored
 phase and projects deadlines using strict comparison with the current
 time. A task can project to `Ready` with all receipts present and
 still need a human reply. The negative example also excludes a resolved
 approval with an outstanding receipt. A retained checkpoint can be
 claimed and then requeued on a crash without losing receipt ownership.
-This is a separate recovery case from the basic owner's
-`koo_restart_no_requeue` invariant. It runs only after the native
-call and interrupted preparation handlers. Terminal effects scrub
-input and refuse future starts independently of receipt delivery.
+Terminal effects scrub input and refuse future starts independently of
+receipt delivery.
+
+`Restart.verdict_of` says what a start does with a request whose run is
+gone, and the store uses the extracted function. The end of the process
+ends a run, not the request. The request comes back with its input unless
+somebody stopped its provider call, nobody knows what one of its tools did,
+or only the lost run had what a person answered (`Restart.fails_iff`).
+While the journal of an open call is not read, the row stays as it is. When
+the process lives on and only its store was lost, only a stored wait comes
+back. `any_number_of_restarts` follows from the reducer: no number of
+restarts ends a request whose lost runs each come back.
+
+A request that comes back keeps its place. `a_lost_run_is_next` shows on the
+basic owner that everything still waiting came after it. Its record also
+holds the Keeper's one place for a running request, so until it started
+again the queue looks at no other row
+(`nobody_starts_before_the_lost_request`). `at_start` puts one question
+before the verdict: whether the conversation already has the answer or a
+failure line of the request. `at_start` and `candidate` are written by hand
+and were checked against `Keeper_operation_runner.settle_concluded` and
+`Keeper_chat_operation_queue` only by reading. The proof does not say that
+the second run repeats no work. The results of the host's own tools that no
+completed turn reported are told again, and a tool that an official client
+ran by itself leaves no such record.
 
 [Clock](chat_operation_reducer/Composition.v) projects a committed
 clock scan of queued originals at one instant. At the retry deadline

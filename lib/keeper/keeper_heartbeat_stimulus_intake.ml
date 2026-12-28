@@ -491,7 +491,7 @@ let available_selections ~base_path ~keeper_name =
 module Decision_line = Keeper_scheduling_laws.Decision_line
 
 (* A person calls a request off by taking it out of the queue or by stopping
-   its turn. A turn that a server stop cut is [Interrupted_by_restart]. *)
+   its turn. [Interrupted_by_restart] does not say that a person did. *)
 let request_stage : Keeper_chat_operation.state -> Decision_line.stage = function
   | Keeper_chat_operation.Queued -> Decision_line.Stands
   | Keeper_chat_operation.Running _ -> Decision_line.Runs

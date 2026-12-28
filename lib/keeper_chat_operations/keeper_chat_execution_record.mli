@@ -46,6 +46,11 @@ val insert_semantic : Masc_sqlite3.Sqlite3.db -> Semantic.t -> (unit, Keeper_cha
 val direct_execution_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (Keeper_semantic_execution.t option, Keeper_chat_sqlite.Store_error.t) result
 
 val requeue_continuation_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
+(** Put a running operation that gave its turn up at the end of the queue. *)
+
+val requeue_interrupted_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
+(** Put a running operation whose run a restart ended back in the queue, where
+    it stood. *)
 
 val reorder_released_execution_with_db : Keeper_chat_operation_store.t -> now:float -> Operation.t -> expected:Keeper_semantic_execution.t -> Semantic.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
 

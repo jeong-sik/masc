@@ -134,6 +134,32 @@ module Admission :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> choice
  end
 
+module Restart :
+ sig
+  type cause =
+  | Process_ended
+  | Store_lost
+
+  type call =
+  | Unread
+  | Still_open
+  | Settled
+  | Called_off
+  | Effect_unknown
+
+  type start =
+  | Input
+  | Stored of Admission.phase
+  | Nowhere
+
+  type verdict =
+  | Left_running
+  | Comes_back
+  | Fails
+
+  val verdict_of : cause -> call -> start -> verdict
+ end
+
 module Approvals :
  sig
   type 'kept reading =

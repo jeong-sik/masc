@@ -142,6 +142,41 @@ let build store task =
     target
 ;;
 
+(* The table's Restart ends a Running request. Of the requests a restart
+   finds, that is the one whose lost run nobody may repeat: here it stopped
+   inside a call whose effect is unknown. *)
+let leave_an_unknown_effect store (target : Chat.t) =
+  let call_id = "019a0010-1000-7000-8000-000000000041" in
+  let locator =
+    Agent_core.Agent.execution_locator_of_yojson
+      (`Assoc [ "version", `Int 1; "run_id", `String "execution-run-receipt-wait" ])
+    |> string_ok
+  in
+  let call =
+    Keeper_native_call.create
+      ~call_id
+      ~runtime_id:"native.primary"
+      ~operation_digest:target.execution_digest
+      ~api:Keeper_native_call.Continue_from_checkpoint
+      ~seed_checkpoint:(checkpoint ())
+      ~locator
+    |> string_ok
+  in
+  List.iter
+    (fun change ->
+       Keeper_chat_native_call.update_direct_native_call
+         store
+         ~now:9.
+         ~operation_id:target.operation_id
+         ~execution_digest:target.execution_digest
+         change
+       |> store_ok)
+    [ Keeper_native_call.Bind { observed = Keeper_native_call.No_native_call; call }
+    ; Keeper_native_call.Terminal
+        { call_id; disposition = Keeper_native_call.unknown_effect_disposition }
+    ]
+;;
+
 type answer =
   | Accepted
   | Refused
@@ -196,6 +231,7 @@ let apply store (target : Chat.t) event =
      | Ok _ -> Accepted
      | Error _ -> Refused)
   | Wait.Restart ->
+    if current_task store target = Wait.Running then leave_an_unknown_effect store target;
     ignore
       (Keeper_chat_operation_settlement.settle_running_without_executor store ~cause:Keeper_chat_operation_settlement.After_process_restart ~now:10.
        |> store_ok);
@@ -400,10 +436,10 @@ let test_waiting_again_on_a_received_request_does_not_wait () =
     check int "one entry" 1 (List.length execution.receipt_obligations))
 ;;
 
-(* The table's Running row is a task that holds no continuation, and a restart
-   fails it. A running task that was claimed from a retained checkpoint still
-   holds that continuation, so a restart queues it again with its entry kept
-   and the same claim resumes it. *)
+(* The table's Running row is a task whose request ends with its run. A running
+   task that was claimed from a retained checkpoint still holds that
+   continuation, so a restart queues it again with its entry kept and the same
+   claim resumes it. *)
 let test_a_restart_queues_a_running_task_that_holds_a_continuation () =
   with_store (fun store ->
     submit store ~now:1. "waiter";
@@ -471,13 +507,19 @@ let test_restart_during_a_two_receipt_turn () =
     ignore (claim store ~now:10.);
     ignore (Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:11. ~operation_id
               ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
+    (* The run used the checkpoint up, so the request takes its input again. It
+       still owns both receipts: its next run is the one that reads them. *)
     restart 12.;
-    check bool "no replay of the consumed checkpoint" true (current_task store waiter = Wait.Failed);
-    check_owners None;
-    check bool "late delivery cannot restart the task" true
+    check bool "the request is back in the queue" true (current_task store waiter = Wait.Ready);
+    check_owners (Some scope);
+    check bool "a late delivery changes nothing" true
       ((Keeper_chat_receipts.resolve_receipt store ~now:13. ~request_id:awaited
-          ~resolution:Execution.Receipt_in_outbox |> store_ok) = Keeper_chat_receipts.Receipt_without_owner);
-    check bool "not offered again" true ((Keeper_chat_operation_queue.claim_next store ~now:14. |> store_ok) = None))
+          ~resolution:Execution.Receipt_in_outbox |> store_ok) = Keeper_chat_receipts.Receipt_already_arrived);
+    check string "the same request is claimed again" "waiter"
+      (Chat.Operation_id.to_string (claim store ~now:14.).operation_id);
+    ignore (Keeper_chat_operation_settlement.succeed_running store ~now:15. ~operation_id ~outcome_ref:"done"
+            |> store_ok);
+    check_owners None)
 ;;
 
 let test_last_receipt_releases_behind_waiting_input () = with_store (fun store ->

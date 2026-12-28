@@ -274,13 +274,15 @@ let close_at_exit s resumable =
   | Left_open -> if resumable then Finish_with None else Seal_exit
   | Closing_save o -> Finish_with (Some o)
 
-(** val close_at_boot : 'a1 file -> bool **)
+(** val close_at_boot : 'a1 file -> bool -> bool **)
 
-let close_at_boot = function
-| Empty -> false
-| Written pending -> (match pending with
-                      | Some _ -> true
-                      | None -> false)
+let close_at_boot log resumable =
+  match log with
+  | Empty -> false
+  | Written pending ->
+    (match pending with
+     | Some _ -> negb resumable
+     | None -> false)
 
 module Settlement =
  struct

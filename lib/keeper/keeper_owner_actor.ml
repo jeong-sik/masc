@@ -76,7 +76,7 @@ type t =
         (* Kept here for the rows that store recovery fails outside any
            child: their failure reaches the transcript, the journal and a
            waiting stream through the same hook as a child's. *)
-  ; stored_answer : Chat_operation.t list -> string option
+  ; stored_answer : Chat_operation.t list -> Keeper_operation_runner.answer_place
         (* From {!Keeper_owner.start_supervised}. Handed in, because telling the
            Keeper that asked needs modules that depend on the Owner. *)
   ; mutable state : Keeper_owner_reducer.state

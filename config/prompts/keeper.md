@@ -97,6 +97,9 @@ In the user message, a line the host wrote opens with input_marker and a space: 
 ### context.undelivered_reply (vars: received_at, reply_to, reason)
 [Earlier reply not delivered] Your reply to the input received at {{received_at}} (reply: {{reply_to}}) is recorded as a failed delivery: {{reason}}. Your history can hold its text all the same, but nothing confirms that the people it was for saw it.
 
+### context.earlier_run_cut_off
+[Earlier run cut off] The server stopped while you were working on this input, so the input runs again from its start. What you had already done by then stays done. Your history and the retained tool results can show part of it.
+
 ### context.reply_delivery
 [Reply delivery]
 Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When a keeper_surface_post ends the turn, no reply text follows. A turn that stops for an approval sends the text of its final response, and the turn that resumes with the decision sends its own. A turn that pauses to wait for another later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.

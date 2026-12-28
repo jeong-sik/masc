@@ -1003,6 +1003,16 @@ let prepare_keeper_persistence_owned
          (List.map (fun failure -> Keeper_store_boot_reconcile.Quarantine_failed failure)
             failures))
   | [] ->
+  (* A chat operation goes on after a start, and its next turn's request
+     carries the operation's input and tool results only while they are open.
+     So the two steps below leave open what a cut run of one had saved, as the
+     run's own end would have. Each Owner read which operation was cut off when
+     it opened its store, before it put the operation back in the queue. *)
+  let operation_was_cut_off keeper_name =
+    Keeper_owner_registry.operation_cut_off_at_start ~base_path ~keeper_name
+    |> Result.map Option.is_some
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string
+  in
   (* Close tool cycles left open by process death before
      anything reads a checkpoint. Persistence stores the open cycle on purpose
      so recovery knows which calls were dispatched, but nothing closed it, so
@@ -1012,7 +1022,9 @@ let prepare_keeper_persistence_owned
      keeper loops have not started yet, so no writer races the CAS. *)
   Startup_progress.enter Startup_progress.Recovering_transcript_tails;
   let transcript_tail_started = preparation_stage_started () in
-  let transcript_tail = Keeper_transcript_tail_recovery.recover_open_tails config in
+  let transcript_tail =
+    Keeper_transcript_tail_recovery.recover_open_tails ~operation_was_cut_off config
+  in
   observe_preparation_stage
     ~stage:"transcript_tail"
     ~started:transcript_tail_started
@@ -1034,7 +1046,7 @@ let prepare_keeper_persistence_owned
      its first line. A failure is counted and the start goes on. *)
   Startup_progress.enter Startup_progress.Closing_open_turns;
   let turn_log_started = preparation_stage_started () in
-  let turn_log = Keeper_turn_log_process_start.run config in
+  let turn_log = Keeper_turn_log_process_start.run ~operation_was_cut_off config in
   observe_preparation_stage
     ~stage:"turn_log"
     ~started:turn_log_started

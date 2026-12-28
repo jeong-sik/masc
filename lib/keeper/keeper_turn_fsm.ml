@@ -146,9 +146,11 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
 type interruption = Operator | Shutdown | Cooperative
 
 let interruption exn =
-  if Keeper_operator_interrupt.is_operator_interrupt exn then Some Operator
-  else if Keeper_owner_signals.is_owner_cancel_reason exn then Some Shutdown
-  else match exn with Eio.Cancel.Cancelled _ -> Some Cooperative | _ -> None
+  match Keeper_owner_signals.deliberate_stop exn, exn with
+  | Some Keeper_owner_signals.Operator_stop, _ -> Some Operator
+  | Some Keeper_owner_signals.Server_stop, _ -> Some Shutdown
+  | None, Eio.Cancel.Cancelled _ -> Some Cooperative
+  | None, _ -> None
 ;;
 
 type stop = Supervisor | External | Input_request

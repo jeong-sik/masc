@@ -72,35 +72,37 @@ let failed_on_exit ~returned kind detail =
 (* What an exception that ended the chat child means for its operation.
    [returned] is what the runner had returned by then: [Eio.Switch.run] raises
    the stop even when its body has returned a value. *)
-let ended_by_exception ~returned = function
-  | Keeper_owner_signals.Stop_active_child ->
+let ended_by_exception ~returned exn =
+  let stopped_by_owner detail =
+    ( failed_on_exit ~returned Chat_operation.Interrupted_by_restart detail
+    , Runner.Child_stopped_by_owner )
+  in
+  match Keeper_owner_signals.deliberate_stop exn with
+  | Some Keeper_owner_signals.Server_stop ->
     (match returned with
      (* The turn ended before the stop reached it: its answer is
         delivered, or its continuation is committed. *)
      | Some ((Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_deferred) as ended) ->
        ended, Runner.Child_returned
      | Some (Runner.Operation_failed _) | None ->
-       ( failed_on_exit ~returned Chat_operation.Interrupted_by_restart
-           "Keeper owner stopped the active turn"
-       , Runner.Child_stopped_by_owner ))
-  | exn when Keeper_registry_types.is_operator_interrupt exn ->
-    (* Typed operator cancellation (#28810): the interrupt route
-       fails the turn switch with this exception. The guard
-       covers every delivery shape — bare, [Cancelled]-wrapped,
-       and [Finally_raised]/[Multiple] combinations
-       (#28868 review). None of them is an internal error. *)
+       stopped_by_owner "Keeper owner stopped the active turn")
+  | Some Keeper_owner_signals.Operator_stop ->
+    (* A person called the request off (#28810), alone or while the server
+       was stopping too. Neither is an internal error. *)
     ( failed_on_exit ~returned Chat_operation.Turn_cancelled
         Keeper_registry_types.operator_interrupt_detail
     , Runner.Child_interrupted_by_operator )
-  (* An operator's stop is one of the shapes above, so what is left
-     came from a switch above the turn, which only the end of the
-     server cancels. Nobody called the request off. *)
-  | Eio.Cancel.Cancelled cause ->
-    ( failed_on_exit ~returned Chat_operation.Interrupted_by_restart (Printexc.to_string cause)
-    , Runner.Child_stopped_by_owner )
-  | exn ->
-    ( failed_on_exit ~returned Chat_operation.Turn_exception (Printexc.to_string exn)
-    , Runner.Child_raised )
+  | None ->
+    (match exn with
+     (* This came from a switch above the turn, which only the end of the
+        server cancels. Nobody called the request off. *)
+     | Eio.Cancel.Cancelled cause when Eio.Fiber.is_cancelled () ->
+       stopped_by_owner (Printexc.to_string cause)
+     (* A cancellation that is not this fiber's is the turn's own. The process
+        lives on, and a row left for the next start would hold the queue. *)
+     | exn ->
+       ( failed_on_exit ~returned Chat_operation.Turn_exception (Printexc.to_string exn)
+       , Runner.Child_raised ))
 ;;
 
 let with_observed_turn observation execution =
@@ -142,9 +144,8 @@ let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =
              });
         (* Only the server shutdown hook stops an Owner
            ([begin_stopping_all]), so both stop branches name the
-           restart. A row whose process died without this commit
-           settles as the same kind at the next boot. Both look for
-           a stored answer first and succeed with it. *)
+           restart. The settlement leaves the row Running, and the next
+           start decides what becomes of its request. *)
         if (Handle.projection a.owner).Keeper_owner_reducer.stopping
         then (
           close_chat_claim a;

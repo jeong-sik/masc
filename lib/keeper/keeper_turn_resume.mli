@@ -4,7 +4,9 @@
     the cases of one type. The first that {!load} finds is the turn's. *)
 
 type t =
-  | Admitted_input  (** Nothing: the turn answers its own input. *)
+  | Admitted_input
+      (** Nothing: the turn answers the operation's own input, for the first
+          time or again after a restart took the run away. *)
   | Native_call of Keeper_direct_native_continuation.resumed
       (** An Agent Core call that a server stop cut. *)
   | Checkpoint of Keeper_direct_checkpoint_continuation.admission
@@ -27,11 +29,11 @@ val load :
   (t * Keeper_direct_gate_continuation.admission option, not_loaded) result
 (** The operation of [binding] and the approval it takes along: the one that
     was decided, or one an earlier run read and did not use
-    ({!Keeper_direct_gate_continuation.reload}). An operation on its admitted
-    input takes none. *)
+    ({!Keeper_direct_gate_continuation.reload}). *)
 
 val goes_on : t -> bool
-(** Whether the request already ran: every case but {!Admitted_input}. *)
+(** Whether the turn goes on from what an earlier run left: every case but
+    {!Admitted_input}. *)
 
 val checkpoint : t -> Agent_core.Checkpoint.t option
 (** The history the turn goes on from. An official client keeps its own, so

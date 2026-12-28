@@ -85,7 +85,10 @@ let test_restart_after_claim_requires_exact_checkpoint () = with_path (fun path 
     assert_bound store retry;
     Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:22. ~operation_id ~observed:retry |> ok))
 
-let test_interrupted_resumed_effects_are_not_replayed () = with_path (fun path ->
+(* The run that took the retry up is gone, and with it what the retry pointed
+   to: the request starts from its input. When the new run stalls, it may do so
+   once more. *)
+let test_a_cut_retry_starts_from_its_input () = with_path (fun path ->
   with_open path (fun store ->
     let original = admitted store in
     let retry = continuation () in
@@ -93,11 +96,20 @@ let test_interrupted_resumed_effects_are_not_replayed () = with_path (fun path -
     ignore (claim store);
     Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:13. ~operation_id ~observed:retry |> ok);
   with_open path (fun store ->
-    check int "execution without a new checkpoint needs reconciliation" 1 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:20. |> ok));
-    check bool "no blind queue replay" true ((Keeper_chat_operation_queue.claim_next store ~now:21. |> ok) = None);
-    check bool "original semantic input remains for reconciliation" true ((execution store).input = Some input);
-    check bool "typed interrupted origin" true (match (execution store).phase with
-      | Semantic.Recovering {origin = Semantic.Interrupted_execution; _} -> true | _ -> false)))
+    check int "the restart fails nothing" 0 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:20. |> ok));
+    let again = claim store in
+    check bool "the run takes the admitted input" true (again.input = Some input);
+    check bool "no retry is left to take up" true
+      ((Keeper_chat_retry_wait.direct_runtime_retry store ~operation_id |> ok) = None);
+    let restart = Semantic.input_restart ~attempt:1 ~earliest_start:30. |> string_ok in
+    ignore (Keeper_chat_retry_wait.defer_direct_input_restart store ~now:22. ~operation_id
+      ~execution_digest:again.execution_digest ~restart |> ok);
+    let once_more = Keeper_chat_operation_queue.claim_next store ~now:30. |> ok |> Option.get in
+    check bool "the stalled run takes the same input" true (once_more.input = Some input);
+    check bool "the claim takes the restart up" true
+      (Option.is_some (Keeper_chat_retry_wait.begin_direct_input_restart store ~now:31. ~operation_id |> ok));
+    let complete = Keeper_chat_operation_settlement.succeed_running store ~now:32. ~operation_id ~outcome_ref:"answer" |> ok in
+    check bool "the request is answered" true (match complete.state with Operation.Succeeded _ -> true | _ -> false)))
 
 let test_binding_and_edit_refusal () = with_path (fun path -> with_open path (fun store ->
   let original = admitted store in
@@ -249,10 +261,10 @@ let test_batch_runtime_retry_keeps_frozen_members () = with_path (fun path ->
     | _ -> fail "follower was not settled by resumed execution"))
 
 (* The execution of the batch waits for another runtime, which puts it behind a
-   later request, and the process dies in its second run. *)
-let test_cut_batch_is_listed_where_its_execution_stands () = with_path (fun path ->
-  let follower = Operation.Operation_id.of_string "cut-batch-follower" |> string_ok in
-  let later = Operation.Operation_id.of_string "cut-batch-later-request" |> string_ok in
+   later request, and its second run fails. *)
+let test_failed_batch_is_listed_where_its_execution_stands () = with_path (fun path ->
+  let follower = Operation.Operation_id.of_string "failed-batch-follower" |> string_ok in
+  let later = Operation.Operation_id.of_string "failed-batch-later-request" |> string_ok in
   with_open path (fun store ->
     let submit now operation_id =
       ignore (Keeper_chat_operation_queue.submit store ~now ~operation_id ~source ~input |> ok) in
@@ -268,9 +280,10 @@ let test_cut_batch_is_listed_where_its_execution_stands () = with_path (fun path
       ~kind:Operation.Turn_exception ~detail:"turn failed" ~outcome_ref:None |> ok);
     ignore (claim_at 15.);
     Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:16. ~operation_id ~observed:retry |> ok;
-    ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:20. |> ok);
+    ignore (Keeper_chat_operation_settlement.fail_running store ~now:20. ~operation_id
+      ~kind:Operation.Turn_exception ~detail:"turn failed" ~outcome_ref:None |> ok);
     check (list string) "the execution comes before the other member"
-      ["cut-batch-later-request"; "direct-runtime-continuation"; "cut-batch-follower"]
+      ["failed-batch-later-request"; "direct-runtime-continuation"; "failed-batch-follower"]
       (List.map (fun (row : Operation.t) -> Operation.Operation_id.to_string row.operation_id)
          (Keeper_chat_operation_store.list_failed store |> ok))))
 
@@ -773,10 +786,10 @@ let () = run "Keeper direct runtime continuation" ["durable owner journal", [
   test_case "fresh batch stops before a frozen batch leader" `Quick test_fresh_batch_stops_before_frozen_leader;
   test_case "cooperative checkpoint commit fault and cancel" `Quick test_cooperative_checkpoint_commit_fault_and_cancel;
   test_case "batch retry freezes members and excludes new arrivals" `Quick test_batch_runtime_retry_keeps_frozen_members;
-  test_case "a cut batch is listed where its execution stands" `Quick test_cut_batch_is_listed_where_its_execution_stands;
+  test_case "a failed batch is listed where its execution stands" `Quick test_failed_batch_is_listed_where_its_execution_stands;
   test_case "same operation survives and completes" `Quick test_same_operation_survives_and_completes;
   test_case "restart after claim requires exact checkpoint" `Quick test_restart_after_claim_requires_exact_checkpoint;
-  test_case "interrupted resumed effects are not replayed" `Quick test_interrupted_resumed_effects_are_not_replayed;
+  test_case "a cut retry starts from its input" `Quick test_a_cut_retry_starts_from_its_input;
   test_case "input digest and queued edit binding" `Quick test_binding_and_edit_refusal;
   test_case "commit faults preserve one continuation" `Quick test_commit_faults_keep_one_bound_continuation;
   test_case "resume uncertain commit readback" `Quick test_resume_uncertain_commit_is_read_back;

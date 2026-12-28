@@ -198,21 +198,21 @@ let journal_seq fixture journal =
   Projection.cursor_seq (projection_value (Projection.current_cursor (projection fixture journal)))
 ;;
 
-let check_cancelled_retire label (evidence : Agent.execution_terminal_evidence) =
+let check_failed_retire label (evidence : Agent.execution_terminal_evidence) =
   (match evidence.disposition with
-   | { Agent.outcome = Terminal_cancelled; recovery = Retire } -> ()
+   | { Agent.outcome = Terminal_failed; recovery = Retire } -> ()
    | { Agent.outcome = Terminal_succeeded | Terminal_failed | Terminal_cancelled; _ } ->
-     fail (label ^ ": expected a cancelled terminal that retires"));
+     fail (label ^ ": expected a failed terminal that retires"));
   check bool (label ^ ": no Tool attempt") false evidence.has_tool_attempts;
   check int (label ^ ": no settled result") 0 (List.length evidence.settled_tool_results)
 ;;
 
 let check_retired fixture journal ~checkpoint_turn_count =
   (match retire_value fixture journal ~checkpoint_turn_count with
-   | Agent.Retired evidence -> check_cancelled_retire "returned evidence" evidence
+   | Agent.Retired evidence -> check_failed_retire "returned evidence" evidence
    | Agent.Not_uncollected -> fail "the cut turn was not retired");
   match projection_value (Agent.read_execution_terminal (projection fixture journal)) with
-  | Some evidence -> check_cancelled_retire "journal after reopen" evidence
+  | Some evidence -> check_failed_retire "journal after reopen" evidence
   | None -> fail "the retired run has no terminal in its journal"
 ;;
 

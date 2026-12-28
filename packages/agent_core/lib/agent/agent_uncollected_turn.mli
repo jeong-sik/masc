@@ -17,7 +17,7 @@ type retirement =
           attempt has Tool invocations, or the resume functions refuse the
           topology. Nothing is committed. *)
   | Retired of Execution_event.terminal * Execution_agent_scope.recovery_evidence
-      (** The provider attempt, the turn and the root were closed [Cancelled]
+      (** The provider attempt, the turn and the root were closed [Failed]
           in one abort; the evidence is read back from the closed tree. *)
 
 type error =

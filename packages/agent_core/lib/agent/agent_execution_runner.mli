@@ -28,6 +28,10 @@ type resume =
   | Resume_writer_exit_unproven of locator
   | Resume_after_writer_exit of locator
 
+type host_stop =
+  | Continues_later
+  | Called_off
+
 val create_runtime
   :  sw:Eio.Switch.t
   -> domain_mgr:_ Eio.Domain_manager.t
@@ -41,7 +45,7 @@ val store
   -> dir:Eio.Fs.dir_ty Eio.Path.t
   -> ?on_scope_ready:(locator -> (unit, string) result)
   -> ?on_terminal_disposition:(terminal_disposition -> (unit, string) result)
-  -> ?host_stop:(exn -> bool)
+  -> ?host_stop:(exn -> host_stop option)
   -> ?first_message:int
   -> ?resume:resume
   -> unit
@@ -81,7 +85,7 @@ val bind_input : store -> prior:Types.message list -> Types.message -> store
 
 val with_scope
   :  ?on_terminal_disposition:(terminal_disposition -> (unit, string) result)
-  -> ?host_stop:(exn -> bool)
+  -> ?host_stop:(exn -> host_stop option)
   -> event_bus:Event_bus.t option
   -> Execution_agent_scope.t
   -> (unit -> ('a, Provider_failure_attribution.detailed_error) result)

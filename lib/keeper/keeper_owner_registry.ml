@@ -299,7 +299,7 @@ let start_owner pool ~keeper_name ~initial_meta =
        Keeper_owner.start_supervised
          ~on_bulkhead_fault:(quarantine_faulted_owner pool ~keeper_name)
          ~stored_answer:
-           (Keeper_chat_stored_answer.hand_over ~base_path:pool.config.base_path ~keeper_name)
+           (Keeper_chat_stored_answer.place ~base_path:pool.config.base_path ~keeper_name)
          ~sw:pool.sw
          ~base_path:pool.config.base_path
          ~store:(store_for pool keeper_name)
@@ -692,14 +692,15 @@ let install_from_store ~sw ~operation_runner config =
 (* Why a caller looks the inventory up. [begin_stopping_all] raises the stop
    flag before it asks each owner to stop, and from then on every [Admission]
    lookup fails with [Inventory_stopping]. An installed owner still drains its
-   running child while it stops. Core hands that cancelled child the native
-   call's terminal disposition under cancellation protection, and
-   [Native_call_receipt] lets the child read its native call and record that
-   checkpoint and terminal in the owner it runs under. When the child ends,
-   the owner settles the operation from that receipt. A child whose answer is
-   already delivered reads its own operation the same way, to report how it
-   ended ([operation_of_draining_child]). The owner answers these
-   commands while it stops and refuses new work on its own. *)
+   running child while it stops. The stop leaves the child's native call open,
+   but a call that ended before the stop reached it still has its terminal
+   disposition to record, and one that stays open the checkpoint it got to.
+   [Native_call_receipt] lets the child read its native call and record both
+   in the owner it runs under. When the child ends, the owner settles the
+   operation from what it recorded. A child whose answer is already delivered
+   reads its own operation the same way, to report how it ended
+   ([operation_of_draining_child]). The owner answers these commands while it
+   stops and refuses new work on its own. *)
 type lookup_purpose =
   | Admission
   | Native_call_receipt
@@ -778,6 +779,10 @@ let operation_projection ~base_path ~keeper_name =
   match get ~base_path ~keeper_name with
   | Error error -> Error error
   | Ok owner -> Ok (Keeper_owner.operation_projection owner)
+;;
+
+let operation_cut_off_at_start ~base_path ~keeper_name =
+  get ~base_path ~keeper_name |> Result.map Keeper_owner.operation_cut_off_at_start
 ;;
 
 let wake_operation_drain ~base_path ~keeper_name =

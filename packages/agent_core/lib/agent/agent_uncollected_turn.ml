@@ -19,9 +19,14 @@ let error_to_string = function
 
 open Result.Syntax
 
-(* Kept in the journal's terminal for whoever reads the tree; nothing parses it. *)
-let cancelled_reason =
-  "the host closed a turn its exited writer cut before the provider response was collected"
+(* The exit of the process cut this run, and nobody called it off: it failed.
+   The detail is for whoever reads the tree; nothing parses it. *)
+let cut_by_writer_exit =
+  Scope.Failed
+    { Execution_event.kind = Execution_event.Internal_failure
+    ; detail = "the process that wrote this run exited before it collected the provider response"
+    ; data = None
+    }
 ;;
 
 (* A topology the resume functions refuse (a finished root, several open turns,
@@ -57,9 +62,7 @@ let close_attempt writer locator scope attempt =
   match invocations with
   | _ :: _ -> Ok Not_uncollected
   | [] ->
-    let* () =
-      Scope.abort scope (Scope.Cancelled { reason = Some cancelled_reason; data = None })
-    in
+    let* () = Scope.abort scope cut_by_writer_exit in
     let* terminal = closed_terminal writer locator in
     let* evidence = Scope.terminal_recovery_evidence scope in
     Ok (Retired (terminal, evidence))

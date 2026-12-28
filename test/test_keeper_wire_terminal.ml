@@ -559,7 +559,12 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
         (Events.Run_started {run_id="keeper-operation-run-" ^ operation_id;
           thread_id="keeper:" ^ keeper_name}) |> Result.get_ok) ids;
     Eio.Promise.resolve signal_started claimed;
-    Eio.Fiber.await_cancel () in
+    (* The stop cuts this run after it did something outside that nobody can
+       check, so its request ends here instead of running again. *)
+    (try Eio.Fiber.await_cancel () with Eio.Cancel.Cancelled _ -> ());
+    Keeper_operation_runner.Operation_failed
+      { kind = Keeper_chat_operation.Turn_exception; detail = "cut after an outside effect"
+      ; issue = Some Connector_laws.Check_effect; outcome_ref = None } in
   let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
     (* This hook is inside Owner settlement. Its immutable arguments are the
        only Owner facts consumed here; it must not call the actor again. *)
@@ -776,13 +781,13 @@ let check_answered config ~base_path ~keeper_name id ~outcome_ref =
      |> List.length)
 
 (* Every Owner is told to stop after a turn stored its answer and before the
-   runner returned. The request is recorded as answered, and the Keeper that
+   runner returned. The stop writes nothing about the request. The next start
+   finds the answer and records the request as answered, and the Keeper that
    asked has the answer once. *)
-let test_registry_shutdown_settles_a_stored_answer_as_succeeded () =
+let test_a_start_settles_an_answer_stored_before_a_stop () =
   with_workspace @@ fun base_path ->
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Eio.Switch.run @@ fun sw ->
   let module Registry = Keeper_owner_registry in
   let keeper_name = "shutdown-stored-answer" and asker = "shutdown-asker" in
   let config = answer_workspace base_path [ keeper_name; asker ] in
@@ -793,14 +798,9 @@ let test_registry_shutdown_settles_a_stored_answer_as_succeeded () =
     ignore (Option.get (owner_ok (claim ())) : Keeper_chat_operation.t);
     Eio.Promise.resolve signal_stored (store_answer ~base_path ~keeper_name id);
     Eio.Fiber.await_cancel () in
-  Registry.install_from_store ~sw
-    ~operation_runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute
-      ; on_execution_settled = Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path
-      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
-      ; on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path }) config
-  |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
-  let owner = Registry.get ~base_path ~keeper_name
-    |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
+  let start ~sw operation_runner =
+    Registry.install_from_store ~sw ~operation_runner config
+    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore in
   let source = Keeper_chat_operation_payload.source_to_json
     ~submitted_by:asker ~thread_id:("keeper:" ^ keeper_name)
     ~continuation_channel:(Keeper_continuation_channel.keeper ~keeper_name:asker |> Result.get_ok)
@@ -809,14 +809,28 @@ let test_registry_shutdown_settles_a_stored_answer_as_succeeded () =
     ~conversation_id:None ~external_message_id:None ~workspace_id:None
     ~extra_mentions:[] ~sender_keeper:(Keeper_identity.Keeper_id.of_string asker)
     ~user_row_origin:Keeper_chat_store.Needs_append |> Result.get_ok in
-  Keeper_owner.submit_operation owner ~operation_id:id ~source
-    ~input:(`Assoc ["message", `String "answer me"])
-  |> owner_ok |> ignore;
-  let outcome_ref = Eio.Promise.await stored in
-  (match Registry.begin_stopping_all ~base_path with
-   | Ok [Ok (); Ok ()] -> ()
-   | Ok _ -> fail "shutdown did not join both Owners successfully"
-   | Error error -> fail (Registry.lookup_error_to_string error));
+  let outcome_ref = Eio.Switch.run (fun sw ->
+    start ~sw
+      (Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute
+        ; on_execution_settled = Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path
+        ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+        ; on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path });
+    let owner = Registry.get ~base_path ~keeper_name
+      |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
+    Keeper_owner.submit_operation owner ~operation_id:id ~source
+      ~input:(`Assoc ["message", `String "answer me"])
+    |> owner_ok |> ignore;
+    let outcome_ref = Eio.Promise.await stored in
+    (match Registry.begin_stopping_all ~base_path with
+     | Ok [Ok (); Ok ()] -> ()
+     | Ok _ -> fail "shutdown did not join both Owners successfully"
+     | Error error -> fail (Registry.lookup_error_to_string error));
+    outcome_ref) in
+  with_operations config ~keeper_name (fun store ->
+    match (Option.get (store_ok (Keeper_chat_operation_store.get store id))).state with
+    | Keeper_chat_operation.Running _ -> ()
+    | state -> fail ("the stop settled the request as " ^ Keeper_chat_operation.state_to_string state));
+  Eio.Switch.run (fun sw -> start ~sw None);
   check_answered config ~base_path ~keeper_name id ~outcome_ref;
   let answers =
     Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:asker |> Result.get_ok
@@ -845,8 +859,68 @@ let test_a_start_settles_a_stored_answer_as_succeeded () =
   let outcome_ref = store_answer ~base_path ~keeper_name id in
   Eio.Switch.run (fun sw ->
     Registry.install_from_store ~sw ~operation_runner:None config
-    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore);
+    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
+    (* The answer ends the operation, and its run was cut all the same. *)
+    let to_string = Keeper_chat_operation.Operation_id.to_string in
+    check (option string) "the start still knows which run was cut" (Some (to_string id))
+      (Registry.operation_cut_off_at_start ~base_path ~keeper_name
+       |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok
+       |> Option.map to_string));
   check_answered config ~base_path ~keeper_name id ~outcome_ref
+
+(* A Discord answer is stored before it is sent, and a run that failed leaves
+   its notice where the answer goes. Neither says that the one who asked has an
+   answer, and a second run could not store one there. The start fails the
+   request and does not run it again. *)
+let test_a_start_does_not_run_a_request_whose_place_is_taken () =
+  let module Identity = Keeper_chat_delivery_identity in
+  let from_discord =
+    Keeper_chat_operation_payload.source_to_json
+      ~submitted_by:"gate:discord:guild-1:user-9" ~thread_id:"keeper:route"
+      ~continuation_channel:(Keeper_continuation_channel.discord ~guild_id:(Some "guild-1")
+        ~channel_id:"thread-7" ~parent_channel_id:(Some "channel-3") ~thread_id:(Some "thread-7")
+        ~user_id:"user-9" () |> Result.get_ok)
+      ~surface:(Surface_ref.Discord
+        { guild_id = Some "guild-1"; channel_id = "thread-7"; channel_name = None
+        ; parent_channel_id = Some "channel-3"; thread_id = Some "thread-7" })
+      ~channel:"discord" ~channel_user_id:"user-9" ~channel_user_name:"User"
+      ~channel_workspace_id:"guild-1" ~conversation_id:(Some "discord:guild-1:channel:thread-7")
+      ~external_message_id:(Some "message-1") ~workspace_id:(Some "guild-1")
+      ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+    |> Result.get_ok in
+  let store_failure_notice ~base_path ~keeper_name id =
+    let request_id =
+      Identity.Request_id.of_string (Keeper_chat_operation.Operation_id.to_string id) |> Result.get_ok in
+    Keeper_chat_store.append_request_failure_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(Identity.Operation request_id) ~content:"the run failed" ()
+    |> Result.get_ok |> ignore in
+  List.iter (fun (words, keeper_name, source, store_words) ->
+    with_workspace @@ fun base_path ->
+    Eio_main.run @@ fun env ->
+    if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let module Registry = Keeper_owner_registry in
+    let config = answer_workspace base_path [ keeper_name ] in
+    let id = op_id ("op-" ^ keeper_name) in
+    with_operations config ~keeper_name (fun store ->
+      ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
+        ~source ~input:(`Assoc ["message", `String "answer me"])));
+      ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.)));
+    store_words ~base_path ~keeper_name id;
+    Eio.Switch.run (fun sw ->
+      Registry.install_from_store ~sw ~operation_runner:None config
+      |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore);
+    with_operations config ~keeper_name (fun store ->
+      match (Option.get (store_ok (Keeper_chat_operation_store.get store id))).state with
+      | Keeper_chat_operation.Failed
+          { failure = { kind = Keeper_chat_operation.Interrupted_by_restart; _ }; _ } -> ()
+      | state ->
+        failf "%s: the start left the request %s" words
+          (Keeper_chat_operation.state_to_string state)))
+    [ ( "an answer nobody knows was sent", "place-discord-answer", from_discord
+      , fun ~base_path ~keeper_name id -> ignore (store_answer ~base_path ~keeper_name id) )
+    ; ( "a failure notice", "place-failure-notice", operation_source "place-failure-notice"
+      , store_failure_notice )
+    ]
 
 (* A stop that comes before the answer is handed over, or a write that failed,
    leaves nothing delivered: the wait ends as cancelled. *)
@@ -1199,15 +1273,13 @@ let left_by_runs runs =
    request runs again from its input. *)
 let test_a_request_that_runs_again_keeps_its_rows_and_answer () =
   let module Runs = Server_keeper_operation_transcript in
-  let restarted attempt =
-    Runs.Restarted
-      (Keeper_semantic_execution.input_restart ~attempt ~earliest_start:1. |> Result.get_ok) in
+  let restarted first_seq = Runs.Later_run { first_seq; earlier = Runs.Stored_wait } in
   check (list string) "every run keeps its row and the answer is saved"
     [ "exec-first"; "exec-second"; "exec-third"; "the answer" ]
     (left_by_runs
        [ Runs.First_run, Runs.Runtime_deferred, "exec-first"
-       ; restarted 1, Runs.Runtime_deferred, "exec-second"
-       ; restarted 2, Runs.Reply "the answer", "exec-third" ])
+       ; restarted 6, Runs.Runtime_deferred, "exec-second"
+       ; restarted 12, Runs.Reply "the answer", "exec-third" ])
 
 let open_native_call () =
   let seed_checkpoint =
@@ -1225,19 +1297,48 @@ let open_native_call () =
     ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
   |> Result.get_ok
 
-(* The first run saved its row and went back to the queue. The process died in
-   the second, which saved nothing and left its native call open. The third
-   opens that call again: its rows and its answer must not meet the row of the
-   first. *)
-let test_a_reopened_call_keeps_its_rows_and_answer () =
+(* Only a request that stored a restart from its input asks the journal how its
+   earlier runs ended. *)
+let run_of_claim ?pending ?(events = []) ~native_call first_seq =
+  let runs () =
+    List.mapi (fun seq event -> { Journal.seq; ts = 1.; event }) events
+    |> Keeper_chat_runs.of_journal |> Result.ok in
+  match Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call with
+  | Ok run -> run
+  | Error detail -> fail detail
+
+(* A run that was told of the cut can still store a restart from the input, and
+   the next one starts without what it was told. *)
+let test_a_stored_restart_still_tells_the_model_of_a_cut_run () =
+  let started = Events.Run_started { run_id = "run"; thread_id = "keeper:" ^ keeper_name } in
+  let ended = Events.Run_finished { run_id = "run" } in
+  let pending =
+    Keeper_direct_gate_continuation.Input_restart
+      (Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:30. |> Result.get_ok) in
+  List.iter (fun (name, events, told) ->
+    check bool name told
+      (run_of_claim ~pending ~events ~native_call:Keeper_native_call.No_native_call
+         (List.length events)
+       |> Server_keeper_operation_transcript.takes_its_input_again))
+    [ "no run was cut", [ started; ended ], false
+    ; "a run was cut before the one that stored the restart", [ started; started; ended ], true
+    ; "a cut run that never took the restart up did nothing", [ started; ended; started ], false ]
+
+(* The end of the process can cut a request any number of times, also twice in
+   the same native call. Each run saves its rows, and the last one answers. No
+   run meets the rows of another. *)
+let test_a_request_cut_twice_keeps_its_rows_and_answer () =
   let module Runs = Server_keeper_operation_transcript in
-  let call = open_native_call () in
-  let claimed native_call = Runs.run_of_claim ~pending:None ~native_call in
-  check (list string) "both runs keep their rows and the answer is saved"
-    [ "exec-first"; "exec-reopened"; "the answer" ]
-    (left_by_runs
-       [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
-       ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", "exec-reopened" ])
+  List.iter (fun (goes_on_with, native_call) ->
+    let claimed first_seq native_call = run_of_claim ~native_call first_seq in
+    check (list string) (goes_on_with ^ ": every run keeps its row and the answer is saved")
+      [ "exec-first"; "exec-second"; "exec-third"; "the answer" ]
+      (left_by_runs
+         [ claimed 0 Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
+         ; claimed 6 native_call, Runs.Runtime_deferred, "exec-second"
+         ; claimed 12 native_call, Runs.Reply "the answer", "exec-third" ]))
+    [ "the call it left open", Keeper_native_call.Active (open_native_call ())
+    ; "its input", Keeper_native_call.No_native_call ]
 
 (* The person reads what the Keeper said before each approval. The answer is a
    row of its own, and a write that is repeated after a crash adds nothing. *)
@@ -1247,11 +1348,8 @@ let test_words_before_an_approval_leave_room_for_the_answer () =
     Runs.Words_before_waiting
       { content; turn_ref = Ids.Turn_ref.make ~trace_id:"approval-wait" ~absolute_turn } in
   let first = Runs.First_run, waiting 1 "first draft", "exec-first" in
-  let reopened =
-    Runs.run_of_claim ~pending:None ~native_call:(Keeper_native_call.Active (open_native_call ())) in
-  let restarted =
-    Runs.Restarted
-      (Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:1. |> Result.get_ok) in
+  let reopened = Runs.Later_run { first_seq = 6; earlier = Runs.Open_call } in
+  let restarted = Runs.Later_run { first_seq = 12; earlier = Runs.Stored_wait } in
   check (list string) "each run keeps its words and the answer is saved"
     [ "exec-first"; "first draft"; "exec-second"; "second draft"; "exec-third"; "the answer" ]
     (left_by_runs
@@ -1260,17 +1358,10 @@ let test_words_before_an_approval_leave_room_for_the_answer () =
        ; reopened, waiting 2 "second draft", "exec-second"
        ; restarted, Runs.Reply "the answer", "exec-third" ])
 
-(* The process died after a tool answered, and the next start opened the native
-   call again. That run restores the call of the cut turn without its execution,
-   runs one more, and a person stops it. The settlement reads the journal, which
-   names the execution of the restored call. *)
-let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
-  with_workspace @@ fun base_path ->
-  let module Runs = Server_keeper_operation_transcript in
-  let module Transcript = Keeper_chat_store in
-  let module Projection = Keeper_chat_failure_projection in
-  let keeper_name = "reopened-then-stopped" and operation = "op-reopened-then-stopped" in
-  let operation_id = Keeper_chat_delivery_identity.Request_id.of_string operation |> Result.get_ok in
+(* The journal of a run that the end of the process cut: its start, and each
+   call it [opened] with the execution of its result. The next run starts at
+   the number this returns. *)
+let journal_of_a_cut_run ~base_path ~keeper_name ~operation opened =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:operation () in
   let events =
     Events.Run_started { run_id = "run-cut"; thread_id = "keeper:" ^ keeper_name }
@@ -1289,9 +1380,90 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
               ])
             opened) in
   List.iteri (fun seq event -> append_event journal ~seq ~ts:1. event) events;
-  let call call_id execution =
-    { Transcript.call_id; call_name = "Read"; args = "{}"
-    ; execution_id = Option.map Ids.Execution_id.of_string execution } in
+  List.length events
+
+let read_call call_id execution : Keeper_chat_store.tool_call =
+  { call_id; call_name = "Read"; args = "{}"
+  ; execution_id = Option.map Ids.Execution_id.of_string execution }
+
+(* A process that dies saves no rows, and a stop saves those of the run it
+   cuts. Either way the conversation of a request that is answered after a cut
+   has one row for each call that had its result: the run that answers finds
+   the calls of the cut run in the journal. *)
+let test_an_answered_request_keeps_the_calls_of_its_cut_run () =
+  let module Runs = Server_keeper_operation_transcript in
+  let module Transcript = Keeper_chat_store in
+  let keeper_name = "cut-then-answered" and operation = "op-cut-then-answered" in
+  let operation_id = Keeper_chat_delivery_identity.Request_id.of_string operation |> Result.get_ok in
+  let ok = function Ok () -> () | Error detail -> fail detail in
+  let rows ~native_call ~restored ~cut_run_saved =
+    with_workspace @@ fun base_path ->
+    let first_seq =
+      journal_of_a_cut_run ~base_path ~keeper_name ~operation [ "call-cut", "exec-cut" ] in
+    let persist run settlement tool_calls =
+      ok (Runs.persist ~base_dir:base_path ~keeper_name ~operation_id ~run ~settlement ~tool_calls ()) in
+    if cut_run_saved then
+      persist Runs.First_run Runs.Runtime_deferred [ read_call "call-cut" (Some "exec-cut") ];
+    let start first_seq =
+      let run = run_of_claim ~native_call first_seq in
+      ok (Runs.keep_calls_of_cut_runs ~base_dir:base_path ~keeper_name ~operation_id ~run ());
+      run in
+    (* This one is cut before it does anything. *)
+    ignore (start first_seq : Runs.run);
+    persist (start (first_seq + 1)) (Runs.Reply "the answer")
+      (restored @ [ read_call "call-new" (Some "exec-new") ]);
+    Transcript.load ~base_dir:base_path ~keeper_name
+    |> List.map (fun (row : Transcript.chat_message) ->
+      Option.fold ~none:row.content ~some:Ids.Execution_id.to_string row.execution_id) in
+  List.iter (fun cut_run_saved ->
+    List.iter (fun (goes_on_with, native_call, restored) ->
+      check (list string)
+        (Printf.sprintf "%s, rows of the cut run saved: %b" goes_on_with cut_run_saved)
+        [ "exec-cut"; "exec-new"; "the answer" ] (rows ~native_call ~restored ~cut_run_saved))
+      [ ( "the call it left open", Keeper_native_call.Active (open_native_call ())
+        , [ read_call "call-cut" None ] )
+      ; "its input", Keeper_native_call.No_native_call, [] ])
+    [ false; true ]
+
+(* A cut request that a person cancels in the queue has no later run. The
+   messages of a batch hold the calls of their shared run in a journal each, and
+   a call still gets one row. *)
+let test_a_cancelled_request_keeps_the_calls_of_its_cut_run () =
+  with_workspace @@ fun base_path ->
+  let module Transcript = Keeper_chat_store in
+  let keeper_name = "cut-then-cancelled" in
+  let journal operation opened =
+    ignore (journal_of_a_cut_run ~base_path ~keeper_name ~operation opened : int) in
+  let shared = "call-shared", "exec-shared" in
+  journal "op-cancelled-a" [ shared ];
+  journal "op-cancelled-b" [ "call-alone", "exec-alone"; shared ];
+  let cancel () =
+    Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+      ~operations:
+        (List.map (fun id ->
+           operation_record keeper_name (op_id id) (Cancelled { completed_at = 44. }))
+           [ "op-cancelled-a"; "op-cancelled-b"; "op-cancelled-never-ran" ]) in
+  let rows () =
+    Transcript.load ~base_dir:base_path ~keeper_name
+    |> List.map (fun (row : Transcript.chat_message) ->
+      Option.fold ~none:row.content ~some:Ids.Execution_id.to_string row.execution_id) in
+  cancel ();
+  check (list string) "each call that ran has one row" [ "exec-shared"; "exec-alone" ] (rows ());
+  cancel ();
+  check (list string) "cancelling again adds nothing" [ "exec-shared"; "exec-alone" ] (rows ())
+
+(* The process died after a tool answered, and the next start opened the native
+   call again. That run restores the call of the cut turn without its execution,
+   runs one more, and a person stops it. The settlement reads the journal, which
+   names the execution of the restored call. *)
+let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
+  with_workspace @@ fun base_path ->
+  let module Runs = Server_keeper_operation_transcript in
+  let module Transcript = Keeper_chat_store in
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "reopened-then-stopped" and operation = "op-reopened-then-stopped" in
+  let operation_id = Keeper_chat_delivery_identity.Request_id.of_string operation |> Result.get_ok in
+  let first_seq = journal_of_a_cut_run ~base_path ~keeper_name ~operation opened in
   let save run tool_calls =
     match Runs.persist ~base_dir:base_path ~keeper_name ~operation_id ~run
         ~settlement:Runs.Runtime_deferred ~tool_calls () with
@@ -1299,10 +1471,10 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
     | Error detail -> fail detail in
   if first_run_saved then
     save Runs.First_run
-      (List.map (fun (call_id, execution) -> call call_id (Some execution)) opened);
+      (List.map (fun (call_id, execution) -> read_call call_id (Some execution)) opened);
   let reopened =
-    Runs.run_of_claim ~pending:None ~native_call:(Keeper_native_call.Active (open_native_call ())) in
-  let calls = [ call "call-cut" None; call "call-new" (Some "exec-new") ] in
+    run_of_claim ~native_call:(Keeper_native_call.Active (open_native_call ())) first_seq in
+  let calls = [ read_call "call-cut" None; read_call "call-new" (Some "exec-new") ] in
   save reopened calls;
   (* The same write again, as a stop after a saved answer makes it. *)
   save reopened calls;
@@ -1442,7 +1614,8 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
     ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
       ~source:(`Assoc ["kind",`String "dashboard"]) ~input:(`Assoc ["message",`String "work"])));
     ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
-    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:3.));
+    ignore (store_ok (Keeper_chat_operation_settlement.fail_running store ~now:3. ~operation_id:id
+      ~kind:Keeper_chat_operation.Interrupted_by_restart ~detail:"the run ended with the server" ~outcome_ref:None));
     let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let settlement : Journal.operation_settlement = {operation_id=id;completed_at=3.} in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
@@ -2511,10 +2684,12 @@ let () =
             test_registry_shutdown_projects_every_claimed_batch_member
         ; test_case "registry shutdown keeps an answer being handed over" `Quick
             test_registry_shutdown_keeps_an_answer_being_handed_over
-        ; test_case "registry shutdown settles a stored answer as succeeded" `Quick
-            test_registry_shutdown_settles_a_stored_answer_as_succeeded
+        ; test_case "a start settles an answer stored before a stop" `Quick
+            test_a_start_settles_an_answer_stored_before_a_stop
         ; test_case "a start settles a stored answer as succeeded" `Quick
             test_a_start_settles_a_stored_answer_as_succeeded
+        ; test_case "a start does not run a request whose place is taken" `Quick
+            test_a_start_does_not_run_a_request_whose_place_is_taken
         ; test_case "a stop without a delivered answer stays cancelled" `Quick
             test_a_stop_without_a_delivered_answer_stays_cancelled
         ; test_case "journal failure still sends the record's end" `Quick
@@ -2535,8 +2710,14 @@ let () =
             test_a_request_that_runs_again_keeps_its_rows_and_answer
         ; test_case "words before an approval leave room for the answer" `Quick
             test_words_before_an_approval_leave_room_for_the_answer
-        ; test_case "a reopened call keeps its rows and its answer" `Quick
-            test_a_reopened_call_keeps_its_rows_and_answer
+        ; test_case "a request cut twice keeps its rows and its answer" `Quick
+            test_a_request_cut_twice_keeps_its_rows_and_answer
+        ; test_case "a stored restart still tells the model of a cut run" `Quick
+            test_a_stored_restart_still_tells_the_model_of_a_cut_run
+        ; test_case "a cancelled request keeps the calls of its cut run" `Quick
+            test_a_cancelled_request_keeps_the_calls_of_its_cut_run
+        ; test_case "an answered request keeps the calls of its cut run" `Quick
+            test_an_answered_request_keeps_the_calls_of_its_cut_run
         ; test_case "a stopped reopened run writes each call once" `Quick
             test_a_stopped_reopened_run_writes_each_call_once
         ; test_case "a start leaves a pruned journal removed" `Quick

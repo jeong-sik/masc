@@ -39,9 +39,13 @@ type t =
   { audience : audience
   ; by_occurrence : call Occurrence_table.t
   ; mutable rev_order : call list
+  ; mutable earlier_runs : call list (* [rev_order] when this run started *)
   }
 
-let make audience = { audience; by_occurrence = Occurrence_table.create 8; rev_order = [] }
+let make audience =
+  { audience; by_occurrence = Occurrence_table.create 8; rev_order = []; earlier_runs = [] }
+;;
+
 let create () = make Operator
 let for_channel () = make Channel
 
@@ -56,12 +60,39 @@ let args_text view =
   | [delta] when String.equal view.args_base "" -> delta
   | reversed -> String.concat "" (view.args_base :: List.rev reversed)
 
+(* A provider can leave its id blank or repeat it. Such an id does not say which
+   call is meant. *)
+let only_call_with_id t call_id =
+  if String.trim call_id = ""
+  then None
+  else (
+    match
+      List.filter
+        (fun call -> Option.equal String.equal call.provider_call_id (Some call_id))
+        t.rev_order
+    with
+    | [ call ] -> Some call
+    | [] | _ :: _ :: _ -> None)
+;;
+
+(* The call of a cut run that this run got the result of. A run that goes on
+   with an open model call runs the calls of that answer that had not started. It
+   publishes each result alone, under an occurrence of its own, so the provider
+   id is all that the result and the call share. *)
+let taken_over t call_id =
+  match only_call_with_id t call_id with
+  | Some call when Option.is_none call.execution_id && List.memq call t.earlier_runs ->
+    Some call
+  | Some _ | None -> None
+;;
+
 let on_event t (event : Keeper_chat_events.keeper_chat_event) =
   match event with
   | Run_started _ ->
     (* Each run numbers its occurrences from the first. The calls of the runs
        before it stay in [rev_order]. *)
-    Occurrence_table.reset t.by_occurrence
+    Occurrence_table.reset t.by_occurrence;
+    t.earlier_runs <- t.rev_order
   | Tool_call_start { occurrence; tool_call_name; tool_call_id } ->
     let key = occurrence_key occurrence in
     if not (Occurrence_table.mem t.by_occurrence key)
@@ -110,10 +141,13 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
        (match view.args_rev with
         | [] -> ()
         | _ -> call.view <- {view with args_base = args_text view; args_rev = []}))
-  | Tool_result_ready { occurrence; execution_id; _ } ->
-    (match Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence) with
-     | None -> ()
-     | Some call -> call.execution_id <- Some execution_id)
+  | Tool_result_ready { occurrence; tool_call_id; execution_id; _ } ->
+    let call =
+      match Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence) with
+      | Some _ as call -> call
+      | None -> Option.bind tool_call_id (taken_over t)
+    in
+    Option.iter (fun call -> call.execution_id <- Some execution_id) call
   | Keeper_chat_events.Text_message_end | Keeper_chat_events.Agent_core_stream_connected
   | Keeper_chat_events.Agent_core_stream_ping
   | Keeper_chat_events.Batch_bound _ | Keeper_chat_events.Text_message_start _
@@ -162,13 +196,7 @@ let executed_calls t =
 ;;
 
 let execution_of_provider_call t ~call_id =
-  match
-    List.filter
-      (fun call -> Option.equal String.equal call.provider_call_id (Some call_id))
-      t.rev_order
-  with
-  | [ call ] -> call.execution_id
-  | [] | _ :: _ :: _ -> None
+  Option.bind (only_call_with_id t call_id) (fun call -> call.execution_id)
 ;;
 
 (* --- Subject: the one argument a reader identifies a call by --------------- *)

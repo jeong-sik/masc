@@ -139,12 +139,10 @@ let observe_native_attempt
   }
 ;;
 
-(* The runtime that ran the native execution this turn goes on with. *)
-let native_runtime
-      ~(of_ended :
-         Agent_core.Agent.execution_terminal_disposition ->
-         (string option, Agent_core.Error.t) result)
-  = function
+(* The runtime that ran the native execution this turn goes on with. The walk
+   asks before it orders its candidates. Each attempt asks again, because a
+   candidate before it can have ended that execution. *)
+let native_runtime_of = function
   | None -> Ok None
   | Some binding ->
     let* admission =
@@ -155,20 +153,8 @@ let native_runtime
      | Keeper_direct_native_continuation.No_pending -> Ok None
      | Keeper_direct_native_continuation.Resume resumed ->
        Ok (Some (Keeper_direct_native_continuation.runtime_id resumed))
-     | Keeper_direct_native_continuation.Terminal_pending (_, ended) -> of_ended ended)
-;;
-
-let native_runtime_of_walk =
-  native_runtime ~of_ended:(fun (_ : Agent_core.Agent.execution_terminal_disposition) ->
-    Error (Agent_core.Error.Internal "native terminal disposition awaits Owner settlement"))
-;;
-
-(* A candidate before this one can have ended it. *)
-let native_runtime_of_attempt =
-  native_runtime ~of_ended:(function
-    | { Agent_core.Agent.recovery = Retire; _ } -> Ok None
-    | { Agent_core.Agent.recovery = Operator_repair_required Effect_outcome_unknown; _ } ->
-      Error (Agent_core.Error.Internal "native effect outcome requires reconciliation"))
+     | Keeper_direct_native_continuation.Effect_unknown ->
+       Error (Agent_core.Error.Internal "native effect outcome requires reconciliation"))
 ;;
 
 let run_named
@@ -366,7 +352,7 @@ let run_named
          checkpoint.runtime_id)
       official_client_continuation
   in
-  let* native_runtime = native_runtime_of_walk native_binding in
+  let* native_runtime = native_runtime_of native_binding in
   let* (candidates : Keeper_walk_candidates.t) =
     Keeper_walk_candidates.choose
       ~keeper_name
@@ -596,7 +582,7 @@ let run_named
           Option.map (Keeper_official_client_attempt.Effect_cell.watch_text effect_cell) on_event
         else on_event
       in
-      match native_runtime_of_attempt native_binding with
+      match native_runtime_of native_binding with
       | Error error ->
         { (refused_before_dispatch error) with
           effect_disposition = Keeper_provider_attempt_effect.Observation_unavailable }

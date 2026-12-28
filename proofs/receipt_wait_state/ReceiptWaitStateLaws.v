@@ -22,7 +22,10 @@
     - [Owners] treats arbitrary batches and scopes. [Episode] proves
       conditional progress over unbounded traces of a fixed finite wait.
       [restart_projection] separates the checkpoint still held at claim
-      from a checkpoint already consumed by resume. *)
+      from a checkpoint already consumed by resume.
+    - The [Ev_restart] column of [step] is the restart that ends a request.
+      [Restart.verdict_of] says which lost runs end their request, and which
+      bring it back. *)
 
 From Stdlib Require Import List Bool PeanoNat Lia.
 Import ListNotations.
@@ -1770,8 +1773,10 @@ Proof.
 Qed.
 
 (** A path through the claimed-but-not-resumed checkpoint. The base table
-    [Ev_restart] covers a running operation with no continuation. This
-    projection retains the actual ledger through the other branch. *)
+    [Ev_restart] covers a running operation that does not come back. This
+    projection retains the actual ledger through the other branch. A crash
+    after the resume fails here because the path has only the saved
+    checkpoint to go on from: [Restart] adds the input of the request. *)
 Module Continuation.
 Record row := make {
   op : op_row_state;
@@ -2153,8 +2158,8 @@ Definition claimable aw p :=
 
 Definition release_at_tail (before after : bool) := negb before && after.
 
-(** This path runs after the native-call and interrupted preparation
-    handlers in the store. Ordinary in-flight work fails closed. *)
+(** Whether the record keeps a wait that a later claim can go on from. What
+    becomes of a lost run without one, [Restart.verdict_of] says. *)
 Definition retain p :=
   match p with
   | Preparing | Saved => requeue_on_restart true false false false
@@ -2285,6 +2290,99 @@ Proof.
     [apply (proj1 (exact _ _)) in New|apply diff in New]; intuition congruence.
 Qed.
 End Admission.
+
+(** What becomes of a request whose run is gone. The run is over, and the
+    request is not: nobody answered it, nobody called it off, and its own
+    work did not fail. *)
+Module Restart.
+(** What took the run away. The whole process ended, or it lives on and only
+    the store of its requests was lost. *)
+Inductive cause := Process_ended | Store_lost.
+
+(** The provider call of the lost run, as its durable record has it. *)
+Inductive call :=
+| Unread          (* open in the store, and its journal is not read yet *)
+| Still_open      (* open in the store and in its journal *)
+| Settled         (* there is none, or it ended and every effect is known *)
+| Called_off      (* it ended because somebody stopped it *)
+| Effect_unknown. (* nobody knows what one of its tools did *)
+
+(** Where the next run of the request would start. *)
+Inductive start :=
+| Input                         (* the input that it was admitted with *)
+| Stored (p : Admission.phase)  (* a continuation that its record keeps *)
+| Nowhere.                      (* only the lost run had a person's answer *)
+
+Inductive verdict := Left_running | Comes_back | Fails.
+
+Definition verdict_of (why : cause) (its_call : call) (from : start) :=
+  match its_call with
+  | Unread => match why with Process_ended => Left_running | Store_lost => Fails end
+  | Still_open => match why with Process_ended => Comes_back | Store_lost => Fails end
+  | Settled =>
+    match from with
+    | Input => match why with Process_ended => Comes_back | Store_lost => Fails end
+    | Stored p => if Admission.retain p then Comes_back else Fails
+    | Nowhere => Fails
+    end
+  | Called_off | Effect_unknown => Fails
+  end.
+
+(** Whether the record of the request keeps a wait to go on from. *)
+Definition kept (from : start) : Prop :=
+  match from with
+  | Stored p => Admission.retain p = true
+  | Input | Nowhere => False
+  end.
+
+Theorem comes_back_iff why its_call from :
+  verdict_of why its_call from = Comes_back <->
+    (why = Process_ended /\
+       (its_call = Still_open \/ (its_call = Settled /\ from = Input))) \/
+    (its_call = Settled /\ kept from).
+Proof.
+  destruct why, its_call; destruct from as [|[ | | | | |[]|[]|[]]|];
+    cbv; intuition congruence.
+Qed.
+
+(** The one run that the first look leaves alone: only its journal says
+    whether its call is still open. *)
+Theorem left_running_iff why its_call from :
+  verdict_of why its_call from = Left_running <->
+    why = Process_ended /\ its_call = Unread.
+Proof.
+  destruct why, its_call; destruct from as [|[ | | | | |[]|[]|[]]|];
+    cbv; intuition congruence.
+Qed.
+
+(** Every way in which the end of the process ends a request. *)
+Theorem fails_iff its_call from :
+  verdict_of Process_ended its_call from = Fails <->
+    its_call = Called_off \/ its_call = Effect_unknown \/
+    (its_call = Settled /\ from <> Input /\ ~ kept from).
+Proof.
+  destruct its_call; destruct from as [|[ | | | | |[]|[]|[]]|];
+    cbv; intuition congruence.
+Qed.
+
+(** Once the journal is read, no request stays without a run. *)
+Theorem every_request_is_judged why its_call from :
+  its_call <> Unread ->
+  verdict_of why its_call from = Comes_back \/
+  verdict_of why its_call from = Fails.
+Proof.
+  destruct why, its_call; destruct from as [|[ | | | | |[]|[]|[]]|];
+    cbv; intuition congruence.
+Qed.
+
+(** A stored wait survives whatever took the run away. *)
+Theorem a_stored_wait_comes_back why from :
+  kept from -> verdict_of why Settled from = Comes_back.
+Proof.
+  destruct why; destruct from as [|[ | | | | |[]|[]|[]]|];
+    cbv; intuition congruence.
+Qed.
+End Restart.
 
 (** A request can wait for the decision of a person, and for more than one at a
     time. Every pass over the waits reads each approval from the store that

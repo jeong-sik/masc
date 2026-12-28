@@ -73,10 +73,45 @@ let placement ~now (execution : Semantic.t) =
 
 let release_at_tail ~before ~after = Admission.move before after
 
-let requeue_on_restart ~now (execution : Semantic.t option) =
+module Restart = Laws.Restart
+
+type lost_to = Restart.cause = Process_ended | Store_lost
+type lost_run = Restart.verdict = Left_running | Comes_back | Fails
+
+let call_of_lost_run ~journal_read = function
+  | Keeper_native_call.No_native_call -> Restart.Settled
+  | Keeper_native_call.Active _ -> if journal_read then Restart.Still_open else Restart.Unread
+  | Keeper_native_call.Terminal_unacknowledged (_, { Agent_core.Agent.recovery; outcome }) ->
+    (match recovery, outcome with
+     | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown,
+       ( Agent_core.Agent.Terminal_succeeded
+       | Agent_core.Agent.Terminal_failed
+       | Agent_core.Agent.Terminal_cancelled ) -> Restart.Effect_unknown
+     | Agent_core.Agent.Retire, Agent_core.Agent.Terminal_cancelled -> Restart.Called_off
+     | Agent_core.Agent.Retire,
+       (Agent_core.Agent.Terminal_succeeded | Agent_core.Agent.Terminal_failed) -> Restart.Settled)
+;;
+
+(* A run that took a stored wait up has consumed it, so the input is what is
+   left. After a person's answer opened a branch, the input is not the whole
+   request: the answer went into the run that is gone. *)
+let start_after_lost_run ~now (row : Semantic.t) =
+  match row.phase, row.input_branch with
+  | (Running | Resuming_runtime_retry _ | Resuming_gate _), None -> Restart.Input
+  | (Running | Resuming_runtime_retry _ | Resuming_gate _), Some _ -> Restart.Nowhere
+  | Preparing_checkpoint _, (Some _ | None) -> Restart.Stored Admission.Preparing
+  | (Preparing | Ready | Preparation_wait _ | Suspended _ | Recovering _ | Settled _),
+    (Some _ | None) ->
+    Restart.Stored (fst (admission_phase ~now ~placed_at:row.updated_at row.phase))
+;;
+
+let lost_run why ~journal_read ~now (execution : Semantic.t option) =
   match execution with
-  | None -> false
-  | Some row -> Admission.retain (fst (admission_phase ~now ~placed_at:row.updated_at row.phase))
+  | None -> Restart.verdict_of why Restart.Settled Restart.Input
+  | Some row ->
+    Restart.verdict_of why
+      (call_of_lost_run ~journal_read row.native_call)
+      (start_after_lost_run ~now row)
 ;;
 
 type task =
@@ -198,9 +233,10 @@ let outcome_of_laws = function
    - Complete, Fail: [succeed_running], [fail_running].
    - Cancel: [cancel_queued], which settles the execution in the same
      transaction and so releases its entries.
-   - Restart: [settle_running_without_executor ~cause:After_process_restart].
-     A [Running] row with a durable continuation goes back to [Queued]
-     instead; the table is for the row without one. *)
+   - Restart: [settle_running_without_executor ~cause:After_process_restart],
+     for a [Running] row whose request ends with its lost run ([lost_run]
+     says [Fails]). One that comes back is [Queued] again where it stood and
+     keeps its entries. *)
 let step task event =
   Laws.step (task_to_laws task) (event_to_laws event) |> outcome_of_laws
 ;;

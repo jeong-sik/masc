@@ -67,23 +67,12 @@ type t =
   { base_path : string
   ; keeper_name : string
   ; request_id : (Keeper_chat_delivery_identity.Request_id.t, string) result
-  ; run : (Transcript.run, string) result
+  ; run : Transcript.run
   ; surface : Surface_ref.t
   ; conversation_id : string option
   }
 
-let create ~base_path ~keeper_name ~operation_id ~surface ~conversation_id =
-  let run =
-    let open Result.Syntax in
-    let* pending =
-      Keeper_direct_gate_continuation.pending ~base_path ~keeper_name ~operation_id
-    in
-    let+ native_call =
-      Keeper_owner_registry.direct_native_call ~base_path ~keeper_name ~operation_id
-      |> Result.map_error Keeper_owner_registry.command_error_to_string
-    in
-    Transcript.run_of_claim ~pending ~native_call
-  in
+let create ~base_path ~keeper_name ~operation_id ~run ~surface ~conversation_id =
   { base_path
   ; keeper_name
   ; request_id =
@@ -114,17 +103,15 @@ let write t ?blocks ?turn_ref ?reply_capture ~tool_calls settlement =
     | Some _ -> turn_ref
     | None -> Keeper_turn_preview_owner.current_turn_ref ()
   in
-  let* run = t.run in
   let* operation_id = t.request_id in
-  Transcript.persist ~base_dir:t.base_path ~keeper_name:t.keeper_name ~operation_id ~run
+  Transcript.persist ~base_dir:t.base_path ~keeper_name:t.keeper_name ~operation_id ~run:t.run
     ~settlement ~tool_calls ~surface:t.surface ?conversation_id:t.conversation_id ?blocks
     ?turn_ref ?reply_capture ?stream_lifecycle:(stream_lifecycle settlement) ()
 ;;
 
 let committed_tool_events t tool_calls =
   let open Result.Syntax in
-  let* run = t.run in
   let* operation_id = t.request_id in
   Transcript.committed_tool_events ~base_dir:t.base_path ~keeper_name:t.keeper_name
-    ~operation_id ~run tool_calls
+    ~operation_id ~run:t.run tool_calls
 ;;

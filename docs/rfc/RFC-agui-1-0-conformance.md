@@ -129,7 +129,7 @@ related: []
 ### 1.4 run, operation, 턴
 
 - operation 하나는 턴 여럿으로 실행될 수 있다. continuation 을 남기면 operation 은 `Running → Queued(Operation_deferred) → Running` 을 거친다. 턴마다 journal 에 `Run_started` 와 `Run_finished` 를 쓰고, runId 는 늘 `keeper-operation-run-<operation>` 이다.
-- 턴 경계는 journal 계약이다. `Keeper_chat_event_log.next_sequence` 는 남은 continuation 의 마지막 이벤트가 `Run_finished` 나 `Event_error` 이길 요구한다.
+- 서버가 끝나며 끊긴 턴에는 끝 이벤트가 없다. 다음 턴의 `Run_started` 가 그다음 번호에 온다(`Keeper_chat_event_log.next_sequence`).
 - 턴의 `Run_started` seq 가 응답 식별자 `content_generation` 의 원천이다. 이 값이 `textResponse` 와 thinking 의 `response_generation` 으로 나간다.
 - `chat/stream` 은 `RUN_FINISHED`·`RUN_ERROR` 를 쓰면 stream 을 닫는다(`ag_ui_terminal_event`, `server_routes_http_keeper_stream.ml:44`).
 - 끝 이벤트:
@@ -200,7 +200,7 @@ related: []
 - journal 은 그대로다. 턴의 `Run_started`·`Run_finished`·`Event_error` 를 wire 에서는 `masc.KEEPER_TURN_STARTED`·`masc.KEEPER_TURN_FINISHED`·`masc.KEEPER_TURN_FAILED` 로 보낸다.
 - `Event_error` 는 run 의 끝이 아닐 수 있다. continuation 이 남은 operation 은 턴 outcome 을 보지 않고 `Operation_deferred` 로 `Queued` 에 돌아간다. 그 뒤의 display·transcript 실패도 `Event_error` 를 낸다(`operation_execution_of_outcome_with_ref` 주석). projection 은 journal 만의 함수라 그 이벤트가 마지막인지 모른다.
 - settle 이 쓰는 `Event_error`(`record_terminal_error`, `synthesize_wire_terminal_on_settle`)도 journal 에서는 같은 이벤트라 `masc.KEEPER_TURN_FAILED` 가 된다. run 의 실패 끝은 기록에서 따로 만든다(「run 의 끝」).
-- `next_sequence` 의 경계 조건, settle 보정, `content_generation` 의 원천은 바뀌지 않는다.
+- settle 보정과 `content_generation` 의 원천은 바뀌지 않는다.
 - masc 클라이언트는 「대기」를 `RUN_STARTED` 로, 「실행 시작」을 `masc.KEEPER_TURN_STARTED` 로 구분한다. Dashboard 의 `run_started` 처리(`workspaces/keepers/chat-reply-journal.ts`)와 TUI 의 `Chunk_run_started` 처리를 턴 CUSTOM 으로 옮긴다.
 - masc 클라이언트는 `masc.KEEPER_TURN_FINISHED`·`_FAILED` 로 run 을 닫지 않고, `_FAILED` 를 오류로 그리지 않는다. run 의 실패는 기록으로 만든 `RUN_ERROR` 하나로 그린다. 턴이 `Event_error` 를 낸 뒤 settle 이 `Event_error` 를 또 쓰면 `_FAILED` 가 두 번 오기 때문이다.
 - 묶인 턴(`masc.KEEPER_CHAT_BATCH_BOUND`)은 지금처럼 member operation 마다 run 이다.

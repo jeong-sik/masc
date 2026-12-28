@@ -113,7 +113,7 @@ type 'o end_action =
 
 val close_at_exit : 'a1 saved -> bool -> 'a1 end_action
 
-val close_at_boot : 'a1 file -> bool
+val close_at_boot : 'a1 file -> bool -> bool
 
 module Settlement :
  sig

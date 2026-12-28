@@ -198,6 +198,92 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
   in
   Keeper_chat_events.create ~first_seq ?now ~recorder:{ sw; record } ()
 
+type claimed_run =
+  { journals : (Keeper_chat_operation.Operation_id.t * Keeper_chat_event_log.journal) list
+  ; first_seq : int  (* The number of this run's first event in [journals]. *)
+  ; run : Server_keeper_operation_transcript.run
+  }
+
+(* Which run of its request a claim starts. Read before the turn is dispatched:
+   the dispatch changes both the stored continuation and the call. *)
+let claimed_run ~base_path ~keeper_name ~operation_id ~pending_continuation member_ids =
+  let open Result.Syntax in
+  (* Every request keeps its request-bound live and replay journal.
+     Dashboard and Gate project AG-UI frames on their adapter
+     subscriber; connector and Keeper-delegate channels consume the
+     bus for their own delivery and project observer AG-UI frames
+     in the bus's recorder, right after each journal append. *)
+  let journals =
+    List.map
+      (fun member_id ->
+        ( member_id
+        , Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name
+            ~operation_id:(Keeper_chat_operation.Operation_id.to_string member_id) () ))
+      member_ids
+  in
+  let* pending = pending_continuation () in
+  let read_result result =
+    Result.map_error
+      (function
+        | Keeper_chat_event_log.Journal_missing -> "operation journal disappeared"
+        | Journal_unreadable detail | Journal_corrupt detail -> detail
+        | Journal_unsupported_version version ->
+          Keeper_chat_event_log.version_mismatch_to_string version)
+      result
+  in
+  let runs () =
+    (match
+       Keeper_chat_event_log.read_journal_path_result
+         (Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name
+            ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id))
+     with
+     | Error Keeper_chat_event_log.Journal_missing -> Ok []
+     | ( Ok _
+       | Error
+           ( Keeper_chat_event_log.Journal_unreadable _
+           | Keeper_chat_event_log.Journal_corrupt _
+           | Keeper_chat_event_log.Journal_unsupported_version _ ) ) as journal ->
+       read_result journal)
+    |> Result.map Keeper_chat_runs.of_journal
+  in
+  let* first_seq =
+    List.fold_left
+      (fun highest (_, journal) ->
+        let* highest = highest in
+        let+ next = Keeper_chat_event_log.next_sequence journal |> read_result in
+        max highest next)
+      (Ok 0) journals
+  in
+  let* native_call =
+    Keeper_owner_registry.direct_native_call ~base_path ~keeper_name ~operation_id
+    |> Result.map_error Keeper_owner_registry.command_error_to_string
+  in
+  let+ run =
+    Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call
+  in
+  { journals; first_seq; run }
+
+(* A run whose process died left its calls only in the journal of each request
+   it ran for. [keep] writes the rows of one request. *)
+let keep_calls_of_cut_runs ~keeper_name ~keep operations =
+  List.iter
+    (fun (operation : Keeper_chat_operation.t) ->
+      let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
+      let kept =
+        let open Result.Syntax in
+        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string operation_id in
+        let* (source : Keeper_chat_operation_payload.decoded_source) =
+          Keeper_chat_operation_payload.source_of_json operation.source in
+        keep ~operation_id:request_id ~surface:source.surface
+          ~conversation_id:source.conversation_id
+      in
+      Result.iter_error
+        (fun detail ->
+          Log.Keeper.error ~keeper_name
+            "tool rows of the cut runs of operation %s were not kept: %s" operation_id detail)
+        kept)
+    operations
+
 let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
@@ -263,9 +349,16 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
            "Running Keeper chat operation has no execution input"
        | Some input ->
          (match
+            claimed_run ~base_path ~keeper_name ~operation_id:operation.operation_id
+              ~pending_continuation member_ids
+          with
+          | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
+          | Ok { journals; first_seq; run } ->
+         (match
             Server_keeper_chat_operation_input.operation_payload_of_json ~connector_source:(base_path, clock)
               ?batch:batch_inputs
               ~received_at:operation.created_at
+              ~after_cut_run:(Server_keeper_operation_transcript.takes_its_input_again run)
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id
@@ -282,32 +375,6 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
             let operation_id =
               Keeper_owner.Chat_operation.Operation_id.to_string operation.operation_id
             in
-            (* Every request keeps its request-bound live and replay journal.
-               Dashboard and Gate project AG-UI frames on their adapter
-               subscriber; connector and Keeper-delegate channels consume the
-               bus for their own delivery and project observer AG-UI frames
-               in the bus's recorder, right after each journal append. *)
-            let journals = List.map (fun member_id ->
-              member_id, Keeper_chat_event_log.open_journal
-                ~base_dir:(Mcp_server.workspace_config state).base_path
-                ~keeper_name ~operation_id:(Keeper_chat_operation.Operation_id.to_string member_id) ()) member_ids in
-            let first_seq =
-              let open Result.Syntax in
-              let* pending = pending_continuation ()
-                |> Result.map_error (fun detail -> Keeper_chat_event_log.Journal_unreadable detail) in
-              List.fold_left (fun result (_, journal) ->
-                let* highest = result in
-                let* next = Keeper_chat_event_log.next_sequence ~require_existing:(Option.is_some pending) journal in
-                Ok (max highest next)) (Ok 0) journals in
-            (match first_seq with
-             | Error Keeper_chat_event_log.Journal_missing ->
-               failed Keeper_chat_operation.Store_unavailable "operation journal cursor disappeared"
-             | Error (Journal_unreadable detail | Journal_corrupt detail) ->
-               failed Keeper_chat_operation.Store_unavailable detail
-             | Error (Journal_unsupported_version version) ->
-               failed Keeper_chat_operation.Store_unavailable
-                 (Keeper_chat_event_log.version_mismatch_to_string version)
-             | Ok first_seq ->
             let events =
               create_operation_event_bus ~sw ~base_path ~keeper_name
                 ~continuation_channel:operation_payload.Server_keeper_chat_operation_input.source.continuation_channel
@@ -645,6 +712,11 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
               else operation_payload.Server_keeper_chat_operation_input.source.submitted_by
             in
             let run_turn () =
+              (* Before the turn, so these calls stand ahead of its own. *)
+              keep_calls_of_cut_runs ~keeper_name batch_members
+                ~keep:(fun ~operation_id ~surface ~conversation_id ->
+                  Server_keeper_operation_transcript.keep_calls_of_cut_runs ~base_dir:base_path
+                    ~keeper_name ~operation_id ~run ~surface ?conversation_id ());
               Server_keeper_chat_turn.process_single_turn
                 ~batch_binding:(Option.map (fun (member : Keeper_chat_operation.batch_membership) ->
                   operation.operation_id, member.execution_id) operation.batch_membership)
@@ -653,6 +725,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   | _ -> Keeper_chat_store.Already_persisted_upstream)
                 ~submission:
                   { operation_id = operation.operation_id
+                  ; run
                   ; admission_token
                   ; surface = operation_payload.source.surface
                   ; speaker =
@@ -755,8 +828,8 @@ let operation_run_end ~keeper_name operation =
    「끊긴 item」): the ends of the items its journal left open, then the run's
    end from the record, both stamped with the completion time. A turn whose
    process stopped wrote no end; the restart puts the operation back in the
-   queue when its native call was active, and a cancel can settle it there
-   with that turn's items open. [None] while the operation can still run. *)
+   queue, and a cancel can settle it there with that turn's items open. [None]
+   while the operation can still run. *)
 type run_close = { item_ends : Ag_ui.event list; run_end : Ag_ui.event }
 
 let operation_run_close ~base_path ~keeper_name (operation : Keeper_chat_operation.t) =
@@ -890,11 +963,14 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
 (* A queue cancel runs no turn, so it journals nothing and has no failure to
    project. A queued operation is fresh, a continuation whose last turn wrote
    its end (Run_finished or Event_error) before it went back, or one a
-   restart put back while its native call was active, whose cut turn wrote
-   no end. Each cancelled member's response and observers get the ends of the
-   items its journal left open, then RUN_FINISHED with outcome cancelled
-   (operation_run_close). *)
+   restart put back, whose cut turn wrote no end. Each cancelled member's
+   response and observers get the ends of the items its journal left open,
+   then RUN_FINISHED with outcome cancelled (operation_run_close). *)
 let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
+  keep_calls_of_cut_runs ~keeper_name operations
+    ~keep:(fun ~operation_id ~surface ~conversation_id ->
+      Server_keeper_operation_transcript.keep_calls_of_cancelled_request ~base_dir:base_path
+        ~keeper_name ~operation_id ~surface ?conversation_id ());
   List.iter
     (publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq:None)
     operations

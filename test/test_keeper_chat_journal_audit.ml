@@ -39,8 +39,12 @@ let match_events =
   ; E.Run_finished { run_id = "run-1" }
   ]
 
-let match_entries =
-  List.mapi (fun i event -> journaled ~seq:i ~ts:(100.0 +. (Float.of_int i *. 0.1)) event) match_events
+let entries_from first_seq events =
+  List.mapi
+    (fun i event -> journaled ~seq:(first_seq + i) ~ts:(100.0 +. (Float.of_int i *. 0.1)) event)
+    events
+
+let match_entries = entries_from 0 match_events
 
 let chat_message
     ?(id = "m-1")
@@ -199,6 +203,84 @@ let test_seq_gap () =
     "seq gap"
     (Audit.Mismatch [ Audit.Seq_gap ])
     (Audit.compare entries rows)
+
+(* A process ended in the middle of the first run, and the request ran again.
+   The stop kept the row of a result whose event was still queued. *)
+let test_a_cut_run_before_the_one_that_answered () =
+  let cut_run =
+    [ E.Run_started { run_id = "run-0"; thread_id = "thread-1" }
+    ; E.Text_message_start { message_id = "msg-0"; role = E.Assistant }
+    ; E.Text_delta {text="hel"; response=Server_text}
+    ]
+  in
+  let cut_execution = Ids.Execution_id.of_string "exec-cut" in
+  let with_the_cut_result =
+    match match_rows with
+    | [ user; assistant; tool ] ->
+      [ user; { tool with Store.id = "m-tool-cut"; execution_id = Some cut_execution }; assistant; tool ]
+    | _ -> Alcotest.fail "match_rows shape"
+  in
+  List.iter
+    (fun (name, events, rows, expected) ->
+       Alcotest.(check verdict) name expected (Audit.compare (entries_from 0 events) rows))
+    [ "both runs are in the journal", cut_run @ match_events, match_rows, Audit.Match
+    ; ( "the cut run explains the row without an event"
+      , cut_run @ match_events
+      , with_the_cut_result
+      , Audit.Results_cut_by_stop [ Ids.Execution_id.to_string cut_execution ] )
+    ; ( "a run that ended by itself does not"
+      , cut_run @ [ E.Run_finished { run_id = "run-0" } ] @ match_events
+      , with_the_cut_result
+      , Audit.Mismatch [ Audit.Tool_rows ] )
+    ; ( "nor does the cut run explain a row of the run that answered"
+      , cut_run @ match_events
+      , (let own_key =
+           Result.bind (Delivery.Request_id.of_string "op-1") (fun operation_id ->
+             Masc.Keeper_chat_runs.later_run_key ~operation_id ~first_seq:(List.length cut_run))
+         in
+         match own_key with
+         | Error detail -> Alcotest.fail detail
+         | Ok delivery_key ->
+           match_rows
+           @ [ { (tool_row ~delivery_key) with
+                 Store.id = "m-tool-lost"
+               ; execution_id = Some cut_execution
+               }
+             ])
+      , Audit.Mismatch [ Audit.Tool_rows ] )
+    ];
+  (* The journals of a batch can end at different numbers when the process
+     dies, and the next run starts after the longest. *)
+  let next_run = entries_from (List.length cut_run + 2) match_events in
+  List.iter
+    (fun (name, before, expected) ->
+       Alcotest.(check verdict) name expected
+         (Audit.compare (entries_from 0 before @ next_run) match_rows))
+    [ "the numbers may jump after a cut run", cut_run, Audit.Match
+    ; ( "they may not after a run that ended"
+      , cut_run @ [ E.Run_finished { run_id = "run-0" } ]
+      , Audit.Mismatch [ Audit.Seq_gap ] )
+    ]
+
+(* A message can join a request whose earlier run was cut. Its journal then
+   starts with the number the shared run started with. *)
+let test_a_journal_that_starts_with_a_later_run () =
+  let joined = 5 in
+  Alcotest.(check verdict)
+    "the shared run is all of it"
+    Audit.Match
+    (Audit.compare (entries_from joined match_events) match_rows);
+  List.iter
+    (fun (name, entries) ->
+       Alcotest.(check verdict) name
+         (Audit.Mismatch [ Audit.Seq_gap ])
+         (Audit.compare entries match_rows))
+    [ "the start of the run is missing", entries_from joined (List.tl match_events)
+    ; ( "a number inside the run is missing"
+      , List.filter
+          (fun (entry : L.journaled_event) -> entry.seq <> joined + 2)
+          (entries_from joined match_events) )
+    ]
 
 let test_truncated () =
   let entries =
@@ -422,6 +504,49 @@ let test_audit_batched_follower_interrupted_after_tools () =
       "batched follower joins shared batch execution tool rows without Reply_details"
       Audit.Match
       (Audit.audit_operation ~base_dir ~keeper_name ~operation_id:follower_op))
+
+(* The head of a batch can have run before the batch was made. The rows of that
+   run are the head's alone. *)
+let test_a_batch_member_does_not_answer_for_the_heads_earlier_run () =
+  let base_dir = temp_base_path "keeper-chat-audit-batch-head" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
+    let keeper_name = "batch-head-keeper" in
+    let member = "kmsg-member" and head = "kmsg-head" in
+    let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
+    let shared_from = 7 in
+    let save delivery_key execution_id =
+      match
+        Store.append_tool_calls_once ~base_dir ~keeper_name ~delivery_key
+          ~tool_calls:
+            [ { Store.call_id = "tc-1"; execution_id = Some execution_id; call_name = "Read"
+              ; args = "{}" } ] ()
+      with
+      | Ok (Store.Appended _) -> ()
+      | Ok (Store.Already_present _) -> Alcotest.fail "the row was there already"
+      | Error detail -> Alcotest.fail detail
+    in
+    save (delivery_key_of head) (Ids.Execution_id.of_string "exec-of-the-head");
+    save
+      (require
+         (Masc.Keeper_chat_runs.later_run_key ~first_seq:shared_from
+            ~operation_id:(require (Delivery.Request_id.of_string head))))
+      execution_id;
+    ignore
+      (require
+         (Store.append_settled_failure_once ~base_dir ~keeper_name
+            ~delivery_key:(delivery_key_of member) ~content:"Keeper request failed: no answer"
+            ~route:(lazy Store.Row_route.none) ~tool_calls:(lazy []) ()));
+    [ E.Run_started { run_id = "run-shared"; thread_id = "keeper:" ^ keeper_name }
+    ; E.Batch_bound { operation_id = operation_id_of member; execution_id = operation_id_of head }
+    ; E.Tool_result_ready { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
+    ; E.event_error "no answer"
+    ]
+    |> entries_from shared_from
+    |> L.append_batch (L.open_journal ~base_dir ~keeper_name ~operation_id:member ());
+    Alcotest.(check verdict)
+      "the member answers for the shared run alone"
+      Audit.Match
+      (Audit.audit_operation ~base_dir ~keeper_name ~operation_id:member))
 
 let test_audit_resumed_operation_native_tool_rows () =
   let base_dir = temp_base_path "keeper-chat-audit-resumed-native" in
@@ -683,6 +808,20 @@ let test_sweep_audits_each_operation_once () =
          true
          (Audit.Audited.mem (keeper_name, operation_id) second.audited))
 
+(* A cancel in the queue ends no run, so the journal has no end that the
+   transcript could agree with. *)
+let test_sweep_leaves_a_request_cancelled_in_the_queue () =
+  let base_dir = temp_base_path "keeper-chat-journal-audit-cancelled" in
+  Fun.protect
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
+    (fun () ->
+       write_journal ~base_dir ~keeper_name:"cancelled-keeper" ~operation_id:"op-cancelled"
+         in_flight_events;
+       let pass =
+         sweep ~liveness:(fun ~keeper_name:_ ~operation_id:_ -> Audit.Cancelled_in_queue) base_dir
+       in
+       Alcotest.(check int) "no verdict" 0 (List.length pass.verdicts))
+
 let test_sweep_reports_unanswered_registry_and_retries () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-unanswered" in
   Fun.protect
@@ -857,6 +996,14 @@ let () =
             `Quick
             test_tool_rows_duplicate_execution_id
         ; Alcotest.test_case "seq gap" `Quick test_seq_gap
+        ; Alcotest.test_case
+            "a cut run before the one that answered"
+            `Quick
+            test_a_cut_run_before_the_one_that_answered
+        ; Alcotest.test_case
+            "a journal that starts with a later run"
+            `Quick
+            test_a_journal_that_starts_with_a_later_run
         ; Alcotest.test_case "truncated journal" `Quick test_truncated
         ; Alcotest.test_case "missing terminal row" `Quick test_missing_terminal_row
         ; Alcotest.test_case
@@ -879,6 +1026,10 @@ let () =
             "batched follower joins shared batch execution tool rows without masking missing follower failure"
             `Quick
             test_audit_batched_follower_interrupted_after_tools
+        ; Alcotest.test_case
+            "a batch member does not answer for the head's earlier run"
+            `Quick
+            test_a_batch_member_does_not_answer_for_the_heads_earlier_run
         ; Alcotest.test_case
             "resumed operation joins Operation_native tool rows without Reply_details"
             `Quick
@@ -910,6 +1061,10 @@ let () =
             "audits each operation once"
             `Quick
             test_sweep_audits_each_operation_once
+        ; Alcotest.test_case
+            "leaves a request cancelled in the queue"
+            `Quick
+            test_sweep_leaves_a_request_cancelled_in_the_queue
         ; Alcotest.test_case
             "reports an unanswered registry and retries"
             `Quick

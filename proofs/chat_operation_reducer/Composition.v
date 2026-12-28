@@ -90,26 +90,112 @@ Theorem admitted_freeze st role :
     C.decide_command C.Role_batch_leader st (C.Cmd_start true).
 Proof. destruct role; try contradiction; try reflexivity; auto. Qed.
 
-(** A requeued continuation moves to a fresh sequence number. The
-    deadline can change eligibility later. Retention alone is no claim. *)
-Definition restart p :=
-  if A.retain p then C.Cmd_requeue_continuation else C.Cmd_fail_running true true.
-Theorem recover role p obs :
+(** What the store does with the request of a lost run. [None] leaves it
+    running until the journal of its call is read. *)
+Module Lost := R.Restart.
+Definition restart why its_call from :=
+  match Lost.verdict_of why its_call from with
+  | Lost.Left_running => None
+  | Lost.Comes_back => Some C.Cmd_requeue_continuation
+  | Lost.Fails => Some (C.Cmd_fail_running true true)
+  end.
+
+(** A request that comes back keeps its input and its receipts, and it can
+    start again. One that ends gives up both. *)
+Theorem recover role why its_call from obs cmd :
   role <> C.Role_batch_member ->
-  exists eff, C.decide_command role C.St_running (restart p) = C.Outcome_ok eff /\
-  (if A.retain p then
-     C.decide_command role (C.effect_next_state eff) (C.Cmd_move_queued true) =
-       C.Outcome_ok C.Eff_move_queued /\
-     C.effect_input_policy eff = C.Input_preserve /\
-     task (C.effect_next_state C.Eff_move_queued) obs = R.derive_task R.Op_queued (R.derive_awaiting obs)
-   else
-     C.effect_input_policy eff = C.Input_scrub /\
-     R.step (task C.St_running obs) R.Ev_restart =
-       R.Out_moves_to (task (C.effect_next_state eff) [])).
+  restart why its_call from = Some cmd ->
+  exists eff, C.decide_command role C.St_running cmd = C.Outcome_ok eff /\
+  ((cmd = C.Cmd_requeue_continuation /\
+    C.effect_input_policy eff = C.Input_preserve /\
+    C.decide_command role (C.effect_next_state eff) (C.Cmd_start true) =
+      C.Outcome_ok C.Eff_start /\
+    task (C.effect_next_state eff) obs = R.derive_task R.Op_queued (R.derive_awaiting obs)) \/
+   (cmd = C.Cmd_fail_running true true /\
+    C.effect_input_policy eff = C.Input_scrub /\
+    R.step (task C.St_running obs) R.Ev_restart =
+      R.Out_moves_to (task (C.effect_next_state eff) []))).
 Proof.
-  destruct role; intro H; [| |contradiction]; unfold restart;
-    destruct (A.retain p); eexists; split; try reflexivity;
-    unfold task; destruct (R.derive_awaiting obs); repeat split; reflexivity.
+  intros Role Act. unfold restart in Act.
+  destruct (Lost.verdict_of why its_call from); inversion Act; subst cmd;
+    (destruct role; [| |contradiction]); eexists; (split; [reflexivity|]).
+  1,2: left; repeat split; reflexivity.
+  all: right; unfold task; destruct (R.derive_awaiting obs); repeat split; reflexivity.
+Qed.
+
+(** One start of the server after another. Each claim runs the request, and
+    the end of the process takes the run away. *)
+Definition run_lost role st (lost : Lost.call * Lost.start) :=
+  match C.decide_command role st (C.Cmd_start true) with
+  | C.Outcome_err _ => st
+  | C.Outcome_ok started =>
+    let running := C.effect_next_state started in
+    match restart Lost.Process_ended (fst lost) (snd lost) with
+    | None => running
+    | Some cmd =>
+      match C.decide_command role running cmd with
+      | C.Outcome_err _ => running
+      | C.Outcome_ok ended => C.effect_next_state ended
+      end
+    end
+  end.
+
+(** No number of restarts ends a request while each lost run leaves it its
+    input or a stored wait to go on from. *)
+Theorem any_number_of_restarts role lost :
+  role <> C.Role_batch_member ->
+  Forall (fun one => Lost.verdict_of Lost.Process_ended (fst one) (snd one) =
+                     Lost.Comes_back) lost ->
+  fold_left (run_lost role) lost C.St_queued = C.St_queued.
+Proof.
+  intros Role Back.
+  induction Back as [|one rest This _ IH]; [reflexivity|].
+  assert (Again : run_lost role C.St_queued one = C.St_queued).
+  { unfold run_lost, restart. rewrite This.
+    destruct role; [reflexivity|reflexivity|contradiction]. }
+  cbn [fold_left]. rewrite Again. exact IH.
+Qed.
+
+(** The answer of a request has one place in the conversation, and so has the
+    line that says it failed. A start reads that place before it judges the
+    run: an answer there ends the request well, and anything else there, or a
+    conversation that cannot be read, ends it as failed. *)
+Inductive place := Empty | Answered | Not_an_answer.
+Definition at_start said why its_call from :=
+  match said with
+  | Empty => restart why its_call from
+  | Answered => Some (C.Cmd_succeed_running true true)
+  | Not_an_answer => Some (C.Cmd_fail_running true true)
+  end.
+
+(** So a request that runs again finds the place for its answer free. *)
+Theorem a_request_that_comes_back_can_be_answered said why its_call from :
+  at_start said why its_call from = Some C.Cmd_requeue_continuation -> said = Empty.
+Proof.
+  destruct said; intro E; unfold at_start in E;
+    [reflexivity|discriminate E|discriminate E].
+Qed.
+
+(** The record of a lost run holds the Keeper's one place for a running
+    request, also after the request went back in the queue. [mine] says which
+    row that is. Until it started again no other row is a candidate, also when
+    it cannot start yet. *)
+Definition candidate (mine : option (row -> bool)) rows :=
+  match mine with
+  | None => first rows
+  | Some is_it => first (filter is_it rows)
+  end.
+
+Theorem nobody_starts_before_the_lost_request is_it rows x :
+  candidate (Some is_it) rows = Some x ->
+  In x rows /\ is_it x = true /\ eligible x = true.
+Proof.
+  intro E. unfold candidate in E. apply position in E.
+  destruct E as (before & after & Split & _ & Yes).
+  assert (Mine : In x (filter is_it rows)).
+  { rewrite Split. apply in_or_app. right. simpl. left. reflexivity. }
+  apply filter_In in Mine. destruct Mine as [Here This].
+  split; [exact Here|]. split; [exact This|exact Yes].
 Qed.
 
 Theorem checkpoint_reclaim id role obs :
@@ -119,7 +205,10 @@ Theorem checkpoint_reclaim id role obs :
       R.Continuation.Claim = Some running /\
     R.Continuation.advance running R.Continuation.Crash =
       Some (R.Continuation.make (operation (C.effect_next_state C.Eff_requeue_continuation)) true obs) /\
-    C.decide_command role C.St_running (restart A.Saved) = C.Outcome_ok C.Eff_requeue_continuation /\
+    restart Lost.Process_ended Lost.Settled (Lost.Stored A.Saved) =
+      Some C.Cmd_requeue_continuation /\
+    C.decide_command role C.St_running C.Cmd_requeue_continuation =
+      C.Outcome_ok C.Eff_requeue_continuation /\
     ~ In R.Obs_pending obs.
 Proof.
   intro Yes. apply eligible_iff in Yes. simpl in Yes.
@@ -132,7 +221,7 @@ Proof.
     destruct (R.derive_awaiting obs); try contradiction; eexists; reflexivity. }
   destruct Can as [running E]. exists running.
   destruct (R.Continuation.every_reclaim_keeps_receipts obs running E) as (_ & _ & Crash & _).
-  split; [assumption|]. split; [exact Crash|].
+  split; [assumption|]. split; [exact Crash|]. split; [reflexivity|].
   split; [destruct role; try contradiction; try reflexivity; auto|assumption].
 Qed.
 

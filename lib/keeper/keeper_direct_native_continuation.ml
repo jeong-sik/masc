@@ -32,7 +32,7 @@ type resumed =
 type admission =
   | No_pending
   | Resume of resumed
-  | Terminal_pending of Native.t * Agent.execution_terminal_disposition
+  | Effect_unknown
 
 type prepared =
   { config : Runtime_agent.config
@@ -251,17 +251,20 @@ let retains_settled_results binding ~front (call : Native.t) ~messages = functio
 
 let load ~binding =
   let* observed = state binding in
+  let ended = function
+    | {Agent.recovery=Retire; _} -> No_pending
+    | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} -> Effect_unknown in
   match observed with
   | Native.No_native_call -> Ok No_pending
   | Native.Active call ->
     let* terminal = reconcile_terminal binding call in
     (match terminal with
-     | Some terminal -> Ok (Terminal_pending (call, terminal.disposition))
+     | Some terminal -> Ok (ended terminal.disposition)
      | None -> restore binding call |> Result.map (fun resumed -> Resume resumed))
   | Native.Terminal_unacknowledged (call, disposition) ->
     let* () = if call.operation_digest = binding.execution_digest then Ok ()
       else Error "terminal native call operation input changed" in
-    Ok (Terminal_pending (call, disposition))
+    Ok (ended disposition)
 
 (* A cut is proven on whole histories. This reads what comes before the
    turn's list. *)
@@ -597,9 +600,19 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
      | After_context_injection | After_rejected_response_dropped ->
        terminal_checkpoint_source := Agent_snapshot);
     Ok () in
+  (* A server stop ends this run, not the request: the journal and the call
+     stay open, and the next start goes on from them (RFC
+     restart-resumes-running-chat-operations 4.2). Only a person calls the
+     request off. A call that anything else cut, such as the watchdog of a
+     silent provider, has failed, and the turn goes on without it. *)
+  let host_stop exn =
+    match Keeper_owner_signals.deliberate_stop exn with
+    | Some Keeper_owner_signals.Server_stop -> Some Agent.Continues_later
+    | Some Keeper_owner_signals.Operator_stop -> Some Agent.Called_off
+    | None -> None in
   let execution_store = Agent.execution_store ~runtime ~dir ?resume
       ~first_message:(Keeper_turn_history.front_first_message front)
-      ~on_scope_ready ~on_terminal_disposition () in
+      ~on_scope_ready ~on_terminal_disposition ~host_stop () in
   Ok {config={config with execution_store=Some execution_store;
                          checkpoint_sink=Some checkpoint_sink};
       checkpoint=agent_core_checkpoint; input}

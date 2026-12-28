@@ -268,16 +268,21 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
     |> require "retain pre-existing unknown-effect receipt";
   operation, members, original_call, session_dir, provider_calls
 
-let check_boot_projection ?(keeper_name=keeper_name) ~root (operation : Operation.t) =
-  let id = Operation.Operation_id.to_string operation.operation_id in
-  let request_id = Identity.Request_id.of_string id |> require "original delivery ID" in
-  let rows = Keeper_chat_store.load_result ~base_dir:root ~keeper_name |> require "failure transcript" in
-  let matching = List.filter (fun (row : Keeper_chat_store.chat_message) ->
+(* The rows that tell the person that [operation] failed. *)
+let failure_rows ~keeper_name ~root (operation : Operation.t) =
+  let request_id = Operation.Operation_id.to_string operation.operation_id
+    |> Identity.Request_id.of_string |> require "original delivery ID" in
+  Keeper_chat_store.load_result ~base_dir:root ~keeper_name |> require "failure transcript"
+  |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
     match row.delivery_provenance with
     | Some provenance -> Identity.delivery_key_equal provenance.delivery_key (Identity.Operation request_id)
         && Identity.transcript_slot_equal provenance.transcript_slot Identity.Settled_failure
-    | None -> false) rows in
-  check int "each original request has one failure transcript" 1 (List.length matching);
+    | None -> false)
+
+let check_boot_projection ~root (operation : Operation.t) =
+  let id = Operation.Operation_id.to_string operation.operation_id in
+  check int "each original request has one failure transcript" 1
+    (List.length (failure_rows ~keeper_name ~root operation));
   let completed_at = match operation.state with
     | Operation.Failed {completed_at; failure={kind=Operation.Interrupted_by_restart; _}} -> completed_at
     | Queued | Running _ | Succeeded _ | Cancelled _ | Failed _ -> fail "original request did not settle as restart interruption" in
@@ -286,6 +291,70 @@ let check_boot_projection ?(keeper_name=keeper_name) ~root (operation : Operatio
   check bool "journal terminal names this exact committed operation settlement" true
     (Option.is_some (Journal.find_operation_terminal journal ~settlement |> require "original terminal identity"));
   check int "journal has one terminal occurrence" 1 (List.length (Journal.read_journal journal |> require "terminal journal"))
+
+let same_request (before : Operation.t) (after : Operation.t) =
+  before.operation_id = after.operation_id && before.admission_digest = after.admission_digest
+  && before.execution_digest = after.execution_digest && before.source = after.source
+
+(* The previous process already wrote that nobody knows what the call did, so
+   the restart ends the requests and tells the person. *)
+let check_boot_failure ~root ~original_call members =
+  check bool "the exact original call and its unknown effect survive" true
+    (Keeper_native_call.equal_state
+      (Keeper_native_call.Terminal_unacknowledged (original_call, Keeper_native_call.unknown_effect_disposition))
+      (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "settled receipt"));
+  let settled = Registry.batch_operations ~base_path:root ~keeper_name operation_id |> require "committed failed batch" in
+  List.iter2 (fun before after ->
+    check bool "operation ID and original admission/source survive" true (same_request before after);
+    check_boot_projection ~root after) members settled
+
+(* The call ended and its answer went with the process, so each original
+   request waits in the queue with its own input. The call is not the next
+   run's, and nobody is told that a request failed. *)
+let check_boot_return ?(keeper_name=keeper_name) ~root members =
+  let returned = Registry.batch_operations ~base_path:root ~keeper_name operation_id |> require "returned batch" in
+  List.iter2 (fun (before : Operation.t) (after : Operation.t) ->
+    check bool "each original request keeps its admission, source and input" true
+      (same_request before after && before.input = after.input);
+    check bool "each original request waits for its next run" true
+      (match after.state with
+       | Operation.Queued -> true
+       | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> false);
+    check int "nobody is told that it failed" 0 (List.length (failure_rows ~keeper_name ~root after)))
+    members returned;
+  check bool "the call that ended is not the next run's" true
+    (Keeper_native_call.equal_state Keeper_native_call.No_native_call
+      (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "returned call"))
+
+(* Answers the batch that a restart gave back. *)
+let answering_runner () =
+  let runs = ref 0 in
+  let answered, resolve_answered = Eio.Promise.create () in
+  let runner : Keeper_operation_runner.operation_runner =
+    {ready=(fun ~keeper_name:_ -> true);
+     execute=(fun ~sw:_ ~keeper_name:_ ~claim ->
+       incr runs;
+       let operation : Operation.t = claim () |> require "claim the returned batch" |> Option.get in
+       check bool "the run takes the returned batch" true
+         (Operation.Operation_id.equal operation_id operation.operation_id);
+       Keeper_operation_runner.Operation_succeeded {outcome_ref="answered after the restart"});
+     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations ~execution:_ ->
+       Eio.Promise.resolve resolve_answered operations);
+     on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ());
+     on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
+  runner, runs, answered
+
+let check_answered_once ~clock ~runs ~answered members =
+  let settled = Eio.Time.with_timeout_exn clock Exact_output_fixture.fixture_wait_seconds
+      (fun () -> Eio.Promise.await answered) in
+  check int "the returned batch runs once" 1 !runs;
+  List.iter2 (fun before (after : Operation.t) ->
+    check bool "one answer settles each original request" true
+      (same_request before after
+       && (match after.state with
+           | Operation.Succeeded _ -> true
+           | Operation.Queued | Operation.Running _ | Operation.Failed _ | Operation.Cancelled _ -> false)))
+    members settled
 
 let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit () =
   with_root @@ fun root ->
@@ -317,12 +386,7 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
        (Keeper_checkpoint_store.exact_snapshot_messages snapshot));
   check bool "the next application installs Owner before its runtime" true
     (Option.is_none (Runtime_agent_execution_runtime.get ()));
-  let dispatched = ref 0 in
-  let runner : Keeper_operation_runner.operation_runner =
-    {ready=(fun ~keeper_name:_ -> true);
-     execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
-     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
+  let runner, runs, answered = answering_runner () in
   Registry.install_from_store ~sw ~operation_runner:(if with_runner then Some runner else None)
     workspace |> require "install before runtime" |> ignore;
   let owner = Registry.get ~base_path:root ~keeper_name |> require "installed original Owner" in
@@ -336,7 +400,7 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
       (List.length (Keeper_owner.failed_operations_at_start owner));
     check bool "even direct claims cannot run the deferred call" true
       (Option.is_none (Keeper_owner.claim_next_operation owner |> require "pre-runtime claim")));
-  check int "ready=true cannot dispatch before journal completion" 0 !dispatched;
+  check int "ready=true cannot dispatch before journal completion" 0 !runs;
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "next application runtime";
   let runtime = Runtime_agent_execution_runtime.get () |> Option.get in
@@ -361,20 +425,14 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
       (Keeper_native_call.equal_state (Keeper_native_call.Active original_call)
         (Keeper_chat_native_call.direct_native_call stored ~operation_id |> require "retained call")))
   else (
-    let expected = if unknown_receipt then Keeper_native_call.unknown_effect_disposition else succeeded_retired in
-    let current_call = Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "settled receipt" in
-    check bool "the exact original call and receipt disposition survive" true
-      (Keeper_native_call.equal_state (Keeper_native_call.Terminal_unacknowledged (original_call, expected)) current_call);
-    let settled = Registry.batch_operations ~base_path:root ~keeper_name operation_id |> require "committed failed batch" in
-    List.iter2 (fun (before : Operation.t) (after : Operation.t) ->
-      check bool "operation ID and original admission/source survive" true
-        (before.operation_id = after.operation_id && before.admission_digest = after.admission_digest
-         && before.execution_digest = after.execution_digest && before.source = after.source);
-      check_boot_projection ~root after) members settled;
+    let check_outcome () =
+      if unknown_receipt then check_boot_failure ~root ~original_call members
+      else if with_runner then check_answered_once ~clock:env#clock ~runs ~answered members
+      else check_boot_return ~root members in
+    check_outcome ();
     Native.complete_restart_settlements ~runtime ~base_path:root |> require "idempotent startup completion" |> ignore;
-    List.iter (check_boot_projection ~root) settled);
-  check int "restart never calls a Keeper runner" 0 !dispatched;
-  check int "restart never resends the provider request" 1 (Atomic.get provider_calls)
+    check_outcome ());
+  check int "the restart itself sends no provider request" 1 (Atomic.get provider_calls)
 
 let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_commit () =
   with_root @@ fun root ->
@@ -386,12 +444,7 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
   ignore (Workspace.init workspace ~agent_name:(Some "late-boot-settlement-test"));
   let original, members, original_call, _, provider_calls =
     prepare_boot_journal env ~root ~workspace ~unknown_receipt in
-  let dispatched = ref 0 in
-  let runner : Keeper_operation_runner.operation_runner =
-    {ready=(fun ~keeper_name:_ -> true);
-     execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
-     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
+  let runner, runs, answered = answering_runner () in
   check int "the first inventory has no metadata Owners" 0
     (Registry.install_from_store ~sw ~operation_runner:(if before_ready then Some runner else None)
        workspace |> require "empty inventory before runtime");
@@ -405,7 +458,8 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
       ((Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "deferred late original") = Some original);
     check bool "creation before readiness leaves the exact old call Active" true
       (Keeper_native_call.equal_state (Keeper_native_call.Active original_call)
-        (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "deferred late native call")));
+        (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "deferred late native call"));
+    check int "a ready runner cannot start before the journal is read" 0 !runs);
   check bool "late creation did not initialize a replacement runtime" true
     (Option.is_none (Runtime_agent_execution_runtime.get ()));
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
@@ -443,23 +497,18 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
         (Keeper_chat_native_call.direct_native_call store ~operation_id |> require "late original call")))
   else (
     created |> require "late metadata creation" |> ignore;
-    let expected = if unknown_receipt then Keeper_native_call.unknown_effect_disposition else succeeded_retired in
-    check bool "late creation preserves the old call/trace/checkpoint and receipt" true
-      (Keeper_native_call.equal_state (Keeper_native_call.Terminal_unacknowledged (original_call, expected))
-        (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "late settled receipt"));
-    let projection = Registry.operation_projection ~base_path:root ~keeper_name |> require "late operation projection" in
-    check bool "the old Running row no longer blocks claims" true (Option.is_none projection.running_operation_id);
-    let settled = Registry.batch_operations ~base_path:root ~keeper_name operation_id |> require "late settled batch" in
-    List.iter2 (fun (before : Operation.t) (after : Operation.t) ->
-      check bool "late settlement keeps original admission, execution and source" true
-        (before.operation_id = after.operation_id && before.admission_digest = after.admission_digest
-         && before.execution_digest = after.execution_digest && before.source = after.source);
-      check_boot_projection ~root after) members settled;
+    let check_outcome () =
+      if before_ready then check_answered_once ~clock:env#clock ~runs ~answered members
+      else (
+        if unknown_receipt then check_boot_failure ~root ~original_call members
+        else check_boot_return ~root members;
+        let projection = Registry.operation_projection ~base_path:root ~keeper_name |> require "late operation projection" in
+        check bool "the old Running row no longer blocks claims" true (Option.is_none projection.running_operation_id)) in
+    check_outcome ();
     Native.complete_restart_settlements ~runtime ~base_path:root |> require "late settlement is idempotent" |> ignore;
-    List.iter (check_boot_projection ~root) settled);
+    check_outcome ());
   Registry.get ~base_path:root ~keeper_name:"healthy-late-sibling" |> require "late sibling stays available" |> ignore;
-  check int "late startup never dispatches a Keeper runner" 0 !dispatched;
-  check int "late startup never replays the provider" 1 (Atomic.get provider_calls)
+  check int "the late startup itself sends no provider request" 1 (Atomic.get provider_calls)
 
 let test_creation_during_restart_snapshot () =
   with_root @@ fun root ->
@@ -469,10 +518,10 @@ let test_creation_during_restart_snapshot () =
   Fs_compat.set_fs env#fs;
   let workspace = Workspace.default_config root in
   ignore (Workspace.init workspace ~agent_name:(Some "racing-boot-settlement-test"));
-  let _, _, first_call, _, first_provider_calls =
+  let _, first_members, _, _, first_provider_calls =
     prepare_boot_journal env ~root ~workspace ~unknown_receipt:false in
   let late_name = "created-during-restart-snapshot" in
-  let _, late_members, late_call, _, late_provider_calls =
+  let _, late_members, _, _, late_provider_calls =
     prepare_boot_journal ~keeper_name:late_name ~session_id:"late-snapshot-session"
       env ~root ~workspace ~unknown_receipt:false in
   let meta name trace_id = Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String name;
@@ -498,32 +547,24 @@ let test_creation_during_restart_snapshot () =
   Eio.Promise.await entered;
   Registry.create_meta ~base_path:root (meta late_name "different-new-trace")
     |> require "create while first Owner completion is awaiting" |> ignore;
-  check bool "late Owner settles before the original snapshot resumes" true
-    (Keeper_native_call.equal_state (Keeper_native_call.Terminal_unacknowledged (late_call, succeeded_retired))
-      (Registry.direct_native_call ~base_path:root ~keeper_name:late_name ~operation_id |> require "concurrent late receipt"));
+  (* The late Owner settles before the original snapshot resumes. *)
+  check_boot_return ~keeper_name:late_name ~root late_members;
   Eio.Promise.resolve signal_resume ();
   check int "the first completion only counts its captured snapshot" 1
     (Eio.Promise.await completed |> require "concurrent first completion");
-  check bool "the first snapshot Owner retains its exact receipt" true
-    (Keeper_native_call.equal_state (Keeper_native_call.Terminal_unacknowledged (first_call, succeeded_retired))
-      (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "concurrent first receipt"));
-  let settled = Registry.batch_operations ~base_path:root ~keeper_name:late_name operation_id |> require "concurrent batch" in
-  List.iter2 (fun (before : Operation.t) (after : Operation.t) ->
-    check bool "concurrent creation preserves the original input authority" true
-      (before.operation_id = after.operation_id && before.admission_digest = after.admission_digest
-       && before.execution_digest = after.execution_digest && before.source = after.source);
-    check_boot_projection ~keeper_name:late_name ~root after) late_members settled;
+  check_boot_return ~root first_members;
   Native.complete_restart_settlements ~runtime ~base_path:root |> require "both completions are idempotent" |> ignore;
-  List.iter (check_boot_projection ~keeper_name:late_name ~root) settled;
+  check_boot_return ~keeper_name:late_name ~root late_members;
+  check_boot_return ~root first_members;
   check int "first Owner provider was not replayed" 1 (Atomic.get first_provider_calls);
   check int "late Owner provider was not replayed" 1 (Atomic.get late_provider_calls)
 
 let () =
   run "native reconcile after dispatch"
     ["journal terminal", [
-       test_case "boot defers a real terminal before runtime with a ready runner" `Quick
+       test_case "boot runs a batch again whose call ended, once the journal is read" `Quick
          (test_boot_terminal_settlement ~with_runner:true ~unknown_receipt:false ~failed_commit:false);
-       test_case "boot projects the terminal without a live runner" `Quick
+       test_case "boot puts that batch back in the queue without a live runner" `Quick
          (test_boot_terminal_settlement ~with_runner:false ~unknown_receipt:false ~failed_commit:false);
        test_case "boot preserves an existing unknown-effect receipt" `Quick
          (test_boot_terminal_settlement ~with_runner:false ~unknown_receipt:true ~failed_commit:false);

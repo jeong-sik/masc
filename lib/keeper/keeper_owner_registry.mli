@@ -85,6 +85,14 @@ val operation_projection
   -> (Keeper_operation_inventory.operation_projection, lookup_error) result
 (** Lock-free immutable operation inventory for routine read models. *)
 
+val operation_cut_off_at_start
+  :  base_path:string
+  -> keeper_name:string
+  -> (Keeper_chat_operation.Operation_id.t option, lookup_error) result
+(** {!Keeper_owner.operation_cut_off_at_start} of the installed Owner. A server
+    start reads it before any Keeper turn, to leave the history of a run that
+    was cut as the run's own end would have left it. *)
+
 val wake_operation_drain
   :  base_path:string
   -> keeper_name:string

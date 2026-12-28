@@ -11,7 +11,8 @@
     the record once the operation settles with no turn to end it live. With
     the server's own runner, made unready so it never claims, the queue
     cancel's hook ends the stream at once instead. A ready runner takes
-    a newly created Keeper through its first visible reply. *)
+    a newly created Keeper through its first visible reply, and answers a
+    message that the end of an earlier server cut off. *)
 
 open Alcotest
 open Masc
@@ -161,7 +162,9 @@ type queue_runner =
   | Unready_server_runner
   | Active_server_runner
 
-let with_server ?(queue_runner = No_runner) ?(installed = true) f =
+(* [left_on_disk] writes what an earlier server left, before an Owner starts. *)
+let with_server ?(queue_runner = No_runner) ?(installed = true)
+    ?(left_on_disk = fun _ _ -> ()) f =
   let base_path = Filename.temp_dir "keeper-chat-keepalive-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -183,6 +186,7 @@ let with_server ?(queue_runner = No_runner) ?(installed = true) f =
       in
       let config = Mcp_server.workspace_config state in
       ignore (Workspace.init config ~agent_name:None);
+      left_on_disk fx config;
       if installed then (
         let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
           (`Assoc [ "name", `String keeper_name; "trace_id", `String "keepalive-http-trace" ])) in
@@ -271,10 +275,14 @@ let post ~sw ~clock ~router ~headers ~path ~accept body =
   wire
 ;;
 
+let chat_body message =
+  `Assoc [ "request_id", `String request_id; "name", `String keeper_name
+         ; "message", `String message ]
+;;
+
 let open_chat_stream ~sw ~clock ~router ~headers ~message =
   post ~sw ~clock ~router ~headers ~path:"/api/v1/keepers/chat/stream" ~accept:"text/event-stream"
-    (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
-            ; "message", `String message ])
+    (chat_body message)
 ;;
 
 (* With no ready runner the response head must accept the operation queued. *)
@@ -651,6 +659,118 @@ let test_first_chat_answer () =
        First_chat.check_events ~keeper_name ~request_id (List.filter_map data_json (frames wire)))
 ;;
 
+(* What a server that ended in the middle of an answer leaves: the message as
+   the chat route stored it, still running, and the start of the run in the
+   event journal. When the message [waited], a run before it stalled and ended
+   itself, and the end came before the cut run took that wait up. *)
+let leave_a_cut_run ~waited (fx : Masc_test_rbac_fixture.t) (config : Workspace.config) =
+  let base_path = config.base_path in
+  let store_ok result = require_ok Keeper_chat_operation_store.error_to_string result in
+  let payload =
+    chat_body First_chat.question
+    |> Yojson.Safe.to_string
+    |> Server_keeper_chat_request.parse_keeper_chat_stream_request
+         ~media_store:(Agent_core.History.Memory_store.create ())
+    |> require_ok Fun.id
+  in
+  let operation_id = payload.Server_keeper_chat_request.request_id in
+  let thread_id = Ag_ui.keeper_thread_id keeper_name in
+  let source =
+    Server_keeper_chat_operation_input.operation_source_of_payload payload ~thread_id
+      ~principal:(Authz_types.Principal.Human fx.admin_user_id)
+      ~person:(Server_keeper_chat_operation_input.Writer fx.admin_user_id)
+      ~user_row_origin:Keeper_chat_store.Needs_append
+    |> require_ok Fun.id
+  in
+  let input = Server_keeper_chat_operation_input.operation_input_of_payload payload in
+  let path =
+    Keeper_chat_operation_store.path_for_keeper
+      ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name
+  in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  let claim ~now =
+    match store_ok (Keeper_chat_operation_queue.claim_next store ~now) with
+    | Some (operation : Keeper_chat_operation.t) -> operation
+    | None -> fail "the queue did not hand the message out"
+  in
+  ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id ~source ~input));
+  let first = claim ~now:11. in
+  if waited then (
+    let restart =
+      require_ok Fun.id (Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:12.)
+    in
+    ignore
+      (store_ok
+         (Keeper_chat_retry_wait.defer_direct_input_restart store ~now:12. ~operation_id
+            ~execution_digest:first.Keeper_chat_operation.execution_digest ~restart));
+    ignore (claim ~now:13.));
+  store_ok (Keeper_chat_operation_store.close store);
+  let run_id = Keeper_chat_operation_batch.run_id operation_id in
+  let starts = Keeper_chat_events.Run_started { run_id; thread_id } in
+  let before = if waited then [ starts; Keeper_chat_events.Run_finished { run_id } ] else [] in
+  Keeper_chat_event_log.append_batch
+    (Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name ~operation_id:request_id ())
+    (List.mapi
+       (fun seq event -> { Keeper_chat_event_log.seq; ts = 13.; event })
+       (before @ [ starts ]))
+;;
+
+(* Nobody sends the message again: the next start answers it, and a client
+   that comes back for the same request reads the answer. *)
+let test_a_message_that_the_end_of_the_server_cut_is_answered ~waited () =
+  with_server ~installed:false ~queue_runner:Active_server_runner
+    ~left_on_disk:(leave_a_cut_run ~waited)
+    (fun ~net ~real_clock ~sw ~base_path ~clock ~router ~headers ->
+       Masc_test_deps.with_workspace base_path @@ fun () ->
+       let provider = First_chat.start_provider ~sw ~net ~clock:real_clock in
+       with_ready_runtime ~endpoint:provider.base_url ~base_path @@ fun () ->
+       create_declaration ~real_clock ~sw ~clock ~router ~headers
+         ~name:keeper_name ~mode:"on_demand" ~dry_run:false;
+       let wire =
+         open_chat_stream ~sw ~clock ~router ~headers ~message:First_chat.question
+       in
+       await_on ~real_clock clock "the end of the response" (fun () -> wire.ended);
+       First_chat.check_request provider;
+       let open Yojson.Safe.Util in
+       let replies =
+         List.filter_map data_json (frames wire)
+         |> List.filter_map (fun json ->
+           if member "name" json = `String "masc.KEEPER_REPLY_DETAILS"
+           then Some (json |> member "value" |> member "reply" |> to_string)
+           else None)
+       in
+       check (list string) "the client reads the answer" [ First_chat.answer ] replies;
+       check (list (pair string string)) "the conversation has the question and its answer once"
+         [ "user", First_chat.question; "assistant", First_chat.answer ]
+         (Keeper_chat_store.load_all ~base_dir:base_path ~keeper_name
+          |> List.filter_map (fun (row : Keeper_chat_store.chat_message) ->
+            match row.role with
+            | User | Assistant -> Some (Keeper_chat_store.Role.to_label row.role, row.content)
+            | System | Request_failure | Tool -> None));
+       let cut_off =
+         match Keeper_input_entry.earlier_run_cut_off () with
+         | Keeper_input_entry.Host_note line -> line
+         | Speaker_line _ | Written_by _ -> fail "the host writes this line itself"
+       in
+       (* A run that takes up a wait goes on from it: the run before it said
+          what it had done, and the cut one did nothing. *)
+       check bool "the Keeper hears of a run that was cut in its work" (not waited)
+         (List.exists
+            (fun body -> Option.is_some (String_util.find_substring body cut_off))
+            (Exact_output_fixture.request_bodies provider));
+       match
+         Keeper_chat_event_log.read_journal
+           (Keeper_chat_event_log.open_journal ~base_dir:base_path ~keeper_name
+              ~operation_id:request_id ())
+       with
+       | Error _ -> fail "the event journal cannot be read"
+       | Ok events ->
+         check (list int) "every run continues the numbers of the one before"
+           (List.init (List.length events) Fun.id)
+           (List.map (fun (entry : Keeper_chat_event_log.journaled_event) -> entry.seq) events))
+;;
+
 let () =
   run "keeper chat stream keepalive HTTP"
     [ ( "actual router"
@@ -668,6 +788,10 @@ let () =
             test_create_only_preserves_orphan_snapshots
         ; test_case "a new Keeper answers the first chat on the original connection" `Quick
             test_first_chat_answer
+        ; test_case "a message whose run the end of the server cut is answered" `Quick
+            (test_a_message_that_the_end_of_the_server_cut_is_answered ~waited:false)
+        ; test_case "a waiting message that was cut before it went on is answered" `Quick
+            (test_a_message_that_the_end_of_the_server_cut_is_answered ~waited:true)
         ] )
     ]
 ;;

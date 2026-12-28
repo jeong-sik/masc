@@ -172,14 +172,13 @@ let chat_reattach_delay ~(acceptance : Keeper_chat_operation.State_name.t option
         Some chat_reattach_backoff_s.(reattaches)
     | Error _ -> None
 
-(* Only the server process that accepted a request runs its turn, and the
-   guard names that process. A reattach goes out only while the endpoint
-   still names the same instance: a restarted server is another instance and
-   a new epoch, where the store settles the request from the history. Until
-   /health names the new instance the guard still names the old one, so a
-   reattach can reach the restarted server; it answers 409, which moves the
-   epoch the same way. A request sent before /health named an instance is not
-   reattached. *)
+(* The guard names the server process that accepted a request. A reattach
+   goes out only while the endpoint still names the same instance: a
+   restarted server is another instance and a new epoch, where the store asks
+   how the request stands. Until /health names the new instance the guard
+   still names the old one, so a reattach can reach the restarted server; it
+   answers 409, which moves the epoch the same way. A request sent before
+   /health named an instance is not reattached. *)
 let chat_reattach_same_instance ~(submitted_to : Http_client.workspace_guard)
     (current : Http_client.workspace_guard) =
   match

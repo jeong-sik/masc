@@ -337,7 +337,9 @@ let test_recovery_settles_an_orphaned_child_row_without_replay ~stored () =
     settled := (claimed_operation_id, execution) :: !settled in
   let start = Option.map (fun outcome_ref ->
     Keeper_owner.start_supervised ~on_bulkhead_fault:(fun _ exn -> raise exn)
-      ~stored_answer:(fun _ -> Some outcome_ref)) stored in
+      ~stored_answer:(fun _ ->
+        Keeper_operation_runner.Answered { outcome_ref; tell_the_asker = (fun () -> Ok ()) }))
+    stored in
   with_recovery_store ?start ~sw ~keeper_name:"recovery-active"
     ~runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
       ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled})

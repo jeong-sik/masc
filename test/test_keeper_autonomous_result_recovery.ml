@@ -288,6 +288,11 @@ let test_two_readers () =
   check int "neither reader re-executed the tools" 2 (effect_count root)
 ;;
 
+(* The run these tests stop is an autonomous turn's. *)
+let recover_open_tails config =
+  Recovery.recover_open_tails ~operation_was_cut_off:(fun (_ : string) -> Ok false) config
+;;
+
 let test_restart ?(fault=Available) boundary () =
   with_stopped_run boundary @@ fun ~root ~config ~session_dir env sw ->
   let call_id = In_channel.with_open_bin (Filename.concat root "call") In_channel.input_all in
@@ -330,12 +335,12 @@ let test_restart ?(fault=Available) boundary () =
         ((load session_dir).messages = admitted.messages);
       admitted)
     else (
-      let report = Recovery.recover_open_tails config in
+      let report = recover_open_tails config in
       check int "inaccessible evidence is reported" (if fault = Available then 0 else 1) report.failed;
       check int "each missing result is appended once" (List.length pending) report.tool_results_appended;
       load session_dir)
   in
-  check int "a later boot changes nothing" 0 (Recovery.recover_open_tails config).closed;
+  check int "a later boot changes nothing" 0 (recover_open_tails config).closed;
   check int "recovery never ran a tool" 2 (effect_count root);
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun index _ ->

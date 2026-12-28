@@ -52,21 +52,24 @@ val fail_running
 (** What left [Running] rows without a live executor. *)
 type running_settlement =
   | After_process_restart
-      (** Boot: no executor survives a restart. An active native call resumes
-          from its checkpoint unless the journal already holds its terminal;
-          rows that cannot resume fail as [Interrupted_by_restart]. *)
+      (** Boot: no executor survives a restart. The end of the process ended the
+          run and not the request, so the row goes back to [Queued] where it
+          stood; one that cannot run again fails as [Interrupted_by_restart]. *)
   | After_store_recovery
       (** The store was reopened by the same process after an outage, with no
           chat child in flight. The child's terminal commit was lost to the
-          outage, so rows fail as [Store_unavailable]. This process ran any
-          call still active, and the lost commit may be the Owner closing it,
-          so that call is closed with
+          outage, so rows without a stored wait fail as [Store_unavailable].
+          This process ran any call still active, and the lost commit may be
+          the Owner closing it, so that call is closed with
           {!Keeper_native_call.unknown_effect_disposition} instead of resumed. *)
 
-(** Settle every [Running] operation that has no executor. A row with a durable
-    continuation (checkpoint, runtime retry, Gate, and after a restart an
-    active native call whose journal holds no terminal) goes back to [Queued];
-    every other row fails with the kind [cause] names. Returns
+val running_settlement_failure : running_settlement -> Operation.failure_kind * string
+(** The kind and detail of a row that a settlement fails. *)
+
+(** Settle every [Running] operation that has no executor, as
+    {!Keeper_receipt_wait_state.lost_run} says. A request that runs again needs
+    the one place its answer has in the conversation, so the caller first ends
+    an operation for which something is already there. Returns
     the failed operations as they were read, so the caller can leave an
     operator-visible failure row for each: without one, a request cut off this
     way vanished from the transcript with no answer (msx-retro-mania, three
@@ -100,7 +103,9 @@ val settle_running_without_executor_with_journal_terminal :
     observation remains Running, outside the interrupted result and batch
     settlement. A supplied observation must still match the exact operation,
     execution revision and native call or the transaction refuses unchanged.
-    Some terminal records the disposition then fails as Interrupted_by_restart.
+    Some terminal records the disposition. A retired call that nobody
+    cancelled is acknowledged, and the operation starts again from its input;
+    any other fails it as Interrupted_by_restart.
     None puts the operation back in the queue with its call still Active. A
     journal read Error closes the call with
     {!Keeper_native_call.unknown_effect_disposition} and fails the operation

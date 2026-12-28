@@ -25,6 +25,9 @@ let with_workspace f () =
   let root = Filename.temp_file "turn-log-process-start-" "" in
   Sys.remove root;
   Unix.mkdir root 0o755;
+  (* The server's start refuses a workspace under a name that is not its real
+     path, and the temporary directory can be a link. *)
+  let root = Unix.realpath root in
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -201,6 +204,8 @@ let open_messages (place : Recorder.place) =
 
 let closing_text : Start.closing -> string = function
   | No_open_turn -> "no open turn"
+  | Left_open -> "left open"
+  | Operation_unread detail -> "operation unread: " ^ detail
   | Closing Nothing_open -> "nothing open"
   | Closing (Closed_open { messages }) -> Printf.sprintf "closed %d" messages
   | Closing (Not_closed (Head_unread _)) -> "not closed: head unread"
@@ -223,9 +228,19 @@ let outcome_text_of : Start.outcome -> string = function
     Printf.sprintf "%s; %s" (closing_text closing) (line_result_text line)
 ;;
 
+let no_operation_was_cut_off (_ : string) = Ok false
+let a_chat_operation_was_cut_off (_ : string) = Ok true
+
 (* One process start over the workspace's one Keeper. *)
-let start ?(failed = 0) ?(closed_open = 0) label config expected =
-  let report = Start.run config in
+let start
+      ?(failed = 0)
+      ?(closed_open = 0)
+      ?(operation_was_cut_off = no_operation_was_cut_off)
+      label
+      config
+      expected
+  =
+  let report = Start.run ~operation_was_cut_off config in
   check int (label ^ ": examined") 1 report.examined;
   check (list string) label [ expected ] (List.map (fun (_, o) -> outcome_text_of o) report.outcomes);
   check int (label ^ ": failed") failed report.failed;
@@ -294,7 +309,8 @@ let test_open_messages_with_no_open_turn_are_left =
   run_turn_one place;
   let waiting = turn_one @ [ message User "a asks 2" ] in
   save place ~boundary:Objects.Turn_continues ~turn_count:2 waiting;
-  start "the start" config "no open turn; nothing to append";
+  start "the start" config "no open turn; nothing to append"
+    ~operation_was_cut_off:(fun (_ : string) -> fail "with no turn open there is nothing to ask");
   check int "the message is still open" 1 (open_messages place);
   let second = admitted place 2 in
   save place ~boundary:Objects.Turn_closes ~turn_count:2
@@ -379,12 +395,32 @@ let test_a_rolled_over_turn_killed_before_its_closed =
   run_turn_one place;
   let (_ : Writer.admitted) = admitted place 2 in
   rolled_save place;
-  let report = Start.run config in
+  let report = Start.run ~operation_was_cut_off:no_operation_was_cut_off config in
   check int "the start closes what the Keeper left open" 1 report.closed_open;
   check int "nothing is open" 0 (open_messages place);
   check (list (pair string int)) "the turn ends process exited after every message"
     [ "completed", 2; "process exited", List.length rolled_turn ]
     (closed_lines place)
+;;
+
+(* The same kill in the turn of a chat operation: the operation goes on, so
+   the round the model has not read stays open for the turn that does. *)
+let test_a_chat_turn_killed_while_it_rolled_over =
+  with_workspace
+  @@ fun config ->
+  let place = persisted_keeper config "rolled-in-a-chat" in
+  run_turn_one place;
+  let (_ : Writer.admitted) = admitted place 2 in
+  rolled_save place;
+  start "the start after the kill" config ~operation_was_cut_off:a_chat_operation_was_cut_off
+    (Printf.sprintf "left open; closed process exited at %d, before [], own [0+%d]"
+       rolled_open_from
+       (rolled_open_from - List.length turn_one));
+  check int "the last round stays open" last_round_size (open_messages place);
+  let (_ : Writer.admitted) = admitted place 3 in
+  check (list (pair int int)) "the turn that goes on opens on the last round"
+    [ 1, 0; 2, 2; 3, rolled_open_from ]
+    (opened_baselines place)
 ;;
 
 (* W2 not written while the process lives: the next admission closes the
@@ -485,7 +521,7 @@ let test_each_keeper_reports_startup_progress =
   Startup_progress.reset ();
   Unix.sleepf 0.5;
   let silent = Startup_progress.idle_seconds () in
-  let report = Start.run config in
+  let report = Start.run ~operation_was_cut_off:no_operation_was_cut_off config in
   check int "the Keeper is examined" 1 report.examined;
   check bool "the examination ended the silence" true
     (Startup_progress.idle_seconds () < silent)
@@ -571,6 +607,138 @@ let place_left_open config name =
   let place = persisted_keeper config name in
   left_open place;
   place
+;;
+
+(* The server was killed twice in the middle of one chat operation. After each
+   start what the operation had saved is still open, and the log's last unit
+   ends before it: the turn that goes on reads all of it as its own. *)
+let test_a_chat_operation_killed_twice =
+  with_workspace
+  @@ fun config ->
+  let place = place_left_open config "chat-killed-twice" in
+  let killed label =
+    start label config ~operation_was_cut_off:a_chat_operation_was_cut_off
+      "left open; closed process exited at 2, before [], own []"
+  in
+  killed "the start after the first kill";
+  check int "the request is open" 1 (open_messages place);
+  let (_ : Writer.admitted) = admitted place 3 in
+  let called =
+    turn_one
+    @ [ message User "a asks 2"; message Assistant "a calls 1"; message User "a reads 1" ]
+  in
+  save place ~boundary:Objects.Turn_continues ~turn_count:3 called;
+  killed "the start after the second kill";
+  check int "the request, the call and its result are open" 3 (open_messages place);
+  let last = admitted place 4 in
+  save place ~boundary:Objects.Turn_closes ~turn_count:4
+    (called @ [ message Assistant "a answers 2" ]);
+  finish place last Writer.Completed;
+  check int "the answer closes them" 0 (open_messages place);
+  check string "the log"
+    "started at 0\n\
+     opened 1 at 0\n\
+     closed completed at 2, before [], own [0+2]\n\
+     opened 2 at 2\n\
+     closed process exited at 2, before [], own []\n\
+     opened 3 at 2\n\
+     closed process exited at 2, before [], own []\n\
+     opened 4 at 2\n\
+     closed completed at 6, before [], own [0+4]"
+    (log_text place)
+;;
+
+(* Whether the cut turn ran a chat operation is not known. A closed message
+   does not open again, so the step closes nothing and counts a failure. The
+   turn's end is written all the same. *)
+let test_an_operation_that_cannot_be_read =
+  with_workspace
+  @@ fun config ->
+  let place = place_left_open config "operation-unread" in
+  let counted = open_close_failures place in
+  start ~failed:1 "the start after the kill" config
+    ~operation_was_cut_off:(fun (_ : string) -> Error "no owner")
+    "operation unread: no owner; closed process exited at 2, before [], own []";
+  check (float 0.0) "the failure is counted" (counted +. 1.0) (open_close_failures place);
+  check int "the message is still open" 1 (open_messages place);
+  start "the start after that" config "no open turn; nothing to append"
+;;
+
+let ok label = function
+  | Ok value -> value
+  | Error detail -> failf "%s: %s" label detail
+;;
+
+(* The Keeper's chat operation store, as a process that ended in the middle of
+   an operation's run leaves it. *)
+let store_a_running_operation (place : Recorder.place) =
+  let stored label result =
+    ok label (Result.map_error Keeper_chat_operation_store.error_to_string result)
+  in
+  let thread_id = "keeper:" ^ place.keeper_name in
+  let source =
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:"operator" ~thread_id
+      ~continuation_channel:
+        (ok "the channel of the reply" (Keeper_continuation_channel.dashboard ~thread_id))
+      ~surface:(Surface_ref.Dashboard { session_id = None })
+      ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+      ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+      ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+    |> ok "the source of the operation"
+  in
+  let path =
+    Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:place.keepers_dir
+      ~keeper_name:place.keeper_name
+  in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let store = stored "the store" (Keeper_chat_operation_store.open_or_create ~path) in
+  let operation_id =
+    ok "the operation's id" (Keeper_chat_operation.Operation_id.of_string "cut-operation")
+  in
+  let (_ : Keeper_chat_operation_queue.admission) =
+    Keeper_chat_operation_queue.submit store ~now:10.0 ~operation_id ~source
+      ~input:(`Assoc [ "message", `String "a asks 2" ])
+    |> stored "the operation is queued"
+  in
+  (match stored "the operation runs" (Keeper_chat_operation_queue.claim_next store ~now:11.0) with
+   | Some _ -> ()
+   | None -> fail "the queued operation was not claimed");
+  stored "the store is closed" (Keeper_chat_operation_store.close store)
+;;
+
+(* The start a server makes, in its order: every Keeper's Owner opens its
+   store, then the step asks the Owners. Both Keepers were cut with a message
+   open. One was in the middle of a chat operation, which goes on: its message
+   waits for the turn that does. The other's turn has ended with its process. *)
+let test_a_server_start_leaves_only_the_chat_turn_open =
+  with_workspace
+  @@ fun config ->
+  let in_a_chat = place_left_open config "cut-in-a-chat" in
+  let on_its_own = place_left_open config "cut-on-its-own" in
+  store_a_running_operation in_a_chat;
+  let forget_the_start = Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle in
+  forget_the_start ();
+  Fun.protect ~finally:forget_the_start
+  @@ fun () ->
+  Eio.Switch.run
+  @@ fun sw ->
+  check int "each Keeper has its Owner" 2
+    (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config
+     |> Result.map_error Keeper_owner_registry.install_error_to_string
+     |> ok "the Owners are installed");
+  let (_ : Server_bootstrap_loops.prepared_keeper_persistence) =
+    Server_bootstrap_loops.prepare_keeper_persistence ~accept_store_quarantine:false ~config ()
+    |> Result.map_error Server_bootstrap_loops.keeper_persistence_prepare_error_to_string
+    |> ok "the server's start"
+  in
+  check int "the chat operation's message is open" 1 (open_messages in_a_chat);
+  check (list (pair string int)) "its cut turn ends before the message"
+    [ "completed", 2; "process exited", 2 ]
+    (closed_lines in_a_chat);
+  check int "the other Keeper has no message open" 0 (open_messages on_its_own);
+  check (list (pair string int)) "its cut turn ends after the message"
+    [ "completed", 2; "process exited", 3 ]
+    (closed_lines on_its_own)
 ;;
 
 (* The step reads the head and the open messages' objects, not the history
@@ -673,8 +841,15 @@ let () =
             test_a_rolled_over_turn_killed_after_its_closed
         ; test_case "a rolled-over turn killed before its Closed" `Quick
             test_a_rolled_over_turn_killed_before_its_closed
+        ; test_case "a chat turn killed while it rolled over" `Quick
+            test_a_chat_turn_killed_while_it_rolled_over
         ; test_case "a rolled-over turn whose Closed was not written" `Quick
             test_a_rolled_over_turn_whose_closed_was_not_written
+        ; test_case "a chat operation killed twice" `Quick test_a_chat_operation_killed_twice
+        ; test_case "an operation that cannot be read" `Quick
+            test_an_operation_that_cannot_be_read
+        ; test_case "a server start leaves only the chat turn open" `Quick
+            test_a_server_start_leaves_only_the_chat_turn_open
         ; test_case "a closing save that fails" `Quick test_a_closing_save_that_fails
         ; test_case "closing reads only the open turn" `Quick test_closing_reads_only_the_open_turn
         ; test_case "closing keeps the rest unchecked" `Quick test_closing_keeps_the_rest_unchecked

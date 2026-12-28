@@ -13,20 +13,37 @@
 
 (** The owner stopped a turn it had started. Not an ambiguity: the owner knows
     the turn did not complete and knows why. Only server shutdown stops an
-    owner, so the operation side records [Interrupted_by_restart], or the
-    success of a request whose answer the turn had stored. It is the
-    process layer's [Stop_without_grace]: nothing waits on the abandoned
-    turn's processes, so they get SIGKILL without the TERM grace. Before,
-    a vendor CLI or a TERM-ignoring tool held shutdown for the full grace
-    (#49684). *)
+    owner, and it ends the run, not the request: the native call stays open
+    for the next server start to resume. It is the process layer's
+    [Stop_without_grace]: nothing waits on the abandoned turn's processes, so
+    they get SIGKILL without the TERM grace. Before, a vendor CLI or a
+    TERM-ignoring tool held shutdown for the full grace (#49684). *)
 exception Stop_active_child = Posix_spawn_process_mgr.Stop_without_grace
 
-let rec is_owner_cancel_reason = function
-  | Stop_active_child -> true
-  | reason when Keeper_operator_interrupt.is_operator_interrupt reason -> true
-  | Eio.Cancel.Cancelled inner -> is_owner_cancel_reason inner
-  | Stdlib.Fun.Finally_raised inner -> is_owner_cancel_reason inner
-  | Eio.Exn.Multiple [] -> false
-  | Eio.Exn.Multiple members ->
-    List.for_all (fun (member, _backtrace) -> is_owner_cancel_reason member) members
-  | _ -> false
+type stop =
+  | Server_stop
+  | Operator_stop
+
+(* Eio combines the reasons that reached one switch. A wrapper says what its
+   reason says, and an unrelated error among the reasons leaves the end
+   unexplained. Between the two deliberate stops the operator's counts: a
+   person called the request off, so no later server start picks it up. *)
+let rec deliberate_stop = function
+  | Stop_active_child -> Some Server_stop
+  | Keeper_operator_interrupt.Operator_interrupt -> Some Operator_stop
+  | Eio.Cancel.Cancelled inner | Stdlib.Fun.Finally_raised inner -> deliberate_stop inner
+  | Eio.Exn.Multiple [] -> None
+  | Eio.Exn.Multiple ((first, _backtrace) :: rest) ->
+    List.fold_left
+      (fun stop (member, _backtrace) ->
+         match stop, deliberate_stop member with
+         | None, _ | _, None -> None
+         | Some Server_stop, Some Server_stop -> Some Server_stop
+         | Some Operator_stop, Some (Server_stop | Operator_stop)
+         | Some Server_stop, Some Operator_stop -> Some Operator_stop)
+      (deliberate_stop first)
+      rest
+  | _ -> None
+;;
+
+let is_owner_cancel_reason exn = Option.is_some (deliberate_stop exn)

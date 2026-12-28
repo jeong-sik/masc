@@ -526,6 +526,11 @@ let check_half_run_batch ?second_descriptor ~handled:expected_handled ~results (
   with_execution_test_dir "agent_core-agent-half-run-batch-"
   @@ fun ~env ~sw ~runtime ~dir ->
   let exception Host_stop in
+  let rec host_stop = function
+    | Host_stop -> Some Agent.Continues_later
+    | Eio.Cancel.Cancelled reason -> host_stop reason
+    | _ -> None
+  in
   let net = Eio.Stdenv.net env in
   let media_store = Agent_core.History.Memory_store.create () in
   let config =
@@ -586,9 +591,7 @@ let check_half_run_batch ?second_descriptor ~handled:expected_handled ~results (
            ~on_scope_ready:(fun locator ->
              saved_locator := Some locator;
              Ok ())
-           ~host_stop:(function
-             | Host_stop -> true
-             | _ -> false)
+           ~host_stop
            ()
        in
        Agent.run ~sw:run_sw ~execution_store agent "run both tools")

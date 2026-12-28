@@ -27,6 +27,8 @@ type queued_turn_outcome =
 (** The claimed operation, as its Owner hands it to the turn. *)
 type submission =
   { operation_id : Keeper_owner.Chat_operation.Operation_id.t
+  ; run : Server_keeper_operation_transcript.run
+      (** Which run of the operation the turn is. *)
   ; admission_token : Keeper_turn_dispatch_authority.token
   ; surface : Surface_ref.t
   ; speaker : Keeper_chat_store.speaker

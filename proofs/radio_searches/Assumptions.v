@@ -19,3 +19,8 @@ Print Assumptions other_storefronts_are_not_a_chart.
 Print Assumptions each_chart_entry_identifies_a_song.
 Print Assumptions numbering_keeps_the_provider_order.
 Print Assumptions ranks_are_consecutive.
+Print Assumptions linked_songs_are_from_the_front.
+Print Assumptions a_later_page_cannot_displace_the_first_choices.
+Print Assumptions lookup_keeps_all_choices.
+Print Assumptions a_changed_recording_cannot_be_confirmed.
+Print Assumptions a_queue_revision_is_binding.

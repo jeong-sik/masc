@@ -72,3 +72,11 @@ val chart_page : bool -> bool -> int -> int -> bool
 val chart_song : bool -> bool -> bool
 
 val numbered : int -> 'a1 list -> (int * 'a1) list
+
+val candidates : bool -> 'a1 list -> 'a1 list
+
+val alternating : 'a1 list -> 'a1 list -> 'a1 list
+
+val unchanged : bool -> bool -> bool -> bool -> bool -> bool
+
+val same_queue : bool -> bool -> bool

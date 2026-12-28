@@ -45,6 +45,10 @@ val digest : Yojson.Safe.t list -> (string, string) result
 val id : binding:string -> Laws.kind -> key:string -> (string, string) result
 (** Two requests with the same output, kind and key are for one signal. *)
 
+val question_key : string -> string
+val answer_key : string -> accepted:bool -> string
+(** Use the same invitation and answer keys on both sides of airtime. *)
+
 val event : installation:string -> output:string -> string -> (string, string) result
 (** The event as which the host brings the signal with this id over an output. *)
 

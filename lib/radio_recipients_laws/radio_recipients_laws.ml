@@ -173,3 +173,18 @@ let calendar fresh intended enabled known =
              | None -> Wait)
        else Retire
   else Wait
+
+type invitation =
+| No_call
+| Preview
+| Direct
+| Shared
+
+(** val invite : bool -> bool -> bool -> bool -> bool -> invitation **)
+
+let invite current aired early direct cue =
+  if current
+  then if aired
+       then if (&&) (negb direct) cue then Shared else Direct
+       else if (&&) early direct then Preview else No_call
+  else No_call

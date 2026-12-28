@@ -129,6 +129,9 @@ let digest = Json.digest_of_values
 let id ~binding kind ~key =
   digest [ `String "radio-sig-v2"; `String binding; `String (kind_to_string kind); `String key ]
 
+let question_key ask = "ask:" ^ ask
+let answer_key ask ~accepted = "reply:" ^ ask ^ (if accepted then ":accept" else ":decline")
+
 let event ~installation ~output id =
   let* digest = digest [ `String "lane-webhook-named-v1"; `String installation; `String output; `String id ] in
   Ok ("webhook:" ^ digest)

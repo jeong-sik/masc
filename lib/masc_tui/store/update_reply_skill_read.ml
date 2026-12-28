@@ -40,7 +40,7 @@ let read_failure ~now ~(context : Say.t) err (m : Model.t) =
       let skill_editor_loaded =
         Update_reply_failure.settle_failed ~now ~reason ~retryable:false m.runtime.skill_editor_loaded
       in
-      { m with runtime = { m.runtime with skill_editor_loaded } }, []
+      { m with runtime = { m.runtime with skill_editor_loaded; last_skill_write = None } }, []
   | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
       Update_reply_failure.read_err_reply ~now ~source:Health.Source_client_http
         ~ko:context.ko ~en:context.en err m

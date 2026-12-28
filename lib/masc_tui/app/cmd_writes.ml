@@ -462,14 +462,20 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_skill_editor_preview_new { preview_id; _ } ->
       let result = read Wire_skills.decode_skill_editor_preview in
       say (Reply_skill_editor_preview_new { preview_id; result })
-  | Post_skill_editor_create { package_id = reference; modal_submission_id; _ } ->
-      let result = read Wire_skills.decode_skill_editor_outcome in
+  | Post_skill_editor_create { source_id; package_id = reference; modal_submission_id; _ } ->
+      let request = Wire_skills.Create_skill { source_id; package_id = reference } in
+      let result = read (Wire_skills.decode_skill_editor_outcome ~request) in
       say (Reply_skill_editor_outcome { modal_submission_id; action = `Create; reference; result })
   | Post_skill_editor_preview { reference; reference_json; _ } ->
       let result = read Wire_skills.decode_skill_editor_preview in
       say (Reply_skill_editor_preview { reference; reference_json; result })
-  | Post_skill_editor_save { reference; modal_submission_id; _ } ->
-      let result = read Wire_skills.decode_skill_editor_outcome in
+  | Post_skill_editor_save { reference; reference_json; modal_submission_id; _ } ->
+      let request = Wire_skills.Save_skill reference_json in
+      let refusal = function
+        | 500 -> Some (Wire_skills.decode_skill_save_failure ~requested:reference_json)
+        | _ -> None
+      in
+      let result = read_refusals (Wire_skills.decode_skill_editor_outcome ~request) ~refusal in
       say (Reply_skill_editor_outcome { modal_submission_id; action = `Save; reference; result })
   | Post_skills_refresh ->
       say (Reply_skills_refreshed (read Wire_skills.decode_skill_refresh_receipt))
@@ -559,10 +565,11 @@ let delete t ~epoch (req : Cmd.delete_request) =
         Http_client.delete_raw ~io ~clock ~timeout_sec endpoint ~path)
   in
   match req with
-  | Delete_skill_editor { reference; modal_submission_id; _ } ->
+  | Delete_skill_editor { reference; reference_json; modal_submission_id; _ } ->
       let body = Yojson.Safe.to_string (Cmd.delete_request_body req) in
+      let request = Wire_skills.Delete_skill reference_json in
       let result =
-        read_or_say_why t ~decode:Wire_skills.decode_skill_editor_outcome
+        read_or_say_why t ~decode:(Wire_skills.decode_skill_editor_outcome ~request)
           (fun ~io ~clock endpoint ->
             Http_client.delete_raw ~io ~clock ~content_type:"application/json" ~body endpoint
               ~path)

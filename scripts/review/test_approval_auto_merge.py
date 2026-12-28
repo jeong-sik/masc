@@ -914,19 +914,25 @@ class SelectedPullRequestJobs(unittest.TestCase):
     def test_a_duplicate_takes_the_first_runs_result_for_a_shared_job(self):
         first = workflow_run(101, status='in_progress', conclusion=None)
         latest = workflow_run(101, 2, pull_requests=[])
-        done = {'name': 'dashboard', 'status': 'completed', 'conclusion': 'success'}
         with FakeGitHub() as github:
             github.type_checks[sha(101)] = [type_check(2, sha(101), 'success')]
             github.workflows[sha(101)] = [latest, first]
-            github.workflow_jobs[latest['id']] = [
-                dict(done, name='dashboard (duplicate)', conclusion='skipped')]
-            for conclusion in (None, 'failure', 'cancelled'):
-                status = 'completed' if conclusion else 'in_progress'
-                github.workflow_jobs[first['id']] = [dict(done, status=status, conclusion=conclusion)]
-                with self.assertRaisesRegex(MERGE.Hold, 'dashboard'):
-                    MERGE.prepare(REPO, 101)
-            github.workflow_jobs[latest['id']] = [done]
-            self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
+            for name, skipped in (
+                ('dashboard', 'dashboard (duplicate)'),
+                ('binary-free / python assertions without a built binary', 'binary-free'),
+            ):
+                done = {'name': name, 'status': 'completed', 'conclusion': 'success'}
+                github.workflow_jobs[latest['id']] = [dict(done, name=skipped, conclusion='skipped')]
+                for conclusion in (None, 'failure', 'cancelled'):
+                    status = 'completed' if conclusion else 'in_progress'
+                    github.workflow_jobs[first['id']] = [dict(done, status=status, conclusion=conclusion)]
+                    with self.subTest(job=name, result=conclusion), self.assertRaisesRegex(MERGE.Hold, name):
+                        MERGE.prepare(REPO, 101)
+                github.workflow_jobs[first['id']] = [done]
+                self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
+                github.workflow_jobs[first['id']] = [dict(done, conclusion='failure')]
+                github.workflow_jobs[latest['id']] = [done]
+                self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
 
     def test_a_failed_run_of_an_older_merge_does_not_own_any_current_jobs(self):
         with FakeGitHub() as github:

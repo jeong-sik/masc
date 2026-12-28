@@ -152,11 +152,15 @@ let read_boundaries () =
   (match read [get query (snapshot ())] (open_study ()) with
    | Ok (Results { measures = Some _; _ }), _ -> ()
    | _ -> Alcotest.fail "a small observation should complete with its GET");
+  let stopped (model : Model.t) effects =
+    reads effects = []
+    && match model.runtime.study_session with
+       | { read = Idle; page = Failed _; _ } -> true
+       | _ -> false in
   let fails exchanges =
     let result, (model, effects) = read exchanges (open_study ()) in
     Alcotest.(check bool) "no result or follow-up after a failed or interrupted page" true
-      (Result.is_error result && reads effects = []
-       && match model.runtime.study_session.page with Failed _ -> true | _ -> false) in
+      (Result.is_error result && stopped model effects) in
   fails [get query (snapshot ~owner:"other" ~revision ())];
   fails [get query (snapshot ~stopping:true ~revision ())];
   let one_page bytes = [initial; post revision 0 (page revision bytes 0 (String.length bytes))] in
@@ -166,9 +170,12 @@ let read_boundaries () =
   (* 0/1 and 0/2 show the same percentage but describe different attempts. *)
   let changed = ("recovery", fraction 0 2) :: List.remove_assoc "recovery" totals in
   fails (one_page (record ~totals:changed "citation"));
-  let denied, _ = read [initial; first; post revision 1 (fun () -> 403, `Assoc [])] (open_study ()) in
+  let denied, (model, effects) =
+    read [initial; first; post revision 1 (fun () -> 403, `Assoc [])] (open_study ()) in
   Alcotest.(check bool) "a denied page keeps its HTTP status" true
     (match denied with Error (Msg.Http_error { status = 403; _ }) -> true | _ -> false);
+  Alcotest.(check bool) "losing access mid-read discards the result and stops requests" true
+    (stopped model effects);
   fails [initial; post revision 0 (fun () ->
     Cmd_executor.execute exec (Cmd.Set_bearer_token (Some "test-account"));
     page revision data 0 1 ())];

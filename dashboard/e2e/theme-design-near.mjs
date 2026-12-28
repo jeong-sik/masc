@@ -181,16 +181,37 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     }
     return to >= Math.min(view.bottom, sheet.bottom) - 1
   })
+  /** Sample the same document rectangle as the original full-page picture.
+   * A missing part of a viewport snapshot is transparent, not black ink. */
+  const sample = async (clip, layer) => {
+    const pixels = readPng(await page.screenshot({ fullPage: true, clip, caret: 'initial' }))
+    assert.equal(pixels.width, clip.width * dots)
+    assert.equal(pixels.height, clip.height * dots)
+    if (pixels.channels === 4) {
+      let missing = 0
+      for (let i = 3; i < pixels.data.length; i += 4) {
+        if (pixels.data[i] === 0) missing++
+      }
+      assert.equal(missing, 0, `${label}: ${layer} is missing ${missing} pixels in ${JSON.stringify(clip)}`)
+    }
+    return pixels
+  }
   /** A part of the screen with the page, and with the picture alone. */
   const pictured = async (...sides) => {
     // A part that begins between two points of the screen comes out soft.
-    const [x, y, width, height] = sides.map(Math.round)
-    const clip = { x, y, width, height }
-    const near = await page.screenshot({ clip })
-    const away = await page.addStyleTag({ content: '.db-near { opacity: 0 }' })
-    const far = await page.screenshot({ clip })
-    await away.evaluate(style => style.remove())
-    return [readPng(near), readPng(far)]
+    const clip = await page.evaluate(([x, y, width, height]) => ({
+      x: Math.round(x + scrollX), y: Math.round(y + scrollY),
+      width: Math.round(width), height: Math.round(height),
+    }), sides)
+    const near = await sample(clip, 'page')
+    const away = await page.addStyleTag({ content: '.db-near { visibility: hidden }' })
+    try {
+      await settled()
+      return [near, await sample(clip, 'picture')]
+    } finally {
+      await away.evaluate(style => style.remove())
+      await away.dispose()
+    }
   }
 
   await covered()

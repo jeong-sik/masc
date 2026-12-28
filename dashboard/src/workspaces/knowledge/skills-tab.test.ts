@@ -76,12 +76,14 @@ function installFetchMock(opts?: {
   skillReadResponse?: (name: string, revision: string) => Response | Promise<Response>
   onSkillSave?: (revision: string, name: string, source: string) => Response | Promise<Response>
   onSkillPreview?: () => Response | Promise<Response>
+  onWhoami?: () => Promise<Response>
   alpha?: () => { contentRevision: string; bodyBytes: number }
   /** The `skills` answer in place of the ready catalog. */
   skills?: Record<string, unknown>
 }) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/v1/auth/whoami' && opts?.onWhoami) return opts.onWhoami()
     if (parseGraphqlRequest(url, init)?.op === 'SkillsTabQuery') {
       const alpha = opts?.alpha?.()
       return jsonResponse({
@@ -459,6 +461,48 @@ describe('Knowledge › Skills', () => {
     await act(async () => { bumpSessionEpoch() })
     expect(container.querySelector('textarea')).toBeNull()
     expect(view.queryByText(/alpha-skill · 저장을 확인하지 못한 초안/)).toBeNull()
+  })
+
+  it.each([
+    [403, 0, 'admin'],
+    [401, 1, 'admin'],
+    [403, 1, 'worker'],
+  ] as const)('separates a late %i from the next visit (row %i, rechecked role %s)', async (status, index, role) => {
+    const previous = waitingReply()
+    const session = waitingReply()
+    const recheck = vi.fn(() => session.request)
+    const writes: Array<[string, string, string]> = []
+    installFetchMock({
+      onWhoami: recheck,
+      onSkillSave: (revision, name, source) => {
+        writes.push([name, revision, source])
+        return writes.length === 1 ? previous.request : skillSave('saved_and_published', revision, 'published', name)
+      },
+    })
+    const { edit, editor, saveButton, skillButtons, answered, save } = await openFirstSkill()
+    edit('earlier text')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(writes).toEqual([['alpha-skill', 'r1', 'earlier text']]))
+    fireEvent.click(skillButtons()[index]!)
+    await answered()
+    edit('new draft')
+    await act(async () => { previous.answer(jsonResponse({ error: 'earlier save denied' }, status)) })
+    await waitFor(() => expect(recheck).toHaveBeenCalledOnce())
+    expect(editor().value).toBe('new draft')
+    expect(within(container).queryByDisplayValue('earlier text')).toBeNull()
+
+    const { accountId } = makeSignedInSession()
+    await act(async () => { session.answer(jsonResponse({ principal: { kind: 'human', id: accountId }, role })) })
+    if (role === 'worker') {
+      await waitFor(() => expect(authSession.peek()).toMatchObject({ kind: 'signed_in', role }))
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(within(container).queryByRole('button', { name: '저장' })).toBeNull()
+      return
+    }
+    expect(editor().value).toBe('new draft')
+    await save()
+    const next = SKILL_FIXTURES[index]
+    expect(writes[1]).toEqual([next.name, next.contentRevision, 'new draft'])
   })
 
   it('removes the open text when editor access itself is forbidden', async () => {

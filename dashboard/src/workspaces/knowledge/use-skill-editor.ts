@@ -236,7 +236,11 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     const unsettled = pending.current.delete(draft.visit)
     if (!result.ok) {
       const readOnly = result.error.code === 'source_read_only'
-      if (!readOnly && accessLost(result.error)) return clear()
+      if (!readOnly && accessLost(result.error)) {
+        // Only this visit was refused. A confirmed session change clears all visits.
+        if (current()) clear()
+        return
+      }
       const receipt = decodeArchive(result.error.body)
       const history = result.error.code === 'write_failed' && receipt.ok
         && receipt.value.previous_content_revision === skill.content_revision ? receipt.value : null

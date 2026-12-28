@@ -6,9 +6,11 @@ import json
 import subprocess
 import sys
 
+REVISION = ("headRefOid", "baseRefOid", "headRefName", "baseRefName",
+            "state", "isDraft", "lastEditedAt", "updatedAt")
 DETAILS = """
-number url title state isDraft body createdAt lastEditedAt author{login} editor{login}
-headRefName baseRefName mergeable reviewDecision additions deletions
+number url title body createdAt author{login} editor{login}
+mergeable reviewDecision additions deletions
 files(first:100){totalCount nodes{path additions deletions changeType}}
 reviewThreads(first:50){totalCount nodes{isResolved isOutdated path line comments(first:10){
   totalCount nodes{url author{login} editor{login} createdAt lastEditedAt body}}}}
@@ -21,19 +23,19 @@ commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCo
 DISCUSSION = {
     "comments": """comments(last:100,before:$before){
       totalCount pageInfo{hasPreviousPage startCursor}
-      nodes{url author{login} editor{login} createdAt lastEditedAt body}}""",
+      nodes{id url author{login} editor{login} createdAt lastEditedAt body}}""",
     "reviews": """reviews(last:100,before:$before){
       totalCount pageInfo{hasPreviousPage startCursor}
-      nodes{databaseId url author{login} editor{login} state submittedAt lastEditedAt commit{oid} body}}""",
+      nodes{id databaseId url author{login} editor{login} state submittedAt lastEditedAt commit{oid} body}}""",
     "reviewEvents": """reviewEvents:timelineItems(last:100,before:$before,itemTypes:[
       READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]){
       pageInfo{hasPreviousPage startCursor}
-      nodes{__typename
+      nodes{__typename ... on Node{id}
         ... on ReadyForReviewEvent{url actor{login} createdAt}
         ... on ConvertToDraftEvent{url actor{login} createdAt}
-        ... on ReviewRequestedEvent{id actor{login} createdAt requestedReviewer{
+        ... on ReviewRequestedEvent{actor{login} createdAt requestedReviewer{
           __typename ... on Actor{login} ... on Team{slug} ... on EnterpriseTeam{slug}}}
-        ... on ReviewRequestRemovedEvent{id actor{login} createdAt requestedReviewer{
+        ... on ReviewRequestRemovedEvent{actor{login} createdAt requestedReviewer{
           __typename ... on Actor{login} ... on Team{slug} ... on EnterpriseTeam{slug}}}
       }}""",
 }
@@ -48,9 +50,12 @@ def gh(*args):
 
 def read_pull(repo, number, fields, before=None):
     owner, name = repo.split("/")
-    query = """query($o:String!,$r:String!,$n:Int!,$before:String){
-      repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid baseRefOid
-    """ + fields + "}}}"
+    # GitHub rejects unused variables. The final read has no cursor.
+    variables = "$o:String!,$r:String!,$n:Int!"
+    if "$before" in fields:
+        variables += ",$before:String"
+    query = ("query(" + variables + "){repository(owner:$o,name:$r){pullRequest(number:$n){"
+             + " ".join(REVISION) + "\n" + fields + "}}}")
     args = ["-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={number}"]
     if before is not None:
         args.extend(["-f", f"before={before}"])
@@ -61,6 +66,12 @@ def read_pull(repo, number, fields, before=None):
     if project is None or project["pullRequest"] is None:
         raise SystemExit(f"Cannot read {repo}#{number}")
     return project["pullRequest"]
+
+
+def check_revision(pull, other):
+    for field in REVISION:
+        if pull[field] != other[field]:
+            raise SystemExit(f"PR {field} changed while collecting the bundle")
 
 
 def read_discussion(repo, number, pull, key, fields):
@@ -74,13 +85,14 @@ def read_discussion(repo, number, pull, key, fields):
             raise SystemExit(f"Missing or repeated cursor for {key}")
         seen.add(cursor)
         older = read_pull(repo, number, fields, cursor)
-        if any(pull[ref] != older[ref] for ref in ("headRefOid", "baseRefOid")):
-            raise SystemExit("PR head or base changed while reading the discussion")
+        check_revision(pull, older)
         page = older[key]
         if total is not None and page["totalCount"] != total:
             raise SystemExit(f"PR {key} count changed while reading the discussion")
         segments.append(page["nodes"])
     nodes = [row for segment in reversed(segments) for row in segment]
+    if any(row is None for row in nodes) or len({row["id"] for row in nodes}) != len(nodes):
+        raise SystemExit(f"Missing or duplicate entry in PR {key}")
     if total is None:
         return {"observedCount": len(nodes), "paginationExhausted": True, "nodes": nodes}
     if len(nodes) != total:
@@ -96,8 +108,7 @@ def bundle(repo, number):
     for key, fields in DISCUSSION.items():
         pull[key] = read_discussion(repo, number, pull, key, fields)
     latest = read_pull(repo, number, "comments(last:1){totalCount} reviews(last:1){totalCount}")
-    if (latest["baseRefOid"], latest["headRefOid"]) != (base, head):
-        raise SystemExit("PR head or base changed while collecting the bundle")
+    check_revision(pull, latest)
     for key in ("comments", "reviews"):
         if latest[key]["totalCount"] != pull[key]["totalCount"]:
             raise SystemExit(f"PR {key} count changed while collecting the bundle")

@@ -117,7 +117,7 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 
 1. 검토할 head SHA와 직접 base를 적는다.
 2. PR 본문에서 달라질 동작을 한 문장으로 적는다.
-3. 앞선 리뷰와 댓글에서 남은 지적을 찾는다. 공유 계정이면 서명을 본다. 원문 링크와 편집 시각을 `reviewEvents`의 Draft·Ready 전환 및 리뷰 요청 내역과 대조한다.
+3. 앞선 리뷰와 댓글에서 남은 지적을 찾는다. 공유 계정이면 서명을 본다. 리뷰 본문이 가리키는 커밋과 GitHub가 연결한 `commit.oid`를 대조한다. 원문 링크와 편집 시각을 `reviewEvents`의 Draft·Ready 전환 및 리뷰 요청 내역과 함께 본다.
 4. 전체 diff 를 읽는다.
 5. 바뀐 함수와 타입을 부르는 곳을 같은 head 에서 읽는다.
 6. 바뀐 시험이 2번 문장을 실제로 확인하는지 본다. 고치기 전 코드에서도 통과할 시험은 증거가 아니다.

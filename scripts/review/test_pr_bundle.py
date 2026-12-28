@@ -20,7 +20,8 @@ def page(*rows, previous=None):
 
 def read(pull, earlier, *, latest=None):
     initial = pull.copy()
-    final = latest if latest is not None else initial
+    snapshots = iter((initial, latest if latest is not None else initial))
+
     def github(command, *args):
         if command == "api" and args[0].startswith("repos/"):
             base, head = initial["baseRefOid"], initial["headRefOid"]
@@ -31,13 +32,7 @@ def read(pull, earlier, *, latest=None):
         if command != "api" or args[0] != "graphql":
             raise AssertionError(command)
         cursor = next((a.removeprefix("before=") for a in args if a.startswith("before=")), None)
-        if cursor is not None:
-            result = earlier.pop(cursor)
-        elif any("comments(last:1){totalCount} reviews(last:1){totalCount}" in arg
-                 for arg in args if arg.startswith("query=")):
-            result = final
-        else:
-            result = initial
+        result = earlier.pop(cursor) if cursor is not None else next(snapshots)
         return json.dumps({"data": {"repository": {"pullRequest": result}}})
 
     with patch.object(reader, "gh", github):
@@ -46,25 +41,33 @@ def read(pull, earlier, *, latest=None):
 
 class ReviewBundle(unittest.TestCase):
     def setUp(self):
-        self.refs = {"headRefOid": "a" * 40, "baseRefOid": "b" * 40}
+        self.refs = {
+            "headRefOid": "a" * 40, "baseRefOid": "b" * 40,
+            "headRefName": "feature", "baseRefName": "main",
+            "state": "OPEN", "isDraft": False, "lastEditedAt": None,
+            "updatedAt": "2026-12-25T01:30:00Z",
+        }
         self.pull = self.refs | {
-            "isDraft": False,
-            "comments": page({"url": "issue/2", "body": "Please review the current change."},
+            "comments": page({"id": "c2", "url": "issue/2", "body": "Please review the current change."},
                              previous="comment-page") | {"totalCount": 2},
-            "reviews": page({"databaseId": 7, "state": "COMMENTED"}, previous="review-page") | {"totalCount": 2},
-            "reviewEvents": page({"__typename": "ReadyForReviewEvent", "actor": {"login": "shared"}},
-                                 previous="event-page"),
+            "reviews": page({"id": "r7", "databaseId": 7, "state": "COMMENTED"},
+                            previous="review-page") | {"totalCount": 2},
+            "reviewEvents": page({"id": "e3", "__typename": "ReadyForReviewEvent",
+                                  "actor": {"login": "shared"}}, previous="event-page"),
         }
         self.earlier = {
             "comment-page": self.refs | {"comments": page({
-                "url": "issue/1", "author": {"login": "shared"}, "editor": {"login": "editor"},
+                "id": "c1", "url": "issue/1", "author": {"login": "shared"}, "editor": {"login": "editor"},
                 "lastEditedAt": "2026-12-25T01:00:00Z", "body": "My work ends at Draft.",
             }) | {"totalCount": 2}},
-            "review-page": self.refs | {"reviews": page({"databaseId": 6, "state": "APPROVED"}) | {"totalCount": 2}},
+            "review-page": self.refs | {"reviews": page({
+                "id": "r6", "databaseId": 6, "state": "APPROVED",
+                "body": "Reviewed the previous commit", "commit": {"oid": "c" * 40},
+            }) | {"totalCount": 2}},
             "event-page": self.refs | {"reviewEvents": page(
-                {"__typename": "ConvertToDraftEvent", "actor": None}, previous="first-event")},
+                {"id": "e2", "__typename": "ConvertToDraftEvent", "actor": None}, previous="first-event")},
             "first-event": self.refs | {"reviewEvents": page(
-                {"__typename": "ReviewRequestedEvent", "requestedReviewer": {"login": "peer"}})},
+                {"id": "e1", "__typename": "ReviewRequestedEvent", "requestedReviewer": {"login": "peer"}})},
         }
 
     def test_preserves_each_source_and_later_correction(self):
@@ -86,9 +89,10 @@ class ReviewBundle(unittest.TestCase):
         decision, comment = result["reviews"]["nodes"]
         self.assertEqual((decision["databaseId"], comment["databaseId"]), (6, 7))
         self.assertEqual(decision["state"], "APPROVED")
+        self.assertNotEqual(decision["commit"]["oid"], result["headRefOid"])
 
     def test_refuses_mixed_revisions(self):
-        for ref in self.refs:
+        for ref in ("headRefOid", "baseRefOid"):
             with self.subTest(ref=ref):
                 earlier = self.earlier | {"comment-page": self.earlier["comment-page"] | {ref: "c" * 40}}
                 with self.assertRaises(SystemExit):
@@ -110,10 +114,21 @@ class ReviewBundle(unittest.TestCase):
             "reviews": page() | {"totalCount": 0},
             "reviewEvents": page(),
         }
-        for ref in self.refs:
-            with self.subTest(ref=ref):
-                with self.assertRaisesRegex(SystemExit, "head or base changed"):
-                    read(pull.copy(), {}, latest=pull | {ref: "c" * 40})
+        changes = {"headRefOid": "c" * 40, "baseRefOid": "d" * 40, "baseRefName": "release",
+                   "isDraft": True, "state": "CLOSED", "updatedAt": "2026-12-25T02:30:00Z"}
+        for field, value in changes.items():
+            with self.subTest(field=field), self.assertRaises(SystemExit):
+                read(pull.copy(), {}, latest=pull | {field: value})
+
+    def test_rejects_overlap_even_when_the_count_matches(self):
+        self.earlier["comment-page"]["comments"]["nodes"] = self.pull["comments"]["nodes"]
+        with self.assertRaises(SystemExit):
+            read(self.pull, self.earlier)
+
+    def test_rejects_a_missing_timeline_event(self):
+        self.earlier["first-event"]["reviewEvents"] = page(None)
+        with self.assertRaises(SystemExit):
+            read(self.pull, self.earlier)
 
     def test_rejects_changed_review_count_on_later_page(self):
         self.earlier["review-page"]["reviews"]["totalCount"] = 1

@@ -51,6 +51,18 @@ let tracks db ids =
      "ORDER BY ids.key")
     [ ids ] track
 
+let scheduled db ~now =
+  let songs from condition values =
+    Database.rows db
+      ("SELECT " ^ columns ^ " FROM " ^ from ^ " JOIN tracks t ON t.id=s.track_id" ^ links ^ condition)
+      values (fun row -> Result.map (fun track -> track.song) (track row)) in
+  let* playing = songs "segments s"
+      "WHERE s.status IN ('queued','playing') AND s.kind='track' \
+       ORDER BY s.status='playing' DESC,s.created_at,s.rowid" [] in
+  let+ listed = songs "show_songs s"
+      "WHERE s.slot_end>? ORDER BY s.slot_start,s.position,s.channel" [ Db.real now ] in
+  playing @ listed
+
 let name : Laws.state -> string = function
   | Ready -> "ready"
   | No_notes -> "none"

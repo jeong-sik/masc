@@ -1,3 +1,4 @@
+import { notesFor } from './note-index.mjs'
 import { sameScoreValue } from '../studio-sheet.mjs'
 import { chordSuffixes, fretsOf, readChord, readChordDefinition, scaleNames, scaleOf, tonics } from './harmony.mjs'
 import { degreeFields } from './chord-degree-fields.mjs'
@@ -170,7 +171,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     draw()
   }
   function read() {
-    const notes = showingScale ? state.track.notes.filter(n => state.picked.has(n.id)) : attacks
+    const notes = showingScale ? notesFor(state.track.notes, state.picked) : attacks
     if (!notes.length) return say(showingScale ? '악보에서 음표를 먼저 고르세요.' : '이 위치에서 시작하는 음표가 없습니다.')
     const fingering = fretboard.positions()
     if (!notes.every(n => fingering.has(n.id))) return say('줄을 정할 수 없는 음표가 있습니다. 튜닝을 확인하세요.')

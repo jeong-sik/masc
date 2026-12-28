@@ -33,9 +33,25 @@
   text-wrap: pretty;
 }
 
-/* A sheet that no clip holds. */
+/* History thumbnails pass under a stationary pointer as the list scrolls.
+   Moving them on hover starts a transition on every row. A loose sheet
+   has no clip or stacked overlay that needs a separate stacking context. */
+.db-story .db-loose {
+  isolation: auto;
+  transition: none;
+}
+
 .db-leaves.db-loose::before {
   content: none;
+}
+
+/* Keep the paper edge without a large blur for every copy of a draft. */
+.db-story .db-leaf {
+  box-shadow: 0 1px 0 var(--db-drop), 0 4px 0 var(--db-drop);
+}
+
+.db-story .db-remark > i {
+  box-shadow: 0 1px 0 var(--db-drop);
 }
 
 .db-drawn > div {
@@ -58,8 +74,9 @@
 }
 
 @media (hover: hover) {
-  .db-drawn > a:hover {
-    transform: translateY(-4px);
+  .db-drawn > a:hover:not(:focus-visible) .db-leaf {
+    outline: 2px solid var(--db-on-mat);
+    outline-offset: 2px;
   }
 
   a.db-from:hover,

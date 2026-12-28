@@ -51,13 +51,52 @@ interface Shared {
 /** One for the page. It rests while no player needs it, and the listener's click wakes it. */
 let shared: Shared | null = null
 
+// Give the device time to initialise while the score is open. There is
+// no gain node, worklet, instrument or running player until a play request.
+let standby: { owner: MusicPlayer; context: AudioContext } | null = null
+
+// The song is made in larger pieces so that a busy moment of the computer is not heard.
+const newContext = () => new AudioContext({ latencyHint: 'playback' })
+
+function discard(context: AudioContext): void {
+  if (standby?.context !== context) return
+  standby = null
+  if (context.state !== 'closed') {
+    void context.close().catch((error: unknown) => console.warn('[music] Could not close the unused audio context', error))
+  }
+}
+
+function discardUnused(owner: MusicPlayer): void {
+  if (standby?.owner === owner) discard(standby.context)
+}
+
+function prepareContext(owner: MusicPlayer): void {
+  if (shared || standby || (typeof document !== 'undefined' && document.hidden)) return
+  if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined' || 'missing' in program) return
+  try {
+    const context = newContext()
+    standby = { owner, context }
+    // A browser may already be starting the device. Only a later gesture
+    // can resume it. A failed preparation must not break that gesture.
+    void context.suspend().catch((error: unknown) => {
+      // Playback or unmount can take ownership before suspend settles.
+      if (standby?.context !== context) return
+      discard(context)
+      console.warn('[music] Could not suspend the prepared audio context', error)
+    })
+  } catch (error) {
+    discardUnused(owner)
+    console.warn('[music] Audio preparation failed. Playback will initialise on demand.', error)
+  }
+}
+
 function room() {
   if (shared !== null) return shared
   if (typeof AudioWorkletNode === 'undefined') {
     throw new Error('이 주소에서는 브라우저가 재생을 허락하지 않습니다. localhost나 https:// 주소로 열어 주세요.')
   }
-  // The song is made in larger pieces, so that a busy moment of the computer is not heard.
-  const context = new AudioContext({ latencyHint: 'playback' })
+  const context = standby && standby.context.state !== 'closed' ? standby.context : newContext()
+  standby = null
   const module = context.audioWorklet.addModule(workletUrl).catch((error: unknown) => {
     // A context does not ask again for a file that it could not read. The next click makes a new one.
     shared = null
@@ -194,6 +233,17 @@ export class MusicPlayer {
     this.post(node, { kind: 'backing', audio }, channels.map(channel => channel.buffer))
   }
 
+  private preparation: ReturnType<typeof setTimeout> | undefined
+
+  /** Leave the project-opening event before asking for a silent context. */
+  prepare(): void {
+    if (shared || standby || this.preparation !== undefined) return
+    this.preparation = setTimeout(() => {
+      this.preparation = undefined
+      prepareContext(this)
+    }, 0)
+  }
+
   /** Plays the song from a tick on. */
   play(make: Make, wish: Wish, tick: number): void {
     this.start = { tick, counts: true }
@@ -223,6 +273,9 @@ export class MusicPlayer {
 
   /** Nothing is heard from this player any more. */
   close(): void {
+    clearTimeout(this.preparation)
+    this.preparation = undefined
+    discardUnused(this)
     this.backing = null
     this.master = null
     this.disconnect()
@@ -250,9 +303,10 @@ export class MusicPlayer {
     const latest = () => id === this.songs
     try {
       const { context, awake } = room()
-      awake.add(this)
       // Only the click that asked for the sound may wake it, so nothing is awaited before.
-      const woken = context.resume()
+      // After the last listener left there may still be a suspend in flight.
+      const woken = awake.size > 0 && context.state === 'running' ? undefined : context.resume()
+      awake.add(this)
       this.line ??= this.open()
       // Songs are made one at a time, and of those that wait only the last.
       const making = this.made.then(() => (latest() ? make() : null))

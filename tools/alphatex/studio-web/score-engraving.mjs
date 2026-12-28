@@ -335,18 +335,40 @@ export function paintScore(root, page, state) {
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
   const cursor = group(markers, 'ms-sheet-entry')
+  let activeRange, picked = new Set()
+  function markBars({ ranges }, range) {
+    for (const { bar, block } of ranges)
+      block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
+  }
   function highlight(range) {
-    for (const { ranges } of systems.values())
-      for (const { bar, block } of ranges)
-        block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
+    if (range?.startTick === activeRange?.startTick && range?.endTick === activeRange?.endTick) return
+    activeRange = range
+    for (const system of systems.values()) markBars(system, range)
   }
   // A slash names an entire chord. A shared stem belongs to the selection
   // only when every head that uses it was selected.
-  function pick(picked) {
-    const selected = note => picked.has(note.id)
-    for (const { targets } of systems.values())
-      for (const { target, members, all } of targets)
-        target.classList.toggle('is-picked', all ? members.every(selected) : members.some(selected))
+  const selected = note => picked.has(note.id)
+  function mark({ target, members, all }) {
+    target.classList.toggle('is-picked', all ? members.every(selected) : members.some(selected))
+  }
+  function pick(next) {
+    if (next === picked) return
+    const previous = picked
+    picked = next
+    const changed = new Set()
+    for (const id of previous) if (!next.has(id)) changed.add(id)
+    for (const id of next) if (!previous.has(id)) changed.add(id)
+    if (!changed.size) return
+    for (const { byNote, targets } of systems.values()) {
+      // Selecting a whole song should cost at most one pass per visible row.
+      if (changed.size >= byNote.size) {
+        for (const target of targets) mark(target)
+      } else {
+        const affected = new Set()
+        for (const id of changed) for (const target of byNote.get(id) ?? []) affected.add(target)
+        for (const target of affected) mark(target)
+      }
+    }
   }
   // A scroll changes only which systems are mounted. In particular a
   // pointer can still be down on a head when another page comes into view.
@@ -357,22 +379,35 @@ export function paintScore(root, page, state) {
       system.node.remove()
       systems.delete(top)
     }
+    pick(selection.picked)
+    highlight(selection.range)
     let previous
     for (const row of page.rows) {
       if (!systems.has(row.top)) {
         const before = previous ? previous.nextElementSibling : music.firstElementChild
         const node = group(music, 'ms-sheet-system')
         if (before) music.insertBefore(node, before)
-        systems.set(row.top, paintSystem(node, row, page, state))
+        const system = paintSystem(node, row, page, state)
+        // Index the mounted system only. Scrolling it away drops its DOM
+        // references, and continuations on other systems remain independent.
+        const byNote = new Map()
+        for (const target of system.targets) {
+          for (const { id } of target.members) {
+            const matches = byNote.get(id)
+            if (matches) matches.push(target)
+            else byNote.set(id, [target])
+          }
+          if (picked.size) mark(target)
+        }
+        if (activeRange) markBars(system, activeRange)
+        systems.set(row.top, { ...system, byNote })
       }
       previous = systems.get(row.top).node
     }
-    pick(selection.picked)
-    highlight(selection.range)
   }
   viewport(page, state)
   function showEntry(entry, finger) {
-    cursor.replaceChildren()
+    if (cursor.firstChild) cursor.replaceChildren()
     if (!entry) return
     const { tick, pitch } = entry
     const { row, bar } = atTick(page, tick) ?? {}

@@ -21,7 +21,6 @@ import { frameLabel, frameName, zoomLabel } from './design-look'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { stageHotkeyOf } from './design-stand'
 import { messageOf as startMessageOf } from './design-start'
-import { lineageOf } from './design-story'
 import { filterWaiting } from './design-waiting'
 
 const START = 1_798_000_000
@@ -193,30 +192,6 @@ describe('design-board pure UX logic', () => {
     expect(filterWaiting([round], designs, cards, '빵집', 'all')).toEqual({
       waiting: [round], designs: [breadCard],
     })
-  })
-
-  it('computes branching lineage and draft route links with optional frame and compare query', () => {
-    const drafts = [
-      aDraft(4, [], { from: 2 }),
-      aDraft(3, [], { from: 1 }),
-      aDraft(2, [], { from: 1 }),
-      aDraft(1, []),
-    ]
-    const root = lineageOf(drafts, drafts[3]!)
-    expect(root.parent).toBeUndefined()
-    expect(root.siblings).toEqual([])
-    expect(root.children.map(d => d.n)).toEqual([3, 2])
-
-    const branch = lineageOf(drafts, drafts[1]!)
-    expect(branch.parent?.n).toBe(1)
-    expect(branch.siblings.map(d => d.n)).toEqual([2])
-    expect(branch.children).toEqual([])
-
-    expect(designDraftLink('studio', 'slow-bread', 2)).toBe('/lanes/addons/studio/board?design=slow-bread&draft=2')
-    expect(designDraftLink('studio', 'slow-bread', 2, { frame: '1440 dark' }))
-      .toBe('/lanes/addons/studio/board?design=slow-bread&draft=2&frame=1440+dark')
-    expect(designDraftLink('studio', 'slow-bread', 3, { compare: 2 }))
-      .toBe('/lanes/addons/studio/board?design=slow-bread&draft=3&compare=2')
   })
 
   it('includes reference link and attachment notice in start request message', () => {
@@ -493,6 +468,10 @@ describe('design-board UX interactions', () => {
 
     const siblingCompare = screen.getByRole('link', { name: '형제 시안 2 비교' })
     expect(siblingCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 2 })}`)
+    expect(siblingCompare.closest('.db-branch')?.textContent).toContain('형제 1개')
+    const root = screen.getByRole('link', { name: '시안 1 보기' }).closest('li')
+    expect(root?.querySelector('.db-branch-badge')?.textContent).toContain('갈래 2개')
+    expect(root?.querySelector('.db-branch-link')).toBeNull()
 
     const parentCompare = screen.getByRole('link', { name: '시안 3 · 시안 1 비교' })
     expect(parentCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 1 })}`)

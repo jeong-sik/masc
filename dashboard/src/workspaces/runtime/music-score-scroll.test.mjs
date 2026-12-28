@@ -246,6 +246,19 @@ it('cancels digits and drags before clearing a selection, and treats a blank mar
   expect(actions.insert).toHaveBeenCalledWith({ tick: 480, pitch: 68, string: 1 })
 })
 
+it('picks the edited attack of a selected note and the original attack after undo', () => {
+  const { initial, hit, click, actions, draw } = editor([note(0), note(1)])
+  click(hit(0))
+  expect(actions.pickAt).toHaveBeenLastCalledWith({ ids: ['n0'], startTick: 0, tick: 0 })
+  draw(part([note(1), { ...note(0), tick: 480 }]))
+  expect(hit(0, 'tab').closest('.is-picked')).toBeTruthy()
+  click(hit(0))
+  expect(actions.pickAt).toHaveBeenLastCalledWith({ ids: ['n0'], startTick: 0, tick: 480 })
+  draw({ ...initial, picked: new Set(['n0']) })
+  click(hit(0))
+  expect(actions.pickAt).toHaveBeenLastCalledWith({ ids: ['n0'], startTick: 0, tick: 0 })
+})
+
 it('keeps drag pitch at double zoom and invalidates geometry for edited notes and undo', () => {
   const { actions, host, initial, hit, center, draw, pointer } = editor()
   draw({ scale: 2 })

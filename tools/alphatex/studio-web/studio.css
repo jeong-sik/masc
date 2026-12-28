@@ -149,6 +149,8 @@
 .ms-arr-ruler {min-width:0;overflow:hidden;border-bottom:1px solid var(--line-1)}
 .ms-arr-ruler canvas,.ms-track-lane canvas {width:100%;height:100%;display:block;cursor:crosshair}
 .ms-arr-rows {grid-column:1/-1;overflow-y:auto;min-height:35px;max-height:clamp(105px,24dvh,235px);scrollbar-width:thin;overflow-anchor:none}
+.ms-track-list {position:relative}
+.ms-lane-guide {position:absolute;inset:0 0 0 var(--track-width);overflow:hidden;pointer-events:none;z-index:1}
 .ms-track-row {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);height:35px;border-bottom:1px solid var(--line-1)}
 .ms-track-info {display:flex;align-items:center;gap:3px;border-left:3px solid var(--track);border-right:1px solid var(--line-2);background:var(--bg-2);padding:0 6px}
 .ms-track-info button {min-height:21px;border:1px solid var(--line-2);border-radius:2px;padding:1px 4px;background:var(--bg-1);color:var(--fg-2);font:10px var(--font-mono, monospace)}
@@ -159,9 +161,10 @@
 .ms-track-lane {position:relative;overflow:hidden;min-width:0;background:var(--bg-1)}
 .ms-track-row:nth-child(even) .ms-track-lane {background:var(--bg-2)}
 .ms-track-row.is-muted canvas {opacity:.38}
-.ms-arr-head,.ms-lane-head,.ms-roll-head {position:absolute;pointer-events:none;background:var(--fg-1);box-shadow:1px 0 var(--bg-1);width:1px;z-index:1}
-.ms-arr-head,.ms-lane-head {left:var(--song-position,0%);top:0;bottom:0}
-.ms-arr-head::before {content:'';display:block;border-top:7px solid var(--fg-1);border-left:4px solid transparent;border-right:4px solid transparent;transform:translateX(-4px)}
+.ms-arr-head,.ms-lane-head,.ms-roll-head {position:absolute;pointer-events:none;left:0;top:0;bottom:0;z-index:1}
+.ms-arr-head,.ms-lane-head {width:100%}
+.ms-arr-head::after,.ms-lane-head::after {content:'';position:absolute;inset:0 auto 0 0;width:1px;background:var(--fg-1);box-shadow:1px 0 var(--bg-1)}
+.ms-arr-head::before {content:'';display:block;width:0;border-top:7px solid var(--fg-1);border-left:4px solid transparent;border-right:4px solid transparent;transform:translateX(-4px)}
 .ms-arr-loop {position:absolute;top:0;height:4px;background:var(--brass-1);pointer-events:none}
 /* Reserve the actual height of wrapped toolbars and note controls. Only
    the score paper scrolls inside the editor, never across the next panel. */
@@ -186,7 +189,7 @@
 .ms-roll canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
 .ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
 .ms-roll-frame {position:absolute;box-sizing:border-box;border:1px solid var(--selection-border);background:color-mix(in srgb,var(--selection-border) 18%,transparent);pointer-events:none}
-.ms-roll-head {top:25px;bottom:0;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
+.ms-roll-head {width:1px;top:25px;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
 .ms-inspector {gap:10px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
 .ms-inspector label {font-size:11px}
 .ms-inspector input {width:4.8em;padding:2px 4px;min-height:24px;font:11px var(--font-mono,monospace)}

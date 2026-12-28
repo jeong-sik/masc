@@ -119,7 +119,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
-      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory)
+      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
+      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       return
     }

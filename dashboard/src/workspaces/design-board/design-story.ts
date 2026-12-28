@@ -1,6 +1,6 @@
 /** 「내력」: how a design came to be, the newest first. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -15,6 +15,7 @@ import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
 import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
+import type { Left } from './design-pins'
 import { glassOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
 import { ReleaseFiles } from './design-release-files'
@@ -29,15 +30,6 @@ function storyOf({ drafts, rounds, releases }: Design) {
   ].sort((one, other) => other.at - one.at)
 }
 
-/** The pictures of a story, in its order. A question has its own: the very ones that were put before the person. */
-const picturesOf = (story: ReturnType<typeof storyOf>): readonly string[] => story.flatMap((event) => {
-  switch (event.kind) {
-    case 'draft': return faceOf(event.draft)?.picture ?? []
-    case 'round': return facesIn(event.round).flatMap(({ face }) => face?.picture ?? [])
-    case 'release': return []
-  }
-})
-
 function facesIn(round: Round) {
   const frame = frameLike(framesOf(round), window.innerWidth)?.name
   return round.order.map(draft => ({ draft, face: frame === undefined ? undefined : shotOf(round, draft, frame) }))
@@ -47,29 +39,40 @@ function facesIn(round: Round) {
 const placeOf = (design: string, address: string) =>
   (address.startsWith(`${design}/`) ? `시안 ${address.slice(design.length + 1)}` : address)
 
-/** Branching lineage around one draft: its parent, sibling drafts from the same parent, and direct child drafts. */
-export interface DraftLineage {
-  readonly parent: Draft | undefined
-  readonly siblings: readonly Draft[]
-  readonly children: readonly Draft[]
+/** A story can contain hundreds of revisions. Build each family and each
+ *  set of notes once. Only the newest sibling other than this draft is shown. */
+function indexStory(drafts: readonly Draft[], words: readonly Left[]) {
+  const byNumber = new Map<number, Draft>()
+  const children = new Map<number, Draft[]>()
+  const notes = new Map<number, Left[]>()
+  for (const draft of drafts) {
+    byNumber.set(draft.n, draft)
+    if (draft.from === null) continue
+    const family = children.get(draft.from)
+    if (family) family.push(draft)
+    else children.set(draft.from, [draft])
+  }
+  for (const word of words) {
+    if (word.way.kind !== 'kept') continue
+    const group = notes.get(word.draft)
+    if (group) group.push(word)
+    else notes.set(word.draft, [word])
+  }
+  return { byNumber, children, notes }
 }
 
-export function lineageOf(drafts: readonly Draft[], draft: Draft): DraftLineage {
-  const parent = draft.from === null ? undefined : drafts.find(({ n }) => n === draft.from)
-  const siblings = draft.from === null
-    ? []
-    : drafts.filter(one => one.n !== draft.n && one.from === draft.from).sort((a, b) => b.n - a.n)
-  const children = drafts.filter(one => one.from === draft.n).sort((a, b) => b.n - a.n)
-  return { parent, siblings, children }
-}
-
-function Drawn({ board, design: { design, drafts }, draft }: { board: Board; design: Design; draft: Draft }) {
-  const { installationId, shelf, pins } = board
-  const { parent: from, siblings, children } = lineageOf(drafts, draft)
+function Drawn({ board, design, draft, index }: {
+  board: Board; design: string; draft: Draft; index: ReturnType<typeof indexStory>
+}) {
+  const { installationId, shelf } = board
+  const from = draft.from === null ? undefined : index.byNumber.get(draft.from)
+  // The store lists drafts in descending number order, including partial pages.
+  const family = draft.from === null ? [] : index.children.get(draft.from) ?? []
+  const latestSibling = family[0] === draft ? family[1] : family[0]
+  const children = index.children.get(draft.n) ?? []
   const missing = whyNoPicture(draft)
-  const words = pins.of(design).filter(word => word.draft === draft.n && word.way.kind === 'kept')
+  const words = index.notes.get(draft.n) ?? []
   const link = (n: number, options?: DesignDraftLinkOptions) => `#${designDraftLink(installationId, design, n, options)}`
-  const latestSibling = siblings[0]
   return html`
     <li className="db-drawn">
       <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
@@ -91,7 +94,7 @@ function Drawn({ board, design: { design, drafts }, draft }: { board: Board; des
           </div>`}
         ${latestSibling !== undefined && html`
           <div className="db-lineage db-branch">
-            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${siblings.length}개</span>
+            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${family.length - 1}개</span>
             <a className="db-branch-link" href=${link(draft.n, { compare: latestSibling.n })}>
               형제 시안 ${latestSibling.n} 비교
             </a>
@@ -213,13 +216,14 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
   const { table, onScroll } = useTable(`${installationId}/${name}`)
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
-  const story = design === undefined ? [] : storyOf(design)
+  const story = useMemo(() => design === undefined ? [] : storyOf(design), [design])
+  const words = design && board.pins.of(name)
+  const index = useMemo(() => indexStory(design?.drafts ?? [], words ?? []), [design?.drafts, words])
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
 
   useEffect(() => store.watchDesign(name), [store, name])
-  const near = useNear(table, picturesOf(story))
-  useEffect(() => shelf.want(near), [shelf, near.join()])
+  useNear(table, shelf)
 
   return html`
     <div ref=${table} className="db-table" onScroll=${onScroll}>
@@ -236,7 +240,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
       <ol className="db-story" aria-label="내력, 새것부터">
         ${design !== undefined && story.map((event) => {
           switch (event.kind) {
-            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${design} draft=${event.draft} />`
+            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
             case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
             case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
           }

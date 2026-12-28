@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { resizeDashboard } from './theme-inspection.mjs'
+import { observeGesture } from './studio-gesture.mjs'
 
 async function openStudio(base) {
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
@@ -83,6 +84,42 @@ async function checkScoreControls(studio) {
   assert.deepEqual(hits.blocked, [], 'Reach the score controls at ' + hits.width + 'px')
 }
 
+// The fixture opens with one selected note. Read the rendered outline to
+// drag its body, independently of zoom and the number of keys in the roll.
+async function moveNote(page, studio) {
+  const roll = studio.locator('.ms-roll canvas')
+  await roll.scrollIntoViewIfNeeded()
+  const start = await roll.evaluate(canvas => {
+    const box = canvas.getBoundingClientRect()
+    const context = canvas.getContext('2d')
+    const stroke = context.strokeRect
+    let point
+    context.strokeRect = function (x, y, width, height) {
+      point ??= { x: box.x + x + width / 3, y: box.y + y + height / 2, height }
+      return stroke.apply(this, arguments)
+    }
+    try {
+      canvas.closest('.music-studio').querySelector('[data-el=zoom]').dispatchEvent(new Event('change'))
+    } finally { delete context.strokeRect }
+    return point
+  })
+  assert(start)
+  const pitch = studio.locator('[data-el=pitch]')
+  const before = Number(await pitch.inputValue())
+  await page.mouse.move(start.x, start.y)
+  const finish = await observeGesture(studio)
+  try {
+    await page.mouse.down()
+    await page.mouse.move(start.x, start.y - 3 * start.height, { steps: 24 })
+  } finally {
+    await page.mouse.up()
+    console.info('MUSIC_ROLL', JSON.stringify(await finish()))
+  }
+  assert(Number(await pitch.inputValue()) > before, 'The dropped note must sound higher')
+  await studio.locator('[data-el=undo]').click()
+  assert.equal(Number(await pitch.inputValue()), before)
+}
+
 export async function checkStudioCanvases(page, url, size, directory) {
   // Use distinct solid colours at the add-on boundary so that a real
   // canvas pixel can be compared to the supplied colour without rounding.
@@ -124,6 +161,7 @@ export async function checkStudioCanvases(page, url, size, directory) {
     assert.equal(roll.preset, 'dark')
     assert.deepEqual(roll.samples, palettes.map(p => [p.panel + 'ff', p.text + 'ff']))
     assert.deepEqual(roll.restored, roll.before)
+    if (size === 'desktop') await moveNote(page, studio)
     await studio.locator('[data-el=scoreView]').click()
     assert.equal(await picked.getAttribute('data-note-id'), 'open')
     await studio.locator('[data-el=libraryMenu] summary').click()

@@ -419,6 +419,89 @@ function drag(target: EventTarget, from: [number, number], to: [number, number])
 }
 const savedBy = (command: ReturnType<typeof vi.fn>) => command.mock.calls.map(([r]) => r).filter(r => r.op === 'save').at(-1)
 
+it('paints the latest drag position in a frame and commits the drop even before the next frame', async () => {
+  const { roll, field, clickNote, command } = await editor()
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id })
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key))
+  const strokes: number[] = []
+  const ctx = {
+    setTransform() {}, clearRect() { strokes.length = 0 }, fillText() {}, save() {}, beginPath() {},
+    rect() {}, clip() {}, restore() {}, fillRect() {},
+    strokeRect(_x: number, y: number) { strokes.push(y) },
+  }
+  vi.mocked(roll.getContext).mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  clickNote(68)
+  const before = strokes[0]!
+  pointer(roll, 'pointermove', 68, 140)
+  pointer(roll, 'pointermove', 68, 130)
+  expect(frames.size).toBe(1)
+  const [preview] = frames.values()
+  frames.clear()
+  preview!(0)
+  expect(strokes[0]).toBe(before - 20)
+  pointer(roll, 'pointermove', 68, 131)
+  expect(frames.size).toBe(0)
+  pointer(roll, 'pointermove', 68, 120)
+  pointer(roll, 'pointercancel', 68, 120)
+  expect(frames.size).toBe(0)
+  expect(strokes[0]).toBe(before)
+  expect(field('save').disabled).toBe(true)
+  clickNote(68)
+  pointer(roll, 'pointermove', 68, 130)
+  const [returned] = frames.values()
+  frames.clear()
+  returned!(0)
+  expect(strokes[0]).toBe(before - 20)
+  pointer(roll, 'pointerup', 68, 150)
+  expect(strokes[0]).toBe(before)
+  expect(field('save').disabled).toBe(true)
+  clickNote(68)
+  pointer(roll, 'pointermove', 68, 140)
+  pointer(roll, 'pointerup', 68, 120)
+  expect(frames.size).toBe(0)
+  expect(strokes[0]).toBe(before - 30)
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [{ id: 'a', pitch: 63 }] })
+})
+
+it('cancels the outstanding roll drag when undo changes the notes before release', async () => {
+  const { roll, clickNote, field, key } = await editor()
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  key('ArrowUp')
+  expect(Number(field('pitch').value)).toBe(61)
+  pointer(roll, 'pointerdown', 68, 140)
+  pointer(roll, 'pointermove', 68, 110)
+  field('undo').click()
+  pointer(roll, 'pointerup', 68, 100)
+  expect(field('message').textContent).toContain('끌기를 취소')
+  expect(Number(field('pitch').value)).toBe(60)
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  expect(Number(field('pitch').value)).toBe(61)
+})
+
+it('hits a sustained note on the next roll page and refreshes its position after undo', async () => {
+  const track = source.tracks[0]!
+  const held = { ...track.notes[0]!, duration: 5 * source.ppq }
+  const { roll, field, clickNote, key } = await editor({
+    ...source, ticks: 8 * source.ppq, tracks: [{ ...track, notes: [held] }],
+  })
+  field('seek').value = String(4 * source.ppq)
+  field('seek').dispatchEvent(new Event('input'))
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  expect(Number(field('tick').value)).toBe(0)
+  expect(Number(field('duration').value)).toBe(5)
+  key('ArrowUp')
+  expect(Number(field('pitch').value)).toBe(61)
+  field('undo').click()
+  expect(Number(field('pitch').value)).toBe(60)
+  expect(field('save').disabled).toBe(true)
+})
+
 it('moves, stretches and strengthens the notes inside a drawn frame as one edit', async () => {
   const { roll, field, key, command, select } = await editor()
   select('snap', '16')
@@ -502,6 +585,36 @@ it('leaves a note alone whose velocity bar is on the page before', async () => {
   drag(roll, [63, barAt(64)], [63, barAt(84)])
   field('save').click()
   expect(velocities(command)).toEqual({ 'note-1': 84 })
+})
+
+it('switches tracks without rewriting other controls and keeps solo separate from explicit mute', async () => {
+  const { field } = await editor({ ...source, parts: [
+    { id: 'lead', name: 'Lead', channel: 3, notes: [] },
+    { id: 'keys', name: 'Keys', channel: 4, notes: [] },
+  ] })
+  const rows = field('tracks').querySelectorAll<HTMLElement>('.ms-track-row')
+  const buttons = (i: number) => rows[i]!.querySelectorAll('button')
+  const other = new MutationObserver(() => {})
+  other.observe(rows[2]!, { subtree: true, attributes: true, childList: true, characterData: true })
+  try {
+    buttons(1)[0]!.click()
+    expect(field('trackName').textContent).toBe('Lead')
+    expect(buttons(1)[0]!.getAttribute('aria-current')).toBe('true')
+    expect(buttons(0)[0]!.getAttribute('aria-current')).toBe('false')
+    expect(other.takeRecords()).toEqual([])
+  } finally {
+    other.disconnect()
+  }
+  const solo = buttons(1)[2]!
+  solo.click()
+  expect(solo.getAttribute('aria-pressed')).toBe('true')
+  expect(rows[2]!.classList.contains('is-muted')).toBe(true)
+  expect(buttons(2)[1]!.getAttribute('aria-pressed')).toBe('false')
+  solo.click()
+  expect(rows[2]!.classList.contains('is-muted')).toBe(false)
+  expect(rows[0]!.classList.contains('is-muted')).toBe(true)
+  buttons(0)[1]!.click()
+  expect(rows[0]!.classList.contains('is-muted')).toBe(false)
 })
 
 it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
 function project(title = 'Track scroll') {
@@ -67,12 +68,16 @@ async function sample(app, click) {
       resolve({ ...frames, frames: performance.now() - start })
     })))
   })
+  const finish = await observeGesture(app)
   try {
     await click()
     const row = await pending.evaluate(end => end())
     assert(Number.isFinite(row.frames))
     return row
-  } finally { await pending.dispose() }
+  } finally {
+    await pending.dispose()
+    console.info('MUSIC_GESTURE', JSON.stringify(await finish()))
+  }
 }
 
 async function wheel(page, target, amount) {
@@ -154,7 +159,7 @@ async function checkSourceRest(page, app, directory) {
   console.info('MUSIC_REST', JSON.stringify({ first, last, selected: [3, 5] }))
 }
 
-export async function checkInteraction(page, app, directory) {
+export async function checkInteraction(page, app, directory, fonts) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const meter = []
   const rows = el('tracks'), source = el('score')
@@ -181,9 +186,23 @@ export async function checkInteraction(page, app, directory) {
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()
   const width = (await lane.boundingBox()).width
-  for (const fraction of [0.08, 0.22, 0.42])
+  for (const fraction of [0.08, 0.22, 0.42]) {
     meter.push(await sample(app, () => lane.click({ position: { x: width * fraction, y: 16 } })))
+    const playing = await lane.evaluate(canvas => {
+      const box = canvas.getBoundingClientRect()
+      const y = box.top + box.height / 2
+      const head = [...canvas.closest('[data-el=tracks]').querySelectorAll('.ms-lane-head')]
+        .map(node => node.getBoundingClientRect()).find(rect => rect.top <= y && rect.bottom > y)
+      return head && head.left - box.left
+    })
+    assert(Math.abs(playing - width * fraction) < 2, 'The playhead must cross the clicked point on the scrolled lane')
+  }
   assert.equal(new Set(meter.map(row => row.scope)).size, meter.length)
+  const marker = await app.locator('.ms-arr-head').evaluate(head => {
+    const arrow = getComputedStyle(head, '::before')
+    return { width: parseFloat(arrow.width), height: parseFloat(arrow.borderTopWidth) }
+  })
+  assert(marker.width < 12 && marker.height > 0, 'The ruler arrow must mark one position without covering later bars')
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)
@@ -216,6 +235,7 @@ export async function checkInteraction(page, app, directory) {
   const paper = el('paper')
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
+  assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
   const clicks = []
   for (const index of [0, 1, 2, 3, 0]) {
     const note = notes.nth(index)

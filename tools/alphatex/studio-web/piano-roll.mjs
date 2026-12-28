@@ -1,7 +1,8 @@
 // Both timelines use source ticks. Playheads are DOM overlays so transport
 // updates leave the note canvases, keyboard focus and pointer captures alone.
 import { shifted } from './note-edits.mjs'
-import { writeLabel } from './studio-labels.mjs'
+import { noteCandidates, notesFor } from './note-index.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const ROWS = 25
 const RULER = 25
@@ -86,9 +87,8 @@ export const pitchName = (value) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][value % 12] + (Math.floor(value / 12) - 1)
 export const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
 const limit = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
-function paint(canvas) {
-  const { width, height } = canvas.getBoundingClientRect(),
-    ratio = devicePixelRatio || 1
+function paint(canvas, { width, height } = canvas.getBoundingClientRect()) {
+  const ratio = devicePixelRatio || 1
   if (!width || !height) return
   const w = Math.round(width * ratio),
     h = Math.round(height * ratio)
@@ -164,6 +164,14 @@ export function arrangementView(root, ruler, palette, actions) {
     range = overlay('ms-arr-loop')
   const rulerCanvas = document.createElement('canvas')
   ruler.append(rulerCanvas, range, head)
+  // One line crosses all lanes. Its containing block uses the width inside
+  // the vertical scrollbar and grows with the rows, even while scrolled.
+  const list = document.createElement('div')
+  list.className = 'ms-track-list'
+  const guide = overlay('ms-lane-guide'), cursor = overlay('ms-lane-head')
+  guide.append(cursor)
+  list.append(guide)
+  root.append(list)
   let state,
     tick = 0
   function locate(ev, element) {
@@ -173,13 +181,13 @@ export function arrangementView(root, ruler, palette, actions) {
   rulerCanvas.onpointerdown = (e) => {
     if (state && e.button === 0) actions.seek(locate(e, rulerCanvas))
   }
-  function paintRuler() {
+  function paintRuler(marks) {
     if (!state) return
     const result = paint(rulerCanvas)
     if (!result) return
     const { ctx, width, height } = result
     const colors = palette()
-    for (const mark of state.marks(width)) {
+    for (const mark of marks(width)) {
       const x = Math.round((mark.tick / state.length) * width) + 0.5
       ctx.fillStyle = colors.bar
       ctx.fillRect(x, height - 7, 1, 7)
@@ -187,8 +195,8 @@ export function arrangementView(root, ruler, palette, actions) {
       ctx.fillText(String(mark.bar), x + 4, height - 9)
     }
   }
-  function paintLane(row) {
-    const result = paint(row.canvas)
+  function paintLane(row, rect, marks) {
+    const result = paint(row.canvas, rect)
     if (!result) return
     const { ctx, width, height } = result,
       { track, index } = row
@@ -196,7 +204,7 @@ export function arrangementView(root, ruler, palette, actions) {
     const color = colors.tracks[index % colors.tracks.length]
     const scale = width / state.length
     ctx.fillStyle = colors.grid
-    for (const mark of state.marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
+    for (const mark of marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
     if (!track.notes.length) return
     let low = 127,
       high = 0,
@@ -221,6 +229,8 @@ export function arrangementView(root, ruler, palette, actions) {
     }
     ctx.globalAlpha = 1
   }
+  const laneLabel = name => name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +
+    (actions.rangeMenu ? ' Enter로 편곡 요청.' : '')
   function create(track) {
     const row = document.createElement('div')
     row.className = 'ms-track-row'
@@ -233,7 +243,6 @@ export function arrangementView(root, ruler, palette, actions) {
     lane.className = 'ms-track-lane'
     const canvas = document.createElement('canvas')
     canvas.setAttribute('aria-hidden', 'true')
-    const cursor = overlay('ms-lane-head')
     const selection = overlay('ms-lane-selection')
     selection.hidden = true
     let drag
@@ -241,8 +250,7 @@ export function arrangementView(root, ruler, palette, actions) {
       canvas.dataset.range = ''
       canvas.tabIndex = 0
       canvas.removeAttribute('aria-hidden')
-      canvas.setAttribute('aria-label', track.name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +
-        (actions.rangeMenu ? ' Enter로 편곡 요청.' : ''))
+      canvas.setAttribute('aria-label', laneLabel(track.name))
       canvas.onpointermove = event => {
         if (drag?.id !== event.pointerId || !movedPointer(drag.x, drag.y, event.clientX, event.clientY)) return
         if (drag.pending) {
@@ -285,15 +293,15 @@ export function arrangementView(root, ruler, palette, actions) {
     const number = document.createElement('span')
     number.className = 'ms-track-number'
     info.append(number, select, mute, solo)
-    lane.append(canvas, selection, cursor)
+    lane.append(canvas, selection)
     row.append(info, lane)
-    return { row, number, select, mute, solo, canvas, cursor, selection }
+    return { row, number, select, mute, solo, canvas, selection }
   }
   function selectRange(selected) {
     if (!state) return
     const item = rows.get(state.selected)
     if (!item) return
-    item.selection.hidden = !selected
+    updateControl(item.selection, { hidden: !selected })
     if (!selected) return
     item.selection.style.left = (100 * selected.startTick / state.length) + '%'
     item.selection.style.width = (100 * (selected.endTick - selected.startTick) / state.length) + '%'
@@ -312,23 +320,33 @@ export function arrangementView(root, ruler, palette, actions) {
       }
       live.add(t.id)
       if (gridChanged || item.index !== index || item.track.notes !== t.notes) changed.push(item)
-      Object.assign(item, { track: t, index })
-      writeLabel(item.number, String(index + 1).padStart(2, '0'))
-      writeLabel(item.select, t.name)
-      item.select.setAttribute('aria-label', t.name)
-      item.mute.title = t.name + ' 음소거'
-      item.mute.setAttribute('aria-label', item.mute.title)
-      item.solo.title = t.name + ' 솔로'
-      item.solo.setAttribute('aria-label', item.solo.title)
-      item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
-      item.row.style.setProperty('--track', trackColor(index))
-      item.select.setAttribute('aria-current', String(next.selected === t.id))
-      item.mute.setAttribute('aria-pressed', String(next.mute.has(t.id)))
-      item.solo.setAttribute('aria-pressed', String(next.solo.has(t.id)))
-      if (next.selected !== t.id) item.selection.hidden = true
-      item.row.classList.toggle('is-selected', next.selected === t.id)
-      item.row.classList.toggle('is-muted', next.mute.has(t.id) || (!!next.solo.size && !next.solo.has(t.id)))
-      if (root.children[index] !== item.row) root.insertBefore(item.row, root.children[index] ?? null)
+      if (item.index !== index) {
+        writeLabel(item.number, String(index + 1).padStart(2, '0'))
+        item.row.style.setProperty('--track', trackColor(index))
+      }
+      if (item.track && item.track.name !== t.name) {
+        writeLabel(item.select, t.name)
+        item.select.setAttribute('aria-label', t.name)
+        item.mute.title = t.name + ' 음소거'
+        item.mute.setAttribute('aria-label', item.mute.title)
+        item.solo.title = t.name + ' 솔로'
+        item.solo.setAttribute('aria-label', item.solo.title)
+        if (actions.range) item.canvas.setAttribute('aria-label', laneLabel(t.name))
+      }
+      if (!item.track || item.track.name !== t.name || item.track.channel !== t.channel)
+        item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
+      const selected = next.selected === t.id, muted = next.mute.has(t.id), solo = next.solo.has(t.id)
+      if (item.selected !== selected) {
+        item.select.setAttribute('aria-current', String(selected))
+        item.row.classList.toggle('is-selected', selected)
+        if (!selected) updateControl(item.selection, { hidden: true })
+      }
+      updateControl(item.mute, { pressed: muted })
+      updateControl(item.solo, { pressed: solo })
+      const dimmed = muted || (next.solo.size > 0 && !solo)
+      if (item.dimmed !== dimmed) item.row.classList.toggle('is-muted', dimmed)
+      Object.assign(item, { track: t, index, selected, dimmed })
+      if (list.children[index] !== item.row) list.insertBefore(item.row, list.children[index] ?? guide)
     })
     for (const [id, item] of rows)
       if (!live.has(id)) {
@@ -338,25 +356,35 @@ export function arrangementView(root, ruler, palette, actions) {
     selectRange(next.range)
     // The selection and playhead are overlays. Only the notes, their grid
     // and the track colour contribute to a lane's pixels.
-    if (gridChanged) paintRuler()
-    for (const row of changed) paintLane(row)
-    range.hidden = !next.loop
+    paintRows(changed, gridChanged)
+    updateControl(range, { hidden: !next.loop })
     if (next.loop) {
       range.style.left = (100 * next.loop.startTick) / next.length + '%'
       range.style.width = (100 * (next.loop.endTick - next.loop.startTick)) / next.length + '%'
     }
-    position(tick)
+    if (gridChanged) position(tick)
   }
   function position(value) {
     tick = value
     if (!state) return
-    const x = 100 * limit(tick / state.length, 0, 1) + '%'
-    ruler.style.setProperty('--song-position', x)
-    root.style.setProperty('--song-position', x)
+    const transform = 'translateX(' + 100 * limit(tick / state.length, 0, 1) + '%)'
+    head.style.transform = cursor.style.transform = transform
+  }
+  function paintRows(changed, gridChanged) {
+    if (!changed.length && !gridChanged) return
+    // Read the layout once before touching any canvas backing dimensions.
+    const sizes = changed.map(row => row.canvas.getBoundingClientRect())
+    // The ruler and lanes share a grid except for the scrollbar width.
+    const grids = new Map()
+    const marks = width => {
+      if (!grids.has(width)) grids.set(width, state.marks(width))
+      return grids.get(width)
+    }
+    if (gridChanged) paintRuler(marks)
+    changed.forEach((row, i) => paintLane(row, sizes[i], marks))
   }
   function repaint() {
-    paintRuler()
-    for (const row of rows.values()) paintLane(row)
+    paintRows([...rows.values()], true)
   }
   const resize = new ResizeObserver(repaint)
   resize.observe(ruler)
@@ -391,6 +419,7 @@ export function pianoRoll(container, palette, actions) {
   container.append(canvas, cursor, frame, head)
   let state,
     drag,
+    windowNotes,
     // Where the notes are painted, for the playhead that moves over them.
     painted,
     tick = 0
@@ -405,6 +434,15 @@ export function pianoRoll(container, palette, actions) {
       row: (bottom - RULER) / ROWS,
     }
   }
+  // Include sustained notes that began before the visible beats. The
+  // velocity rail also needs attacks of zero length at the left edge.
+  function inWindow(note) {
+    return note.tick < state.first + state.beats * state.ppq &&
+      (note.tick >= state.first || note.tick + note.duration > state.first)
+  }
+  function visibleNotes() {
+    return windowNotes ??= noteCandidates(state.notes, state.first, state.first + state.beats * state.ppq).filter(inWindow)
+  }
   function redraw() {
     if (!state || container.hidden) return
     const result = paint(canvas)
@@ -414,8 +452,11 @@ export function pianoRoll(container, palette, actions) {
     if (row <= 0 || beat <= 0) return
     painted = { gutter, beat }
     const { ppq, first, high, picked, step, trackIndex } = state
-    // Dragged notes are drawn where they would land.
-    const notes = drag?.change ? state.notes.map(n => picked.has(n.id) ? drag.change(n) : n) : state.notes
+    // A group can move onto the page from either side. Keep the original
+    // stacking order even when its members started outside the window.
+    const notes = drag?.change
+      ? drag.window.map(n => picked.has(n.id) ? drag.change(n) : n)
+      : visibleNotes()
     const colors = palette()
     const color = colors.tracks[trackIndex % colors.tracks.length]
     ctx.fillStyle = colors.page
@@ -536,12 +577,10 @@ export function pianoRoll(container, palette, actions) {
     }
     position(tick)
   }
-  function point(event) {
-    const { rect } = metrics()
-    return pointAt(event.clientX - rect.left, event.clientY - rect.top)
+  function point(event, grid) {
+    return pointAt(event.clientX - grid.rect.left, event.clientY - grid.rect.top, grid)
   }
-  function pointAt(x, y) {
-    const { rect, gutter, beat, row, bottom } = metrics()
+  function pointAt(x, y, { rect, gutter, beat, row, bottom }) {
     return {
       time: state.first + Math.max(0, (x - gutter) / beat) * state.ppq,
       pitch: state.high - Math.floor((y - RULER) / row),
@@ -554,45 +593,44 @@ export function pianoRoll(container, palette, actions) {
   const hasBar = ({ tick }) => tick >= state.first && tick < state.first + state.beats * state.ppq
   const barMiddle = (at, { gutter, beat }) => gutter + ((at - state.first) / state.ppq) * beat + HANDLE_WIDTH / 2
   const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
-  const noteAt = p => state.notes.findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
+  const noteAt = p => visibleNotes().findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
   // A short note is all middle: it is moved, not stretched.
-  function atEnd(note, p) {
-    const pixels = ticks => (ticks / state.ppq) * metrics().beat
+  function atEnd(note, p, grid) {
+    const pixels = ticks => (ticks / state.ppq) * grid.beat
     return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
   }
   // Notes struck together have their bars in one place. The pointer takes a handle
   // it is on, or else any bar near it, and in both cases a picked note first. To
   // pick more notes or let go of one, it takes the nearest, or a picked note where
   // several are as near.
-  function velocityAt(p, more) {
-    const { rect, bottom, ...grid } = metrics()
+  function velocityAt(p, more, grid) {
+    const { rect, bottom } = grid
     const choose = bars => !more && bars.find(({ note }) => state.picked.has(note.id)) || bars[0]
-    const near = state.notes.filter(hasBar).map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
+    const near = visibleNotes().filter(hasBar).map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
       .filter(({ x }) => Math.abs(x) <= BAR_REACH)
       .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || state.picked.has(b.note.id) - state.picked.has(a.note.id))
     const under = near.filter(({ x, y }) => Math.abs(x) <= HANDLE_WIDTH / 2 + 1 && Math.abs(y) <= HANDLE_HEIGHT / 2 + 1)
     return (choose(under) ?? choose(near))?.note
   }
   // What a drag does to every picked note, in grid steps, keys and velocity.
-  function effect({ kind, time, y, note }, p) {
+  function effect({ kind, time, y, note }, p, grid) {
     const ticks = Math.round((p.time - time) / state.step) * state.step
     if (kind === 'velocity') return { velocity: p.velocity - note.velocity }
-    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: Math.round((y - p.y) / metrics().row) }
+    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: Math.round((y - p.y) / grid.row) }
   }
   // A frame ends at the edges of the notes on view, so it picks only what it shows.
-  function onView({ x, y }) {
-    const { rect, gutter, bottom } = metrics()
-    return pointAt(limit(x, gutter, rect.width), limit(y, RULER, bottom - 1))
+  function onView({ x, y }, grid) {
+    const { rect, gutter, bottom } = grid
+    return pointAt(limit(x, gutter, rect.width), limit(y, RULER, bottom - 1), grid)
   }
   function framed(from, to) {
     const [start, end] = [from.time, to.time].sort((a, b) => a - b), [low, high] = [from.pitch, to.pitch].sort((a, b) => a - b)
-    return state.notes.filter(n => n.tick < end && n.tick + n.duration > start && n.pitch >= low && n.pitch <= high).map(n => n.id)
+    return visibleNotes().filter(n => n.tick < end && n.tick + n.duration > start && n.pitch >= low && n.pitch <= high).map(n => n.id)
   }
   canvas.onpointerdown = (e) => {
     // Another finger leaves the drag alone.
     if (!state || e.button !== 0 || drag && drag.id !== e.pointerId) return
-    const p = point(e),
-      { gutter, bottom } = metrics()
+    const grid = metrics(), p = point(e, grid), { gutter, bottom } = grid
     canvas.focus({ preventScroll: true })
     if (p.x < gutter) {
       if (p.y >= RULER && p.y < bottom) actions.key(p.pitch)
@@ -603,7 +641,7 @@ export function pianoRoll(container, palette, actions) {
       return
     }
     const more = e.shiftKey || e.ctrlKey || e.metaKey, picked = [...state.picked]
-    const strength = p.y >= bottom, note = strength ? velocityAt(p, more) : noteAt(p)
+    const strength = p.y >= bottom, note = strength ? velocityAt(p, more, grid) : noteAt(p)
     if (strength && !note) return
     if (note && more) {
       const others = picked.filter(id => id !== note.id)
@@ -612,45 +650,59 @@ export function pianoRoll(container, palette, actions) {
     }
     // A picked note takes the others along, and any other note is picked alone.
     if (note) actions.pick(state.picked.has(note.id) ? [...picked.filter(id => id !== note.id), note.id] : [note.id], !strength)
-    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p) ? 'length' : 'note', id: e.pointerId }
+    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note', id: e.pointerId }
     canvas.setPointerCapture(e.pointerId)
   }
   canvas.onpointermove = (e) => {
-    if (!state) return
-    const p = point(e)
+    if (!state || drag && drag.id !== e.pointerId) return
+    const grid = metrics(), p = point(e, grid)
     if (!drag) {
-      const note = state.writable && p.x >= metrics().gutter && noteAt(p)
-      canvas.style.cursor = note && atEnd(note, p) ? 'ew-resize' : ''
+      const note = state.writable && p.x >= grid.gutter && noteAt(p)
+      const cursor = note && atEnd(note, p, grid) ? 'ew-resize' : ''
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor
       return
     }
-    if (drag.id !== e.pointerId) return
     drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
     if (!drag.moved) return
     if (drag.kind === 'frame') {
-      const { x, y } = onView(p)
+      const { x, y } = onView(p, grid)
       Object.assign(frame.style, { left: Math.min(drag.x, x) + 'px', top: Math.min(drag.y, y) + 'px',
         width: Math.abs(drag.x - x) + 'px', height: Math.abs(drag.y - y) + 'px' })
       frame.hidden = false
     } else if (state.writable) {
-      drag.change = shifted(state.notes.filter(n => state.picked.has(n.id)), effect(drag, p), state.step)
-      redraw()
+      const current = drag, next = effect(drag, p, grid), last = drag.delta
+      // Movement within a grid cell leaves the same pixels on the roll.
+      if (last && last.tick === next.tick && last.pitch === next.pitch &&
+          last.velocity === next.velocity && last.duration === next.duration) return
+      current.delta = next
+      if (current.frame !== undefined) return
+      current.frame = requestAnimationFrame(() => {
+        current.frame = undefined
+        if (drag !== current || !state.writable) return
+        current.window ??= state.picked.size === 1 ? visibleNotes()
+          : state.notes.filter(n => inWindow(n) || state.picked.has(n.id))
+        current.chosen ??= notesFor(state.notes, state.picked)
+        current.change = shifted(current.chosen, current.delta, state.step)
+        redraw()
+      })
     }
   }
-  function endDrag() {
+  function endDrag(restore = true) {
     const ended = drag
     drag = undefined
-    frame.hidden = true
-    if (ended?.change) redraw()
+    if (ended?.frame !== undefined) cancelAnimationFrame(ended.frame)
+    if (!frame.hidden) frame.hidden = true
+    if (restore && ended?.change) redraw()
     return ended
   }
   canvas.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId || !state) return
-    const start = endDrag(),
-      p = point(e),
+    const grid = metrics(), p = point(e, grid),
+      start = endDrag(false),
       moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
     if (start.kind === 'frame') {
       const picked = [...state.picked]
-      if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p))])], false)
+      if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p, grid))])], false)
       // Release the selection before a second click can write a new note.
       else if (picked.length && !start.more) actions.pick([], false)
       else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)
@@ -658,7 +710,13 @@ export function pianoRoll(container, palette, actions) {
     }
     // A click is for the one note under it, and in the velocity lane sets it.
     if (!moved && state.picked.size > 1) actions.pick([start.note.id], false)
-    if (moved || start.kind === 'velocity') actions.change(effect(start, p), moved || p.velocity !== start.velocity)
+    if (moved || start.kind === 'velocity') {
+      const before = state
+      actions.change(effect(start, p, grid), moved || p.velocity !== start.velocity)
+      // An accepted edit already painted the new state. Restore a preview
+      // when the edit was refused or the pointer returned to its origin.
+      if (start.change && state === before) redraw()
+    }
   }
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
     if (drag?.id === e.pointerId) endDrag()
@@ -692,20 +750,31 @@ export function pianoRoll(container, palette, actions) {
     tick = value
     if (!painted || container.hidden) return
     const { beat, gutter } = painted
-    head.hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
-    head.style.left = gutter + ((tick - state.first) / state.ppq) * beat + 'px'
+    const hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
+    if (head.hidden !== hidden) head.hidden = hidden
+    if (!hidden) head.style.transform = 'translateX(' + (gutter + ((tick - state.first) / state.ppq) * beat) + 'px)'
   }
   const observer = new ResizeObserver(redraw)
   observer.observe(canvas)
   return {
     repaint: redraw,
     draw(next) {
+      if (!state || next.notes !== state.notes || next.first !== state.first || next.beats !== state.beats || next.ppq !== state.ppq) {
+        windowNotes = undefined
+        if (drag) {
+          const interrupted = endDrag(false)
+          if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
+          if (interrupted.moved) actions.interrupted()
+        }
+      }
       state = next
       redraw()
     },
     position,
     dragging: () => drag !== undefined,
     close() {
+      if (drag?.frame !== undefined) cancelAnimationFrame(drag.frame)
+      drag = undefined
       observer.disconnect()
     },
   }

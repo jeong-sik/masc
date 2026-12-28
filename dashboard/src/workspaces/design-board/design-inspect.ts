@@ -1,6 +1,6 @@
 /** The pin always points to the same spot. Looking at a parent changes only
  *  the highlighted box and its measurements. */
-import { signal } from '@preact/signals-react'
+import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
@@ -24,9 +24,12 @@ type Properties =
 
 export type Inspection = Properties | { readonly kind: 'changed' } | null
 
+const none = signal<Inspection>(null)
+const obsolete = signal<Inspection>({ kind: 'changed' })
+
 export function useInspection(
   line: Line, design: string, position: Omit<Word, 'say'> | undefined, shown: string | undefined,
-): Inspection {
+): ReadonlySignal<Inspection> {
   const { draft, frame, x, y, picture } = position ?? {}
   const changed = picture !== undefined && picture !== shown
   // A late result can only write the signal for its own picture and point.
@@ -56,7 +59,7 @@ export function useInspection(
     })
     return () => { active = false }
   }, [line, selection])
-  return changed ? { kind: 'changed' } : selection?.view.value ?? null
+  return changed ? obsolete : selection?.view ?? none
 }
 
 export function SelectionBox({ item, shot }: { item: MeasuredElement; shot: Shot }) {

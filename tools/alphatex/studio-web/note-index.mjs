@@ -1,0 +1,84 @@
+// Edits replace the note array, including undo and switching projects. Reuse
+// positions across the roll, notation, inspector and instrument controls.
+const positions = new WeakMap()
+
+function positionsOf(notes) {
+  let index = positions.get(notes)
+  if (!index) {
+    index = new Map()
+    for (let i = 0; i < notes.length; i++) index.set(notes[i].id, i)
+    positions.set(notes, index)
+  }
+  return index
+}
+
+export function noteById(notes, id) {
+  return notes[positionsOf(notes).get(id)]
+}
+
+// The order in the source determines which simultaneous attack is on top.
+// The last picked ID, independently, identifies the lead note.
+export function notesFor(notes, ids) {
+  if (!ids.size) return []
+  if (ids.size * Math.log2(ids.size) >= notes.length) return notes.filter(note => ids.has(note.id))
+  const index = positionsOf(notes)
+  const found = []
+  for (const id of ids) {
+    const i = index.get(id)
+    if (i !== undefined) found.push(i)
+  }
+  return found.sort((a, b) => a - b).map(i => notes[i])
+}
+
+// An edit can leave attacks out of order. The latest release in each
+// prefix and earliest attack in each suffix stay monotonic either way.
+// Index blocks, so keeping undo history doesn't cost two doubles per note.
+const bounds = new WeakMap()
+const blockSize = 32
+
+function boundsOf(notes) {
+  const cached = bounds.get(notes)
+  if (cached) return cached
+  const blocks = Math.ceil(notes.length / blockSize)
+  const releases = new Float64Array(blocks), attacks = new Float64Array(blocks)
+  let latest = 0
+  for (let block = 0; block < blocks; block++) {
+    const stop = Math.min((block + 1) * blockSize, notes.length)
+    let first = Infinity
+    for (let i = block * blockSize; i < stop; i++) {
+      const { tick, duration } = notes[i]
+      // A zero-length event at the end still needs a visible attack.
+      latest = Math.max(latest, tick + Math.max(1, duration))
+      first = Math.min(first, tick)
+    }
+    releases[block] = latest
+    attacks[block] = first
+  }
+  for (let i = blocks - 2; i >= 0; i--) attacks[i] = Math.min(attacks[i], attacks[i + 1])
+  const edges = { releases, attacks, latest }
+  bounds.set(notes, edges)
+  return edges
+}
+
+export const writtenUntil = notes => boundsOf(notes).latest
+
+// Include both endpoints for ties and zero-duration MIDI events. Each
+// consumer decides which candidates in the outer blocks actually sound.
+export function noteCandidates(notes, start, end) {
+  if (notes.length <= blockSize) return notes
+  const { releases, attacks } = boundsOf(notes)
+  let low = 0, high = releases.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (releases[mid] < start) low = mid + 1
+    else high = mid
+  }
+  const from = low
+  high = attacks.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (attacks[mid] <= end) low = mid + 1
+    else high = mid
+  }
+  return from === 0 && low === attacks.length ? notes : notes.slice(from * blockSize, low * blockSize)
+}

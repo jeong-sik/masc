@@ -18,6 +18,7 @@ import { readDashboardStyleNonce, withStyleNonce } from '../../lib/artifact-html
 import { html } from '../../lib/html'
 import { err } from '../../lib/result'
 import type { Shot } from './design-answers'
+import { received } from './design-leaf'
 import { partsOf, shared, type Part } from './design-lie'
 import type { DraftPage, Shelf } from './design-pictures'
 import { bringToRest, screenOf, showFrom, type Still } from './design-still'
@@ -131,8 +132,8 @@ function PageWindows({ text, shot, scale, zoom, onDiffer }: {
 const alone = new Set<string>()
 
 export function Near({ shelf, page, shot, scale }: { shelf: Shelf; page: DraftPage; shot: Shot; scale: number }) {
-  const picture = shelf.picture(shot.picture).value
-  const file = shelf.picture(page.sha).value
+  const picture = received(shelf.picture(shot.picture))
+  const file = received(shelf.picture(page.sha))
   const [isAlone, setAlone] = useState(() => alone.has(shot.picture))
   const ratio = useSyncExternalStore(followRatio, () => window.devicePixelRatio)
   // The engine lays a page out at one point for a pixel. Chrome lays out in the points of the screen, and where a pixel has
@@ -140,14 +141,14 @@ export function Near({ shelf, page, shot, scale }: { shelf: Shelf; page: DraftPa
   // (`transform`). Another browser can lay out in pixels on every screen: what comes out wrong with the zoom is tried without it.
   const [isZoomed, setZoomed] = useState(true)
   const zoom = isZoomed ? 1 / ratio : 1
-  const points = picture.kind === 'here' ? picture.points : undefined
+  const points = picture?.kind === 'here' ? picture.points : undefined
   const isNear = useSyncExternalStore(followFingers, () => points !== undefined
     && shot.width * scale * ratio * (window.visualViewport?.scale ?? 1) > points)
 
   const tell = (why: string) => {
     console.warn(`[design-board] ${page.design}/${page.draft} at ${shot.frame} is shown as its picture alone: ${why}`)
   }
-  const lost = isNear && file.kind === 'failed' ? file.say : null
+  const lost = isNear && file?.kind === 'failed' ? file.say : null
   useEffect(() => { if (lost !== null) tell(lost) }, [lost])
   const differ = (why: string) => {
     if (alone.has(shot.picture)) return
@@ -160,6 +161,6 @@ export function Near({ shelf, page, shot, scale }: { shelf: Shelf; page: DraftPa
     setAlone(true)
   }
 
-  if (!isNear || isAlone || file.kind !== 'here' || file.text === undefined) return null
+  if (!isNear || isAlone || file?.kind !== 'here' || file.text === undefined) return null
   return html`<${PageWindows} key=${`${ratio} ${zoom}`} text=${file.text} shot=${shot} scale=${scale} zoom=${zoom} onDiffer=${differ} />`
 }

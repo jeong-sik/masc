@@ -175,7 +175,9 @@ test('the sound set for a track is heard on that track alone, and stays with the
     [50, 'keys', undefined, undefined, 0], [60, 'keys', 33, 40, 60], [62, 'keys', 33, 60, 60], [72, 'keys', 48, 80, 40]]
   assert.deepEqual(heard(await played(song, { sounds, parts: [overlay] })), expected)
   // A key pressed in the editor sounds as the song does there.
-  const file = fileSounds(song.midi), values = ({ program, level, pan }) => [program, level, pan]
+  const opened = JSON.parse(JSON.stringify(song))
+  Object.defineProperty(opened, 'midi', { get: () => assert.fail('Preview parsed the entire MIDI again') })
+  const file = fileSounds(opened, opened.sheet), values = ({ program, level, pan }) => [program, level, pan]
   const pressed = [...song.tracks.flatMap(track => track.notes.map(note => [note.pitch, trackSoundAt(file, note, note.tick, sounds[track.id])])),
     ...overlay.notes.map(note => [note.pitch, partSoundAt(file, overlay, note.tick)])].sort((a, b) => a[0] - b[0])
   assert.deepEqual(pressed.map(([pitch, sound]) => [pitch, ...values(sound)]),

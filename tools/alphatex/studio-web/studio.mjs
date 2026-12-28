@@ -14,6 +14,7 @@ import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, ke
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
+import { noteById, notesFor } from './note-index.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
 import { GpBinarySource, gpBinaryFile, isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
@@ -307,24 +308,24 @@ export function mountStudio(host, bridge) {
     proposals?.listening(null)
   }
   const all = () => [...draft.tracks, ...draft.parts]
-  const track = () => all().find((t) => t.id === selectedTrack)
+  const isCurrent = t => t.id === selectedTrack
+  const track = () => draft.tracks.find(isCurrent) ?? draft.parts.find(isCurrent)
   const pickedNotes = () => {
-    if (!picked.length) return []
-    const ids = new Set(picked)
-    return track()?.notes.filter((n) => ids.has(n.id)) ?? []
+    const notes = picked.length && track()?.notes
+    return notes ? notesFor(notes, new Set(picked)) : []
   }
-  const lead = () => picked.length ? track()?.notes.find((n) => n.id === picked.at(-1)) : undefined
+  const lead = () => {
+    const notes = picked.length && track()?.notes
+    return notes ? noteById(notes, picked.at(-1)) : undefined
+  }
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
   const dirty = () => draft !== baseline
   // A part keeps its sound in its own fields, a track of the source what was changed about it.
   const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
-  let fileSettings
-  // The sound of a track at a tick of the song. The settings of the file are read once.
   function soundAt(t, { channel = t.channel, port }, tick) {
-    if (fileSettings?.midi !== song.midi || fileSettings?.clock !== draft.sheet?.clock)
-      fileSettings = { midi: song.midi, clock: draft.sheet?.clock, sounds: fileSounds(song.midi, draft.sheet) }
-    if (draft.parts.includes(t)) return partSoundAt(fileSettings.sounds, t, tick)
-    return trackSoundAt(fileSettings.sounds, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
+    const settings = fileSounds(song, draft.sheet)
+    if (draft.parts.includes(t)) return partSoundAt(settings, t, tick)
+    return trackSoundAt(settings, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
   }
   const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
   function configureRhythm() {
@@ -654,6 +655,7 @@ export function mountStudio(host, bridge) {
   })
   const panel = trackPanel(ui, arrangement.repaint)
   const roll = pianoRoll(ui.roll, palette, {
+    interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
     pick(ids, audition) {
       if (busy) return
@@ -1397,8 +1399,8 @@ export function mountStudio(host, bridge) {
   // An edit, an undo or a save can take picked notes away.
   function keepPicked() {
     if (!picked.length) return
-    const ids = new Set(track()?.notes.map((n) => n.id))
-    if (!picked.every((id) => ids.has(id))) picked = picked.filter((id) => ids.has(id))
+    const notes = track()?.notes
+    picked = notes ? picked.filter(id => noteById(notes, id)) : []
   }
   function render() {
     const audio = song?.kind === 'audio'
@@ -1536,6 +1538,7 @@ export function mountStudio(host, bridge) {
       render()
       return
     }
+    notePlayer.prepare?.()
     configureRhythm()
     mute = new Set(
       all()

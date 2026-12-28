@@ -5,6 +5,7 @@ import { checkedClock, clockForEdit, scoreTick } from '../studio-clock.mjs'
 import { checkedSections, emptySheet, keepStaves } from '../studio-sheet.mjs'
 import { selectionBar } from './proposal-audition.mjs'
 import { scoreBarIndex } from './score-bar-index.mjs'
+import { writtenUntil } from './note-index.mjs'
 
 // Index rests and repeated occurrences without allocating a row per bar.
 export function scorePages(song, horizon, perPage) {
@@ -71,10 +72,7 @@ export function scoreSong(song, draft) {
 
 export function writtenEnd(song, draft) {
   let end = song.ticks ?? 0
-  for (const track of [...draft.tracks, ...draft.parts]) {
-    // An immediate release at the file's end still needs a visible attack.
-    for (const n of track.notes) end = Math.max(end, n.tick + Math.max(1, n.duration))
-  }
+  for (const track of [...draft.tracks, ...draft.parts]) end = Math.max(end, writtenUntil(track.notes))
   const bar = selectionBar(song, Math.max(0, end - 1), Math.max(end, 1))
   return bar?.endTick ?? Math.max(end, 1)
 }

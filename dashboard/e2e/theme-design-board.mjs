@@ -7,6 +7,7 @@ import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
+import { observeGesture } from './studio-gesture.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -64,9 +65,22 @@ async function dragProposal(page, size, grip, shift) {
     }
   } else {
     await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x + shift.x, y + shift.y, { steps: 4 })
-    await page.mouse.up()
+    const finish = size === 'desktop' && await observeGesture(grip)
+    try {
+      await page.mouse.down()
+      await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
+      if (finish) {
+        const preview = await page.waitForFunction(({ x, y }) => {
+          const box = document.querySelector('.db-move-box')?.getBoundingClientRect()
+          const at = document.querySelector('.db-selection-box')?.getBoundingClientRect()
+          return box && at && Math.abs(box.x - at.x - x) < 1 && Math.abs(box.y - at.y - y) < 1
+        }, shift, { timeout: 5000 })
+        await preview.dispose()
+      }
+    } finally {
+      await page.mouse.up()
+      if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
+    }
   }
 }
 
@@ -133,6 +147,127 @@ export function Schedule() {
   console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
+async function scrollHistory({ page, board, installation, designs, cards, capture }) {
+  // Keep the assets identical across revisions to isolate the cost of
+  // scrolling the board from the cost of downloading and decoding images.
+  const design = 'season', count = 160
+  const drafts = Array.from({ length: count }, (_, i) => {
+    const n = count - i
+    return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1 })
+  })
+  const pins = drafts.map(({ n, shots: [shot] }) => ({
+    id: n, draft: n, frame: shot.frame, picture: shot.picture, x: 12, y: 40, say: String(n), at: 1798000000,
+  }))
+  designs.push({ design, owner: 'dawn', brief: design, frames: [pins[0].frame], drafts, pins, rounds: [] })
+  try {
+    await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), page.url()).href)
+    const table = board.locator('.db-table')
+    await table.locator('.db-drawn .db-leaf img').first().waitFor()
+    const scroll = async (table, step) => {
+      const height = table.clientHeight, end = table.scrollHeight - height
+      if (!height || end <= 0) throw new Error('Expected a scrollable design history')
+      const stride = step || height
+      const last = step ? 24 : Math.ceil(end / height)
+      const gaps = []
+      if (step) {
+        table.scrollTop = 0
+        await new Promise(requestAnimationFrame)
+      }
+      let previous = await new Promise(requestAnimationFrame)
+      for (let i = step ? 1 : 0; i <= last; i++) {
+        table.scrollTop = i * stride
+        const now = await new Promise(requestAnimationFrame)
+        gaps.push(now - previous)
+        previous = now
+      }
+      return gaps
+    }
+    const gaps = await table.evaluate(scroll, 0)
+    console.info('DESIGN_HISTORY', JSON.stringify({ count, gaps }))
+    const oldest = table.locator('.db-drawn').last()
+    assert(await oldest.evaluate(node => {
+      const { top, bottom } = node.getBoundingClientRect()
+      return top < innerHeight && bottom > 0
+    }), 'The oldest draft should be reachable')
+    const sibling = table.locator('.db-drawn').nth(count - 2).locator('.db-branch-link').last()
+    assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
+    const pin = oldest.locator('.db-remark')
+    assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
+    const step = 36
+    const short = await table.evaluate(scroll, step)
+    assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
+    console.info('DESIGN_SCROLL', JSON.stringify({ step, gaps: short }))
+    // Chromium includes links in the default tab order on this desktop.
+    // Keep the mouse over the same picture when returning by keyboard.
+    if (page.context().browser().browserType().name() === 'chromium') {
+      await table.evaluate(root => { root.scrollTop = 0 })
+      const link = table.locator('.db-drawn > a').first()
+      await link.hover()
+      assert(await link.evaluate(a => getComputedStyle(a.querySelector('.db-leaf')).outlineStyle !== 'none'))
+      await link.focus()
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Shift+Tab')
+      const focused = await link.evaluate(a => a.matches(':hover:focus-visible')
+        && getComputedStyle(a).outlineStyle !== 'none'
+        && getComputedStyle(a.querySelector('.db-leaf')).outlineStyle === 'none')
+      assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
+    }
+    await capture(page, 'desktop-design-history')
+  } finally {
+    designs.pop()
+  }
+}
+
+// Hold the pointer still as the enlarged picture scrolls underneath.
+// Calculate the pin's location from its visible box, including the offset
+// of its handle, independently of the coordinates sent to the worker.
+async function dragToEdge({ page, pin, shot, inspections }) {
+  await pin.hover()
+  const start = await pin.evaluate((button, { y, height }) => {
+    const handle = button.getBoundingClientRect()
+    const sheet = button.parentElement.getBoundingClientRect()
+    const stage = button.closest('.db-stage')
+    const size = sheet.height / height
+    return {
+      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
+      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height, started: performance.now(),
+    }
+  }, { y: inspections.at(-1).y, height: shot.height })
+  assert(Math.abs(start.size - 2) < 0.01)
+  const count = inspections.length
+  let shown
+  await page.mouse.down()
+  try {
+    await page.mouse.move(start.x, start.bottom)
+    const end = await page.waitForFunction(({ top, offset, size, height, started }) => {
+      const button = document.querySelector('.db-stage button[data-in-hand]')
+      const sheet = button.parentElement.getBoundingClientRect()
+      const scrolled = button.closest('.db-stage').scrollTop - top
+      const y = Math.round((button.getBoundingClientRect().top - sheet.top - offset) / size)
+      return scrolled > 0 && y === height - 1 && { y, scrolled, elapsed: performance.now() - started }
+    }, start, { timeout: 10_000 })
+    shown = await end.jsonValue()
+    await end.dispose()
+    assert.equal(inspections.length, count)
+  } catch (error) {
+    console.error('DESIGN_EDGE', start, await pin.evaluateAll(([button]) => button && ({
+      top: button.closest('.db-stage').scrollTop,
+      sheet: button.parentElement.getBoundingClientRect().toJSON(),
+      handle: button.getBoundingClientRect().toJSON(),
+    })))
+    await page.mouse.up()
+    throw error
+  }
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/v1/lane-addons/operator')
+      && response.request().postDataJSON().arguments.action.kind === 'inspect'),
+    page.mouse.up(),
+  ])
+  assert.equal(inspections.length, count + 1)
+  assert.equal(inspections.at(-1).y, shown.y)
+  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop: inspections.at(-1).y }))
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -147,8 +282,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }
-  const studio = designStudio({ installation, files, pinTarget, designs: [kept] })
-  const messages = []
+  const designs = [kept]
+  const studio = designStudio({ installation, files, pinTarget, designs })
+  const messages = [], inspections = []
   const goalId = 'weekend-league'
   // A draft already names its author. Only the roster can say whether a
   // message may be addressed to them. Exercise both response orders.
@@ -172,6 +308,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
     if (action.kind === 'inspect') {
+      inspections.push(action)
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
@@ -306,7 +443,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await properties.getByRole('button', { name: '코드 연결' }).waitFor()
-  await press('본문')
+  const selectParent = size === 'desktop' && await observeGesture(properties)
+  try {
+    await press('본문')
+  } finally {
+    if (selectParent) console.info('DESIGN_PARENT', JSON.stringify(await selectParent()))
+  }
   await press('코드 연결')
   assert.equal(await dialog.getByLabel('화면 코드', { exact: true }).inputValue(), '')
   await dialog.getByRole('button', { name: '닫기' }).click()
@@ -324,6 +466,42 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
   await press('빼기')
   await savedPin.waitFor({ state: 'detached' })
+  if (size === 'desktop') {
+    const select = await observeGesture(board)
+    try {
+      await picture.click({ position: point })
+      await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    } finally {
+      console.info('DESIGN_SELECT', JSON.stringify(await select()))
+    }
+    const pin = primary.locator('button[data-in-hand]')
+    await pin.hover()
+    const before = await pin.boundingBox()
+    const x = before.x + before.width / 2, y = before.y + before.height / 2
+    const start = inspections.length
+    const distance = Math.round(32 * scale)
+    const finish = await observeGesture(board)
+    try {
+      await page.mouse.down()
+      await page.mouse.move(x + distance, y, { steps: 24 })
+      const preview = await pin.boundingBox()
+      assert(Math.abs(preview.x - before.x - distance) < 2)
+    } finally {
+      await page.mouse.up()
+      console.info('DESIGN_GESTURE', JSON.stringify(await finish()))
+    }
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    const drop = inspections.at(-1)
+    assert.equal(inspections.length - start, 1, 'Only the drop should issue an inspection')
+    assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
+    console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
+    await press('확대 200%')
+    await dragToEdge({ page, pin, shot, inspections })
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
+    await press('확대 맞춤')
+    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
+  }
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
@@ -423,6 +601,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await capture(page, size + '-design-story')
   await checkPublishedFiles({ page, size, capture, studio, files, kept })
+  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards, capture })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)

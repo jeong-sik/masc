@@ -7,7 +7,7 @@ export function trackPanel(ui, repaint) {
   const direction = () => area.classList.contains('is-scoring') ? -1 : 1
   let drag, requested, offset = 0
   function sizes() {
-    const row = tracks.firstElementChild?.offsetHeight ?? 0
+    const row = tracks.querySelector('.ms-track-row')?.offsetHeight ?? 0
     return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.floor(area.clientHeight / 2))) }
   }
   function layout() {

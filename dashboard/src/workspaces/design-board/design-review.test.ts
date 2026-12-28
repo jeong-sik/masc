@@ -90,9 +90,18 @@ async function bringReference() {
   return screen.findByRole('figure', { name: '참고 화면' })
 }
 
+async function chooseOwner() {
+  const recipient = screen.getByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
+  expect(recipient.value).toBe('')
+  expect(sending().disabled).toBe(true)
+  await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /만든 Keeper/ }).disabled).toBe(false))
+  fireEvent.change(recipient, { target: { value: owner } })
+  await waitFor(() => expect(sending().disabled).toBe(false))
+}
+
 async function ask() {
   await press('수정 요청')
-  await waitFor(() => expect(sending().disabled).toBe(false))
+  await chooseOwner()
 }
 
 const implementation = () => screen.queryByRole('link', { name: /구현 화면/ })
@@ -319,8 +328,14 @@ it('retains the same message and attachment after an uncertain acceptance across
   respond = body => messages.length === 1 ? chatResponse([]) : accept(body)
   openDraft()
   await bringReference()
-  await ask()
+  await press('수정 요청')
   fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+  await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /만든 Keeper/ }).disabled).toBe(false))
+  expect(screen.queryByRole('link', { name: '대화 보기' })).toBeNull()
+  fireEvent.click(sending())
+  expect(uploads).toEqual([])
+  expect(messages).toEqual([])
+  await chooseOwner()
   fireEvent.click(sending())
   await screen.findByText(/접수 여부를 확인하지 못했습니다/)
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } })
@@ -359,6 +374,7 @@ it('lets a different request go out after a lost response without replaying the 
   await press('새 요청 쓰기')
   expect(messages).toHaveLength(1)
   enter('수정할 내용', '다른 색으로 보여줘')
+  await chooseOwner()
   fireEvent.click(sending())
   await screen.findByText(/서버가 접수했습니다/)
   expect(messages).toHaveLength(2)
@@ -392,6 +408,7 @@ it('keeps comparison usable without permission to chat with the designer', async
   await press('수정 요청')
   await screen.findByText(/대화할 수 있는지 확인하지 못했습니다/)
   expect(sending().disabled).toBe(true)
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: /만든 Keeper/ }).disabled).toBe(true)
   expect(screen.queryByRole('link', { name: '대화 보기' })).toBeNull()
   expect(screen.getByRole('figure', { name: '참고 화면' })).toBeTruthy()
   expect(messages).toHaveLength(0)

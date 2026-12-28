@@ -70,6 +70,48 @@ class _Answer[T]:
     picture: tuple[str, Picture] | None = None
 
 
+def _retained(db: sqlite3.Connection, keys: list[str], since: float) -> dict[str, tuple[str, float]]:
+    return {key: (body, at + KEEP_SECONDS) for key, body, at in db.execute(
+        "SELECT key, body, kept_at FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
+        (json.dumps(keys), since))}
+
+
+def _artwork(db: sqlite3.Connection, videos: set[str], isrc: str | None, since: float) -> tuple[dict[str, str], dict | None]:
+    """One snapshot for the references, their answers and the pictures still on the shelf."""
+    keys = [f"cover:{video}" for video in videos]
+    if isrc:
+        keys.append(f"recording:{isrc}")
+    answers = {key: json.loads(body) for key, (body, _) in _retained(db, keys, since).items()}
+    covers = {video: key for video in videos if (key := answers.get(f"cover:{video}")) is not None}
+    if any(key != picture_key(cover_url(video)) for video, key in covers.items()):
+        raise sqlite3.DataError("The cover does not belong to this recording")
+    recording = answers.get(f"recording:{isrc}") if isrc else None
+    artist = None
+    if recording is not None and (who := recording["artist"]):
+        name = f"performer:{who}"
+        if saved := _retained(db, [name], since).get(name):
+            artist = json.loads(saved[0])
+
+    wanted = list(covers.values())
+    about = artist["about"] if artist else None
+    photo = about["photo"] if about else None
+    if photo:
+        wanted.append(photo["key"])
+    present = {key for (key,) in db.execute(
+        """SELECT key FROM pictures WHERE key IN (SELECT value FROM json_each(?))
+           AND kept_at>? AND length(body) BETWEEN 1 AND ?""", (json.dumps(wanted), since, MAX_PICTURE_BYTES))}
+    shown = None
+    if photo and photo["key"] in present and isinstance(photo["credit"], str) and photo["credit"].strip():
+        shown = {"source": photo["source"], "credit": photo["credit"], "url": picture_path(photo["key"])}
+    if about is not None:
+        about = {"text": about["text"], "source": about["source"], "licence": about["licence"], "photo": shown}
+    profile = None
+    if artist is not None:
+        albums = [{"title": album["title"], "year": album["year"]} for album in artist["albums"]]
+        profile = {"name": artist["name"], "about": about, "albums": albums}
+    return {video: picture_path(key) for video, key in covers.items() if key in present}, profile
+
+
 class NotesShelf:
     """What the outside services answered, kept beside the station's settings. Each
     call opens its own connection, because calls come from several threads."""
@@ -89,9 +131,19 @@ class NotesShelf:
     def retained(self, keys: list[str], since: float) -> dict[str, tuple[str, float]]:
         """Each saved reply, including a JSON null, expires from its own write time."""
         with self._open() as db:
-            return {key: (body, at + KEEP_SECONDS) for key, body, at in db.execute(
-                "SELECT key, body, kept_at FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
-                (json.dumps(keys), since))}
+            return _retained(db, keys, since)
+
+    def artwork(self, videos: set[str], isrc: str | None, now: float) -> tuple[dict[str, str], dict | None]:
+        if not videos and not isrc:
+            return {}, None
+        try:
+            with self._open() as db:
+                db.execute("BEGIN")
+                return _artwork(db, videos, isrc, now - KEEP_SECONDS)
+        except (sqlite3.DatabaseError, json.JSONDecodeError, KeyError, TypeError) as error:
+            # The station's own credit and introduction are in its air log.
+            LOG.warning("Cannot read song artwork from the notes shelf: %s", error)
+            return {}, None
 
     def answers(self, keys: list[str], since: float) -> dict:
         """The kept answers by key. A service that had nothing left a None."""
@@ -176,17 +228,9 @@ def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> di
     with archive(path) as db:
         rows = db.execute(f"SELECT s.id, {SONG} FROM {AIRED_SONGS} WHERE {STARTED} AND s.id IN (SELECT value FROM json_each(?))",
                           (json.dumps(segments),)).fetchall()
-    asked = {row["id"]: f"cover:{video}" for row in rows if (video := Song.of(row).video)}
-    if not asked:
-        return {}
-    try:
-        kept = shelf.answers(list(set(asked.values())), now - KEEP_SECONDS)
-    except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
-        # The playlist and replay come from the station archive. Only the
-        # optional artwork depends on the separate notes database.
-        LOG.warning("Cannot read cover artwork from the notes shelf: %s", error)
-        return {}
-    return {segment: picture_path(kept[key]) for segment, key in asked.items() if kept.get(key)}
+    asked = {row["id"]: video for row in rows if (video := Song.of(row).video)}
+    images, _ = shelf.artwork(set(asked.values()), None, now)
+    return {segment: images[video] for segment, video in asked.items() if video in images}
 
 
 def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, now: float) -> tuple[str, dict] | None:
@@ -212,18 +256,11 @@ def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, no
                 ORDER BY s.start_seq DESC LIMIT ?""",
             (row["channel"], row["artist"], row["start_seq"], RECENT_PLAYS)).fetchall()
     song = Song.of(row)
-    cover = who = artist = None
-    if shelf:
-        kept = shelf.answers([f"cover:{song.video}", f"recording:{song.isrc}"], now - KEEP_SECONDS)
-        cover, who = kept.get(f"cover:{song.video}"), (kept.get(f"recording:{song.isrc}") or {}).get("artist")
-    if shelf and who:
-        artist = shelf.answers([f"performer:{who}"], now - KEEP_SECONDS).get(f"performer:{who}")
-    if artist:
-        artist = {key: artist[key] for key in ("name", "about", "albums")}
-        if artist["about"] and (photo := artist["about"]["photo"]):
-            photo["url"] = picture_path(photo.pop("key"))
+    videos = {song.video} if song.video else set()
+    images, artist = shelf.artwork(videos, song.isrc, now) if shelf else ({}, None)
     return row["channel"], {
-        "segment": segment, "title": row["title"], "performer": row["artist"], "cover": picture_path(cover) if cover else None,
+        "segment": segment, "title": row["title"], "performer": row["artist"],
+        "cover": images.get(song.video) if song.video else None,
         "story": dict(said) if said else None, "artist": artist,
         "plays": {"count": plays[0]["total"] if plays else 0,
                   "recent": [{"title": one["title"], "started_at": one["started_at"]} for one in plays]},

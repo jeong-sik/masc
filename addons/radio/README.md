@@ -1502,6 +1502,13 @@ its artist, their studio albums and when this channel played them before. A part
 with nothing to show is left out. `/notes/<segment>` returns the page for a song
 that aired in the last seven days, and `/notes/pictures/<key>` returns a picture.
 
+Each song keeps the artist and title announced at the time it started.
+Changing or removing its catalogue entry leaves that credit in the history.
+The page shows the last five earlier plays by that artist on the channel,
+in broadcast order even if the station clock went back. A spoken introduction
+must have aired in full on the same channel before the song. A changed
+catalogue entry cannot supply another recording's picture or artist page.
+
 The station looks the song up while it waits in the queue. It sends MusicBrainz
 the recording's ISRC and the ids of its artist and its song, Wikidata and
 Wikipedia the pages of both, and YouTube the id of the video. A listener's page reads only what the

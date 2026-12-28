@@ -541,7 +541,12 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_listings_survive_an_unreadable_notes_database(self) -> None:
         intro = self.aired(SegmentKind.VOICE, self.now - 20, words="The next song.")
         song = self.aired(SegmentKind.TRACK, self.now - 10)
+        self.store.attach_intro(song, intro)
         self.shelf.path.write_bytes(b"invalid database")
+        with self.assertLogs("radio.song_notes", "WARNING"):
+            page = await self.page(song)
+        self.assertEqual((page["title"], page["story"]["text"]), ("Town Called Malice", "The next song."))
+        self.assertEqual((page["artist"], page["cover"]), (None, None))
         for path, expected in (("/playlist", [song]), (f"/replays/{'a' * 64}", [intro, song])):
             with self.subTest(path=path), self.assertLogs("radio.song_notes", "WARNING"):
                 reply = await self.client.get(f"{path}?ch=main")
@@ -549,6 +554,20 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                 listed = await reply.json()
                 self.assertEqual([item["id"] for item in listed["items"]], expected)
                 self.assertNotIn("cover", listed["items"][-1])
+
+    async def test_missing_picture_bytes_leave_credits_but_no_broken_links(self) -> None:
+        self.keep()
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        original = await self.page(song)
+        self.assertIsNotNone(original["cover"])
+        self.assertIsNotNone(original["artist"]["about"]["photo"]["url"])
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("DELETE FROM pictures")
+        current = await self.page(song)
+        self.assertEqual((current["cover"], current["artist"]["about"]["photo"]), (None, None))
+        self.assertEqual(current["artist"]["about"]["text"], original["artist"]["about"]["text"])
+        playlist = await (await self.client.get("/playlist?ch=main")).json()
+        self.assertNotIn("cover", next(item for item in playlist["items"] if item["id"] == song))
 
 
 if __name__ == "__main__":

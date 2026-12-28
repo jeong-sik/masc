@@ -2,12 +2,30 @@ import assert from 'node:assert/strict'
 import { keeperPath } from '../src/routes/paths.ts'
 
 // These are search results, so an issue number is only unique inside its repository.
-const items = ['alpha', 'beta'].map((repo, index) => ({
+const sameNumber = ['alpha', 'beta'].map((repo, index) => ({
   number: 12,
   title: '프로젝트에서 같은 번호로 열린 이슈의 상태와 상세 링크 확인하기',
   state: index === 0 ? 'open' : 'closed',
   html_url: 'https://github.com/example/' + repo + '/issues/12',
 }))
+
+const items = sameNumber.concat(Array.from({ length: 9 }, (_, index) => ({
+  number: 80 + index,
+  title: '일정 검토 ' + (index + 1),
+  state: 'open',
+  html_url: 'https://github.com/example/project/issues/' + (80 + index),
+})))
+
+async function checkFocus(button) {
+  // Do not let the driver scroll a hidden control into view for this check.
+  const reachable = await button.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const r = el.getBoundingClientRect()
+    return document.activeElement === el &&
+      el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+  })
+  assert.ok(reachable, 'Keyboard focus must stay visible after expanding or collapsing the list')
+}
 
 export async function checkIssueTargets({ page, origin, mobile, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/chat/history/page', route => {
@@ -39,6 +57,16 @@ export async function checkIssueTargets({ page, origin, mobile, capture }) {
     })
     assert.ok(readable, 'Read the repository name before choosing between two identical issues')
   }
+  const controls = page.locator('.kp-chat-main .cr-scan-controls')
+  const more = controls.getByRole('button', { name: /보기/ })
+  await more.scrollIntoViewIfNeeded()
+  const preview = await list.locator('.cr-scan-row').count()
+  await more.press('Enter')
+  await checkFocus(list.locator('.cr-scan-toggle').nth(preview))
+  const collapse = controls.getByRole('button', { name: '접기', exact: true })
+  await collapse.scrollIntoViewIfNeeded()
+  await collapse.press('Enter')
+  await checkFocus(more)
   if (mobile) {
     // Tap the first line of text just below the old filter position. A tap in
     // the middle of the disclosure button missed the filter's extended hit area.

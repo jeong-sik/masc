@@ -17,7 +17,7 @@ function receiver(availability = "ready", receipt) {
     const handlers = {};
     const attributes = new Map();
     return {
-      id, dataset: {}, children: [], hidden: false, disabled: false, value: "", style: {},
+      id, dataset: {}, children: [], open: false, hidden: false, disabled: false, value: "", style: {},
       classList: { add() {}, remove() {}, toggle() {} },
       set textContent(text) { this.children = []; this.text = text; },
       get textContent() { return this.text || ""; },
@@ -468,11 +468,22 @@ test("holding Enter across the focus change cannot end or reopen a paid call", a
   assert.equal(calls.length, 2);
 });
 
-test("a page without a local offer cannot start a call", async () => {
-  const { get, calls } = receiver(null);
-  await settle();
-  assert.equal(get("live-open").hidden, true);
-  get("live-open").click();
-  get("live-start").click();
-  assert.equal(calls.length, 0);
+test("choosing a voice mode or closing it cannot start a call or pause the station", async () => {
+  for (const state of [null, "preview", "configuration", "unknown", "ready"]) {
+    const { get, calls, isTuned } = receiver(state);
+    await settle();
+    const configured = state === "ready";
+    assert.equal(get("live-open").hidden, !configured);
+    get("live-open").click();
+    assert.equal(get("live-room").open, configured);
+    if (configured) {
+      get("live-studio").click();
+      get("live-opening").value = "Not yet";
+      get("live-listener").click();
+      get("live-dismiss").click();
+    }
+    get("live-start").click();
+    assert.equal(calls.length, 0);
+    assert.equal(isTuned(), true);
+  }
 });

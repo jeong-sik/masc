@@ -8,6 +8,7 @@ import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTest
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { setDocumentHidden } from '../../test-support/document-hidden'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAskFromRest,
@@ -331,6 +332,43 @@ describe('shell notifications · feeds to badge to panel', () => {
       readAsks('ask-2', 'ask-3', 'ask-4')
       expect(shellNotifications.value.map((item) => item.href)).toEqual(['/work/inbox/ask-4'])
     } finally {
+      stop()
+    }
+  })
+
+  it('only reads new rows that the active panel actually lists in a visible tab', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const stop = installShellNotifications()
+    const arrive = async (id: string, kind: 'task' | 'board' | 'approval') => {
+      await act(async () => {
+        addShellNotifications([{ id, kind, title: id, body: 'details', at: Date.parse(T1), href: null }])
+      })
+    }
+    try {
+      setDocumentHidden(false)
+      activeOverlay.value = { kind: 'notifications' }
+      await arrive('before-mount', 'board')
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      fireEvent.click(ui.getByTestId('notifications-filter-board'))
+      await arrive('visible', 'board')
+      await arrive('filtered-task', 'task')
+      await arrive('filtered-wait', 'approval')
+      expect(ui.getAllByTestId('notification-item')).toHaveLength(2)
+      expect(unreadNotificationCount.value).toBe(3)
+      setDocumentHidden(true)
+      await arrive('hidden', 'board')
+      setDocumentHidden(false)
+      fireEvent.click(ui.getByTestId('notifications-filter-task'))
+      expect(ui.getByTestId('notification-item').getAttribute('data-read')).toBe('false')
+      await arrive('visible-task', 'task')
+      ui.rerender(h('div', {}))
+      await arrive('after-unmount', 'task')
+      const seen = shellNotifications.value.filter(row => row.read).map(row => row.id).sort()
+      expect(seen).toEqual(['visible', 'visible-task'])
+      expect(unreadNotificationCount.value).toBe(5)
+    } finally {
+      setDocumentHidden(false)
+      activeOverlay.value = null
       stop()
     }
   })

@@ -9,6 +9,8 @@
       is none to confirm, or that it is being read. When the card cannot hold
       every row, its last one says which rows it shows, and moving shows the
       others.
+    - [Nav.Board_new_post] displays all named readers and the draft in a
+      scrollable confirmation before the separate publish key can send it.
     - Every other kind: the form of the action, the extra rows some forms
       add, and one status row for an error, a request in flight, or the state
       of a Discord reply. *)

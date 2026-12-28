@@ -18,16 +18,19 @@ function connected(beats) {
 }
 
 // A count is the number of existing beats to replace. Zero means insert
-// before the cursor. A vacant voice has no written beat to copy or replace.
-export function spans(tree, score, start, { end, count, cut = false }) {
+// before the cursor. A bar replacement consumes whole destination rows,
+// including vacant voices. Its incoming beat counts belong to the source.
+export function spans(tree, score, start, { end, count, bars, cut = false }) {
   const staff = selectedStaff(score, start)
   const { voice } = start
   integer(voice, 0, 3, '성부')
   integer(start.bar, 0, staff.bars.length - 1, '시작 마디')
   const byCount = count !== undefined
-  if (!byCount && (!end || end.track !== start.track || end.staff !== start.staff || end.voice !== voice))
+  const replacing = byCount || !!bars
+  if (!replacing && (!end || end.track !== start.track || end.staff !== start.staff || end.voice !== voice))
     throw new Error('한 트랙, 한 보표, 한 성부 안에서 박을 선택하세요.')
-  const last = byCount ? staff.bars.length - 1 : integer(end.bar, start.bar, staff.bars.length - 1, '끝 마디')
+  const last = byCount ? staff.bars.length - 1
+    : integer(bars ? start.bar + bars.length - 1 : end.bar, start.bar, staff.bars.length - 1, '끝 마디')
   const rows = []
   let remaining = count
   for (let index = start.bar; index <= last; index++) {
@@ -36,32 +39,46 @@ export function spans(tree, score, start, { end, count, cut = false }) {
     const written = line ? bar.voices[voice]?.beats : []
     if (!measure || bar.index !== index || bar.staff !== staff || !written || written.length !== beats.length)
       problem({ pos }, '악보 파일에서 이 성부와 박을 확인할 수 없습니다.')
-    if (byCount && one(master, 'Fermatas')?.childElementCount)
+    if (replacing && one(master, 'Fermatas')?.childElementCount)
       problem({ pos }, '늘임표가 있는 마디에서는 박의 위치를 바꿀 수 없습니다.')
     if (bar.simileMark) problem({ pos }, '앞 마디 반복 기호가 있는 마디는 박을 따로 옮길 수 없습니다.')
-    if (count !== 0 && !written.length)
+    const source = bars?.[index - start.bar]
+    if (source && !sameMeter(source, bar.masterBar))
+      problem({ pos }, '박자표와 못갖춘마디의 길이가 같은 마디를 선택하세요.')
+    if (!bars && count !== 0 && !written.length)
       problem({ pos }, '빈 성부입니다. 박을 추가하거나 앞에 끼워 넣으세요.')
     const first = integer(pos.beat, 0, Math.max(0, written.length - 1), '시작 박')
-    const limit = byCount ? Math.min(written.length, first + remaining)
+    const limit = bars ? written.length : byCount ? Math.min(written.length, first + remaining)
       : index === last ? integer(end.beat, first, written.length - 1, '끝 박') + 1 : written.length
     const ids = refs(line, 'Beats')
     const selected = written.slice(first, limit).map((beat, i) => ({ beat, id: ids[beats[first + i]],
       pos: { ...pos, beat: first + i } }))
-    rows.push({ bar, first, selected, written, ids, slots: beats, staffSlot })
+    rows.push({ bar, first, selected, written, ids, slots: beats, staffSlot, incoming: source?.count })
     if (byCount) {
       remaining -= selected.length
       if (!remaining) break
     }
   }
   if (remaining) throw new Error('교체할 박이 부족합니다. 붙이는 횟수를 줄이거나 앞에 끼워 넣으세요.')
-  if (byCount || cut) checkFollowingSimile(tree, rows[0].staffSlot, rows.at(-1).bar.index)
+  if (replacing || cut) checkFollowingSimile(tree, rows[0].staffSlot, rows.at(-1).bar.index)
   const selected = rows.flatMap(row => row.selected)
   connected(selected.map(item => item.beat))
   // A sustained note may skip rests in earlier bars. An insertion between
   // its endpoints can extend the tie even if it inserts only more rests.
-  if (byCount) connected(staff.bars.slice(0, start.bar).flatMap(b => b.voices[voice]?.beats ?? [])
+  if (replacing) connected(staff.bars.slice(0, start.bar).flatMap(b => b.voices[voice]?.beats ?? [])
     .concat(rows[0].written.slice(0, start.beat)))
-  return { rows, selected, voice, staff, retimed: byCount ? voice : undefined }
+  return { rows, selected, voice, staff, retimed: replacing ? voice : undefined }
+}
+
+export function meterOf(master) {
+  return { numerator: master.timeSignatureNumerator, denominator: master.timeSignatureDenominator,
+    pickup: master.isAnacrusis ? master.calculateDuration() : null, free: master.isFreeTime }
+}
+
+function sameMeter(source, master) {
+  const target = meterOf(master)
+  return !source.free && !target.free && target.numerator === source.numerator &&
+    target.denominator === source.denominator && target.pickup === source.pickup
 }
 
 // alphaTab drops a dangling slide or tie while reading. Inspect the GPIF

@@ -446,7 +446,7 @@
   left: 14px;
   right: 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 6px;
   padding: 8px;
   border: 1px solid var(--pb-hairline-strong);

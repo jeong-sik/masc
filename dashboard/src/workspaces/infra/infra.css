@@ -914,6 +914,12 @@
   white-space: nowrap;
 }
 
+.kst-seg-btn:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
 .kst-seg-btn[aria-pressed="true"] {
   background: var(--bg-4);
   color: var(--fg-1);

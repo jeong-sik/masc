@@ -20,6 +20,7 @@
 import './keeper-prompt-tab.css'
 import { KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import {
   useEffect,
   useMemo,
@@ -315,8 +316,9 @@ function TurnTimeline({
   readonly onSelectTurn: (turnRef: string) => void
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
+  const timelineRef = useRef<HTMLDivElement>(null)
   const handleKeyDown = (e: ReactKeyboardEvent) => {
-    if (turns.length === 0) return
+    if (!isUnmodifiedKeyDown(e) || turns.length === 0) return
     const idx = Math.max(0, turns.findIndex((t) => t.turnRef === selectedTurnRef))
     let nextIdx: number | null = null
     if (e.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 1)
@@ -325,7 +327,12 @@ function TurnTimeline({
     else if (e.key === 'End') nextIdx = turns.length - 1
     if (nextIdx !== null && nextIdx !== idx) {
       e.preventDefault()
-      onSelectTurn(turns[nextIdx]!.turnRef)
+      const nextRef = turns[nextIdx]!.turnRef
+      onSelectTurn(nextRef)
+      const nextChip = Array.from(
+        timelineRef.current?.querySelectorAll<HTMLElement>('[data-turn-ref]') ?? [],
+      ).find((el) => el.dataset.turnRef === nextRef)
+      nextChip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     }
   }
 
@@ -372,6 +379,7 @@ function TurnTimeline({
         </div>
       </div>
       <div
+        ref=${timelineRef}
         className="kpt-timeline"
         role="listbox"
         tabIndex="0"

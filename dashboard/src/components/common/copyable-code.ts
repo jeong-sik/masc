@@ -16,6 +16,7 @@ export async function copyToClipboard(text: string, container?: HTMLElement): Pr
   ta.setAttribute('readonly', '')
   ta.style.position = 'absolute'
   ta.style.left = '-9999px'
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   // Native modal dialogs make the rest of the document inert. A caller in
   // a dialog keeps the fallback selection inside that active dialog.
   const parent = container ?? document.body
@@ -28,5 +29,6 @@ export async function copyToClipboard(text: string, container?: HTMLElement): Pr
     ok = false
   }
   parent.removeChild(ta)
+  if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
   return ok
 }

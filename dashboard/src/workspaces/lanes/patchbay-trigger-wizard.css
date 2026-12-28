@@ -102,7 +102,7 @@
 }
 .pb-wiz-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15.5rem, 100%), 1fr));
   gap: var(--sp-2);
 }
 .pb-wiz-card-shell {
@@ -450,7 +450,7 @@
 }
 .pb-wiz-adv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: var(--sp-2);
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
@@ -616,7 +616,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
 }
 .pb-wiz-remote-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: var(--sp-2);
 }
 .pb-wiz-remote-events {

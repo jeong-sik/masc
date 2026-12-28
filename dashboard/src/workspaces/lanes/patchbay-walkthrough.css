@@ -213,6 +213,15 @@
   }
 }
 
+:root[data-reduce-motion="on"] .pb-pulse-packet {
+  display: none;
+  animation: none;
+}
+
+:root[data-reduce-motion="on"] .pb-root [data-walkthrough-target="true"] {
+  animation: none;
+}
+
 .pb-cable-strip .pb-seg-item {
   min-height: 30px;
 }

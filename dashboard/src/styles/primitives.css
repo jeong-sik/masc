@@ -750,7 +750,10 @@
   font-weight: 600;
 }
 .btn-primary:hover:not(:disabled) { background: var(--button-primary-bg-hover); }
-.btn-primary[aria-pressed="true"] { background: var(--button-primary-bg-pressed); }
+.btn-primary[aria-pressed="true"],
+.btn-primary:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--button-primary-bg-pressed);
+}
 
 .btn-ghost {
   border-color: var(--button-ghost-border);
@@ -760,7 +763,8 @@
 .btn-ghost:where(:hover:not(:disabled)) { background: var(--button-ghost-bg-hover); }
 /* A ghost toggle and a ghost tab show their chosen state the same way. */
 .btn-ghost[aria-pressed="true"],
-.btn-ghost[aria-selected="true"] {
+.btn-ghost[aria-selected="true"],
+.btn-ghost:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--button-ghost-bg-pressed);
 }
 
@@ -770,7 +774,10 @@
   color: var(--button-danger-fg);
 }
 .btn-danger:hover:not(:disabled) { background: var(--button-danger-bg-hover); }
-.btn-danger[aria-pressed="true"] { background: var(--button-danger-bg-pressed); }
+.btn-danger[aria-pressed="true"],
+.btn-danger:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--button-danger-bg-pressed);
+}
 
 .btn-subtle {
   border-color: var(--button-subtle-border);
@@ -781,7 +788,8 @@
   background: var(--button-subtle-bg-hover);
   color: var(--fg-1);
 }
-.btn-subtle[aria-pressed="true"] {
+.btn-subtle[aria-pressed="true"],
+.btn-subtle:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--button-subtle-bg-pressed);
   color: var(--fg-1);
 }
@@ -792,7 +800,10 @@
   color: var(--button-ok-fg);
 }
 .btn-ok:hover:not(:disabled) { background: var(--button-ok-bg-hover); }
-.btn-ok[aria-pressed="true"] { background: var(--button-ok-bg-pressed); }
+.btn-ok[aria-pressed="true"],
+.btn-ok:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--button-ok-bg-pressed);
+}
 
 .btn-warn {
   border-color: var(--button-warn-border);
@@ -800,7 +811,10 @@
   color: var(--button-warn-fg);
 }
 .btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
-.btn-warn[aria-pressed="true"] { background: var(--button-warn-bg-pressed); }
+.btn-warn[aria-pressed="true"],
+.btn-warn:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--button-warn-bg-pressed);
+}
 
 /* A round button that holds only an icon; its name is its aria-label. */
 .btn-icon {
@@ -875,6 +889,10 @@
 :where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn):disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn)[aria-busy="true"] {
+  cursor: progress;
 }
 
 .btn-sm {

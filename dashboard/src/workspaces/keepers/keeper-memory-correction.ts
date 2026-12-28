@@ -9,12 +9,13 @@
  * the save still belongs to the session and its answer comes as a toast.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../../components/common/dialog'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import { randomUuid } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { postKeeperMemoryCorrection, type MemoryCorrectionAnswer } from './keeper-memory-actions-api'
@@ -124,7 +125,13 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
       <h2 id=${heading}>기억 고치기</h2>
       <textarea ref=${field} className="kp-textarea" aria-label="기억 내용" rows=${TEXT_ROWS}
         value=${text} readOnly=${saving}
-        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}></textarea>
+        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
+        onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+          if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+          if (!canSave || saving) return
+          event.preventDefault()
+          void save()
+        }}></textarea>
       <p id=${hint}>저장하면 Keeper는 다음 턴부터 고친 글을 읽습니다. 고치기 전 글은 「바뀐 기억」에 남습니다.${
         fact.basis.kind === 'derived' && ' 이 기억은 다른 기억에서 끌어냈습니다. 그중에 공개되지 않은 기억이 있으면, 고친 글도 그 기억이 빠질 때 함께 빠집니다.'}</p>
       ${resting.length > 0 && html`

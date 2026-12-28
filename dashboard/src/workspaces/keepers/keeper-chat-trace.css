@@ -233,7 +233,6 @@
   margin-top: var(--sp-2);
   max-height: min(40vh, 320px);
   overflow-y: auto;
-  overscroll-behavior: contain;
   min-width: 0;
 }
 

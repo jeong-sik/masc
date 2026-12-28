@@ -154,6 +154,10 @@ describe('NumberPicture', () => {
     expect(onChange).toHaveBeenLastCalledWith(11)
     fireEvent.keyDown(slider, { key: 'PageDown' })
     expect(onChange).toHaveBeenLastCalledWith(1)
+    fireEvent.keyDown(slider, { key: 'ArrowRight', shiftKey: true })
+    expect(onChange).toHaveBeenLastCalledWith(11)
+    fireEvent.keyDown(slider, { key: 'PageUp', shiftKey: true })
+    expect(onChange).toHaveBeenLastCalledWith(20)
   })
 
   it('draws nothing for bytes or an open range that does not repeat', () => {

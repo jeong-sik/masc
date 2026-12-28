@@ -245,7 +245,7 @@
 
 .kn-grid-auto {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: var(--sp-2);
   min-width: 0;
 }
@@ -259,7 +259,7 @@
 
 .kn-grid-links {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: var(--sp-3);
   min-width: 0;
 }

@@ -319,7 +319,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
             onClick=${() => applyTransform(clamp(Number((zoomRef.current + ZOOM_STEP).toFixed(2)), MIN_ZOOM, MAX_ZOOM), panRef.current)}
           >+</button>
           <button type="button" className="pc-btn" onClick=${() => applyTransform(1, { x: 0, y: 0 })}>맞춤</button>
-          <button type="button" className="pc-btn" onClick=${() => void handleCopy()}>
+          <button type="button" className="pc-btn" aria-live="polite" onClick=${() => void handleCopy()}>
             ${copied === null ? 'Mermaid 복사' : copied ? '복사됨' : '복사 실패'}
           </button>
           ${svgMarkup && html`

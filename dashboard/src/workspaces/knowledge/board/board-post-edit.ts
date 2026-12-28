@@ -1,7 +1,8 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostEditMutation } from '../../../__generated__/BoardPostEditMutation.graphql'
 import { html } from '../../../lib/html'
+import { isImeComposing } from '../../../lib/keyboard'
 import { useBoardAuthorWrite } from './board-author-write'
 
 const editMutation = graphql`
@@ -122,7 +123,13 @@ export function BoardPostEdit(props: {
       <label className="kn-field">
         <span className="kn-field-label">본문 수정</span>
         <textarea className="kn-textarea" required disabled=${sending} value=${draft.body}
-          onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, body: event.currentTarget.value })} />
+          onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, body: event.currentTarget.value })}
+          onKeyDown=${(event: KeyboardEvent<HTMLTextAreaElement>) => {
+            if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+            if (!confirmedThread || sending || changed || same || empty) return
+            event.preventDefault()
+            form.current?.requestSubmit()
+          }} />
       </label>
       ${notice}
       ${changed && !sending && confirmedThread && html`

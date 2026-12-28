@@ -23,7 +23,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
-import { focusNavigationControl } from '../../lib/keyboard'
+import { focusNavigationControl, isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
@@ -1192,7 +1192,7 @@ export function DiscordConnectorSection({
                           value=${searchQuery}
                           disabled=${busy}
                           onKeyDown=${(e: ReactKeyboardEvent) => {
-                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            if (e.key === 'Enter' && !isImeComposing(e)) {
                               e.preventDefault()
                             }
                           }}

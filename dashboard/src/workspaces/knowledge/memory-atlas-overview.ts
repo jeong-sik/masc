@@ -1,4 +1,5 @@
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { AtlasTerritoryShape } from './memory-atlas-contours'
 import {
   toneForCategory,
@@ -219,7 +220,7 @@ export function AtlasTerritory({ cluster, shape, selected, overview, overviewWid
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
       onKeyDown=${overview ? (event: ReactKeyboardEvent) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return
+        if (!isUnmodifiedKeyDown(event) || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
         event.stopPropagation()
         onEnter(cluster)

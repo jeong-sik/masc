@@ -1,9 +1,10 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardEntryWrite_result$key } from '../../../__generated__/BoardEntryWrite_result.graphql'
 import type { BoardPostClosureCloseMutation } from '../../../__generated__/BoardPostClosureCloseMutation.graphql'
 import type { BoardPostClosureReopenMutation } from '../../../__generated__/BoardPostClosureReopenMutation.graphql'
 import { html } from '../../../lib/html'
+import { isImeComposing } from '../../../lib/keyboard'
 import { useBoardAuthorWrite } from './board-author-write'
 import { boardWriteAnswer } from './board-entry-write'
 
@@ -76,7 +77,13 @@ export function BoardPostClosure(props: {
         <label className="kn-field">
           <span className="kn-field-label">닫는 이유와 결론</span>
           <textarea className="kn-textarea kn-textarea--reply" required disabled=${sending} value=${draft.summary}
-            onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, summary: event.currentTarget.value })} />
+            onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, summary: event.currentTarget.value })}
+            onKeyDown=${(event: KeyboardEvent<HTMLTextAreaElement>) => {
+              if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+              if (!confirmedThread || sending || empty || changed) return
+              event.preventDefault()
+              form.current?.requestSubmit()
+            }} />
         </label>
         <label className="kn-field">
           <span className="kn-field-label">이어지는 글 번호 (선택)</span>

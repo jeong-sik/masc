@@ -11,6 +11,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
@@ -140,7 +141,7 @@ export function StageCardReseat(props: {
   }
   // Escape closes this form and nothing else on the rack.
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>) => {
-    if (event.key !== 'Escape') return
+    if (!isDismissEscape(event)) return
     event.stopPropagation()
     props.onCancel()
   }

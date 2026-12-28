@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import { tCommon } from '../../lib/copy'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -557,15 +558,11 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
     const text = filteredLines
       .map((l) => (l.stream === 'cmd' ? `$ ${stripAnsi(l.text)}` : stripAnsi(l.text)))
       .join('\n')
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text)
-        pushShellToast('터미널 출력을 클립보드에 복사했습니다.', 'success')
-      } else {
-        pushShellToast(tCommon('clipboardUnsupported'), 'warning')
-      }
-    } catch {
-      pushShellToast('클립보드 복사에 실패했습니다.', 'error')
+    const ok = await copyToClipboard(text)
+    if (ok) {
+      pushShellToast('터미널 출력을 클립보드에 복사했습니다.', 'success')
+    } else {
+      pushShellToast(tCommon('clipboardUnsupported'), 'warning')
     }
   }, [filteredLines])
 

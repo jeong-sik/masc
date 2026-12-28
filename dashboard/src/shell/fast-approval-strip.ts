@@ -223,9 +223,9 @@ export function FastApprovalStrip(): ReactElement | null {
             <div className="ap-fast-summary">
               ${tag}
               <${KeeperBadge} id=${approval.keeper} portrait=${true} />
-              <code className="ap-fast-tool">${approval.tool || approval.toolCallId}</code>
+              <code className="ap-fast-tool" title=${approval.tool || approval.toolCallId}>${approval.tool || approval.toolCallId}</code>
               ${!mobile && approval.question && html`
-                <span className="ap-fast-question">${approval.question}</span>
+                <span className="ap-fast-question" title=${approval.question}>${approval.question}</span>
               `}
             </div>
             <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
@@ -280,8 +280,8 @@ export function FastApprovalStrip(): ReactElement | null {
                   ${tag}
                   ${headGate && html`<${KeeperBadge} id=${headGate.keeper} portrait=${true} />`}
                   ${headGate
-                    ? html`<code className="ap-fast-tool">${headGate.toolName}</code>`
-                    : html`<span className="ap-fast-question">${headGoalConfirm?.title}</span>`}
+                    ? html`<code className="ap-fast-tool" title=${headGate.toolName}>${headGate.toolName}</code>`
+                    : html`<span className="ap-fast-question" title=${headGoalConfirm?.title}>${headGoalConfirm?.title}</span>`}
                 </div>
                 <div className="ap-fast-actions">${jumpButton(resolveCopy(NAV_SUBTAB_COPY.inbox), 'btn-primary')}</div>
               </div>

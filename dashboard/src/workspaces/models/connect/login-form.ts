@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../../lib/html'
+import { isImeComposing } from '../../../lib/keyboard'
 import { say } from '../words'
 import { CopyPress, isFocusLost, OutcomeLines, PageLink, Press } from './connect-parts'
 import { shownOf, takesLine, type LoginView } from './login-view'
@@ -88,8 +89,9 @@ function useKeys({ login: { sent }, onSay }: LineProps): (key: Key) => void {
 }
 
 /** The key a press on the keyboard is for the program. A button and a field keep what they need for themselves. */
-function keyFor({ key, target, repeat, altKey, ctrlKey, metaKey, shiftKey, nativeEvent }: KeyboardEvent): Key | null {
-  if (!(key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter') || altKey || ctrlKey || metaKey || shiftKey || nativeEvent.isComposing) return null
+function keyFor(event: KeyboardEvent): Key | null {
+  const { key, target, repeat, altKey, ctrlKey, metaKey, shiftKey } = event
+  if (!(key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter') || altKey || ctrlKey || metaKey || shiftKey || isImeComposing(event)) return null
   const isEmpty = !(target instanceof HTMLInputElement) || target.value === ''
   // Held down since it started the login, Enter would choose the first line of a menu nobody has read.
   const mayEnter = !repeat && !(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement)

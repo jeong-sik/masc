@@ -1,11 +1,12 @@
 import { signal } from '@preact/signals-react'
-import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { holdUnsaved } from '../../core/unsaved'
 import type { ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { uuidV7 } from '../../lib/uuid'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
@@ -166,6 +167,12 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
                 onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
                   setDraft(event.currentTarget.value)
                   setNotice(null)
+                }}
+                onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+                  if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+                  if (busy || !current || !draft.trim()) return
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
                 }} />
             </label>
             <div className="wk-actions">

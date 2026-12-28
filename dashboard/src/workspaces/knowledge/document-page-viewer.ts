@@ -44,6 +44,7 @@ import {
   formatAttachmentBytes,
 } from '../../components/attachments/validation'
 import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../components/attachments/document-attachment-controls'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import {
   authSession,
   canManageWorkspaceContent,
@@ -53,6 +54,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { useBackdropPress } from '../../lib/backdrop-press'
+import { tCommon } from '../../lib/copy'
 import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -299,34 +301,39 @@ interface SetupCommandBoxProps {
 function SetupCommandBox({ command }: SetupCommandBoxProps) {
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
-    },
-    [],
-  )
+    }
+  }, [])
 
   const handleCopy = useCallback(() => {
-    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
-    if (!clipboard || typeof clipboard.writeText !== 'function') return
-    void clipboard.writeText(command).then(() => {
+    void copyToClipboard(command).then((ok) => {
+      if (!mountedRef.current) return
+      if (!ok) {
+        pushShellToast(tCommon('clipboardUnsupported'), 'warning')
+        return
+      }
       setCopied(true)
       if (timerRef.current !== null) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         timerRef.current = null
         setCopied(false)
       }, 1800)
-    }).catch(() => {})
+    })
   }, [command])
 
   return html`
     <div className="dpv-command-row">
       <code className="dpv-command-code">${command}</code>
-      <button type="button" className="dpv-btn" onClick=${handleCopy}>
+      <button type="button" className="dpv-btn" aria-live="polite" onClick=${handleCopy}>
         ${copied ? '복사됨' : '명령 복사'}
       </button>
     </div>

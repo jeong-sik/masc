@@ -14,6 +14,7 @@
  *   pages, offering a clean "처음부터 다시 불러오기" recovery path.
  */
 
+import { copyToClipboard } from '../../components/common/copyable-code'
 import type { ApiError } from '../../core/transport'
 import { asRecord } from '../../lib/json-coerce'
 import { isWorkspaceMediaSha256 } from '../../lib/keeper-media'
@@ -327,30 +328,7 @@ export function applyToolResultError(
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // Fall through to execCommand fallback on permission/non-HTTPS failures.
-    }
-  }
-  if (typeof document === 'undefined' || !document.body || typeof document.execCommand !== 'function') {
-    return false
-  }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.className = 'kp-sr-copy-buffer'
-  document.body.appendChild(ta)
-  try {
-    ta.select()
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    ta.remove()
-  }
+  return copyToClipboard(text)
 }
 
 export async function fetchToolResultContinuation(params: {

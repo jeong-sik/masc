@@ -152,7 +152,7 @@
   display: grid;
   gap: var(--sp-2);
   min-width: 0;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
 }
 .rset-fields { padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); }
 .rset-desk .rset-switch {

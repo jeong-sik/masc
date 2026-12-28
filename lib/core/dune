@@ -15,6 +15,7 @@
  (wrapped false)
  (modules
   atomic_util
+  change_signal
   json_util
   jsonl_row
   safe_ops

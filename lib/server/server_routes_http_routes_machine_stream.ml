@@ -42,22 +42,19 @@ let serve ~sw ~clock ~config ~machine ~may_read reqd =
       reqd (Httpun.Response.create ~headers `OK) in
   let id = "machine-stream-" ^ string_of_int (Sse.fresh_client_id ()) in
   Response.serve ~sw ~release:(fun () -> Sse.unsubscribe_external id) response (fun () ->
-    let wake = Eio.Stream.create 1 in
-    let wake_mu = Stdlib.Mutex.create () in
+    let changes = Change_signal.create () in
     let callback event =
-      if invalidates ~machine event then
-        Stdlib.Mutex.protect wake_mu (fun () ->
-          if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
+      if invalidates ~machine event then Change_signal.announce changes
     in
-    (* Install the wake before sampling, including on a fresh connection. A
-       newer commit during the read or socket flush keeps the wake pending. *)
+    (* Subscribe before sampling, including on a fresh connection. A newer
+       commit during the read or socket flush stays announced. *)
     Sse.subscribe_external ~id ~may_read ~callback ();
     let rec send event sample =
       match Response.send response event with
       | Written -> wait sample
       | Closed | Stalled -> ()
     and wait previous =
-      Eio.Stream.take wake;
+      Change_signal.await changes;
       deliver previous
     and deliver previous =
       let since = match previous with
@@ -67,7 +64,7 @@ let serve ~sw ~clock ~config ~machine ~may_read reqd =
       | Ok (Live.Frame { mark; event }) -> send event (Frame mark)
       | Ok Live.Unchanged -> wait previous
       | Ok Live.Superseded ->
-          ignore (Eio.Stream.take_nonblocking wake : unit option);
+          Change_signal.clear changes;
           deliver previous
       | Ok (Live.No_machine event) ->
           if previous = No_machine then wait previous else send event No_machine

@@ -12,7 +12,7 @@ let announce (_base_path, keeper_name) =
    Keeper changed and wakes this fiber. A burst of writes for one Keeper
    is announced once. *)
 let install ~sw =
-  let wake = Eio.Stream.create 1 in
+  let wake = Change_signal.create () in
   let pending_mu = Stdlib.Mutex.create () in
   let pending : (string * string, unit) Hashtbl.t = Hashtbl.create 16 in
   let publish_schedule_change ~base_path =
@@ -20,8 +20,8 @@ let install ~sw =
   in
   let observer ~base_path ~keeper_name =
     Stdlib.Mutex.protect pending_mu (fun () ->
-      Hashtbl.replace pending (base_path, keeper_name) ();
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
+      Hashtbl.replace pending (base_path, keeper_name) ());
+    Change_signal.announce wake
   in
   let take_pending () =
     Stdlib.Mutex.protect pending_mu (fun () ->
@@ -31,7 +31,7 @@ let install ~sw =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
-      Eio.Stream.take wake;
+      Change_signal.await wake;
       (* A turn of its own for each Keeper: a burst can change them all. *)
       List.iter
         (fun changed ->

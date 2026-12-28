@@ -44,13 +44,13 @@ let announce ~base_path ~keeper_name =
 ;;
 
 let install ~sw ~clock =
-  let wake = Eio.Stream.create 1 in
+  let wake = Change_signal.create () in
   let recorded_mu = Stdlib.Mutex.create () in
   let recorded : (string * string, unit) Hashtbl.t = Hashtbl.create 16 in
   Keeper_turn_preview_signal.install (fun ~base_path ~keeper_name ->
     Stdlib.Mutex.protect recorded_mu (fun () ->
-      Hashtbl.replace recorded (base_path, keeper_name) ();
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
+      Hashtbl.replace recorded (base_path, keeper_name) ());
+    Change_signal.announce wake);
   let take_recorded () =
     Stdlib.Mutex.protect recorded_mu (fun () ->
       let keepers = Hashtbl.fold (fun keeper () taken -> keeper :: taken) recorded [] in
@@ -59,7 +59,7 @@ let install ~sw ~clock =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec send_after_each_wake () =
-      Eio.Stream.take wake;
+      Change_signal.await wake;
       (* A turn of its own for each Keeper: with many of them running, every
          interval has one to send for most of them. *)
       List.iter

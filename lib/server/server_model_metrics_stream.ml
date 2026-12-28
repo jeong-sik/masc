@@ -342,14 +342,11 @@ let serve ~sw ~clock ~base_path ~request ~may_read reqd =
               ~base_path ~window_minutes:request.window_minutes
               ~now:initial_now ~fallback:Model_inference_metrics_kept.empty )
       in
-      let wake = Eio.Stream.create 1 in
-      let wake_mu = Stdlib.Mutex.create () in
+      let changes = Change_signal.create () in
       let active = Atomic.make true in
       let id = "model-metrics:" ^ Random_id.uuid_v7 () in
       let callback event =
-        if Atomic.get active && is_invalidation event then
-          Stdlib.Mutex.protect wake_mu (fun () ->
-            if Eio.Stream.is_empty wake then Eio.Stream.add wake ()) in
+        if Atomic.get active && is_invalidation event then Change_signal.announce changes in
       Server_bootstrap_http.with_cleanups_on_release ~sw:stream_sw
         [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
       (* Subscribe before the first pool read. A concurrent committed source
@@ -379,7 +376,7 @@ let serve ~sw ~clock ~base_path ~request ~may_read reqd =
         let action = Eio.Fiber.first
             (fun () -> Server_sse_response.await_closed output; `Closed)
             (fun () -> Eio.Fiber.first
-              (fun () -> Eio.Stream.take wake; `Changed)
+              (fun () -> Change_signal.await changes; `Changed)
               (fun () -> due (); `Deadline)) in
         match action with
         | `Closed -> ()

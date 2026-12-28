@@ -349,30 +349,25 @@ let install ~sw ~(config : Workspace.config) ~tellers =
   in
   let queues = List.map (queue_for ~sw) tellers in
   let tell change = List.iter (fun add -> add change) queues in
-  (* One pending wake per list: changes announced while it is read are read
-     together next. An input arrives on the domain that published it and must
-     not block, so the check and the add are one step. *)
-  let wakes = List.map (fun source -> source, Eio.Stream.create 1) sources in
-  let wake_mu = Stdlib.Mutex.create () in
-  let wake source =
+  (* A signal per list: changes announced while a list is read are read
+     together next. *)
+  let signals = List.map (fun source -> source, Change_signal.create ()) sources in
+  let announce source =
     List.iter
-      (fun (watched, pending) ->
-         if watched = source then
-           Stdlib.Mutex.protect wake_mu (fun () ->
-             if Eio.Stream.is_empty pending then Eio.Stream.add pending ()))
-      wakes
+      (fun (watched, changes) -> if watched = source then Change_signal.announce changes)
+      signals
   in
   Server_observation_input.subscribe ~sw ~base_path:config.base_path (fun input ->
-    Option.iter wake (source_of_input input));
+    Option.iter announce (source_of_input input));
   List.iter
-    (fun (source, pending) ->
+    (fun (source, changes_announced) ->
        let rec watch before =
-         Eio.Stream.take pending;
+         Change_signal.await changes_announced;
          let after = Option.value (read source) ~default:before in
          List.iter tell (changes ~before ~after);
          watch after
        in
        let at_start = Option.value (read source) ~default:[] in
        Eio.Fiber.fork_daemon ~sw (fun () -> watch at_start))
-    wakes
+    signals
 ;;

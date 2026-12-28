@@ -24,11 +24,11 @@ val can_change_the_reading : Server_observation_input.t -> bool
 val follow :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  changes:unit Eio.Stream.t ->
+  changes:Change_signal.t ->
   scan:(unit -> Fleet_stream.fleet) ->
   send:(string -> unit) ->
   unit
-(** One connection: scans now and after each entry of [changes], and gives
+(** One connection: scans now and after each change announced on [changes], and gives
     [send] the frames the outcomes owe it. A scan that raises or runs out of
     time is told once and retried. Runs as a daemon of [sw]. *)
 

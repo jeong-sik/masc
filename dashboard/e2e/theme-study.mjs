@@ -129,21 +129,34 @@ function gradedStudy(at) {
   return { summary, calls, reply, round, archive }
 }
 
+// Firefox can report a tiny negative margin when the drawer is flush
+// with the viewport. Compare the overhang in rendered device pixels.
+function insideViewport({ before, after, scale }) {
+  return Math.round(Math.max(0, -before, -after) * scale) === 0
+}
+
 async function fits(view) {
   const bounds = await view.evaluate(el => {
     const r = el.getBoundingClientRect()
-    return { left: r.left, right: innerWidth - r.right, overflow: el.scrollWidth - el.clientWidth }
+    return {
+      before: r.left, after: innerWidth - r.right, scale: devicePixelRatio,
+      overflow: el.scrollWidth - el.clientWidth,
+    }
   })
-  assert(bounds.left >= 0 && bounds.right >= 0 && bounds.overflow <= 0, JSON.stringify(bounds))
+  assert(insideViewport(bounds) && bounds.overflow <= 0, JSON.stringify(bounds))
 }
 
 async function reachable(button) {
   // A Playwright click would first scroll a hidden button into the viewport.
-  assert(await button.evaluate(el => {
+  const bounds = await button.evaluate(el => {
     const r = el.getBoundingClientRect()
-    return r.top >= 0 && r.bottom <= innerHeight
-      && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-  }), 'The intended action must be reachable without scrolling the panel')
+    return {
+      before: r.top, after: innerHeight - r.bottom, scale: devicePixelRatio,
+      hit: el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+    }
+  })
+  assert(insideViewport(bounds) && bounds.hit,
+    'The intended action must be reachable without scrolling the panel: ' + JSON.stringify(bounds))
 }
 
 async function checkSystemChange(page, step, picked) {

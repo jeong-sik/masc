@@ -17,6 +17,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
+import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
@@ -186,6 +187,8 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
+    if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')
@@ -397,6 +400,8 @@ try {
     'conversation',
     'flows',
     'design',
+    'design-flow',
+    'design-example',
     'design-question',
     'design-near',
     'design-near-twice',
@@ -418,7 +423,7 @@ try {
         continue
       }
     }
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+    for (const mobile of journey === 'flows' || journey === 'design-example' ? [false] : [false, true]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

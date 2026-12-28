@@ -97,6 +97,24 @@ means in each of them what it means in the draft that you change.
 To find a place in a long page, give design_read `find` beside `what`: of its page, outline, foundation or
 losses come only the lines that hold those words, each with the byte to read on from.
 
+FLOWS
+Give an interactive control a unique HTML id. Use a summary inside details, a checkbox or a radio with
+a label. A button or link can lead to another numbered draft of the same design at the same frame.
+The starting draft and every destination must have a finished page and a picture at that frame.
+If drawing failed or is still in progress, finish drawing the draft before saving a new revision.
+
+design_flow {"previous":0,"flow":{"format":"masc.design-flow/v1","design":"slow-bread","draft":1,"frame":"390","name":"Choose bread","steps":[{"kind":"open","target":{"kind":"id","id":"menu"},"label":"Open the menu"},{"kind":"go","target":{"kind":"id","id":"loaf"},"to":2,"motion":"fade","label":"Choose a loaf"}]}}
+
+Use open or close for a summary, check or uncheck for a checkbox, check for a radio and go for a
+button or link. A go step has a destination draft number and motion cut, fade or slide. Each step can
+have a comment. If the board recorded a target with kind control, keep its page hash and zero-based
+index together. The hash belongs to the rendered HTML. Do not guess the index from the source markup.
+The exported JSON wraps the flow with its revision. Keep the flow, including its comments, intact when
+passing a file on. JSON import does not write to the design until the person saves it.
+Read private revisions and their comments with design_read {"of":"slow-bread/1","what":"flows"}.
+Use the last revision for that name as previous to save an edit. Saving does not test the steps.
+Only the owner and invited Keepers can read or save these records. They stay out of releases.
+
 THEN
 - Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at
   what a drawing at rest does not show, where the page has it: state for what is pressed or typed into,

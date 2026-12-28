@@ -7,6 +7,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
+module Flows = Design_studio_flows
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
 module Links = Design_studio_links
@@ -29,6 +30,8 @@ open Result.Syntax
 type comparison_side = { draft : int; render : string }
 
 type reading =
+  | Flows of { design : string; draft : int; before : int option }
+  | Flow of { design : string; draft : int; name : string; revision : int }
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Release_files of { design : string; tar : string }
@@ -42,6 +45,7 @@ type reading =
   | Check_case of { design : string; frame : string; side : comparison_side; case : Protocol.change * string option }
 
 type act =
+  | Save_flow of Flows.save
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
@@ -98,6 +102,12 @@ let kinds = Argument_shape.(
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
+      "flows", reads (let+ design = design and+ draft = need "draft" from_one
+                      and+ before = may "before" from_one in Flows { design; draft; before });
+      "flow", reads (let+ design = design and+ draft = need "draft" from_one
+                    and+ name = need "name" Flows.name and+ revision = need "revision" from_one in
+                    Flow { design; draft; name; revision });
+      "save_flow", does (let+ change = Flows.fields in Save_flow change);
       "release_files", reads (let+ design = design and+ tar = need "tar" Words.sha in Release_files { design; tar });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
                         Picture { sha; from; most });
@@ -385,7 +395,23 @@ let mix_result to_json = function
 
 (* -- One call. -- *)
 
-let read kit = function
+let reply does status result =
+  let does = Lane_addon_call_context.operator_effect does in
+  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
+
+let fits_read ~max_reply_bytes result =
+  Lane_worker_reply.bytes (reply Lane_addon_call_context.Reads_only "confirmed" result) <= max_reply_bytes
+
+let save_flow (kit : Kit.t) ~keeper ~max_reply_bytes change =
+  Flows.save kit.store ~drawings:kit.drawings ~keeper ~now:(kit.now ())
+    ~fits:(fits_read ~max_reply_bytes) change
+
+let read kit ~max_reply_bytes = function
+  | Flows { design; draft; before } ->
+    was_read (Store.read kit.Kit.store (Flows.index ~design ~draft ~before ~at_once:Board.at_once
+                                          ~fits:(fits_read ~max_reply_bytes)))
+  | Flow { design; draft; name; revision } ->
+    found kit (fun db -> Flows.revision db ~design ~draft ~name revision) ~none:"그 동작의 해당 판이 없습니다."
   | Front { from } -> was_read (Board.front kit ~from)
   | Design { design; from } ->
     let* design = design_called kit design in
@@ -402,7 +428,15 @@ let read kit = function
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
   | Check_case { design; frame; side; case } -> check_case kit design frame side case
 
-let act kit = function
+let act kit ~max_reply_bytes = function
+  | Save_flow change ->
+    let* outcome = was_written (save_flow kit ~keeper:None ~max_reply_bytes change) in
+    (match outcome with
+     | Flows.Saved revision -> Ok (`Assoc [ "revision", `Int revision ])
+     | Changed current -> refused Invalid (Printf.sprintf "이미 %d판이 있습니다. 최신판을 열거나 다른 이름으로 저장하세요." current)
+     | No_frame n -> refused Missing (Printf.sprintf "시안 %d에 이 크기로 완성된 화면이 없습니다. 시안을 그린 뒤 다시 저장하세요." n)
+     | Too_large -> refused Invalid "한 번에 읽을 수 있는 크기를 넘었습니다. 동작을 나눠 저장하세요."
+     | Denied -> refused Invalid "이 디자인의 동작을 저장할 수 없습니다.")
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
   | Implementation { design; draft; previous; url } ->
@@ -411,10 +445,6 @@ let act kit = function
     set_sources kit ~design ~place ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
-
-let reply does status result =
-  let does = Lane_addon_call_context.operator_effect does in
-  Reply.observed (Ok (`Assoc [ "status", `String status; "result", result; does ]))
 
 (* A refusal has changed nothing. *)
 let not_done { code; message } =
@@ -430,8 +460,8 @@ let answer ?id ~max_reply_bytes kit arguments =
   | Error why ->
     prerr_endline ("Design Studio cannot read what the board asks: " ^ why);
     not_done { code = Invalid; message = "부탁을 읽지 못했습니다." }
-  | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit asked)
+  | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit ~max_reply_bytes asked)
   | Ok (Read asked) ->
-    let answer = done_ Lane_addon_call_context.Reads_only (read kit asked) in
+    let answer = done_ Lane_addon_call_context.Reads_only (read kit ~max_reply_bytes asked) in
     if Lane_worker_reply.bytes ?id answer <= max_reply_bytes then answer
     else not_done { code = Unavailable; message = "답이 너무 길어서 보내지 못합니다." }

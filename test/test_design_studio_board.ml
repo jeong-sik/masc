@@ -551,6 +551,157 @@ let private_element_sources ~sw folder =
   clean (does run "design_read" private_button).text;
   is "parent retained" true (links restarted 1 "e1" = parent)
 
+let drawing_before_flow ~fail ~sw folder =
+  let run = start ~sw folder in
+  ignore (does run "design_draw" first : told);
+  let from_one = get "flow" (get "flow" Board.example) in
+  let opening = List.hd (list_of (get "steps" from_one)) in
+  let replace key value obj =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  let from_two = from_one |> replace "draft" (`Int 2) |> replace "steps" (`List [ opening ]) in
+  let change previous flow = [ "previous", `Int previous; "flow", flow ] in
+  let rejected fields =
+    let status, _, does_ = operates run (action "save_flow" fields) in
+    check "the board refuses before writing" "failed_before_effect" status;
+    is "the board reports no change" true (does_ = Some Call.Reads_only);
+    is "the same draft is unavailable to its owner" true (call run "design_flow" fields).refused in
+  let entries draft =
+    reads run Argument_shape.anything "flows" (show [ "draft", `Int draft ]) |> get "entries" |> list_of in
+  let absent () =
+    rejected (change 0 from_one);
+    rejected (change 0 from_two);
+    is "neither starting point gained a revision" true (entries 1 = [] && entries 2 = []) in
+  (* Stop at the drawing request, after the draft with its frame names was
+     committed. Only the engine's reply may make that draft playable. *)
+  let waiting, signal = Eio.Promise.create () in
+  let answer = run.played.reply in
+  run.played.reply <- (fun asked ->
+    if String.equal asked.ask "draw" then begin
+      run.played.reply <- answer;
+      Eio.Promise.resolve signal asked;
+      Waits
+    end else answer asked);
+  let response = Eio.Fiber.fork_promise ~sw (fun () ->
+    call run "design_draw" (("page", string "<p>새 장</p>") :: List.remove_assoc "page" first)) in
+  let asked = Eio.Promise.await waiting in
+  let state () = (List.hd (story run).drafts).state in
+  check "the second draft is still being drawn" "drawing" (state ());
+  absent ();
+  if fail then refuses run.played asked.id "too_heavy"
+  else (match answer asked with
+    | Answers drawn -> answers run.played asked.id drawn
+    | Refuses _ | Waits -> Alcotest.fail "the second page needs a drawing");
+  ignore (Eio.Promise.await_exn response : told);
+  if fail then begin
+    check "the second draft failed" "not_drawn" (state ());
+    absent ()
+  end else begin
+    check "the second draft is available" "drawn" (state ());
+    let save () = confirms Call.May_change run Argument_shape.anything "save_flow" (change 0 from_one) in
+    is "the first accepted save starts at one" true (get "revision" (save ()) = `Int 1);
+    ignore (does run "design_flow" (change 0 from_two) : told);
+    let changed = change 1 (replace "steps" (`List [ opening ]) from_one) in
+    let wide = drawing (Bytes.create (Filename.concat folder "drawn")) page [ "1440" ] in
+    ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ Store.json wide ]));
+    texts "the board has a page but no phone shot" [ "1440" ] (List.hd (story run).drafts).frames;
+    rejected changed;
+    Fs_compat.remove_tree (Filename.concat folder "drawn");
+    is "a lost receipt survives eviction" true (get "revision" (save ()) = `Int 1);
+    rejected changed;
+    is "no new revision without the page" true (List.length (entries 1) = 1)
+  end
+
+let private_flows ~sw folder =
+  let run = two_drafts ~sw folder in
+  let example = get "flow" Board.example in
+  let first = get "flow" example in
+  let name = text_of (get "name" first) and words = "이 화면에 가격도 적어 주세요" in
+  let target id = `Assoc [ "kind", string "id"; "id", string id ] in
+  let body destination comment =
+    `Assoc [ "format", string "masc.design-flow/v1"; "design", string "slow-bread";
+             "draft", `Int 1; "frame", string "390"; "name", string name;
+             "steps", `List [
+               `Assoc [ "kind", string "open"; "target", target "menu"; "label", string "펼치기" ];
+               `Assoc [ "kind", string "go"; "target", target "loaf"; "label", string "고르기";
+                        "to", `Int destination; "motion", string "slide"; "comment", string comment ] ] ] in
+  let change previous flow = [ "previous", `Int previous; "flow", flow ] in
+  let save previous flow =
+    let result = confirms Call.May_change run Argument_shape.anything "save_flow" (change previous flow) in
+    get "revision" result in
+  let refused ?(at = run) fields =
+    let status, _, does_ = operates at (action "save_flow" fields) in
+    check "rejected" "failed_before_effect" status;
+    is "no effect" true (does_ = Some Call.Reads_only) in
+  let second = body 2 "가격은 이미 나옵니다" in
+  let narrow = start ~sw ~max_reply_bytes:1_000 folder in
+  let oversized = change 0 (body 2 (String.make 1_000 'a')) in
+  refused ~at:narrow oversized;
+  is "a Keeper cannot store an unreadable flow either" true (call narrow "design_flow" oversized).refused;
+  refused (change 0 (body 3 words));
+  refused (change 0 (`Assoc [ "format", string "other" ]));
+  is "new" true (save 0 first = `Int 1);
+  is "same change after a lost answer" true (save 0 first = `Int 1);
+  refused (change 0 second);
+  let reader enabled =
+    ignore (changes run Argument_shape.(closed Board.readers) "reader"
+              [ "keeper", string "sign-painter"; "enabled", `Bool enabled ] : string list) in
+  let read address = [ "of", string address; "what", string "flows" ] in
+  let as_guest () = call ~keeper:"sign-painter" run "design_read" (read "slow-bread/1") in
+  let as_writer () = call ~keeper:"sign-painter" run "design_flow" (change 1 second) in
+  is "closed" true (as_guest ()).refused;
+  is "cannot change" true (as_writer ()).refused;
+  reader true;
+  has (as_guest ()).text words;
+  is "shared Keeper can save" false (as_writer ()).refused;
+  reader false;
+  is "revoked" true (as_guest ()).refused;
+  is "even a retry needs access" true (as_writer ()).refused;
+  refused (change 0 first);
+  let again = start ~sw folder in
+  let index draft =
+    reads again Argument_shape.anything "flows" (show [ "draft", `Int draft ]) |> get "entries" |> list_of in
+  is "another draft" true (index 2 = []);
+  is "no writes from refusals or retries" true (List.map (get "revision") (index 1) = [ `Int 2; `Int 1 ]);
+  let one revision =
+    reads again Argument_shape.anything "flow"
+      (show [ "draft", `Int 1; "name", string name; "revision", `Int revision ]) in
+  is "the file the dashboard imports survives a restart" true (Yojson.Safe.equal (one 1) example);
+  is "the Keeper revision is a separate file" true (Yojson.Safe.equal (get "flow" (one 2)) second);
+  (* Read an old page as a collaborator saves another revision. *)
+  let write previous =
+    is "new revision" true (save previous (body 2 (string_of_int previous)) = `Int (previous + 1)) in
+  let history = 25 in
+  for previous = 2 to history - 1 do write previous done;
+  let read_page at extra = reads at Argument_shape.anything "flows" (show (("draft", `Int 1) :: extra)) in
+  let latest = read_page again [] in
+  write history;
+  let older = read_page again [ "before", get "next_before" latest ] in
+  let listed result = list_of (get "entries" result) |> List.map (get "revision") in
+  is "concurrent save does not shift older rows" true
+    (listed latest @ listed older = List.init history (fun i -> `Int (history - i)));
+  let small = start ~sw ~max_reply_bytes:800 folder in
+  let first_page = read_page small [] in
+  is "a smaller reply fits fewer of the same names" true
+    (List.length (listed first_page) < List.length (listed latest));
+  let rec history_from result =
+    let visible = listed result in
+    match get "next_before" result with
+    | `Null -> visible
+    | `Int before when before > 0 ->
+      let older = read_page small [ "before", `Int before ] in
+      (match get "next_before" older with
+       | `Int n when n >= before -> Alcotest.fail "history did not advance"
+       | _ -> visible @ history_from older)
+    | _ -> Alcotest.fail "invalid history cursor" in
+  is "no revision lost to the byte budget" true
+    (history_from first_page = List.init (history + 1) (fun i -> `Int (history + 1 - i)));
+  let public = does again "design_release" [ "draft", string "slow-bread/1" ] in
+  List.iter (fun (_, bytes) -> is "no comments in release" false
+      (String_util.contains_substring bytes words)) public.files;
+  List.iter (fun fields ->
+      is "release does not reveal flows" true (call ~keeper:"stranger" again "design_read" fields).refused)
+    [ read "slow-bread@1.0.0"; ("find", string words) :: read "slow-bread@1.0.0" ]
+
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
@@ -607,4 +758,7 @@ let () =
       test "can write a lot" the_longest_words_have_room;
       test "shares an implementation on one draft" implementation_belongs_to_one_draft;
       test "keeps product code links with their private element" private_element_sources;
+      test "a flow waits for a drawing at its start and destination" (drawing_before_flow ~fail:false);
+      test "a failed drawing cannot enter a saved flow" (drawing_before_flow ~fail:true);
+      test "records private flow versions between the board and Keepers" private_flows;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

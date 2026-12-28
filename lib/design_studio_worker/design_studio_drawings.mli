@@ -53,6 +53,11 @@ type state =
 val state : t -> asked -> state
 (** Without drawing. *)
 
+val frame : ?db:Store.db -> t -> asked -> string -> Protocol.shown option
+(** A frame visible on the board, with the page and drawing files present.
+    Pass [db] when deciding a write inside the studio's current transaction.
+    This never starts a drawing. *)
+
 val give_a_turn : t -> asked -> unit
 (** For a draft in the state [Never_drawn], when nobody waits for it: it is
     drawn when it is its turn, the newest first and one after the other. A

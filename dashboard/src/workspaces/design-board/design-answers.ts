@@ -1,6 +1,7 @@
 /** What the design studio's worker answers on its operator's port. An answer that does not fit is not drawn. */
 
 import { Schema, type WireSchema } from '../../lib/wire-schema'
+import { readFlowFile, readFlowIndex, readFlowSaved } from './design-flow'
 
 export const FACETS = ['colour', 'type', 'scale', 'space', 'shape', 'motion'] as const
 export type Facet = (typeof FACETS)[number]
@@ -430,6 +431,9 @@ const MixAppliedShape: WireSchema<MixApplied> = Schema.Struct({
 
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
+  readonly flows: ReturnType<typeof readFlowIndex>
+  readonly flow: ReturnType<typeof readFlowFile>
+  readonly save_flow: ReturnType<typeof readFlowSaved>
   readonly board: FrontPage
   readonly design: DesignPage
   readonly release_files: typeof ReleaseFilesShape.Type
@@ -451,6 +455,9 @@ export interface Results {
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
+  flows: readFlowIndex,
+  flow: readFlowFile,
+  save_flow: readFlowSaved,
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   release_files: Schema.decodeUnknownSync(ReleaseFilesShape),

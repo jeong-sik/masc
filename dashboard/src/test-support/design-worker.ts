@@ -1,5 +1,6 @@
 import type { Answer, Card, Draft, ElementSources, Facet, Piece, Pin, Release, Round, Shot, SourceSnapshot } from '../workspaces/design-board/design-answers'
 import { isRecord } from '../lib/type-guards'
+import { readFlowFile, type FlowFile } from '../workspaces/design-board/design-flow'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -105,6 +106,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
 }) {
   const calls: Readonly<Record<string, unknown>>[] = []
   const sources = new Map<string, SourceSnapshot>()
+  const flows: FlowFile[] = []
   let revision = 0
   const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
   /** What the host kept and the worker has not read yet. */
@@ -157,6 +159,22 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         }
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'flows':
+        return { entries: flows.filter(({ flow }) => flow.design === action.design && flow.draft === action.draft)
+          .map(({ flow, revision }) => ({ name: flow.name, revision })) }
+      case 'flow': {
+        const file = flows.find(({ flow, revision }) => flow.design === action.design && flow.draft === action.draft
+          && flow.name === action.name && revision === action.revision)
+        if (!file) throw new Refused('저장한 동작이 없습니다.')
+        return file
+      }
+      case 'save_flow': {
+        const { flow, revision } = readFlowFile({ flow: action.flow, revision: action.previous })
+        const latest = flows.find(f => f.flow.design === flow.design && f.flow.draft === flow.draft && f.flow.name === flow.name)
+        if ((latest?.revision ?? 0) !== revision) throw new Refused('다른 판이 있습니다.')
+        flows.unshift({ flow, revision: revision + 1 })
+        return { revision: revision + 1 }
+      }
       case 'inspect': {
         const one = designOf(action.design)
         const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)

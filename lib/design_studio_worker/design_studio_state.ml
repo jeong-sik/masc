@@ -20,10 +20,22 @@ type t = { kit : unit -> Kit.t; questions : Question.t; guide : string; max_repl
 let create kit ~guide ~max_reply_bytes =
   { kit; questions = Question.create (kit ()).Kit.store; guide; max_reply_bytes }
 
-let for_a_keeper kit ~guide ~keeper ~files = function
+let save_flow (kit : Kit.t) ~keeper ~max_reply_bytes change =
+  let open Result.Syntax in
+  let* result = Kit.down (Operator.save_flow kit ~keeper:(Some keeper) ~max_reply_bytes change) in
+  match result with
+  | Design_studio_flows.Saved revision -> Ok (Reply.lines [ Printf.sprintf "Saved flow revision %d." revision ])
+  | Changed revision ->
+    Error (Reply.Wrong (Printf.sprintf "The latest revision is %d. Read the flow again before editing." revision))
+  | No_frame draft -> Error (Reply.Wrong (Printf.sprintf "Draw draft %d at this frame before saving the flow." draft))
+  | Too_large -> Error (Reply.Wrong "The board cannot read this much at once. Split the flow into smaller ones.")
+  | Denied -> Error (Reply.Wrong "You may only save flows in a design you can enter.")
+
+let for_a_keeper kit ~guide ~keeper ~files ~max_reply_bytes = function
   | Tools.Draw (asked, sent) -> Make.draw kit ~keeper ~files (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
+  | Save_flow change -> save_flow kit ~keeper ~max_reply_bytes change
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
   | Release asked -> Pack.answer kit ~keeper asked
@@ -32,7 +44,7 @@ let for_a_keeper kit ~guide ~keeper ~files = function
 
 let wrong why = Error (Reply.Wrong why)
 
-let called kit ~guide arguments = match Lane_addon_call_context.of_json arguments with
+let called kit ~guide ~max_reply_bytes arguments = match Lane_addon_call_context.of_json arguments with
   | Error why -> wrong why
   | Ok call ->
     (match List.find_opt (fun (export : Exports.t) -> String.equal export.name call.tool) Exports.all with
@@ -41,7 +53,7 @@ let called kit ~guide arguments = match Lane_addon_call_context.of_json argument
        (match call.principal, Shape.read export.takes "arguments" call.arguments with
         | (Authenticated_agent _ | Host_actor _ | Operator | Anonymous), _ -> wrong "Only a Keeper can use this tool."
         | Keeper _, Error why -> wrong (why ^ ".")
-        | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper ~files:call.files asked))
+        | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper ~files:call.files ~max_reply_bytes asked))
 
 let answered ?id { questions; guide; max_reply_bytes; _ } (kit : Kit.t) name arguments =
   let arguments = Option.value arguments ~default:(`Assoc []) in
@@ -56,7 +68,7 @@ let answered ?id { questions; guide; max_reply_bytes; _ } (kit : Kit.t) name arg
        Reply.observed (Ok (effects_to_json effects))
      | _ -> Reply.observed (Error "The observation effects port takes no arguments."))
   else if String.equal name Lane_addon_call_context.tool_name then
-    Reply.result ?id ~max_reply_bytes (called kit ~guide arguments)
+    Reply.result ?id ~max_reply_bytes (called kit ~guide ~max_reply_bytes arguments)
   else if String.equal name Operator.tool.name then
     Operator.answer ?id ~max_reply_bytes kit arguments
   else if String.equal name Ports.observe then

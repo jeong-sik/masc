@@ -455,7 +455,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   it('offers records only for the built-in quiz and never gives another package its grants', async () => {
-    serveCatalogPackages(quizPackage, {
+    const { writes } = serveCatalogPackages(quizPackage, {
       id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml',
     })
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -468,12 +468,21 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(submit.disabled).toBe(true)
     fireEvent.click(view.getByLabelText('게시된 공유 Artifact'))
     fireEvent.click(view.getByLabelText('Wiki'))
-    fireEvent.click(view.getByLabelText('World Memory 공유 항목'))
+    const pick = view.getByRole<HTMLButtonElement>('button', { name: '공유 기억과 Task 함께 선택' })
+    fireEvent.click(pick)
+    expect(pick.disabled).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('World Memory 공유 항목').checked).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('Task').checked).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('Goal').checked).toBe(false)
+    expect(writes).toEqual([])
     expect(submit.disabled).toBe(false)
-    expect(file.value).toContain('visibilities = ["shared"]')
-    expect(file.value).toContain('kind = "wiki"')
-    expect(file.value).toContain('kind = "world_memory"')
-    expect(file.value).not.toContain('private')
+    const wiki = { source_id: 'wiki', kind: 'wiki' }
+    const shared = { source_id: 'artifacts', kind: 'artifacts', visibilities: ['shared'] }
+    const memory = { source_id: 'world_memory', kind: 'world_memory' }
+    const tasks = { source_id: 'tasks', kind: 'tasks' }
+    expect(parseToml(file.value)).toMatchObject({ binding: { records: [wiki, shared, memory, tasks] } })
+    fireEvent.click(view.getByLabelText('Task'))
+    expect(parseToml(file.value)).toMatchObject({ binding: { records: [wiki, shared, memory] } })
     const timezone = view.getByLabelText('학습 기록 시간대')
     fireEvent.input(timezone, { target: { value: ' asia/seoul ' } })
     expect(submit.disabled).toBe(false)

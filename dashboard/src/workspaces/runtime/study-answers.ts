@@ -69,7 +69,7 @@ export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLe
       ${entry.grading && html`<p role="status">${entry.grading}</p>`}
       ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
       ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
-      ${entry.sources.length > 0 && html`<h4>출제 당시 근거</h4>`}
+      ${entry.sources.length > 0 && html`<strong>출제 당시 근거</strong>`}
       ${entry.sources.map((citation, i) => {
         const href = sourceLink(citation)
         return html`

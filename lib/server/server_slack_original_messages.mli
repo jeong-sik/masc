@@ -28,6 +28,7 @@ val remember_channel_name : channel_label -> string option
 
 val resolve_channel_name :
   writer:Server_slack_keeper_queue_entry.writer ->
+  conversation:Slack_gateway_state.conversation_kind option ->
   clock:_ Eio.Time.clock -> base_dir:string -> app:Server_slack_gateway_app.gateway_app ->
   channel_id:string -> string option
 

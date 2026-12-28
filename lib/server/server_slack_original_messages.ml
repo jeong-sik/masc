@@ -72,7 +72,7 @@ let prepare_channel_name ~writer ~conversation ~base_dir
             remember name)
 ;;
 
-let resolve_channel_name ~writer ~clock ~base_dir
+let resolve_channel_name ~writer ~conversation ~clock ~base_dir
     ~(app : Server_slack_gateway_app.gateway_app) ~channel_id =
   (* The label is optional. A failed lookup before the acknowledgement
      leaves the ID in place and a later message can try again. *)
@@ -81,7 +81,7 @@ let resolve_channel_name ~writer ~clock ~base_dir
       ~timeout_sec:(Env_config_slack.read_before_ack_sec ()) ~token:app.bot_token ~channel_id ()
     |> Result.to_option
   in
-  prepare_channel_name ~writer ~conversation:None ~base_dir ~app ~channel_id ~read
+  prepare_channel_name ~writer ~conversation ~base_dir ~app ~channel_id ~read
   |> remember_channel_name
 ;;
 

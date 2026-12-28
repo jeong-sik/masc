@@ -46,7 +46,7 @@ export interface InboxSelection {
   readonly goOn: (decidedKey: string) => { readonly next: InboxEntry | null } | null
 }
 
-export function useInboxSelection({ route, epoch, canRead, waiting, listed, view, linkedKey, isLinkInView, openLinked }: {
+export function useInboxSelection({ route, epoch, canRead, waiting, listed, isCurrent, view, linkedKey, isLinkInView, openLinked }: {
   /** The address this is drawn for. */
   readonly route: ResolvedRoute
   readonly epoch: number
@@ -55,6 +55,8 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
   readonly waiting: readonly InboxEntry[]
   /** What the filter and the search let through. Null while the screen shows no list. */
   readonly listed: readonly InboxEntry[] | null
+  /** A cached row can be shown while its source is being read again. */
+  readonly isCurrent: (entry: InboxEntry) => boolean
   /** The filter and the search, as the reader set them. */
   readonly view: string
   /** The item that the address names. */
@@ -77,7 +79,11 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
   // The first row stands in for a pick: when nothing was open, and when a filter or a search leaves out what was.
   const isKept = last !== null
     && (listed === null || last.view === view || listed.some((entry) => entry.key === last.entry.key))
-  const selectedKey = linkedKey ?? (isKept ? last.entry.key : listed?.[0]?.key ?? null)
+  // A decision can arrive while the Inbox is closed. Do not remember the first
+  // row of the previous list as a new pick before its replacement arrives.
+  const first = listed?.[0]
+  const automatic = first && isCurrent(first) ? first.key : null
+  const selectedKey = linkedKey ?? (isKept ? last.entry.key : automatic)
 
   const waitingEntry = waiting.find((entry) => entry.key === selectedKey) ?? null
   const asLastRead = last?.entry.key === selectedKey ? last : null

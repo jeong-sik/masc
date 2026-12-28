@@ -36,12 +36,14 @@ function selection(layers) {
 
 export const defaults = selection([background, logo, captions]);
 export const plain = selection([background]);
+const waveId = "wave";
+const knownIds = new Set([...defaults.layers.map(layer => layer.id), waveId]);
 
 export async function withWave() {
   const { drawWave } = await import("./wave.mjs");
   if (typeof drawWave !== "function") throw new TypeError("Missing wave painter");
   const wave = Object.freeze({
-    id: "wave",
+    id: waveId,
     label: t => t("Light wave", "빛 물결"),
     icon: "M2 12h2l3-6 3 12 4-15 3 14 2-5h3",
     paint: (ctx, scene, labels, seconds) => drawWave(ctx, seconds, W, H),
@@ -60,10 +62,11 @@ export async function screenLayers(query) {
   const values = query.getAll("layers");
   if (!values.length) return defaults;
   if (values.length !== 1) return null;
-  const ids = values[0].split(",");
-  const catalog = ids.includes("wave") ? await withWave() : defaults.layers;
-  const layers = catalog.filter(layer => ids.includes(layer.id));
-  return layers.length === ids.length ? selection(layers) : null;
+  const parts = values[0].split(",");
+  const ids = new Set(parts);
+  if (ids.size !== parts.length || parts.some(id => !knownIds.has(id))) return null;
+  const catalog = ids.has(waveId) ? await withWave() : defaults.layers;
+  return selection(catalog.filter(layer => ids.has(layer.id)));
 }
 
 // Only the background depends on a scene. Other layers still have the

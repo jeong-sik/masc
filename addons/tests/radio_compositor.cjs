@@ -97,6 +97,7 @@ async function mixLayers({ desk, page, capture, received, track }) {
   await toggle("logo");
   await assertBlank(page.locator("#preview"));
   assert(await page.isVisible("#empty-layers"));
+  assert.match(await page.textContent("#auto-current"), /레이어/);
   assert(await page.isDisabled("#record"));
   assert(await page.isDisabled("#take"));
   assert.equal(await page.getAttribute("#program-screen", "href"), null);
@@ -185,12 +186,19 @@ async function checkScreenLinks({ desk, origin, reads, preparePictures }) {
   const url = origin + "/studio/program?ch=main";
   const before = reads();
   try {
-    for (const bad of ["", "logo,other", "captions,captions", "wave&layers=logo"]) {
+    let invalidImports = 0;
+    await screen.route("**/studio/wave.mjs", route => {
+      invalidImports++;
+      return route.abort();
+    });
+    for (const bad of ["", "logo,other", "captions,captions", "wave&layers=logo", "wave,other", "wave,wave"]) {
       await screen.goto(url + "&layers=" + bad);
-      await screen.waitForSelector("#notice:visible");
+      await screen.waitForSelector("#notice a", { state: "detached" });
+      assert(await screen.isVisible("#notice"));
       assert.equal(await screen.getAttribute("#picture", "aria-label"), null);
-      assert.equal(await screen.locator("#notice a").count(), 0);
     }
+    await screen.unroute("**/studio/wave.mjs");
+    assert.equal(invalidImports, 0);
     const empty = route => route.fulfill({ body: "", contentType: "application/javascript" });
     for (const broken of [route => route.abort(), empty]) {
       await screen.route("**/studio/wave.mjs", broken, { times: 1 });

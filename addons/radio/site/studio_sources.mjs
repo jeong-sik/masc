@@ -122,7 +122,8 @@ export function scenePicker(t, changed) {
 
   function describe(sceneLabel) {
     if (!automatic) return;
-    const label = !sceneLabel ? t("No scene", "장면 없음")
+    const label = !current.mix.layers.length ? t("All layers off", "모든 레이어 끔")
+      : !sceneLabel ? t("No scene", "장면 없음")
       : current.mix.background && current.source !== automatic ? t("Manual preview", "수동 미리보기") : sceneLabel;
     if (summary.textContent !== label) summary.textContent = label;
   }

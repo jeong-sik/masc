@@ -78,9 +78,9 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
-function openPanel(instance = 'm1') {
+function openPanel(instance = 'm1', scheduleId = 'meeting') {
   const before = calls.length
-  const view = render(html`<${ScheduleNotesPanel} epoch=${currentSessionEpoch()} scheduleId="meeting" instance=${instance}
+  const view = render(html`<${ScheduleNotesPanel} epoch=${currentSessionEpoch()} scheduleId=${scheduleId} instance=${instance}
     current=${true} canWrite=${canWriteWorkspaceContent(authSession.peek())} targetStillCurrent=${() => true} />`)
   expect(calls).toHaveLength(before)
   fireEvent.click(view.getByRole('button', { name: '예약 메모 보기' }))
@@ -133,7 +133,7 @@ it('keeps a blank note as the page boundary and shows the readable notes on both
   expect(calls.every(call => call.name === 'masc_schedule_notes_list')).toBe(true)
 })
 
-it('sends one append without claiming an author and rereads only after the matching receipt', async () => {
+it('sends one append without claiming an author and clears the input on a matching receipt', async () => {
   const view = openPanel()
   await view.findByText(recent.body)
   const input = view.getByRole('textbox') as HTMLTextAreaElement
@@ -172,25 +172,29 @@ it.each([
 ])('distinguishes a refusal from an unknown outcome with identical error text %#', async ({ refused, ...metadata }) => {
   const view = openPanel()
   await view.findByText(recent.body)
-  respond = () => ({ error: true, data: { error: 'No receipt' }, ...metadata })
+  respond = call => call.name === 'masc_schedule_note_add'
+    ? { error: true, data: { error: 'No receipt' }, ...metadata }
+    : { data: afterSave }
   const input = view.getByRole('textbox') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: added.body } })
   fireEvent.submit(input.closest('form')!)
-  const alert = await view.findByRole('alert')
-  expect(alert.textContent?.includes('다시 보내기 전')).toBe(!refused)
+  await view.findByRole('alert')
   expect(input.value).toBe(added.body)
-  respond = () => ({ data: refused ? latest : afterSave })
-  fireEvent.click(view.getByRole('button', { name: '최근 메모 다시 읽기' }))
-  if (!refused) await view.findByText('Next step')
-  await waitFor(() => expect(calls.map(c => c.name)).toEqual([
-    'masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list',
-  ]))
+  if (refused) {
+    expect(view.getByText(recent.body)).toBeTruthy()
+    expect(calls).toHaveLength(2)
+  } else {
+    await view.findByText('Next step')
+    expect(calls[2]).toMatchObject({ name: 'masc_schedule_notes_list', arguments: target })
+  }
   const next = view.getByRole('button', { name: refused ? '메모 남기기' : '같은 번호로 다시 보내기' })
   await waitFor(() => expect(next.hasAttribute('disabled')).toBe(false))
-  respond = () => ({ data: {}, error: true })
+  respond = call => ({ data: call.name === 'masc_schedule_note_add' ? saved : afterSave })
   fireEvent.click(next)
-  await waitFor(() => expect(calls).toHaveLength(4))
-  expect(calls[3]?.arguments.submission_id === calls[1]?.arguments.submission_id).toBe(!refused)
+  await waitFor(() => expect(input.value).toBe(''))
+  const writes = calls.filter(c => c.name === 'masc_schedule_note_add')
+  expect(writes).toHaveLength(2)
+  expect(writes[1]?.arguments.submission_id === writes[0]?.arguments.submission_id).toBe(!refused)
 })
 
 it.each([
@@ -203,13 +207,14 @@ it.each([
 ])('keeps the original text and never retries an unconfirmed append %#', async reply => {
   const view = openPanel()
   await view.findByText(recent.body)
-  respond = () => reply
+  respond = call => call.name === 'masc_schedule_note_add' ? reply : { data: afterSave }
   const input = view.getByRole('textbox') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: added.body } })
   fireEvent.submit(input.closest('form')!)
   await view.findByRole('alert')
+  await view.findByText('Next step')
   expect(input.value).toBe(added.body)
-  expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add'])
+  expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list'])
 })
 
 it('keeps the same submission after a lost reply, a refusal and a fresh read of the definition', async () => {
@@ -230,7 +235,9 @@ it('keeps the same submission after a lost reply, a refusal and a fresh read of 
   fireEvent.change(text, { target: { value: added.body } })
   fireEvent.click(first.getByRole('button', { name: '메모 남기기' }))
   await first.findByRole('alert')
-  fireEvent.click(first.getByRole('button', { name: '같은 번호로 다시 보내기' }))
+  const retry = first.getByRole('button', { name: '같은 번호로 다시 보내기' })
+  await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(retry)
   await first.findByRole('alert')
   expect(writes).toHaveLength(2)
   expect(writes[0]).toEqual({ ...target, body: added.body, submission_id: expect.any(String) })
@@ -268,6 +275,7 @@ it('recovers two unchecked sends independently and forgets both on session chang
     fireEvent.change(text, { target: { value: body } })
     fireEvent.submit(text.closest('form')!)
     await view.findByRole('alert')
+    await waitFor(() => expect(view.getByRole('button', { name: '최근 메모 다시 읽기' }).hasAttribute('disabled')).toBe(false))
   }
   const writes = calls.filter(call => call.name === 'masc_schedule_note_add').map(call => call.arguments)
   expect(writes).toHaveLength(3)
@@ -282,7 +290,90 @@ it('recovers two unchecked sends independently and forgets both on session chang
   fireEvent.change(next, { target: { value: 'Packing list' } })
   fireEvent.submit(next.closest('form')!)
   await back.findByRole('alert')
-  expect(calls.at(-1)?.arguments.submission_id).not.toBe(writes[0]?.submission_id)
+  const sent = calls.filter(call => call.name === 'masc_schedule_note_add')
+  expect(sent).toHaveLength(4)
+  expect(sent[3]?.arguments.submission_id).not.toBe(writes[0]?.submission_id)
+})
+
+it('drops the old page on a lost response and keeps the submission even when the text reappears', async () => {
+  const view = openPanel()
+  await view.findByText(recent.body)
+  respond = () => ({ data: oldest })
+  fireEvent.click(view.getByRole('button', { name: '이전 메모 보기' }))
+  await view.findByText(earlier.body)
+  let finish!: (reply: Reply) => void
+  respond = call => {
+    if (call.name === 'masc_schedule_note_add') throw new TypeError('Connection closed')
+    return new Promise(resolve => { finish = resolve })
+  }
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: added.body } })
+  fireEvent.click(view.getByRole('button', { name: '메모 남기기' }))
+  await waitFor(() => expect(calls).toHaveLength(4))
+  expect(calls[3]?.name).toBe('masc_schedule_notes_list')
+  expect(calls[3]?.arguments).toEqual(target)
+  expect(view.queryByRole('article')).toBeNull()
+  expect(view.queryByText('전체 2건')).toBeNull()
+  await act(async () => finish({ data: afterSave }))
+  await view.findByText('Next step')
+  expect(input.value).toBe(added.body)
+  expect(calls).toHaveLength(4)
+  respond = call => ({ data: call.name === 'masc_schedule_note_add' ? saved : afterSave })
+  fireEvent.click(view.getByRole('button', { name: '같은 번호로 다시 보내기' }))
+  await waitFor(() => expect(input.value).toBe(''))
+  expect(calls[4]).toEqual(calls[2])
+})
+
+it('does not claim an empty history when both the send and the following read lose their replies', async () => {
+  respond = () => ({ data: { ...oldest, total_count: 0, notes: [] } })
+  const view = openPanel()
+  await view.findByText('남긴 메모가 없습니다.')
+  respond = () => { throw new TypeError('Connection closed') }
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: added.body } })
+  fireEvent.click(view.getByRole('button', { name: '메모 남기기' }))
+  await waitFor(() => expect(calls.map(c => c.name)).toEqual([
+    'masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list',
+  ]))
+  const reread = view.getByRole('button', { name: '최근 메모 다시 읽기' })
+  await waitFor(() => expect(reread.hasAttribute('disabled')).toBe(false))
+  expect(view.queryByText('남긴 메모가 없습니다.')).toBeNull()
+  expect(view.queryByText('전체 0건')).toBeNull()
+  expect(input.value).toBe(added.body)
+  respond = () => ({ data: afterSave })
+  fireEvent.click(reread)
+  await view.findByText('Next step')
+  expect(calls.filter(call => call.name === 'masc_schedule_note_add')).toHaveLength(1)
+  expect(view.getByRole('button', { name: '같은 번호로 다시 보내기' })).toBeTruthy()
+})
+
+it.each(['same', 'other', 'new session'])('refreshes only the still-open schedule after a late reply (%s)', async which => {
+  const first = openPanel()
+  await first.findByText(recent.body)
+  let finish!: (reply: Reply) => void
+  respond = () => new Promise(resolve => { finish = resolve })
+  fireEvent.change(first.getByRole('textbox'), { target: { value: added.body } })
+  fireEvent.click(first.getByRole('button', { name: '메모 남기기' }))
+  await waitFor(() => expect(calls).toHaveLength(2))
+  first.unmount()
+  if (which === 'new session') act(() => { bumpSessionEpoch() })
+  const schedule = which === 'other' ? 'another' : target.schedule_id
+  respond = () => ({ data: { ...latest, schedule_id: schedule, notes: [{ ...recent, schedule_id: schedule }] } })
+  const back = openPanel('m2', schedule)
+  await back.findByText(recent.body)
+  const next = back.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(next, { target: { value: 'Something else' } })
+  respond = () => ({ data: afterSave })
+  await act(async () => finish({ data: saved }))
+  if (which === 'same') {
+    await back.findByText('Next step')
+    expect(calls[3]?.arguments).toEqual({ ...target, expected_schedule_instance_id: 'm2' })
+  } else {
+    expect(calls).toHaveLength(3)
+    expect(back.getByText(recent.body)).toBeTruthy()
+  }
+  expect(calls.filter(call => call.name === 'masc_schedule_note_add')).toHaveLength(1)
+  expect(next.value).toBe('Something else')
 })
 
 it('keeps a confirmed save distinct from a failed refresh', async () => {

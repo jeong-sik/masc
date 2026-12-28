@@ -1,8 +1,9 @@
 import { signal } from '@preact/signals-react'
-import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { holdUnsaved } from '../../core/unsaved'
+import type { ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
@@ -17,6 +18,12 @@ const authorLabel: Record<ScheduleActorKind, string> = {
 
 type SaveNotice = { readonly kind: 'saved' } | { readonly kind: 'refused' | 'unconfirmed'; readonly message: string }
 
+function failureMessage(error: ApiError) {
+  if (error.kind === 'network') return '서버 응답을 받지 못했습니다.'
+  if (error.kind === 'timeout') return '서버 응답 시간이 초과됐습니다.'
+  return error.message
+}
+
 // A schedule keeps its notes across definition changes. Always authorize the
 // currently open definition, even when retrying one of its earlier sends.
 interface NoteSend {
@@ -27,17 +34,23 @@ interface NoteSend {
 }
 
 const outstanding = signal<readonly NoteSend[]>([])
+const readers = new Set<(scheduleId: string) => void>()
 holdUnsaved({
   isHeld: () => outstanding.peek().length > 0,
   forget: () => { outstanding.value = [] },
 })
 
-function settle(send: NoteSend, keep: boolean) {
+function settle(send: NoteSend, outcome: SaveNotice['kind']) {
   const entries = outstanding.peek()
   if (!entries.includes(send)) return
-  outstanding.value = keep
+  outstanding.value = outcome === 'unconfirmed'
     ? entries.map(entry => entry === send ? { ...send, phase: 'unconfirmed' } : entry)
     : entries.filter(entry => entry !== send)
+  // The write can outlive its panel. A missing receipt can still mean the
+  // server appended a row. Refresh the open list without settling by text.
+  if (outcome !== 'refused') {
+    for (const refresh of readers) refresh(send.scheduleId)
+  }
 }
 
 export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWrite, targetStillCurrent }: {
@@ -71,12 +84,24 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
       if (!wanted()) return
       const next = result.ok ? readNotesPage(result.value.parsed, scheduleId, before) : null
       setPage(next)
-      if (!next) setError(result.ok ? '메모 목록을 확인할 수 없습니다.' : result.error.message)
+      if (!next) {
+        setError(result.ok ? '메모 목록을 확인할 수 없습니다.' : '메모 목록을 읽지 못했습니다. ' + failureMessage(result.error))
+      }
     })
   }
 
-  // No notification identifies the notes of a particular schedule. Keep a
-  // single server page, and re-read on reopen or after a stream gap.
+  const refreshLatest = useEffectEvent((changed: string) => {
+    if (!open || scheduleId !== changed || !isEpochCurrent(epoch)) return
+    setPage(null)
+    void load(null)
+  })
+  useEffect(() => {
+    const refresh = (changed: string) => refreshLatest(changed)
+    readers.add(refresh)
+    return () => { readers.delete(refresh) }
+  }, [])
+
+  // Server notices do not identify the notes of a particular schedule.
   useUnnamedReads(() => {
     if (open && !write.inFlight()) void load(pageStart.current)
   })
@@ -105,24 +130,20 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
         ? outstanding.peek().map(entry => entry === retry ? send : entry)
         : [...outstanding.peek(), send]
       const result = await addScheduleNote({ ...target, body, submission_id: send.id })
-      const saved = result.ok && confirmsScheduleNote(result.value, scheduleId, body)
-      // A refusal on a retry says nothing about the first write. A late reply
-      // can retire that send even if this panel is no longer mounted.
-      const refused = !result.ok && refusedScheduleNote(result.error)
-      settle(send, !saved && (!refused || retry !== undefined))
-      if (!wanted()) return
+      let outcome: SaveNotice
       if (!result.ok) {
-        setNotice({ kind: refused && !retry ? 'refused' : 'unconfirmed', message: result.error.message })
-        return
+        // A refusal on a retry says nothing about the first write.
+        const refused = !retry && refusedScheduleNote(result.error)
+        outcome = { kind: refused ? 'refused' : 'unconfirmed', message: failureMessage(result.error) }
+      } else if (confirmsScheduleNote(result.value, scheduleId, body)) {
+        outcome = { kind: 'saved' }
+      } else {
+        outcome = { kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' }
       }
-      if (!saved) {
-        setNotice({ kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' })
-        return
-      }
-      setDraft('')
-      setNotice({ kind: 'saved' })
-      setPage(null)
-      void load(null)
+      settle(send, outcome.kind)
+      if (!wanted()) return
+      if (outcome.kind === 'saved') setDraft('')
+      setNotice(outcome)
     })
   }
 

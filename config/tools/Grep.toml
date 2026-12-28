@@ -1,45 +1,38 @@
 name = "Grep"
 domain = "files"
 description = """
-Search file contents with ripgrep: provide a regex `pattern` (and \
-optionally path/glob/type). To list a directory, read a file, or run \
-git status/log/diff, use the Execute tool (e.g. \
-argv=['ls','-la','<path>']). Patterns match within a single line; a \
-literal newline in `pattern` is rejected. To match across lines, run \
-`rg -U` through the Execute tool. Resolve path against the explicit cwd or workspace root. On path_not_found, confirm the search root and file name with rg --files."""
+Find matching lines with ripgrep. Use Read for the file or a line range.
+Matches include 1-based line numbers and may show only a preview. Use Execute \
+for directory listings, Git, rg --files to locate a missing path, or rg -U \
+for multiline regexes."""
 
 [[params]]
 name = "pattern"
 type = "string"
 required = true
-description = "Regular expression to search file contents for (ripgrep)."
+description = "Single-line regex. Literal newlines are rejected."
 
 [[params]]
 name = "path"
 type = "string"
 role = "path"
-description = """
-Directory or file to search in. A relative path resolves against cwd when cwd \
-is provided, otherwise against your workspace root. When omitted, cwd itself \
-is searched, or your workspace root when cwd is omitted too."""
+description = "File or directory relative to cwd, or an allowed absolute path. Omit to search cwd."
 
 [[params]]
 name = "cwd"
 type = "string"
 role = "path"
-description = """
-Optional directory, relative to your workspace root, to resolve path from. \
-This is explicit only; Grep never inherits the previous Execute cwd."""
+description = "Relative to the workspace root (default). Pass it on each call. Execute's cwd never carries over."
 
 [[params]]
 name = "glob"
 type = "string"
-description = "Glob filter, e.g. '*.ml' or 'lib/**/*.ml'."
+description = "File glob, e.g. '*.ml'."
 
 [[params]]
 name = "type"
 type = "string"
-description = "Ripgrep file-type filter, e.g. 'ml', 'py'."
+description = "Ripgrep file type, e.g. 'py'."
 
 [[params]]
 name = "-i"
@@ -50,4 +43,4 @@ description = "Case-insensitive search."
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to search on for this one call: the search runs in this Keeper's folder there. Omit to search in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Each endpoint has its own files. Unknown names are refused before connecting."

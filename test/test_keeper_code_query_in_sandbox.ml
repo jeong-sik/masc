@@ -127,6 +127,8 @@ while True:
         send(dict(method="textDocument/publishDiagnostics",
                   params=dict(uri=doc["uri"], version=doc["version"], diagnostics=[])))
     elif method == "textDocument/definition":
+        if mode == "check-position" and msg["params"]["position"] != dict(line=2, character=4):
+            sys.exit(4)
         uri = "file://" + target if target else msg["params"]["textDocument"]["uri"]
         send(dict(id=msg["id"], result=dict(uri=uri, range=dict(
             start=dict(line=2, character=4), end=dict(line=2, character=7)))))
@@ -438,7 +440,7 @@ let test_refusals_come_before_the_gate () =
       (contains ~sub:needle execution.raw_output);
     check int (what ^ ": the Gate is not asked") 0 (List.length !shown))
     [ "line 0", call ~line:0 "a.py", caller, "counted from 1"
-    ; "a symbol not on the line", call ~line:1 "a.py", caller, "import os"
+    ; "a symbol not on the line", call ~line:1 "a.py", caller, "line 1"
     ; "a line past the end", call ~line:9 "a.py", caller, "line 9"
     ; "an occurrence past the count", call ~line:1 ~symbol:"run" ~occurrence:5 "twice.py", caller
     , "2 time(s)"
@@ -490,6 +492,59 @@ let program_only program _language = program, [ program ]
 
 let failure_data (execution : Keeper_tool_execution.t) =
   Option.value execution.data ~default:`Null
+
+let test_a_stale_position_requires_a_new_question () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let file = Filename.concat fixture.root "a.py" in
+  let shown, authorize = gate ~allow:true in
+  let ask_at args = ask ~servers:(servers "check-position") fixture clock ~authorize args in
+  let refused args =
+    let execution = ask_at args in
+    check bool "a caller can correct the question" true
+      (failure_class execution = Some Tool_result.Workflow_rejection);
+    check bool "no effect" true
+      (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    check int "no permission requested" 0 (List.length !shown);
+    check bool "server never started" false (Sys.file_exists (payload_pid fixture));
+    check bool "the line stays in the file" false
+      (contains ~sub:"private_source_line" execution.raw_output);
+    member "literal_candidate" (failure_data execution)
+  in
+  let stale = call ~line:1 "a.py" in
+  save file "private_source_line\n\ndef run():\n    pass\n";
+  let candidate = refused stale in
+  let line = Yojson.Safe.Util.to_int (member "line" candidate) in
+  let occurrence = Yojson.Safe.Util.to_int (member "occurrence" candidate) in
+  check int "the hint gives the current line" 3 line;
+  check int "one occurrence" 1 occurrence;
+  let corrected = call ~line ~occurrence "a.py" in
+  save file "private_source_line\n\ndef moved():\n    pass\n";
+  check bool "a change after the hint invalidates it" true (refused corrected = `Null);
+  save file source;
+  check bool "two matches do not pick a line" true (refused stale = `Null);
+  let answer = answer_of (ask_at corrected) in
+  check_locations "the explicit new position reaches the server"
+    [ location ~path:"a.py" ~inside:true ] answer;
+  (match !shown with
+   | [ input ] ->
+     check bool "the Gate saw only the explicit new question" true
+       (Code_query.call_of_gate_input input = Ok corrected)
+   | inputs -> failf "the Gate was asked %d times" (List.length inputs));
+  assert_server_gone "corrected position" fixture
+
+let test_an_invalid_occurrence_cannot_ask_about_the_first_match () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let shown, authorize = gate ~allow:true in
+  let fields = Yojson.Safe.Util.to_assoc (call "a.py") in
+  List.iter (fun bad ->
+    let args = `Assoc (("occurrence", bad) :: fields) in
+    let execution = ask fixture clock ~authorize args in
+    check bool "bad occurrence is refused" true
+      (failure_class execution = Some Tool_result.Workflow_rejection);
+    check int "the Gate never saw an invented occurrence" 0 (List.length !shown))
+    [ `Null; `String "1"; `Float 1.5; `Int 0 ]
 
 (* Inside the session a missing program and a missing interpreter both end
    with 127, as a server that died does. They are known before it opens: the
@@ -597,6 +652,12 @@ let test_what_is_refused_first () =
     (contains ~sub:"pyproject.toml" execution.raw_output);
   check string "no project: not sorted as server_unavailable" "null"
     (Yojson.Safe.to_string (member "failure" (failure_data execution)));
+  let misplaced =
+    ask ~servers:missing fixture clock ~authorize (call ~line:1 ~symbol:"getcwd" "a.py")
+  in
+  check bool "fix the missing project before giving a location" true
+    (contains ~sub:"pyproject.toml" misplaced.raw_output
+     && member "literal_candidate" (failure_data misplaced) = `Null);
   save (Filename.concat fixture.root "dune-project") "(lang dune 3.22)\n";
   save (Filename.concat fixture.root "a.ml") "let value = 1\n";
   let execution =
@@ -899,6 +960,10 @@ let () =
                                test_references_wait_on_the_index ]
       ; "refusals", [ test_case "refusals come before the Gate" `Quick
                         test_refusals_come_before_the_gate
+                    ; test_case "a stale position needs an explicit new question" `Quick
+                        test_a_stale_position_requires_a_new_question
+                    ; test_case "a malformed occurrence does not select the first match" `Quick
+                        test_an_invalid_occurrence_cannot_ask_about_the_first_match
                     ; test_case "a file with no project root is refused" `Quick
                         test_no_project_root_is_refused ]
       ; "session", [ test_case "a server that exits is named" `Quick

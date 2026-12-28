@@ -1,11 +1,9 @@
 name = "tool_search_files"
 domain = "files"
 description = """
-Search file contents with ripgrep. Provide a regex `pattern` (and optionally \
-path/glob/type). Paths resolve against your workspace root — pass a path \
-relative to it, never a host path like '.masc/playground/your-name/...'. To \
-list a directory, read a file, run find, or view git status/log/diff, use \
-the Execute tool."""
+Search file contents with ripgrep. Give a regex pattern and optional \
+path, glob or type. Paths are relative to the workspace root. Use Read \
+for file contents and Execute for directory listings, find, Git or rg -U."""
 
 [[params]]
 name = "pattern"

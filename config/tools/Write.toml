@@ -1,33 +1,30 @@
 name = "Write"
 domain = "files"
 description = """
-Write full file content into the keeper sandbox or an allowed path. Missing \
-parent directories are created safely; call Write directly instead of using \
-Execute mkdir. Write relative to your own workspace, or use an explicitly allowed path."""
+Create or overwrite a whole file. Use Edit for a partial change.
+Missing parent directories are created automatically."""
 
 [[params]]
 name = "file_path"
 type = "string"
 role = "path"
 required = true
-description = "Absolute or sandbox-relative file path to write. Relative paths resolve against cwd when cwd is provided, otherwise against your workspace root."
+description = "File relative to cwd, or an allowed absolute path."
 
 [[params]]
 name = "cwd"
 type = "string"
 role = "path"
-description = """
-Optional directory, relative to your workspace root, to resolve file_path \
-from. This is explicit only; Write never inherits the previous Execute cwd."""
+description = "Relative to the workspace root (default). Pass it on each call. Execute's cwd never carries over."
 
 [[params]]
 name = "content"
 type = "string"
 required = true
-description = "Exact full file content; overwrites the existing file. Preserve requested whitespace, including a final newline when requested. Do not strip or add whitespace. Compare bytes_written with the expected UTF-8 byte count; verify file content or hash before claiming exact content."
+description = "Full content with exact whitespace and final newline as requested. Compare bytes_written to the expected UTF-8 size and verify the content or hash for exactness."
 
 [[params]]
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to write on for this one call: the file is written in this Keeper's folder there, and files do not follow between endpoints. Omit to write in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Each endpoint has its own files. Unknown names are refused before connecting."

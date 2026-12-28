@@ -1,8 +1,8 @@
 (* Grep operation handler.
 
    The Grep tool (tool_search_files) is ripgrep pattern search only.
-   Directory listing, file reads, find, and git views are done with the
-   Execute tool. The rg search implementation lives in
+   Read opens files. Execute lists directories and runs find or Git.
+   The rg search implementation lives in
    Keeper_workspace_read_ops. *)
 
 open Keeper_meta_contract
@@ -38,8 +38,8 @@ let handle_tool_search_files_with_read_authority
              ; ( "error"
                , `String
                    (Printf.sprintf
-                      "tool_search_files does not support op %S; this tool is rg \
-                       (pattern search) only. Use Execute for other operations."
+                      "tool_search_files does not support op %S. Use Grep for a pattern, \
+                       Read for file contents and Execute for directory listings or Git."
                       other) )
              ]))
 ;;

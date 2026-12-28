@@ -16,6 +16,11 @@ val columns_of : line:string -> symbol:string -> int list
 (** Every byte offset where [symbol] starts on [line]. Finding a column is
     not parsing — the language server still decides what the name means. *)
 
+val unique_literal_line : text:string -> symbol:string -> int option
+(** The 1-based line of a single literal match in the document. No candidate
+    for overlapping or repeated matches, empty or multiline names, or invalid
+    UTF-8. Only a hint to the caller after a rejected position. *)
+
 val column_of :
   line:string ->
   symbol:string ->
@@ -25,8 +30,8 @@ val column_of :
 (** The [occurrence]-th (1-based) start of [symbol] on [line], expressed as a
     zero-based UTF-16 code-unit offset for the question pool's LSP requests.
     Unlike {!columns_of}, this is not a byte offset or terminal-cell column.
-    Invalid UTF-8 in the line or symbol is refused before dispatch. The errors
-    name what the line actually reads. [line_number] is only for error text. *)
+    Invalid UTF-8 in the line or symbol is refused before dispatch.
+    [line_number] identifies a rejected line without returning its contents. *)
 
 val language_of :
   path:string -> (Lsp_process_manager.language, string) result

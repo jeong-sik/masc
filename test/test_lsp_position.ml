@@ -11,6 +11,9 @@ let test_columns_finds_every_start () =
     "every start, including overlaps" [ 4; 16 ]
     (Lsp_position.columns_of ~line:"let combine x = combine 1" ~symbol:"combine");
   Alcotest.(check (list int))
+    "overlapping starts" [ 0; 1 ]
+    (Lsp_position.columns_of ~line:"aaa" ~symbol:"aa");
+  Alcotest.(check (list int))
     "an empty symbol matches nowhere" []
     (Lsp_position.columns_of ~line:"let x = 1" ~symbol:"")
 
@@ -36,8 +39,25 @@ let test_column_of_picks_the_occurrence () =
   with
   | Ok _ -> Alcotest.fail "a missing symbol answered"
   | Error message ->
-      check str "the error quotes the line"
-        "\"zz\" is not on line 2, which reads: let a = 1" message
+      Alcotest.(check bool) "a rejected position does not expose the source line"
+        false (String.find_first ~sub:"let a = 1" message <> None)
+
+let test_unique_literal_line () =
+  List.iter
+    (fun (text, symbol, expected) ->
+      Alcotest.(check (option int)) "one unambiguous literal location" expected
+        (Lsp_position.unique_literal_line ~text ~symbol))
+    [ "x", "x", Some 1
+    ; "🙂\r\n\r\nlet ( +. ) = add", "+.", Some 3
+    ; "(* 주석 *)\n\n마지막", "마지막", Some 3
+    ; "no match", "missing", None
+    ; "same\nsame", "same", None
+    ; "aaa", "aa", None
+    ; "text", "", None
+    ; "a\nb", "a\nb", None
+    ; "\255\nx", "x", None
+    ; "é", "\169", None
+    ]
 
 (* The line comes from the bytes the server is given, wherever they were
    read; the host reader is one of the places they come from. *)
@@ -103,6 +123,8 @@ let () =
             test_columns_finds_every_start;
           Alcotest.test_case "column_of picks the occurrence" `Quick
             test_column_of_picks_the_occurrence;
+          Alcotest.test_case "a candidate requires one literal match" `Quick
+            test_unique_literal_line;
           Alcotest.test_case "the line comes from the document" `Quick
             test_the_line_comes_from_the_document_the_server_is_given;
           Alcotest.test_case "Unicode columns use protocol units" `Quick

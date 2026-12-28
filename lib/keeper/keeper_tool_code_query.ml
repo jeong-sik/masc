@@ -54,18 +54,16 @@ let required_string args key =
 
 (* [Grep] and [Read] number lines from 1 and so does this tool; LSP numbers
    from 0. The conversion is here so the Keeper never has to hold both. *)
-let required_one_based args key =
+let position_number ?default args key =
   match Json_util.get_int args key with
-  | Some value when value >= 1 -> Ok (value - 1)
-  | Some value -> Error (Printf.sprintf "%s is counted from 1, got %d" key value)
-  | None -> Error (Printf.sprintf "%s is required" key)
-;;
-
-let optional_occurrence args =
-  match Json_util.get_int args "occurrence" with
-  | None -> Ok 1
   | Some value when value >= 1 -> Ok value
-  | Some value -> Error (Printf.sprintf "occurrence is counted from 1, got %d" value)
+  | Some value -> Error (Printf.sprintf "%s is counted from 1, got %d" key value)
+  | None ->
+    (match Json_util.assoc_member_opt key args, default with
+     | Some _, _ -> Error (Printf.sprintf "%s must be a whole number" key)
+     | None, Some n -> Ok n
+     | None, None ->
+       Error (Printf.sprintf "%s is required. Use the 1-based line from Grep." key))
 ;;
 
 (* The outline is asked of a whole file; the other three of a name on a
@@ -85,10 +83,10 @@ let asked_of args =
   let* raw = required_string args "question" in
   match Lsp_questions.question_of_string raw with
   | Some question ->
-    let* line_index = required_one_based args "line" in
+    let* line = position_number args "line" in
     let* symbol = required_string args "symbol" in
-    let* occurrence = optional_occurrence args in
-    Ok (At_name { question; line_index; symbol; occurrence })
+    let* occurrence = position_number ~default:1 args "occurrence" in
+    Ok (At_name { question; line_index = line - 1; symbol; occurrence })
   | None when String.equal raw symbols_question -> Ok Outline
   | None ->
     Error
@@ -234,6 +232,18 @@ type prepared =
   ; server : Document.server
   }
 
+(* Only the caller can choose another position. The next question must
+   reopen the file and pass the same checks and Gate as any other call. *)
+let position_refusal ~text ~symbol message =
+  match Lsp_position.unique_literal_line ~text ~symbol with
+  | None -> caller (message ^ ". Check the current spelling and line with Grep.")
+  | Some line ->
+    let hint = Printf.sprintf ". One literal match on line %d. Verify it before retrying." line in
+    { (caller (message ^ hint)) with
+      fields =
+        [ "literal_candidate", `Assoc [ "line", `Int line; "occurrence", `Int 1 ] ] }
+;;
+
 (* Everything the question needs, read on the sandbox side before the
    session holds the endpoint lease (D3). The refusals name the path the
    Keeper gave. *)
@@ -282,35 +292,32 @@ let prepare
          (document_refusal ~meta ~language:request.language ~raw_path:request.raw_path)
   in
   let document = observed.Document.document in
+  let* root, reference_index, server =
+    match observed.Document.project with
+    | Document.Project { root; reference_index; server } -> Ok (root, reference_index, server)
+    | Document.No_project { markers } ->
+      Error (caller (Lsp_position.not_in_a_project ~path:request.raw_path ~markers))
+  in
   let* lsp_request =
     match request.asked with
     | Outline -> Ok Lsp_questions.Outline
     | At_name { question; line_index; symbol; occurrence } ->
+      let refusal = position_refusal ~text:document.text ~symbol in
       let* line =
         Lsp_position.line_of_document
           { document with Lsp_questions.path = request.raw_path }
           ~line_index
-        |> Result.map_error caller
+        |> Result.map_error refusal
       in
       let* character =
         Lsp_position.column_of ~line ~symbol ~occurrence ~line_number:(line_index + 1)
+        |> Result.map_error refusal
+      in
+      let* () =
+        Lsp_questions.reference_index_answer ~question reference_index
         |> Result.map_error caller
       in
       Ok (Lsp_questions.At { question; line = line_index; character })
-  in
-  let* root, server =
-    match observed.Document.project with
-    | Document.Project { root; reference_index; server } ->
-      let* () =
-        match lsp_request with
-        | Lsp_questions.At { question; _ } ->
-          Lsp_questions.reference_index_answer ~question reference_index
-          |> Result.map_error caller
-        | Lsp_questions.Outline -> Ok ()
-      in
-      Ok (root, server)
-    | Document.No_project { markers } ->
-      Error (caller (Lsp_position.not_in_a_project ~path:request.raw_path ~markers))
   in
   Ok { keeper_root; document; root; lsp_request; server }
 ;;

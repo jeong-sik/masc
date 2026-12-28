@@ -1,35 +1,37 @@
 name = "keeper_code_query"
 domain = "files"
 description = """
-Ask the language server about a symbol: definition, type/docs, or references. Or ask for a file's outline: its symbols with their kinds and lines.
-
-Grep finds text; this tool answers about the symbol that text names. For definition, hover and references, give it the file and the line the symbol appears on, found with Grep; symbols takes the file alone. Answers reflect the compiler index."""
+Ask the project language server. Use symbols with path alone for an outline.
+For definition, hover or references include path, line and symbol from the \
+same file. Verify any literal_candidate in a refusal before asking again."""
 
 [[params]]
 name = "question"
 type = "string"
 enum = ["definition", "hover", "references", "symbols"]
 required = true
-description = "Query type: definition for where defined, hover for type and docs, references for usages across project, symbols for the file's outline (takes only path)."
+description = "Definition, type/docs (hover), indexed references or file outline (symbols)."
 
 [[params]]
 name = "path"
 type = "string"
 role = "path"
 required = true
-description = "File path within the keeper workspace to query."
+description = "Project file in your own Keeper workspace. Include the checkout directory when using a relative path."
 
 [[params]]
 name = "line"
 type = "integer"
-description = "1-based line number where the symbol appears. Required for definition, hover and references."
+minimum = 1
+description = "1-based line from Grep. Required except for symbols."
 
 [[params]]
 name = "symbol"
 type = "string"
-description = "Literal symbol name on that line (e.g. function or variable name). Required for definition, hover and references."
+description = "Literal name on that line. Required except for symbols."
 
 [[params]]
 name = "occurrence"
 type = "integer"
-description = "1-based occurrence index if the symbol appears multiple times on the line. Defaults to 1."
+minimum = 1
+description = "1-based match of the literal on this line. Defaults to 1."

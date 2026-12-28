@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { currentAdmin, operatorResult } from './addon-operator'
@@ -18,7 +19,7 @@ export async function replanOperation(epoch: number, request: FollowUpRequest, o
     mode: 'invoke', arguments: { tool: replanKind, arguments: {
       operation, request_id, run, expected_seq, ...(operation === 'request' && { note, confirm }),
     } },
-  })
+  }, DEFAULT_POST_TIMEOUT_MS)
   if (!result) return 'unverified'
   if (!result.ok) {
     const { status } = result.error

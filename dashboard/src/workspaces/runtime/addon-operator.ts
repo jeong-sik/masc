@@ -21,9 +21,10 @@ export async function callOperator(
  * can only be inspected, so callers making a decision need the HTTP status. */
 export async function operatorResult(
   epoch: number, signal: AbortSignal, address: OperatorAddress, body: Record<string, unknown>,
+  timeoutMs = 0,
 ) {
   if (signal.aborted || !currentAdmin(epoch)) return null
-  const result = await apiMutate<unknown>('POST', port, { ...body, ...address }, { signal, cache: 'no-store' })
+  const result = await apiMutate<unknown>('POST', port, { ...body, ...address }, { signal, cache: 'no-store', timeoutMs })
   return !signal.aborted && currentAdmin(epoch) ? result : null
 }
 

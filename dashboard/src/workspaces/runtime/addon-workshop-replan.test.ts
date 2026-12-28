@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -179,6 +180,29 @@ it('discards a private response after cancellation and revocation of administrat
   expect(screen.queryByDisplayValue(saved)).toBeNull()
   expect(screen.queryByRole('button', { name: label })).toBeNull()
   expect(calls.every(c => c.args.operation === 'plan_opinion')).toBe(true)
+})
+
+it('looks up the same receipt if a successful response never finishes sending its body', async () => {
+  const stalled = Response.json({})
+  const reading = vi.spyOn(stalled, 'json').mockImplementation(() => new Promise<never>(() => {}))
+  server(({ args }) => args.operation === 'plan_opinion' ? opinion()
+    : args.operation === 'request' ? stalled : confirmation(args))
+  render(workshop())
+  open()
+  await editor()
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(button(confirm))
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS - 1) })
+    expect(reading).toHaveBeenCalledTimes(1)
+    expect(calls.map(c => c.args.operation)).toEqual(['plan_opinion', 'request'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  } finally {
+    vi.useRealTimers()
+  }
+  await screen.findByText(/요청이 반영됐습니다/)
+  expect(calls).toHaveLength(3)
+  expect(calls[2]!.args).toEqual({ operation: 'receipt', request_id: calls[1]!.args.request_id, run: 'r1', expected_seq: 17 })
 })
 
 it('recovers an uncertain outcome by its private receipt without sending the note again', async () => {

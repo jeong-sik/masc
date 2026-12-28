@@ -138,7 +138,8 @@ export function PromptsTab({ title, linkedPrompt }: { readonly title: ReactNode;
   const [onlyOverrides, setOnlyOverrides] = useState(false)
   const [onlyAttention, setOnlyAttention] = useState(false)
   // A missing linked prompt must never open the first unrelated editor.
-  const [pickedKey, setPickedKey] = useState<string | null>(linkedPrompt?.trim() || null)
+  const linkedKey = linkedPrompt?.trim() || null
+  const [pickedKey, setPickedKey] = useState<string | null>(linkedKey)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
@@ -351,6 +352,7 @@ export function PromptsTab({ title, linkedPrompt }: { readonly title: ReactNode;
           detail=${detail}
           hasSelection=${selected !== null}
           selectionKey=${selectedKey}
+          linkedKey=${linkedKey}
           emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
         />
       </div>

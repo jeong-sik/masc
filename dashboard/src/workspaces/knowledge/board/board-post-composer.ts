@@ -49,6 +49,7 @@ export function BoardPostComposer(props: {
   readonly openedAt: string | null
   readonly picked: string
   readonly destinations: string
+  readonly onOpen: () => void
   readonly onClose: () => void
   /** The Board has the post, or may have it. */
   readonly onPosted: () => void
@@ -60,7 +61,15 @@ export function BoardPostComposer(props: {
   const [failure, setFailure] = useState<string | null>(null)
   const pending = useRef(false)
   const form = useRef<HTMLFormElement>(null)
-  if (props.openedAt === null) return null
+  if (props.openedAt === null) {
+    if (direct.sending) return html`<div className="kn-notice" role="status">게시 결과를 기다리고 있습니다.</div>`
+    if (!direct.recoveries.length) return null
+    return html`
+      <button type="button" className="btn-ghost" onClick=${props.onOpen}>
+        이전 글 전송 결과 확인 (${direct.recoveries.length}건)
+      </button>
+    `
+  }
   const initial: Draft = { readers: workspace, title: '', destination: { source: 'filter', hearth: props.openedAt }, body: '' }
   // Erasing everything releases only an inherited destination. Choosing a
   // destination (even an empty one) is an edit in its own right.
@@ -168,21 +177,16 @@ export function BoardPostComposer(props: {
         default: {
           const unnamed: '%other' = answer.__typename
           void unnamed
-          return uncertain('화면을 새로고침하세요.')
+          return uncertain(attempt ? '이 탭을 닫기 전에 전송 결과를 확인하세요.' : '화면을 새로고침하세요.')
         }
       }
     }
-    const onError = (error: Error) => uncertain(error.message)
     if (attempt) {
-      direct.commit({
-        variables: { input: attempt },
-        onError,
-        onCompleted: (data, errors) => finish(data.createDirectBoardPost, errors?.[0]?.message),
-      })
+      direct.send(attempt, finish, uncertain)
     } else {
       commit({
         variables: { input: { ...fields, attachmentIds: files.ids } },
-        onError,
+        onError: error => uncertain(error.message),
         onCompleted: (data, errors) => finish(data.createBoardPost, errors?.[0]?.message),
       })
     }
@@ -195,6 +199,7 @@ export function BoardPostComposer(props: {
   return html`
     <form ref=${form} aria-label="새 게시글 작성" className="kn-section kn-inset" onSubmit=${submit}>
       <h2 className="kn-section-title">새 게시글 작성</h2>
+      <${PreviousDirectPosts} entries=${direct.recoveries} current=${recovery} busy=${sending} check=${send} />
       <input
         type="text"
         className="kn-input"
@@ -292,7 +297,6 @@ export function BoardPostComposer(props: {
           props.onClose()
         }}>취소</button>
       </div>
-      <${PreviousDirectPosts} entries=${direct.recoveries} current=${recovery} busy=${sending} check=${send} />
     </form>
   `
 }

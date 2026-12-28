@@ -125,6 +125,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  // End the writer's session even if it was the first one in this test.
+  bumpSessionEpoch()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resetRelayEnvironmentForTest()
@@ -2029,11 +2031,12 @@ describe('a new post', () => {
   const shortcut = () => fireEvent.keyDown(body(), { key: 'Enter', ctrlKey: true })
 
   async function composeDirect() {
-    await compose()
+    const view = await compose()
     press(list().getByRole('radio', { name: '지정한 수신자' }))
     write(title(), 'For @a-team')
     write(body(), '@bob review these counts')
     board.directRecipients = ['alice', 'bob']
+    return view
   }
 
   const roster = 'PersonalKeepersWireListQuery'
@@ -2282,6 +2285,127 @@ describe('a new post', () => {
     expect(list().getByText(/@bob, @carol/)).toBeTruthy()
     expect(board.variablesOf(direct)).toHaveLength(1)
     expect(board.variablesOf(creation)).toEqual([])
+  })
+
+  const asksBeforeLeaving = () => {
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    return leave.defaultPrevented
+  }
+
+  async function returnToBoard(open: 'new' | 'unresolved' = 'new') {
+    resetRouterForTests('/knowledge/board')
+    const view = renderInShell(html`<${RoutedScreen} screen=${BoardTab} />`)
+    await list().findByRole('button', { name: /새 글/ })
+    if (open === 'unresolved') {
+      expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+      press(await list().findByRole('button', { name: /이전 글 전송 결과 확인/ }))
+    } else openForm()
+    return view
+  }
+
+  it.each(['before', 'after'] as const)('leaves the Board %s a lost Direct reply and recovers only the original post', async when => {
+    const view = await composeDirect()
+    let release = () => {}
+    const held = new Promise<void>(resolve => { release = resolve })
+    board.instead.set(direct, async answer => {
+      answer()
+      await held
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(board.posts).toHaveLength(2))
+    const id = submissionId(0)
+    const saved = board.posts[0]
+    if (when === 'after') {
+      release()
+      await recover()
+    }
+    view.unmount()
+    const back = await returnToBoard(when === 'after' ? 'unresolved' : 'new')
+    if (when === 'before') {
+      expect(asksBeforeLeaving()).toBe(true)
+      write(title(), 'For @a-team')
+      write(body(), '@bob review these counts')
+      shortcut()
+      release()
+    }
+    await list().findByRole('region', { name: '이전 글 전송 확인' })
+    expect(asksBeforeLeaving()).toBe(true)
+    expect(board.variablesOf(creation)).toEqual([])
+    expect(board.variablesOf(direct)).toHaveLength(1)
+    board.instead.delete(direct)
+    press(list().getByRole('radio', { name: '지정한 수신자' }))
+    write(title(), 'For @a-team')
+    write(body(), '@bob review these counts')
+    shortcut()
+    press(await recover())
+    await waitFor(() => expect(asksBeforeLeaving()).toBe(false))
+    expect(board.variablesOf(direct)).toEqual(['PUBLISH', 'RECOVER'].map(mode => ({
+      input: { title: 'For @a-team', body: '@bob review these counts', hearth: null,
+        confirmedTargets: ['alice', 'bob'], submission: { id, mode } },
+    })))
+    expect(board.variablesOf(preview)).toHaveLength(1)
+    expect(board.posts).toHaveLength(2)
+    expect(board.posts[0]).toBe(saved)
+    back.unmount()
+    await returnToBoard()
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+  })
+
+  it('retires an unresolved send when the session changes away from the Board', async () => {
+    const view = await composeDirect()
+    board.instead.set(direct, failing)
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    view.unmount()
+    expect(asksBeforeLeaving()).toBe(true)
+    act(() => { bumpSessionEpoch() })
+    expect(asksBeforeLeaving()).toBe(false)
+    await returnToBoard()
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+    expect(board.variablesOf(direct)).toHaveLength(1)
+  })
+
+  it('lets a successful send settle after navigation without closing the new draft', async () => {
+    const view = await composeDirect()
+    const release = hold(direct)
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(1))
+    view.unmount()
+    await returnToBoard()
+    write(title(), 'A different post')
+    expect(asksBeforeLeaving()).toBe(true)
+    await release()
+    await waitFor(() => expect(asksBeforeLeaving()).toBe(false))
+    expect(board.posts).toHaveLength(2)
+    expect(title().value).toBe('A different post')
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+  })
+
+  it('drops unresolved sends when the Board refuses the same signed-in reader', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    await composeDirect()
+    board.instead.set(direct, failing)
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    expect(asksBeforeLeaving()).toBe(true)
+    keepReader(reader)
+    board.instead.set('BoardListQuery', denied)
+    announce('p-2')
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(asksBeforeLeaving()).toBe(false)
+    board.instead.delete('BoardListQuery')
+    press(retry)
+    await screen.findByText('Body of p-1')
+    openForm()
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+    expect(board.variablesOf(direct)).toHaveLength(1)
   })
 
   it('checks the original Direct send after losing its reply and reopening the form', async () => {

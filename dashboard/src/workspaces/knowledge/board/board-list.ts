@@ -120,6 +120,7 @@ export function BoardList(props: BoardListProps) {
             onFilter({ hearth })
           }} />
         <${BoardPostComposer} openedAt=${openedAt} picked=${filters.hearth} destinations=${destinations}
+          onOpen=${() => setOpenedAt(filters.hearth)}
           onClose=${() => setOpenedAt(null)} onPosted=${() => void list.reread('press')} />
       `}
       ${queryRef && html`<${Posts} queryRef=${queryRef} list=${list} openPostId=${props.openPostId} onOpen=${props.onOpen} />`}

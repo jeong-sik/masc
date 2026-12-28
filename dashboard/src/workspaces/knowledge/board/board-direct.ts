@@ -1,8 +1,10 @@
+import { batch, signal } from '@preact/signals-react'
 import { useState } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardDirectCreateMutation } from '../../../__generated__/BoardDirectCreateMutation.graphql'
 import type { BoardDirectRecipientsQuery } from '../../../__generated__/BoardDirectRecipientsQuery.graphql'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
+import { holdUnsaved } from '../../../core/unsaved'
 import { html } from '../../../lib/html'
 import { uuidV7 } from '../../../lib/uuid'
 
@@ -50,30 +52,70 @@ export function firstSend(draft: Draft, confirmedTargets: readonly string[]): At
   return { ...draft, confirmedTargets, submission: { id: uuidV7(), mode: 'PUBLISH' } }
 }
 
-// The Board is remounted when the account changes. Closing the form, losing
-// another reply or retyping the same draft must not authorize another write.
 export interface Recovery {
   readonly input: Attempt<'RECOVER'>
   readonly refused: boolean
 }
 
+// Leaving the Board unmounts the composer while Relay can still be waiting
+// for the server. Keep that send and its unresolved replies in this tab only.
+const inFlight = signal<Attempt | null>(null)
+const unresolved = signal<readonly Recovery[]>([])
+
+export function forgetDirectPosts() {
+  batch(() => {
+    inFlight.value = null
+    unresolved.value = []
+  })
+}
+
+holdUnsaved({
+  isHeld: () => inFlight.peek() !== null || unresolved.peek().length > 0,
+  forget: forgetDirectPosts,
+})
+
 export function useDirectPost() {
-  const [commit, sending] = useMutation<BoardDirectCreateMutation>(publish)
-  const [recoveries, setRecoveries] = useState<readonly Recovery[]>([])
+  const [commit] = useMutation<BoardDirectCreateMutation>(publish)
+  const sending = inFlight.value !== null
+  const recoveries = unresolved.value
+  const send = (
+    input: Attempt,
+    finish: (result: BoardDirectCreateMutation['response']['createDirectBoardPost'], error?: string) => void,
+    uncertain: (detail: string) => void,
+  ) => {
+    inFlight.value = input
+    const settle = (answer: () => void) => {
+      if (inFlight.peek() !== input) return
+      batch(() => {
+        inFlight.value = null
+        answer()
+      })
+    }
+    try {
+      commit({
+        variables: { input },
+        onCompleted: (data, errors) => settle(() => finish(data.createDirectBoardPost, errors?.[0]?.message)),
+        onError: error => settle(() => uncertain(error.message)),
+        onUnsubscribe: () => settle(() => uncertain('답을 기다리던 연결이 끊겼습니다.')),
+      })
+    } catch (error) {
+      if (inFlight.peek() !== input) throw error
+      settle(() => uncertain(error instanceof Error ? error.message : '전송 결과를 확인하세요.'))
+    }
+  }
   const recoveryFor = ({ title, body, hearth }: Draft) =>
     recoveries.find(({ input }) => input.title === title && input.body === body && input.hearth === hearth) ?? null
   const remember = (input: Attempt, refused: boolean) => {
     const id = input.submission.id
     const recovery: Recovery = { input: { ...input, submission: { id, mode: 'RECOVER' } }, refused }
-    setRecoveries(previous => {
-      const existing = previous.find(entry => entry.input.submission.id === id)
-      return existing
-        ? previous.map(entry => entry === existing ? recovery : entry)
-        : [...previous, recovery]
-    })
+    const previous = unresolved.peek()
+    const existing = previous.find(entry => entry.input.submission.id === id)
+    unresolved.value = existing
+      ? previous.map(entry => entry === existing ? recovery : entry)
+      : [...previous, recovery]
   }
   const forget = (id: string) => {
-    setRecoveries(previous => previous.filter(entry => entry.input.submission.id !== id))
+    unresolved.value = unresolved.peek().filter(entry => entry.input.submission.id !== id)
   }
   const [checking, setChecking] = useState(false)
   // A spelling can now belong to a different Keeper. Always ask the server.
@@ -88,7 +130,7 @@ export function useDirectPost() {
       setChecking(false)
     }
   }
-  return { commit, sending, preview, checking, recoveries, recoveryFor, remember, forget }
+  return { send, sending, preview, checking, recoveries, recoveryFor, remember, forget }
 }
 
 export function PreviousDirectPosts({ entries, current, busy, check }: {

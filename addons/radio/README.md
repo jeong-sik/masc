@@ -846,6 +846,8 @@ Under **Layers** (레이어), try turning off **Background** and turning on
 **Light wave**. You will see a ribbon behind the current title. The receiver
 keeps the previous picture until you choose **Apply layers** (레이어 적용).
 If you also changed the scene, the switch button applies both changes together.
+The first JPEG sent after you apply the change uses the new layers. A frame
+already sent may still be on its way to a receiver.
 
 | Layer | What it draws |
 | --- | --- |
@@ -864,6 +866,8 @@ Each painter draws into a saved canvas state. The optional
 [wave](site/studio_wave.mjs) loads separately. Without it, the other
 controls still work. A window that explicitly requested the wave offers a
 retry if the import fails. It never silently adds missing credits.
+With the background off, no scene needs to match the current segment.
+The program window then opens without downloading the scene director.
 
 ### Dock automatic scenes
 

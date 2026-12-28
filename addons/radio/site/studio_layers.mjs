@@ -39,6 +39,7 @@ export const plain = selection([background]);
 
 export async function withWave() {
   const { drawWave } = await import("./wave.mjs");
+  if (typeof drawWave !== "function") throw new TypeError("Missing wave painter");
   const wave = Object.freeze({
     id: "wave",
     label: t => t("Light wave", "빛 물결"),
@@ -63,6 +64,16 @@ export async function screenLayers(query) {
   const catalog = ids.includes("wave") ? await withWave() : defaults.layers;
   const layers = catalog.filter(layer => ids.includes(layer.id));
   return layers.length === ids.length ? selection(layers) : null;
+}
+
+// Only the background depends on a scene. Other layers still have the
+// station clock and public labels when there is no matching automatic cue.
+export function paintChoice(ctx, frame, { source, mix }, reducedMotion, t) {
+  if (!mix.layers.length) return null;
+  const scene = mix.background ? source.select(frame, t) : null;
+  if (mix.background && !scene) return null;
+  paintFrame(ctx, scene, frame, mix, reducedMotion, t);
+  return scene ? scene.label : t("Background off", "배경 끔");
 }
 
 export function paintFrame(ctx, scene, frame, mix, reducedMotion, t) {

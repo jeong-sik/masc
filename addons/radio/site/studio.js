@@ -1,5 +1,5 @@
 import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
-import { paintFrame } from "./layers.mjs";
+import { paintChoice } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
 
 (() => {
@@ -40,23 +40,21 @@ import { scenePicker } from "./sources.mjs";
     lastPreview = now;
     const frame = clock?.at(now);
     if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
-    let scene = null;
-    const { source, mix } = picker.current;
-    if (frame && mix.layers.length && !failedPreview) {
+    let label = null;
+    const { mix } = picker.current;
+    if (frame && !failedPreview) {
       try {
-        scene = source.select(frame);
-        if (scene) paintFrame(preview, scene, frame, mix, motion.matches, t);
+        label = paintChoice(preview, frame, picker.current, motion.matches, t);
       } catch {
         failedPreview = true;
-        scene = null;
       }
     }
-    if (!scene) clearPicture(preview);
-    picker.describe(scene);
+    if (!label) clearPicture(preview);
+    picker.describe(label);
     $("empty-layers").hidden = mix.layers.length > 0;
-    $("preview-error").hidden = !frame || !!scene || !mix.layers.length;
-    if (previewReady !== !!scene) {
-      previewReady = !!scene;
+    $("preview-error").hidden = !frame || !!label || !mix.layers.length;
+    if (previewReady !== !!label) {
+      previewReady = !!label;
       clip.ready(previewReady);
       controls();
     }
@@ -64,16 +62,15 @@ import { scenePicker } from "./sources.mjs";
 
   function sendPicture(choice, now) {
     const frame = clock.at(now);
-    let scene;
+    let sceneLabel;
     try {
-      scene = choice.source.select(frame);
-      if (!scene) return false;
-      paintFrame(output, scene, frame, choice.mix, motion.matches, t);
+      sceneLabel = paintChoice(output, frame, choice, motion.matches, t);
+      if (!sceneLabel) return false;
     } catch {
       return false;
     }
     const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
-    const label = choice.mix.background ? mode + " · " + scene.label : mode + t(" · Background off", " · 배경 끔");
+    const label = mode + " · " + sceneLabel;
     if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
     const layers = choice.mix.layers.map(layer => layer.label(t)).join(" · ");
     if ($("sending-layers").textContent !== layers) $("sending-layers").textContent = layers;
@@ -211,7 +208,7 @@ import { scenePicker } from "./sources.mjs";
     }
     deadline();
     socket.onclose = event => { if (signal === session) stop(failure(event.code)); };
-    socket.onmessage = event => {
+    socket.onmessage = async event => {
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
@@ -227,21 +224,27 @@ import { scenePicker } from "./sources.mjs";
           $("elapsed").textContent = seconds(now - session.started);
         }
         deadline();
-        if (!sendPicture(session.scene, now)) {
-          stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
-          return;
-        }
-        output.canvas.toBlob(blob => {
+        // A take can happen while the browser encodes a JPEG. Repaint for
+        // the same request so the next send never carries the old selection.
+        while (signal === session) {
+          const choice = session.scene;
+          if (!sendPicture(choice, performance.now())) {
+            stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
+            return;
+          }
+          const blob = await new Promise(resolve => output.canvas.toBlob(resolve, "image/jpeg", jpegQuality));
           if (signal !== session || socket.readyState !== WebSocket.OPEN) return;
+          if (choice !== session.scene) continue;
           if (blob?.type !== "image/jpeg") {
             stop(t("Could not export the frame.", "화면을 영상으로 바꾸지 못했어요."));
             return;
           }
           requestedAt = performance.now();
           socket.send(blob);
-        }, "image/jpeg", jpegQuality);
+          return;
+        }
       } catch {
-        stop(failure());
+        if (signal === session) stop(failure());
       }
     };
   }

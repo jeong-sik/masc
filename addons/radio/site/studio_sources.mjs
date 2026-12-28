@@ -1,5 +1,11 @@
 import { defaults, paintFrame, plain, toggleLayer, withWave } from "./layers.mjs";
 
+export async function automaticSource() {
+  const { direct } = await import("./auto/director.mjs");
+  if (typeof direct !== "function") throw new TypeError("Missing scene director");
+  return Object.freeze({ select: direct });
+}
+
 function layerButton(layer, t) {
   const button = document.createElement("button");
   button.type = "button";
@@ -40,7 +46,8 @@ export function scenePicker(t, changed) {
   const switches = new Map();
 
   function updateLink() {
-    if (!channel || !current.mix.layers.length) {
+    screen.hidden = !available || (current.mix.background && !automatic);
+    if (screen.hidden || !channel || !current.mix.layers.length) {
       screen.removeAttribute("href");
       screen.setAttribute("aria-disabled", "true");
       return;
@@ -92,14 +99,15 @@ export function scenePicker(t, changed) {
       slot.hidden = true;
       if (current.source === automatic) choose(fixed);
       automatic = null;
+      updateLink();
       return;
     }
     try {
-      const { direct } = await import("./auto/director.mjs");
+      const source = await automaticSource();
       if (!available) return;
-      automatic = { select: frame => direct(frame, t) };
+      automatic = source;
       toggle.disabled = false;
-      screen.hidden = false;
+      updateLink();
       slot.hidden = false;
       changed();
     } catch {
@@ -107,16 +115,15 @@ export function scenePicker(t, changed) {
       if (!available) return;
       summary.textContent = t("Could not load auto scenes. Reload to retry.", "자동 연출을 불러오지 못했어요. 새로고침해 주세요.");
       toggle.disabled = true;
-      screen.hidden = true;
+      updateLink();
       slot.hidden = false;
     }
   }
 
-  function describe(scene) {
+  function describe(sceneLabel) {
     if (!automatic) return;
-    const label = !scene ? t("No scene", "장면 없음")
-      : !current.mix.background ? t("Background off", "배경 끔")
-      : current.source === automatic ? scene.label : t("Manual preview", "수동 미리보기");
+    const label = !sceneLabel ? t("No scene", "장면 없음")
+      : current.mix.background && current.source !== automatic ? t("Manual preview", "수동 미리보기") : sceneLabel;
     if (summary.textContent !== label) summary.textContent = label;
   }
 

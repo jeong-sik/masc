@@ -89,9 +89,11 @@ class Services:
             ]}
         if where.path == "/ws/2/release-group":
             start = int(query["offset"])
-            return {"release-group-count": len(self.releases), "release-groups": [
-                {"title": title, "primary-type": kind, "secondary-types": extra, "first-release-date": date}
-                for title, kind, extra, date in self.releases[start:start + int(query["limit"])]]}
+            window = self.releases[start:start + int(query["limit"])]
+            return {"release-group-count": len(self.releases), "release-group-offset": start, "release-groups": [
+                {"id": f"00000000-0000-0000-0000-{index:012x}", "title": title,
+                 "primary-type": kind, "secondary-types": extra, "first-release-date": date}
+                for index, (title, kind, extra, date) in enumerate(window, start)]}
         if where.hostname == "www.wikidata.org":
             wanted, entity = query["sitefilter"].split("|"), query["ids"]
             titles = self.languages if entity == ENTITY else self.song_languages
@@ -268,10 +270,63 @@ class SongNotesLookupTests(unittest.TestCase):
         self.services.releases = [("One", "Album", [], "1990")] * (page * song_sources.MAX_ALBUM_PAGES + 1)
         self.assertEqual(song_sources.albums(self.services, ARTIST), [])
 
+    def test_only_distinct_release_groups_count_toward_a_complete_catalogue(self) -> None:
+        first = {"id": ARTIST, "title": "Same", "primary-type": "Album", "first-release-date": "2010"}
+        second = {**first, "id": WORK, "first-release-date": "2009"}
+
+        def collect(last: dict[str, object]) -> list[dict[str, str | int]]:
+            def fetch(url: str) -> dict[str, object]:
+                offset = parse_qs(urlsplit(url).query)["offset"]
+                if offset == ["0"]:
+                    return {"release-group-count": 2, "release-group-offset": 0, "release-groups": [first]}
+                self.assertEqual(offset, ["1"])
+                return last
+
+            return song_sources.albums(fetch, ARTIST)
+
+        complete: dict[str, object] = {"release-group-count": 2, "release-group-offset": 1, "release-groups": [second]}
+        expected = [{"title": "Same", "year": 2009}, {"title": "Same", "year": 2010}]
+        self.assertEqual(collect(complete), expected)
+        self.assertEqual(collect({**complete, "release-group-offset": None}), expected)
+        self.assertEqual(collect({k: v for k, v in complete.items() if k != "release-group-offset"}), expected)
+        for reason, change in (
+            ("repeated id with a different title", {"release-groups": [{**first, "title": "New title"}]}),
+            ("missing id", {"release-groups": [{k: v for k, v in second.items() if k != "id"}]}),
+            ("invalid id", {"release-groups": [{**second, "id": "invalid"}]}),
+            ("repeated offset", {"release-group-offset": 0}),
+            ("count decreased", {"release-group-count": 1}),
+            ("count increased", {"release-group-count": 3}),
+            ("long final page", {"release-groups": [second, {**first, "id": "a" * 8 + ARTIST[8:]}]}),
+            ("no progress", {"release-groups": []}),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(collect({**complete, **change}), [])
+        for malformed in ({"release-group-count": "2"}, {"release-group-offset": False},
+                          {"release-groups": [None]}, {"release-groups": [{**second, "title": None}]}):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                collect({**complete, **malformed})
+
     def test_the_opening_ends_with_a_whole_sentence(self):
         self.assertEqual(song_sources.opening("One.  Two.\nThree.", 40), "One. Two.")
         self.assertEqual(song_sources.opening("One is short. Two is much longer than that.", 20), "One is short.")
         self.assertEqual(song_sources.opening("No full stop anywhere in this line", 14), "No full stop…")
+
+    def test_an_unbroken_word_leaves_room_for_the_ellipsis(self) -> None:
+        limit = song_sources.ABOUT_LETTERS
+        self.assertEqual(song_sources.opening("한" * limit), "한" * limit)
+        self.assertEqual(song_sources.opening("한" * (limit + 1)), "한" * (limit - 1) + "…")
+        self.assertEqual(song_sources.opening("가나다", 1), "…")
+        self.assertEqual(song_sources.opening("가나다", 0), "")
+        size = song_sources.SECTION_LETTERS
+        body = "가" * (size + 1)
+        chapters = song_sources.ARTICLE_LETTERS // size
+        rest = song_sources.ARTICLE_LETTERS % size
+        text = "".join(f"== Part {n} ==\n{body}\n" for n in range(chapters))
+        found = song_sources.sections(text + "== Last ==\n" + "나" * rest + "\n== More ==\n다")
+        self.assertEqual(found["left_out"], ["More"])
+        self.assertEqual(found["sections"][0]["text"], "가" * (size - 1) + "…")
+        self.assertFalse(found["sections"][0]["whole"])
+        self.assertEqual(found["sections"][-1], {"heading": "Last", "text": "나" * rest, "whole": True})
 
     def test_a_busy_catalogue_is_asked_again_a_gap_apart(self):
         clock, waits, answers = [0.0], [], [None, None, {"ok": 1}]

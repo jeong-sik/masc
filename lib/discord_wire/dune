@@ -3,4 +3,4 @@
 (library
  (name discord_wire)
  (public_name masc.discord_wire)
- (libraries uucp))
+ (libraries masc.string_util uucp uuseg))

@@ -95,4 +95,50 @@ module Emoji = struct
     | None -> unicode name
 end
 
+module Text = struct
+  (* Include the first scalar beyond the budget. The last cluster of
+     that sample starts exactly where the next message should begin. *)
+  let boundary text ~from ~limit =
+    let stop = String_util.utf8_offset ~from text ~chars:limit in
+    if stop = String.length text then stop
+    else
+      let after = String_util.utf8_offset ~from:stop text ~chars:1 in
+      let sample = String.sub text from (after - from) in
+      (* Uuseg_string replaces malformed bytes. Leave them unchanged for
+         the caller's UTF-8 check, without using offsets from a repair. *)
+      if not (String.is_valid_utf_8 sample) then stop
+      else
+        let last =
+          Uuseg_string.fold_utf_8 `Grapheme_cluster (fun _ cluster -> cluster) "" sample
+        in
+        after - String.length last
+
+  let prefix ~limit text =
+    if limit <= 0 then ""
+    else
+      let stop = boundary text ~from:0 ~limit in
+      if stop = String.length text then text else String.sub text 0 stop
+
+  let chunks text ~limit =
+    let size = String.length text in
+    let next start =
+      if start = size then None
+      else
+        let stop =
+          if limit <= 0 then size else boundary text ~from:start ~limit
+        in
+        (* A single cluster can exceed a message. Make progress without
+           dropping any of its scalars. *)
+        let stop =
+          if stop = start then String_util.utf8_offset ~from:start text ~chars:limit
+          else stop
+        in
+        let part =
+          if start = 0 && stop = size then text else String.sub text start (stop - start)
+        in
+        Some (part, stop)
+    in
+    Seq.unfold next 0
+end
+
 let max_files_per_message = 10

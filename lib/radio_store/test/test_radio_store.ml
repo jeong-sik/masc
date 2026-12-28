@@ -666,6 +666,10 @@ let () =
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "presenter context", [
+        station "only the presenter can read pending requests for the channel" Radio_music_context_cases.access;
+        station "the latest question owns the dialogue across clock changes" Radio_music_context_cases.questions;
+        station "a reviewed choice expires at the first note" Radio_music_context_cases.set_aside ];
       "panel recap", [
         station "a guest sees ready replies in playout order before the current question" test_guest_playout_order;
         station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;

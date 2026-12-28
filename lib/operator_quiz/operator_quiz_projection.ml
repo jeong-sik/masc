@@ -99,7 +99,7 @@ let review_rows sessions (items : Grading.item list) =
 
 let sum = List.fold_left ( + ) 0
 
-let measures_row sessions (items : Grading.item list) zone observed_at evidence =
+let measures_row sessions (items : Grading.item list) zone observed_at =
   let* recoveries = Masc_result_list.map (fun item -> recovered item zone) items in
   let recoveries = List.filter_map Fun.id recoveries in
   let* states = Masc_result_list.map Rows.attempt_states sessions in
@@ -143,7 +143,7 @@ let measures_row sessions (items : Grading.item list) zone observed_at evidence 
           | Session.Failed _ -> List.length session.posed
           | Session.Writing | Session.Asked | Session.Answered _ | Session.Superseded _ -> 0) sessions));
       "sessions", `Int (List.length sessions) ] in
-  Ok (Row.make ~evidence Row.Measures "measures" "퀴즈 측정값" observed_at fields)
+  Ok (Row.make Row.Measures "measures" "퀴즈 측정값" observed_at fields)
 
 type export = { id : string; mime_type : string; data_base64 : string }
 type output = { rows : Row.t list; export : export option }
@@ -159,6 +159,17 @@ let output_to_json output =
     | Some export -> [ "artifacts", `List [ export_to_json export ] ]
     | None -> [] in
   `Assoc ([ "rows", `List (List.map Row.to_json output.rows); "coverage", `List [] ] @ artifacts)
+
+type backup = Packet of export | Stored of string
+
+let with_backup ~now backup output =
+  let evidence, export = match backup with
+    | Packet export -> Row.Artifact export.id, Some export
+    | Stored sha256 -> Row.Retained sha256, None in
+  let attach (row : Row.t) = match row.lane with
+    | Measures -> Row.make ~evidence:[evidence] row.lane row.subject_id row.title now row.fields
+    | Sessions | Questions | Topics | Items | Scorecard | Review -> row in
+  { rows = List.map attach output.rows; export }
 
 let observation ?scopes ?grant_scopes ?grade_delivery ~zone ~now ?export sessions =
   (* Items and topics come from answered sessions only: a question still
@@ -180,10 +191,10 @@ let observation ?scopes ?grant_scopes ?grade_delivery ~zone ~now ?export session
   let rows = session_rows @ List.concat question_rows @ topic_rows @ item_rows @ scorecard @ review in
   (* Without an export the row times come from the log, so an observation
      with nothing new gives the same rows. *)
-  let observed_at = match export, rows with
-    | Some _, _ | None, [] -> now
-    | None, (first : Row.t) :: rest ->
+  let observed_at = match rows with
+    | [] -> now
+    | (first : Row.t) :: rest ->
       Rows.python_max first.observed_at (List.map (fun (row : Row.t) -> row.observed_at) rest) in
-  let evidence = match export with Some export -> [ Row.Artifact export.id ] | None -> [] in
-  let* measures = measures_row sessions items zone observed_at evidence in
-  Ok { rows = rows @ [ measures ]; export }
+  let* measures = measures_row sessions items zone observed_at in
+  let output = { rows = rows @ [ measures ]; export = None } in
+  Ok (match export with None -> output | Some data -> with_backup ~now (Packet data) output)

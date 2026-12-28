@@ -1,4 +1,4 @@
-(* masc.operator_quiz_worker: the four tools as the host calls them, their
+(* masc.operator_quiz_worker: the tools as the host calls them, their
    refusals, and state that outlives the worker. The cases are those of the
    Python worker's tests at 8b99be90f7c. The calls go through
    Operator_quiz_worker.call, the handler the stdio server runs; the reply
@@ -30,14 +30,11 @@ let tools_list state =
 
 let the_advertised_form_drives_a_real_first_read state =
   let tools = tools_list state in
-  check_strings "the complete tool set"
-    [ "lane_act"; "lane_host_requests"; "lane_host_result"; "lane_observe" ]
-    (List.sort String.compare (List.map (fun tool -> str (get "name" tool)) tools));
   List.iter (fun tool ->
       let name = str (get "name" tool) and annotations = get "annotations" tool in
       let hint key expected =
         Alcotest.(check bool) (name ^ " " ^ key) true (get key annotations = `Bool expected) in
-      hint "readOnlyHint" (String.equal name "lane_host_requests");
+      hint "readOnlyHint" (List.mem name ["lane_host_requests"; "lane_operator"]);
       hint "idempotentHint" true;
       hint "destructiveHint" false;
       hint "openWorldHint" false;

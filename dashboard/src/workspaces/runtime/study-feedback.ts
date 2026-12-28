@@ -1,82 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
-import { worldMemoryHash } from '../knowledge/world-memory-location'
-import type { Citation, Feedback, Fraction, StudyResults, Verdict } from './study-results'
+import { AnswerList, AnswerNote, attemptKey, verdicts } from './study-answers'
+import type { Feedback, Fraction, StudyResults } from './study-results'
 import './study.css'
 
-const verdicts: Record<Verdict, string> = {
-  correct: '✓ 맞혔어요', incorrect: '✗ 오답', skipped: '건너뜀',
-  awaiting_judgment: '채점 대기', void: '무효 · 점수 제외',
-}
-
 export const ratio = ({ n, d }: Fraction) => d === 0 ? '—' : `${n} / ${d}`
-
-/** Only workspace routes have enough identity in a pin. A source_id is not
- *  a Git remote. Keep the pinned version and quote even for a live link. */
-function sourceLink({ kind, pin }: Citation): string | null {
-  const split = pin.lastIndexOf('@')
-  const id = split > 0 ? pin.slice(0, split) : null
-  if (id === '.' || id === '..') return null
-  switch (kind) {
-    case 'world_fact': return id && worldMemoryHash({ kind: 'claim', id })
-    case 'wiki_page': return id && `#${entityPath(ROUTE.knowledgeWiki, id)}`
-    case 'artifact': {
-      const rev = pin.slice(split + 1)
-      return id && `#${entityPath(ROUTE.knowledgeArtifacts, id)}?revision=${encodeURIComponent(rev)}`
-    }
-    case 'task': return id && `#${entityPath(ROUTE.workTasks, id)}`
-    case 'goal': return id && `#${entityPath(ROUTE.workGoals, id)}`
-    case 'board_comment':
-    case 'board_post': {
-      const [post] = pin.split('/')
-      return post && post !== '.' && post !== '..' ? `#${entityPath(ROUTE.knowledgeBoard, post)}` : null
-    }
-    default: return null
-  }
-}
-
-function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLeave: () => void; practice?: string }) {
-  return html`
-    <div className="study-note">
-      <dl>
-        ${practice && html`<dt>연습 답</dt><dd>${practice}</dd>`}
-        <dt>${practice === undefined ? '내 답' : '지난 답'}</dt><dd>${entry.response}</dd>
-        ${entry.expected !== null && html`
-          <dt>채점 기준</dt>
-          <dd>${entry.expected.join(' · ')}</dd>
-        `}
-      </dl>
-      ${entry.expected === null && html`<p>${entry.verdict === 'void'
-        ? '무효 처리한 문제입니다. 출제 당시의 기준은 적용하지 않습니다.'
-        : '출제 당시의 정답과 최종 판정이 달라 원래 답과 해설을 숨겼습니다.'}</p>`}
-      ${entry.grading && html`<p role="status">${entry.grading}</p>`}
-      ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
-      ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
-      ${entry.sources.map((citation, i) => {
-        const href = sourceLink(citation)
-        return html`
-          <figure key=${i}>
-            <blockquote>${citation.quote}</blockquote>
-            <figcaption>
-              ${href
-                ? html`<a href=${href} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
-                : citation.source}
-              <code>${citation.pin}</code>
-            </figcaption>
-          </figure>
-        `
-      })}
-    </div>
-  `
-}
-
-// A later attempt or a new judgment should be studied again, even when
-// it keeps the same item id. A practice pass lives only in this view.
-function attemptKey(card: Feedback) {
-  return JSON.stringify([card.item, card.at, card.judgmentId, card.verdict])
-}
 
 // The rehearsal has no submission path. Moving on or revealing the card
 // unmounts these inputs, even with just one card left in the deck.
@@ -201,7 +130,7 @@ export function StudyTotals({ data }: { data: StudyResults }) {
   `
 }
 
-function Progress({ data, practice }: { data: StudyResults; practice: (topic: string) => void }) {
+function Progress({ data }: { data: StudyResults }) {
   const anchored = data.periods[0]
   return html`
     <section>
@@ -217,18 +146,6 @@ function Progress({ data, practice }: { data: StudyResults; practice: (topic: st
         `)}</div>
       `}
       <p>놓친 문제를 다음 날 이후에 처음 다시 풀었을 때 맞혔는지 셉니다. 아직 다시 푼 문제가 없으면 —로 표시합니다.</p>
-      ${data.topics.length > 0 && html`
-        <h3>주제별 복습</h3>
-        ${data.topics.map((topic) => html`
-          <div key=${topic.name} className="study-line study-topic-row">
-            <b>${topic.name}</b><span>${topic.attempts}번 풀고 ${topic.misses}번 놓침</span>
-            ${topic.open > 0
-              ? html`<button type="button" className="btn-ghost" aria-label=${`${topic.name} ${topic.open}개 복습`}
-                  onClick=${() => practice(topic.name)}>${topic.open}개 복습</button>`
-              : html`<span>남은 문제 없음</span>`}
-          </div>
-        `)}
-      `}
     </section>
   `
 }
@@ -236,15 +153,15 @@ function Progress({ data, practice }: { data: StudyResults; practice: (topic: st
 type PracticeStart = { readonly item: string } | { readonly topic: string } | null
 type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly from: PracticeStart }
 
-export function StudyFeedback({ data, askId, onLeave }: {
+export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready' }: {
   data: StudyResults; askId: string | null; onLeave: () => void
+  onHistory?: () => void; history?: 'ready' | 'loading' | 'failed'
 }) {
   const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
   const practice = (from: PracticeStart) => setView({ kind: 'recall', from })
   const from = view.kind === 'recall' ? view.from : null
   const topic = from && 'topic' in from ? from.topic : null
   const startAt = from && 'item' in from ? from.item : null
-  const available = new Set(data.review.map(attemptKey))
   const deck = topic === null ? data.review : data.review.filter(entry => entry.topic === topic)
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
@@ -257,6 +174,7 @@ export function StudyFeedback({ data, askId, onLeave }: {
     <button type="button" aria-pressed=${view.kind === id}
       onClick=${() => {
         if (view.kind === id) return
+        if (id === 'history') onHistory?.()
         if (id === 'recall') practice(null)
         else setView({ kind: id })
       }}>${label}</button>`
@@ -274,24 +192,13 @@ export function StudyFeedback({ data, askId, onLeave }: {
       ${topic !== null && deck.length < data.review.length && html`
         <button type="button" onClick=${() => practice(null)}>모든 주제 복습</button>`}
     </div>
-    ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
-      ${view.kind === 'history' && html`<${Progress} data=${data} practice=${(name: string) => practice({ topic: name })} />`}
-      ${answers.length === 0 && html`<p role="status">${view.kind === 'round'
-        ? '답을 기록했습니다. 이 회차의 풀이가 도착하면 여기에 표시합니다.'
-        : '아직 제출한 풀이가 없습니다.'}</p>`}
-      ${answers.map((entry) => html`
-        <details className="study-review" key=${JSON.stringify([view.kind, entry.askId, entry.id])}
-          open=${view.kind === 'round'} data-verdict=${entry.verdict}>
-          <summary>
-            <span className="study-verdict">${verdicts[entry.verdict]}</span> ${entry.topic}
-            <strong>${entry.prompt}</strong>
-          </summary>
-          <${AnswerNote} entry=${entry} onLeave=${onLeave} />
-          ${available.has(attemptKey(entry)) && html`
-            <button type="button" className="btn-ghost" onClick=${() => practice({ item: entry.item })}>이 문제부터 복습</button>
-          `}
-        </details>
-      `)}
+    ${view.kind === 'history' && history !== 'ready'
+      ? html`<p role="status">${history === 'failed' ? '전체 기록을 받지 못했습니다. 다시 읽어 주세요.' : '전체 풀이와 주제별 점수를 불러오는 중…'}</p>`
+      : view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
+      ${view.kind === 'history' && html`<${Progress} data=${data} />`}
+      <${AnswerList} key=${view.kind} answers=${answers} review=${data.review}
+        history=${view.kind === 'history' ? { topics: data.topics, practice: (topic: string) => practice({ topic }) } : null}
+        onLeave=${onLeave} practice=${(item: string) => practice({ item })} />
     `}
   `
 }

@@ -9,7 +9,7 @@ import {
   makeKeepersRosterGqlEnvelope,
 } from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
-import { render, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -3580,32 +3580,33 @@ describe('workspaces/runtime', () => {
     expect(container.textContent).not.toContain('지난 기록이 없습니다.')
   })
 
-  it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {
+  it('submits the answer for the selected Add-on question and opens the next one with a fresh draft', async () => {
+    const ask = {
+      declaration_id: 'decl-1',
+      title: 'Confirm browser workspace',
+      ask_id: 'ask-9',
+      asked_at: 1_700_000_000,
+      context: null,
+      questions: [{
+        question_id: 'q-space', header: 'Workspace', prompt: '**Workspace** name?',
+        mode: 'single', free_text: { allowed: true, hint: null }, choices: [],
+      }],
+      resolution: { state: 'open' },
+    }
+    let finishRefresh!: (response: Response) => void
+    const refreshed = new Promise<Response>(resolve => { finishRefresh = resolve })
     const postCalls: { url: string; body: Record<string, unknown> }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
-        // The tab reads the Keeper subscriptions with a POST (`operation = inspect`); that read changes nothing.
-        if (!(url === '/api/v1/lane-addons/subscriptions' && body.operation === 'inspect')) postCalls.push({ url, body })
-        return jsonResponse({ recorded: true, declaration_id: 'decl-1', ask_id: 'ask-9', answer_count: 1 })
+        if (url === '/api/v1/lane-addons/subscriptions' && body.operation === 'inspect') {
+          return jsonResponse({ source_revision: null, subscriptions: [], reader_states: [] })
+        }
+        postCalls.push({ url, body })
+        return jsonResponse({ recorded: true, declaration_id: ask.declaration_id, ask_id: ask.ask_id, answer_count: 1, told: null })
       }
-      if (url.startsWith('/api/v1/lane-addons/asks')) {
-        return jsonResponse({
-          asks: [{
-            declaration_id: 'decl-1',
-            title: 'Confirm browser workspace',
-            ask_id: 'ask-9',
-            asked_at: 1_700_000_000,
-            context: null,
-            questions: [{
-              question_id: 'q-space', header: 'Workspace', prompt: '**Workspace** name?',
-              mode: 'single', free_text: { allowed: true, hint: null }, choices: [],
-            }],
-            resolution: { state: 'open' },
-          }],
-        })
-      }
+      if (url === '/api/v1/lane-addons/asks') return postCalls.length ? refreshed : jsonResponse({ asks: [ask] })
       if (isLaneAddonsRelayUrl(url)) {
         return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
@@ -3615,28 +3616,26 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
+    const view = render(
       html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
-    const asksPanel = await vi.waitFor(() => {
-      const panel = container.querySelector('[data-testid="lane-addon-asks-panel"]')
-      expect(panel?.querySelector('textarea[aria-describedby]')).toBeInstanceOf(HTMLTextAreaElement)
-      return panel!
-    })
-    const input = asksPanel.querySelector('textarea[aria-describedby]') as HTMLTextAreaElement
+    const asksPanel = within(await view.findByTestId('lane-addon-asks-panel'))
+    const input = asksPanel.getByRole<HTMLTextAreaElement>('textbox')
     const prompt = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(prompt?.querySelector('strong')?.textContent).toBe('Workspace')
     expect(prompt?.textContent?.trim()).toBe('Workspace name?')
-    input.value = 'masc-prod'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-
-    const submitBtn = Array.from(asksPanel.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('질문 응답 제출'),
-    ) as HTMLButtonElement
-    submitBtn.click()
-    await flushUi(30)
+    const submit = asksPanel.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
+    expect(submit.disabled).toBe(true)
+    fireEvent.input(input, { target: { value: 'masc-prod' } })
+    expect(submit.disabled).toBe(false)
+    await act(async () => { fireEvent.click(submit) })
+    const next = { ...ask, ask_id: 'ask-10', title: 'Confirm another workspace' }
+    await act(async () => { finishRefresh(jsonResponse({ asks: [next] })) })
+    await view.findByText(next.title)
+    expect(view.queryByText(ask.title)).toBeNull()
+    const refreshedPanel = within(view.getByTestId('lane-addon-asks-panel'))
+    expect(refreshedPanel.getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
 
     expect(postCalls).toEqual([{
       url: '/api/v1/lane-addons/ask-answer',
@@ -3646,37 +3645,42 @@ describe('workspaces/runtime', () => {
         answers: [{ question_id: 'q-space', response: { kind: 'wrote', text: 'masc-prod' } }],
       },
     }])
+  })
 
-    // Verify openViewSseStream honors resolveWorkspaceUrl, sends x-masc-sse-instance-id, and drops frames after bumpSessionEpoch
+  it('opens the workspace stream with the observer instance and drops frames after a session change', async () => {
     registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
     selectWorkspace('alpha')
     setObserverSseInstanceId('inst-alpha.7')
 
     let fetchedSseUrl = ''
     let fetchedInstanceHeader: string | undefined
-    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null
+    let streamController!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) { streamController = ctrl },
+    })
     const mockSseFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       fetchedSseUrl = String(input)
       fetchedInstanceHeader = ((init?.headers ?? {}) as Record<string, string>)[OBSERVER_INSTANCE_HEADER]
-      const stream = new ReadableStream<Uint8Array>({
-        start(ctrl) { streamController = ctrl },
-      })
       return new Response(stream, { status: 200, headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: 'inst-alpha.7' } })
     }) as typeof fetch
 
     const received: unknown[] = []
     const ac = new AbortController()
-    openViewSseStream('/api/v1/models/metrics/stream?window=1440&bucket_min=60', ac.signal, (f) => received.push(f), undefined, mockSseFetch)
-    await flushUi(20)
-    expect(fetchedSseUrl).toBe('/ws/alpha/api/v1/models/metrics/stream?window=1440&bucket_min=60')
-    expect(fetchedInstanceHeader).toBe('inst-alpha.7')
+    try {
+      openViewSseStream('/api/v1/models/metrics/stream?window=1440&bucket_min=60', ac.signal, (f) => received.push(f.data), undefined, mockSseFetch)
+      streamController.enqueue(new TextEncoder().encode('event: metrics\ndata: {"stale":false}\n\n'))
+      await vi.waitFor(() => expect(received).toEqual([{ stale: false }]))
+      expect(fetchedSseUrl).toBe('/ws/alpha/api/v1/models/metrics/stream?window=1440&bucket_min=60')
+      expect(fetchedInstanceHeader).toBe('inst-alpha.7')
 
-    // Bump epoch BEFORE chunk arrives -> frame MUST be dropped!
-    bumpSessionEpoch()
-    streamController!.enqueue(new TextEncoder().encode('event: metrics\ndata: {"stale":true}\n\n'))
-    await flushUi(20)
-    expect(received).toHaveLength(0)
-    ac.abort()
+      bumpSessionEpoch()
+      streamController.enqueue(new TextEncoder().encode('event: metrics\ndata: {"stale":true}\n\n'))
+      streamController.close()
+      await vi.waitFor(() => expect(stream.locked).toBe(false))
+      expect(received).toEqual([{ stale: false }])
+    } finally {
+      ac.abort()
+    }
   })
 
   it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {

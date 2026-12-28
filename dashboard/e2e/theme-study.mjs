@@ -3,6 +3,7 @@
 import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
 import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
@@ -16,7 +17,10 @@ const address = {
 const smallPhone = { width: 320, height: 568 }
 const askId = 'morning-ask'
 const installation = 'morning-study'
-const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false }
+const instance = {
+  instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false,
+  package: { resources: { max_reply_bytes: 65536 } },
+}
 const choice = (choice_id, label) => ({ choice_id, label, description: null })
 const reading = {
   question_id: 'citation', header: 'Wiki의 변경 이력', mode: 'single', free_text: { allowed: true },
@@ -78,6 +82,46 @@ function feedback(graded, at) {
   ]
 }
 
+// After the written answer is graded the worker offers a private archive.
+// Split inside a Korean character so the UI has to decode the byte stream.
+function gradedStudy(at) {
+  const version = { revision: 'graded' }
+  const prefix = address.instance_id + '/'
+  const rows = feedback(true, at).map(row => ({ ...row, lane_id: row.lane_id.slice(prefix.length) }))
+  const measures = rows.find(row => row.lane_id === address.measures_lane)
+  const summary = [{ ...measures, lane_id: prefix + measures.lane_id, fields: { ...measures.fields, study_pages: version } }]
+  const common = [address.questions_lane, address.sessions_lane, address.measures_lane, address.review_lane]
+  const encode = entries => {
+    const data = Buffer.from(JSON.stringify(entries))
+    const split = data.indexOf('아침') + 1
+    assert(split > 0)
+    return { data, split }
+  }
+  const round = encode(rows.filter(row => common.includes(row.lane_id)))
+  const archive = encode(rows)
+  const calls = []
+  function reply(route) {
+    const request = route.request()
+    assert.equal(request.method(), 'POST')
+    const body = request.postDataJSON()
+    const { ask_id, offset } = body.arguments
+    const { data, split } = ask_id === undefined ? archive : round
+    const scope = ask_id === undefined ? {} : { ask_id: askId }
+    assert.deepEqual(body, {
+      instance_id: address.instance_id, expected_incarnation: address.instance_id, mode: 'invoke',
+      arguments: { kind: 'study_page', ...version, ...scope, offset },
+    })
+    assert(offset === 0 || offset === split)
+    calls.push([ask_id, offset])
+    const bytes = data.subarray(offset, offset === 0 ? split : data.length)
+    return route.fulfill({ json: {
+      kind: 'study_page', ...version, ...scope, offset, bytes: data.length, data_base64: bytes.toString('base64'),
+      'io.github.jeong-sik/masc.observation-effect': 'reads_only',
+    } })
+  }
+  return { summary, calls, reply, round, archive }
+}
+
 async function fits(view) {
   const bounds = await view.evaluate(el => {
     const r = el.getBoundingClientRect()
@@ -92,7 +136,7 @@ async function reachable(button) {
     const r = el.getBoundingClientRect()
     return r.top >= 0 && r.bottom <= innerHeight
       && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-  }), 'Moving on must be possible without scrolling past the question')
+  }), 'The intended action must be reachable without scrolling the panel')
 }
 
 async function checkSystemChange(page, step, picked) {
@@ -122,6 +166,9 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   let upcoming = []
   let reads = 0
   let graded = false
+  const paged = gradedStudy(at)
+  const onPages = url => url.pathname === '/api/v1/lane-addons/operator'
+  await page.route(onPages, paged.reply)
   const onAsk = url => url.pathname === '/api/v1/lane-addons/asks'
   const onAnswer = url => url.pathname === '/api/v1/lane-addons/ask-answer'
   const onResults = url => url.pathname === '/api/v1/lane-addons' && url.searchParams.get('instance_id') === address.instance_id
@@ -132,7 +179,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   })
   await page.route(onResults, route => {
     reads++
-    return route.fulfill({ json: { instances: [instance], rows: feedback(graded, at) } })
+    return route.fulfill({ json: { instances: [instance], rows: graded ? paged.summary : feedback(false, at) } })
   })
   try {
     await choose('cult')
@@ -255,6 +302,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert(await writingField.evaluate(el => document.activeElement === el))
     assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')
     assert.deepEqual(posts, [])
+    assert.deepEqual(paged.calls, [])
     await reachable(panel.getByRole('button', { name: '제출하고 풀이 보기' }))
     await capture(page, size + '-study-writing')
     await press('제출하고 풀이 보기')
@@ -268,10 +316,31 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await panel.locator('.study-round .study-guide[data-pose=review]').waitFor()
     await fits(panel)
     await capture(page, size + '-study-grade')
+    const roundReads = [[askId, 0], [askId, paged.round.split]]
+    assert.deepEqual(paged.calls, roundReads)
     await press('전체 기록')
     const score = panel.getByRole('progressbar', { name: '정답 비율' }).first()
     assert.equal(await score.evaluate(el => el.value / el.max), 0.5)
     await capture(page, size + '-study-score')
+    const search = panel.getByRole('searchbox', { name: '풀이 검색' })
+    const miss = panel.locator('details[data-verdict=incorrect]')
+    await miss.waitFor()
+    await search.fill('review-plan@2')
+    await miss.waitFor({ state: 'detached' })
+    assert.equal(await panel.locator('details[data-verdict=correct]').count(), 1)
+    await press('복습할 문제')
+    await press('조건 지우기')
+    await press('복습할 문제')
+    await miss.waitFor()
+    assert.equal(await panel.locator('details').count(), 1)
+    await search.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const close = panel.getByRole('button', { name: '닫기', exact: true })
+    const results = panel.getByRole('region', { name: '풀이와 복습' })
+    await reachable(close)
+    await fits(results)
+    await fits(panel)
+    await capture(page, size + '-study-history')
+    await press('모두')
     await press(/Wiki의 변경 이력 .*복습/)
     await panel.locator('.study-options').waitFor()
     const practice = panel.locator('.study-recall')
@@ -284,6 +353,9 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await press('답과 근거 보기')
     await practice.locator('.study-guide[data-pose=review]').waitFor()
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
+    await panel.getByRole('button', { name: '기억났어요' }).scrollIntoViewIfNeeded()
+    await reachable(close)
+    await fits(results)
     await fits(panel)
     await capture(page, size + '-study-source')
     await press('기억났어요')
@@ -306,10 +378,12 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     })
     assert.equal(reads, readsBeforeMoving, 'A local picture or a new draft must not fetch a solution')
     assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
-    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
+    assert.deepEqual(paged.calls, [...roundReads, [undefined, 0], [undefined, paged.archive.split]])
+    console.info(size, 'study', { reads, pages: paged.calls.length, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
   } finally {
     await page.unroute(onAsk)
     await page.unroute(onAnswer)
     await page.unroute(onResults)
+    await page.unroute(onPages)
   }
 }

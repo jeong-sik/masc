@@ -1,9 +1,11 @@
 /** Read the published rows of exactly one installation. Scores belong to the
  *  package: a pending judgment and a void question never acquire a client grade. */
-import { apiGet, type ApiError } from '../../core/transport'
+import { currentSessionEpoch } from '../../core/auth'
+import { apiGet, decodeFailed, type ApiError } from '../../core/transport'
+import { readStudyPages, studyPages, type StudyPages } from './study-pages'
 import { findStudyAddress } from '../../api/addon-asks'
 import { isRecord } from '../../lib/type-guards'
-import { ok } from '../../lib/result'
+import { err, ok, type Result } from '../../lib/result'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
@@ -222,20 +224,54 @@ export function studyCacheKey(target: StudyTarget): string {
 export interface StudySnapshot {
   readonly address: StudyAddress
   readonly results: StudyResults
+  readonly extent: 'round' | 'all'
 }
 class WorkerChanged extends Error {}
 
 function addressGone(error: ApiError) {
-  return error.cause instanceof WorkerChanged || error.status === 404 || error.status === 400
+  return error.cause instanceof WorkerChanged || error.status === 404 || error.status === 400 || error.status === 409
 }
 
 export function waitingForStudyWorker(read: Observed<StudySnapshot>) {
   return read.kind === 'absent' || (read.kind === 'failed' && addressGone(read.error))
 }
 
-function snapshot(declarationId: string, address: StudyAddress, signal: AbortSignal) {
+interface StudyRead { readonly summary: StudyResults; readonly pages: StudyPages | null }
+
+function sameTotals(a: StudyResults['measures'], b: StudyResults['measures']) {
+  const matches = (x: Fraction, y: Fraction) => x.n === y.n && x.d === y.d
+  return a !== null && b !== null && matches(a.score, b.score)
+    && matches(a.recovery, b.recovery) && matches(a.participation, b.participation)
+}
+
+interface Material {
+  readonly results: StudyResults
+  readonly rows: readonly Record<string, unknown>[]
+}
+
+export async function readStudyMaterial(
+  address: StudyAddress, pages: StudyPages, summary: StudyResults, askId: string | null, epoch: number, signal: AbortSignal,
+): Promise<Result<Material, ApiError>> {
+  const material = await readStudyPages(address, pages, askId, epoch, signal)
+  if (!material.ok) return material
+  try {
+    const results = readStudyRows(material.value, address)
+    if (!sameTotals(results.measures, summary.measures)
+      || results.answers.some(item => !results.rounds.has(item.sessionId))
+      || (askId !== null && results.rounds.size !== (results.answers.length ? 1 : 0))) {
+      return err(decodeFailed('회차의 풀이와 학습 점수가 일치하지 않습니다.'))
+    }
+    return ok({ results, rows: material.value })
+  } catch {
+    return err(decodeFailed('이 버전의 학습 기록을 읽을 수 없습니다.'))
+  }
+}
+
+async function snapshot(
+  declarationId: string, address: StudyAddress, signal: AbortSignal, askId: string | null, epoch: number,
+): Promise<Result<StudySnapshot, ApiError>> {
   const path = `/api/v1/lane-addons?instance_id=${encodeURIComponent(address.instance_id)}`
-  return apiGet<StudySnapshot>(path, { signal, decode: (raw) => {
+  const inspect = () => apiGet<StudyRead>(path, { signal, decode: (raw) => {
     const body = record(raw)
     const instances = array(body, 'instances')
     const instance = instances[0]
@@ -244,21 +280,40 @@ function snapshot(declarationId: string, address: StudyAddress, signal: AbortSig
       || instance.configuration.id !== declarationId) {
       throw new WorkerChanged('설치가 바뀌었습니다. 새 워커가 연결되면 기록을 다시 읽습니다.')
     }
-    return { address, results: readStudyRows(array(body, 'rows'), address) }
+    const rows = array(body, 'rows')
+    return { summary: readStudyRows(rows, address), pages: studyPages(instance.package, rows, address) }
   } })
+  const first = await inspect()
+  if (!first.ok) return first
+
+  const read = async ({ summary, pages }: StudyRead): Promise<Result<StudySnapshot, ApiError>> => {
+    if (!pages) return ok({ address, results: summary, extent: 'all' })
+    const material = await readStudyMaterial(address, pages, summary, askId, epoch, signal)
+    return material.ok ? ok({ address, results: material.value.results, extent: askId === null ? 'all' : 'round' }) : material
+  }
+  const result = await read(first.value)
+  if (result.ok || signal.aborted ||
+      (result.error.code !== 'study_changed' && result.error.code !== 'study_unavailable')) return result
+  // The worker may have published between two pages. Begin at byte zero
+  // only if the host now names a different version, never poll a refusal.
+  const fresh = await inspect()
+  if (!fresh.ok) return fresh
+  return fresh.value.pages?.revision === first.value.pages?.revision ? result : read(fresh.value)
 }
 
-export function loadStudy(target: StudyTarget, reason: FetchReason) {
+export function loadStudy(target: StudyTarget, reason: FetchReason, includeHistory = target.askId === null) {
   const key = studyCacheKey(target)
   const cached = resourceCache.observeKeepingLastValue<StudySnapshot>(key).peek()
-  const address = cached?.kind === 'value' ? cached.data.address : target.address
+  const address = cached.kind === 'value' ? cached.data.address : target.address
+  const askId = includeHistory ? null : target.askId
+  const epoch = currentSessionEpoch()
   return resourceCache.fetch<StudySnapshot>(key, async (signal) => {
-    const first = address && await snapshot(target.declarationId, address, signal)
+    const first = address && await snapshot(target.declarationId, address, signal, askId, epoch)
     if (first && (first.ok || signal.aborted || !addressGone(first.error))) return first
     const lookup = await findStudyAddress(target.declarationId, target.askId, signal)
     if (!lookup.ok) return lookup
     const next = lookup.value.address
     if (signal.aborted || !next || next.instance_id === address?.instance_id) return first ?? ok(null)
-    return snapshot(target.declarationId, next, signal)
+    return snapshot(target.declarationId, next, signal, askId, epoch)
   }, { reason })
 }

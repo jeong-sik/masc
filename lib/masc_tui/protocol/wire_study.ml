@@ -44,6 +44,10 @@ type reply =
   | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
   | Results of report
 
+type read =
+  | Complete of reply
+  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t }
+
 let path = function
   | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
   | Resolve { declaration_id; ask_id } ->
@@ -189,6 +193,76 @@ let card ~field ~row fields =
   Ok { item_id; observed_at; judgment_id; topic; prompt; choices; response; expected;
        verdict; grading_problem; rationale; explanation; sources }
 
+(* A host snapshot includes other rounds and lanes. An addressed answer
+   from the worker uses relative names and contains just this round plus
+   the cumulative review and totals. *)
+type source = Installation | Addressed
+
+let split_rows source target rows =
+  let lane name = match source with
+    | Installation -> target.study.instance_id ^ "/" ^ name
+    | Addressed -> name in
+  let questions = lane target.study.questions_lane and review_lane = lane target.study.review_lane in
+  let scores = lane target.study.measures_lane and sessions = lane target.study.sessions_lane in
+  let identifier = match source with
+    | Installation -> required_nonblank_string
+    | Addressed -> required_nonempty_string_field in
+  let coherent session round = match source with
+    | Installation -> true
+    | Addressed ->
+        match session, round with
+        | None, [] -> true
+        | Some id, _ :: _ ->
+            List.for_all (fun (_, fields) -> member "session_id" fields = `String id) round
+        | None, _ :: _ | Some _, [] -> false in
+  let rec read round review totals session = function
+    | [] ->
+        if coherent session round then Ok (List.rev round, List.rev review, totals)
+        else Error "the study questions and session disagree"
+    | row :: rest ->
+        let* id = identifier row "lane_id" in
+        let* fields = required_object_field row "fields" in
+        if has_field fields "study_pages" && (source = Addressed || not (String.equal id scores)) then
+          Error "unexpected study page reference"
+        else if String.equal id questions then
+          let* ask_id = identifier fields "ask_id" in
+          if String.equal ask_id target.ask_id then read ((row, fields) :: round) review totals session rest
+          else if source = Addressed then Error "the study page includes another question"
+          else read round review totals session rest
+        else if String.equal id review_lane then read round ((row, fields) :: review) totals session rest
+        else if String.equal id scores then
+          if Option.is_some totals then Error "the installation reported several totals"
+          else read round review (Some fields) session rest
+        else if source = Installation then read round review totals session rest
+        else if not (String.equal id sessions) then Error "unexpected lane in the study pages"
+        else if Option.is_some session then Error "multiple sessions in the study pages"
+        else
+          let* session_id = required_nonempty_string_field fields "session_id" in
+          read round review totals (Some session_id) rest
+  in
+  read [] [] None None rows
+
+let results round review measures =
+  let cards field = map_result (fun (row, fields) -> card ~field ~row fields) in
+  let* round = cards "verdict" round in
+  let* review = cards "latest" review in
+  Ok (Results { round; review; measures })
+
+let decode_pages target ~summary bytes =
+  if not (String.is_valid_utf_8 bytes) then Error "invalid UTF-8 in the study record"
+  else match Yojson.Safe.from_string bytes with
+    | `List rows ->
+        let* round, review, totals = split_rows Addressed target rows in
+        let* fields = Option.to_result ~none:"the study record is missing its totals" totals in
+        let* counts = measures fields in
+        if counts <> summary then Error "the study totals differ from the published summary"
+        else results round review (Some counts)
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+        Error "expected an array of study rows"
+    | exception Yojson.Json_error _ -> Error "invalid JSON in the study record"
+
+let complete = Result.map (fun reply -> Complete reply)
+
 let snapshot target json =
   let* _, body = unwrap_v2_or_raw json in
   let* instances = required_list_field body "instances" in
@@ -209,34 +283,16 @@ let snapshot target json =
     then Ok () else Error "the study installation has changed"
   in
   let* rows = required_list_field body "rows" in
-  let lane name = instance_id ^ "/" ^ name in
-  let questions = lane target.study.questions_lane in
-  let review_lane = lane target.study.review_lane in
-  let scores = lane target.study.measures_lane in
-  let rec read round review stats = function
-    | [] ->
-        Ok (Results { round = List.rev round; review = List.rev review; measures = stats })
-    | row :: rest ->
-        let* id = required_nonblank_string row "lane_id" in
-        let* fields = required_object_field row "fields" in
-        if String.equal id questions then
-          let* ask_id = required_nonblank_string fields "ask_id" in
-          if String.equal ask_id target.ask_id then
-            let* answer = card ~field:"verdict" ~row fields in
-            read (answer :: round) review stats rest
-          else read round review stats rest
-        else if String.equal id review_lane then
-          let* missed = card ~field:"latest" ~row fields in
-          read round (missed :: review) stats rest
-        else if String.equal id scores then
-          match stats with
-          | Some _ -> Error "the installation reported several totals"
-          | None ->
-              let* value = measures fields in
-              read round review (Some value) rest
-        else read round review stats rest
-  in
-  read [] [] None rows
+  let* round, review, totals = split_rows Installation target rows in
+  match totals with
+  | None -> complete (results round review None)
+  | Some fields ->
+      let* summary = measures fields in
+      if has_field fields "study_pages" then
+        let* marker = required_object_field fields "study_pages" in
+        let* cursor = Wire_study_pages.start ~instance ~ask_id:target.ask_id marker in
+        Ok (Pages { target; summary; cursor })
+      else complete (results round review (Some summary))
 
 (* An addressed read returns no titles, question text or answers. Identify
    this sheet by the installation that the operator was answering. *)
@@ -261,7 +317,8 @@ let resolve ~declaration_id ~ask_id json =
          | "open" | "withdrawn" -> Ok (Latest_answer None)
          | other -> Error ("unknown installation question state " ^ other))
 
-let decode = function
-  | Latest -> latest
-  | Resolve { declaration_id; ask_id } -> resolve ~declaration_id ~ask_id
-  | Snapshot target -> snapshot target
+let decode query json =
+  match query with
+  | Latest -> complete (latest json)
+  | Resolve { declaration_id; ask_id } -> complete (resolve ~declaration_id ~ask_id json)
+  | Snapshot target -> snapshot target json

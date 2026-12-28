@@ -48,5 +48,14 @@ type reply =
   | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
   | Results of report
 
+type read =
+  | Complete of reply
+  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t }
+
 val path : query -> string
-val decode : query -> Yojson.Safe.t -> (reply, string) result
+val decode : query -> Yojson.Safe.t -> (read, string) result
+(** Only the live installation named by a snapshot can start a paged read. *)
+
+val decode_pages : target -> summary:measures -> string -> (reply, string) result
+(** Decode the complete UTF-8 array of relative lanes only when the counts
+    for all three fractions agree with the published summary. *)

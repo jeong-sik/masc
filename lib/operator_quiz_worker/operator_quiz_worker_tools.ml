@@ -77,4 +77,13 @@ let act =
 
 let host_requests = tool ~read_only:true "lane_host_requests" "The host requests this package waits for." empty_schema
 let host_result = tool ~read_only:false "lane_host_result" "Consume one delivered host request result." result_schema
-let all = [ observe; act; host_requests; host_result ]
+let operator =
+  tool ~read_only:true Lane_addon_call_context.operator_tool
+    "Read a page of this study revision. An ask id selects one round and the open review cards."
+    (closed ~required:["kind"; "revision"; "offset"]
+      [ "kind", `Assoc ["type", `String "string"; "const", `String "study_page"];
+        "revision", `Assoc text;
+        "offset", `Assoc ["type", `String "integer"; "minimum", `Int 0];
+        "ask_id", `Assoc text ])
+
+let all = [ observe; act; host_requests; host_result; operator ]

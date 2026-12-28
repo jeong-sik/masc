@@ -61,7 +61,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     </div>`}
     ${!ask.study ? html`<${AddonAskCard} ask=${ask}
       canAnswer=${!editingLocked || sending} />` : html`
-      <div className="study-question-body">
+      <div className="study-scroll study-question-body">
         <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
           <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
         </h3>
@@ -99,13 +99,18 @@ function Results({ target }: { target: StudyTarget }) {
   const key = studyCacheKey(target)
   const observation = resourceCache.observeKeepingLastValue<StudySnapshot>(key)
   const read = observation.value
-  const reload = () => void loadStudy(target, 'manual')
+  const includeHistory = useRef(target.askId === null)
+  const reload = () => void loadStudy(target, 'manual', includeHistory.current)
+  const showHistory = () => {
+    includeHistory.current = true
+    if (read.kind === 'value' && read.data.extent === 'round') reload()
+  }
   useEffect(() => {
     const epoch = currentSessionEpoch()
     const refresh = () => {
       if (!isEpochCurrent(epoch)) return
       resourceCache.invalidateKey(key)
-      void loadStudy(target, 'sse')
+      void loadStudy(target, 'sse', includeHistory.current)
     }
     let mounted = true
     let checking = false
@@ -120,7 +125,7 @@ function Results({ target }: { target: StudyTarget }) {
       // Join the active read. An unrelated worker never reloads a healthy view.
       if (!checking && resourceCache.isFetching(key)) {
         checking = true
-        void loadStudy(target, 'sse').then(result => {
+        void loadStudy(target, 'sse', includeHistory.current).then(result => {
           checking = false
           if (mounted && waitingForStudyWorker(result)) refresh()
         })
@@ -134,8 +139,7 @@ function Results({ target }: { target: StudyTarget }) {
       stop()
       reconnected()
       resynced()
-      // Each read contains the whole history. A closed dialog keeps only
-      // the address for reopening, never one full copy per answered round.
+      // A closed dialog keeps only the address, never a copy of the history.
       resourceCache.clearKey(key)
     }
   }, [key, target, observation])
@@ -147,7 +151,8 @@ function Results({ target }: { target: StudyTarget }) {
     ${read.kind === 'value' && read.refreshError && html`
       <p className="study-error" role="alert">${RETAINED_VALUE_NOTE} · ${read.refreshError.message}</p>`}
     ${read.kind === 'value'
-      ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy} />`
+      ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy}
+        onHistory=${showHistory} history=${read.data.extent === 'all' ? 'ready' : read.refreshError ? 'failed' : 'loading'} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : read.kind === 'absent' && target.askId !== null
           ? html`<p role="status">답을 기록했습니다. 워커가 연결되면 풀이를 불러옵니다. 꺼 둔 퀴즈라면 연결과 설정에서 다시 켜세요.</p>`
@@ -184,7 +189,10 @@ export function StudyDialog() {
       </header>
       ${panel.kind === 'question'
         ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
-        : html`<${Results} key=${JSON.stringify([panel.target.declarationId, panel.target.askId])} target=${panel.target} />`}
+        : html`<div className="study-scroll" role="region" aria-label="풀이와 복습" tabIndex=${0}
+            key=${JSON.stringify([panel.target.declarationId, panel.target.askId])}>
+            <${Results} target=${panel.target} />
+          </div>`}
     <//>
   `
 }

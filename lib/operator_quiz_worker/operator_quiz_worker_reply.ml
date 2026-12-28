@@ -5,6 +5,13 @@ let count key output = match output with
 let observation output =
   Lane_worker_reply.text ~structured:output ~is_error:false (Printf.sprintf "%d rows" (count "rows" output))
 
+let status output = match output with
+  | `Assoc fields -> (match List.assoc_opt "status" fields with Some (`String status) -> status | Some _ | None -> "")
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> ""
+
+let action output =
+  Lane_worker_reply.text ~structured:output ~is_error:false (status output)
+
 let with_count count requests =
   Lane_worker_reply.text ~structured:(`Assoc [ "requests", `List requests ]) ~is_error:false
     ("Pending (" ^ count ^ ")")

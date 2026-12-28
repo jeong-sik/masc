@@ -19,11 +19,11 @@ export async function callOperator(
 }
 
 /** What the server says to a call that reads the plugin, or changes nothing outside it. `null` when this session may not
- *  ask any more. The call is not given up once it is sent, and it leaves the pending reads of other screens as they are. */
+ *  ask any more. A cancellable read can pass its signal. Calls that can edit the plugin finish once sent. */
 export async function askOperator(
-  epoch: number, address: OperatorAddress, body: Record<string, unknown>,
+  epoch: number, address: OperatorAddress, body: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<Result<unknown, ApiError> | null> {
-  if (!currentAdmin(epoch)) return null
-  const result = await apiReadOnce<unknown>({ method: 'POST', path: port, body: { ...body, ...address }, cache: 'no-store' })
-  return currentAdmin(epoch) ? result : null
+  if (signal?.aborted || !currentAdmin(epoch)) return null
+  const result = await apiReadOnce<unknown>({ method: 'POST', path: port, body: { ...body, ...address }, cache: 'no-store' }, { signal })
+  return !signal?.aborted && currentAdmin(epoch) ? result : null
 }

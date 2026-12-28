@@ -1032,7 +1032,8 @@ let test_wave4_layer4_wire_codecs () =
       (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
-               "study":{"instance_id":"worker-3","questions_lane":"lesson/round","review_lane":"lesson/recall","measures_lane":"lesson/scores"},
+               "study":{"instance_id":"worker-3","questions_lane":"lesson/round","review_lane":"lesson/recall",
+                        "measures_lane":"lesson/scores","sessions_lane":"lesson/attempts"},
                "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}},
               {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-2","asked_at":1700000002.0,"keeper":{"name":"alpha","called":true},
                "questions":[],"resolution":{"state":"open"}},
@@ -1056,6 +1057,10 @@ let test_wave4_layer4_wire_codecs () =
     true (Result.is_error (Wire_lane_addons.decode_lane_addon_asks (parse_json
       {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1",
          "asked_at":1,"questions":[],"resolution":{"state":"open"},"study":{"instance_id":"worker-3"}}]}|})));
+  Alcotest.(check bool) "a session lane cannot also carry the answer keys"
+    true (Result.is_error (Wire_lane_addons.decode_study_address (parse_json
+      {|{"study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score",
+          "review_lane":"review","sessions_lane":"lessons"}}|})));
   let answers = parse_json
       {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
@@ -1131,12 +1136,12 @@ let test_study_observation () =
   let open Wire_study in
   let history = parse_json
     {|{"asks":[{"declaration_id":"a","title":"Course","ask_id":"new","asked_at":10,
-         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review","sessions_lane":"sessions"},
          "questions":[],"resolution":{"state":"open"}},
        {"declaration_id":"a","title":"Course","ask_id":"done","asked_at":1,
-         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review","sessions_lane":"sessions"},
          "questions":[],"resolution":{"state":"answered","answered_at":2,"answered_question_ids":["q"]}}]}|} in
-  let target = match expect_ok "last answered study" (decode Latest history) with
+  let target = match expect_ok "last answered study" (Test_wire_study.inline Latest history) with
     | Latest_answer (Some target) -> target
     | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "missing answer"
   in
@@ -1169,7 +1174,7 @@ let test_study_observation () =
                 row "score" ["score", parse_json {|{"n":2,"d":3}|};
                              "participation", parse_json {|{"n":3,"d":4}|};
                              "recovery", parse_json {|{"n":0,"d":0}|}]] in
-    decode (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
+    Test_wire_study.inline (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
   in
   (match expect_ok "latest installed observation" (observe "active" "incorrect") with
    | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
@@ -1216,5 +1221,9 @@ let suites =
             test_study_observation
       ; Alcotest.test_case "Read the published quiz and its review" `Quick
             Test_wire_study.read_observation
+      ; Alcotest.test_case "Study pages keep the same question, revision and byte range" `Quick
+            Test_wire_study.page_protocol
+      ; Alcotest.test_case "Study pages return the published round and the entire review" `Quick
+            Test_wire_study.read_pages
       ] )
   ]

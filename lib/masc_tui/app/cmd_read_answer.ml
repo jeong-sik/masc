@@ -181,6 +181,54 @@ let chat_queue t ~timeout_sec ~keeper ~partial =
   in
   read None [] None
 
+(* Keep the GET and every private operator read on the same account. Only
+   the completed record reaches the study window under the GET's epoch. *)
+let study t ~epoch ~path ~timeout_sec query =
+  let endpoint = Executor_state.current_endpoint t in
+  let connected () =
+    if Atomic.get t.Executor_state.closed then Error (Msg.Transport (Health.Other_io "executor closed"))
+    else if Epoch.equal epoch (Atomic.get t.Executor_state.stream_epoch)
+            && endpoint = Executor_state.current_endpoint t then Ok ()
+    else Error (Msg.Transport (Health.Protocol_error "study connection changed"))
+  in
+  let pages (target : Wire_study.target) ~summary first =
+    let instance_id = target.study.instance_id in
+    let buffer = Buffer.create 0 in
+    let rec read cursor =
+      let* () = connected () in
+      let mode = Wire_lane_addons.Operator_invoke (Wire_study_pages.arguments cursor) in
+      let req = Cmd.Post_lane_addon_operator { instance_id; expected_incarnation = instance_id; mode } in
+      let body = Yojson.Safe.to_string (Cmd.post_request_body req) in
+      let* raw =
+        Executor_http.post_raw_for ~wait:(Cmd.wait_for_post req) t ~body endpoint
+          ~path:(Cmd.post_request_path req)
+        |> Result.map_error Executor_http.msg_error_of_http in
+      let* () = connected () in
+      let decode json =
+        let* chunk = Wire_study_pages.decode cursor json in
+        Buffer.add_string buffer chunk.data;
+        Ok chunk.next in
+      let* next = Executor_http.decode_raw_json t ~decode raw in
+      match next with
+      | Some next -> Eio.Fiber.yield (); read next
+      | None ->
+          Executor_http.run_cpu_if_large t ~name:"tui_study_decode" ~bytes:(Buffer.length buffer)
+            (fun () -> Wire_study.decode_pages target ~summary (Buffer.contents buffer))
+          |> Result.map_error (fun reason -> Msg.Decode_error reason)
+    in
+    read first
+  in
+  let* () = connected () in
+  let result =
+    let* initial = Executor_http.fetch_and_decode_get_with_endpoint ~timeout_sec t endpoint
+        ~path ~decode:(Wire_study.decode query) in
+    match initial with
+    | Complete reply -> Ok reply
+    | Pages { target; summary; cursor } -> pages target ~summary cursor
+  in
+  let* () = connected () in
+  result
+
 (* One arm per request, in the order of {!Cmd.get_request}. *)
 let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   let timeout_sec = Cmd.timeout_sec_for_get req in
@@ -445,7 +493,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read (Wire_addon_impact.decode_logs target) in
       reply (Reply_addon_logs { target; started_at = requested_at; result })
   | Get_study request ->
-      let result = read (Wire_study.decode request.query) in
+      let result = failure_as_error (fun () -> study t ~epoch ~path ~timeout_sec request.query) in
       reply (Reply_study { generation = request.generation; result })
   | Get_mcp_clients -> reply (Reply_mcp_clients (read Wire_mcp_clients.decode_mcp_clients))
   | Get_sandboxes ->

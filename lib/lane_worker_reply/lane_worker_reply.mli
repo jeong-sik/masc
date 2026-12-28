@@ -18,3 +18,13 @@ val structured_payload_limit : max_reply_bytes:int -> int
 (** Space for the encoded structured content of a successful result with
     no other content or metadata. Negative if even the envelope exceeds
     the limit. *)
+
+val lane_prefix : instance_id:string -> string
+val observation_prefix : instance_id:string -> int -> string
+
+val observation_bytes :
+  instance_id:string -> seq:int -> encoded_bytes:int -> related_ids:('row -> string list) ->
+  'row list -> (int64, string) result
+(** Add the host prefixes for every lane, row and relation to the size of
+    the encoded output after artifact references have been resolved.
+    A worker which does not know the next sequence can reserve [max_int]. *)

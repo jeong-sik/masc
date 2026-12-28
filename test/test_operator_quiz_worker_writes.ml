@@ -183,6 +183,9 @@ let grade_on_the_previous_frame_boundary state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
   let session = H.asked quiz [first_quote] in
+  (* Isolate the listing boundary from the independent summary envelope. *)
+  let prompts = { H.prompts with grade = String.make 8192 'g' } in
+  quiz.flow <- Q.Flow.create ~state ~prompts ~fits:H.all_fit;
   H.answer quiz session [Q.Parts.Response.Wrote "facts"];
   quiz.host.grade <- status "invalid_output";
   run quiz.host quiz.flow;
@@ -193,10 +196,8 @@ let grade_on_the_previous_frame_boundary state =
   let count = log_events quiz in
   let retry max_reply_bytes =
     let worker = start ~max_reply_bytes state in
-    let args = `Assoc ["context", context; "binding", `Assoc binding_json; "sources", `List []] in
-    (match State.observe worker args with Ok _ -> () | Error detail -> Alcotest.fail detail);
-    State.act worker (`Assoc ["context", context; "request_id", `String "again";
-      "action", `Assoc ["kind", `String "compose"; "questions", `Int 1]]) in
+    ignore (observe worker);
+    compose worker "again" in
   let replay = retry frame in
   check_string "recoverable at the old limit" "confirmed" (str (get "status" replay));
   check_string "same session" original_id (str (get "session_id" (get "result" replay)));
@@ -223,11 +224,24 @@ let pending_grade_delivery state =
   let ordinary = start state in
   let args = `Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ] in
   let original = call ordinary "lane_observe" args in
-  let tight = start ~max_reply_bytes:(Worker.Reply.bytes original) state in
-  let on_boundary = call tight "lane_observe" args in
-  Alcotest.(check bool) "exact fit keeps the original observation" true
-    (Mcp_protocol.Mcp_types.tool_result_to_yojson original =
-     Mcp_protocol.Mcp_types.tool_result_to_yojson on_boundary);
+  let packet = match original.structured_content with Some packet -> packet | None -> Alcotest.fail "no observation" in
+  let instance_id = str (get "instance_id" context) in
+  let retained = match Lane_worker_reply.observation_bytes ~instance_id ~seq:max_int
+    ~encoded_bytes:(String.length (Yojson.Safe.to_string packet)) ~related_ids:(fun _ -> [])
+    (items (get "rows" packet)) with
+    | Ok size -> Int64.to_int size | Error detail -> Alcotest.fail detail in
+  (* Only adding the blocked grade's delivery detail pushes this
+     observation over the limit. Keep that detail on the private page. *)
+  let boundary = max retained (Worker.Reply.bytes original) in
+  let tight = start ~max_reply_bytes:boundary state in
+  let brief = observe tight in
+  let history = Study_pages.materialize tight (Study_pages.revision brief) in
+  let waiting = grading history in
+  let details = get "delivery" waiting in
+  check_string "the diagnostic survived paging" "exceeds_frame" (str (get "state" details));
+  Alcotest.(check bool) "the original grade and its measured size" true
+    (get "request_id" waiting = get "request_id" grade
+     && get "max_reply_bytes" details = `Int boundary && get "required_bytes" details = `Int required);
   let limit = required - 1 in
   let smaller = start ~max_reply_bytes:limit state in
   let issue = grading (observe smaller) in

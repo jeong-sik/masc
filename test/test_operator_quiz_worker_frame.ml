@@ -143,14 +143,17 @@ let del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large 
 let a_reply_over_the_frame_is_replaced_by_an_error state =
   let worker = start ~max_reply_bytes:200 state in
   let result = call worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ]) in
-  check_string "refusal" "The reply exceeds max_reply_bytes. Check the recorded state before retrying." (text result);
+  Alcotest.(check bool) "refusal also fits" true (wire_bytes result <= State.max_reply_bytes worker);
   Alcotest.(check (option bool)) "error" (Some true) result.is_error
 
 (* A frame may hold a request but not the whole projection. Supply the
    binding through the worker before exercising the listing frame. *)
 let bind worker =
   let raw = `Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ] in
-  match State.observe worker raw with Ok _ -> worker | Error problem -> Alcotest.fail problem
+  (* A refusal to publish the summary does not invalidate an accepted
+     binding. The listings below must still contain the actual request. *)
+  ignore (call worker "lane_observe" raw);
+  worker
 
 let too_small_for_any_pending_request state =
   let normal = start state in

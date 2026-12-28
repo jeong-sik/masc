@@ -1,12 +1,58 @@
 open Masc_tui_protocol
 open Test_protocol_net_fixture
 
-(* The projection used by test_operator_quiz_golden. The host adds the
-   instance namespace and the live installation to the worker's output. *)
-let observation ?explanation instance_id =
+let package max_reply_bytes =
+  `Assoc ["resources", `Assoc ["max_reply_bytes", `Int max_reply_bytes]]
+
+let page_protocol () =
+  let module Pages = Wire_study_pages in
+  let revision = " v:오늘 / 1 " and ask_id = "ask-7" in
+  let frame = 512 in
+  let start marker =
+    Pages.start ~instance:(`Assoc ["package", package frame]) ~ask_id marker in
+  let rejects label result = Alcotest.(check bool) label true (Result.is_error result) in
+  List.iter (fun marker -> rejects "cannot start without an unambiguous revision" (start marker))
+    [`Null; `Assoc []; `Assoc ["revision", `String " "];
+     `Assoc ["revision", `String revision; "revision", `String "other"]];
+  let first = expect_ok "start the published study" (start (`Assoc ["revision", `String revision])) in
+  let request cursor offset =
+    let args = Pages.arguments cursor in
+    Alcotest.(check bool) "the worker sees the original revision and the raw byte offset" true
+      (json_field "kind" args = `String "study_page" && json_field "revision" args = `String revision
+       && json_field "ask_id" args = `String ask_id && json_field "offset" args = `Int offset)
+  in
+  request first 0;
+  let page ?(revision = revision) ?(ask_id = ask_id) ?(bytes = 3) offset data =
+    `Assoc [ "kind", `String "study_page"; "ask_id", `String ask_id; "revision", `String revision;
+             "offset", `Int offset; "bytes", `Int bytes; "data_base64", `String data;
+             "io.github.jeong-sik/masc.observation-effect", `String "reads_only" ] in
+  List.iter (fun invalid -> rejects "the first page must fit and advance" (Pages.decode first invalid))
+    [ page 0 ""; page 0 "%%%%"; page 0 "YR=="; page 0 "YWJjZA=="; page (-1) "YQ==";
+      page ~bytes:0 0 "YQ=="; page ~bytes:(Sys.max_string_length + 1) 0 "YQ==";
+      page ~bytes:frame 0 (String.make (frame + 4) 'A') ];
+  let next = match expect_ok "first byte" (Pages.decode first (page 0 "YQ==")) with
+    | { data = "a"; next = Some next } -> next
+    | _ -> Alcotest.fail "a prefix is not the complete record" in
+  request next 1;
+  let valid = page 1 "YmM=" in
+  List.iter (fun invalid -> rejects "never append a different or stalled page" (Pages.decode next invalid))
+    [ page 1 ""; page 0 "YmM="; page 2 "Yw=="; page 1 "YWJj"; page ~bytes:2 1 "Yg==";
+      page ~revision:(String.trim revision) 1 "YmM="; page ~ask_id:"other" 1 "YmM=";
+      `Assoc (("offset", `Int 1) :: Yojson.Safe.Util.to_assoc valid);
+      `Assoc ["kind", `String "study_changed"]; `Assoc ["kind", `String "study_unavailable"] ];
+  match expect_ok "last two bytes" (Pages.decode next valid) with
+  | { data = "bc"; next = None } -> ()
+  | _ -> Alcotest.fail "the reader must stop exactly at the declared length"
+
+let worker_rows () =
   let fixture = "fixtures/operator_quiz/grading/observation.json" in
   let root = if Sys.file_exists "test/fixtures" then "test" else "../.." in
   let output = Yojson.Safe.from_file (Filename.concat root fixture) in
+  Yojson.Safe.Util.to_list (json_field "rows" output)
+
+(* The projection used by test_operator_quiz_golden. The host adds the
+   instance namespace and the live installation to the worker's output. *)
+let observation ?explanation instance_id =
   let scope row =
     let name = Yojson.Safe.Util.to_string (json_field "lane_id" row) in
     let fields = List.remove_assoc "lane_id" (Yojson.Safe.Util.to_assoc row) in
@@ -18,18 +64,67 @@ let observation ?explanation instance_id =
     in
     `Assoc (("lane_id", `String (instance_id ^ "/" ^ name)) :: fields)
   in
-  let rows = Yojson.Safe.Util.to_list (json_field "rows" output) in
+  let rows = worker_rows () in
   let instance =
     `Assoc [ "instance_id", `String instance_id; "runtime_presence", `String "live"; "stopping", `Bool false;
              "configuration", `Assoc ["id", `String "course"] ]
   in
   `Assoc ["instances", `List [instance]; "rows", `List (List.map scope rows)]
 
+let inline query json =
+  match Wire_study.decode query json with
+  | Ok (Complete reply) -> Ok reply
+  | Ok (Pages _) -> Alcotest.fail "a small study should not need a worker read"
+  | Error _ as error -> error
+
+let read_pages () =
+  let open Wire_study in
+  let study : Wire_lane_addons.study =
+    { instance_id = "worker"; questions_lane = "quiz/questions"; sessions_lane = "quiz/sessions";
+      measures_lane = "quiz/measures"; review_lane = "quiz/review" } in
+  let target = { study; declaration_id = "course"; ask_id = "s01-ask"; title = "Course" } in
+  let expected = expect_ok "unabridged study" (inline (Snapshot target) (observation study.instance_id)) in
+  let summary = match expected with
+    | Results { measures = Some counts; _ } -> counts
+    | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing published totals" in
+  let decode = decode_pages target ~summary in
+  let rows = worker_rows () in
+  let lane id row = json_field "lane_id" row = `String id in
+  let in_session id row = json_field "session_id" (json_field "fields" row) = `String id in
+  let session id = List.find (fun row -> lane study.sessions_lane row && in_session id row) rows in
+  let questions id = List.filter (fun row -> lane study.questions_lane row && in_session id row) rows in
+  let reviews = List.filter (lane study.review_lane) rows in
+  let totals = List.find (lane study.measures_lane) rows in
+  let common = totals :: reviews in
+  let bytes rows = Yojson.Safe.to_string (`List rows) in
+  let focused = session "s01" :: questions "s01" @ common in
+  let result = expect_ok "addressed record" (decode (bytes focused)) in
+  Alcotest.(check bool) "all verdicts, review cards, citations and totals survive paging"
+    true (result = expected);
+  (match expect_ok "new answer before the worker sees it" (decode (bytes common)) with
+   | Results { round = []; review = _ :: _; measures = Some _ } -> ()
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "lost the cumulative review");
+  let pointer = `Assoc ["lane_id", `String study.measures_lane;
+    "fields", `Assoc (("study_pages", `Assoc ["revision", `String "late"])
+                       :: Yojson.Safe.Util.to_assoc (json_field "fields" totals))] in
+  List.iter (fun payload ->
+    Alcotest.(check bool) "a mixed or incomplete record yields no partial score" true
+      (Result.is_error (decode payload)))
+    [ "["; "{}"; bytes reviews; bytes (totals :: common); bytes (pointer :: reviews);
+      bytes (session "s02" :: focused); bytes (session "s02" :: questions "s01" @ common);
+      bytes (questions "s02" @ focused); bytes (questions "s01" @ common);
+      bytes (`Assoc ["lane_id", `String "other/quiz/review"; "fields", `Assoc []] :: common);
+      bytes (`Assoc ["lane_id", `String study.review_lane; "fields", `Assoc []] :: common);
+      bytes (`Assoc ["lane_id", `String study.measures_lane;
+                     "fields", `Assoc (("invalid", `String "\255")
+                       :: Yojson.Safe.Util.to_assoc (json_field "fields" totals))] :: reviews) ]
+
 let resolve_replacement () =
   let open Wire_study in
   let ask declaration_id ask_id worker answered_at =
     let study = [
       "instance_id", `String worker; "questions_lane", `String "quiz/questions";
+      "sessions_lane", `String "quiz/sessions";
       "review_lane", `String "quiz/review"; "measures_lane", `String "quiz/measures" ] in
     `Assoc [ "declaration_id", `String declaration_id; "ask_id", `String ask_id;
              "title", `String "Course"; "asked_at", `Int 1; "questions", `List [];
@@ -38,14 +133,14 @@ let resolve_replacement () =
                                     "answered_question_ids", `List [`String "q1"] ] ]
   in
   let others = [ask "other" "s01-ask" "wrong-course" 4; ask "course" "later" "wrong-ask" 3] in
-  let newest = expect_ok "latest answered study" (decode Latest (`Assoc ["asks", `List others])) in
+  let newest = expect_ok "latest answered study" (inline Latest (`Assoc ["asks", `List others])) in
   (match newest with
    | Latest_answer (Some { declaration_id = "other"; _ }) -> ()
    | Latest_answer _ | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "did not find the newest answer");
   let while_stopped ?(rest = others) fields =
     let newer = Yojson.Safe.Util.to_assoc (ask "course" "s01-ask" "gone" 5) in
     let waiting = `Assoc (("study", `Assoc fields) :: List.remove_assoc "study" newer) in
-    decode Latest (`Assoc ["asks", `List (waiting :: rest)]) in
+    inline Latest (`Assoc ["asks", `List (waiting :: rest)]) in
   let waiting = ["state", `String "waiting_for_worker"] and disabled = ["state", `String "disabled"] in
   Alcotest.(check bool) "wait for the latest enabled installation during a restart" true
     (while_stopped waiting = Ok (Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" }));
@@ -62,10 +157,10 @@ let resolve_replacement () =
     "/api/v1/lane-addons/asks?declaration_id=course&ask_id=s01-ask" (path query);
   List.iter (fun row ->
       Alcotest.(check bool) "cannot switch the installation or question" true
-        (Result.is_error (decode query row))) others;
+        (Result.is_error (inline query row))) others;
   let address = json_field "study" (ask "course" "s01-ask" "replacement" 2) in
   let resolve study resolution =
-    expect_ok "resolve answer" (decode query (`Assoc [
+    expect_ok "resolve answer" (inline query (`Assoc [
         "declaration_id", `String "course"; "ask_id", `String "s01-ask"; "study", study;
         "resolution", resolution ])) in
   let state name = `Assoc ["state", `String name] in
@@ -82,8 +177,8 @@ let resolve_replacement () =
       Alcotest.(check string) "inspect only the worker named by the answer receipt"
         "/api/v1/lane-addons?instance_id=replacement" (path snapshot);
       Alcotest.(check bool) "the original worker no longer supplies the score" true
-        (Result.is_error (decode snapshot (observation "old")));
-      (match expect_ok "the new worker has this answer" (decode snapshot (observation "replacement")) with
+        (Result.is_error (inline snapshot (observation "old")));
+      (match expect_ok "the new worker has this answer" (inline snapshot (observation "replacement")) with
        | Results { round = {item_id = "multi"; _} :: _; _ } -> ()
        | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "the replacement did not resume this answer")
   | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "the answer was lost during replacement"
@@ -93,12 +188,12 @@ let read_observation () =
   let open Wire_study in
   let study : Wire_lane_addons.study =
     { instance_id = "worker"; questions_lane = "quiz/questions";
-      measures_lane = "quiz/measures"; review_lane = "quiz/review" }
+      measures_lane = "quiz/measures"; review_lane = "quiz/review"; sessions_lane = "quiz/sessions" }
   in
   let json = observation study.instance_id in
   let report ?(json = json) ask_id =
     let target = { declaration_id = "course"; ask_id; title = "Course"; study } in
-    match expect_ok "published observation" (decode (Snapshot target) json) with
+    match expect_ok "published observation" (inline (Snapshot target) json) with
     | Results results -> results
     | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "expected the observed round"
   in

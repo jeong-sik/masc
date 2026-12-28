@@ -47,7 +47,7 @@ let session ?(auth_session = Rbac.admin_session) workspace =
 
 let presentation : Wire_lane_addons.study =
   { instance_id = "worker-7"; questions_lane = "questions";
-    review_lane = "missed"; measures_lane = "totals" }
+    review_lane = "missed"; measures_lane = "totals"; sessions_lane = "sessions" }
 
 let ask : Wire_lane_addons.lane_addon_ask_row =
   { declaration_id = "learning"; ask_id = "round"; title = "Course"; asked_at = 1.;

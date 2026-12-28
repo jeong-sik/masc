@@ -14,8 +14,10 @@
    test_app_reads
    test_app_scheduler
    test_app_skill_editor
+   test_app_study
    test_app_streams)
  (libraries
+  base64
   tui_sandbox_fixture
   masc.config
   masc_tui_core

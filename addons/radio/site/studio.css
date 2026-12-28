@@ -68,6 +68,7 @@ button:disabled, select:disabled { opacity: .53; cursor: default; }
 .workbench {
   display: grid;
   grid-template-columns: minmax(0, 2.15fr) minmax(292px, 1fr);
+  grid-template-rows: auto 1fr;
   grid-template-areas: "preview output" "preview radio";
   gap: 8px clamp(20px, 3vw, 38px);
   align-items: start;
@@ -165,7 +166,6 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
   .choices span { align-self: center; padding: 8px 3px; flex: 1; display: grid; align-items: center; }
   .export { margin-top: 10px; gap: 8px; }
   .strip { min-height: 45px; }
-  .monitor { width: min(56%, 220px); }
   .slate { font-size: .72rem; padding: 5px; gap: 4px; }
   .slate svg { width: 25px; height: 22px; }
   .bus { display: grid; grid-template-columns: 55% 1fr; gap: 0 12px; }

@@ -52,7 +52,7 @@ from models import (
     spotify_track_uri,
     video_id,
 )
-from receiver_version import PAGE_HEADER, ReceiverWatch, package_headers, site_digest
+from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
 import replay
 import song_notes
 import studio
@@ -649,7 +649,7 @@ def build_app(
     async def handle_station(request: web.Request) -> web.Response:
         local_features: dict[str, str] = {}
         if studios is not None and studio_receiver(request):
-            local_features["studio"] = studio.STUDIO_PATH
+            local_features["studio"] = STUDIO_PATH
         if direct_receiver(request):
             voice = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
             if isinstance(voice, live_voice.Settings):

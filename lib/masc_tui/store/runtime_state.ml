@@ -60,6 +60,11 @@ type addon_detail =
   | Impact of Wire_addon_impact.target * Wire_addon_impact.t Observed.t
   | Journal of Wire_addon_impact.log_target * Wire_addon_impact.logs Observed.t
 
+type skill_write = {
+  submission_id : int;
+  status : Wire_skills.skill_write_status;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_account_usage.provider_usage_windows Observed.t;
@@ -112,6 +117,7 @@ type t = {
   skill_editor_sources_auth_denied : bool;
   skill_editor_loaded : (string * Wire_skills.skill_editor_loaded) Observed.t;
   skill_editor_preview : Wire_skills.skill_editor_preview Observed.t;
+  last_skill_write : skill_write option;
   skill_selected_index : int;
   skill_scroll_offset : int;
   async_requests : Wire_async_requests.async_requests_snapshot Observed.t;
@@ -270,6 +276,7 @@ let empty =
     skill_editor_sources_auth_denied = false;
     skill_editor_loaded = Observed.absent;
     skill_editor_preview = Observed.absent;
+    last_skill_write = None;
     skill_selected_index = 0;
     skill_scroll_offset = 0;
     async_requests = Observed.unreported;

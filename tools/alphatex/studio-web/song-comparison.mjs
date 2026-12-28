@@ -1,4 +1,5 @@
 import { makeOption } from './gp-option.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { compareReferences } from './song-comparison-matches.mjs'
 
 export { comparePassage } from './song-comparison-matches.mjs'
@@ -79,7 +80,7 @@ export function comparisonPanel(host, actions, onEvidence = () => {}) {
     clear.hidden = picked.hidden = !choices.size
     clear.disabled = blocked
     for (const button of picked.querySelectorAll('button')) button.disabled = blocked
-    start.textContent = choices.size ? '담은 ' + choices.size + '곡 비교' : '선택 구간과 비교'
+    writeLabel(start, choices.size ? '담은 ' + choices.size + '곡 비교' : '선택 구간과 비교')
     start.disabled = blocked || !!request || pending || !choices.size && !library.has(reference.value)
     cancel.hidden = !request
     here.hidden = there.hidden = stop.hidden = !selected
@@ -92,9 +93,9 @@ export function comparisonPanel(host, actions, onEvidence = () => {}) {
     request = null
     if (selected) actions.stopSample()
     selected = null
-    matches.replaceChildren()
+    if (matches.firstChild) matches.replaceChildren()
     matches.hidden = true
-    result.textContent = ''
+    if (result.firstChild) result.replaceChildren()
     controls()
     onEvidence(null)
   }
@@ -224,19 +225,22 @@ export function comparisonPanel(host, actions, onEvidence = () => {}) {
     })
   }
   controls()
-  return next => {
-    const changedSong = !next || next.song.id !== project
+  // The list contains only identifiers and display names. Results and
+  // playable notes belong to the current passage and are released on hide.
+  return (next, sourceId = next?.song.id) => {
+    const changedSong = sourceId !== project
+    if (!changedSong && !next && !state) return
     const key = next && JSON.stringify([next.song.revision, next.track.id, next.selectionKey,
       next.range.startTick, next.range.endTick])
-    const changed = changedSong || next.track !== state?.track || key !== passageKey
+    const changed = changedSong || !next || next.track !== state?.track || key !== passageKey
     state = next
-    project = next?.song.id
+    project = sourceId
     passageKey = key
     if (changedSong) {
       library.clear()
       choices.clear()
-      reference.replaceChildren()
-      picked.replaceChildren()
+      if (reference.firstChild) reference.replaceChildren()
+      if (picked.firstChild) picked.replaceChildren()
     }
     if (changed) invalidate()
     else controls()

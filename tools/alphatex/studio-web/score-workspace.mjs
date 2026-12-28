@@ -47,7 +47,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     updateControl(ui.unavailable, { hidden: true })
   }
   function harmony(range, tick, playing) {
-    if (!range) return compose.update(null)
+    if (!range) return compose.update(null, current.song.id)
     const { song, horizon } = current
     const nextBar = range.endTick < horizon ? selectionBar(song, range.endTick, horizon) : null
     // Following playback changes what is being inspected. An edit or a

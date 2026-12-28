@@ -60,12 +60,11 @@ val offer :
     neither held nor gone. *)
 
 val install :
-  state:Mcp_server.server_state ->
+  config:Workspace.config ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   unit
-(** For each workspace scope, waits for its queue inputs and computes at most
-    once a second ({!Server_observation_refresh.install_scoped}).
+(** Waits for the workspace's queue inputs and computes at most once a second.
 
     A computation runs as pool work: the first after the server starts reads
     every day file of the record. If the record cannot be read, the

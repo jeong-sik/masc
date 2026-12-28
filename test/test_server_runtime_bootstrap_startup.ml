@@ -240,7 +240,7 @@ let test_autoboot_failure_classification_is_typed_and_exhaustive () =
           (Keeper_lane.Fork_failed (Failure "transient")) )
     ]
 
-let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
+let test_autoboot_retry_loop_stops_on_permanent_failure_or_a_start () =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
     (* 1. Transient round 1 followed by permanent refusal on round 2 exits at round 2. *)
@@ -252,7 +252,6 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
         ~clock
         ~retry_interval_s:0.001
         ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> true)
         ~attempt:(fun round ->
           incr attempts;
           if round = 1
@@ -269,28 +268,7 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
     (match !stopped with
      | Some (2, Server_bootstrap_loops.Boot_excluded Keeper_runtime.Paused) -> ()
      | _ -> Alcotest.fail "expected permanent stop on round 2 with Boot_excluded Paused");
-    (* 2. Superseded workspace scope stops retries without another boot attempt. *)
-    let scope_current = ref true in
-    let scope_attempts = ref 0 in
-    let scope_stopped = ref None in
-    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
-      Server_bootstrap_loops.For_testing.run_autoboot_retry_loop
-        ~clock
-        ~retry_interval_s:0.001
-        ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> !scope_current)
-        ~attempt:(fun _round ->
-          incr scope_attempts;
-          scope_current := false;
-          Server_bootstrap_loops.Boot_retryable_failure)
-        ~on_stop:(fun round reason -> scope_stopped := Some (round, reason))
-        ~on_registered:(fun _ -> Alcotest.fail "superseded scope must not register")
-        ());
-    Alcotest.(check int) "superseded scope halts after first round" 1 !scope_attempts;
-    (match !scope_stopped with
-     | Some (2, Server_bootstrap_loops.Boot_workspace_superseded) -> ()
-     | _ -> Alcotest.fail "expected Boot_workspace_superseded on round 2");
-    (* 3. Transient failure that recovers on round 2 reports registration and exits. *)
+    (* 2. Transient failure that recovers on round 2 reports registration and exits. *)
     let recover_attempts = ref 0 in
     let recovered = ref None in
     Eio.Time.with_timeout_exn clock 5.0 (fun () ->
@@ -298,7 +276,6 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
         ~clock
         ~retry_interval_s:0.001
         ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> true)
         ~attempt:(fun round ->
           incr recover_attempts;
           if round = 1
@@ -472,6 +449,6 @@ let suites =
       ; Alcotest.test_case
             "autoboot retry loop stops on permanent failure and scope change"
             `Quick
-            test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change
+            test_autoboot_retry_loop_stops_on_permanent_failure_or_a_start
       ] )
   ]

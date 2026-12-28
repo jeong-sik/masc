@@ -33,11 +33,10 @@ let with_workspace f =
     Masc_test_deps.cleanup_test_workspace base_path)
     (fun () -> Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
-      let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-      let config = Masc.Mcp_server.workspace_config state in
+      let config = Masc.Workspace.default_config base_path in
       ignore (Workspace_core.init config ~agent_name:(Some "test"));
       Fs_compat.mkdir_p (Store.operator_dir config);
-      f env state config))
+      f env config))
 
 let future_time clock offset =
   let text = Masc_domain.iso8601_of_unix_seconds (Eio.Time.now clock +. offset) in
@@ -49,12 +48,12 @@ let wait_for clock condition =
     while not (condition ()) do Eio.Time.sleep clock 0.005 done)
 
 let test_deadline_and_idle () =
-  with_workspace (fun env state _config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, at = future_time clock 2.5 in
     let reads = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun _ -> incr reads; Ok [fixture ~token:"first" ~expires_at:(Some text)])
         ~invalidate:(fun ~base_path:_ -> incr invalidations);
       wait_for clock (fun () -> !reads >= 1);
@@ -70,7 +69,7 @@ let test_deadline_and_idle () =
       check int "expiry is not published twice" 1 !invalidations))
 
 let test_change_rearms_and_foreign_does_not_wake () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let late, _ = future_time clock 20.0 in
     let early, at = future_time clock 2.5 in
@@ -84,7 +83,7 @@ let test_change_rearms_and_foreign_does_not_wake () =
     ignore (Workspace_core.init other_config ~agent_name:(Some "test"));
     Fs_compat.mkdir_p (Store.operator_dir other_config);
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun _ -> incr reads; Ok !entries)
         ~invalidate:(fun ~base_path ->
           if Unix.realpath base_path = Unix.realpath config.base_path then incr invalidations);
@@ -106,40 +105,12 @@ let test_change_rearms_and_foreign_does_not_wake () =
       check int "earlier deadline invalidates" 3 !invalidations;
       check int "earlier deadline read" 4 !reads))
 
-let test_replaced_workspace_discards_old_read () =
-  with_workspace (fun env state _config ->
-    let clock = Eio.Stdenv.clock env in
-    let started, publish_started = Eio.Promise.create () in
-    let release, publish_release = Eio.Promise.create () in
-    let successor, publish_successor = Eio.Promise.create () in
-    let reads = ref 0 and invalidations = ref 0 in
-    Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
-        ~read:(fun _ ->
-          incr reads;
-          if !reads = 1 then begin
-            Eio.Promise.resolve publish_started ();
-            Eio.Promise.await release;
-            Ok [fixture ~token:"old" ~expires_at:(Some "2026-01-02T00:00:00Z")]
-          end else begin
-            Eio.Promise.resolve publish_successor ();
-            Ok []
-          end)
-        ~invalidate:(fun ~base_path:_ -> incr invalidations);
-      Eio.Promise.await started;
-      let old = Masc.Mcp_server.workspace_scope state in
-      Masc.Mcp_server.set_workspace_config state old.config |> Result.get_ok;
-      Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await successor);
-      Eio.Promise.resolve publish_release ();
-      check int "successor is observed" 2 !reads;
-      check int "retired read cannot invalidate successor" 0 !invalidations))
-
 let test_failed_read_waits_for_publication () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let reads = ref 0 and invalidations = ref 0 and failed = ref true in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun _ ->
           incr reads;
           if !failed then Error "confirm-token-test-only-do-not-log" else Ok [])
@@ -155,13 +126,13 @@ let test_failed_read_waits_for_publication () =
       check int "publication and recovery invalidate health" 3 !invalidations))
 
 let test_unavailable_wall_timer_waits_for_publication () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let entries = ref [fixture ~token:"timer" ~expires_at:(Some text)] in
     let reads = ref 0 and waits = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_sleep ~sw ~clock ~state
+      Expiry.For_testing.start_with_sleep ~sw ~clock ~config
         ~sleep_until:(fun _ -> incr waits; failwith "timer source unavailable")
         ~read:(fun _ -> incr reads; Ok !entries)
         ~invalidate:(fun ~base_path:_ -> incr invalidations);
@@ -176,11 +147,11 @@ let test_unavailable_wall_timer_waits_for_publication () =
 ;;
 
 let test_failed_read_recovers_without_publication () =
-  with_workspace (fun env state _config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let reads = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun _ ->
           incr reads;
           if !reads = 1 then Error "injected read failure" else Ok [])
@@ -193,12 +164,12 @@ let test_failed_read_recovers_without_publication () =
 ;;
 
 let test_unavailable_wall_timer_recovers_without_publication () =
-  with_workspace (fun env state _config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, at = future_time clock 20.0 in
     let reads = ref 0 and waits = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_sleep ~sw ~clock ~state
+      Expiry.For_testing.start_with_sleep ~sw ~clock ~config
         ~sleep_until:(fun deadline ->
           incr waits;
           if !waits = 1 then failwith "injected timer failure";
@@ -214,33 +185,13 @@ let test_unavailable_wall_timer_recovers_without_publication () =
       check int "an armed timer is not retried" 2 !waits))
 ;;
 
-let test_replaced_workspace_cancels_retry () =
-  with_workspace (fun env state _config ->
-    let clock = Eio.Stdenv.clock env in
-    let reads = ref 0 and invalidations = ref 0 in
-    Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
-        ~read:(fun _ ->
-          incr reads;
-          if !reads = 1 then Error "injected read failure" else Ok [])
-        ~invalidate:(fun ~base_path:_ -> incr invalidations);
-      wait_for clock (fun () -> !invalidations = 1);
-      let old = Masc.Mcp_server.workspace_scope state in
-      Masc.Mcp_server.set_workspace_config state old.config |> Result.get_ok;
-      Eio.Time.with_timeout_exn clock 0.5 (fun () ->
-        while !reads < 2 do Eio.Time.sleep clock 0.005 done);
-      Eio.Time.sleep clock 1.2;
-      check int "retired scope's retry cannot scan the successor" 2 !reads;
-      check int "the successor does not inherit the old failure" 1 !invalidations))
-;;
-
 let test_timer_failure_still_notifies_expiry () =
-  with_workspace (fun env state _config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, at = future_time clock 2.5 in
     let reads = ref 0 and waits = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_sleep ~sw ~clock ~state
+      Expiry.For_testing.start_with_sleep ~sw ~clock ~config
         ~sleep_until:(fun deadline ->
           incr waits;
           if !waits = 1 then failwith "injected timer failure";
@@ -257,7 +208,7 @@ let test_timer_failure_still_notifies_expiry () =
 ;;
 
 let test_expired_at_start_wakes_once () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let expired, _ = future_time clock (-. 2.0) in
     Store.write_pending_confirms config
@@ -265,7 +216,7 @@ let test_expired_at_start_wakes_once () =
     |> Result.get_ok;
     let reads = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun config -> incr reads; Ok (Store.raw_pending_confirms config))
         ~invalidate:(fun ~base_path:_ -> incr invalidations);
       wait_for clock (fun () -> !invalidations >= 1);
@@ -274,7 +225,7 @@ let test_expired_at_start_wakes_once () =
       check int "stored expired entry does not spin" 1 !reads))
 
 let test_publication_during_read_rearms_deadline () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let late, _ = future_time clock 20.0 in
     let early, at = future_time clock 2.5 in
@@ -284,7 +235,7 @@ let test_publication_during_read_rearms_deadline () =
     let release, publish_release = Eio.Promise.create () in
     let reads = ref 0 and invalidations = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun config ->
           incr reads;
           let observed = Store.raw_pending_confirms config in
@@ -305,12 +256,12 @@ let test_publication_during_read_rearms_deadline () =
       check int "the new deadline wakes health" 2 !invalidations))
 
 let test_non_eio_failed_attempt_wakes_worker () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let reads = ref 0 and invalidations = Atomic.make 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state
+      Expiry.For_testing.start ~sw ~clock ~config
         ~read:(fun config -> incr reads; Ok (Store.raw_pending_confirms config))
         ~invalidate:(fun ~base_path:_ -> ignore (Atomic.fetch_and_add invalidations 1));
       wait_for clock (fun () -> !reads >= 1);
@@ -332,7 +283,7 @@ let test_non_eio_failed_attempt_wakes_worker () =
         (List.length (Store.raw_pending_confirms config))))
 
 let test_store_and_deadline_publish_sse () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let current_session = "pending-confirm-invalidation-current" in
     let external_id = "pending-confirm-invalidation-external" in
@@ -343,7 +294,8 @@ let test_store_and_deadline_publish_sse () =
       Masc.Mcp_session_store.remove current_session;
       Server_auth.For_testing.restore_server_state previous_state)
       (fun () ->
-        Server_auth.For_testing.restore_server_state (Some state);
+        Server_auth.For_testing.restore_server_state
+          (Some (Masc.Mcp_server.For_testing.create_state ~base_path:config.Masc.Workspace.base_path));
         let register session_id =
           let auth = Masc_test_deps.gate_principal "pending-confirm-test" in
           Masc.Mcp_session_store.touch ~id:session_id ();
@@ -360,7 +312,7 @@ let test_store_and_deadline_publish_sse () =
           let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
           Domain_pool_ref.set pool;
           Eio.Switch.on_release sw Domain_pool_ref.clear_for_tests;
-          Expiry.start ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~state;
+          Expiry.start ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~config;
           wait_for clock (fun () ->
             Observation.get config
             = Observation.Observed);
@@ -409,11 +361,11 @@ let test_store_and_deadline_publish_sse () =
           (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream))))
 
 let test_shutdown_preserves_successor_observer () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let successor_calls = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start ~sw ~clock ~state ~read:(fun _ -> Ok [])
+      Expiry.For_testing.start ~sw ~clock ~config ~read:(fun _ -> Ok [])
         ~invalidate:(fun ~base_path:_ -> ());
       Store.install_change_observer (fun ~base_path:_ -> incr successor_calls));
     Store.write_pending_confirms config [] |> Result.get_ok;
@@ -423,10 +375,10 @@ let observation config =
   Observation.get config
 
 let test_observation_revision_tracks_provider_replacement () =
-  with_workspace (fun _env _state config ->
+  with_workspace (fun _env config ->
     let status = ref Observation.Initializing in
-    let first _ = Observation.managed ~epoch:"test-scope" ~generation:1 !status in
-    let second _ = Observation.managed ~epoch:"test-scope" ~generation:1 Observation.Observed in
+    let first _ = Observation.managed ~generation:1 !status in
+    let second _ = Observation.managed ~generation:1 Observation.Observed in
     let previous = Observation.install first in
     Fun.protect
       ~finally:(fun () -> ignore (Observation.restore_if_current ~current:first ~previous))
@@ -443,7 +395,7 @@ let test_observation_revision_tracks_provider_replacement () =
           (Observation.same_revision before after_replacement)))
 
 let test_deadline_observation_failure_and_recovery () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let reads = ref 0 and attempts = ref 0 and changes = ref [] in
@@ -455,7 +407,7 @@ let test_deadline_observation_failure_and_recovery () =
       ~finally:(fun () -> Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous_reader)
       (fun () ->
         Eio.Switch.run (fun sw ->
-          Expiry.For_testing.start_with_observation ~sw ~clock ~state
+          Expiry.For_testing.start_with_observation ~sw ~clock ~config
             ~sleep_retry:(fun _ -> Eio.Promise.await retry_release)
             ~sleep_until:(fun ~on_armed at ->
               incr attempts;
@@ -495,12 +447,12 @@ let test_deadline_observation_failure_and_recovery () =
           (observation config = Observation.Not_managed)))
 
 let test_read_observation_failure_and_recovery () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let reads = ref 0 and changes = ref [] in
     let retry_release, publish_retry_release = Eio.Promise.create () in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_observation ~sw ~clock ~state
+      Expiry.For_testing.start_with_observation ~sw ~clock ~config
         ~sleep_retry:(fun _ -> Eio.Promise.await retry_release)
         ~sleep_until:(fun ~on_armed:_ _ -> failwith "no deadline expected")
         ~read:(fun _ ->
@@ -519,7 +471,7 @@ let test_read_observation_failure_and_recovery () =
       check int "healthy idle observation does not rescan" 2 !reads))
 
 let test_elapsed_deadline_withdraws_observation_until_next_read () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let deadline, fire_deadline = Eio.Promise.create () in
@@ -527,7 +479,7 @@ let test_elapsed_deadline_withdraws_observation_until_next_read () =
     let release, publish_release = Eio.Promise.create () in
     let reads = ref 0 and changes = ref [] in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_observation ~sw ~clock ~state
+      Expiry.For_testing.start_with_observation ~sw ~clock ~config
         ~sleep_retry:(Eio.Time.sleep clock)
         ~sleep_until:(fun ~on_armed _ -> on_armed (); Eio.Promise.await deadline)
         ~read:(fun _ ->
@@ -557,12 +509,12 @@ let test_elapsed_deadline_withdraws_observation_until_next_read () =
          && List.mem Observation.Observed !changes)))
 
 let test_observation_expires_before_the_timer_fiber_runs () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, at = future_time clock 2.5 in
     let timer, _ = Eio.Promise.create () in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_observation ~sw ~clock ~state
+      Expiry.For_testing.start_with_observation ~sw ~clock ~config
         ~sleep_retry:(Eio.Time.sleep clock)
         ~sleep_until:(fun ~on_armed _ -> on_armed (); Eio.Promise.await timer)
         ~read:(fun _ -> Ok [fixture ~token:"deadline" ~expires_at:(Some text)])
@@ -578,24 +530,18 @@ let test_observation_expires_before_the_timer_fiber_runs () =
       check int "the passed deadline makes observation incomplete" 1
         Yojson.Safe.Util.(health |> member "observation_error_count" |> to_int)))
 
-let test_observation_does_not_cross_workspace_epoch () =
-  with_workspace (fun env state config ->
+let test_observation_covers_only_its_workspace () =
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
-    let started, publish_started = Eio.Promise.create () in
-    let release, publish_release = Eio.Promise.create () in
-    let reads = ref 0 in
     let other = Filename.concat config.Masc.Workspace.base_path "other-observation" in
     Unix.mkdir other 0o755;
     let other_config = Workspace_core.default_config other in
     ignore (Workspace_core.init other_config ~agent_name:(Some "test"));
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_observation ~sw ~clock ~state
+      Expiry.For_testing.start_with_observation ~sw ~clock ~config
         ~sleep_retry:(Eio.Time.sleep clock)
         ~sleep_until:(fun ~on_armed:_ _ -> failwith "no deadline expected")
-        ~read:(fun _ ->
-          incr reads;
-          if !reads = 2 then begin Eio.Promise.resolve publish_started (); Eio.Promise.await release end;
-          Ok [])
+        ~read:(fun _ -> Ok [])
         ~invalidate:(fun ~base_path:_ -> ())
         ~observation_changed:(fun ~base_path:_ -> ());
       wait_for clock (fun () -> observation config = Observation.Observed);
@@ -611,19 +557,10 @@ let test_observation_does_not_cross_workspace_epoch () =
         (List.exists (fun row ->
           Yojson.Safe.Util.(row |> member "source" |> to_string) = "observation_unavailable"
           && Yojson.Safe.Util.(row |> member "next_action" |> to_string) = "switch_to_workspace")
-          other_rows);
-      let old = Masc.Mcp_server.workspace_scope state in
-      Masc.Mcp_server.set_workspace_config state old.config |> Result.get_ok;
-      check bool "same path with a new epoch is not yet observed" true
-        (observation config = Observation.Initializing);
-      Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await started);
-      check bool "old observation stays unavailable while the new read waits" true
-        (observation config = Observation.Initializing);
-      Eio.Promise.resolve publish_release ();
-      wait_for clock (fun () -> observation config = Observation.Observed)))
+          other_rows)))
 
 let test_publication_during_read_cannot_publish_old_observation () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let first_started, publish_first_started = Eio.Promise.create () in
     let first_release, publish_first_release = Eio.Promise.create () in
@@ -631,7 +568,7 @@ let test_publication_during_read_cannot_publish_old_observation () =
     let second_release, publish_second_release = Eio.Promise.create () in
     let reads = ref 0 in
     Eio.Switch.run (fun sw ->
-      Expiry.For_testing.start_with_observation ~sw ~clock ~state
+      Expiry.For_testing.start_with_observation ~sw ~clock ~config
         ~sleep_retry:(Eio.Time.sleep clock)
         ~sleep_until:(fun ~on_armed:_ _ -> failwith "no deadline expected")
         ~read:(fun _ ->
@@ -655,7 +592,7 @@ let test_publication_during_read_cannot_publish_old_observation () =
       check int "the coalesced change causes one replacement read" 2 !reads))
 
 let test_inventory_read_crossing_publication_is_unavailable () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let started, publish_started = Eio.Promise.create () in
     let release, publish_release = Eio.Promise.create () in
@@ -670,7 +607,7 @@ let test_inventory_read_crossing_publication_is_unavailable () =
       ~finally:(fun () -> Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous_reader)
       (fun () ->
         Eio.Switch.run (fun sw ->
-          Expiry.For_testing.start_with_observation ~sw ~clock ~state
+          Expiry.For_testing.start_with_observation ~sw ~clock ~config
             ~sleep_until:(fun ~on_armed:_ _ -> failwith "no deadline expected")
             ~sleep_retry:(Eio.Time.sleep clock)
             ~read:(fun config -> Ok (Store.raw_pending_confirms config))
@@ -695,7 +632,7 @@ let test_inventory_read_crossing_publication_is_unavailable () =
                  = "changed_during_read") rows))))
 
 let test_inventory_read_crossing_deadline_is_unavailable () =
-  with_workspace (fun env state config ->
+  with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let deadline, fire_deadline = Eio.Promise.create () in
@@ -713,7 +650,7 @@ let test_inventory_read_crossing_deadline_is_unavailable () =
       ~finally:(fun () -> Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous_reader)
       (fun () ->
         Eio.Switch.run (fun sw ->
-          Expiry.For_testing.start_with_observation ~sw ~clock ~state
+          Expiry.For_testing.start_with_observation ~sw ~clock ~config
             ~sleep_until:(fun ~on_armed _ -> on_armed (); Eio.Promise.await deadline)
             ~sleep_retry:(Eio.Time.sleep clock)
             ~read:(fun _ ->
@@ -745,8 +682,6 @@ let () =
       [ test_case "deadline and idle" `Quick test_deadline_and_idle
       ; test_case "change rearms and foreign stays isolated" `Quick
           test_change_rearms_and_foreign_does_not_wake
-      ; test_case "retired workspace discards an old read" `Quick
-          test_replaced_workspace_discards_old_read
       ; test_case "failed source accepts publication during backoff" `Quick
           test_failed_read_waits_for_publication
       ; test_case "unavailable wall timer accepts publication during backoff" `Quick
@@ -755,8 +690,6 @@ let () =
           test_failed_read_recovers_without_publication
       ; test_case "unavailable timer recovers without publication" `Quick
           test_unavailable_wall_timer_recovers_without_publication
-      ; test_case "workspace replacement cancels retry" `Quick
-          test_replaced_workspace_cancels_retry
       ; test_case "timer failure still notifies expiry" `Quick
           test_timer_failure_still_notifies_expiry
       ; test_case "expired entry at startup wakes once" `Quick
@@ -779,8 +712,8 @@ let () =
           test_elapsed_deadline_withdraws_observation_until_next_read
       ; test_case "observation expires before the timer fiber runs" `Quick
           test_observation_expires_before_the_timer_fiber_runs
-      ; test_case "observation does not cross workspace epoch" `Quick
-          test_observation_does_not_cross_workspace_epoch
+      ; test_case "observation covers only its workspace" `Quick
+          test_observation_covers_only_its_workspace
       ; test_case "publication during read cannot publish old observation" `Quick
           test_publication_during_read_cannot_publish_old_observation
       ; test_case "inventory read crossing a publication is unavailable" `Quick

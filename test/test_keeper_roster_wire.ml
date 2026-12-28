@@ -241,8 +241,7 @@ let with_workspace ?(seed = fun ~base_path:_ ~config:_ -> ()) f =
         "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
       ignore (seed_snapshot ~config "delta");
       seed ~base_path ~config;
-      let instance =
-        Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
+      let instance = Server_observer_instance.id in
       let router = Server_routes_http_routes_channel_gate.add_routes ~sw
           ~clock:(Eio.Stdenv.clock env) (Http.Router.create ()) in
       f ~env ~sw ~config ~fx ~instance ~router)

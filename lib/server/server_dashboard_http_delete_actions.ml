@@ -1472,7 +1472,7 @@ let keeper_purge_status_to_json (operation : Keeper_shutdown_types.t) =
 ;;
 
 let validate_expected_workspace state json =
-  let config = (Mcp_server.workspace_scope state).config in
+  let config = Mcp_server.workspace_config state in
   Result.map (fun json -> config, json)
     (Workspace.validate_expected_workspace ~config json)
 ;;

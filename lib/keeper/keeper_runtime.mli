@@ -171,7 +171,7 @@ val sync_running_declarations : Workspace.config -> string list -> unit
 
 val start_created_keeper :
   [> float Eio.Time.clock_ty ] Keeper_types_profile.context ->
-  is_scope_current:(unit -> bool) -> name:string -> sha256:string -> unit
+  name:string -> sha256:string -> unit
 (** Give a newly committed operator declaration its first automatic start
     before chat opens. The caller has released all configuration locks.
     A manual Keeper or disabled automatic startup stays as configured.

@@ -339,9 +339,8 @@ let operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor =
     match actor with
     | Operator_control.Actor_name name | Operator_control.Browser_operator name -> name
   in
-  let workspace_scope = Mcp_server.workspace_scope state in
   operator_control_context
-    ~keeper_caller ~state ~sw ~clock ~config:workspace_scope.config ~agent_name
+    ~keeper_caller ~state ~sw ~clock ~config:(Mcp_server.workspace_config state) ~agent_name
 ;;
 
 let operator_actor_of_caller (caller : Auth_gate.authenticated) =

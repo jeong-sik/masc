@@ -63,9 +63,8 @@ val watch :
     ({!Last_announced.offer}). *)
 
 val install :
-  state:Mcp_server.server_state ->
+  config:Workspace.config ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   unit
-(** Start the worker for the current workspace and for each replacement. A
-    replaced workspace's worker is cancelled with its scope. *)
+(** Start the workspace's worker. It ends with [sw]. *)

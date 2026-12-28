@@ -112,32 +112,27 @@ let watch ~sw ~clock ~changes ~read ~announce =
       match Last_announced.offer last lamps ~announce with
       | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())
 
-let install ~state ~sw ~clock =
-  Server_observation_refresh.install_scoped ~state ~sw
-    ~install:(fun ~scope ~sw ~is_current ->
-      let config = scope.Mcp_server.config in
-      let base_path = config.base_path in
-      let changes = Eio.Stream.create 1 in
-      let mutex = Stdlib.Mutex.create () in
-      let signal () =
-        Stdlib.Mutex.protect mutex (fun () ->
-            if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+let install ~(config : Workspace.config) ~sw ~clock =
+  let base_path = config.base_path in
+  let changes = Eio.Stream.create 1 in
+  let mutex = Stdlib.Mutex.create () in
+  let signal () =
+    Stdlib.Mutex.protect mutex (fun () ->
+        if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+  in
+  Input.subscribe ~sw ~base_path
+    ~observer_instance_id:Server_observer_instance.id
+    (fun input -> if can_move_a_lamp input then signal ());
+  follow_wake_flags ~sw ~base_path signal;
+  watch ~sw ~clock ~changes
+    ~read:(fun () ->
+      let config_root =
+        (Config_dir_resolver.resolve_for_base_path ~base_path).config_root
+          .path
       in
-      Input.subscribe ~sw ~base_path
-        ~observer_instance_id:(Server_observer_scope.instance_id scope)
-        (fun input -> if can_move_a_lamp input then signal ());
-      follow_wake_flags ~sw ~base_path signal;
-      watch ~sw ~clock ~changes
-        ~read:(fun () ->
-          let config_root =
-            (Config_dir_resolver.resolve_for_base_path ~base_path).config_root
-              .path
-          in
-          {
-            rosters = Patchbay_group_rosters.load_rosters ~base_path ~config_root;
-            cable_turns = Patchbay_keeper_delivery.cable_turns ~base_path;
-          })
-        ~announce:(fun () ->
-          if is_current () then
-            Workspace_dataset_event.try_announce Workspace_dataset_event.Patchbay
-          else Ok ()))
+      {
+        rosters = Patchbay_group_rosters.load_rosters ~base_path ~config_root;
+        cable_turns = Patchbay_keeper_delivery.cable_turns ~base_path;
+      })
+    ~announce:(fun () ->
+      Workspace_dataset_event.try_announce Workspace_dataset_event.Patchbay)

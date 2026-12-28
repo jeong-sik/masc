@@ -2064,7 +2064,6 @@ let test_handle_request_tools_call_managed_profile_rejects_hidden_claim_alias ()
   let sid = "mcp-managed-alias-claim" in
   let init_result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:Masc_test_deps.operator_principal
       ~mcp_session_id:sid state
       ~name:"masc_init" ~arguments:(`Assoc [])
@@ -2245,7 +2244,6 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   let sid = "mcp-transition-claim-guidance" in
   let init_result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:Masc_test_deps.operator_principal
       ~mcp_session_id:sid state
       ~name:"masc_init" ~arguments:(`Assoc [])
@@ -2584,7 +2582,6 @@ let test_execute_tool_generated_agent_name_uses_the_credential_identity () =
 
   let status_result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "stable-admin") state
       ~name:"masc_auth_status"
       ~arguments:(`Assoc [("agent_name", `String "dashboard-eager-manta")])
@@ -2655,7 +2652,6 @@ let test_execute_tool_explicit_generated_alias_claim_next_not_rewritten_by_crede
        ~priority:2 ~description:"");
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "stable-admin") state
       ~name:"keeper_task_claim"
       ~arguments:(`Assoc [ ("_agent_name", `String "dashboard-eager-manta") ])
@@ -2682,7 +2678,6 @@ let test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mut
        ~priority:2 ~description:"");
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~mcp_session_id:"sid-hyphenated-generated-alias"
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "mu-king") state
       ~name:"keeper_task_claim"
@@ -2716,7 +2711,6 @@ let check_routing_refusal_for_ill_typed_arguments ~tool_name ~arguments
   ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "mu-king") state
       ~name:tool_name ~arguments
   in
@@ -2751,7 +2745,6 @@ let test_execute_tool_add_task_with_admin_credential_without_join () =
   ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "stable-admin") state
       ~name:"masc_add_task"
       ~arguments:
@@ -2817,7 +2810,7 @@ let test_broadcast_records_external_credential_origin () =
     let stream = ref [] in
     Mcp_server.set_sse_callback state (fun ~about:_ event -> stream := event :: !stream);
     let result =
-      Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+      Mcp_eio.execute_tool_eio ~sw ~clock
         ~bearer:(Masc_test_deps.gate_principal agent_name) state
         ~name:"masc_broadcast"
         ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
@@ -3302,7 +3295,6 @@ let test_executor_authorizes_the_admitted_role_without_a_store_read () =
     let state = Mcp_eio.For_testing.create_state ~base_path () in
     let result =
       Mcp_eio.execute_tool_eio ~sw ~clock
-        ~workspace_scope:(Mcp_server.workspace_scope state)
         ~bearer:(Masc_test_deps.gate_principal "gate-worker") state ~name:"masc_tool_help"
         ~arguments:
           (`Assoc [ "_agent_name", `String "gate-worker"; "tool_name", `String "masc_status" ])

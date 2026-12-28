@@ -723,15 +723,15 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       let url name =
         "/api/v1/gate/keepers?detailed=true&name="
         ^ Uri.pct_encode ~component:`Query_value name in
-      let scope response =
+      let instance_of response =
         Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "observer_instance_id" |> to_string) in
       let whole () = get ~router ~headers:worker "/api/v1/gate/keepers?detailed=true" in
       let current = whole () in
       check int "the whole roster is read and cached" 200 current.status;
-      let instance = scope current in
+      let instance = instance_of current in
       let one_row ~headers name =
         let response = get ~router ~headers (url name) in
-        check string "a named row belongs to the scope of the listing" instance (scope response);
+        check string "a named row names the instance of the listing" instance (instance_of response);
         check int "authorized named read succeeds" 200 response.status;
         match Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "keepers" |> to_list) with
         | [ row ] -> row
@@ -752,21 +752,11 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       check bool "an operator named read carries the account revision" true
         (Json_util.assoc_member_opt "candle_account_revision" (one_row ~headers:operator added) <> None);
       check int "a named read still requires a read token" 401 (get ~router (url added)).status;
-      let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
-      require_ok Mcp_server.workspace_switch_error_to_string (Mcp_server.set_workspace_config state config);
-      let operator_list = get ~router ~headers:operator "/api/v1/gate/keepers?detailed=true" in
-      check bool "the replacement operator's full listing carries Candle" true
-        (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string operator_list.body) <> None);
-      let new_roster = whole () in
-      let replacement = scope new_roster in
-      check bool "replacing the workspace at the same path retires the cached roster" false (String.equal instance replacement);
-      let json = Yojson.Safe.from_string new_roster.body in
-      let row = Yojson.Safe.Util.(json |> member "keepers" |> to_list)
-                |> List.find_opt (fun keeper -> Json_util.assoc_string_opt "name" keeper = Some added) in
-      let row = match row with Some row -> row | None -> fail "replacement returned the old cached rows" in
-      check bool "the replacement worker listing retains read-only authority" true
-        (Json_util.assoc_member_opt "candle" json = None && Json_util.assoc_member_opt "candle_account_revision" row = None);
-      check string "new named rows belong to the new listing" replacement (scope (get ~router ~headers:worker (url added)));
+      let carries_candle response =
+        Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string response.body) <> None in
+      check bool "the operator's full listing carries Candle" true
+        (carries_candle (get ~router ~headers:operator "/api/v1/gate/keepers?detailed=true"));
+      check bool "the worker's full listing does not" false (carries_candle (whole ()));
       List.iter (fun suffix ->
         check int ("a malformed name is refused: " ^ suffix) 400
           (get ~router ~headers:worker ("/api/v1/gate/keepers?" ^ suffix)).status)

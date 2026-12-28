@@ -473,13 +473,7 @@ let resolve_managed_agent_call ?mcp_session_id request =
 let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(wire_result = fun () -> None)
     ?(protocol = Mcp_transport_protocol.Legacy_protocol)
     ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer state id request =
-  (* The active workspace is an admission fact for this call: every
-     post-execution observation remains attributed to this source scope, also
-     when the scope is replaced meanwhile. *)
-  let workspace_scope : Mcp_server.workspace_scope =
-    Mcp_server.workspace_scope state
-  in
-  let config = workspace_scope.config in
+  let config = Mcp_server.workspace_config state in
   let make_response = Mcp_transport_protocol.make_response in
   let request_id =
     match Mcp_transport_protocol.request_id_of_yojson id with
@@ -530,7 +524,6 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
       execute_tool_eio
         ~sw
         ~clock
-        ~workspace_scope
         ?profile:(Some profile)
         ?mcp_session_id
         ?invocation_ref

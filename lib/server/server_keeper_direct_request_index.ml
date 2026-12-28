@@ -1,5 +1,4 @@
 module History = Keeper_direct_request_history
-module Epoch = Mcp_server.Workspace_scope_epoch
 
 type observation = Page of History.page | Indexing
 
@@ -19,16 +18,12 @@ type slot =
 
 (* The router owns these cells on its handler domain. Only the bounded
    SQLite calls below run on pool workers. *)
-type generation =
-  { scope : Mcp_server.workspace_scope
-  ; is_current : unit -> bool
-  ; slots : (string, slot) Hashtbl.t
+type t =
+  { slots : (string, slot) Hashtbl.t
   ; queue : slot Eio.Stream.t
   ; mutable live : bool
   ; mutable clock : int
   }
-
-type t = { sw : Eio.Switch.t; mutable active : generation option }
 
 (* This caps retained SQLite connections and queued receivers. One background
    worker processes the slice size already measured on the rollback journal. *)
@@ -39,8 +34,7 @@ let io ~name fn =
   | None -> Systhread_host.run ~label:__FUNCTION__ fn
   | Some _ -> Domain_pool_ref.submit_io_or_inline ~name fn
 ;;
-let scope_changed () = Keeper_chat_operation_store.Store_unavailable "direct request workspace changed"
-let is_live generation = generation.live && generation.is_current ()
+let closing () = Keeper_chat_operation_store.Store_unavailable "direct request index is closing"
 
 let close index =
   match io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.close_request_index index) with
@@ -48,103 +42,75 @@ let close index =
   | Error error -> Log.Dashboard.warn "direct request index release: %s" (Keeper_chat_operation_store.error_to_string error)
 ;;
 
-let queue generation slot index =
+let queue t slot index =
   slot.phase <- Building index;
-  Eio.Stream.add generation.queue slot
+  Eio.Stream.add t.queue slot
 ;;
 
 let open_store path =
   io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.open_request_index ~path)
 ;;
 
-let reopen generation slot index =
+let reopen t slot index =
   Eio.Cancel.protect (fun () ->
     close index;
-    if is_live generation then
+    if t.live then
       match open_store slot.path with
-      | Ok (Some current) -> queue generation slot current
-      | Ok None -> Hashtbl.remove generation.slots slot.path
+      | Ok (Some current) -> queue t slot current
+      | Ok None -> Hashtbl.remove t.slots slot.path
       | Error error -> slot.phase <- Failed error)
 ;;
 
-let run generation =
-  let rec next () =
-    let slot = Eio.Stream.take generation.queue in
-    if is_live generation then (
-      (match slot.phase with
-       | Building index ->
-         let advance () =
-           io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.advance_request_history_index index ~scan_limit:slice_rows)
-         in
-         (match Pool_lane.with_background advance with
-          | Ok (Keeper_chat_request_history.Index_advance_ready current) -> slot.phase <- Ready current
-          | Ok (Keeper_chat_request_history.Index_advance_behind { index; _ }) -> queue generation slot index
-          | Ok Keeper_chat_request_history.Index_advance_changed -> reopen generation slot index
-          | Error error ->
-            slot.phase <- Retiring_failure (index, error);
-            Eio.Cancel.protect (fun () ->
-              close index;
-              slot.phase <- Failed error))
-       | Opening | Ready _ | Retiring_failure _ | Failed _ -> ());
-      Eio.Fiber.yield ();
-      next ())
-  in
-  next ()
+let rec run t =
+  let slot = Eio.Stream.take t.queue in
+  (match slot.phase with
+   | Building index ->
+     let advance () =
+       io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.advance_request_history_index index ~scan_limit:slice_rows)
+     in
+     (match Pool_lane.with_background advance with
+      | Ok (Keeper_chat_request_history.Index_advance_ready current) -> slot.phase <- Ready current
+      | Ok (Keeper_chat_request_history.Index_advance_behind { index; _ }) -> queue t slot index
+      | Ok Keeper_chat_request_history.Index_advance_changed -> reopen t slot index
+      | Error error ->
+        slot.phase <- Retiring_failure (index, error);
+        Eio.Cancel.protect (fun () ->
+          close index;
+          slot.phase <- Failed error))
+   | Opening | Ready _ | Retiring_failure _ | Failed _ -> ());
+  Eio.Fiber.yield ();
+  run t
 ;;
 
-let release generation =
-  generation.live <- false;
+let release t =
+  t.live <- false;
   let pins =
     Hashtbl.fold (fun _ slot pins ->
       match slot.phase with
       | Building index | Ready index | Retiring_failure (index, _) -> index :: pins
-      | Opening | Failed _ -> pins) generation.slots []
+      | Opening | Failed _ -> pins) t.slots []
   in
-  Hashtbl.clear generation.slots;
+  Hashtbl.clear t.slots;
   Pool_lane.with_background (fun () ->
     List.iter close pins)
 ;;
 
 let create ~sw =
-  let t = { sw; active = None } in
-  Eio.Switch.on_release sw (fun () ->
-    let active = t.active in
-    t.active <- None;
-    Option.iter release active);
+  let t =
+    { slots = Hashtbl.create max_receivers; queue = Eio.Stream.create max_receivers
+    ; live = true; clock = 0 }
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Eio.Switch.run (fun sw ->
+      Eio.Switch.on_release sw (fun () -> release t);
+      run t));
   t
-;;
-
-let generation t ~state (scope : Mcp_server.workspace_scope) =
-  let is_current () = Epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch in
-  if not (is_current ()) then Error (scope_changed ())
-  else
-    match t.active with
-    | Some active when active.live && Epoch.equal active.scope.epoch scope.epoch -> Ok active
-    | Some _ | None ->
-      Eio.Switch.check t.sw;
-      let active =
-        { scope; is_current; slots = Hashtbl.create max_receivers
-        ; queue = Eio.Stream.create max_receivers; live = true; clock = 0 }
-      in
-      t.active <- Some active;
-      Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-        Eio.Fiber.first
-          (fun () -> Eio.Switch.run (fun sw ->
-            Eio.Switch.on_release sw (fun () ->
-              (match t.active with
-               | Some current when current == active -> t.active <- None
-               | Some _ | None -> ());
-              release active);
-            run active))
-          (fun () -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope));
-        `Stop_daemon);
-      Ok active
 ;;
 
 type admission = Admit | Evict of slot * Keeper_chat_request_history.request_index option | Saturated
 
-let admit generation =
-  if Hashtbl.length generation.slots < max_receivers then Admit
+let admit t =
+  if Hashtbl.length t.slots < max_receivers then Admit
   else
     let victim =
       Hashtbl.fold (fun _ slot oldest ->
@@ -160,53 +126,53 @@ let admit generation =
            | Some (previous, _) when previous.used_at <= slot.used_at -> oldest
            | Some _ | None -> Some (slot, index))
         | None -> oldest)
-        generation.slots None
+        t.slots None
     in
     match victim with
     | Some (slot, index) -> Evict (slot, index)
     | None -> Saturated
 ;;
 
-let open_index generation path evicted =
-  let slot = { path; phase = Opening; readers = 0; used_at = generation.clock } in
-  Hashtbl.add generation.slots path slot;
+let open_index t path evicted =
+  let slot = { path; phase = Opening; readers = 0; used_at = t.clock } in
+  Hashtbl.add t.slots path slot;
   Eio.Cancel.protect (fun () ->
     Option.iter close evicted;
     let opened = open_store path in
-    if not (is_live generation) then (
+    if not t.live then (
       (match opened with Ok (Some index) -> close index | Ok None | Error _ -> ());
-      Hashtbl.remove generation.slots path;
-      Error (scope_changed ()))
+      Hashtbl.remove t.slots path;
+      Error (closing ()))
     else
       match opened with
       | Ok (Some index) ->
-        queue generation slot index;
+        queue t slot index;
         Ok Indexing
       | Ok None ->
-        Hashtbl.remove generation.slots path;
+        Hashtbl.remove t.slots path;
         Ok (Page { History.entries = []; next_cursor = None })
       | Error error ->
-        Hashtbl.remove generation.slots path;
+        Hashtbl.remove t.slots path;
         Error error)
 ;;
 
-let rec read_path generation ~path ~sender ~before ~limit =
-  generation.clock <- generation.clock + 1;
-  match Hashtbl.find_opt generation.slots path with
+let rec read_path t ~path ~sender ~before ~limit =
+  t.clock <- t.clock + 1;
+  match Hashtbl.find_opt t.slots path with
   | None ->
-    (match admit generation with
-     | Admit -> open_index generation path None
+    (match admit t with
+     | Admit -> open_index t path None
      | Evict (slot, index) ->
-       Hashtbl.remove generation.slots slot.path;
-       open_index generation path index
+       Hashtbl.remove t.slots slot.path;
+       open_index t path index
      | Saturated -> Error (Keeper_chat_operation_store.Store_unavailable "direct request index receiver capacity is busy"))
   | Some slot ->
-    slot.used_at <- generation.clock;
+    slot.used_at <- t.clock;
     (match slot.phase with
      | Opening | Building _ -> Ok Indexing
      | Retiring_failure (_, error) -> Error error
      | Failed error ->
-       Hashtbl.remove generation.slots path;
+       Hashtbl.remove t.slots path;
        Error error
      | Ready index ->
        slot.readers <- slot.readers + 1;
@@ -214,26 +180,25 @@ let rec read_path generation ~path ~sender ~before ~limit =
          Fun.protect ~finally:(fun () -> slot.readers <- slot.readers - 1) (fun () ->
            io ~name:__FUNCTION__ (fun () -> History.read_covered index ~sender ~before ~limit))
        in
-       if not (is_live generation) then Error (scope_changed ())
+       if not t.live then Error (closing ())
        else
          (* A different read or the worker may have advanced, retired or
             replaced this slot while the SQLite read was in flight. Only
             the slot still owning the path can answer or queue work. *)
-         match Hashtbl.find_opt generation.slots path, slot.phase with
+         match Hashtbl.find_opt t.slots path, slot.phase with
          | Some owner, Ready current when owner == slot && current == index ->
            (match result with
             | Ok (Keeper_chat_request_history.Covered_page page) -> Ok (Page page)
             | Ok (Keeper_chat_request_history.Covered_behind | Keeper_chat_request_history.Covered_source_changed) ->
-              queue generation slot index;
+              queue t slot index;
               Ok Indexing
             | Error _ as failure -> failure)
          | (None | Some _), (Opening | Building _ | Ready _ | Retiring_failure _ | Failed _) ->
-           read_path generation ~path ~sender ~before ~limit)
+           read_path t ~path ~sender ~before ~limit)
 ;;
 
-let read t ~state ~scope ~receiver ~sender ~before ~limit =
+let read t ~config ~receiver ~sender ~before ~limit =
   let open Result.Syntax in
-  let* path = History.storage_path ~config:scope.Mcp_server.config ~receiver in
-  let* generation = generation t ~state scope in
-  read_path generation ~path ~sender ~before ~limit
+  let* path = History.storage_path ~config ~receiver in
+  if t.live then read_path t ~path ~sender ~before ~limit else Error (closing ())
 ;;

@@ -205,11 +205,7 @@ let with_engine_after_auth ~engine_state reqd f =
 ;;
 
 (* See the interface. The request is judged as the stream judges it, so only
-   a caller that can open the stream learns its position. The instance and the
-   event number are two reads, in an order OCaml leaves open, and either order
-   is safe. A workspace replaced after the instance was read makes the stream
-   reset. A scope that started after the number was read numbers all of its
-   events above it, so the resume replays them. *)
+   a caller that can open the stream learns its position. *)
 let observer_cursor ~engine_state trusted ~now_ms ~request_authority request =
   let gate_req =
     Server_auth_gate_wrappers.gate_request ~forbid_query_token:true ~request_authority request
@@ -218,9 +214,8 @@ let observer_cursor ~engine_state trusted ~now_ms ~request_authority request =
   | Error (_ : Login_routes.answer) -> None
   | Ok (_ : authorized) ->
     Option.map
-      (fun state ->
-         { Sse_wire.instance_id =
-             Server_observer_scope.stream_instance (Server_observer_scope.capture_stream ~state)
+      (fun (_ : Mcp_server.server_state) ->
+         { Sse_wire.instance_id = Server_observer_instance.id
          ; event_id = Sse.current_id ()
          })
       (engine_state ())
@@ -247,7 +242,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
     request
     reqd
     (fun gate_req (_ : authorized) ->
-       with_engine_after_auth ~engine_state reqd (fun state ->
+       with_engine_after_auth ~engine_state reqd (fun (_ : Mcp_server.server_state) ->
          match Server_mcp_transport_http_headers.get_last_event_id request with
          | Error err ->
            Server_login_http.respond
@@ -256,9 +251,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                 Login_routes.Bad_request_400
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string err))
          | Ok last_event_id_opt ->
-           let owner = Server_observer_scope.capture_stream ~state in
-           let observer_instance_id = Server_observer_scope.stream_instance owner in
-           let is_current () = Server_observer_scope.stream_is_current owner in
+           let observer_instance_id = Server_observer_instance.id in
            let handshake, cursor =
              Sse_wire.negotiate_observer
                ~instance_id:observer_instance_id
@@ -267,20 +260,18 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                ~last_event_id:last_event_id_opt
            in
            let active_auth () =
-             if not (is_current ()) then None
-             else
-               match Authz_zone.read login.Login_routes.zone with
-               | Error (_ : Authz_zone.uncertain) -> None
-               | Ok trusted ->
-                 (match
-                    authorize
-                      trusted
-                      ~now_ms:(Server_login_http.now_ms login)
-                      Browser_observer_sse
-                      gate_req
-                  with
-                  | Ok auth -> Some auth
-                  | Error (_ : Login_routes.answer) -> None)
+             match Authz_zone.read login.Login_routes.zone with
+             | Error (_ : Authz_zone.uncertain) -> None
+             | Ok trusted ->
+               (match
+                  authorize
+                    trusted
+                    ~now_ms:(Server_login_http.now_ms login)
+                    Browser_observer_sse
+                    gate_req
+                with
+                | Ok auth -> Some auth
+                | Error (_ : Login_routes.answer) -> None)
            in
            (* The replay is read with the request judged once, here. A request
               that cannot be judged ends the stream, as the live pump does,
@@ -317,7 +308,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                let headers =
                  Httpun.Headers.of_list
                    (Server_sse_headers.stream Private_no_store
-                    @ Server_observer_scope.replay_headers handshake (Option.map snd replay)
+                    @ Server_observer_instance.replay_headers handshake (Option.map snd replay)
                     @ Sse_wire.observer_identity_headers
                         { Sse_wire.version = Build_version.current
                         ; binary_commit = Build_identity.embedded_commit
@@ -349,10 +340,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                    Hashtbl.replace seen_replay_ids delivery.Sse.event_id ())
                  replay.Sse.deliveries)
              replay_opt;
-           let send frame =
-             if is_current () then Server_sse_response.send response frame
-             else Server_sse_response.Closed
-           in
+           let send = Server_sse_response.send response in
            let send_frame frame =
              match send frame with
              | Server_sse_response.Written -> true
@@ -361,7 +349,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            let send_replay () =
              match replay_opt with
              | None ->
-               (* Last-Event-ID alone cannot identify a workspace generation.
+               (* Last-Event-ID alone cannot identify the server run it is from.
                   SSE readers that only consume frames must refresh as well. *)
                (match handshake.replay with
                 | Sse_wire.Reset Sse_wire.Unscoped_cursor ->
@@ -439,9 +427,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  in
                  ())
            in
-           Server_sse_response.serve ~sw ~release:unsubscribe response (fun () ->
-             Eio.Fiber.first (fun () -> Server_observer_scope.await_stream_replaced owner)
-               produce)))
+           Server_sse_response.serve ~sw ~release:unsubscribe response produce))
 ;;
 
 let add_routes ~sw ~clock ~login ~engine_state router =

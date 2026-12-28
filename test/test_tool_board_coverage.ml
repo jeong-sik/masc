@@ -1857,7 +1857,7 @@ let test_committed_board_projection_failure_reaches_callers_as_completed () =
       (Some (`Assoc ["name", `String name; "arguments", arguments])) |> Result.get_ok in
   let observed = ref None and dispatches = ref 0 in
   let response = Mcp_server_eio_call_tool.handle_call_tool_eio
-    ~execute_tool_eio:(fun ~sw:_ ~clock:_ ~workspace_scope:_ ?profile:_
+    ~execute_tool_eio:(fun ~sw:_ ~clock:_ ?profile:_
       ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_
       ?on_caller_resolved:_ state ~name ~arguments ->
       incr dispatches;
@@ -3010,7 +3010,6 @@ let test_post_get_pages_whole_numbers_over_mcp () =
   let state = Mcp_server_eio.For_testing.create_state ~base_path:_test_base_path () in
   let result =
     Mcp_server_eio.execute_tool_eio ~sw ~clock:(Eio.Stdenv.clock env)
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:Masc_test_deps.operator_principal state ~name:"masc_board_post_get"
       ~arguments:(post_get_args post_id
                     [ "comment_offset", `Float 1.0; "comment_limit", `Float 2.0 ])
@@ -3680,7 +3679,7 @@ let test_comment_write_evidence_crosses_mcp_and_native_projection () =
       (Some (`Assoc [ "name", `String name; "arguments", arguments ])) |> Result.get_ok in
   let observed = ref None in
   let response = Mcp_server_eio_call_tool.handle_call_tool_eio
-      ~execute_tool_eio:(fun ~sw:_ ~clock:_ ~workspace_scope:_ ?profile:_
+      ~execute_tool_eio:(fun ~sw:_ ~clock:_ ?profile:_
         ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_
         ?on_caller_resolved:_ state ~name ~arguments ->
         let result = match Mcp_tool_runtime_board.dispatch

@@ -127,6 +127,19 @@ let api_config sealed =
   | Ok config -> config
   | Error refusal -> failwith (Runtime_account_access.refusal_to_string refusal)
 
+(** Run [f] on a switch and end it by cancellation, as a server ends its own.
+    A stream that [f] leaves open then ends with [f], and not when its next
+    frame reaches no socket. *)
+let with_server_switch f =
+  let exception Stopped in
+  try
+    Eio.Switch.run (fun sw ->
+      f sw;
+      Eio.Switch.fail sw Stopped)
+  with
+  | Stopped -> ()
+;;
+
 (** Install the Eio clock + optional switch in every registry the lib
     code reads from.
 

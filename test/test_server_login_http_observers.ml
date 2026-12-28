@@ -5,19 +5,6 @@ module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
 
-(* A server ends by cancelling its switch. A stream that [f] leaves open then
-   ends with [f], and not when its next frame reaches no socket for 90
-   seconds. *)
-let with_server_switch f =
-  let exception Stopped in
-  try
-    Eio.Switch.run (fun sw ->
-      f sw;
-      Eio.Switch.fail sw Stopped)
-  with
-  | Stopped -> ()
-;;
-
 (* subscriptions/listen exists only in 2026-07-28, so the request names that
    revision in its headers and in params._meta. *)
 let listen_revision = Mcp_transport_protocol.protocol_version_2026_07_28
@@ -140,9 +127,9 @@ let a_listen_ends_once_its_token_is_revoked () =
         (wrote "notifications/tools/list_changed")))
 ;;
 
-let account_observer_retires_with_workspace () =
+let account_observer_resumes_only_its_own_run () =
   with_installation (fun t ->
-    Eio.Switch.run (fun sw ->
+    Masc_test_deps.with_server_switch (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let clock = Eio.Stdenv.clock t.env in
       let router =
@@ -181,19 +168,7 @@ let account_observer_retires_with_workspace () =
          | Error detail -> Alcotest.failf "observer identity headers invalid: %s" detail);
         handshake, output, drain
       in
-      let replace_workspace () =
-        match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
-        | Ok () -> ()
-        | Error _ -> Alcotest.fail "same-path workspace replacement failed"
-      in
-      let await_close drain =
-        Eio.Time.with_timeout_exn clock 2. (fun () ->
-          let rec wait () =
-            if not (drain ()) then (Eio.Fiber.yield (); wait ())
-          in
-          wait ())
-      in
-      let first, _, close_first = open_observer ~headers:[] in
+      let first, _, _ = open_observer ~headers:[] in
       Alcotest.(check bool) "new session starts fresh" true (first.replay = Sse_wire.Fresh);
       let cursor : Sse_wire.observer_cursor =
         { instance_id = first.instance_id; event_id = Masc.Sse.current_id () }
@@ -206,7 +181,7 @@ let account_observer_retires_with_workspace () =
            ; "marker", `String marker
            ]);
       let headers = Sse_wire.observer_cursor_headers (Some cursor) in
-      let resumed, output, close_resumed = open_observer ~headers in
+      let resumed, output, drain_resumed = open_observer ~headers in
       Alcotest.(check bool) "matching cursor resumes" true (resumed.replay = Sse_wire.Resumed);
       let await_frame output drain marker =
         Eio.Time.with_timeout_exn clock 2. (fun () ->
@@ -217,26 +192,23 @@ let account_observer_retires_with_workspace () =
           in
           wait ())
       in
-      await_frame output close_resumed marker;
-      let unscoped, reset_output, close_unscoped =
+      await_frame output drain_resumed marker;
+      let unscoped, reset_output, drain_unscoped =
         open_observer ~headers:[ "Last-Event-ID", string_of_int cursor.event_id ]
       in
       Alcotest.(check bool) "an event ID alone requires a refresh" true
         (unscoped.replay = Sse_wire.Reset Sse_wire.Unscoped_cursor);
-      await_frame reset_output close_unscoped "observer_resync_required";
+      await_frame reset_output drain_unscoped "observer_resync_required";
       Alcotest.(check bool) "no unscoped replay" false
         (contains ~sub:marker (Buffer.contents reset_output));
-      replace_workspace ();
-      await_close close_first;
-      await_close close_resumed;
-      await_close close_unscoped;
-      let changed, _, close_changed = open_observer ~headers in
-      Alcotest.(check bool) "old workspace cursor resets" true
-        (changed.replay = Sse_wire.Reset Sse_wire.Instance_changed);
-      Alcotest.(check bool) "replacement has its own instance" false
-        (String.equal first.instance_id changed.instance_id);
-      replace_workspace ();
-      await_close close_changed))
+      let changed, _, _ =
+        open_observer
+          ~headers:
+            (Sse_wire.observer_cursor_headers
+               (Some { cursor with instance_id = "an-earlier-run" }))
+      in
+      Alcotest.(check bool) "a cursor of another run resets" true
+        (changed.replay = Sse_wire.Reset Sse_wire.Instance_changed)))
 ;;
 
 (* The dashboard resumes its first observer stream from the position a
@@ -245,7 +217,7 @@ let account_observer_retires_with_workspace () =
    sends after the answer need not run again. *)
 let whoami_carries_the_observer_position () =
   with_installation (fun t ->
-    Eio.Switch.run (fun sw ->
+    Masc_test_deps.with_server_switch (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let clock = Eio.Stdenv.clock t.env in
       let engine_state () = Some state in
@@ -324,13 +296,6 @@ let whoami_carries_the_observer_position () =
           if not (contains ~sub:marker (Buffer.contents output)) then
             (Eio.Fiber.yield (); wait ())
         in
-        wait ());
-      (* Replacing the workspace retires the stream, so the switch can end. *)
-      (match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
-       | Ok () -> ()
-       | Error _ -> Alcotest.fail "same-path workspace replacement failed");
-      Eio.Time.with_timeout_exn clock 2. (fun () ->
-        let rec wait () = if not (drain ()) then (Eio.Fiber.yield (); wait ()) in
         wait ())))
 ;;
 
@@ -348,7 +313,7 @@ let account_observer_events_reach_only_their_readers () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    with_server_switch (fun sw ->
+    Masc_test_deps.with_server_switch (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       with_unified_router ~t ~sw ~state (fun router ->
@@ -976,7 +941,7 @@ let hub_keeper_events_reach_only_their_readers () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
-    with_server_switch (fun sw ->
+    Masc_test_deps.with_server_switch (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let mono_clock = Eio.Stdenv.mono_clock t.env in
       let net = Eio.Stdenv.net t.env in
@@ -1276,7 +1241,7 @@ let hub_keeper_events_reach_only_their_readers () =
           Masc.Sse.broadcast_to
             ~about:Masc.Sse.About.Operators
             (Masc.Sse.Instance_observers
-               (Server_observer_scope.instance_id (Masc.Mcp_server.workspace_scope state)))
+               Server_observer_instance.id)
             (`Assoc [ "type", `String fork_event; "name", `String fleet_name ]);
           await admin_observer fork_event;
           let after_operators = "hub-topic-after-operators" in
@@ -1405,7 +1370,7 @@ let suites =
             "browser confirmations preserve broadcast origins and reject invalid stored actions"
             `Quick browser_operator_confirmations
       ; Alcotest.test_case "account observer closes on same-path replacement" `Quick
-            account_observer_retires_with_workspace
+            account_observer_resumes_only_its_own_run
       ; Alcotest.test_case "who-am-I carries the observer position" `Quick
             whoami_carries_the_observer_position
       ; Alcotest.test_case

@@ -1047,10 +1047,10 @@ let suites =
               (* 3. Skill delete HTTP success closes Skill_inspector via close_inspector and restores return pane *)
               let outcome : Wire_skills.skill_editor_outcome =
                 {
-                  status = "deleted";
-                  snapshot_revision = None;
+                  status = Wire_skills.Skill_deleted_published;
+                  snapshot_revision = Some "after-delete";
                   reason = None;
-                  recovery_id = None;
+                  recovery_id = Some "recovery";
                   audit_status = None;
                 }
               in

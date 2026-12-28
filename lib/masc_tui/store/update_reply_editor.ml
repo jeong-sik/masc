@@ -57,45 +57,38 @@ let prompt ~now ~modal_submission_id ~key ~cleared result (m : Model.t) =
         |> Model.with_toast ~now ~level:Model.Toast_success toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ] )
 
-let skill_feedback ~action ~reference (outcome : Wire_skills.skill_editor_outcome) =
-  let is_warning =
-    match Wire_skills.classify_skill_write_status outcome.status with
-    | Wire_skills.Skill_saved_unpublished
-    | Wire_skills.Skill_created_shadowed
-    | Wire_skills.Skill_created_unpublished
-    | Wire_skills.Skill_deleted_unpublished ->
-        true
-    | Wire_skills.Skill_saved_published
-    | Wire_skills.Skill_created_published
-    | Wire_skills.Skill_deleted_published
-    | Wire_skills.Skill_write_other _ ->
-        false
+let skill_feedback ~reference (outcome : Wire_skills.skill_editor_outcome) =
+  let level, ko, en =
+    match outcome.status with
+    | Skill_unchanged ->
+        Model.Toast_info, "이미 같은 원문입니다", "The Skill already has this text"
+    | Skill_saved_published _ ->
+        Model.Toast_success, "저장하고 발행했습니다", "Skill saved and published"
+    | Skill_saved_unpublished _ ->
+        Model.Toast_warning, "파일은 저장했지만 발행하지 못했습니다", "Skill saved but not published"
+    | Skill_save_unconfirmed _ ->
+        Model.Toast_error, "파일을 바꿨는지 확인할 수 없습니다. 다시 저장하기 전에 원문과 보관본을 확인하세요.",
+        "Replacement unconfirmed. Compare the file and the archived text before saving again."
+    | Skill_created_published ->
+        Model.Toast_success, "새 스킬을 발행했습니다", "Skill created and published"
+    | Skill_created_shadowed ->
+        Model.Toast_warning, "스킬을 만들었지만 같은 이름의 다른 소스가 우선합니다",
+        "Skill created but a different source takes precedence"
+    | Skill_created_unpublished ->
+        Model.Toast_warning, "스킬을 만들었지만 발행하지 못했습니다", "Skill created but not published"
+    | Skill_deleted_published ->
+        Model.Toast_success, "스킬을 삭제했습니다", "Skill deleted"
+    | Skill_deleted_unpublished ->
+        Model.Toast_warning, "파일을 옮겼지만 목록에 반영하지 못했습니다",
+        "Skill moved to recovery but the catalog has not been updated"
   in
-  let reason_suffix =
+  let detail =
     match outcome.reason with
-    | Some r when not (String.equal (String.trim r) "") ->
-        " — " ^ Chat_secrets.scrub_secrets_in_text (String.trim r)
-    | Some _ | None -> ""
+    | Some reason -> " · " ^ Chat_secrets.scrub_secrets_in_text reason
+    | None -> ""
   in
-  let toast =
-    let act_ko, act_en =
-      match action with
-      | `Create -> ("생성", "created")
-      | `Save -> ("저장", "saved")
-      | `Delete -> ("삭제", "deleted")
-    in
-    Say.make
-      ~ko:
-        (Printf.sprintf "스킬 %s (%s · %s)%s" act_ko reference
-           outcome.status reason_suffix)
-      ~en:
-        (Printf.sprintf "Skill %s (%s · %s)%s" act_en reference
-           outcome.status reason_suffix)
-  in
-  let level =
-    if is_warning then Model.Toast_warning else Model.Toast_success
-  in
-  level, toast
+  let message action = Printf.sprintf "%s · %s%s" reference action detail in
+  level, Say.make ~ko:(message ko) ~en:(message en)
 
 let refresh_skills ~close_inspector (m_base : Model.t) =
   if close_inspector then
@@ -159,6 +152,17 @@ let after_skill_write ~owned ~action ~reference ~inspected (m : Model.t) =
     skill_editor_preview = if clear_preview then Observed.absent else runtime.skill_editor_preview;
   }
 
+let newer_submission (m : Model.t) id =
+  (* Submission ids wrap back to one. Compare their distances from the
+     next id instead of ordering responses by arrival time. *)
+  let age n =
+    if n < m.modal_submission_seq then m.modal_submission_seq - n
+    else (Int.max_int - n) + m.modal_submission_seq
+  in
+  match m.runtime.last_skill_write with
+  | Some last -> age id < age last.submission_id
+  | None -> true
+
 let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
   let kind =
     match action with
@@ -179,14 +183,36 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
       let context = Say.make ~ko:("스킬 편집 오류: " ^ reference) ~en:("Skill editor error: " ^ reference) in
       fail ~now ~owned ~context err m
   | Ok outcome ->
-      let inspected = inspected_skill m in
-      let close_inspector =
-        match action with
-        | `Delete -> Option.exists (String.equal reference) inspected
-        | `Create | `Save -> false
+      let level, toast = skill_feedback ~reference outcome in
+      let refresh (m : Model.t) =
+        let inspected = inspected_skill m in
+        let current = newer_submission m modal_submission_id in
+        let close_inspector =
+          match action with
+          | `Delete -> current && Option.exists (String.equal reference) inspected
+          | `Create | `Save -> false
+        in
+        let runtime =
+          if current then
+            let updated = after_skill_write ~owned ~action ~reference ~inspected m in
+            { updated with last_skill_write =
+                Some { submission_id = modal_submission_id; status = outcome.status } }
+          else { m.runtime with skills = Observed.invalidate m.runtime.skills }
+        in
+        refresh_skills ~close_inspector (Model.with_toast ~now ~level toast { m with runtime })
       in
-      let runtime = after_skill_write ~owned ~action ~reference ~inspected m in
-      let level, toast = skill_feedback ~action ~reference outcome in
-      close_form ~owned { m with runtime }
-      |> Model.with_toast ~now ~level toast
-      |> refresh_skills ~close_inspector
+      match outcome.status with
+      | Skill_unchanged ->
+          Model.with_toast ~now ~level toast (close_form ~owned m), []
+      | Skill_save_unconfirmed history ->
+          let inline_modal =
+            match m.inline_modal with
+            | Some modal when owned ->
+                let error = Say.resolve m.lang toast ^ " " ^ history.path in
+                Some { modal with submitting = false; error = Some error }
+            | None | Some _ -> m.inline_modal
+          in
+          refresh { m with inline_modal }
+      | Skill_saved_published _ | Skill_saved_unpublished _ | Skill_created_published
+      | Skill_created_shadowed | Skill_created_unpublished | Skill_deleted_published
+      | Skill_deleted_unpublished -> refresh (close_form ~owned m)

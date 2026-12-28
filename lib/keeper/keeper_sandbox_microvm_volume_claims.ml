@@ -33,6 +33,48 @@ let volume_claims_of_output output =
     | _ -> Claims_invalid "the claims marker is not a JSON array"
 ;;
 
+type volume_workspaces =
+  { claimed : string list
+  ; left : string list
+  }
+
+let volume_workspaces_of_output output =
+  let open Result.Syntax in
+  let workspace_of_entry = function
+    | `Assoc fields ->
+      (match String_assoc.unique "workspace" fields with
+       | Some (`String workspace) when valid_volume_claimant workspace -> Ok workspace
+       | Some _ | None -> Error "an entry names no workspace")
+    | _ -> Error "an entry is not an object"
+  in
+  match Yojson.Safe.from_string output with
+  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
+  | `Assoc fields ->
+    let* claimed =
+      match String_assoc.unique "claims" fields with
+      | Some `Null -> Ok []
+      | Some claims ->
+        (match volume_claims_of_output (Yojson.Safe.to_string claims) with
+         | Claims_read claimants -> Ok claimants
+         | Marker_absent -> Error "the claims marker is empty"
+         | Claims_invalid detail -> Error detail)
+      | None -> Error "the claims are missing"
+    in
+    let+ left =
+      match String_assoc.unique "left" fields with
+      | Some (`List entries) ->
+        List.fold_right
+          (fun entry rest ->
+             let* rest = rest in
+             let+ workspace = workspace_of_entry entry in
+             workspace :: rest)
+          entries (Ok [])
+      | Some _ | None -> Error "the workspaces that left are missing"
+    in
+    { claimed; left }
+  | _ -> Error "the answer is not an object"
+;;
+
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
    without a container runtime. *)
@@ -104,7 +146,7 @@ let apple_claims_helper_absent ~run ~timeout_sec ~keeper_name =
    a live guest mounting it, or a helper mid-operation -- so a release
    refuses rather than race it. Unlabelled foreign rows prove nothing and
    are not treated as owners. *)
-let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper_name =
+let apple_keeper_owner_containers_with ?(helpers = []) ~matches_labels ~run ~timeout_sec ~keeper_name () =
   match apple_claims_inventory ~run ~timeout_sec with
   | Error _ as error -> error
   | Ok inventory ->
@@ -118,15 +160,16 @@ let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper
         (Inventory.rows inventory)
     in
     let helpers =
-      List.filter_map
+      helpers
+      @ [ work_volume_trim_name ~keeper_name
+        ; volume_repair_name ~keeper_name
+        ; volume_claim_helper_name ~keeper_name
+        ]
+      |> List.filter_map
         (fun name ->
            match Inventory.presence ~guest_name:name inventory with
            | Ok Inventory.Present -> Some name
            | Ok Inventory.Absent | Error Inventory.Invalid_guest_name -> None)
-        [ work_volume_trim_name ~keeper_name
-        ; volume_repair_name ~keeper_name
-        ; volume_claim_helper_name ~keeper_name
-        ]
     in
     Ok (guests @ helpers)
 ;;
@@ -135,15 +178,31 @@ let apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name =
   apple_keeper_owner_containers_with
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
-let apple_keeper_workspace_owner_containers ~run ~timeout_sec ~workspace_hash ~keeper_name =
+let apple_keeper_workspace_owner_containers ?helpers ~run ~timeout_sec ~workspace_hash ~keeper_name
+      ()
+  =
   apple_keeper_owner_containers_with
+    ?helpers
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name
       && String.starts_with ~prefix:workspace_hash labels.base_path_hash)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
+;;
+
+let apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name =
+  let of_the_volume =
+    match volume_workspace_hash volume_name with
+    | None -> fun _ -> true
+    | Some hash -> fun base_path_hash -> String.starts_with ~prefix:hash base_path_hash
+  in
+  apple_keeper_owner_containers_with
+    ~helpers:[ Keeper_sandbox_microvm_volume_copy.helper_name ~base_path ~keeper_name ]
+    ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
+      String.equal labels.keeper keeper_name && of_the_volume labels.base_path_hash)
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
 (* Record one workspace's claim, idempotently. Fresh Apple provisioning stops
@@ -180,6 +239,33 @@ let add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~ima
              (volume_claim_helper_name ~keeper_name)
              (Process_exit_text.label status)
              (output_for_log ~stdout ~stderr))
+;;
+
+let run_volume_helper ~run ~timeout_sec ~keeper_name argv ~read =
+  match run ~timeout_sec argv with
+  | Unix.WEXITED 0, stdout, _ -> read stdout
+  | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), stdout, stderr ->
+    Error
+      (Printf.sprintf "microvm_volume_claim_helper_failed: %s (%s; %s)"
+         (volume_claim_helper_name ~keeper_name)
+         (Process_exit_text.label status)
+         (output_for_log ~stdout ~stderr))
+;;
+
+let read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image)
+    ~read:(fun stdout ->
+      volume_workspaces_of_output stdout
+      |> Result.map_error (fun detail -> "microvm_volume_claims_unreadable: " ^ detail))
+;;
+
+let leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at)
+    ~read:(function
+      | "left\n" -> Ok ()
+      | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
 ;;
 
 type apple_volume_claim_release =

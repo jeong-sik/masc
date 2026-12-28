@@ -22,9 +22,16 @@ type answer =
   | Start_empty
   | Keep  (** Stay on the volume as it is. *)
 
+val answer_to_string : answer -> string
+
 type chosen =
   { answer : answer
   ; at : string
+  }
+
+type leaving =
+  { old_volume : string
+  ; because : chosen
   }
 
 type removal =
@@ -59,6 +66,9 @@ type t =
   ; shared_with : string list
       (** The workspaces the operator was warned about when they answered
           {!Keep} for a volume of the older name. *)
+  ; leaving : leaving option
+      (** The volume of the older name this workspace no longer uses, while the
+          volume does not say so yet. *)
   ; removal : removal
   ; leftovers : leftover list
   }
@@ -100,8 +110,11 @@ val withheld : t option -> volume:string -> bool
     removal is not finished and any volume may be the removed Keeper's. *)
 
 val recorded_numbered : base_path:string -> keeper_name:string -> t option -> string option
-(** The volume last used, when it is a numbered one of this workspace. Only the
-    record says which number a Keeper uses. *)
+(** The volume last used, when it is a numbered one of this workspace, made
+    empty or as a copy. Only the record says which number a Keeper uses. *)
+
+val partial_copies : t option -> string list
+(** Copies that did not finish, the one being made included. *)
 
 type previous_keeper =
   | Nothing_left
@@ -127,6 +140,37 @@ val previous_keeper : base_path:string -> created_at:string -> t option -> previ
 
 val in_use :
   base_path:string -> created_at:string -> volume:string -> legacy_work:string -> t option -> t
+
+val copying :
+  base_path:string ->
+  created_at:string ->
+  source:string ->
+  copy:string ->
+  given_up:bool ->
+  at:string ->
+  t option ->
+  (t, string) result
+(** [copy] is to be made from [source], which stays the volume last used. The
+    answer {!Copy} counts as carried out from here: when the copy stops, the
+    operator is asked anew and it does not start over by itself.
+    [given_up]: the unfinished copy the record names is kept on the list of
+    leftovers, not replaced. [Error] when the record names another volume than
+    [source], or the removal of another Keeper is not finished. *)
+
+val copied :
+  base_path:string -> created_at:string -> copy:string -> legacy_work:string -> at:string ->
+  t option -> t
+(** [copy] is checked and in use. The volume it was made from goes on the list
+    of leftovers, or is {!t.leaving} when it has the older name. *)
+
+val partial_copy_left : base_path:string -> copy:string -> t option -> t
+(** [copy] did not finish, and the record does not name it. *)
+
+val deleted : volume:string -> t option -> t option
+(** [volume], a leftover, is not on disk any more. *)
+
+val left : volume:string -> t option -> t option
+(** [volume] now says itself that this workspace no longer uses it. *)
 
 val removing : base_path:string -> t option -> t
 

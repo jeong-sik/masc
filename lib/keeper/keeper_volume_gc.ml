@@ -219,7 +219,7 @@ let judge_keeper ~workspace_hash ~run ~timeout_sec ~registered_keeper ~claims_im
      | Some current_hash ->
        (match
           Keeper_sandbox_microvm.apple_keeper_workspace_owner_containers
-            ~run ~timeout_sec ~workspace_hash:current_hash ~keeper_name
+            ~run ~timeout_sec ~workspace_hash:current_hash ~keeper_name ()
         with
         | Error detail -> Kept (Unverified detail)
         | Ok (_ :: _ as owners) -> Kept (Referenced_by_containers owners)
@@ -365,7 +365,7 @@ let confirm_scoped_shape
   let* () = check_delete_time_registration ~registered_keeper ~revalidate ~keeper_name in
   match
     Keeper_sandbox_microvm.apple_keeper_workspace_owner_containers
-      ~run ~timeout_sec ~workspace_hash ~keeper_name
+      ~run ~timeout_sec ~workspace_hash ~keeper_name ()
   with
   | Error detail -> Error ("cannot confirm containers before scoped reclamation: " ^ detail)
   | Ok (_ :: _ as owners) ->

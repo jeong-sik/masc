@@ -19,6 +19,20 @@ on:
           - dashboard-looks
           - radio-inbox
           - radio-studio
+          - radio-pair
+
+      radio_base:
+        description: Source commit before the selected radio feature
+        type: string
+        default: ""
+      radio_studio:
+        description: Studio head for an inbox and studio interaction test
+        type: string
+        default: ""
+      radio_tree:
+        description: Expected combined tree for the integration test
+        type: string
+        default: ""
 
       dashboard_browser:
         description: Browser for dashboard-looks only
@@ -62,7 +76,7 @@ jobs:
     env:
       CANDIDATE: ${{ inputs.candidate_sha }}
       FEATURE: ${{ inputs.target }}
-      BASE: ${{ inputs.target == 'radio-inbox' && '90fe806affcade915c100a0b9dff156b765c0d6e' || '637c198476cb45048dc790ab52ac981be31e737a' }}
+      BASE: ${{ inputs.radio_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$BASE" HEAD
           git diff --check "$BASE" HEAD
           mkdir -p artifacts/views
@@ -152,6 +167,78 @@ jobs:
         with:
           name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
           path: artifacts/views/
+          if-no-files-found: warn
+
+  radio-pair:
+    if: inputs.target == 'radio-pair'
+    name: Use the private inbox while receiving a studio feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      INBOX: ${{ inputs.candidate_sha }}
+      STUDIO: ${{ inputs.radio_studio }}
+      PAIR_TREE: ${{ inputs.radio_tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+          sparse-checkout: scripts/ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+          path: integration
+          fetch-depth: 96
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.radio_studio }}
+          persist-credentials: false
+          path: studio
+          fetch-depth: 96
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Assemble the two exact radio heads without creating any merge commit
+        working-directory: integration
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$INBOX"
+          test "$(git -C ../studio rev-parse HEAD)" = "$STUDIO"
+          git fetch --quiet --no-tags --update-shallow ../studio HEAD
+          tree=$(git merge-tree --write-tree "$INBOX" "$STUDIO")
+          printf '%s\n' "$INBOX" "$STUDIO" "$tree"
+          test "$tree" = "$PAIR_TREE"
+          git read-tree -m -u HEAD "$tree"
+          test "$(git write-tree)" = "$PAIR_TREE"
+          git diff --exit-code
+          mkdir -p artifacts/views
+          printf '%s\n' "$INBOX" "$STUDIO" "$tree" > artifacts/views/source.txt
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Set up the browsers and Korean typeface
+        working-directory: integration/dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          cd "$RUNNER_TEMP"
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Send a request while watching, change channels, reopen the same receipt and reconnect
+        working-directory: integration
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          "$RUNNER_TEMP/radio/bin/python" -B ../probe/scripts/ci/radio_pair.py "$PWD/artifacts/views" |tee artifacts/views/results.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: radio-pair-${{ inputs.radio_tree }}
+          path: integration/artifacts/views/
           if-no-files-found: warn
 
   dashboard-looks:

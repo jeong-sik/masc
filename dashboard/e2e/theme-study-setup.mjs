@@ -18,6 +18,7 @@ const impact = '/api/v1/lane-addons/impact'
 function studyRack(id, { instance_id, ...study }) {
   const binding = { sources: [], timezone: 'Asia/Seoul', language: 'ko', records: [
     { kind: 'wiki', source_id: 'Wiki' }, { kind: 'artifacts', source_id: 'Artifact', visibilities: ['shared'] },
+    { kind: 'tasks', source_id: 'work' }, { kind: 'world_memory', source_id: 'recent' },
   ] }
   const worker = {
     instance_id, incarnation: 'gallery', configuration: { id, revision: 'first' },
@@ -205,6 +206,17 @@ export async function withStudyAccount({ page, size, installation, address, capt
     await round.getByRole('button', { name: '오답 다시 풀기', pressed: true }).waitFor()
     await page.getByRole('button', { name: '연결과 설정 ↓' }).click()
     await checkOpened()
+    const grants = page.getByTestId('addon-records')
+    const context = grants.getByRole('group', { name: '기억과 작업으로 출제' })
+    await context.getByRole('button', { name: 'Goal 선택' }).click()
+    const kind = grants.getByRole('combobox', { name: '기록 권한 종류' })
+    assert.equal(await kind.inputValue(), 'goals')
+    assert(await kind.evaluate(el => document.activeElement === el))
+    assert.equal(await grants.locator('[data-source-id=work]').getAttribute('data-standing'), 'applied')
+    assert.equal(await grants.locator('[data-source-id=recent]').getAttribute('data-standing'), 'applied')
+    await inspectFields(grants, size)
+    await center(context)
+    await capture(page, size + '-study-grants')
     assert.equal(await saved.count(), 1)
     assert.equal(requests.length, 2, 'Opening installation details must not submit a change')
     console.info(size, 'quiz setup', { models: jobs.length, saves: requests.length, scheduled: await saved.count() })

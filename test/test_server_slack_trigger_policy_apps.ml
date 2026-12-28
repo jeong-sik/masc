@@ -368,9 +368,12 @@ let test_file_bot_reserves_app_before_hello_and_after_failure () =
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
   Slack_apps.claim_keeper_hello ~keeper_name:"live" ~bot:{ bot with bot_app_id = "B" } ~app_id:(Some "B")
   |> Result.get_ok;
-  Slack_apps.verify_file_bot ~keeper_name ~bot_token
-    ~identify:(fun ~bot_token:_ ~on_scopes -> on_scopes scopes; Ok bot)
-  |> Option.get |> Result.get_ok |> ignore;
+  let _, opening_scopes =
+    Slack_apps.verify_file_bot ~keeper_name ~bot_token
+      ~identify:(fun ~bot_token:_ ~on_scopes -> on_scopes scopes; Ok bot)
+    |> Option.get |> Result.get_ok
+  in
+  check (option (list string)) "file startup has this token's grants" scopes opening_scopes;
   Slack_apps.set_connection ~keeper_name Gw.Awaiting_hello;
   check bool "waiting for hello cannot authorize traffic" false (Slack_apps.connected_for_keeper ~keeper_name);
   let snapshot = (Slack_apps.snapshot ()).keepers |> List.find (fun row -> row.Slack_apps.keeper_name = keeper_name) in

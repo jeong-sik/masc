@@ -191,7 +191,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
       | From_file _ ->
         Slack_apps.verify_file_bot ~keeper_name ~bot_token:tokens.bot_token
           ~identify:(keeper_bot_identity ~clock)
-        |> Option.map (Result.map (fun bot -> bot, None))
+        |> Option.map (Result.map (fun (bot, _) -> bot, None))
       | From_save checked -> Some (Ok (checked.bot.identity, Some checked.opening))
     in
     match checked with

@@ -95,9 +95,10 @@ val verify_file_bot :
   bot_token:string ->
   identify:(bot_token:string -> on_scopes:(string list option -> unit) ->
             (Slack_app.bot_identity, Slack_app.slack_call_error) result) ->
-  (Slack_app.bot_identity, Slack_app.slack_call_error) result option
+  (Slack_app.bot_identity * string list option, Slack_app.slack_call_error) result option
 (** Record scopes during identification and reserve the checked app ID
-    before starting its socket. Return [None] if this file's verifying slot
+    before starting its socket. Return the identity and the scopes
+    observed for this opening. Return [None] if this file's verifying slot
     is no longer current or its saved app ID disagrees with Slack (closed
     with [App_id_mismatch]). Only a matching hello can open the app. *)
 

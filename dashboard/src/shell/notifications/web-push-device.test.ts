@@ -35,6 +35,19 @@ function heldPanel() {
   return panel({ kind: 'on', device: device('b', ENDPOINT) })
 }
 
+function pageDelivery() {
+  authSession.value = makeSignedInSession()
+  const shown = vi.fn()
+  vi.stubGlobal('Notification', class {
+    static permission = 'granted'
+    readonly close = vi.fn()
+    constructor() { shown() }
+  })
+  const path = '/work/inbox/q'
+  const tell = () => showWaitNotification({ source: 'asks', path, title: 'Question', body: 'Which?', pushed: true }, () => true)
+  return { shown, tell, close: () => closeEndedWaitNotifications('asks', candidate => candidate === path) }
+}
+
 interface Operation { readonly name: string; readonly variables: Record<string, unknown> }
 
 /** A GraphQL server that answers each operation by its name. */
@@ -261,6 +274,31 @@ describe('device changes from a panel that was left open', () => {
     expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
   })
 
+  it.each(['startup', 'panel', 'stop'])('tells from the page after a failed server list on %s until the subscription is confirmed', async mode => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const delivery = pageDelivery()
+    let failing = false
+    const operations = stubServer(() => failing
+      ? { body: { errors: [{ message: 'cannot read subscriptions' }] } }
+      : listAnswer([device('b', ENDPOINT)]))
+    const selected = await readPanel()
+    expect(selected.browser.kind).toBe('on')
+    expect(await delivery.tell()).toBe(false)
+    failing = true
+    if (mode === 'startup') await forgetDroppedSubscription()
+    else if (mode === 'panel') expect((await loadPushDevices()).ok).toBe(false)
+    else expect((await stopReceiving(device('b', ENDPOINT), selected)).ok).toBe(false)
+    expect(await delivery.tell()).toBe(true)
+    await delivery.close()
+    failing = false
+    expect((await readPanel()).browser.kind).toBe('on')
+    expect(await delivery.tell()).toBe(false)
+    expect(delivery.shown).toHaveBeenCalledOnce()
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(Array(3).fill('WebPushDeviceListQuery'))
+  })
+
   it.each(['refused', 'missing'])('leaves a subscription being saved by another tab alone with %s locks', async mode => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     const worker = stubWorker(held)
@@ -272,16 +310,9 @@ describe('device changes from a panel that was left open', () => {
     const view = await readPanel()
     expect(view.browser.kind).toBe('unknown')
     expect(held.unsubscribe).not.toHaveBeenCalled()
-    authSession.value = makeSignedInSession()
-    const shown = vi.fn()
-    vi.stubGlobal('Notification', class {
-      static permission = 'granted'
-      readonly close = vi.fn()
-      constructor() { shown() }
-    })
-    const tell = () => showWaitNotification({ source: 'asks', path: '/work/inbox/q', title: 'Question', body: 'Which?', pushed: true }, () => true)
+    const { tell, shown, close } = pageDelivery()
     expect(await tell()).toBe(true)
-    await closeEndedWaitNotifications('asks', path => path === '/work/inbox/q')
+    await close()
     listed = true
     expect((await readPanel()).browser.kind).toBe('on')
     expect(await tell()).toBe(false)

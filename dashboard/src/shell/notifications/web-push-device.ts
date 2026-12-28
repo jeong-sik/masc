@@ -126,10 +126,14 @@ async function endpointDigest(endpoint: string): Promise<string> {
 
 // A decision to unsubscribe must see a new read, even if another view is
 // still fetching an older list. Keep accounts and endpoint digests out of the cache.
-function freshDevices(signal?: AbortSignal) {
-  return fetchRelaySnapshot<WebPushDeviceListQuery>(listQuery, {}, {
+async function freshDevices(epoch: number, signal?: AbortSignal) {
+  const result = await fetchRelaySnapshot<WebPushDeviceListQuery>(listQuery, {}, {
     signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
   })
+  // A browser can still hold a subscription the server has dropped. Until
+  // a matching row is confirmed, a failed list must not silence this page.
+  if (!result.ok && !signal?.aborted && forCurrentServer(epoch)) recordPushCheck(epoch, false)
+  return result
 }
 
 /**
@@ -151,7 +155,7 @@ async function readDevices(
   // have appeared in that list, so only the original one can be removed.
   const active = () => forCurrentServer(epoch) && !signal?.aborted
   if (!active()) return err({ kind: 'absent' })
-  const result = await freshDevices(signal)
+  const result = await freshDevices(epoch, signal)
   if (!active()) return err({ kind: 'absent' })
   if (!result.ok) {
     // The multi-account account server serves the dashboard but no GraphQL.
@@ -159,7 +163,8 @@ async function readDevices(
   }
   const { webPushKey: key, webPushSubscriptions: devices } = result.value
   const view = (browser: BrowserDevice) => {
-    recordPushCheck(epoch, browser.kind !== 'unknown')
+    if (browser.kind === 'on') recordPushCheck(epoch, true)
+    else if (browser.kind === 'unknown') recordPushCheck(epoch, false)
     return ok({ epoch, key, devices, browser })
   }
   if (!held.ok) return view({ kind: 'unknown', message: held.error })
@@ -332,7 +337,7 @@ export async function stopReceiving(device: PushDevice, { epoch, browser }: Push
         const digest = await endpointDigest(held.value.endpoint)
         if (!forCurrentServer(epoch) || digest !== browser.device.endpointDigest) return err(changed())
         // Re-saving even the same endpoint replaces the server row.
-        const latest = await freshDevices()
+        const latest = await freshDevices(epoch)
         if (!latest.ok) return err(latest.error.message)
         const selected = latest.value.webPushSubscriptions.some(row => row.id === device.id && row.endpointDigest === digest)
         if (!forCurrentServer(epoch) || !selected) return err(changed())

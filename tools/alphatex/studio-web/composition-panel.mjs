@@ -1,7 +1,7 @@
 import { makeOption } from './gp-option.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 import { avoidTones, checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { scaleFinder, selectScale } from './scale-finder-panel.mjs'
-import { writeLabel } from './studio-labels.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
 import { continuation, questionFor, topics } from './composition-conversation.mjs'
@@ -424,7 +424,7 @@ export function compositionPanel(host, actions) {
   function update(next) {
     const previous = state
     state = next?.range && next.track && next.track.channel !== drumChannel ? next : null
-    panel.hidden = !state
+    updateControl(panel, { hidden: !state })
     if (!state || !previous || state.song.id !== previous.song.id || state.track.id !== previous.track.id) {
       if (previous) actions.stopSample()
       finder.clear()
@@ -437,7 +437,7 @@ export function compositionPanel(host, actions) {
       if (ahead) { setWriting(false); ahead = false }
     }
     if (!state) return
-    ui.scope.textContent = selectionName(state)
+    writeLabel(ui.scope, selectionName(state))
     draw()
   }
   function position(tick) {

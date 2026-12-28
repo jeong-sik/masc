@@ -1,0 +1,10 @@
+From MascRadioRetakes Require Import RadioRetakesLaws.
+
+Print Assumptions only_one_voice_at_a_time.
+Print Assumptions a_pause_ends_at_its_boundary.
+Print Assumptions reapproval_waits_for_the_old_reading.
+Print Assumptions only_the_current_attempt_can_finish.
+Print Assumptions a_new_decision_discards_the_old_result.
+Print Assumptions failure_count_is_bounded.
+Print Assumptions retry_within_the_configured_limits.
+Print Assumptions a_new_failure_cannot_shorten_the_pause.

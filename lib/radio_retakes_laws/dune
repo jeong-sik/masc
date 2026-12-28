@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; When an approved script can be recorded and how long a failed attempt waits.
+(library
+ (name masc_radio_retakes_laws)
+ (public_name masc.radio_retakes_laws)
+ (wrapped false))

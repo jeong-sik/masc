@@ -14,6 +14,9 @@ export async function checkIssueTargets({ page, origin, mobile, label, capture }
   let avatarRequests = 0
   await page.route('https://avatars.githubusercontent.com/**', async route => {
     avatarRequests++
+    console.log('Profile request',label,avatarRequests)
+    assert.equal(route.request().resourceType(),'image')
+    if (avatarRequests===1) return route.fulfill({status:404,body:'no photo'})
     await route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="15" fill="#4979b0"/></svg>'})
   })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/chat/history/page', route => {
@@ -76,10 +79,26 @@ export async function checkIssueTargets({ page, origin, mobile, label, capture }
   await capture(page,label+'-ask')
   if (mobile) await portrait.tap()
   else await portrait.click()
+  const retry = row.getByRole('button', { name: 'sample-person 프로필 사진 다시 불러오기' })
+  await retry.waitFor()
+  assert.equal(avatarRequests,1)
+  assert.equal(await first.getAttribute('aria-expanded'),'false')
+  assert.equal(await page.locator('.cr-scan-filter').count(),0)
+  await inspect('failed')
+  if (mobile) await retry.tap()
+  else await retry.click()
   const photo = row.locator('img.cr-avatar')
   await photo.waitFor()
-  await photo.evaluate(img => img.decode())
-  assert.equal(avatarRequests,1)
+  const size = await photo.evaluate(async img => {
+    if (!img.complete) await new Promise((resolve,reject)=>{
+      img.addEventListener('load',resolve,{once:true})
+      img.addEventListener('error',()=>reject(new Error('Image request failed')),{once:true})
+    })
+    await img.decode()
+    return [img.naturalWidth,img.naturalHeight]
+  })
+  assert.deepEqual(size,[32,32])
+  assert.equal(avatarRequests,2)
   assert.equal(await first.getAttribute('aria-expanded'),'false')
   assert.equal(await page.locator('.cr-scan-filter').count(),0)
   await inspect('loaded')
@@ -90,7 +109,7 @@ export async function checkIssueTargets({ page, origin, mobile, label, capture }
   await portrait.waitFor()
   await row.evaluate(row => row.scrollIntoView({block:'center',behavior:'instant'}))
   await inspect('hidden')
-  assert.equal(avatarRequests,1)
+  assert.equal(avatarRequests,2)
   assert.equal(await row.locator('img.cr-avatar').count(),0)
   assert.equal(await first.getAttribute('aria-expanded'),'false')
   if (mobile) {

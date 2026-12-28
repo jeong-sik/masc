@@ -98,7 +98,8 @@ export function hasMultipleScopes(items: readonly ConnectorItem[]): boolean {
 }
 
 function focusRevealedRow(button: HTMLButtonElement | null) {
-  button?.focus({ preventScroll: true })
+  // Collapsing the last page can move its replacement above the chat viewport.
+  button?.focus()
 }
 
 function ScanDetail({ item, service }: { readonly item: ConnectorItem; readonly service: Service }) {

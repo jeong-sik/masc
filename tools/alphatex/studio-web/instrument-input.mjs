@@ -1,7 +1,7 @@
 import { scoreFretboard } from './score-fingering.mjs'
 import { drumChannel } from './harmony.mjs'
 import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
-import { writeLabel } from './studio-labels.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 import { midiDevice } from './instrument-input-midi.mjs'
 import { microphoneTuner } from './instrument-input-tuner.mjs'
 import { chordPanel } from './chord-panel.mjs'
@@ -114,26 +114,23 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
   let state, point, dead = false, mode = 'listen'
   const active = () => !dead && !!state && host.isConnected && host.open && !host.closest('[hidden]') && !document.hidden
   const editable = () => state?.writable && !state.busy && !state.playing && state.view !== 'source'
-  const report = text => { if (!dead) ui.result.textContent = text }
+  const report = text => { if (!dead) writeLabel(ui.result, text) }
   const name = pitch => state.track.channel === drumChannel
     ? (state.track.drumPads ?? drumNames).get(pitch) ?? 'MIDI ' + pitch : pitchName(pitch)
 
   function redraw() {
-    ui.commit.hidden = ui.clear.hidden = mode !== 'stack'
-    ui.audition.hidden = mode !== 'stack' || !previewChord
-    ui.audition.disabled = ui.commit.disabled = ui.clear.disabled = !chord.size
+    for (const button of [ui.commit, ui.clear, ui.audition])
+      updateControl(button, { hidden: mode !== 'stack' || button === ui.audition && !previewChord, disabled: !chord.size })
     for (const id of modes) {
-      ui[id].setAttribute('aria-pressed', String(id === mode))
-      ui[id].disabled = id !== 'listen' && !editable()
+      updateControl(ui[id], { pressed: id === mode, disabled: id !== 'listen' && !editable() })
     }
     if (!host.open) return
     const picked = new Set(state?.picked.size ? state.track.notes.filter(n => state.picked.has(n.id)).map(n => n.pitch) : [])
     for (const key of ui.keys.querySelectorAll('button')) {
       const pitch = Number(key.dataset.keyPitch)
-      key.disabled = !!state?.busy
+      updateControl(key, { disabled: !!state?.busy, pressed: mode === 'stack' ? chord.has(pitch) : undefined })
       key.classList.toggle('ms-in-picked', picked.has(pitch))
-      if (mode === 'stack') key.setAttribute('aria-pressed', String(chord.has(pitch)))
-      else key.removeAttribute('aria-pressed')
+      if (mode !== 'stack') key.removeAttribute('aria-pressed')
     }
   }
   function resetChord() {
@@ -211,7 +208,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     if (dead) return
     const previous = state
     state = next?.track ? next : null
-    host.hidden = !state
+    updateControl(host, { hidden: !state })
     if (!state || previous && previous.song.id !== state.song.id) {
       host.open = false
       stop()

@@ -1,5 +1,6 @@
 import { noteTarget, projectKeepers } from './score-chat.mjs'
 import { questionDrafts, sectionConversation } from './score-conversation.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const prompts = [
   ['다음 음', '지금 프레이즈에서 다음 마디로 이어질 음을 고르고, 어떤 느낌으로 연결되는지 설명해 줘.'],
@@ -56,12 +57,13 @@ export function scoreCoach(host, bridge) {
 
   function controls() {
     const pending = conversation.listening()
-    ui.keeper.disabled = !!read || !ui.keeper.options.length
-    ui.refresh.disabled = !available || !!read || !!pending
-    ui.send.disabled = !enabled() || !ui.input.value.trim()
-    ui.stop.hidden = !pending
-    ui.status.textContent = hint(pending)
-    ui.status.parentElement.hidden = !ui.status.textContent && ui.stop.hidden
+    updateControl(ui.keeper, { disabled: !!read || !ui.keeper.options.length })
+    updateControl(ui.refresh, { disabled: !available || !!read || !!pending })
+    updateControl(ui.send, { disabled: !enabled() || !ui.input.value.trim() })
+    updateControl(ui.stop, { hidden: !pending })
+    const message = hint(pending)
+    writeLabel(ui.status, message)
+    updateControl(ui.status.parentElement, { hidden: !message && !pending })
   }
 
   function cite(row) {
@@ -73,6 +75,12 @@ export function scoreCoach(host, bridge) {
 
   function draw(focus) {
     if (parent && !conversation.rows().includes(parent)) cite()
+    // Reading scrollHeight after a selection flushes style and layout
+    // even when the closed panel has never contained a question.
+    if (!conversation.rows().length) {
+      if (ui.log.firstChild) ui.log.replaceChildren()
+      return controls()
+    }
     ui.log.replaceChildren(...conversation.rows().map(row => {
       const item = document.createElement('li'), question = document.createElement('p')
       question.textContent = row.request.text
@@ -121,7 +129,7 @@ export function scoreCoach(host, bridge) {
     const item = focus && ui.log.children[conversation.rows().indexOf(focus)]
     if (item && item !== ui.log.lastElementChild)
       ui.log.scrollTop += item.getBoundingClientRect().top - ui.log.getBoundingClientRect().top
-    else ui.log.scrollTop = ui.log.scrollHeight
+    else if (host.open && !host.hidden) ui.log.scrollTop = ui.log.scrollHeight
     controls()
   }
 
@@ -203,7 +211,7 @@ export function scoreCoach(host, bridge) {
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
       const newVersion = switched || next?.revision !== target?.revision
       const wasHidden = host.hidden
-      host.hidden = !visible || !song || !track
+      updateControl(host, { hidden: !visible || !song || !track })
       const changed = moved || newVersion || dirty !== edited || busy !== working || wasHidden !== host.hidden
       if (switched || host.hidden) {
         read?.abort()
@@ -222,7 +230,7 @@ export function scoreCoach(host, bridge) {
       if (dirty || busy || host.hidden) conversation.disconnect()
       const label = target ? track.name + ' · ' + (selection?.label ??
         (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디') : ''
-      if (ui.scope.textContent !== label) ui.scope.textContent = label
+      writeLabel(ui.scope, label)
       if (changed) choose()
       if (wasHidden && !host.hidden && host.open) void refresh()
     },

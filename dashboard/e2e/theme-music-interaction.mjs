@@ -21,12 +21,18 @@ async function sample(app, click) {
   const pending = await app.evaluateHandle(root => {
     const source = root.querySelector('[data-el=score]')
     const paper = root.querySelector('[data-el=paper]')
-    const frames = { source: 0, paper: 0, lanes: 0 }
+    const frames = { source: 0, paper: 0, lanes: 0, labels: 0 }
+    const scope = root.querySelector('[data-el=scoreTools] [data-tool=scope]')
+    const harmony = root.querySelector('[data-el=composition] [data-compose=scope]')
+    const labels = [scope, harmony, ...root.querySelectorAll('[data-el=coach] [data-coach=scope], [data-el=coach] [data-coach=status], [data-k=range]')]
     const observer = new MutationObserver(changes => {
-      for (const event of changes) for (const node of event.removedNodes)
-        if (node.nodeName.toLowerCase() === 'svg') frames[event.target === source ? 'source' : 'paper']++
+      for (const event of changes) {
+        if (labels.includes(event.target)) frames.labels += event.removedNodes.length
+        else for (const node of event.removedNodes)
+          if (node.nodeName.toLowerCase() === 'svg') frames[event.target === source ? 'source' : 'paper']++
+      }
     })
-    for (const el of [source, paper]) observer.observe(el, { childList: true })
+    for (const el of [source, paper, ...labels]) observer.observe(el, { childList: true })
     const contexts = [...root.querySelectorAll('.ms-track-lane canvas')].map(c => c.getContext('2d'))
     for (const ctx of contexts) {
       const clear = ctx.clearRect
@@ -44,6 +50,8 @@ async function sample(app, click) {
       root.removeEventListener('pointerdown', begin, true)
       root.removeEventListener('click', end)
       for (const ctx of contexts) delete ctx.clearRect
+      frames.scope = scope.textContent
+      frames.harmony = harmony.textContent
       resolve({ ...frames, frames: performance.now() - start })
     })))
   })
@@ -84,6 +92,8 @@ export async function checkInteraction(page, app, directory) {
   const width = (await lane.boundingBox()).width
   for (const fraction of [0.08, 0.22, 0.42])
     meter.push(await sample(app, () => lane.click({ position: { x: width * fraction, y: 16 } })))
+  assert.equal(new Set(meter.map(row => row.scope)).size, meter.length)
+  assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)
   const initial = await height()
@@ -122,7 +132,10 @@ export async function checkInteraction(page, app, directory) {
     clicks.push(await sample(app, () => note.click()))
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
+  assert.equal(await el('copyNotes').isEnabled(), true)
   await page.keyboard.press('Escape')
+  assert.equal(await el('copyNotes').isEnabled(), false)
+  assert.equal(await app.locator('[data-tool=clear]').isEnabled(), false)
   position.afterEscape = {
     notes: await el('paper').locator('.is-picked').count(),
     range: await el('paper').locator('[data-bar].is-selected').count(),
@@ -130,8 +143,10 @@ export async function checkInteraction(page, app, directory) {
   }
   console.info('MUSIC_INTERACTION', JSON.stringify({ tracks, measures, position, meter, clicks }))
   assert.deepEqual(position.afterEscape, { notes: 0, range: 0, canPick: false })
-  for (const sample of [...meter, ...clicks])
-    assert.deepEqual([sample.source, sample.paper, sample.lanes], [0, 0, 0])
+  for (const sample of [...meter, ...clicks]) {
+    assert.deepEqual([sample.source, sample.paper, sample.lanes, sample.labels], [0, 0, 0, 0])
+    assert.equal(sample.harmony, sample.scope)
+  }
   const firstId = await notes.first().getAttribute('data-note-id')
   const [top, visible, length] = await wheel(page, paper, 100000)
   assert(top > 0 && top + visible >= length - 1)

@@ -2,6 +2,7 @@ import { checkedInstrument, tunings } from '../studio-sheet.mjs'
 import { dynamics } from '../studio-dynamics.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { barsSelection, selectionSpan } from './proposal-audition.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const choice = (text, value) => new Option(String(text), String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
@@ -216,29 +217,30 @@ export function scoreTools(host, actions) {
     if (!next || state?.song.id !== next.song.id || state?.song.revision !== next.song.revision || state?.track.id !== next.track.id ||
       state?.range?.startTick !== next.range?.startTick || state?.range?.endTick !== next.range?.endTick) close()
     state = next
-    host.hidden = !next
+    updateControl(host, { hidden: !next })
     if (!next) return
     const { range, loop, canStructure, canSetSection, isPart, writable, busy, track, horizon } = next
-    host.inert = busy
-    ui.scope.textContent = !range ? (next.picked.size ? next.picked.size + '개 음' : '선택 없음') : (range.firstBar === range.lastBar
-      ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디'
-    ui.loop.setAttribute('aria-pressed', String(!!range && loop?.startTick === range.startTick && loop?.endTick === range.endTick))
-    ui.loop.disabled = ui.pick.disabled = !range
-    ui.clear.disabled = !range && !next.picked.size && !next.entry
-    ui.prev.disabled = !range || !range.startTick
-    ui.next.disabled = !range || range.endTick >= horizon
-    ui.barMenu.hidden = !canStructure || !range
-    ui.transform.hidden = !writable || (!range && !next.picked.size)
-    ui.convert.hidden = canStructure
-    ui.renameForm.hidden = !isPart
-    ui.drop.disabled = !isPart || next.lastPart
-    ui.clone.disabled = !track.notes.length
-    ui.stringsForm.hidden = !canSetSection || track.channel === 9 || !writable
-    ui.palette.hidden = next.view !== 'score' || !writable
-    ui.help.hidden = next.view !== 'score'
+    if (host.inert !== busy) host.inert = busy
+    writeLabel(ui.scope, !range ? (next.picked.size ? next.picked.size + '개 음' : '선택 없음') : (range.firstBar === range.lastBar
+      ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디')
+    updateControl(ui.loop, { disabled: !range,
+      pressed: !!range && loop?.startTick === range.startTick && loop?.endTick === range.endTick })
+    updateControl(ui.pick, { disabled: !range })
+    updateControl(ui.clear, { disabled: !range && !next.picked.size && !next.entry })
+    updateControl(ui.prev, { disabled: !range || !range.startTick })
+    updateControl(ui.next, { disabled: !range || range.endTick >= horizon })
+    updateControl(ui.barMenu, { hidden: !canStructure || !range })
+    updateControl(ui.transform, { hidden: !writable || (!range && !next.picked.size) })
+    updateControl(ui.convert, { hidden: canStructure })
+    updateControl(ui.renameForm, { hidden: !isPart })
+    updateControl(ui.drop, { disabled: !isPart || next.lastPart })
+    updateControl(ui.clone, { disabled: !track.notes.length })
+    updateControl(ui.stringsForm, { hidden: !canSetSection || track.channel === 9 || !writable })
+    updateControl(ui.palette, { hidden: next.view !== 'score' || !writable })
+    updateControl(ui.help, { hidden: next.view !== 'score' })
     for (const [index, button] of palette.entries()) {
-      button.disabled = next.values[index].disabled
-      button.setAttribute('aria-pressed', String(next.values[index].selected))
+      const { disabled, selected } = next.values[index]
+      updateControl(button, { disabled, pressed: selected })
     }
   }
 }

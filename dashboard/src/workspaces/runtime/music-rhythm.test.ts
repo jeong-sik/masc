@@ -299,6 +299,41 @@ it('cancels the selection with Escape while leaving the transport loop and text 
   expect(field('undo').disabled).toBe(true)
 })
 
+it('updates the current bar in place and restores editable fields after clearing a mixed selection', async () => {
+  const [track] = source.tracks
+  if (!track) throw new Error('Missing track')
+  const notes = track.notes.map((note, index) => index === 0 ? note : { ...note, duration: 240 })
+  const { field, clickNote, roll, key } = await editor({ ...source, tracks: [{ ...track, notes }], ticks: 3840 })
+  const tool = (id: string) => field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=' + id + ']')!
+  const scope = field('scoreTools').querySelector('output[data-tool=scope]')!
+  const bar = scope.firstChild
+  const harmony = field('composition').querySelector('[data-compose=scope]')!.firstChild
+  const first = bar?.textContent
+  tool('next').click()
+  expect(scope.firstChild).toBe(bar)
+  expect(bar?.textContent).not.toBe(first)
+  expect(harmony?.textContent).toBe(bar?.textContent)
+  expect(tool('next').disabled).toBe(true)
+  tool('prev').click()
+  expect(bar?.textContent).toBe(first)
+  expect(tool('next').disabled).toBe(false)
+  tool('pick').click()
+  expect([field('duration').value, field('velocity').value]).toEqual(['', ''])
+  expect(field('copyNotes').disabled).toBe(false)
+  expect(field('apply').disabled).toBe(false)
+  key('Escape')
+  expect(tool('pick').disabled).toBe(true)
+  expect(tool('clear').disabled).toBe(true)
+  expect(field('copyNotes').disabled).toBe(true)
+  expect(field('apply').disabled).toBe(true)
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  expect(field('velocity').valueAsNumber).toBe(85)
+  expect(field('duration').valueAsNumber * source.ppq).toBe(160)
+  expect(field('apply').disabled).toBe(false)
+  expect(field('undo').disabled).toBe(true)
+})
+
 it('keeps earlier measures readable while an inexact MIDI bar remains editable in the roll', async () => {
   const { field } = await editor({
     ...source, ppq: 100, ticks: 4925,

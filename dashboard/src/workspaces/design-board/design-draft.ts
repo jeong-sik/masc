@@ -223,7 +223,10 @@ export function DesignDraft({ board, design: name, draft: number, initialCompare
   const image = other === 'reference' ? reference?.image ?? undefined : undefined
   const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
-  if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
+  // A comparison can start with one pair. A saved or imported flow may
+  // visit any draft, including one on a page we have not received yet.
+  const canCompare = other === null || image !== undefined || before !== undefined || trouble !== undefined
+  if (known.kind === 'known' && draft !== undefined && (known.whole || (flowFrame === undefined && canCompare))) {
     if (flowFrame !== undefined) return html`<${DesignFlow} board=${board}
       saveNotice="저장하면 이 시안을 읽는 Keeper와 단계별 의견도 공유합니다."
       design=${known.value} draft=${number} frame=${flowFrame} onClose=${() => setFlowFrame(undefined)} />`
@@ -236,6 +239,8 @@ export function DesignDraft({ board, design: name, draft: number, initialCompare
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)
   return html`
     <div className="db-alone">
+      ${flowFrame !== undefined && html`<button type="button" className="db-key db-soft"
+        onClick=${() => setFlowFrame(undefined)}>시안으로</button>`}
       ${say === null
         ? html`<p role="status">시안을 읽고 있습니다.</p>`
         : html`

@@ -52,8 +52,9 @@ lists them with that reason and no file.
 ## Music Studio
 
 masc carries the page and the programs of Music Studio in its `music-studio`
-package. They hold code of alphaTab 1.8.4 (MPL-2.0,
-[source](https://github.com/CoderLine/alphaTab/tree/v1.8.4)) and of npm packages
+package. They hold code of alphaTab 1.9.0 (MPL-2.0,
+[source](https://github.com/CoderLine/alphaTab/tree/v1.9.0)),
+fflate 0.8.4 (MIT, [source](https://github.com/101arrowz/fflate)) and other npm packages
 under the MIT and ISC licences. `scripts/build-music-studio.sh` writes the name,
 version, licence and notice of each package that is in them to
 `studio/LICENSES.txt`, and every install puts that file in the package folder.
@@ -74,11 +75,11 @@ Fonts to the machine that draws.
 ## alphaTex terminal companion
 
 `scripts/install-alphatex.sh` installs locked npm packages with their notices:
-alphaTab 1.8.4 (MPL-2.0), alphaSkia 3.5.147 and its native platform libraries
+alphaTab 1.9.0 (MPL-2.0), alphaSkia 3.5.147 and its native platform libraries
 (BSD-3-Clause), and alphaTab's Bravura font (SIL OFL-1.1). The optional default
 Sonivox SoundFont retains `@coderline/alphatab/dist/soundfont/LICENSE`.
 The official-source test examples in `tools/alphatex/test/upstream.test.mjs`
-are attributed to the pinned alphaTab v1.8.4 source (MPL-2.0).
+are attributed to the alphaTab v1.8.4 source (MPL-2.0).
 
 ## Dashboard icon shapes
 

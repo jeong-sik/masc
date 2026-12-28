@@ -3,10 +3,15 @@
 For a complete phrase, voicing and three-lane arrangement experiment, see the [eight-bar music laboratory](MUSICAL-LAB.md).
 
 
-The full score view uses the pinned official alphaTab 1.8.4 importer,
-alphaSkia 3.5.147 engraver, MIDI generator and AlphaSynth synthesizer. MASC does not translate
-notation into its own reduced score model. Bravura is loaded explicitly for
-music glyphs; alphaTab's own Skia backend draws the terminal's PNG. Only the
+The full score view uses the pinned alphaTab 1.9.0 importer,
+alphaSkia 3.5.147 engraver, MIDI generator and AlphaSynth synthesizer.
+Both installations use [the same ESM patch](alphatab-studio.patch)
+for written keys on B instruments, tied piano notes in GP files, fractional BPM
+and MusicXML clef octave changes. An explicit new clef starts at its own
+octave. A measure without a clef keeps the preceding one.
+The companion includes the patch in the library notice.
+Bravura is loaded explicitly for music glyphs.
+alphaTab's Skia backend draws the terminal's PNG. Only the
 selected system is rasterized in the interactive view, preserving official
 fragment positions without allocating a whole-song image.
 

@@ -6,6 +6,20 @@ export const textOf = (parent, tag) => one(parent, tag)?.textContent ?? ''
 export const words = text => text.trim() ? text.trim().split(/\s+/u) : []
 export const refs = (node, tag) => words(textOf(node, tag))
 export const attr = (node, name) => node?.getAttribute(name) ?? ''
+
+// Some DOM implementations compare the shape of CDATA nodes without
+// their values. Compare each section separately, since adjacent fields
+// can change while the concatenated text of the document stays the same.
+export function sameGpXml(a, b) {
+  if (!a.isEqualNode(b)) return false
+  const sections = root => (root.ownerDocument ?? root).createTreeWalker(root, NodeFilter.SHOW_CDATA_SECTION)
+  const left = sections(a), right = sections(b)
+  for (let node = left.nextNode(); node; node = left.nextNode()) {
+    if (node.data !== right.nextNode()?.data) return false
+  }
+  return !right.nextNode()
+}
+
 export function append(parent, tag, value) {
   const node = parent.ownerDocument.createElement(tag)
   if (value !== undefined) node.textContent = String(value)
@@ -48,14 +62,19 @@ export function integer(value, lo, hi, name) {
 const names = { Tracks: 'Track', Bars: 'Bar', Voices: 'Voice', Beats: 'Beat', Notes: 'Note', Rhythms: 'Rhythm' }
 const owners = { Bars: 'MasterBar', Voices: 'Bar', Beats: 'Voice', Notes: 'Beat', Rhythms: 'Beat' }
 
-export function gpTree(doc) {
+export function gpTree(doc, previousParts) {
   const root = doc.documentElement
   if (root?.localName !== 'GPIF' || doc.doctype || doc.getElementsByTagName('parsererror').length)
     throw new Error('GP 악보의 XML 구조를 읽을 수 없습니다.')
   const tables = new Map(), next = new Map()
+  const diagrams = new Map(), noteSound = new Map(), drumMix = new Map()
   const masters = children(one(root, 'MasterBars'), 'MasterBar')
   const order = refs(one(root, 'MasterTrack'), 'Tracks')
   if (!masters.length || !order.length) throw new Error('악보에 마디와 트랙이 필요합니다.')
+  // A GP file can reuse the ID of a deleted track. Preserve editor-only
+  // identity across moves and revisions, but never transfer it to a new
+  // instrument with the same number. Only undo restores a deleted part.
+  const parts = new Map(order.map(id => [id, previousParts?.get(id) ?? Object.freeze({})]))
   function table(key) {
     if (!tables.has(key)) {
       const byId = new Map()
@@ -77,10 +96,17 @@ export function gpTree(doc) {
     if (!node) throw new Error(key + ' 표에서 ' + id + ' 항목을 찾을 수 없습니다.')
     return node
   }
-  function create(key, original) {
+  function create(key, original, source) {
     const entries = table(key), index = next.get(key), id = String(index)
     if (!Number.isSafeInteger(index) || entries.has(id)) throw new Error('새 기호의 번호를 만들 수 없습니다.')
     const node = original ? original.cloneNode(true) : doc.createElement(names[key])
+    if ((key === 'Beats' || key === 'Notes') && original) {
+      const target = key === 'Beats' ? diagrams : noteSound
+      const from = source ? (key === 'Beats' ? source.diagrams : source.noteSound)
+        : original.ownerDocument === doc ? target : null
+      const setting = from?.get(attr(original, 'id'))
+      if (setting) target.set(id, setting)
+    }
     node.setAttribute('id', id)
     child(root, key).appendChild(node)
     entries.set(id, node)
@@ -132,7 +158,8 @@ export function gpTree(doc) {
     }
     return copy
   }
-  return { doc, root, order, masters, row, create, at, setLinks, harmony: new WeakMap() }
+  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, noteSound, drumMix, interpretation: new Map(),
+    harmony: new WeakMap(), mix: new WeakMap() }
 }
 
 // Resolve all destinations before giving the editor any mutable nodes.
@@ -154,6 +181,11 @@ export function gpPlace(tree, score, pos, depth = 'read') {
   const master = tree.masters[bar], id = tree.order[track]
   const part = tree.row('Tracks', id)
   const measure = tree.at(master, 'Bars', staffSlot, ['bar','voice','beat','note','rhythm'].includes(depth))
+  if (depth !== 'read' && depth !== 'bar') {
+    const sign = textOf(measure, 'SimileMark')
+    if (sign && sign !== 'None')
+      throw new Error('앞 마디 반복 기호를 먼저 펼치거나 해제한 뒤 음표와 성부를 편집하세요.')
+  }
   const occupied = (node, tag) => refs(node, tag).flatMap((id, index) => id === '-1' ? [] : [index])
   const voices = occupied(measure, 'Voices')
   const line = tree.at(measure, 'Voices', voice, ['voice','beat','note','rhythm'].includes(depth))

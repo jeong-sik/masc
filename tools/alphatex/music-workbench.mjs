@@ -60,6 +60,25 @@ export async function studioRequest(entry, { projectRoot, signal }) {
   return { ...request, op: 'reimport', id: target.id, revision }
 }
 
+// Both the library and a direct /music path arrive here. A short first
+// measure needs an explicit choice for this exact file, even if the path
+// on disk changes while the musician is deciding.
+export async function openStudioProject(entry, options, terminal = process) {
+  const { signal, projectRoot } = options
+  signal?.throwIfAborted()
+  const request = await studioRequest(entry, options)
+  signal?.throwIfAborted()
+  try { return await studioCommand(projectRoot, request) }
+  catch (error) {
+    if (request.op !== 'import' || error.code !== 'PTB_FIRST_BAR' || error.studioSaveDisposition !== 'rejected')
+      throw error
+    const { choosePowerTabBar } = await import('./studio-tui-powertab.mjs')
+    const firstBar = await choosePowerTabBar(terminal, request.name, error, options)
+    signal?.throwIfAborted()
+    return firstBar === null ? null : studioCommand(projectRoot, { ...request, firstBar })
+  }
+}
+
 export async function openMusicEntry(entry, options) {
   switch (entry.kind) {
     case 'studio': case 'studio-import': case 'studio-new': {
@@ -68,10 +87,8 @@ export async function openMusicEntry(entry, options) {
         const { viewCubaseProject } = await import('./cubase-tui.mjs')
         return viewCubaseProject(entry.path, options)
       }
-      options.signal?.throwIfAborted()
-      const request = await studioRequest(entry, options)
-      options.signal?.throwIfAborted()
-      const project = await studioCommand(options.projectRoot, request)
+      const project = await openStudioProject(entry, options)
+      if (!project) return
       options.signal?.throwIfAborted()
       if (project.kind === 'audio') {
         const { viewStudioAudio } = await import('./studio-audio-tui.mjs')

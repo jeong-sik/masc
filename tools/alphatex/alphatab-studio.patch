@@ -1,0 +1,44 @@
+diff --git a/dist/alphaTab.core.mjs b/dist/alphaTab.core.mjs
+--- a/dist/alphaTab.core.mjs
++++ b/dist/alphaTab.core.mjs
+@@ -4579,4 +4579,4 @@
+-			"7b",
+-			"6b",
+-			"6#",
+-			"4b",
++			"7b",
++			"6b",
++			"5b",
++			"4b",
+@@ -20300,1 +20300,1 @@
+-	assign(beat) {
++	assign(beat, distinct = false) {
+@@ -20340,1 +20340,10 @@
+-		let usedStrings = 0;
++		let usedStrings = 0;
++		if (distinct) {
++			if (K > N) throw new Error("붙임줄과 새 음을 GP에 함께 저장할 수 없습니다. 성부를 나눠 주세요.");
++			for (const note of notes) {
++				if (!note.isStringed) continue;
++				const bit = 1 << (note.string - 1);
++				if (usedStrings & bit) throw new Error("붙임줄이 같은 줄에 겹칩니다. 성부를 나눠 주세요.");
++				usedStrings |= bit;
++			}
++		}
+@@ -20354,1 +20363,2 @@
+-				for (let s = 1; s <= N; s++) {
++				for (let s = 1; s <= N; s++) {
++					if (distinct && (usedStrings & (1 << (s - 1)))) continue;
+@@ -25029,1 +25039,2 @@
+-	_parseClef(element, bar) {
++	_parseClef(element, bar) {
++		bar.clefOttava = Ottavia.Regular;
+@@ -25049,1 +25060,1 @@
+-				case 2: bar.clefOttava = 4;
++				case 2: bar.clefOttava = Ottavia._15ma;
+@@ -77244,1 +77255,1 @@
+-						if (assigner !== null) assigner.assign(beat);
++						if (assigner !== null) assigner.assign(beat, !staff.isPercussion && beat.notes.some(note => note.isTieDestination || note.isTieOrigin));
+@@ -77794,1 +77805,1 @@
+-				tempoAutomation.addElement("Value").innerText = `${automation.value | 0} 2`;
++				tempoAutomation.addElement("Value").innerText = `${automation.value} 2`;

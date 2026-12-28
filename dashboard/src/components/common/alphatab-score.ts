@@ -25,6 +25,11 @@ import { sanitizeHtml } from '../../lib/dompurify'
 export type AlphaTabModule = typeof AlphaTabNs
 export type ScoreProfileChoice = 'score-tab' | 'tab' | 'score'
 
+export interface ScoreView {
+  readonly tracks: readonly number[]
+  configure(settings: AlphaTabNs.Settings): void
+}
+
 const MIN_SCORE_WIDTH_PX = 560
 const RESIZE_DEBOUNCE_MS = 140
 const SYNTH_BUFFER_MS = 320
@@ -272,6 +277,7 @@ export function renderScoreToSvgChunks(
   onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
   onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
   onFragment?: (x: number, y: number) => void,
+  view?: ScoreView,
 ): readonly string[] {
   const settings = new alphaTab.Settings()
   settings.core.includeNoteBounds = Boolean(onBeat)
@@ -280,8 +286,9 @@ export function renderScoreToSvgChunks(
   settings.display.staveProfile = toAlphaTabStaveProfile(alphaTab, profile)
   settings.display.scale = 0.9
   settings.display.stretchForce = 0.9
-  if (onBeat) settings.display.justifyLastSystem = true
+  if (onBeat) settings.display.lastSystemFillThreshold = 0
   applyAlphaTabPalette(alphaTab, settings, palette)
+  view?.configure(settings)
 
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
   renderer.width = Math.max(width, MIN_SCORE_WIDTH_PX)
@@ -310,7 +317,8 @@ export function renderScoreToSvgChunks(
   })
 
   try {
-    renderer.renderScore(score, score.tracks.length > 0 ? [trackIndex] : [])
+    const tracks = view ? [...view.tracks] : score.tracks.length > 0 ? [trackIndex] : []
+    renderer.renderScore(score, tracks)
     if ((onBar || onBeat) && renderer.boundsLookup) {
       for (const bar of score.masterBars) {
         const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)

@@ -1,0 +1,45 @@
+.music-studio .ms-midi-output {
+  width:min(42rem,96vw); max-height:90dvh; color:var(--fg-1); font-size:13px;
+  background:var(--bg-1); border:1px solid var(--line-2); border-radius:10px;
+  padding:0; margin:auto; overflow:hidden; box-shadow:var(--shadow-2); color-scheme:inherit;
+}
+.ms-midi-output::backdrop { background:color-mix(in srgb,var(--bg-0) 70%,transparent) }
+.ms-midi-output[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.ms-midi-output > :is(header,footer) {
+  display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--bg-2);
+}
+.ms-midi-output > section { padding:14px; overflow:auto; overscroll-behavior:contain }
+.ms-midi-output fieldset { border:0; min-inline-size:0; padding:0; margin:0 }
+.ms-midi-output :is(h2,h3,p) { margin:0 }
+.ms-midi-output h2 { font-size:16px; flex:1 }
+.ms-midi-output h3 { font-size:14px }
+.ms-midi-output p { margin:6px 0; line-height:1.5 }
+.ms-midi-output small { font-size:12px; color:var(--fg-3) }
+.ms-midi-output .ms-midi-device { display:flex; gap:8px; align-items:end }
+.ms-midi-output .ms-midi-device label { flex:1 }
+.ms-midi-output [data-output="connection"] { overflow-wrap:anywhere }
+.ms-midi-output [data-output="status"] { flex:1; min-width:0; overflow-wrap:anywhere }
+.ms-midi-output [data-output="status"].is-error { color:var(--err-fg) }
+.ms-midi-output footer div { display:grid; gap:2px; max-width:45%; font-variant-numeric:tabular-nums }
+.ms-midi-output progress { width:10rem; max-width:100%; accent-color:var(--focus) }
+.ms-midi-output .ms-midi-take {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) 6rem auto;
+  align-items:end; gap:10px; border-block:1px solid var(--line-2); padding-block:12px; margin-block:14px;
+}
+.ms-midi-output label:not(:has([type="checkbox"])) { min-width:0; display:grid; gap:4px; align-content:end }
+.ms-midi-output :is(select,input[type="number"]) { width:100% }
+.ms-midi-output input:disabled { opacity:.6 }
+.ms-midi-output [data-route] {
+  display:grid; grid-template-columns:1.5fr 1.2fr repeat(3,1fr); align-items:center;
+  gap:8px; padding-block:10px; border-top:1px solid var(--line-2);
+}
+.ms-midi-output [data-route] strong { font-weight:600; font-variant-numeric:tabular-nums; color:var(--brass-1) }
+@media (max-width:580px) {
+  .ms-midi-output .ms-midi-take { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center }
+  .ms-midi-output .ms-midi-take label:has(select) { grid-column:1 / -1 }
+  .ms-midi-output [data-route] { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .ms-midi-output [data-route] strong { grid-column:span 2 }
+  .ms-midi-output footer { flex-wrap:wrap }
+  .ms-midi-output footer div { width:100%; max-width:none; display:flex; align-items:center; gap:8px }
+  .ms-midi-output progress { flex:1; min-width:0 }
+}

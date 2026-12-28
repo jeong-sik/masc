@@ -1,6 +1,6 @@
 import { selectionBar } from './proposal-audition.mjs'
 import { scoreFretboard } from './score-fingering.mjs'
-import { scoreLayout, staffSpace, xAt } from './score-layout.mjs'
+import { scorePage, staffSpace, xAt } from './score-layout.mjs'
 
 // Dimensions are in mm. The score renderer measures a staff in four spaces.
 export const printPapers = new Map([['A4', [210, 297]], ['Letter', [215.9, 279.4]], ['A3', [297, 420]]])
@@ -29,7 +29,7 @@ function partFor(song, bars, track, profile) {
   }
   // No available width gives one natural, unstretched measure per row.
   // Only the shared layout below decides where a system wraps.
-  return { state, layout: scoreLayout(state, 0) }
+  return { state, layout: scorePage(state, 0) }
 }
 
 // Allocate the largest required distance between each pair of consecutive

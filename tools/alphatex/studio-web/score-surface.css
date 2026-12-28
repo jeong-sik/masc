@@ -4,7 +4,8 @@
   min-height:10rem;
   min-width:0;
   overflow:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior-x:contain;
+  overflow-anchor:none;
   scrollbar-gutter:stable;
   color:var(--fg-1);
   background-color:var(--bg-1);

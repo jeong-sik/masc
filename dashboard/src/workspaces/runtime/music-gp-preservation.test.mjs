@@ -26,6 +26,26 @@ function panel(editor, tab) {
   }
 }
 
+it('stores CDATA-only edits even when moving a syllable leaves the combined text unchanged', () => {
+  const editor = start()
+  const change = (title, subtitle) => tree => {
+    const meta = child(tree.root, 'Score')
+    for (const [name, value] of [['Title', title], ['SubTitle', subtitle]])
+      child(meta, name).replaceChildren(tree.doc.createCDATASection(value))
+  }
+  const headings = () => {
+    const meta = one(reopen(editor).current.tree.root, 'Score')
+    return [textOf(meta, 'Title'), textOf(meta, 'SubTitle')]
+  }
+  editor.edit(change('연습', '곡집'))
+  editor.edit(change('연습곡', '집'))
+  expect(headings()).toEqual(['연습곡', '집'])
+  editor.undo()
+  expect(headings()).toEqual(['연습', '곡집'])
+  editor.redo()
+  expect(headings()).toEqual(['연습곡', '집'])
+})
+
 it('retains the tempo reference and linear transition when only BPM changes', () => {
   const editor = start()
   editor.edit(setAutomation(at, 'Tempo', 0, 90, true, '3'))

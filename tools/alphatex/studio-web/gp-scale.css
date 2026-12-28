@@ -1,0 +1,35 @@
+.ms-gp-page { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden }
+.ms-gp-page > [data-gp=paper] { flex:1; min-height:0 }
+.ms-gp-page [data-gp=scales] {
+  display:flex; position:relative; flex:0 0 auto; min-width:0; gap:8px; padding:5px 8px;
+  border-bottom:1px solid var(--line-1); background:var(--bg-1); overflow-x:auto;
+}
+.ms-gp-page [data-gp=scales] button {
+  display:flex; align-items:center; gap:10px; flex:none; padding:2px 8px;
+  max-width:min(22rem,90%); font-variant-numeric:tabular-nums; line-height:1.5; text-align:start;
+}
+.ms-gp-page [data-gp=scales] svg {
+  display:block; height:min(6.5rem,12dvh); width:auto; min-width:0; max-width:16rem; cursor:pointer;
+}
+.ms-gp-page [data-gp=scales] span { white-space:pre-line; flex:none }
+.ms-gp-page [data-gp=scales] [aria-current=true] { background:var(--brass-soft); border-color:var(--brass-border) }
+.ms-gp-scale [data-scale=preview] {
+  width:100%; max-height:26rem; min-height:5rem; padding:4px 0;
+  border:1px solid var(--line-1); border-radius:5px; overflow:auto; background:var(--bg-1);
+}
+.ms-gp-scale [data-scale=preview] svg { display:block; margin:auto; user-select:none; cursor:default }
+.ms-gp-scale [data-point] { cursor:pointer; touch-action:manipulation }
+.ms-gp-scale [data-point][aria-current] > rect:last-child,
+.ms-gp-scale [data-point]:focus-visible > rect:last-child { stroke:var(--focus); stroke-width:2; outline:none }
+.ms-gp-scale [data-point]:hover > rect:last-child { stroke:var(--fg-2) }
+.ms-gp-scale output { width:100%; color:var(--fg-2); font-size:12px }
+.ms-gp-scale input[type=color] { padding:2px; cursor:pointer }
+.ms-gp-main [data-gp-lyrics=preview] { flex:1 1 100%; min-width:0 }
+.ms-gp-main [data-gp-lyrics=preview] ol {
+  display:grid; gap:4px; margin:6px 0; list-style:none; padding:0; overflow-wrap:anywhere;
+  font-size:12px; line-height:1.5; font-variant-numeric:tabular-nums;
+}
+@container (max-width:47rem) {
+  .ms-gp-page [data-gp=scales] svg { height:min(4rem,8dvh) }
+  .ms-gp-page [data-gp=scales] { max-height:28%; padding:2px 5px }
+}

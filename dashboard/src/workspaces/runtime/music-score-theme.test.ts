@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 // @ts-expect-error The installed score editor ships as browser ES modules.
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
 // @ts-expect-error The same layout is used in Music Studio.
-import { scoreLayout } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scorePage } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
 // @ts-expect-error This is the shipped SVG renderer.
 import { paintScore } from '../../../../tools/alphatex/studio-web/score-engraving.mjs'
 
@@ -46,7 +46,7 @@ it('changes the staff, TAB, selection and entry cursor together on an already en
       track, fretboard, instrument: fretboard.instrument, bars: [range], range, sections: [],
       scale: 1, profile: 'score-tab', picked: new Set([note.id]),
     }
-    const drawing = paintScore(paper, scoreLayout(state, 900), state)
+    const drawing = paintScore(paper, scorePage(state, 900), state)
     drawing.showEntry({ tick: 480, pitch: 65 }, 1)
     const find = (selector: string) => {
       const element = paper.querySelector(selector)

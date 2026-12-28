@@ -119,14 +119,15 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let long title what text =
     Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read address ~what ~from) } in
   let* words = Kit.words kit draft in
-  let* went_out, pins, import, implementation = Kit.records kit (fun db ->
+  let* went_out, pins, import, implementation, linked = Kit.records kit (fun db ->
       let* import = Imports.of_draft db ~design:design.name draft.n in
       let* releases = Releases.of_design db design.name in
       let* links = Links.of_design db design.name in
+      let* linked = Links.linked_marks db ~design:design.name ~draft:draft.n in
       let of_it (release : Releases.t) = if release.draft = draft.n then Some (Releases.address release) else None in
       let+ pins = Pins.of_design db design.name in
       List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins,
-      import, List.assoc_opt draft.n links) in
+      import, List.assoc_opt draft.n links, linked) in
   let pins = Places.of_all kit design pins in
   let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
   let* page = Kit.page kit words in
@@ -153,6 +154,7 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
         | Some { source; _ } -> [ Printf.sprintf "It was read off %s." (Imports.called source) ])
     @ Option.to_list (Option.map (fun link -> "Implementation link supplied by the operator: " ^ Links.text link)
                         implementation)
+    @ named "Read these elements for their product code links" (List.map (Address.element address) linked)
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures)
@@ -209,12 +211,25 @@ let markup_at (kit : Kit.t) address (words : Words.t) = function
         | parts -> Printf.sprintf "It has %s." (Reply.some (List.map (fun (one : Words.part) -> one.part) parts)) in
       wrong (Printf.sprintf "%s has no part named %s. %s" address name there)
 
-let element kit ({ design; draft; address } : Kit.seen) element ~from =
+(* A release uses the same underlying draft but is readable by every Keeper.
+   Product links are operator notes for the private, numbered draft only. *)
+let product_links kit (draft : Drafts.t) which element =
+  match which, element with
+  | Address.Version _, (Address.On_the_page _ | In_a_part _)
+  | Number _, In_a_part _ -> Ok []
+  | Number _, On_the_page mark ->
+    let+ links = Kit.records kit (Links.of_element ~design:draft.design ~draft:draft.n ~mark) in
+    let location title = Option.map (fun link -> title ^ Links.text link) in
+    List.filter_map Fun.id [ location "View code supplied by the operator: " links.view;
+                             location "Behavior code supplied by the operator: " links.behavior ]
+
+let element kit ({ design; draft; address } : Kit.seen) ~which element ~from =
   let mark = Address.mark element in
   let* words = Kit.words kit draft in
   let* markup, part = markup_at kit address words element in
+  let* links = product_links kit draft which element in
   let address = Address.element address mark in
   let place = match part with Some part -> "the part " ^ part | None -> "the page" in
   let+ answer = Reply.one_text (Printf.sprintf "%s, in %s" address place) markup ~from
       ~call:(fun from -> Tools.to_read address ~from) in
-  { answer with Reply.parts = Reply.Lines (lies kit design draft mark) :: answer.parts }
+  { answer with Reply.parts = Reply.Lines (links @ lies kit design draft mark) :: answer.parts }

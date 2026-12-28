@@ -1,4 +1,5 @@
 module Board = Design_studio_board
+module Address = Design_studio_address
 module Bytes = Design_studio_bytes
 module Carried = Design_studio_carried
 module Designs = Design_studio_designs
@@ -33,6 +34,7 @@ type reading =
   | Picture of { sha : string; from : int }
   | Page of { design : string; draft : int; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
+  | Sources of { design : string; draft : int; mark : string }
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
   | Foundation of Mix.parent_pin
   | Mix_preview of Mix.mix_request
@@ -42,6 +44,8 @@ type act =
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
+  | Set_sources of { design : string; place : Pins.place; picture : string; mark : string;
+                     previous : Links.sources; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
 
@@ -54,6 +58,7 @@ let kinds = Argument_shape.(
     let does fields = let+ act = fields in Do act in
     let from key = let+ from = may key count in Option.value from ~default:0 in
     let design = need "design" Exports.of_a_design and from_one = whole ~least:1 ~most:largest in
+    let mark = need "mark" (checked Address.mark_of_text text) in
     let a_keeper = checked (fun name ->
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
@@ -97,6 +102,8 @@ let kinds = Argument_shape.(
                      Page { design; draft; from });
       "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
                         Inspect { design; place; picture });
+      "element_sources", reads (let+ design = design and+ draft = need "draft" from_one and+ mark = mark in
+                                Sources { design; draft; mark });
       "compare", reads (let+ design = design and+ frame = need "frame" text
                         and+ before = need "before" side and+ after = need "after" side in
                         Compare { design; frame; before; after });
@@ -115,6 +122,10 @@ let kinds = Argument_shape.(
       "unlink_implementation", does (let+ design = design and+ draft = need "draft" from_one
                                      and+ previous = need "previous" Links.url in
                                      Implementation { design; draft; previous = Some previous; url = None });
+      "set_element_sources", does (
+          let+ design = design and+ place = place and+ picture = need "picture" Words.sha and+ mark = mark
+          and+ previous = need "previous" Links.sources and+ next = need "next" Links.sources in
+          Set_sources { design; place; picture; mark; previous; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
@@ -123,7 +134,7 @@ let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read designs, measured elements and remarks, manage a draft's implementation link, leave notes or let a Keeper in."
+    "Read designs and measured elements, manage implementation and element links, leave notes or let a Keeper in."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -317,12 +328,18 @@ let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
   let* was_there = was_written (Pins.take_away kit.store ~design:name id ~now:(kit.now ())) in
   if was_there then Ok (`Assoc []) else refused Missing "그런 말이 없습니다."
 
-let implementation (kit : Kit.t) ~design ~draft ~previous url =
-  let* saved = was_written (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ())) in
+let link_result result =
+  let* saved = was_written result in
   match saved with
   | Links.Saved -> Ok (`Assoc [])
   | Links.No_draft -> refused Missing "그런 시안이 없습니다."
   | Links.Changed -> refused Invalid "구현 링크가 바뀌었습니다. 최신 주소를 확인한 뒤 다시 편집해 주세요."
+
+let set_sources (kit : Kit.t) ~design ~(place : Pins.place) ~picture ~mark ~previous next =
+  let* marks, _ = inspect kit design place picture in
+  if List.mem mark marks then
+    link_result (Links.replace_sources kit.store ~design ~draft:place.draft ~mark ~previous next ~now:(kit.now ()))
+  else refused Invalid "선택한 위치에서 이 요소를 찾을 수 없습니다."
 
 (* -- Who comes in. -- *)
 
@@ -355,7 +372,10 @@ let read kit = function
     was_read (Board.design kit design ~from)
   | Picture { sha; from } -> file kit sha ~from
   | Page { design; draft; from } -> page kit design draft ~from
-  | Inspect { design; place; picture } -> inspect kit design place picture
+  | Inspect { design; place; picture } -> Result.map snd (inspect kit design place picture)
+  | Sources { design; draft; mark } ->
+    let+ links = was_read (Store.read kit.store (Links.of_element ~design ~draft ~mark)) in
+    Links.sources_json links
   | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
   | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
@@ -364,7 +384,10 @@ let read kit = function
 let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
-  | Implementation { design; draft; previous; url } -> implementation kit ~design ~draft ~previous url
+  | Implementation { design; draft; previous; url } ->
+    link_result (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ()))
+  | Set_sources { design; place; picture; mark; previous; next } ->
+    set_sources kit ~design ~place ~picture ~mark ~previous next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
 

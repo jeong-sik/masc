@@ -282,7 +282,7 @@ let looks_without_leaving_words ~sw folder =
       inspect picture (("x", `Int 390) :: List.remove_assoc "x" at_a_place);
       inspect picture (("frame", string "no such frame") :: List.remove_assoc "frame" at_a_place) ];
   is "not even asked" false (asks run "inspect");
-  let answer = reads run Protocol.inspection "inspect" (inspect picture at_a_place) in
+  let _, answer = reads run Protocol.inspection "inspect" (inspect picture at_a_place) in
   is "the measured path" true (answer = sample);
   texts "no pin" [] (left run);
   is "no new draft" true (List.length (kept run) = 2)
@@ -466,6 +466,62 @@ let implementation_belongs_to_one_draft ~sw folder =
   put run "unlink_implementation" [ was b ];
   is "clearing cannot revive a previous link" true (locations (start ~sw folder) = [ 2, None; 1, None ])
 
+let private_element_sources ~sw folder =
+  let run = two_drafts ~sw folder in
+  let knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if String.equal asked.ask "inspect" then Answers (get "inspect" Board.example) else knows asked);
+  let here = file_at_390 "picture" in
+  let view = "https://example.org/repo/page.ml#L28" and behavior = "https://example.org/repo/action.js#L59" in
+  let empty = `Assoc [] and one = `Assoc [ "view", string view ] in
+  let both = `Assoc [ "view", string view; "behavior", string behavior ] in
+  let fields picture mark previous next =
+    [ "mark", string mark; "picture", string picture; "previous", previous; "next", next ] @ at_a_place in
+  let save mark previous next =
+    changes run Argument_shape.(closed nothing) "set_element_sources" (fields here mark previous next) in
+  let refused picture mark previous next =
+    let status, _, effect = operates run (action "set_element_sources" (show (fields picture mark previous next))) in
+    check "rejected" "failed_before_effect" status;
+    is "did not write" true (effect = Some Call.Reads_only) in
+  let links run n mark =
+    let locations = reads run Design_studio_links.sources "element_sources"
+        (show [ "draft", `Int n; "mark", string mark ]) in
+    Design_studio_links.sources_json locations in
+  refused (Bytes.name "old drawing") "e2" empty one;
+  refused here "e3" empty one;
+  refused here "e2" empty (`Assoc [ "behavior", string "https://name:pass@example.org/action" ]);
+  is "unchanged" true (links run 1 "e2" = empty);
+  save "e2" empty one;
+  save "e2" empty one;
+  save "e2" one both;
+  refused here "e2" one empty;
+  let restarted = start ~sw folder in
+  is "both roles survive a restart" true (links restarted 1 "e2" = both);
+  is "another draft" true (links restarted 2 "e2" = empty);
+  is "parent not linked by association" true (links run 1 "e1" = empty);
+  save "e1" empty one;
+  is "can link an ancestor" true (links run 1 "e1" = one);
+  is "not the whole draft" true (List.for_all (fun (d : Board.draft) -> d.implementation = None) (story run).drafts);
+  let at address = [ "of", string address ] in
+  let private_button = at "slow-bread/1#e2" in
+  has (does run "design_read" (at "slow-bread/1")).text "slow-bread/1#e2";
+  let authorized = (does run "design_read" private_button).text in
+  has authorized view;
+  has authorized behavior;
+  is "not shared" true (call ~keeper:"stranger" run "design_read" private_button).refused;
+  let public = does run "design_release" [ "draft", string "slow-bread/1" ] in
+  let clean text =
+    List.iter (fun url -> is "private URL did not leave" false (String_util.contains_substring text url))
+      [ view; behavior ] in
+  clean public.text;
+  is "received the tar" true (public.files <> []);
+  List.iter (fun (_, bytes) -> clean bytes) public.files;
+  clean (does ~keeper:"stranger" run "design_read" (at "slow-bread@1.0.0#e2")).text;
+  save "e2" both empty;
+  is "unlink does not restore old links" true (links restarted 1 "e2" = empty);
+  clean (does run "design_read" private_button).text;
+  is "parent retained" true (links restarted 1 "e1" = one)
+
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
@@ -521,4 +577,5 @@ let () =
       test "waits for nothing" words_wait_for_nothing;
       test "can write a lot" the_longest_words_have_room;
       test "shares an implementation on one draft" implementation_belongs_to_one_draft;
+      test "keeps product code links with their private element" private_element_sources;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

@@ -112,63 +112,6 @@ let task_sentence task_id =
 let turn_ref keeper_name =
   Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper_name) ~absolute_turn:1
 
-(* A [steer] cable and a [now] cable take one add-on output to two Keepers.
-   Read back from the queue file, the two rows are as urgent, and only the
-   [steer] cable's row is shown to a turn that runs; the other follows it. *)
-let test_only_a_steer_cable_row_steers_a_running_turn () =
-  let module Arrived = Masc.Keeper_arrived_stimuli in
-  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
-  let cable keeper wake =
-    Printf.sprintf
-      "[[cables]]\nid = %S\nfrom = \"addon:show/live.out.return\"\n\
-       to = \"keeper:%s.in.inbox\"\nwake = %S\n"
-      keeper keeper wake
-  in
-  write_carry_patch ~config_root ~name:"live"
-    [ cable "alpha" "steer"; cable "beta" "now" ];
-  emit ~config ~now:t0
-    (Patchbay_producer.envelope
-       (Patchbay_producer.Addon_output_committed
-          {
-            event_id = "cue-1";
-            run_id = "show";
-            installation_id = "live";
-            output_id = "return";
-            output_ref =
-              {
-                Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
-                id = "show/live:return";
-                revision_digest = "break-1";
-              };
-          }));
-  let row keeper_name =
-    match
-      Keeper_event_queue_persistence.load_result ~base_path:config.base_path
-        ~keeper_name
-    with
-    | Error detail -> Alcotest.failf "the queue of %s: %s" keeper_name detail
-    | Ok queue -> (
-        match Keeper_event_queue.to_list queue with
-        | [ stimulus ] -> stimulus
-        | rows ->
-            Alcotest.failf "%s holds %d rows" keeper_name (List.length rows))
-  in
-  let urgency (stimulus : Keeper_event_queue.stimulus) =
-    Keeper_event_queue.urgency_to_string stimulus.urgency
-  in
-  let mode stimulus =
-    Arrived.inbound_queue_mode_to_string
-      (Arrived.inbound_mode_of_stimulus stimulus)
-  in
-  let steered = row "alpha" and followed = row "beta" in
-  Alcotest.(check (pair string string))
-    "the steer cable's row is immediate and steers" ("immediate", "steer")
-    (urgency steered, mode steered);
-  Alcotest.(check (pair string string))
-    "the now cable's row is as urgent and follows the turn"
-    ("immediate", "follow_up")
-    (urgency followed, mode followed)
-
 (* One event is one row per Keeper. Routed again, or delivered by another
    cable, it finds the row already there, and the row keeps the wake it first
    came with. *)
@@ -1309,8 +1252,8 @@ let suites =
             test_a_rejection_whose_flaws_did_not_shrink_rings_verdict_stopped
       ; Alcotest.test_case "Board writes ring the Board jacks" `Quick
             test_board_writes_ring_the_board_jacks
-      ; Alcotest.test_case "only a steer cable's row steers a running turn"
-            `Quick test_only_a_steer_cable_row_steers_a_running_turn
+      ; Alcotest.test_case "all four wake modes survive preview until turn completion"
+            `Quick Test_patchbay_runtime_turn.test_turn_delivery
       ; Alcotest.test_case "a move goes to the owner it committed" `Quick
             test_a_move_goes_to_the_owner_it_committed
       ; Alcotest.test_case "every event reads as the Work it is about"

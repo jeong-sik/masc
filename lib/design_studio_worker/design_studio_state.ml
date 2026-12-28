@@ -22,13 +22,12 @@ let create kit ~guide ~max_reply_bytes =
 
 let save_flow (kit : Kit.t) ~keeper ~max_reply_bytes change =
   let open Result.Syntax in
-  let* result = Kit.down (Design_studio_flows.save kit.store ~keeper:(Some keeper) ~now:(kit.now ())
-                            ~fits:(Operator.fits_read ~max_reply_bytes) change) in
+  let* result = Kit.down (Operator.save_flow kit ~keeper:(Some keeper) ~max_reply_bytes change) in
   match result with
   | Design_studio_flows.Saved revision -> Ok (Reply.lines [ Printf.sprintf "Saved flow revision %d." revision ])
   | Changed revision ->
     Error (Reply.Wrong (Printf.sprintf "The latest revision is %d. Read the flow again before editing." revision))
-  | No_frame draft -> Error (Reply.Wrong (Printf.sprintf "No such frame on draft %d of this design." draft))
+  | No_frame draft -> Error (Reply.Wrong (Printf.sprintf "Draw draft %d at this frame before saving the flow." draft))
   | Too_large -> Error (Reply.Wrong "The board cannot read this much at once. Split the flow into smaller ones.")
   | Denied -> Error (Reply.Wrong "You may only save flows in a design you can enter.")
 

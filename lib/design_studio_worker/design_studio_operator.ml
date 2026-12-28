@@ -402,6 +402,10 @@ let reply does status result =
 let fits_read ~max_reply_bytes result =
   Lane_worker_reply.bytes (reply Lane_addon_call_context.Reads_only "confirmed" result) <= max_reply_bytes
 
+let save_flow (kit : Kit.t) ~keeper ~max_reply_bytes change =
+  Flows.save kit.store ~drawings:kit.drawings ~keeper ~now:(kit.now ())
+    ~fits:(fits_read ~max_reply_bytes) change
+
 let read kit ~max_reply_bytes = function
   | Flows { design; draft; before } ->
     was_read (Store.read kit.Kit.store (Flows.index ~design ~draft ~before ~at_once:Board.at_once
@@ -426,12 +430,11 @@ let read kit ~max_reply_bytes = function
 
 let act kit ~max_reply_bytes = function
   | Save_flow change ->
-    let* outcome = was_written (Flows.save kit.Kit.store ~keeper:None ~now:(kit.now ())
-                                   ~fits:(fits_read ~max_reply_bytes) change) in
+    let* outcome = was_written (save_flow kit ~keeper:None ~max_reply_bytes change) in
     (match outcome with
      | Flows.Saved revision -> Ok (`Assoc [ "revision", `Int revision ])
      | Changed current -> refused Invalid (Printf.sprintf "이미 %d판이 있습니다. 최신판을 열거나 다른 이름으로 저장하세요." current)
-     | No_frame n -> refused Missing (Printf.sprintf "시안 %d에서 이 화면 크기를 찾지 못했습니다." n)
+     | No_frame n -> refused Missing (Printf.sprintf "시안 %d에 이 크기로 완성된 화면이 없습니다. 시안을 그린 뒤 다시 저장하세요." n)
      | Too_large -> refused Invalid "한 번에 읽을 수 있는 크기를 넘었습니다. 동작을 나눠 저장하세요."
      | Denied -> refused Invalid "이 디자인의 동작을 저장할 수 없습니다.")
   | Pin { design; place; picture; say } -> pin kit design place picture say

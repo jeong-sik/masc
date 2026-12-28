@@ -1,5 +1,6 @@
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
+module Drawings = Design_studio_drawings
 module Store = Design_studio_store
 
 open Result.Syntax
@@ -71,17 +72,21 @@ let json flow : Yojson.Safe.t =
 
 let key design draft name = [ Store.text design; Store.number draft; Store.text name ]
 
-let permitted db ~keeper design =
-  let+ door = Designs.door db ~keeper design in
-  match door with Designs.Open _ -> true | Closed _ | Nothing_there -> false
+let accessible db ~keeper design =
+  match keeper with
+  | None -> Designs.find db design
+  | Some keeper ->
+    let+ door = Designs.door db ~keeper design in
+    match door with Designs.Open design -> Some design | Closed _ | Nothing_there -> None
 
-let missing db flow =
+let missing db drawings (design : Designs.t) flow =
   let rec check = function
     | [] -> Ok None
     | number :: rest ->
       let* found = Drafts.find db ~design:flow.design number in
       (match found with
-       | Some draft when List.mem flow.frame draft.frames -> check rest
+       | Some draft when Option.is_some (Drawings.frame ~db drawings { draft; brief = design.brief } flow.frame) ->
+         check rest
        | None | Some _ -> Ok (Some number)) in
   let next = List.filter_map (fun step -> match step.result with
       | Go { destination; _ } -> Some destination
@@ -91,32 +96,31 @@ let missing db flow =
 let file revision body : Yojson.Safe.t =
   `Assoc [ "revision", `Int revision; "flow", body ]
 
-let save store ~keeper ~now ~fits { previous; flow } =
+let save store ~drawings ~keeper ~now ~fits { previous; flow } =
   Store.write store (fun db ->
-      let* allowed = match keeper with
-        | None -> Ok true
-        | Some keeper -> permitted db ~keeper flow.design in
-      if not allowed then Ok Denied
-      else
-        let* unavailable = missing db flow in
-        match unavailable with
-        | Some draft -> Ok (No_frame draft)
-        | None ->
-          let args = key flow.design flow.draft flow.name in
-          let* latest = Store.first db
-              "SELECT revision, body FROM flows WHERE design = ? AND draft = ? AND name = ? \
-               ORDER BY revision DESC LIMIT 1" args (fun row ->
-                let* revision = Store.number_at row 0 in
-                let+ saved = Store.json_at body row 1 in
-                revision, saved) in
-          let current = Option.fold ~none:0 ~some:fst latest in
-          (* The first answer can be lost after commit. Do not make a new
-             revision for the same request, or hide a later writer's change. *)
-          if Option.fold ~none:false ~some:(fun (_, saved) -> saved = flow) latest
-             && (previous = current || previous + 1 = current)
-          then Ok (Saved current)
-          else if previous <> current then Ok (Changed current)
-          else
+      let* design = accessible db ~keeper flow.design in
+      match design with
+      | None -> Ok (if Option.is_some keeper then Denied else No_frame flow.draft)
+      | Some design ->
+        let args = key flow.design flow.draft flow.name in
+        let* latest = Store.first db
+            "SELECT revision, body FROM flows WHERE design = ? AND draft = ? AND name = ? \
+             ORDER BY revision DESC LIMIT 1" args (fun row ->
+              let* revision = Store.number_at row 0 in
+              let+ saved = Store.json_at body row 1 in
+              revision, saved) in
+        let current = Option.fold ~none:0 ~some:fst latest in
+        (* The first answer can be lost after commit. Do not make a new
+           revision for the same request, or hide a later writer's change. *)
+        if Option.fold ~none:false ~some:(fun (_, saved) -> saved = flow) latest
+           && (previous = current || previous + 1 = current)
+        then Ok (Saved current)
+        else if previous <> current then Ok (Changed current)
+        else
+          let* unavailable = missing db drawings design flow in
+          match unavailable with
+          | Some draft -> Ok (No_frame draft)
+          | None ->
             let revision = current + 1 and contents = json flow in
             (* The read reply has a larger envelope than the save request.
                Do not commit a file the board can never open again. *)
@@ -160,8 +164,8 @@ let revision db ~design ~draft ~name number =
     (key design draft name @ [ Store.number number ]) (version ~design ~draft)
 
 let for_keeper db ~keeper ~design ~draft =
-  let* allowed = permitted db ~keeper design in
-  if not allowed then Ok None
+  let* allowed = accessible db ~keeper:(Some keeper) design in
+  if Option.is_none allowed then Ok None
   else
     let+ entries = Store.rows db
         "SELECT name, revision, body FROM flows WHERE design = ? AND draft = ? ORDER BY seq"

@@ -3474,6 +3474,7 @@ describe('workspaces/work', () => {
   })
 
   it('loads all Inbox schedule failures in one request and opens the selected dispatch', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const scheduleReads: string[] = []
     const onNavigate = vi.fn()
     const failure = (scheduleId: string, error: string) => ({
@@ -3530,8 +3531,22 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('예약 실패')
+    expect(container.querySelector('[data-testid="inbox-answer-locked"]')).toBeNull()
     container.querySelector<HTMLButtonElement>('[data-testid="inbox-schedule-history"]')!.click()
     expect(onNavigate).toHaveBeenLastCalledWith('/work/schedules/operator-quiz-0830?history=1&instance=operator-quiz-0830-instance')
+
+    // A link to an older registration must not pick a newer failure by name.
+    const name = 'operator-quiz-0900'
+    navigate(inboxItemPath('schedule_failure', name, 'retired'))
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${name}
+      onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    expect(container.querySelector('[data-testid="linked-item-absent"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="inbox-schedule-history"]')).toBeNull()
+    const current = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find(button => button.textContent?.includes(name))!
+    current.click()
+    expect(onNavigate).toHaveBeenLastCalledWith(inboxItemPath('schedule_failure', name, 'operator-quiz-0900-instance'))
   })
 
   it('updates the open Inbox after a scheduled Keeper turn fails', async () => {

@@ -9,6 +9,7 @@ module Database = Radio_store_database
 module Instant = Radio_store_instant
 module Laws = Radio_scripts_laws
 module Pages = Radio_store_script_pages
+module Receipts = Radio_store_script_receipts
 module Script = Radio_store_script
 module Transcript = Radio_store_transcript
 
@@ -38,7 +39,8 @@ let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
     (match draft with
      | Some row when row.script = kept.script ->
        let* visible = desk.invitation asked in
-       let* () = Command.failed (Radio_store_talk.check_sources db reply.sources ~now:at) in
+       let* valid = Command.failed (Radio_store_talk.sources_stand db reply.sources ~now:at) in
+       let* () = if valid then Ok () else stale () in
        let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
        let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
        visible.private_replies, heard
@@ -56,42 +58,7 @@ let changes db desk (ctx : Clock.context) (kept : Script.kept) =
   Ok { Changes.today; requires_choice = Config.music_choice_required ctx.station;
        choose; origin = desk.origin kept; heard; answer = answer db desk kept ~at:ctx.at }
 
-let bind db (ctx : Clock.context) (kept : Script.kept) copy =
-  match copy with
-  | Copy.Presents ({ about; _ } as said) when ctx.station.review_repeated_questions ->
-    let* programme = Option.to_result ctx.programme ~none:"The current programme has ended" in
-    let+ repeats = Transcript.prior db ~channel:kept.channel ~author:kept.script.sc_author ~programme copy in
-    Copy.Presents { said with about = { about with repeats } }
-  | Presents _ | Answers _ | Reads _ -> Ok copy
-
-(* A reconnect can already have filed the same words as a new story.
-   Compare the author's proposal without a private observation or the
-   exchange an editor will see. This must not rebind either version. *)
-let same_story (wanted : Copy.presenter) words = function
-  | Copy.Presents { about; words = original; _ } when String.equal original words ->
-    let continues = match wanted.continues, about.continues with
-      | Some requested, Some prior -> String.equal requested prior
-      | None, _ | Some _, None -> true in
-    let proposal (p : Copy.presenter) = { p with continues = None; repeats = None } in
-    continues && proposal wanted = proposal about
-  | Presents _ | Answers _ | Reads _ -> false
-
-let duplicate db desk (kept : Script.kept) = function
-  | Copy.Presents { about = ({ song = None; request = None; _ } as about); words; _ } ->
-    let* pending = Script.outstanding db ~channel:kept.channel ~author:kept.script.sc_author
-        ~programme:kept.script.sc_programme () in
-    let rec active = function
-      | [] -> Ok false
-      | (other : Script.kept) :: rest ->
-        if String.equal other.script.sc_id kept.script.sc_id || not (same_story about words other.version.copy)
-        then active rest
-        else
-          let* current = desk.actions.inputs.usable other in
-          if current then Ok true else active rest in
-    active pending
-  | Presents _ | Answers _ | Reads _ -> Ok false
-
-let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Script.kept) copy =
+let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Script.kept) copy =
   let db = Database.reading writer in
   let id = kept.script.sc_id in
   mark_effect ();
@@ -99,7 +66,8 @@ let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Sc
   let* valid = Command.failed (desk.actions.inputs.usable revised) in
   if not valid then Error (Command.Failed "This revision no longer has its turn")
   else
-    let* (_ : string) = Command.failed (Script.invite_the_editor writer ~installation revised ~recover ~at ()) in
+    let* (_ : string) = Command.failed (Script.invite_first writer ~installation ~station
+        ~current:desk.actions.current_settings revised ~at) in
     let* () = match copy with
       | Answers _ -> Ok ()
       | Presents _ | Reads _ ->
@@ -131,9 +99,11 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
         else
           let* form = changes db desk ctx kept in
           let* revised = Changes.revise form kept request in
-          let* copy = Command.failed (bind db ctx kept revised) in
-          let* exists = Command.failed (duplicate db desk kept copy) in
-          if exists then Command.refused "duplicate_script" "This story already has another pending draft"
-          else
-            let recover = desk.actions.current_settings && station.recover_unread_reviews in
-            publish writer desk ~installation ~recover ~at ~fits ~mark_effect kept copy)
+          let author = kept.script.sc_author in
+          let* copy = Command.failed (Receipts.bind db ctx ~author revised) in
+          let* receipt = Command.failed (Receipts.find db ~usable:desk.actions.inputs.usable
+              ~channel:kept.channel ~author ~programme:kept.script.sc_programme ~except:(Some kept.script.sc_id) copy) in
+          match receipt with
+          | Pending _ | Awaiting_revision ->
+            Command.refused "duplicate_script" "This story already has another pending draft"
+          | New -> publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)

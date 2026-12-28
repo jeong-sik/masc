@@ -425,6 +425,12 @@ let invite_the_editor db ~installation kept ?instead_of ?(recover = false) ~at (
            ~channel:kept.channel ~message:id ~event kept.script) in
   Ok id
 
+let invite_first db ~installation ~(station : Radio_station.Config.t) ~current (kept : kept) ~at =
+  if Option.is_some kept.version.event then Error "This revision already has an editor invitation"
+  else
+    let recover = current && station.recover_unread_reviews in
+    invite_the_editor db ~installation kept ~recover ~at ()
+
 (* A guest has a private line already, and need not be a presenter. *)
 let line_of_the_author kept =
   let line = match kept.version.copy with

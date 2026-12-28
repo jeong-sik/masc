@@ -150,6 +150,13 @@ val invite_the_editor :
     [instead_of] names a previous signal. [recover] enables watching
     only a first invitation made on air with current settings. *)
 
+val invite_first :
+  Radio_store_database.writing -> installation:string -> station:Radio_station.Config.t ->
+  current:bool -> kept -> at:float -> (string, string) result
+(** First invitation of a revision, including a resubmission. Derive
+    unread recovery from the current settings and the live writer.
+    Use [instead_of] on [invite_the_editor] for a replacement. *)
+
 val replaceable :
   Radio_store_database.t -> installation:string -> kept -> message:string -> (bool, string) result
 (** Preflight an explicit reissue before starting any mutation. The

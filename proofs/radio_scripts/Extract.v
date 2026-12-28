@@ -23,4 +23,6 @@ Extraction "radio_scripts_laws.ml"
   editing review_turn watch_review unread reissue read_copy
   may_change may_redispatch
   needs_note explained source_checked confirms other_picker
-  conversation_for release adjust may_rewrite keep_observation.
+  conversation_for release adjust may_rewrite keep_observation answer_matches
+  earlier_submission destination_for asks_permission check_reservation
+  can_submit planned_break needs_report.

@@ -1013,3 +1013,112 @@ Qed.
 Theorem a_note_stays_with_the_selection_and_guest : forall drop change,
     keep_observation drop change = true -> drop = false /\ change = Keep_music.
 Proof. intros [] []; simpl; intuition congruence. Qed.
+(** Retrying never attaches a new answer to a pending question. A
+    revision can notice a story already on the desk without rebinding
+    that story to the reply on the revised copy. *)
+Definition answer_matches (revising : bool) (wanted prior : option string) :=
+  match wanted, prior with
+  | None, _ => true
+  | Some _, None => revising
+  | Some a, Some b => String.eqb a b
+  end.
+
+Inductive receipt :=
+| Separate
+| Existing_copy
+| Revise_introduction.
+
+Definition earlier_submission (revising story marked same plain pick : bool)
+                             (s : script) : receipt :=
+  if outstanding s && (story || (marked && negb revising)) then
+    if same then Existing_copy
+    else if story && negb revising && plain && pick then
+      match sc_state s, sc_decision s with
+      | Sent_back, Some Revise => Revise_introduction
+      | _, _ => Separate
+      end
+    else Separate
+  else Separate.
+
+Inductive destination :=
+| Microphone
+| Editor
+| Needs_script.
+
+Definition destination_for (scripted offered sourced repeated : bool) : destination :=
+  if scripted then Editor
+  else if offered then Needs_script
+  else if sourced || repeated then Editor else Microphone.
+
+Definition asks_permission (scripted required requested : bool) :=
+  scripted && required && negb requested.
+
+Definition check_reservation (limits one live : bool) :=
+  limits || (one && live).
+
+Theorem explicit_answers_agree : forall revising a b,
+    answer_matches revising (Some a) (Some b) = true -> a = b.
+Proof. intros r a b H. apply String.eqb_eq. exact H. Qed.
+
+Theorem retry_does_not_bind_an_unbound_draft : forall a,
+    answer_matches false (Some a) None = false.
+Proof. intros. reflexivity. Qed.
+
+Theorem only_outstanding_copy_has_a_receipt : forall r t m s p k d,
+    outstanding d = false -> earlier_submission r t m s p k d = Separate.
+Proof. intros. unfold earlier_submission. now rewrite H. Qed.
+
+Theorem ordinary_song_keeps_its_reservation_check : forall same plain pick d,
+    earlier_submission false false false same plain pick d = Separate.
+Proof. intros. unfold earlier_submission. destruct (outstanding d); reflexivity. Qed.
+
+Theorem a_story_retry_keeps_the_original : forall r m p k d,
+    outstanding d = true -> earlier_submission r true m true p k d = Existing_copy.
+Proof. intros. unfold earlier_submission. now rewrite H. Qed.
+
+Theorem an_introduction_needs_its_own_revision : forall marked d,
+    sc_state d = Sent_back -> sc_decision d = Some Revise ->
+    earlier_submission false true marked false true true d = Revise_introduction.
+Proof. intros. unfold earlier_submission, outstanding. now rewrite H, H0. Qed.
+
+Theorem offers_need_independent_review : forall scripted sourced repeated,
+    destination_for scripted true sourced repeated <> Microphone.
+Proof. intros [] [] []; discriminate. Qed.
+
+Theorem a_sourced_or_repeated_question_goes_to_the_editor : forall scripted sourced repeated,
+    sourced || repeated = true -> destination_for scripted false sourced repeated = Editor.
+Proof. intros [] [] []; simpl; congruence. Qed.
+
+Theorem listener_music_needs_no_substitution_permission : forall scripted required,
+    asks_permission scripted required true = false.
+Proof. intros [] []; reflexivity. Qed.
+
+Theorem rotation_limits_always_apply : forall one live,
+    check_reservation true one live = true.
+Proof. intros. reflexivity. Qed.
+(** Authority follows the current programme, including a substitute. *)
+Definition can_submit (wired desk authority owner : bool) : bool :=
+  wired && (desk || (authority && owner)).
+
+Definition planned_break (scripted note question : bool) :=
+  scripted && note && negb question.
+
+Definition needs_report (review question continuing : bool) :=
+  review && question && negb continuing.
+
+Theorem submission_needs_both_editor_and_return : forall desk authority owner,
+    can_submit false desk authority owner = false.
+Proof. intros. reflexivity. Qed.
+
+Theorem a_presenter_has_the_current_microphone : forall wired authority owner,
+    can_submit wired false authority owner = true ->
+    authority = true /\ owner = true.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.
+
+Theorem a_planned_break_waits_for_the_guest : forall scripted note,
+    planned_break scripted note true = false.
+Proof. intros [] []; reflexivity. Qed.
+
+Theorem a_followup_keeps_its_existing_report : forall review question,
+    needs_report review question true = false.
+Proof. intros [] []; reflexivity. Qed.

@@ -437,12 +437,13 @@ let the_profile_has_to_name_the_reactor () =
   Rig.with_rig ~profile_id @@ fun rig ->
   let user_id = "U0ADMIN1" in
   let event = reaction ~user_id () in
-  check string "another account on the same team cannot establish the reactor" "retryable"
+  check string "another account on the same team cannot establish the reactor" "sender_unjudged"
     (react ~read:(fun () -> fail "an unidentified reactor read the thread") rig event);
   check (pair int int) "no attention or wake" (0, 0) (rig.kept ());
   check (option string) "no borrowed name" None (rig.remembered user_id);
   wrong := false;
-  check string "redelivery checks the corrected account immediately" "durable" (react rig event);
+  check string "a fresh reaction checks the corrected account immediately" "durable"
+    (react rig (reaction ~user_id ~event_ts:"1710000002.000100" ()));
   check int "one admitted turn" 1 !(rig.turns);
   check (option string) "the reactor's own name" (Some (Rig.display_name user_id))
     (rig.remembered user_id)

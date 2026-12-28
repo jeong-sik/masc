@@ -100,9 +100,11 @@ let a_failed_lookup_is_a_retryable_refusal () =
 let a_profile_for_another_person_does_not_supply_a_workspace () =
   Rig.with_rig ~profile_id:(fun _ -> "U0MEMBER1") @@ fun rig ->
   let event = no_workspace ~user_id:linked ~ts:"1710000000.000408" in
-  match rig.resolve (Some rig.user_directory) event with
-  | Error (Gw.Retryable_refusal _) -> ()
-  | Ok _ -> fail "the wrong account was accepted as a workspace lookup"
+  let received = resolved rig (Some rig.user_directory) event in
+  check (option string) "no borrowed workspace" None (sender_team received);
+  ignore (rig.submit received : Rig.receipt);
+  rig.drain ();
+  check int "an unverified writer cannot start a turn" 0 !(rig.turns)
 ;;
 
 let cases =

@@ -84,7 +84,8 @@ let test_user_info_shares_names_and_asks_again_after_a_failure () =
   check (option string) "asked again at once" (Some "T1")
     (match D.user_info t ~user_id:"U1" with
      | Ok user -> user.R.team_id
-     | Error error -> failf "unexpected error: %a" R.pp_error error);
+     | Error D.Different_user -> fail "the corrected answer names U1"
+     | Error (D.Lookup_failed error) -> failf "unexpected error: %a" R.pp_error error);
   check (option string) "the name comes from the same answer" (Some "Vincent")
     (D.display_label t ~user_id:"U1")
 

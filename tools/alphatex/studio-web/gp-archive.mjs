@@ -1,6 +1,7 @@
 import { gpTree } from './gp-tree.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
 import { parseAlphaTex } from './score-formats.mjs'
+import { keepSimileSources } from './gp-simile-links.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
 import { exportMidiSource } from '../midi-source.mjs'
@@ -101,7 +102,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     },
     // An edit only sees a private copy. Don't consume an undo slot or replace
     // the redo chain until both the GP reader and the edit agree on the file.
-    edit(change) {
+    edit(operation) {
+      const change = keepSimileSources(operation, engine.model)
       const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
       const views = trackViews(state.views)
       const check = change(draft, state.score, views, archiveId)

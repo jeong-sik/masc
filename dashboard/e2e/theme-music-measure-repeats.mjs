@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
+import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
 
 async function download(page, button, extension) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -55,4 +56,54 @@ export async function checkMeasureRepeats(page, app, el, gp, directory) {
   assert((await download(page, gp('download'), 'gp')).equals(original))
   assert(await gp('undo').isDisabled())
   console.info('GP repeat marks, expanded MusicXML and MXL notes, and unchanged GP bytes passed')
+
+  const action = name => editor.locator('[data-gp-action="simile' + name + '"]')
+  async function change(name) {
+    await action(name).click()
+    const status = gp('message')
+    assert.equal(await status.evaluate(node => node.classList.contains('is-error')), false, await status.innerText())
+    assert(await gp('undo').isEnabled())
+  }
+  const go = async bar => {
+    await gp('bar').fill(String(bar))
+    await gp('bar').press('Tab')
+    assert.equal(await gp('bar').inputValue(), String(bar))
+  }
+  const file = async extension => {
+    await gp('format').selectOption(extension)
+    return new Uint8Array(await download(page, gp('download'), extension))
+  }
+  const reopen = async () => engine.importer.ScoreLoader.loadScoreFromBytes(await file('gp')).tracks[0].staves[0].bars
+  const played = async () => midiSourcePattern(importMidiSource(await file('mid'))).notes
+    .map(n => [n.start, n.duration, n.pitch, n.velocity])
+  const originalNotes = await played()
+  assert.equal(originalNotes.length, 8)
+  await editor.locator('[data-panel=measures]').click()
+  await go(5)
+  await change('Clear')
+  await go(2)
+  await change('Clear')
+  assert((await reopen()).every(bar => !bar.simileMark))
+  assert.equal((await played()).length, 3)
+  await change('Single')
+  await go(4)
+  await change('Double')
+  assert.deepEqual((await reopen()).map(bar => bar.simileMark), [None, Simple, None, FirstOfDouble, SecondOfDouble])
+  assert.deepEqual(await played(), originalNotes)
+  await go(5)
+  await action('Expand').waitFor()
+  await editor.screenshot({ path: join(directory, 'desktop-gp-simile.png') })
+  await change('Expand')
+  await go(2)
+  await change('Expand')
+  const expanded = await reopen()
+  assert(expanded.every(bar => !bar.simileMark))
+  const positions = bar => bar.voices[0].beats.flatMap(b => b.notes.map(n => [n.string, n.fret]))
+  assert.deepEqual(expanded.map(positions), [0, 0, 2, 0, 2].map(i => positions(measures[i])))
+  assert.deepEqual(await played(), originalNotes)
+  await gp('undo').click()
+  assert.equal((await reopen())[1].simileMark, Simple)
+  await gp('redo').click()
+  assert.deepEqual(await played(), originalNotes)
+  console.info('GP single and double signs written and expanded from either half with all eight attacks intact')
 }

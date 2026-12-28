@@ -73,3 +73,62 @@ Proof.
   eapply Nat.le_trans; [apply Nat.le_min_r |].
   apply Nat.mul_le_mono_r. apply Nat.min_glb; lia.
 Qed.
+
+(** Compare the end of an actual queued recording with the end of
+    its programme. A handoff needs another clock tick. A promised
+    recording may end exactly at its deadline. *)
+Definition by_deadline (finish : nat) (limit : option nat) : bool :=
+  match limit with Some t => finish <=? t | None => true end.
+
+Definition room_to_speak (after_tick song_end : nat) (limit : option nat) : bool :=
+  match limit with
+  | Some t => (after_tick <? t) && (song_end <=? t)
+  | None => true
+  end.
+
+Inductive capacity := Fits | Wait_for_room | Too_long.
+
+Definition capacity_for (measured immediately projected : bool) : capacity :=
+  if projected then Fits
+  else if measured then
+    if immediately then Wait_for_room else Too_long
+  else Wait_for_room.
+
+(** An answer can move ahead of a song in playout order. It must
+    not cost a listener a recording that used to fit. *)
+Definition displaces (without with_reply : nat) (limit : option nat) : bool :=
+  match limit with
+  | Some stop => (without <=? stop) && (stop <? with_reply)
+  | None => false
+  end.
+
+Theorem an_introduction_leaves_the_listener_the_whole_recording : forall next finish stop,
+  room_to_speak next finish (Some stop) = true <-> next < stop /\ finish <= stop.
+Proof.
+  intros. unfold room_to_speak. rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le. reflexivity.
+Qed.
+
+Theorem only_a_measured_recording_can_be_too_long : forall measured immediately projected,
+    capacity_for measured immediately projected = Too_long <->
+    measured = true /\ immediately = false /\ projected = false.
+Proof. intros [] [] []; simpl; split; intros; intuition discriminate. Qed.
+
+Theorem a_fit_uses_the_projected_start : forall measured immediately projected,
+    capacity_for measured immediately projected = Fits <-> projected = true.
+Proof. intros [] [] []; simpl; split; congruence. Qed.
+
+Theorem an_existing_queue_alone_cannot_end_an_approval : forall measured,
+    capacity_for measured true false = Wait_for_room.
+Proof. intros []; reflexivity. Qed.
+
+Theorem the_answer_must_be_what_pushes_the_song_past_handover :
+  forall without with_reply stop,
+    displaces without with_reply (Some stop) = true <->
+    without <= stop /\ stop < with_reply.
+Proof.
+  intros. unfold displaces. rewrite andb_true_iff, Nat.leb_le, Nat.ltb_lt. reflexivity.
+Qed.
+
+Theorem a_continuous_channel_has_no_such_conflict :
+  forall without with_reply, displaces without with_reply None = false.
+Proof. reflexivity. Qed.

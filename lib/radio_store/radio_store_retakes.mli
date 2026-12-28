@@ -28,6 +28,7 @@ val run :
     The callback runs outside the database lock. Use [Settled] after
     queuing, withdrawal or loss of the turn. [Retry] carries a reason
     suitable for the private shelf. An internal error is not published.
+    [retry_seconds] is read only for a current failure, outside the lock.
     [Ok true] asks the clock to reconsider the queue. *)
 
 val current : attempt -> Radio_store_database.t -> (bool, string) result

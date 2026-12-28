@@ -107,3 +107,36 @@ let kind = function
   | Mention_targets | Board_interests | Tools_deny | Tools_attached_allow | Skills_names ->
     String_array
 ;;
+
+let reload_scope = function
+  | Voice_always_allow -> Shared_types.Config_reload_scope.Hot_reload
+  | Name -> Shared_types.Config_reload_scope.Restart_required
+  | Group
+  | Activation_mode
+  | Instructions
+  | Mention_targets
+  | Board_interests
+  | Max_context_override
+  | Sandbox_profile
+  | Network_mode
+  | Sandbox_image
+  | Docker_memory
+  | Docker_pids_limit
+  | Docker_nofile_limit
+  | Docker_tmpfs_size
+  | Microvm_backend
+  | Microvm_memory
+  | Microvm_cpus
+  | Remote_endpoint
+  | Observation_run
+  | Always_allow
+  | Tools_native
+  | Tools_masc_enabled
+  | Tools_deny
+  | Tools_attached_allow
+  | Skills_names
+  | Telemetry_feedback_enabled
+  | Telemetry_feedback_window_hours
+  | Meter
+  | Owned_by_person -> Shared_types.Config_reload_scope.Next_turn
+;;

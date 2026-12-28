@@ -526,10 +526,10 @@ let reload_scope_for_ops ~target ops =
            (* A group file is read again when a member's next system prompt is built. *)
            Next_turn
          | Target_keeper _ | Target_keeper_create ->
-           (match key with
-            | "voice_always_allow" -> Hot_reload
-            | "name" -> Restart_required
-            | _ -> Next_turn)
+           (match Keeper_toml_key.of_full_name full_key with
+            | Some toml_key -> Keeper_toml_key.reload_scope toml_key
+            (* An MCP server's table, or the order in runtime.toml. *)
+            | None -> Next_turn)
        in
        Shared_types.Config_reload_scope.combine acc step)
     Hot_reload

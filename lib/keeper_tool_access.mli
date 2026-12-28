@@ -11,7 +11,7 @@ type timeline_target =
 (** Outcome of inspecting a tool call's {!Tool_catalog.keeper_column}. *)
 type names_keeper_decision =
   | No_keeper_named
-      (** Tool is not [Names_keeper], or its optional Keeper argument was
+      (** The tool has no argument that names a Keeper, or its optional one was
           omitted (e.g. [masc_lane_evidence] without [keeper_name]). *)
   | Judged_keeper of Keeper_id.Keeper_name.t
       (** Parsed via {!Keeper_id.Keeper_name.of_string} (without trimming) and

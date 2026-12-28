@@ -722,7 +722,9 @@ let keeper_asked ~role = function
   | Keeper_access_scope.Own_keepers -> "own_keeper"
   | Keeper_access_scope.Carries_keepers -> "readable_keeper"
   | Keeper_access_scope.Resolves_keeper -> "resolved_keeper"
-  | Keeper_access_scope.Names_keeper { scope; argument = _ } ->
+  | Keeper_access_scope.Names_keeper { scope; argument = _ }
+  | Keeper_access_scope.Names_keeper_or_agent { scope; argument = _ }
+  | Keeper_access_scope.Names_keeper_maybe_unregistered { scope; argument = _; allowed_by = _ } ->
     (match scope, role with
      | ( Keeper_access_scope.Private_read
        , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ) -> "readable_keeper"

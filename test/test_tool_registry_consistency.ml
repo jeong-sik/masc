@@ -361,8 +361,8 @@ let test_route_auth_keys_are_dedicated_hidden_entries () =
     route_keys
 ;;
 
-(* A Names_keeper slot names the input argument the executor reads a
-   Keeper's name from (RFC keeper-events-reach-their-readers D7). The type
+(* A slot that names a Keeper says which input argument the executor reads the
+   name from (RFC keeper-events-reach-their-readers D7). The type
    keeps a row from lacking a slot; this keeps a slot from naming an argument
    its tool does not take. *)
 let test_a_named_keeper_argument_is_a_tool_input () =
@@ -387,18 +387,29 @@ let test_a_named_keeper_argument_is_a_tool_input () =
        | Ok loaded -> Some (inputs_of loaded.Tool_definition_toml.schema)
        | Error (_ : string) -> None)
   in
+  let not_taken name arguments =
+    match inputs name with
+    | None -> Some (name ^ ": no input schema")
+    | Some taken ->
+      (match List.filter (fun argument -> not (List.mem argument taken)) arguments with
+       | [] -> None
+       | _ :: _ as absent ->
+         Some (Printf.sprintf "%s: %s is not an input" name (String.concat ", " absent)))
+  in
   let refused =
     List.filter_map
       (fun (name, (_ : Tool_catalog.metadata)) ->
         match Tool_catalog.keeper_column name with
         | Some
-            (Keeper_access_scope.Names_keeper
-               { argument; scope = (_ : Keeper_access_scope.t) }) ->
-          (match inputs name with
-           | None -> Some (name ^ ": no input schema")
-           | Some names when List.mem argument names -> None
-           | Some (_ : string list) ->
-             Some (Printf.sprintf "%s: %s is not an input" name argument))
+            ( Keeper_access_scope.Names_keeper
+                { argument; scope = (_ : Keeper_access_scope.t) }
+            | Keeper_access_scope.Names_keeper_or_agent
+                { argument; scope = (_ : Keeper_access_scope.t) } ) ->
+          not_taken name [ argument ]
+        | Some
+            (Keeper_access_scope.Names_keeper_maybe_unregistered
+               { argument; allowed_by; scope = (_ : Keeper_access_scope.t) }) ->
+          not_taken name [ argument; allowed_by ]
         | Some
             ( Keeper_access_scope.No_keeper
             | Keeper_access_scope.Resolves_keeper

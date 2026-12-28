@@ -24,7 +24,8 @@ let inbound_only = function
 let protocol_of_string = Webhook_protocol.of_string
 
 let is_dynamic_port_package id =
-  String.equal id "webhook" || String.equal id "signal-triggers"
+  Option.fold ~none:false ~some:Lane_addon_carried.has_dynamic_ports
+    (Lane_addon_carried.of_name id)
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }

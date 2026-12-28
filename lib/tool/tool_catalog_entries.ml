@@ -282,7 +282,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_plan_clear_task", No_keeper, broadcast_tool);
     ("masc_config", No_keeper, read_state_tool);
     ("masc_check", No_keeper, read_state_tool);
-    ("masc_agent_timeline", Names_keeper { argument = "agent_name"; scope = Private_read }, read_state_tool);
+    ("masc_agent_timeline", Names_keeper_or_agent { argument = "agent_name"; scope = Private_read }, read_state_tool);
     ("masc_get_metrics", No_keeper, read_state_tool);
     ("masc_operator_snapshot", Carries_keepers, read_state_tool);
     ("masc_operator_digest", Carries_keepers, read_state_tool);
@@ -324,7 +324,13 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_run_init", No_keeper, broadcast_tool);
     (* Writes run.json and the plan mirror. *)
     ("masc_run_plan", No_keeper, broadcast_tool);
-    ("masc_schedule_create", Names_keeper { argument = "keeper_name"; scope = Private_mutate }, broadcast_tool);
+    ( "masc_schedule_create"
+    , Names_keeper_maybe_unregistered
+        { argument = "keeper_name"
+        ; scope = Private_mutate
+        ; allowed_by = "allow_unregistered_keeper"
+        }
+    , broadcast_tool );
     ("masc_schedule_update", Resolves_keeper, broadcast_tool);
     ("masc_schedule_list", Carries_keepers, read_state_tool);
     ("masc_schedule_get", Resolves_keeper, read_state_tool);

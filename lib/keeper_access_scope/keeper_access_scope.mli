@@ -23,6 +23,22 @@ type column =
       }
       (** One argument names a Keeper, and the call is judged on it before
           its handler runs. *)
+  | Names_keeper_or_agent of
+      { argument : string
+      ; scope : t
+      }
+      (** As {!Names_keeper}, and the argument may also name an agent that is
+          not a Keeper. That agent has no private records, so a call that names
+          it is not judged. *)
+  | Names_keeper_maybe_unregistered of
+      { argument : string
+      ; scope : t
+      ; allowed_by : string
+          (** The input argument that is [true] when the Keeper may be one the
+              authorization log does not register yet. *)
+      }
+      (** As {!Names_keeper}, and with [allowed_by] an Admin may name a Keeper
+          that is made later. *)
   | Resolves_keeper
       (** Another argument (a list, a schedule id, a confirmation token) or
           no argument points at a Keeper; the handler judges the Keeper it

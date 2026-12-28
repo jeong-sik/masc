@@ -52,13 +52,12 @@ let lookup_unique_field key = function
     String_assoc.Missing
 ;;
 
-let assoc_bool_true key args =
-  match lookup_unique_field key args with
-  | String_assoc.One (`Bool true) -> true
-  | String_assoc.One (`Bool false)
-  | String_assoc.One (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-  | String_assoc.Missing
-  | String_assoc.Duplicate -> false
+let duplicate_argument ~tool_name ~start_time argument =
+  Refused
+    (validation_refusal
+       ~tool_name
+       ~start_time
+       (Printf.sprintf "duplicate argument %S" argument))
 ;;
 
 let with_judged_keeper_arg ~argument ~keeper_name args =
@@ -79,14 +78,9 @@ let with_judged_keeper_arg ~argument ~keeper_name args =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args
 ;;
 
-let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
+let judge_keeper_or_agent ~config ~caller ~tool_name ~start_time ~scope ~argument ~args =
   match lookup_unique_field argument args with
-  | String_assoc.Duplicate ->
-    Refused
-      (validation_refusal
-         ~tool_name
-         ~start_time
-         (Printf.sprintf "duplicate argument %S" argument))
+  | String_assoc.Duplicate -> duplicate_argument ~tool_name ~start_time argument
   | String_assoc.Missing -> No_keeper_named
   | String_assoc.One (`String raw) ->
     (match Keeper_id.Keeper_name.of_string raw with
@@ -108,7 +102,7 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
           (match
              Keeper_access.judge_named_keeper
                ~caller
-               ~scope:Keeper_access_scope.Private_read
+               ~scope
                ~allow_unregistered_for_admin:false
                ~keeper:k_str
            with
@@ -118,22 +112,42 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
     No_keeper_named
 ;;
 
-(* [masc_keeper_up] is not here: its argument parser refuses a name the
-   authorization log does not register, so an admission here led to no write.
-   A new operator Keeper is registered by the lifecycle [up] route or the
-   dashboard's Keeper creation, which then write its definition. *)
-let allow_unregistered_for_admin ~tool_name ~args =
-  String.equal tool_name "masc_schedule_create"
-  && assoc_bool_true "allow_unregistered_keeper" args
-;;
-
-let has_duplicate_unregistered_flag ~tool_name ~args =
-  if String.equal tool_name "masc_schedule_create"
-  then (
-    match lookup_unique_field "allow_unregistered_keeper" args with
-    | String_assoc.Duplicate -> true
-    | String_assoc.Missing | String_assoc.One _ -> false)
-  else false
+let judge_keeper
+    ~caller
+    ~tool_name
+    ~start_time
+    ~scope
+    ~argument
+    ~allow_unregistered_for_admin
+    ~args
+  =
+  match lookup_unique_field argument args with
+  | String_assoc.Duplicate -> duplicate_argument ~tool_name ~start_time argument
+  | String_assoc.Missing | String_assoc.One `Null -> No_keeper_named
+  | String_assoc.One (`String raw) ->
+    (match Keeper_id.Keeper_name.of_string raw with
+     | Error detail ->
+       Refused
+         (validation_refusal
+            ~tool_name
+            ~start_time
+            (Printf.sprintf "invalid keeper name %S: %s" raw detail))
+     | Ok keeper_name ->
+       (match
+          Keeper_access.judge_named_keeper
+            ~caller
+            ~scope
+            ~allow_unregistered_for_admin
+            ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+        with
+        | Ok () -> Judged_keeper keeper_name
+        | Error refusal -> Refused (keeper_refusal ~tool_name ~start_time refusal)))
+  | String_assoc.One (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+    Refused
+      (validation_refusal
+         ~tool_name
+         ~start_time
+         (Printf.sprintf "argument %S must be a keeper name string" argument))
 ;;
 
 let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
@@ -145,47 +159,43 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
       | Keeper_access_scope.Resolves_keeper
       | Keeper_access_scope.Carries_keepers ) -> No_keeper_named
   | Some (Keeper_access_scope.Names_keeper { argument; scope }) ->
-    if String.equal tool_name "masc_agent_timeline"
-    then judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args
-    else if has_duplicate_unregistered_flag ~tool_name ~args
-    then
-      Refused
-        (validation_refusal
-           ~tool_name
-           ~start_time
-           "duplicate argument \"allow_unregistered_keeper\"")
-    else (
-      match lookup_unique_field argument args with
-      | String_assoc.Duplicate ->
-        Refused
-          (validation_refusal
-             ~tool_name
-             ~start_time
-             (Printf.sprintf "duplicate argument %S" argument))
-      | String_assoc.Missing | String_assoc.One `Null -> No_keeper_named
-      | String_assoc.One (`String raw) ->
-        (match Keeper_id.Keeper_name.of_string raw with
-         | Error detail ->
-           Refused
-             (validation_refusal
-                ~tool_name
-                ~start_time
-                (Printf.sprintf "invalid keeper name %S: %s" raw detail))
-         | Ok keeper_name ->
-           let k_str = Keeper_id.Keeper_name.to_string keeper_name in
-           (match
-              Keeper_access.judge_named_keeper
-                ~caller
-                ~scope
-                ~allow_unregistered_for_admin:(allow_unregistered_for_admin ~tool_name ~args)
-                ~keeper:k_str
-            with
-            | Ok () -> Judged_keeper keeper_name
-            | Error refusal -> Refused (keeper_refusal ~tool_name ~start_time refusal)))
-      | String_assoc.One (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
-        Refused
-          (validation_refusal
-             ~tool_name
-             ~start_time
-             (Printf.sprintf "argument %S must be a keeper name string" argument)))
+    (* [masc_keeper_up] is one of these: its argument parser refuses a name the
+       authorization log does not register, so an admission here led to no
+       write. A new operator Keeper is registered by the lifecycle [up] route
+       or the dashboard's Keeper creation, which then write its definition. *)
+    judge_keeper
+      ~caller
+      ~tool_name
+      ~start_time
+      ~scope
+      ~argument
+      ~allow_unregistered_for_admin:false
+      ~args
+  | Some (Keeper_access_scope.Names_keeper_or_agent { argument; scope }) ->
+    judge_keeper_or_agent ~config ~caller ~tool_name ~start_time ~scope ~argument ~args
+  | Some (Keeper_access_scope.Names_keeper_maybe_unregistered { argument; scope; allowed_by })
+    ->
+    let judge ~allow_unregistered_for_admin =
+      judge_keeper
+        ~caller
+        ~tool_name
+        ~start_time
+        ~scope
+        ~argument
+        ~allow_unregistered_for_admin
+        ~args
+    in
+    (match lookup_unique_field allowed_by args with
+     | String_assoc.Duplicate -> duplicate_argument ~tool_name ~start_time allowed_by
+     | String_assoc.One (`Bool true) -> judge ~allow_unregistered_for_admin:true
+     | String_assoc.One
+         ( `Bool false
+         | `Null
+         | `Int _
+         | `Intlit _
+         | `Float _
+         | `String _
+         | `Assoc _
+         | `List _ )
+     | String_assoc.Missing -> judge ~allow_unregistered_for_admin:false)
 ;;

@@ -7,6 +7,12 @@ type id =
 
 let all = all_of_id
 
+let has_dynamic_ports = function
+  | Webhook | Signal_triggers -> true
+  | Candle_appraiser | Dos_machine_host | Msx_machine_host | Camera | Operator_quiz
+  | Trpg_table | Vst_phrase | Music_studio | Design_studio -> false
+;;
+
 type file = { path : string; contents : string }
 
 let by_path a b = String.compare a.path b.path

@@ -46,13 +46,16 @@ let compared_batches () =
       let text, input_tokens =
         match mode with
         | Independent_forks when row.input.context = sources.(1) -> "stale evidence", None
-        | Single_request | Serial_forks | Independent_forks -> row.input.context, Some 10
+        | Single_request -> "first evidence \r\nsecond evidence  ", Some 10
+        | Serial_forks | Independent_forks -> row.input.context, Some 10
       in
       Ok F.{ text; runtime = "fixture"; input_tokens; output_tokens = Some 1 }
     in
     let correct (row : S.row) (answer : F.draft) =
       match row.input.source with
-      | Thought { call; _ } -> String.equal answer.text (wanted (int_of_string call))
+      | Thought { call; _ } ->
+          let expected = String.split_on_char '\n' (wanted (int_of_string call)) in
+          matches_codes ~expected answer.text
       | Dialogue _ | Panel _ | Panel_delivery _ -> false
     in
     { source = `Fixture; question; compute; correct }
@@ -63,9 +66,9 @@ let compared_batches () =
   in
   compare_trial ~record ~model_for env ~sources:(Array.length sources) ~trial:2;
   (match List.rev !results with
-   | [ (1, Serial_forks, serial_requests, serial)
-     ; (2, Independent_forks, independent_requests, independent)
-     ; (3, Single_request, single_requests, single)
+   | [ (1, Serial_forks, serial_requests, Measured serial)
+     ; (2, Independent_forks, independent_requests, Measured independent)
+     ; (3, Single_request, single_requests, Measured single)
      ] ->
        let int = Alcotest.(check int) and bool = Alcotest.(check bool) in
        int "serial references" 2 serial_requests;
@@ -78,7 +81,8 @@ let compared_batches () =
        bool "serial batch is correct" true (all_requests_correct ~requests:serial_requests serial);
        bool "parallel batch with the stale answer fails" false
          (all_requests_correct ~requests:independent_requests independent);
-       bool "one full request is correct" true (all_requests_correct ~requests:single_requests single)
+       bool "each line of the single response is graded like a fork response" true
+         (all_requests_correct ~requests:single_requests single)
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 

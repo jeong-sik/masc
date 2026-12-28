@@ -93,7 +93,11 @@ type result_counts =
   ; missing_usage : int
   }
 
-let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial dependencies =
+let run_deadline_s ~jobs ~delay ~spacing ~uses_model =
+  60. +. float jobs *. (spacing +. if uses_model then 120. else 2. *. delay)
+;;
+
+let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~varied ~trial dependencies =
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let directory = Filename.concat dir ".masc" in
@@ -182,7 +186,9 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial de
       match model with None -> original | Some m -> m.question i original) in
     let start = elapsed () in
     let cpu = Sys.time () in
-    Eio.Time.with_timeout_exn clock (60. +. float jobs *. (spacing +. if Option.is_some model then 120. else 2. *. delay)) (fun () ->
+    let timeout = Option.value deadline_s
+        ~default:(run_deadline_s ~jobs ~delay ~spacing ~uses_model:(Option.is_some model)) in
+    Eio.Time.with_timeout_exn clock timeout (fun () ->
       Eio.Switch.run (fun sw ->
         (if spacing = 0. then (
            List.iter (fun req -> ignore (ok (S.submit db ~now:(now ()) req))) requests;
@@ -266,6 +272,11 @@ let all_requests_correct ~requests result =
   result.joined = requests && result.correct = requests
 ;;
 
+let matches_codes ~expected text =
+  let lines = String.split_on_char '\n' (String.trim text) in
+  List.equal String.equal expected (List.map String.trim lines)
+;;
+
 (* Cycle through all orders to place each configuration in each position
    equally often at the same endpoint. *)
 let comparison_orders =
@@ -278,7 +289,11 @@ let comparison_orders =
    |]
 ;;
 
+type comparison_outcome = Measured of result_counts | Deadline_expired
+
 let compare_trial ~record ~model_for env ~sources ~trial =
+  let delay = 0. and spacing = 0. in
+  let deadline_s = run_deadline_s ~jobs:sources ~delay ~spacing ~uses_model:true in
   let run_mode position mode =
     let jobs, dependencies =
       match mode with
@@ -286,11 +301,13 @@ let compare_trial ~record ~model_for env ~sources ~trial =
       | Serial_forks -> sources, Serial
       | Independent_forks -> sources, Independent
     in
-    let result =
-      run ~emit:ignore ~model:(model_for mode) env ~jobs ~delay:0. ~spacing:0.
-        ~varied:false ~trial dependencies
+    let outcome =
+      match run ~emit:ignore ~model:(model_for mode) ~deadline_s env ~jobs ~delay ~spacing
+              ~varied:false ~trial dependencies with
+      | result -> Measured result
+      | exception Eio.Time.Timeout -> Deadline_expired
     in
-    record ~position:(position + 1) ~mode ~requests:jobs result
+    record ~position:(position + 1) ~mode ~requests:jobs outcome
   in
   let order = comparison_orders.((trial - 1) mod Array.length comparison_orders) in
   List.iteri run_mode order

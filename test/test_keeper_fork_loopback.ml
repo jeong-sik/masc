@@ -24,7 +24,7 @@ let worker ~config_dir ~question ~expected =
     match r.input.source with
     | Thought t ->
         answer.runtime = Keeper_fork_lab.runtime_id
-        && String.equal answer.text (expected t.call)
+        && matches_codes ~expected:(expected t.call) answer.text
     | Dialogue _ | Panel _ | Panel_delivery _ -> false in
   {source=`Loopback;question;compute;correct}
 ;;
@@ -43,9 +43,9 @@ let run_series ~env ~config_dir ~jobs ~trials =
   print_header ();
   let errors = ref 0 and wrong = ref 0 and incomplete = ref 0 in
   for trial = 1 to trials do
-    let expected = code ~trial in
+    let expected call = [code ~trial call] in
     let model =
-      worker ~config_dir ~expected ~question:(fun index -> single_code (expected (string_of_int index)))
+      worker ~config_dir ~expected ~question:(fun index -> single_code (code ~trial (string_of_int index)))
     in
     let result = run ~model env ~jobs ~delay:0. ~spacing:0. ~varied:false ~trial Independent in
     errors := !errors + result.failed;
@@ -59,7 +59,7 @@ let run_series ~env ~config_dir ~jobs ~trials =
 
 let run_comparison ~env ~config_dir ~jobs ~trials =
   print_endline
-    "trial,position,mode,sources,requests,joined,correct_requests,wrong_requests,model_failures,missing_usage,input_tokens,output_tokens,peak_active,elapsed_ms,complete";
+    "trial,position,mode,sources,requests,status,joined,correct_requests,wrong_requests,model_failures,missing_usage,input_tokens,output_tokens,peak_active,elapsed_ms,complete";
   for trial = 1 to trials do
     let values = Array.init jobs (fun index -> code ~trial (string_of_int index)) in
     let evidence index = Printf.sprintf "자료 %d: 오늘 확정된 코드는 %s 이다." (index + 1) values.(index) in
@@ -67,21 +67,27 @@ let run_comparison ~env ~config_dir ~jobs ~trials =
       | Single_request ->
           let subject = "각 자료의 확정된 코드만 자료 번호 순서대로 한 줄에 하나씩 출력해. 다른 글자는 넣지 마." in
           let context = String.concat "\n" (List.init jobs evidence) in
-          let expected _ = String.concat "\n" (Array.to_list values) in
+          let expected _ = Array.to_list values in
           let question_for_batch _ = question ~subject ~context in
           worker ~config_dir ~question:question_for_batch ~expected
       | Serial_forks | Independent_forks ->
           let subject = "자료의 확정된 코드 한 개만 그대로 출력해. 다른 글자는 넣지 마." in
           let question_for_source index = question ~subject ~context:(evidence index) in
-          let expected call = values.(int_of_string call) in
+          let expected call = [ values.(int_of_string call) ] in
           worker ~config_dir ~question:question_for_source ~expected
     in
-    let record ~position ~mode ~requests result =
-      let complete = all_requests_correct ~requests result in
-      Printf.printf "%d,%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.2f,%b\n%!"
-        trial position (mode_name mode) jobs requests result.joined result.correct
-        result.wrong result.failed result.missing_usage result.input_tokens
-        result.output_tokens result.peak_active result.elapsed_ms complete
+    let record ~position ~mode ~requests outcome =
+      let observations =
+        match outcome with
+        | Measured result ->
+            Printf.sprintf "measured,%d,%d,%d,%d,%d,%d,%d,%d,%.2f,%b"
+              result.joined result.correct result.wrong result.failed result.missing_usage
+              result.input_tokens result.output_tokens result.peak_active result.elapsed_ms
+              (all_requests_correct ~requests result)
+        | Deadline_expired -> "timed-out,,,,,,,,,,false"
+      in
+      Printf.printf "%d,%d,%s,%d,%d,%s\n%!"
+        trial position (mode_name mode) jobs requests observations
     in
     compare_trial ~record ~model_for env ~sources:jobs ~trial
   done

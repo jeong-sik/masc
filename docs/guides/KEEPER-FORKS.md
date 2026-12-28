@@ -352,8 +352,10 @@ Each trial presents the same codes to one request, serial forks sharing one
 resource, and independent forks. Six trials cover all six execution orders.
 A configuration completes the batch only if its full answer or every fork
 contains the expected codes. The CSV retains incorrect answers, provider
-failures and missing token counts. Elapsed time ends at the last durable
-parent queue entry. Use complete batches as the outcome for paired comparison
+failures and missing token counts. All configurations in a trial share the
+same run deadline. A timeout leaves an explicit row with unavailable metrics.
+Elapsed time ends at the last durable parent queue entry. Use complete batches
+as the outcome for paired comparison
 and keep rows with missing usage out of token rate calculations. This probe
 uses a fixed answer oracle and measures isolated requests plus queue intake.
 It does not measure a production Keeper turn, Task approval or independent

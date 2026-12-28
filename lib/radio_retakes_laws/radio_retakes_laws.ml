@@ -96,3 +96,47 @@ let place booked cuts = function
   if booked then Guest_booked else if cuts then Cuts_request else In_place
 | Wait_for_room -> Wait_for_queue
 | Too_long -> Cannot_finish
+
+type invitation =
+| No_invitation
+| On_start
+| Prepare_now
+| Missing_route
+
+(** val announce : bool -> bool -> bool -> invitation **)
+
+let announce asks review wired =
+  if asks
+  then if wired then Prepare_now else if review then Missing_route else On_start
+  else No_invitation
+
+(** val note_return : bool -> bool -> bool -> bool **)
+
+let note_return later buffer after_song =
+  (&&) ((&&) later buffer) after_song
+
+type release_action =
+| Keep_recording
+| Postpone_recording
+| Withdraw_recording
+
+(** val release_action_for : placement -> release_action **)
+
+let release_action_for = function
+| In_place -> Keep_recording
+| Wait_for_queue -> Postpone_recording
+| Cannot_finish -> Withdraw_recording
+| Guest_booked -> Postpone_recording
+| Cuts_request -> Postpone_recording
+
+(** val check_booking : capacity -> bool **)
+
+let check_booking = function
+| Fits -> true
+| Wait_for_room -> false
+| Too_long -> false
+
+(** val check_requests : capacity -> bool -> bool -> bool **)
+
+let check_requests room busy panel =
+  if busy then false else (&&) (check_booking room) panel

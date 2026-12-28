@@ -43,3 +43,24 @@ type placement =
 | Cuts_request
 
 val place : bool -> bool -> capacity -> placement
+
+type invitation =
+| No_invitation
+| On_start
+| Prepare_now
+| Missing_route
+
+val announce : bool -> bool -> bool -> invitation
+
+val note_return : bool -> bool -> bool -> bool
+
+type release_action =
+| Keep_recording
+| Postpone_recording
+| Withdraw_recording
+
+val release_action_for : placement -> release_action
+
+val check_booking : capacity -> bool
+
+val check_requests : capacity -> bool -> bool -> bool

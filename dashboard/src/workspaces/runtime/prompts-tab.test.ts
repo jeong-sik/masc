@@ -12,7 +12,7 @@ import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '..
 import { sayYes } from '../../test-support/confirm'
 import { renderInShell } from '../../test-support/relay-shell'
 import { stillClock } from '../../test-support/still-clock'
-import { PromptsTab } from './prompts-tab'
+import { PromptsTab, SavedPromptPreview } from './prompts-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -164,13 +164,22 @@ describe('Runtime → Prompts', () => {
     await flushUi()
   }
 
-  it('opens the linked judge in the editor after the catalog arrives and still allows another selection', async () => {
-    const server = serve([prompt('keeper'), prompt('judge.effect', { category: 'judge', effective: 'review this action' })],
+  it('keeps the saved judge preview when its linked editor has a draft or switches to another prompt', async () => {
+    const server = serve([prompt('keeper'), { ...savedPrompt('judge.effect', 'review this action'), category: 'judge' }],
       () => jsonResponse({}))
-    mount('judge.effect')
+    clock = stillClock()
+    renderInShell(html`
+      <${PromptsTab} title="공유 프롬프트" linkedPrompt="judge.effect" />
+      <${SavedPromptPreview} promptKey="judge.effect" />
+      <${SavedPromptPreview} promptKey="removed.prompt" />
+    `, { container })
     await vi.waitFor(() => expect(editor()?.value).toBe('review this action'))
+    await type('draft for the next review')
+    expect(editor()?.value).toBe('draft for the next review')
+    expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
     await pick('keeper')
     expect(editor()?.value).toBe(DEFAULT_TEXT)
+    expect(within(container).getByTestId('saved-prompt-preview').textContent).toBe('review this action')
     expect(server.writes).toEqual([])
   })
 

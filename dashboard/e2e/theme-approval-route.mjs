@@ -27,6 +27,7 @@ function prompt(key, effective) {
 export async function checkApprovalRoute({ page, origin, size, capture }) {
   const phone = size === 'phone'
   let invalidMode = phone
+  let readCatalog = false
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
@@ -99,9 +100,10 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
         page: { returned: 1, matched: 1, limit: 20, windowMinutes: 1440, truncated: false, scanExhausted: false },
       },
     }))
-    if (op === 'PromptsTabCatalogQuery') return answer({
-      prompts: { heldBack: [], prompts: [prompt('keeper', 'Keeper'), prompt('judge.effect', instruction)] },
-    })
+    if (op === 'PromptsTabCatalogQuery') {
+      readCatalog = true
+      return answer({ prompts: { heldBack: [], prompts: [prompt('keeper', 'Keeper'), prompt('judge.effect', instruction)] } })
+    }
     return route.fallback()
   })
   await page.getByTestId('lanes-view-patchbay').click()
@@ -139,6 +141,15 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   }
   await reveal(surface)
   await capture(page, size + '-approval-route-open')
+  assert.equal(readCatalog, false, 'Reading a decision does not fetch the whole prompt catalog')
+  const peek = surface.getByRole('button', { name: '본문 보기' })
+  if (phone) await peek.tap()
+  else await peek.press('Enter')
+  const template = surface.getByTestId('saved-prompt-preview')
+  assert.equal(await template.innerText(), instruction)
+  await reveal(phone ? surface.locator('.pb-template-control') : surface)
+  await capture(page, size + '-approval-route-template')
+  await surface.getByRole('button', { name: '본문 닫기' }).click()
   const link = surface.getByRole('link', { name: /판정 프롬프트/ })
   if (phone) {
     await reveal(surface.locator('.pb-route-detail'))

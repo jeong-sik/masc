@@ -5,7 +5,8 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
-import type { Line } from './design-line'
+import type { Line, Readings } from './design-line'
+import { SourceButton } from './design-sources'
 import './design-inspect.css'
 
 type Properties =
@@ -16,6 +17,8 @@ type Properties =
       readonly kind: 'found'
       readonly path: readonly MeasuredElement[]
       readonly item: MeasuredElement
+      readonly line: Line
+      readonly fields: Readings['inspect']
       choose(item: MeasuredElement): void
     }
 
@@ -46,7 +49,7 @@ export function useInspection(
         return
       }
       const { path } = reply.value
-      const choose = (item: MeasuredElement) => { view.value = { kind: 'found', path, item, choose } }
+      const choose = (item: MeasuredElement) => { view.value = { kind: 'found', path, item, choose, fields, line } }
       const hit = path.at(-1)
       if (hit) choose(hit)
       else view.value = { kind: 'empty' }
@@ -136,6 +139,8 @@ export function ElementProperties({ inspection, compact, children }: {
             <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${compact}
               onClick=${() => choose(box)}>${nameOf(box)}</button>
           </span>`)}
+        ${!compact && html`<${SourceButton} key=${JSON.stringify([inspection.fields, item.mark])}
+          line=${inspection.line} fields=${inspection.fields} mark=${item.mark} name=${nameOf(item)} />`}
         ${children}
       </div>
       ${!compact && html`<dl className="db-properties" aria-live="polite">

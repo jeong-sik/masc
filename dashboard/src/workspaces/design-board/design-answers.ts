@@ -340,6 +340,11 @@ const ElementShape = Schema.Struct({
 })
 export type MeasuredElement = typeof ElementShape.Type
 const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
+const SourceLinks = Schema.Struct({
+  view: Schema.optional(Schema.NonEmptyString),
+  behavior: Schema.optional(Schema.NonEmptyString),
+})
+export type ElementSources = typeof SourceLinks.Type
 
 const Lines = Schema.Array(Schema.String)
 const CaseResult = Schema.Union(
@@ -420,6 +425,7 @@ export interface Results {
   readonly picture: Piece
   readonly page: Piece
   readonly inspect: typeof Inspection.Type
+  readonly element_sources: ElementSources
   readonly compare: typeof Difference.Type
   readonly foundation: FoundationView
   readonly mix_preview: MixPreview
@@ -429,6 +435,7 @@ export interface Results {
   readonly unpin: null
   readonly implementation: null
   readonly unlink_implementation: null
+  readonly set_element_sources: null
   readonly reader: Pick<DesignPage, 'readers'>
 }
 
@@ -438,6 +445,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   picture: Schema.decodeUnknownSync(PieceShape),
   page: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
+  element_sources: Schema.decodeUnknownSync(SourceLinks),
   compare: Schema.decodeUnknownSync(Difference),
   foundation: Schema.decodeUnknownSync(FoundationShape),
   mix_preview: Schema.decodeUnknownSync(MixPreviewShape),
@@ -447,5 +455,6 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   unpin: () => null,
   implementation: () => null,
   unlink_implementation: () => null,
+  set_element_sources: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
 }

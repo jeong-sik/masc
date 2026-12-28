@@ -175,7 +175,14 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     assert.deepEqual(sockets, []);
 
     await page.bringToFront();
-    await page.click("#toggle");
+    // Press across a real station refresh. A replaced button label can
+    // swallow the release in WebKit even though the control remains enabled.
+    await page.locator("#toggle").hover();
+    await page.mouse.down();
+    const refresh = await page.waitForResponse(r => new URL(r.url()).pathname === "/studio/status");
+    await refresh.finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.mouse.up();
     await page.waitForSelector("body[data-sending]");
     await picture(page, "output", "vinyl", track);
     const received = await watch(page);

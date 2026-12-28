@@ -100,6 +100,13 @@ import { scenePicker } from "./sources.mjs";
     updatePreview(performance.now(), data);
   }
 
+  // Replacing the label under a pressed pointer makes WebKit drop the click
+  // on release. A station refresh is not necessarily a change of action.
+  function action(button, label, disabled) {
+    if (button.textContent !== label) button.textContent = label;
+    if (button.disabled !== disabled) button.disabled = disabled;
+  }
+
   function controls() {
     const live = signal?.live === true;
     document.body.toggleAttribute("data-sending", live);
@@ -107,14 +114,14 @@ import { scenePicker } from "./sources.mjs";
     $("state").textContent = live ? t("Sending", "송출 중")
       : signal ? t("Connecting", "연결 중") : busy ? t("Another console is live", "다른 콘솔에서 송출 중")
       : t("Standby", "대기");
-    $("toggle").textContent = live ? t("Stop video", "영상 송출 종료")
-      : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작");
-    $("toggle").disabled = !signal && (busy || !previewReady || !window.WebSocket);
+    action($("toggle"), live ? t("Stop video", "영상 송출 종료")
+      : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작"),
+      !signal && (busy || !previewReady || !window.WebSocket));
     $("idle").hidden = live;
-    $("take").disabled = !previewReady;
     $("take").hidden = !live || signal.scene === picker.current;
-    $("take").textContent = picker.isAutomatic(picker.current)
-      ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →");
+    action($("take"), picker.isAutomatic(picker.current)
+      ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →"),
+      !previewReady);
     $("sending-scene").hidden = !live;
     $("open-screen").hidden = !live;
   }

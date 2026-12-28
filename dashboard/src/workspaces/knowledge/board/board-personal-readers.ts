@@ -108,7 +108,7 @@ export function BoardPersonalReaders({ chosen, disabled, onChange }: {
       ${choices === 'failed' && html`
         <p role="alert" className="kn-notice kn-notice--err">내 Keeper 목록을 읽지 못했습니다. @로 직접 지목할 수 있습니다.</p>
       `}
-      ${choices !== null && choices !== 'failed' && choices.length === 0 && html`
+      ${loaded?.size === 0 && html`
         <p className="kn-body-sm">내가 만든 Keeper가 없습니다.</p>
       `}
       ${chosen.length > 0 && html`

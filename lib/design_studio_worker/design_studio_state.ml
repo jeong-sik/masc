@@ -20,10 +20,21 @@ type t = { kit : unit -> Kit.t; questions : Question.t; guide : string; max_repl
 let create kit ~guide ~max_reply_bytes =
   { kit; questions = Question.create (kit ()).Kit.store; guide; max_reply_bytes }
 
+let save_flow (kit : Kit.t) ~keeper change =
+  let open Result.Syntax in
+  let* result = Kit.down (Design_studio_flows.save kit.store ~keeper:(Some keeper) ~now:(kit.now ()) change) in
+  match result with
+  | Design_studio_flows.Saved revision -> Ok (Reply.lines [ Printf.sprintf "Saved flow revision %d." revision ])
+  | Changed revision ->
+    Error (Reply.Wrong (Printf.sprintf "The latest revision is %d. Read the flow again before editing." revision))
+  | No_frame draft -> Error (Reply.Wrong (Printf.sprintf "No such frame on draft %d of this design." draft))
+  | Denied -> Error (Reply.Wrong "You may only save flows in a design you can enter.")
+
 let for_a_keeper kit ~guide ~keeper ~files = function
   | Tools.Draw (asked, sent) -> Make.draw kit ~keeper ~files (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
+  | Save_flow change -> save_flow kit ~keeper change
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
   | Release asked -> Pack.answer kit ~keeper asked

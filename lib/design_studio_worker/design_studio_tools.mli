@@ -51,7 +51,7 @@ type edit = {
 }
 
 (** The first four belong to a design, and the others to a draft. *)
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses | Flows
 
 type piece =
   | Text of what
@@ -99,6 +99,7 @@ type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
+  | Save_flow of Design_studio_flows.save
   | Look of look
   | Show of show
   | Release of release
@@ -112,6 +113,7 @@ val what_text : what -> string
 val draw_name : string
 val edit_name : string
 val read_name : string
+val flow_name : string
 val look_name : string
 val show_name : string
 val release_name : string

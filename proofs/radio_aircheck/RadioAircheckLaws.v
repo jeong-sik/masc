@@ -294,3 +294,44 @@ Proof.
   intros recorded panel named host_read H. unfold presenter_start in H.
   apply andb_true_iff in H as [_ H]. exact H.
 Qed.
+
+(** An offer can be listed to the operator. Only the named substitute
+    receives the preceding lines. *)
+Inductive offering := No_offer | Offer_only | With_lines.
+
+Definition cover_page (current available operator invited requested : bool) :=
+  if current && available && (operator || invited) then
+    if negb operator && invited && requested then With_lines else Offer_only
+  else No_offer.
+
+Theorem only_the_invited_substitute_gets_the_lines :
+  forall current available operator invited requested,
+    cover_page current available operator invited requested = With_lines <->
+    current = true /\ available = true /\ operator = false /\
+    invited = true /\ requested = true.
+Proof.
+  intros [] [] [] [] []; cbn; intuition discriminate.
+Qed.
+
+Theorem a_withdrawn_offer_gives_no_history :
+  forall current operator invited requested,
+    cover_page current false operator invited requested = No_offer.
+Proof. intros [] operator invited requested; reflexivity. Qed.
+
+(** Use actual starts even when the wall clock moved backwards. *)
+Definition came_back (cover : nat) (presenter : option nat) :=
+  match presenter with
+  | Some seq => cover <? seq
+  | None => false
+  end.
+
+Theorem the_presenter_spoke_after_the_cover :
+  forall cover presenter, came_back cover presenter = true <->
+    exists seq, presenter = Some seq /\ cover < seq.
+Proof.
+  intros cover [seq|].
+  - unfold came_back. rewrite Nat.ltb_lt. split.
+    + intros H. exists seq. auto.
+    + intros [n [E H]]. injection E as E. now subst n.
+  - split; [discriminate |]. intros [n [E _]]. discriminate.
+Qed.

@@ -28,3 +28,6 @@ Print Assumptions a_station_original_needs_a_musical_onset.
 Print Assumptions restarting_at_the_cut_needs_sequence_bounds.
 Print Assumptions no_link_through_a_change.
 Print Assumptions a_news_voice_only_counts_when_the_host_reads.
+Print Assumptions only_the_invited_substitute_gets_the_lines.
+Print Assumptions a_withdrawn_offer_gives_no_history.
+Print Assumptions the_presenter_spoke_after_the_cover.

@@ -65,3 +65,12 @@ val restart_at_cut : bool -> bool -> bool -> bool
 val continuous : bool -> int option -> int -> bool
 
 val presenter_start : bool -> bool -> bool -> bool -> bool -> bool
+
+type offering =
+| No_offer
+| Offer_only
+| With_lines
+
+val cover_page : bool -> bool -> bool -> bool -> bool -> offering
+
+val came_back : int -> int option -> bool

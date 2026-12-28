@@ -14,6 +14,16 @@ val citation :
   (Yojson.Safe.t option, string) result
 (** Recheck the current draft's reference, even after three more turns. *)
 
+val for_relief :
+  Radio_store_database.t -> Radio_store_clock.context -> current:bool -> actor:string option -> history:bool ->
+  busy:(string -> (bool, string) result) -> closing:(unit -> (bool, string) result) ->
+  room:(unit -> (bool, string) result) -> string ->
+  ((Radio_store_standby.kept * Radio_store_fields.fields) option, string) result
+(** Re-read one offer in the caller's current station snapshot and
+    verify the same channel, presenter, roster and time as for delivery.
+    Only its invited substitute can see the last completed lines. The
+    operator can see the offer. An unrelated Keeper gets no entry. *)
+
 val active :
   Radio_store_database.t -> Radio_station.Config.t -> current:bool -> host:string -> at:float ->
   ((Radio_store_shifts.kept * Radio_store_fields.fields) option, string) result

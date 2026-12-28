@@ -64,20 +64,35 @@ let candidate span row =
 
 (* Seek by the last start, never by wall time. A page of station or
    interrupted speech must not hide the preceding microphone turns. *)
-let candidates db span reference =
+type selection =
+  | Reference of string option
+  | Before_cover of int
+  | Earlier_cover of int * string * int
+
+let candidates db span selection =
+  let reference, clause, extra, count = match selection with
+    | Reference id -> id, "", [], Laws.window
+    | Before_cover admitted -> None, " AND s.rowid>?11", [ Db.number admitted ], 1
+    | Earlier_cover (admitted, primary, slot) ->
+      None,
+      " AND s.rowid>?11 AND EXISTS ( \
+         SELECT 1 FROM standby_offers o INDEXED BY idx_standby_seg \
+          WHERE o.accepted_segment_id=s.id AND o.channel=s.channel AND o.programme_key=s.programme_key \
+            AND o.relief_host=s.speaker AND o.primary_host=?12 AND o.slot_start=?13 AND o.state='accepted')",
+      [ Db.number admitted; Db.text primary; Db.number slot ], 1 in
   let batch = 32 in
   let rec read before remaining acc =
     let* rows = Database.rows db
-        "SELECT s.start_seq,s.id,s.text,s.duration,s.started_at,s.ends_at,s.status='finished', \
+        ("SELECT s.start_seq,s.id,s.text,s.duration,s.started_at,s.ends_at,s.status='finished', \
                 s.is_panel,s.station_fill,EXISTS(SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id), \
                 NULLIF(TRIM(s.audio_file),'') IS NOT NULL \
            FROM segments s WHERE s.channel=?1 AND s.kind='voice' AND s.speaker=?2 AND s.programme_key=?3 \
             AND s.started_at>=?4 AND s.started_at<?5 AND s.start_seq>?6 \
             AND (?7 IS NULL OR s.start_seq<=?7) AND (?8 IS NULL OR s.id=?8) \
-            AND (?9 IS NULL OR s.start_seq<?9) ORDER BY s.start_seq DESC LIMIT ?10"
-        [ Db.text span.channel; Db.text span.host; Db.text span.programme;
+            AND (?9 IS NULL OR s.start_seq<?9)" ^ clause ^ " ORDER BY s.start_seq DESC LIMIT ?10")
+        ([ Db.text span.channel; Db.text span.host; Db.text span.programme;
           Db.real span.first; Db.real span.past; Db.number span.floor; Db.number_or_null span.ceiling;
-          Db.text_or_null reference; Db.number_or_null before; Db.number batch ]
+          Db.text_or_null reference; Db.number_or_null before; Db.number batch ] @ extra)
         (candidate span) in
     let rec keep last remaining acc = function
       | [] ->
@@ -89,7 +104,7 @@ let candidates db span reference =
         if remaining = 1 then Ok (List.rev (line :: acc))
         else keep (Some seq) (remaining - 1) (line :: acc) rest in
     keep None remaining acc rows in
-  read None Laws.window []
+  read None count []
 
 let since_interruption db span lines =
   match List.rev lines with
@@ -108,7 +123,7 @@ let since_interruption db span lines =
     Ok (List.filter (fun line -> Laws.retained span.archived interruption line.seq) lines)
 
 let lines db span reference =
-  let* lines = candidates db span reference in
+  let* lines = candidates db span (Reference reference) in
   since_interruption db span lines
 
 let song db span line =
@@ -160,6 +175,35 @@ let read db span ~author =
   let* played = lines db span None in
   Masc_result_list.map (review db span ~author) played
 
+let live_floor db channel =
+  let* known = Database.meta db (Key.closed_lines channel) in
+  match known with
+  | None -> Ok 0
+  | Some raw ->
+    match int_of_string_opt raw with
+    | Some n when n >= 0 -> Ok n
+    | Some _ | None -> Error "invalid last closed microphone sequence"
+
+(* Both starts and admissions matter. A pre-recorded piece can have
+   entered the queue before the stop even when it started afterwards. *)
+let for_cover db (ctx : Clock.context) (offer : Radio_store_standby.kept) =
+  let channel = offer.channel in
+  match offer.programme with
+  | None -> Ok (None, None)
+  | Some programme ->
+    let* floor = live_floor db channel in
+    let* barrier = Radio_store_talk.closure db ~channel ~now:ctx.at in
+    let admitted = Int.max barrier.stopped barrier.closed in
+    let recent host role =
+      let span = { host; channel; programme; first = float_of_int offer.slot_start;
+                   past = ctx.at; through = ctx.at; floor; ceiling = None; archived = false } in
+      let* lines = candidates db span role in
+      let+ turns = since_interruption db span lines in
+      List.nth_opt turns 0 in
+    let* primary = recent offer.primary (Before_cover admitted) in
+    let+ relief = recent offer.relief (Earlier_cover (admitted, offer.primary, offer.slot_start)) in
+    primary, relief
+
 let live db (ctx : Clock.context) ~current ~host =
   let place = ctx.place in
   match place.on_air.show, place.presenter, ctx.programme with
@@ -169,13 +213,7 @@ let live db (ctx : Clock.context) ~current ~host =
      | Error (Failed why) -> Error why
      | Ok () ->
        let channel = place.channel.id in
-       let* known = Database.meta db (Key.closed_lines channel) in
-       let+ floor = match known with
-         | None -> Ok 0
-         | Some raw ->
-           match int_of_string_opt raw with
-           | Some n when n >= 0 -> Ok n
-           | Some _ | None -> Error "invalid last closed microphone sequence" in
+       let+ floor = live_floor db channel in
        Some { channel; host; programme; first = float_of_int place.on_air.starts;
               past = float_of_int place.on_air.ends; through = ctx.at;
               floor; ceiling = None; archived = false })

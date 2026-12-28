@@ -54,6 +54,18 @@ let booking db (ctx : Clock.context) (notice : Signal.kept) ~outputs =
       Laws.booking (shift.sh_status = Invited) (ctx.at < at) assigned
         (People.may ctx.station shift.sh_host) original
 
+let cover (ctx : Clock.context) (offer : Standby.kept) ~busy ~closing ~room =
+  let station = ctx.station and place = ctx.place and who = offer.relief in
+  let same = place.channel.air.ch_enabled && String.equal offer.channel place.channel.id &&
+    Panel.both_named offer.programme ctx.programme && Panel.named place.presenter offer.primary &&
+    (List.is_empty place.channel.air.ch_shows || offer.slot_start = place.on_air.starts) in
+  let eligible = Radio_shifts_laws.may_relieve (People.is_host station who)
+      (List.mem who station.standby_hosts) (List.mem who (People.guests station)) in
+  let* occupied = busy who in
+  let* ending = closing () in
+  let+ fits = room () in
+  Laws.cover (Standby.open_at offer ~at:ctx.at) same eligible occupied ending fits
+
 let substitute db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~busy ~closing ~room =
   match Signal.text_in notice.payload "offer_id" with
   | None -> Ok Laws.Retire
@@ -62,20 +74,11 @@ let substitute db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~busy ~c
     match known with
     | None -> Ok Laws.Retire
     | Some offer ->
-      let station = ctx.station and place = ctx.place and who = offer.relief in
-      let* line = Relief.line station ~outputs who in
-      let same = intended ctx notice Standby_offer && via notice line &&
-        String.equal offer.channel place.channel.id && Panel.both_named offer.programme ctx.programme &&
-        Panel.named place.presenter offer.primary && names notice "primary_host" offer.primary &&
-        names notice "relief_host" who &&
-        (List.is_empty place.channel.air.ch_shows || offer.slot_start = place.on_air.starts) in
-      let awaited = offer.answer = Awaited && ctx.at < offer.expires_at in
-      let eligible = Radio_shifts_laws.may_relieve (People.is_host station who)
-          (List.mem who station.standby_hosts) (List.mem who (People.guests station)) in
-      let* occupied = busy who in
-      let* ending = closing () in
-      let+ fits = room () in
-      Laws.cover awaited same eligible occupied ending fits
+      let* line = Relief.line ctx.station ~outputs offer.relief in
+      let addressed = intended ctx notice Standby_offer && via notice line &&
+        names notice "primary_host" offer.primary && names notice "relief_host" offer.relief in
+      let+ available = cover ctx offer ~busy ~closing ~room in
+      Laws.together available (Laws.route addressed true)
 
 let cancel_offer writer (notice : Signal.kept) ~at =
   let id = Signal.text_in notice.payload "offer_id" in

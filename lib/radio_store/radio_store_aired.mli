@@ -26,6 +26,12 @@ val lines : Radio_store_database.t -> span -> string option -> (line list, strin
 (** With a reference, read just its turn even when it has left the
     last three. Interruptions still close a live citation. *)
 
+val for_cover :
+  Radio_store_database.t -> Radio_store_clock.context -> Radio_store_standby.kept ->
+  (line option * line option, string) result
+(** The primary's last complete line and the invited substitute's last
+    accepted recording since the interruption. Caller verifies the offer. *)
+
 val citation : line -> Radio_store_fields.fields
 
 val read : Radio_store_database.t -> span -> author:bool -> (review list, string) result

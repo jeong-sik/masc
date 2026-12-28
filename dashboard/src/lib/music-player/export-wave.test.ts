@@ -3,9 +3,10 @@ import { arithmeticOf } from './arithmetic'
 import { exportWave } from './export-wave'
 import { fontWith as workspaceFont } from './instruments'
 import { arithmeticProgram, type FontFile } from './player'
-import type { Instrument } from './song'
+import { readSmf } from './smf'
+import { songOf, TempoMap, type Instrument } from './song'
 import { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, tempo } from './test-support/files'
+import { meter, midiFile, note, said, smallFont, tempo } from './test-support/files'
 import { waveRenderer, type WaveReply, type WaveRequest } from './wave-render'
 
 // Vitest omits the compiled arithmetic. Keep the actual MIDI reader, rules,
@@ -87,6 +88,11 @@ async function audio(blob: Blob) {
   return {
     frames: (blob.size - HEADER) / BYTES,
     sample: (at: number) => [0, 2].map(channel => view.getInt16(HEADER + BYTES * at + channel, true)),
+    rmsDb() {
+      let energy = 0
+      for (let i = HEADER; i < view.byteLength; i += 2) energy += (view.getInt16(i, true) / 32767) ** 2
+      return 10 * Math.log10(energy / ((view.byteLength - HEADER) / 2))
+    },
   }
 }
 
@@ -166,6 +172,155 @@ it('maps tempo changes to frames and spends only spare file space on the tail', 
   expect(result.sample(written)[0]).toBeGreaterThan(0)
   expect(result.sample(result.frames - 1)).toEqual([0, 0])
   expect(blob.size).toBeLessThanOrEqual(maxBytes)
+})
+
+it('keeps the held note at A after a full count-in bar at the new tempo, even inside a beat', async () => {
+  const midi = midiFile(DIVISION, 4 * DIVISION, [
+    ...note(0, 4 * DIVISION, 60), meter(DIVISION, 3, 3), tempo(DIVISION, 1_000_000),
+  ])
+  const range = { startTick: DIVISION + 2205, endTick: 2 * DIVISION + 2205 }
+  const fontWith = vi.fn(async (_instrument: Instrument) => ({ id: 'both', bytes: smallFont([0, 0], [128, 0]) }))
+  const printed = await audio(await exportWave(midi, fontWith, signal(), { range, countIn: true, stems: true }))
+  // In 3/8 at 60 BPM each click is half a second apart.
+  const lead = 3 * DIVISION
+  expect(printed.frames).toBe(lead + RATE)
+  expect(printed.sample(lead - 1)).toEqual([0, 0])
+  expect(printed.sample(lead)[0]).toBe(Math.round(MAXIMUM))
+  expect(printed.sample(printed.frames - 1)[0]).toBe(Math.round(MAXIMUM))
+  expect(fontWith.mock.calls.map(([part]) => part.bank).sort()).toEqual([0, 128])
+  // The warm-up and the count-in have independent clocks in both passes.
+  const clocks = [[[60, 0]], [[33, 0], [33, DIVISION], [33, 2 * DIVISION]]]
+  expect(passes.map(pass => pass.struck.map(hit => [hit.key, hit.at]))).toEqual([...clocks, ...clocks])
+  // Live practice still shortens its last beat to reach the seek point.
+  const smf = readSmf(midi)
+  const live = songOf(1, smf, new TempoMap(smf.clock, smf.tempos, RATE),
+    { speed: 100, metronome: false, countIn: true, repeat: null }, range.startTick)
+  expect(live.countIn.end).toBe(2 * DIVISION + 4410)
+})
+
+it('lets the last click release across A without printing the omitted warm-up', async () => {
+  const midi = midiFile(DIVISION, 8192, [meter(0, 1, 7), tempo(0, 250_000)])
+  const drums = async () => ({ id: 'click', bytes: smallFont([128, 0]) })
+  const printed = await audio(await exportWave(midi, drums, signal(), {
+    range: { startTick: 4096, endTick: 8192 }, stems: true, countIn: true,
+  }))
+  // One 128th at 240 BPM. Its release is still ringing at the end of the count.
+  const join = Math.round(RATE / 4 / 32)
+  expect(printed.frames).toBe(join + 2048)
+  expect(printed.sample(join - 1)[0]).toBe(Math.round(MAXIMUM / 2))
+  expect(printed.sample(join)).toEqual(printed.sample(join - 1))
+  expect(printed.sample(join + TAIL)).toEqual([0, 0])
+})
+
+it.each([false, true])('prints only metronome beats inside A–B through meter and tempo changes (count-in %s)', async countIn => {
+  const midi = midiFile(DIVISION, 6 * DIVISION, [
+    meter(2 * DIVISION, 3, 3), tempo(3 * DIVISION, 1_000_000), meter(5 * DIVISION, 5, 2),
+  ])
+  const range = { startTick: DIVISION / 2, endTick: 4 * DIVISION }
+  const drums = async () => ({ id: 'click', bytes: smallFont([128, 0]) })
+  const printed = await audio(await exportWave(midi, drums, signal(), { range, metronome: true, countIn }))
+  const lead = countIn ? 4 * DIVISION : 0
+  const beats = [22_050, 44_100, 55_125, 66_150, 88_200]
+  const prefix = countIn ? [0, DIVISION, 2 * DIVISION, 3 * DIVISION] : []
+  expect(printed.frames).toBe(lead + 110_250 - range.startTick)
+  const clocks = countIn ? [beats, prefix] : [beats]
+  expect(passes.map(pass => pass.struck.map(hit => hit.at))).toEqual([...clocks, ...clocks])
+  for (const at of beats) {
+    const frame = lead + at - range.startTick
+    expect(printed.sample(frame - 1)).toEqual([0, 0])
+    expect(printed.sample(frame)[0]).toBe(Math.round(MAXIMUM))
+  }
+})
+
+it('aligns silent and delayed stems to the same frames and cuts only the tail beyond B', async () => {
+  const range = { startTick: 2_000, endTick: 14_600 }
+  const options = { range, stems: true, normalize: false, rmsDb: -18 }
+  const fontWith = vi.fn(async () => file())
+  const quiet = await audio(await exportWave(midiFile(DIVISION, 20_000, []), fontWith, signal(), options))
+  expect(fontWith).not.toHaveBeenCalled()
+  const late = midiFile(DIVISION, 20_000, note(4_097, 15_000, 60))
+  const sounding = await audio(await exportWave(late, fontWith, signal(), options))
+  expect(quiet.frames).toBe(12_600)
+  expect(quiet.rmsDb()).toBe(-Infinity)
+  expect(sounding.frames).toBe(quiet.frames)
+  expect(sounding.sample(2_096)).toEqual([0, 0])
+  expect(sounding.sample(2_097)[0]).toBeGreaterThan(0)
+  expect(sounding.sample(quiet.frames - 1)).toEqual(sounding.sample(2_097))
+  expect(sounding.rmsDb()).toBeCloseTo(-18, 2)
+})
+
+it.each([true, false])('does not raise a previous release to the peak or RMS target (peak %s)', async normalize => {
+  const range = { startTick: 1000, endTick: 3000 }
+  const settings = { range, stems: true, normalize, rmsDb: normalize ? undefined : -18 }
+  const print = async (level: number, until: number) => {
+    vi.mocked(arithmeticOf).mockImplementation(() => new Samples(level))
+    const midi = midiFile(DIVISION, 4000, [
+      said(0, 0x90, 60, 96), said(until, 0x90, 60, 0), ...note(range.endTick, 100, 62),
+    ])
+    return audio(await exportWave(midi, async () => file(), signal(), settings))
+  }
+  // A held sample is twice its release. The held part is outside the file.
+  const residual = await print(1 / 32768, range.startTick - 1)
+  expect(residual.frames).toBe(range.endTick - range.startTick)
+  expect(residual.rmsDb()).toBe(-Infinity)
+  const audible = await print(1 / 32, range.startTick)
+  expect(audible.sample(0)).toEqual([2048, -1024])
+  expect(audible.sample(TAIL)).toEqual([0, 0])
+  const held = await print(1 / 32, range.endTick)
+  if (normalize) expect(held.sample(0)[0]).toBe(Math.round(MAXIMUM))
+  else expect(held.rmsDb()).toBeCloseTo(-18, 2)
+})
+
+it('retains the count-in and every frame of an otherwise silent stem at the file size limit', async () => {
+  const midi = midiFile(DIVISION, DIVISION, [meter(0, 3, 3)])
+  const drums = async () => ({ id: 'click', bytes: smallFont([128, 0]) })
+  const printed = await audio(await exportWave(midi, drums, signal(), {
+    range: { startTick: DIVISION / 2, endTick: DIVISION }, stems: true, countIn: true,
+    maxBytes: HEADER + RATE * BYTES,
+  }))
+  expect(printed.frames).toBe(RATE)
+  expect(printed.sample(0)[0]).toBe(Math.round(MAXIMUM))
+  expect(printed.sample(3 * DIVISION / 2)).toEqual([0, 0])
+  expect(printed.sample(RATE - 1)).toEqual([0, 0])
+})
+
+it('measures stereo RMS on the retained body and faded tail including leading silence', async () => {
+  const end = 65_001
+  const midi = midiFile(DIVISION, end, note(5_000, end - 5_000, 60))
+  const printed = await audio(await exportWave(midi, async () => file(), signal(), { normalize: false, rmsDb: -18 }))
+  expect(printed.frames).toBe(end + TAIL)
+  expect(printed.rmsDb()).toBeCloseTo(-18, 2)
+  const [left, right] = printed.sample(5_000)
+  expect(right! / left!).toBeCloseTo(-0.5, 3)
+  expect(printed.sample(printed.frames - 1)).toEqual([0, 0])
+  expect(passes).toHaveLength(2)
+})
+
+it('uses one gain for both sides and limits peak when the requested RMS cannot fit', async () => {
+  const midi = midiFile(DIVISION, RATE, note(1_000, 100, 60))
+  const make = async (rmsDb: number) =>
+    audio(await exportWave(midi, async () => file(), signal(), { normalize: false, rmsDb }))
+  const loud = await make(0)
+  expect(loud.sample(1_000)).toEqual([32767, Math.round(-32767 / 2)])
+  expect(loud.rmsDb()).toBeLessThan(0)
+  expect((await make(-60)).rmsDb()).toBeCloseTo(-60, 1)
+})
+
+it('rejects conflicting level modes, missing beat clocks and an oversized count-in before fetching fonts', async () => {
+  const fontWith = vi.fn(async () => file())
+  for (const options of [
+    { rmsDb: -12 }, { normalize: true, rmsDb: -12 }, { normalize: false, rmsDb: NaN },
+    { normalize: false, rmsDb: -60.1 }, { normalize: false, rmsDb: 0.1 },
+    { countIn: true, maxBytes: HEADER + 5 * DIVISION * BYTES - 1 },
+  ]) await expect(exportWave(source(), fontWith, signal(), options)).rejects.toThrow()
+  const smpte = midiFile(0xe728, 1_000, note(0, 100, 60))
+  const tinyBeat = midiFile(1, 100, [tempo(0, 1), meter(0, 255, 7)])
+  for (const options of [{ metronome: true }, { countIn: true }]) {
+    await expect(exportWave(smpte, fontWith, signal(), options)).rejects.toThrow()
+    await expect(exportWave(tinyBeat, fontWith, signal(), options)).rejects.toThrow()
+  }
+  expect(fontWith).not.toHaveBeenCalled()
+  expect(arithmeticProgram).not.toHaveBeenCalled()
 })
 
 it('loads a shared font only once per pass even when the same key switches instruments', async () => {

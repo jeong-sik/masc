@@ -175,6 +175,31 @@ const inOrder = (events: readonly Event[]) => [...events].sort((a, b) => a.at - 
 
 const NOTE_OFF = 0x80
 const NOTE_ON = 0x90
+
+// An excerpt can contain just the release of an earlier note. Do not
+// normalize that residue to the level of a fresh attack. Work in frames,
+// including all messages at A, as notes can end on that exact boundary.
+export function includesPerformance({ line, countIn: lead }: Song, from: number): boolean {
+  if (lead.time.length) return true
+  const held = new Map<number, number>()
+  for (let i = 0; i < line.time.length; i++) {
+    const frame = line.time[i]!
+    if (frame > from && held.size) return true
+    const offset = i * MESSAGE
+    const status = line.messages[offset + 1]!
+    const kind = status & 0xf0
+    if (kind !== NOTE_ON && kind !== NOTE_OFF) continue
+    const key = ((line.messages[offset]! << 4 | (status & 15)) << 7) | line.messages[offset + 2]!
+    const active = held.get(key) ?? 0
+    if (kind === NOTE_ON && line.messages[offset + 3]) {
+      if (frame >= from) return true
+      held.set(key, active + 1)
+    } else if (active > 1) held.set(key, active - 1)
+    else held.delete(key)
+  }
+  return held.size > 0
+}
+
 /** The channel for drums. */
 const DRUMS = 9
 /** General MIDI Level 2 has the click of a metronome on this key of a drum kit. */
@@ -206,39 +231,50 @@ function beatOf(clock: Clock, meter: Meter): number | null {
 }
 
 /** One on each beat of the song. A meter begins to count where it is set. */
-function metronome(smf: Smf, map: TempoMap, port: number): Event[] {
+function metronome(smf: Smf, map: TempoMap, port: number, firstTick?: number): Event[] {
   const meters = smf.meters[0]?.tick === 0 ? smf.meters : [COMMON_TIME, ...smf.meters]
+  const stop = firstTick === undefined ? Infinity : map.frameAt(smf.end)
   return meters.flatMap((meter, index) => {
     const beat = beatOf(smf.clock, meter)
     if (beat === null) return []
     const until = meters[index + 1]?.tick ?? smf.end
     const clicks: Event[] = []
-    for (let count = 0; meter.tick + count * beat < until; count++) {
+    // A printed excerpt still follows the meter's original phase.
+    const first = firstTick === undefined ? 0 : Math.max(0, Math.ceil((firstTick - meter.tick) / beat))
+    const boundary = firstTick === undefined ? smf.end : until
+    for (let count = first; meter.tick + count * beat < until; count++) {
       const tick = meter.tick + count * beat
       const at = map.frameAt(tick)
-      // The last beat can be cut short by the end of the song.
-      clicks.push(...click(port, at, map.frameAt(Math.min(tick + beat, smf.end)) - at))
+      if (at >= stop) break
+      // In an excerpt, release a cut-short beat before the next meter's
+      // attack on the same key. At the file boundary the core releases it.
+      const length = map.frameAt(Math.min(tick + beat, boundary)) - at
+      if (firstTick !== undefined && length < 2 && tick + beat < until)
+        throw new Error('선택한 빠르기에서는 클릭을 서로 구별할 수 없습니다.')
+      if (firstTick !== undefined && length === 0) continue
+      for (const event of click(port, at, length)) if (event.at < stop) clicks.push(event)
     }
     return clicks
   })
 }
 
 /**
- * A bar of clicks in the meter and the tempo of the place where the song begins, and in time with
- * its beats: a song that begins between two of them begins that far into the last beat of the bar.
+ * A bar of clicks at the starting meter and tempo. For live playback
+ * between two beats, shorten the last count to reach the seek point.
  */
-function countIn(smf: Smf, map: TempoMap, port: number, tick: number): Line {
+function countIn(smf: Smf, map: TempoMap, port: number, tick: number, fullBar: boolean): Line {
   const meter = lastBy([COMMON_TIME, ...smf.meters], tick, item => item.tick)
   const beat = beatOf(smf.clock, meter)
   if (beat === null) return lineOf([], 0)
   const length = beat * map.lengthOfTick(tick)
-  const since = ((tick - meter.tick) % beat) / beat
+  const since = fullBar ? 0 : ((tick - meter.tick) % beat) / beat
   const beats = since > 0 ? meter.numerator - 1 + since : meter.numerator
   const end = Math.round(beats * length)
-  if (end === 0) return NOTHING
+  if (end === 0 && !fullBar) return NOTHING
   const clicks = Array.from({ length: meter.numerator }, (_, count) => {
     const at = Math.round(count * length)
     const until = Math.min(end, Math.round((count + 1) * length))
+    if (fullBar && until - at < 2) throw new Error('준비 박을 오디오 프레임으로 나타낼 수 없습니다.')
     // The last beat can be partial. Both click events must precede the
     // song, so omit a click when there is no separate frame for release.
     return until - at < 2 ? [] : click(port, at, until - at)
@@ -247,6 +283,39 @@ function countIn(smf: Smf, map: TempoMap, port: number, tick: number): Line {
 }
 
 const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
+
+/** Place a count-in on its own clock while warming a selected excerpt. */
+export function excerptClocks(song: Song) {
+  return {
+    music: { ...song, countIn: NOTHING },
+    clicks: { ...song, line: song.countIn, countIn: NOTHING },
+  }
+}
+
+type Clicks = Pick<Wish, 'metronome' | 'countIn'>
+
+function linesOf(smf: Smf, map: TempoMap, wish: Clicks, tick: number, excerpt: boolean) {
+  const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
+  const port = wish.metronome || wish.countIn ? clickPort(smf.messages) : 0
+  const clicks = wish.metronome ? metronome(smf, map, port, excerpt ? tick : undefined) : []
+  return {
+    line: lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end)),
+    countIn: wish.countIn ? countIn(smf, map, port, tick, excerpt) : NOTHING,
+  }
+}
+
+/** Print one pass. Warm up the instruments from tick zero, but start
+ * clicks only inside the range and count a complete bar at its tempo. */
+export function songForRange(smf: Smf, map: TempoMap, { startTick, endTick }: TickRange, clicks: Clicks): Song {
+  if ((clicks.metronome || clicks.countIn) && smf.clock.kind !== 'quarter')
+    throw new Error('초 단위 MIDI에는 준비 박과 메트로놈을 넣을 수 없습니다.')
+  const until = map.frameAt(endTick)
+  const messages = smf.messages.filter(m => m.tick < endTick && map.frameAt(m.tick) < until)
+  const meters = smf.meters.filter(m => m.tick < endTick)
+  const part = { ...smf, messages, meters, end: endTick }
+  const lines = linesOf(part, map, clicks, startTick, true)
+  return { id: 1, speed: FULL_SPEED, repeat: null, ...lines }
+}
 
 /** `tick` is where the song begins, which matters to the bar that is counted before. */
 export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: number): Song {
@@ -260,15 +329,10 @@ export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: nu
       throw new Error('연습 시작과 목표 빠르기, 변화 폭, 반복 횟수를 확인하세요.')
     }
   }
-  const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
-  const port = wish.metronome || wish.countIn ? clickPort(smf.messages) : 0
-  const clicks = wish.metronome ? metronome(smf, map, port) : []
-  const line = lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end))
   const from = wish.repeat && map.frameAt(wish.repeat.startTick)
   return {
     id,
-    line,
-    countIn: wish.countIn ? countIn(smf, map, port, tick) : NOTHING,
+    ...linesOf(smf, map, wish, tick, false),
     // A tick can be shorter than a frame.
     repeat: wish.repeat && from !== null ? { from, upto: Math.max(from + 1, map.frameAt(wish.repeat.endTick)) } : null,
     speed,

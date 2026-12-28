@@ -7,6 +7,7 @@ import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
+import { checkAudioFiles } from './theme-music-audio.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
 import { checkMidiOutput } from './theme-music-midi-output.mjs'
@@ -191,7 +192,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert(span > 44 + 44100 * 4)
     assert(!dry.subarray(44, span).equals(mixed.subarray(44, span)))
     assert(mixed.subarray(44).some(n => n !== 0))
-    await wave('close').click()
+    await checkAudioFiles(page, app, wave, gp, mixed, directory)
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])

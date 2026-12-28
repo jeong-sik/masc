@@ -12,6 +12,7 @@ import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
+import { checkApprovalStack } from './theme-approval-stack.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
@@ -143,10 +144,12 @@ function recordFailure(journey, stage, error) {
 
 async function scenario(origin, mobile, journey, { route, sheets } = {}) {
   const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const screen = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const viewport = journey !== 'approval-stack' ? screen
+    : mobile ? { width: 320, height: 480 } : { width: 1280, height: 360 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
-  const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
+  const context = await browser.newContext({ viewport, screen, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     deviceScaleFactor,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   let crashed = false
@@ -180,6 +183,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'approval-stack') return await checkApprovalStack({ page, origin, size, capture })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -372,6 +376,7 @@ try {
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   for (const journey of [
+    'approval-stack',
     'approval-notice',
     'palette-studio',
     'patch-plan',

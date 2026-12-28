@@ -61,9 +61,17 @@ function print({ score, tree }, ensemble) {
   const form = controls(document.createElement('dialog'), { tree, score, tracks, track: 0 }, () => {})
   const options = { ...form.options(), layout: '1', paper: 'A3' }
   const book = gpPrintLayout(engine, score, options, tree)
-  const pages = document.createDocumentFragment()
-  for (let i = 0; i < book.pages.length; ++i) pages.append(gpPrintPage(book, options, i))
-  return pages
+  const music = document.createDocumentFragment()
+  for (let i = 0; i < book.pages.length; ++i) {
+    const page = gpPrintPage(book, options, i)
+    // The paper rectangle and the %TRACKS% footer are independent of
+    // barline height and the name policy on each system.
+    expect(page.querySelector('[data-page-text="footer"]').textContent)
+      .toBe(ensemble ? 'Acoustic · Second' : fullName)
+    music.append(...page.querySelectorAll('[data-first-bar]'))
+  }
+  expect([...music.children].map(system => system.dataset.firstBar)).toEqual(['1', '2'])
+  return music
 }
 
 for (const render of [display, print]) {

@@ -855,6 +855,42 @@ let test_what_another_workspace_says () =
          (List.assoc gone (standing "bob") = Old.Folder_missing))
 ;;
 
+let test_a_downgraded_workspace_still_uses_the_old_volume () =
+  let keeper_name = "alice" in
+  let volume = work keeper_name in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ])
+    (fun ~base_path ~other ~gone:_ machine ->
+       let copy = own ~base_path:other keeper_name in
+       machine.volumes <- [ volume; copy ];
+       machine.claimed <- [ other ];
+       machine.left <- [ other ];
+       note ~base_path:other ~keeper_name copy;
+       Alcotest.check names "the copy let the old volume go" [ volume ]
+         (choosable (read ~base_path machine));
+       (* The first version updates only the primary file after using the old volume. *)
+       Fs_compat.save_file (Record.path ~base_path:other ~keeper_name)
+         (Printf.sprintf
+            {|{"workspace":%S,"used":{"volume":%S,"keeper_created_at":%S},"removal":"settled","leftovers":[]}|}
+            (Record.workspace_of ~base_path:other) volume created_at);
+       let selected =
+         Option.bind (ok (Record.load ~base_path:other ~keeper_name)) (fun record ->
+           Option.map (fun used -> used.Record.volume) record.Record.used)
+       in
+       Alcotest.(check (option string)) "boot still recovers the copy" (Some copy) selected;
+       let listing = read ~base_path machine in
+       let row =
+         List.find
+           (fun row -> String.equal row.Removal.old.Old.volume volume)
+           listing.Removal.volumes
+       in
+       Alcotest.(check bool) "the other workspace uses the old volume" true
+         (List.assoc_opt other row.Removal.old.Old.workspaces = Some Old.Uses_it);
+       Alcotest.check names "the old volume is no longer offered" [] (choosable listing);
+       Alcotest.check outcomes "deletion holds the old volume" [ volume, "held" ]
+         (delete ~base_path machine [ volume ]);
+       Alcotest.check names "no removal command" [] machine.deleted)
+;;
+
 let test_an_old_path_pointing_here () =
   let keeper_name = "alice" in
   let volume = work keeper_name and build = build keeper_name in
@@ -1086,6 +1122,8 @@ let () =
             test_a_keeper_here_may_start_on_it
         ; Alcotest.test_case "what another workspace says" `Quick
             test_what_another_workspace_says
+        ; Alcotest.test_case "a downgraded workspace still uses the old volume" `Quick
+            test_a_downgraded_workspace_still_uses_the_old_volume
         ; Alcotest.test_case "an old path pointing at this workspace" `Quick
             test_an_old_path_pointing_here
         ; Alcotest.test_case "a departure cannot override an unreadable return" `Quick

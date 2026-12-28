@@ -103,6 +103,12 @@ val load : base_path:string -> keeper_name:string -> (t option, string) result
     leftover. In a copy of another folder it had none here, and stays on the one
     used meanwhile. *)
 
+val load_with_primary_volume :
+  base_path:string -> keeper_name:string -> (t option * string option, string) result
+(** The result of {!load} and the volume in the primary file's [used] field,
+    read from the same primary snapshot. A downgraded workspace may still use
+    that volume when [load] recovers a different selection from [.kept]. *)
+
 val require_current :
   base_path:string -> keeper_name:string -> expected:t option -> (unit, string) result
 (** Recheck the decision after an external command, before acting on a

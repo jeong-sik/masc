@@ -50,10 +50,11 @@ let load_seen ~base_path ~keeper_name =
 ;;
 
 let standing_of_other ~keeper_name ~volume path =
-  match Record.load ~base_path:path ~keeper_name with
-  | Ok (Some { Record.used = Some used; _ }) when String.equal used.Record.volume volume ->
+  match Record.load_with_primary_volume ~base_path:path ~keeper_name with
+  | Ok (_, Some primary_volume) when String.equal primary_volume volume -> Old.Uses_it
+  | Ok (Some { Record.used = Some used; _ }, _) when String.equal used.Record.volume volume ->
     Old.Uses_it
-  | Ok (Some _ | None) -> Old.Not_answered
+  | Ok _ -> Old.Not_answered
   | Error detail -> Old.Unverified detail
 ;;
 

@@ -526,7 +526,7 @@ let read_file path =
         | Error detail -> unreadable detail))
 ;;
 
-let load ~base_path ~keeper_name =
+let load_with_primary_volume ~base_path ~keeper_name =
   let open Result.Syntax in
   let primary = path ~base_path ~keeper_name in
   let* written = read_file primary in
@@ -549,16 +549,23 @@ let load ~base_path ~keeper_name =
     in
     let* () = absent (kept_path ~base_path ~keeper_name) in
     let+ () = absent primary in
-    None
-  | Some (record, false) -> Ok (Some record)
-  | Some (written, true) ->
-    let* kept = read_file (kept_path ~base_path ~keeper_name) in
-    (* A folder that was copied brought the other one's [kept] along. *)
-    (match of_this_folder ~base_path (Option.map fst kept) with
-     | None -> Ok (Some written)
-     | Some kept ->
-       let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
-       Some (after_first_version ~legacy_work ~kept written))
+    None, None
+  | Some (written, first_version) ->
+    let primary_volume = Option.map (fun used -> used.volume) written.used in
+    if not first_version
+    then Ok (Some written, primary_volume)
+    else (
+      let* kept = read_file (kept_path ~base_path ~keeper_name) in
+      (* A folder that was copied brought the other one's [kept] along. *)
+      match of_this_folder ~base_path (Option.map fst kept) with
+      | None -> Ok (Some written, primary_volume)
+      | Some kept ->
+        let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
+        Some (after_first_version ~legacy_work ~kept written), primary_volume)
+;;
+
+let load ~base_path ~keeper_name =
+  Result.map fst (load_with_primary_volume ~base_path ~keeper_name)
 ;;
 
 let store ~base_path ~keeper_name record =

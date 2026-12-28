@@ -217,6 +217,70 @@ it('keeps the written tonic and recounts against the hand-built scale after a no
   expect(fail).not.toHaveBeenCalled()
 })
 
+it('keeps focus on a suggestion but writes the new pitch and fingering at the current destination', () => {
+  const archive = open(String.raw`\track "Lead" \instrument 25 :4 0.1 r r r | :4 0.6 r r r | :1 r`)
+  archive.edit(setChord({ ...at, bar: 1 }, { name: 'C' }))
+  archive.edit(setChord({ ...at, bar: 2 }, { name: 'D' }))
+  const { host, update, field, apply, fail } = mount(archive)
+  document.body.append(host)
+  onTestFinished(() => host.remove())
+  update(at)
+  const hear = host.querySelector('[data-idea=land]')
+  const insert = host.querySelector('[data-insert-idea=land]')
+  const first = Number(hear.dataset.pitch)
+  insert.focus()
+  expect(document.activeElement).toBe(insert)
+  update({ ...at, bar: 1 })
+  expect(document.activeElement).toBe(insert)
+  expect(host.querySelector('[data-idea=land]')).toBe(hear)
+  const pitch = Number(hear.dataset.pitch)
+  expect(pitch).not.toBe(first)
+  expect(field('next').textContent).toBe('3마디 첫 음')
+  const [, string, fret] = insert.title.match(/(\d+)번 줄 (\d+)프렛/)
+  field('genre').value = 'funk'
+  field('genre').dispatchEvent(new Event('change'))
+  expect(host.querySelector('[data-insert-idea=land]')).toBe(insert)
+  expect(field('draft').textContent).toContain('펑크')
+  expect(apply).not.toHaveBeenCalled()
+  insert.click()
+  expect(fail).not.toHaveBeenCalled()
+  expect(apply).toHaveBeenCalledOnce()
+  const copy = open(archive.current.bytes)
+  const played = midiSourcePattern(importMidiSource(copy.performance().bytes)).notes
+  expect(played.map(n => [n.start, n.pitch])).toEqual([[0, 64], [3840, 40], [7680, pitch]])
+  const staff = copy.current.score.tracks[0].staves[0]
+  const note = staff.bars[2].voices[0].beats[0].notes[0]
+  expect(note.fret).toBe(Number(fret))
+  expect(staff.tuning.length + 1 - note.string).toBe(Number(string))
+  archive.undo()
+  expect(archive.current.score.tracks[0].staves[0].bars[2].voices[0].beats[0].notes).toHaveLength(0)
+})
+
+it('retains the staged scale and its control until the musician changes the tonic or passage', () => {
+  const archive = open(String.raw`\track "Line" \instrument 25 :4 0.1 3.1 r r | :4 0.1 3.1 r r`)
+  const { update, field, apply } = mount(archive)
+  update(at)
+  const select = field('candidates')
+  expect(select.hidden).toBe(false)
+  const option = select.options[2]
+  select.value = option.value
+  select.dispatchEvent(new Event('change'))
+  const scale = field('scale').value
+  update({ ...at, beat: 1 })
+  expect(select.options[2]).toBe(option)
+  expect(select.value).toBe(option.value)
+  expect(field('scale').value).toBe(scale)
+  field('tonic').value = 'C'
+  field('tonic').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(select.value).toBe('')
+  select.value = option.value
+  select.dispatchEvent(new Event('change'))
+  update({ ...at, bar: 1 })
+  expect(select.options[2]).toBe(option)
+  expect(select.value).toBe('')
+  expect(apply).not.toHaveBeenCalled()
+})
+
 it('keeps an idea out of the next beat of this measure, even for a single beat at the end of a project', () => {
   const archive = open(':4 0.1 r r r')
   const pos = { ...pair, anchorBeat: 0 }

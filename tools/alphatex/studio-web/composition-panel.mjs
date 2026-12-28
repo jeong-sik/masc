@@ -348,8 +348,13 @@ export function compositionPanel(host, actions) {
     drawNeck(instrument, displayed, pitches, suggested)
   }
 
-  form.oninput = () => { pending = formKey }
+  form.oninput = event => {
+    pending = formKey
+    if (event.target === ui.tonic || event.target === ui.scale) ui.candidates.value = ''
+  }
   function stage(candidate) {
+    if (ui.candidates.value && candidate !== analysis.current.candidates[Number(ui.candidates.value)])
+      ui.candidates.value = ''
     ui.tonic.value = candidate.tonic
     selectScale(ui.scale, candidate.scale)
     pending = formKey

@@ -2,7 +2,7 @@
 // only process allowed to advance the temporary station.
 const assert = require("node:assert/strict");
 const readline = require("node:readline");
-const { examinePicture, mixLayers, checkScreenLinks } = require("./radio_compositor.cjs");
+const { assertBlank, examinePicture, mixLayers, checkScreenLinks } = require("./radio_compositor.cjs");
 
 // Build the reference colours once. The poll itself must be synchronous:
 // a promise is truthy even when it will resolve to false.
@@ -238,12 +238,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     // is kept and recovery needs neither the console nor a manual reconnect.
     failure = 503;
     await output.waitForSelector("#notice:visible");
-    assert.equal(await output.getAttribute("#picture", "aria-label"), null);
-    assert.equal(await output.evaluate(() => {
-      const c = document.getElementById("picture");
-      const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-      return data.some((v, i) => i % 4 !== 3 && v);
-    }), false);
+    await assertBlank(output.locator("#picture"));
     await advance("next");
     failure = null;
     await picture(output, "picture", "vinyl", "다음 정류장, 바다");

@@ -8,6 +8,9 @@ function examinePicture() {
   sample.height = 90;
   const pen = sample.getContext("2d", { willReadFrequently: true });
   window.examinePicture = canvas => {
+    // The same sampler sees alternating preview and receiver frames. A
+    // transparent source must not inherit light from the preceding sample.
+    pen.clearRect(0, 0, sample.width, sample.height);
     pen.drawImage(canvas, 0, 0, sample.width, sample.height);
     const pixels = pen.getImageData(0, 0, sample.width, sample.height).data;
     const lit = (top, end) => {
@@ -19,6 +22,15 @@ function examinePicture() {
     };
     return [lit(0, 16) && "logo", lit(20, 49) && "wave", lit(55, 88) && "captions"].filter(Boolean).join(",");
   };
+}
+
+async function assertBlank(canvas) {
+  const lit = await canvas.evaluate(c => {
+    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    return data.some((value, i) => i % 4 !== 3 && value !== 0);
+  });
+  assert.equal(lit, false, "A cleared canvas still contains lit pixels");
+  assert.equal(await canvas.getAttribute("aria-label"), null);
 }
 
 async function picture(page, id, expected) {
@@ -83,7 +95,7 @@ async function mixLayers({ desk, page, capture, received, track }) {
   await toggle("background");
   await preview("logo");
   await toggle("logo");
-  await preview("");
+  await assertBlank(page.locator("#preview"));
   assert(await page.isVisible("#empty-layers"));
   assert(await page.isDisabled("#record"));
   assert(await page.isDisabled("#take"));
@@ -213,4 +225,4 @@ async function checkScreenLinks({ desk, origin, reads, preparePictures }) {
   }
 }
 
-module.exports = { examinePicture, mixLayers, checkScreenLinks };
+module.exports = { assertBlank, examinePicture, mixLayers, checkScreenLinks };

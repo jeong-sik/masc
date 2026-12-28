@@ -161,7 +161,10 @@
 .ms-gp-main [data-send-parts] summary { cursor:pointer; font-weight:600 }
 .ms-gp-main [data-send-parts] label { display:flex; gap:7px; min-height:32px; overflow-wrap:anywhere; cursor:pointer }
 .ms-gp-main [data-send-parts] input { width:auto; flex-shrink:0 }
+.ms-gp-main [data-copy-master] { border-top:1px solid var(--line-2); margin-block:6px; padding-top:6px }
 .ms-gp-main [data-receive-parts] label { margin-block:5px }
+.ms-gp-main [data-receive-parts] input[type=checkbox] { width:auto; flex-shrink:0 }
+.ms-gp-main [data-receive-times] { width:5rem; max-width:100% }
 .ms-gp-main [data-passage=exchange] output.is-error { color:var(--err-fg) }
 .ms-gp-main [data-passage=exchange] output:empty { display:none }
 .ms-gp-main [data-passage=exchange] button { white-space:normal; height:auto; min-height:36px }

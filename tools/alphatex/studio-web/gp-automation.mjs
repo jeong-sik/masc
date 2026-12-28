@@ -1,7 +1,7 @@
 import { byTime, fromGpifPoints, gpifPosition, stepped, stripAt, writtenBars } from '../score-mix.mjs'
 import { editMix } from './gp-mix-edit.mjs'
 import { editSound, initialSound, soundPoints } from './gp-sound-change.mjs'
-import { setAutomation, tempoAt } from './gp-measures.mjs'
+import { setAutomation, readTempo } from './gp-measures.mjs'
 import { children, field, one, textOf } from './gp-tree.mjs'
 import { instrumentName } from './instruments.mjs'
 
@@ -9,7 +9,7 @@ export const laneNames = { volume: '음량', pan: '좌우', sound: '악기', tem
 
 const same = (a, b) => byTime(a,b) === 0
 const time = node => ({ bar: Number(textOf(node, 'Bar')), position: Number(textOf(node, 'Position')) })
-function tempoNodes(tree) {
+export function tempoNodes(tree) {
   const group = one(one(tree.root, 'MasterTrack'), 'Automations')
   return children(group, 'Automation').filter(node => textOf(node, 'Type') === 'Tempo')
 }
@@ -17,7 +17,7 @@ function tempoNodes(tree) {
 function tempos(tree, engine) {
   return tempoNodes(tree).map(node => {
     const { bar, position } = time(node)
-    const { bpm, linear, unit } = tempoAt(tree, bar, position)
+    const { bpm, linear, unit } = readTempo(node)
     const factor = engine.model.Automation.buildTempoAutomation(false, 0, 1, Number(unit)).value
     const value = Number(bpm) * factor
     if (!bpm || !Number.isFinite(value) || value <= 0 || !Number.isFinite(position) || position < 0 || position >= 1

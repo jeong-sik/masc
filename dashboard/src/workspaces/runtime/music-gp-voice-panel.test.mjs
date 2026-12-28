@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { voiceExchange } from '../../../../tools/alphatex/studio-web/gp-voice-panel.mjs'
 import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
-import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { setAutomation, setBeatText, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { readPassage, writePassage } from '../../../../tools/alphatex/studio-web/gp-voice-exchange.mjs'
 
 const deps = { engine, zip }
@@ -36,6 +36,75 @@ function mount(archive, writeText = vi.fn().mockResolvedValue(undefined)) {
   return { box, action, field, paste, writeText, readText, commit, output: () => box.querySelector('output'),
     select(next) { pos = next; draw(box) } }
 }
+
+it('sends and accepts the section and tempo separately, then applies two copies in one edit', async () => {
+  const source = guitar(':1 0.1')
+  source.edit(setMeasure(at, { section: 'Refrain', label: 'A' }))
+  source.edit(setAutomation(at, 'Tempo', 0, 75, false, '2'))
+  const sender = mount(source)
+  const send = key => sender.box.querySelector('[data-copy-' + key + ']')
+  send('all').click()
+  await sender.action('parts').onclick()
+  const first = sender.writeText.mock.calls[0][0]
+  expect(JSON.parse(first)).toMatchObject({ sections: null, tempo: null })
+  expect(first).not.toContain('Refrain')
+  send('tempo').click()
+  await sender.action('parts').onclick()
+  const tempo = JSON.parse(sender.writeText.mock.calls[1][0])
+  expect(tempo.sections).toBeNull()
+  expect(tempo.tempo[0].points[0].bpm).toBe(75)
+  send('sections').click()
+  await sender.action('parts').onclick()
+  const text = sender.writeText.mock.calls[2][0]
+  const target = guitar(':1 r | r | r')
+  const before = target.current
+  const receiver = mount(target)
+  const receive = name => receiver.box.querySelector('[data-receive-' + name + ']')
+  const review = () => receiver.action('review').click()
+  const apply = receiver.action('apply')
+  receiver.paste(text)
+  review()
+  expect(apply.disabled, receiver.output().textContent).toBe(false)
+  expect(receive('sections').checked).toBe(false)
+  expect(receive('tempo').checked).toBe(false)
+  expect(receive('times').valueAsNumber).toBe(1)
+  receive('sections').click()
+  expect(apply.disabled).toBe(true)
+  receive('tempo').click()
+  receive('times').value = '2'
+  receive('times').dispatchEvent(new Event('input'))
+  review()
+  expect(receiver.output().textContent).toMatch(/1–2마디.*2회/)
+  expect(receiver.output().textContent).toContain('3마디에서 원래 빠르기 복원')
+  expect(target.current).toBe(before)
+  receive('tempo').checked = false
+  apply.click()
+  expect(target.current).toBe(before)
+  expect(apply.disabled).toBe(true)
+  receive('tempo').click()
+  review()
+  receive('times').value = '3'
+  apply.click()
+  expect(target.current).toBe(before)
+  receive('times').value = '2'
+  review()
+  expect(apply.disabled, receiver.output().textContent).toBe(false)
+  apply.click()
+  expect(receiver.commit).toHaveBeenCalledOnce()
+  const copy = openGpArchive(target.current.bytes, deps)
+  const printed = copy.current.score.masterBars
+  expect(printed.map(bar => bar.section?.text)).toEqual(['Refrain', 'Refrain', undefined])
+  expect(printed.map(bar => bar.tempoAutomations[0].value)).toEqual([75, 75, before.score.tempo])
+  expect(copy.current.score.tracks[0].staves[0].bars.map(bar => bar.voices[0].beats[0].notes.length))
+    .toEqual([1, 1, 0])
+  target.undo()
+  expect(target.canUndo).toBe(false)
+  expect(target.current.bytes).toEqual(before.bytes)
+  receiver.paste(first)
+  review()
+  expect(receive('sections')).toBeNull()
+  expect(receive('tempo')).toBeNull()
+})
 
 it('allows an explicit track assignment, invalidates a stale mapping and applies both voices only once', async () => {
   const pair = (a, b) => openGpArchive('\\track "Local A" \\instrument 25 :1 ' + a +

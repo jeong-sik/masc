@@ -212,13 +212,34 @@ grep -rnE \
 찾습니다. 기억을 제안한 Keeper는 `proposals` 대신 `supportingKeepers`에 있습니다. `indexCount`와 `digest`의
 `sha256`, `canonicalCount`, `artifactCount`, `resourceCount`도 없어집니다.
 
-**GraphQL `verificationRuns`가 없어지고, Task마다 자기 `verificationRuns(first:, after:)`가 생깁니다**
-(#64016). 전에는 모든 Task의 검증기 실행이 한꺼번에 나와서 `taskId`로 골라야 했습니다. 이제 그 Task의
-실행만 새것부터 나옵니다. 실행의 `producer`, `authorityKind`, `startedAt`, `elapsedSeconds`, `tools`와
-`VerificationOutcomeInfrastructureUnavailable`의 `stage`도 없어집니다. 관리자는 이것을 `laneRun(runId:)`에서
-읽습니다. `runId`에는 `verificationId`를 보냅니다.
+**검증기 실행은 해당 Task에서 읽습니다** (#64016).
+`Query.verificationRuns`가 없어집니다. `Task.verificationRuns(first:, after:)`는
+그 Task의 실행만 최신순으로 돌려줍니다. `null`이면 응답의 `errors`를 확인합니다.
+목록을 읽었고 이번 페이지에 실행이 없으면 `edges`가 빈 배열입니다.
+
+관리자는 `edges[].node.verificationId`를 `laneRun(runId:)`에 넘겨 상세 기록을 읽습니다.
+`__typename`이 `LaneRunDetailNotFound`이면 찾지 못한 실행입니다.
+`LaneRunDetailAmbiguous`이면 같은 ID에 여러 실행이 있어 구분할 수 없습니다.
+`LaneRunDetailFound`이면 `run.runKind`가 `TASK_VERIFICATION`이고
+`run.subjectId`가 해당 Task의 ID인지 확인합니다. `inputJson`과 `outputJson`은 JSON 문자열입니다.
+
+| 실행 목록에서 사라지는 필드 | 상세 기록에서 읽는 위치 |
+|---|---|
+| `startedAt`, `VerificationRunCompleted.elapsedSeconds` | `run.startedAt`, `run.elapsedSeconds` |
+| `producer`, `authorityKind` | `inputJson`을 해석한 뒤 `payload.producer`, `payload.authority_kind` |
+| `VerificationRunCompleted.tools` | 완료된 실행의 `outputJson`을 해석한 뒤 `tools` |
+| `VerificationOutcomeInfrastructureUnavailable.stage` | 인프라 문제로 검증하지 못한 경우에만 `outputJson`을 해석한 뒤 `stage` |
+
+실행 중에는 `run.elapsedSeconds`와 `outputJson`이 `null`입니다.
+도구별로 `tool_name`, `output_excerpt`, `output_truncated`, `duration_ms`, `finished_at`을 읽습니다.
+기존 도구의 `inputJson`은 `input`으로 바뀝니다. 이미 JSON 값이므로 다시 해석하지 않습니다.
+JSON 안에서 열거형을 비교하던 코드는 소문자 문자열을 읽도록 바꿉니다.
+예를 들어 `authority_kind`는 `human_operator` 또는 `system_llm_agent`입니다.
+`disposition`은 `completed`, `deferred`, `failed` 중 하나이고
+`stage`는 `review_preparation` 또는 `lookup_surface`입니다.
 
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
+이 수치는 #62929 한 건의 집계입니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.
 위 명령에 `/graphql`이 나온 앱은 두 버전의 스키마를 비교해 사용하는 필드가 남는지 확인합니다.
 

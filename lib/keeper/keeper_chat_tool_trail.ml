@@ -315,7 +315,7 @@ let nested_subject_keys = [ "identity"; "reference"; "arguments"; "args" ]
    an identity, the word means the one thing. *)
 let nested_first_keys = [ "name" ]
 
-let subject_of_assoc ~redact_text fields =
+let subject_of_assoc ~format_subject fields =
   let direct =
     List.find_map
       (fun key -> Option.bind (List.assoc_opt key fields) value_text)
@@ -334,7 +334,7 @@ let subject_of_assoc ~redact_text fields =
       nested_subject_keys
   in
   match (match direct with Some _ as found -> found | None -> nested ()) with
-  | Some subject -> Some (shorten ~redact_text subject)
+  | Some subject -> Some (format_subject subject)
   | None ->
     (* Fields that carry no text are dropped first, so a blank value cannot
        become a name by riding along inside the object: [{"file_path":"   "}]
@@ -343,26 +343,30 @@ let subject_of_assoc ~redact_text fields =
        List.filter (fun (_, value) -> Option.is_some (value_text value)) fields
      with
      | [] -> None
-     | named -> Option.map (shorten ~redact_text) (value_text (`Assoc named)))
+     | named -> Option.map format_subject (value_text (`Assoc named)))
 ;;
 
-let tool_subject ~redact_text ~args =
+let subject_from_args ~format_subject ~args =
   let trimmed = String.trim args in
   if String.equal trimmed ""
   then None
   else (
     match Yojson.Safe.from_string trimmed with
-    | `Assoc fields -> subject_of_assoc ~redact_text fields
+    | `Assoc fields -> subject_of_assoc ~format_subject fields
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `List _ | `Null ->
       (* A tool whose whole argument is one scalar or array has no key to pick,
          so the argument is its own subject. Spelled out rather than left to a
          catch-all: a new Yojson variant should stop the build, not silently
          land here. *)
-      Some (shorten ~redact_text trimmed)
+      Some (format_subject trimmed)
     | exception Yojson.Json_error _ ->
       (* Arguments still streaming in, or a provider that does not send JSON.
          The fragment names the call better than nothing does. *)
-      Some (shorten ~redact_text trimmed))
+      Some (format_subject trimmed))
+;;
+
+let tool_subject ~redact_text ~args =
+  subject_from_args ~format_subject:(shorten ~redact_text) ~args
 ;;
 
 (* --- Rendering ------------------------------------------------------------ *)
@@ -432,7 +436,12 @@ let cut_calls t =
     (fun call ->
        match call.execution_id with
        | None when not call.run_ended ->
-         Some { tool = call.view.name; subject = call_subject call.view }
+         let subject =
+           subject_from_args
+             ~format_subject:Observability_redact.redact_text
+             ~args:(args_text call.view)
+         in
+         Some { tool = call.view.name; subject }
        | None | Some _ -> None)
     (calls t)
 ;;

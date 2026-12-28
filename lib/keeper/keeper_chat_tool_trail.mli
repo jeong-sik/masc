@@ -55,8 +55,9 @@ val executed_calls : t -> Keeper_chat_types.tool_call list
 type cut_call =
   { tool : string
   ; subject : string option
-      (** Its {!tool_subject}, redacted as in {!label}. [None] when its
-          arguments name nothing, or had not arrived. *)
+      (** The argument selected as in {!tool_subject}, redacted as in {!label}
+          without display shortening or whitespace collapsing. [None] when
+          its arguments name nothing, or had not arrived. *)
   }
 
 val cut_calls : t -> cut_call list

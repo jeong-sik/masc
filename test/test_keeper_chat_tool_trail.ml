@@ -453,6 +453,10 @@ let test_the_calls_that_the_end_of_the_process_cut () =
       }
   in
   let push = "Execute", Some "git push origin main" in
+  let multiline =
+    "cd /srv/work/keeper-project && git push origin fix/cut-calls-reach-the-next-run\n"
+    ^ "tail -3 /tmp/deploy.log"
+  in
   List.iter
     (fun (name, events, expected) ->
        Alcotest.(check (list (pair string (option string)))) name expected
@@ -463,6 +467,9 @@ let test_the_calls_that_the_end_of_the_process_cut () =
       , [ [ started "run-1" ]; opened "c1" "git status"; [ result "c1" ]
         ; opened "c2" "git push origin main" ]
       , [ push ] )
+    ; ( "a long command retains the operation and line breaks"
+      , [ [ started "run-1" ]; opened "c1" multiline ]
+      , [ "Execute", Some multiline ] )
     ; ( "a call whose arguments had not arrived"
       , [ [ started "run-1"; tool_start "c1" "Execute" ] ]
       , [ "Execute", None ] )

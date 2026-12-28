@@ -874,6 +874,12 @@ let () =
         station "only the author can retry and the editor can recover an unread revision" Radio_revision_cases.resubmit;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
+      "presenter submissions", [
+        case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
+          let original = using state Radio_submission_cases.first in
+          using state (Radio_submission_cases.reconnect original));
+        station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
+        station "an introduction sent back for edits must be revised" Radio_submission_cases.returned ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
@@ -904,6 +910,12 @@ let () =
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
+        case "a late handoff keeps the invitation for another attempt" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.postpone in
+          using state (Radio_studio_cases.publish answer));
+        case "a failed withdrawal keeps the invitation and the approved answer" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.refuse_withdrawal in
+          using state (Radio_studio_cases.withdraw answer));
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "approved reading", [

@@ -18,6 +18,7 @@
   masc.otoml_strings
   masc.radio_asks_laws
   masc.radio_catalog_laws
+  masc.radio_credits_laws
   masc.radio_notes_laws
   masc.radio_recording
   masc.radio_reports
@@ -25,6 +26,7 @@
   masc.radio_station
   masc.radio_store
   masc.result_list
+  mtime
   otoml
   uri
   yojson))

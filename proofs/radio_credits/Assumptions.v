@@ -1,0 +1,9 @@
+From MascRadioCredits Require Import RadioCreditsLaws.
+
+Print Assumptions each_identifier_matches_the_attribution.
+Print Assumptions two_different_performers_prevent_attribution.
+Print Assumptions a_named_work_requires_both_agreements.
+Print Assumptions multiple_links_supply_no_article.
+Print Assumptions only_a_complete_list_can_be_published.
+Print Assumptions an_empty_or_last_page_never_restarts_the_search.
+Print Assumptions a_secondary_release_is_not_a_studio_album.

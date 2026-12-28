@@ -3,6 +3,7 @@ import { chordSuffixes, fretsOf, readChord, scaleNames, scaleOf, tonics } from '
 import { pitchName } from './piano-roll.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordBoard } from './chord-board.mjs'
+import { selectScale } from './scale-finder-panel.mjs'
 
 function option(value, text = value) {
   const node = document.createElement('option')
@@ -307,7 +308,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
       scale = null
       scaleStart = '1'
       ui.first.replaceChildren(...Array.from({ length: Math.max(1, frets - capo) }, (_, i) => option(i + 1)))
-      ui.family.value = section?.scale ?? 'major'
+      selectScale(ui.family, section?.scale ?? 'major')
       mode(false)
       configure(section?.chord ?? section?.tonic ?? 'C')
       candidates()

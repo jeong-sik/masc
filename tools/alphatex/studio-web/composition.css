@@ -42,6 +42,67 @@
 .ms-harmony [data-compose=notice] {color: var(--warn-fg)}
 .ms-harmony [data-compose=scaleNotes] {font-family: var(--font-mono, monospace); color: var(--fg-3)}
 .ms-harmony form label {min-width: 0; max-width: 100%}
+.ms-harmony form select {min-width: 0; max-width: 100%}
+.ms-scale-finder {
+  min-width: 0;
+  border: 1px solid var(--line-1);
+  border-radius: 4px;
+  background: var(--bg-2);
+}
+.music-studio .ms-scale-finder > summary {
+  display: list-item;
+  padding-inline: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+}
+.ms-finder-body {
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--line-1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.ms-finder-body label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+}
+.ms-finder-body :is(input, select) {width: 100%; min-width: 0}
+.ms-finder-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 6px 12px;
+}
+.ms-scale-steps {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 3px;
+}
+.music-studio .ms-scale-steps button {
+  padding-inline: 2px;
+  min-width: 0;
+  min-height: 32px;
+  font-variant-numeric: tabular-nums;
+}
+.music-studio .ms-scale-steps button[aria-pressed=true] {
+  color: var(--brass-1);
+  border-color: currentColor;
+  background-color: color-mix(in srgb, var(--brass-1) 9%, var(--bg-1));
+}
+.ms-finder-actions {display: flex; flex-wrap: wrap; gap: 5px}
+.ms-finder-body output {font-weight: 600; color: var(--fg-1)}
+.ms-finder-body [data-find=notice]:empty {display: none}
+@container music-composition (max-width: 780px) {
+  .ms-scale-steps {grid-template-columns: repeat(6, minmax(0, 1fr))}
+}
+@container music-composition (max-width: 390px) {
+  .ms-scale-steps {grid-template-columns: repeat(4, minmax(0, 1fr))}
+  .ms-finder-body > label {grid-template-columns: minmax(0, 1fr); gap: 3px}
+  .ms-harmony form label {display: grid; grid-template-columns: auto minmax(0, 1fr)}
+}
 .ms-composition-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(15.5rem, 23%);

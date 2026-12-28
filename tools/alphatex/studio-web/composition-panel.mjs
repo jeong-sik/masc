@@ -1,5 +1,6 @@
 import { makeOption } from './gp-option.mjs'
-import { checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
+import { avoidTones, checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
+import { scaleFinder, selectScale } from './scale-finder-panel.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
 import { continuation, questionFor, topics } from './composition-conversation.mjs'
@@ -133,6 +134,7 @@ export function compositionPanel(host, actions) {
         <button type="button" data-compose="reset">지정 해제</button>
         <span role="status" data-compose="notice"></span>
       </form>
+      <details class="ms-scale-finder" data-compose="find"></details>
       <div class="ms-composition-grid">
         <section class="ms-neck">
           <header>
@@ -191,6 +193,15 @@ export function compositionPanel(host, actions) {
   ui.genre.append(...Array.from(styles, ([value, { name }]) => makeOption(name, value)))
   ui.topic.append(...Array.from(topics, ([value, { label }]) => makeOption(label, value)))
   ui.ask.hidden = !actions.ask
+  const finder = scaleFinder(ui.find, {
+    audition: actions.listenScale, stop: actions.stopSample, change: draw,
+    stage(scale) {
+      ui.find.open = false
+      stage(scale)
+      draw()
+      ui.apply.focus()
+    },
+  })
 
   function setWriting(enabled) {
     writing = enabled
@@ -304,7 +315,7 @@ export function compositionPanel(host, actions) {
     if (pending !== formKey) {
       pending = undefined
       ui.tonic.value = scale?.tonic ?? ''
-      ui.scale.value = scale?.scale ?? ''
+      selectScale(ui.scale, scale?.scale ?? '')
       ui.chord.value = selected?.chord ?? ''
       ui.label.value = selected?.label ?? ''
       ui.notice.textContent = canSetSection === false ? 'Studio 사본에서 구간을 지정할 수 있어요.'
@@ -314,7 +325,7 @@ export function compositionPanel(host, actions) {
     if (!ui.candidates.hidden) ui.candidates.replaceChildren(makeOption('음계 후보 ' + candidates.length + '개', ''),
       ...candidates.map((item, index) => makeOption(item.tonic + ' ' + item.scale, String(index))))
     ui.passage.textContent = state.selectionLabel ? passage(editRange) + ' 전체에 지정' : passage(pending ? editRange : range)
-    const editable = !busy && canSetSection !== false
+    const editable = !busy && !ui.find.open && canSetSection !== false
     for (const field of form.elements) field.disabled = !editable
     ui.reset.disabled = !editable || !original.length && !state.mixedSelection
   }
@@ -336,10 +347,12 @@ export function compositionPanel(host, actions) {
     analysis = composition({ ...state, fingers }, ui.genre.value, evidence)
     const { current, target, borrowed } = analysis
     drawForm()
-    if (!target) ahead = false
-    const displayed = ahead ? target : current
-    const writable = mayWrite(state, ahead)
-    const from = !ahead ? '' : borrowed ? '다음 마디 · 앞 음계로 제안 · ' : '다음 마디 · '
+    const preview = finder.update(state, current.scale)
+    if (!target || ui.find.open) ahead = false
+    const displayed = preview ? { ...current, selected: null, scaleSource: 'candidate',
+      scale: preview, tensions: avoidTones(preview, current.chord) } : ahead ? target : current
+    const writable = !ui.find.open && mayWrite(state, ahead)
+    const from = preview ? '음계 미리보기 · ' : !ahead ? '' : borrowed ? '다음 마디 · 앞 음계로 제안 · ' : '다음 마디 · '
     ui.detected.textContent = from + scaleText(displayed) + ' · ' + chordText(displayed)
     ui.scaleNotes.textContent = displayed.scale?.notes.map(n => n.name).join(' ') ?? ''
     ui.capo.textContent = instrument.capo ? '카포 ' + instrument.capo + ' · 상대 프렛' : ''
@@ -347,7 +360,7 @@ export function compositionPanel(host, actions) {
     ui.source.textContent = [(ahead ? state.repeatedNext : state.repeatedHere) && repeatNotice,
       ...(displayed.written?.notices ?? [])].filter(Boolean).join(' · ')
     ui.source.hidden = !ui.source.textContent
-    ui.ahead.disabled = busy || !target
+    ui.ahead.disabled = busy || ui.find.open || !target
     ui.ahead.setAttribute('aria-pressed', String(ahead))
     ui.ask.disabled = busy
     ui.audition.disabled = busy
@@ -364,13 +377,14 @@ export function compositionPanel(host, actions) {
   }
 
   form.oninput = () => { pending = formKey }
-  ui.candidates.onchange = () => {
-    if (!ui.candidates.value) return
-    const candidate = analysis.current.candidates[Number(ui.candidates.value)]
+  function stage(candidate) {
     ui.tonic.value = candidate.tonic
-    ui.scale.value = candidate.scale
+    selectScale(ui.scale, candidate.scale)
     pending = formKey
     ui.notice.textContent = '구간에 지정하면 지판에 반영됩니다.'
+  }
+  ui.candidates.onchange = () => {
+    if (ui.candidates.value) stage(analysis.current.candidates[Number(ui.candidates.value)])
   }
   form.onsubmit = event => {
     event.preventDefault()
@@ -396,7 +410,7 @@ export function compositionPanel(host, actions) {
   ui.ask.onclick = () => { if (state && !state.busy && actions.ask) actions.ask(ui.draft.textContent) }
   panel.ontoggle = () => {
     if (panel.open) draw()
-    else { ahead = false; setWriting(false); actions.stopSample(); compare(null) }
+    else { ahead = false; setWriting(false); finder.clear(); actions.stopSample(); compare(null) }
   }
 
   function update(next) {
@@ -405,6 +419,7 @@ export function compositionPanel(host, actions) {
     panel.hidden = !state
     if (!state || !previous || state.song.id !== previous.song.id || state.track.id !== previous.track.id) {
       if (previous) actions.stopSample()
+      finder.clear()
       setWriting(false)
       ahead = false
       pending = undefined
@@ -424,5 +439,5 @@ export function compositionPanel(host, actions) {
     const span = analysis?.current.sounding
     if (!span || tick < span.startTick || tick >= span.endTick) draw()
   }
-  return { update, position, expand() { panel.open = true }, destroy() { state = null; compare(null); panel.remove() } }
+  return { update, position, expand() { panel.open = true }, destroy() { state = null; finder.clear(); compare(null); panel.remove() } }
 }

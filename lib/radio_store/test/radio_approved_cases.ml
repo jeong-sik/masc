@@ -122,13 +122,20 @@ let closing db =
   | Answers _ | Reads _ -> Alcotest.fail "missing presenter"
 
 let replaced db =
-  recording (Queue.presenter ~thread ()) db (fun ~folder _service station capture ->
+  recording (Queue.presenter ~thread ()) db (fun ~folder service station capture ->
     let take = spoken capture in
     let file = match recordings folder with
       | [ one ] -> one
       | _ -> Alcotest.fail "expected one measured file" in
     ok (Voice.save ~folder file "damaged");
     withhold "the measured file was replaced" take (front db);
+    let calls = !(service.calls) in
+    let fresh = Fixture.line ^ Fixture.frame in
+    service.answer := (fun () -> Ok fresh);
     enqueue station (spoken capture);
+    Alcotest.(check int) "asked the reader once more" (calls + 1) !(service.calls);
     let released = require "missing fresh recording" (Queue.latest db).voice in
-    Alcotest.(check (option string)) "the newly measured file" (Some (file :> string)) released.file)
+    let queued = require "no file on the queued recording" released.file in
+    Alcotest.(check string) "same recording name" (file :> string) queued;
+    let bytes = In_channel.with_open_bin (Filename.concat folder queued) In_channel.input_all in
+    Alcotest.(check bool) "the queued file contains the second response" true (String.equal fresh bytes))

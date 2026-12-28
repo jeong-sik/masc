@@ -191,10 +191,7 @@ async def exchange(settings: Settings, offer: Offer) -> Answer | LiveFailure:
 
 
 def _song(segment: dict[str, object]) -> dict[str, object]:
-    track = segment.get("track")
-    if isinstance(track, dict):
-        return {"title": track.get("title"), "artist": track.get("artist")}
-    return {"title": segment.get("title"), "artist": None}
+    return {"title": segment["song_title"], "artist": segment["performer"]}
 
 
 def station_context(air: AirEngine, store: RadioStore, channel: str) -> dict[str, object]:

@@ -672,9 +672,9 @@
     return el;
   }
 
-  function songRow(row, { track, title, cover }, end) {
+  function songRow(row, { track, title, performer, cover }, end) {
     return fillRow(row, {
-      title: songLink(track, track?.title || title), sub: track?.title ? track.artist : "", end,
+      title: songLink(track, track?.title || title), sub: performer ?? track?.artist ?? "", end,
       kind: "song", subject: title || track?.title, cover,
     });
   }

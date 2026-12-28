@@ -27,6 +27,7 @@ import song_sources  # noqa: E402
 from song_notes import NotesShelf, Song  # noqa: E402
 from song_sources import Picture, Unanswered  # noqa: E402
 from air import AirEngine, LocalPlayback  # noqa: E402
+from live_voice import station_context  # noqa: E402
 from models import LiveConfig, SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from store import RadioStore  # noqa: E402
@@ -421,6 +422,21 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 404)
         self.assertNotIn(JPEG.body, await response.read())
 
+    async def test_a_backwards_clock_does_not_extend_the_last_fractional_second(self):
+        self.keep()
+        address = song_notes.picture_path(song_notes.picture_key(PHOTO_URL))
+        read = self.shelf.picture
+        self.now += song_notes.KEEP_SECONDS - 0.5
+
+        def rewind(key, now):
+            result = read(key, now)
+            self.now -= 20
+            return result
+
+        with mock.patch.object(self.shelf, "picture", rewind):
+            response = await self.client.head(address)
+        self.assertEqual((response.status, response.headers["Cache-Control"]), (200, "public, max-age=0"))
+
     async def test_a_song_opens_its_story_its_artist_and_its_earlier_plays(self):
         self.keep()
         earlier = self.aired(SegmentKind.TRACK, self.now - 3000)
@@ -456,6 +472,96 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.store.attach_intro(song, intro)
         self.assertIsNone((await self.page(song))["story"])
 
+    async def test_the_listener_sees_the_original_credits_even_after_the_track_is_removed(self):
+        self.keep()
+        first = self.aired(SegmentKind.TRACK, self.now - 30)
+        self.assertIsNotNone((await self.page(first))["cover"])
+        self.store.db.execute("UPDATE tracks SET title='Replacement',artist='Other' WHERE id=?", (VIDEO,))
+        changed = await self.page(first)
+        self.assertEqual((changed["title"], changed["performer"]), ("Town Called Malice", "The Jam"))
+        self.assertEqual((changed["artist"], changed["cover"]), (None, None))
+        async def heard():
+            playlist = await (await self.client.get("/playlist?ch=main")).json()
+            item = next(row for row in playlist["items"] if row["id"] == first)
+            self.assertEqual((item["title"], item["performer"]), ("Town Called Malice", "The Jam"))
+            self.assertIsNone(item["track"])
+            self.assertNotIn("cover", item)
+            context = station_context(self.air, self.store, "main")
+            self.assertEqual(context["previous_song"], {"title": item["title"], "artist": item["performer"]})
+
+        await heard()
+        self.store.db.execute("DELETE FROM tracks WHERE id=?", (VIDEO,))
+        self.assertEqual(await self.page(first), changed)
+        await heard()
+
+    async def test_only_the_matching_airing_can_open_the_current_catalogue_entry(self):
+        self.keep()
+        old = self.aired(SegmentKind.TRACK, self.now - 40)
+        self.store.db.execute("UPDATE tracks SET artist='Other' WHERE id=?", (VIDEO,))
+        new = self.aired(SegmentKind.TRACK, self.now - 20)
+        playlist = await (await self.client.get("/playlist?ch=main")).json()
+        fresh, earlier = playlist["items"]
+        self.assertEqual((fresh["id"], fresh["track"]["artist"]), (new, "Other"))
+        self.assertEqual((earlier["id"], earlier["performer"], earlier["track"]), (old, "The Jam", None))
+        self.assertNotIn("cover", earlier)
+
+    async def test_previous_plays_and_the_introduction_follow_starts_when_the_clock_goes_back(self):
+        earlier = []
+        for index in range(6):
+            title = f"Title {index}"
+            self.store.db.execute("UPDATE tracks SET title=? WHERE id=?", (title, VIDEO))
+            at = self.now - 100 - index * 10
+            self.aired(SegmentKind.TRACK, at)
+            earlier.append({"title": title, "started_at": at})
+        intro = self.aired(SegmentKind.VOICE, self.now - 160, words="Heard in full.")
+        song = self.aired(SegmentKind.TRACK, self.now - 170)
+        self.store.attach_intro(song, intro)
+        self.aired(SegmentKind.TRACK, self.now - 180)
+        self.now -= 200
+        page = await self.page(song)
+        self.assertEqual(page["story"], {"speaker": "Host Alpha", "text": "Heard in full."})
+        self.assertEqual(page["plays"], {"count": len(earlier), "recent": earlier[::-1][:5]})
+
+    async def test_an_introduction_must_have_finished_before_the_song_on_the_same_channel(self):
+        intro = self.aired(SegmentKind.VOICE, self.now - 30, words="First line.")
+        song = self.aired(SegmentKind.TRACK, self.now - 20)
+        later = self.aired(SegmentKind.VOICE, self.now - 10, words="Later line.")
+        self.store.attach_intro(song, later)
+        self.assertIsNone((await self.page(song))["story"])
+        self.store.db.execute("UPDATE track_intros SET intro_segment_id=? WHERE track_segment_id=?", (intro, song))
+        self.assertEqual((await self.page(song))["story"]["text"], "First line.")
+        self.store.db.execute("UPDATE segments SET channel='other' WHERE id=?", (intro,))
+        self.assertIsNone((await self.page(song))["story"])
+        self.store.db.execute("UPDATE segments SET channel='main',ends_at=ends_at-1 WHERE id=?", (intro,))
+        self.assertIsNone((await self.page(song))["story"])
+        replay = await (await self.client.get(f"/replays/{'a' * 64}?ch=main")).json()
+        self.assertNotIn(intro, [line["id"] for line in replay["items"]])
+        self.assertIn(later, [line["id"] for line in replay["items"]])
+
+    async def test_replay_keeps_the_first_airtime_and_never_substitutes_a_new_recording(self):
+        self.keep()
+        opened = self.now - 80
+        first = self.aired(SegmentKind.VOICE, opened, words="First")
+        song = self.aired(SegmentKind.TRACK, self.now - 120)
+        self.aired(SegmentKind.TRACK, self.now - 70, status=SegmentStatus.SKIPPED)
+        last = self.aired(SegmentKind.VOICE, self.now - 100, words="Last")
+        listed = await (await self.client.get("/replays?ch=main")).json()
+        self.assertEqual(listed["programmes"][0]["started_at"], opened)
+        address = f"/replays/{'a' * 64}?ch=main"
+        replay = await (await self.client.get(address)).json()
+        self.assertEqual([item["id"] for item in replay["items"]], [first, song, last])
+        self.assertEqual(replay["items"][1]["track"]["id"], VIDEO)
+        self.assertIsNotNone(replay["items"][1]["cover"])
+        self.store.db.execute("UPDATE tracks SET title='Replacement' WHERE id=?", (VIDEO,))
+        replay = await (await self.client.get(address)).json()
+        marker = replay["items"][1]
+        self.assertEqual((marker["id"], marker["track"]), (song, None))
+        self.assertEqual((marker["title"], marker["performer"]), ("Town Called Malice", "The Jam"))
+        self.assertNotIn("cover", marker)
+        self.store.db.execute("DELETE FROM tracks WHERE id=?", (VIDEO,))
+        removed = await (await self.client.get(address)).json()
+        self.assertEqual(removed["items"][1], marker)
+
     async def test_a_listener_reads_only_what_is_kept(self):
         song = self.aired(SegmentKind.TRACK, self.now - 10)
         with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:
@@ -474,7 +580,8 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
             channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=self.track["id"], now=self.now)["id"]
         talk = self.aired(SegmentKind.VOICE, self.now - 30, words="Not a song.")
         old = self.aired(SegmentKind.TRACK, self.now - 8 * 86400)
-        for refused in (waiting, talk, old, "f" * 64):
+        skipped = self.aired(SegmentKind.TRACK, self.now - 10, status=SegmentStatus.SKIPPED)
+        for refused in (waiting, talk, old, skipped, "f" * 64):
             self.assertEqual(await self.page(refused), 404)
 
     async def test_only_a_linked_recording_can_supply_another_services_cover(self) -> None:
@@ -494,7 +601,12 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_listings_survive_an_unreadable_notes_database(self) -> None:
         intro = self.aired(SegmentKind.VOICE, self.now - 20, words="The next song.")
         song = self.aired(SegmentKind.TRACK, self.now - 10)
+        self.store.attach_intro(song, intro)
         self.shelf.path.write_bytes(b"invalid database")
+        with self.assertLogs("radio.song_notes", "WARNING"):
+            page = await self.page(song)
+        self.assertEqual((page["title"], page["story"]["text"]), ("Town Called Malice", "The next song."))
+        self.assertEqual((page["artist"], page["cover"]), (None, None))
         for path, expected in (("/playlist", [song]), (f"/replays/{'a' * 64}", [intro, song])):
             with self.subTest(path=path), self.assertLogs("radio.song_notes", "WARNING"):
                 reply = await self.client.get(f"{path}?ch=main")
@@ -502,6 +614,20 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                 listed = await reply.json()
                 self.assertEqual([item["id"] for item in listed["items"]], expected)
                 self.assertNotIn("cover", listed["items"][-1])
+
+    async def test_missing_picture_bytes_leave_credits_but_no_broken_links(self) -> None:
+        self.keep()
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        original = await self.page(song)
+        self.assertIsNotNone(original["cover"])
+        self.assertIsNotNone(original["artist"]["about"]["photo"]["url"])
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("DELETE FROM pictures")
+        current = await self.page(song)
+        self.assertEqual((current["cover"], current["artist"]["about"]["photo"]), (None, None))
+        self.assertEqual(current["artist"]["about"]["text"], original["artist"]["about"]["text"])
+        playlist = await (await self.client.get("/playlist?ch=main")).json()
+        self.assertNotIn("cover", next(item for item in playlist["items"] if item["id"] == song))
 
 
 if __name__ == "__main__":

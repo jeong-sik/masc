@@ -1482,7 +1482,8 @@ def build_app(
             items.append({
                 "id": seg["id"],
                 "channel": seg["channel"],
-                "title": seg["title"],
+                "title": seg["song_title"],
+                "performer": seg["performer"],
                 "speaker": seg["speaker_name"],
                 "listen_for": seg["text"],
                 "station_original": seg["music_at"] is not None,
@@ -1522,11 +1523,13 @@ def build_app(
             return web.json_response({"error": "Slow down"}, status=429)
         if notes is None:
             raise web.HTTPNotFound()
-        found = await asyncio.to_thread(notes.picture, request.match_info["key"], float(air.clock()))
+        opened = float(air.clock())
+        found = await asyncio.to_thread(notes.picture, request.match_info["key"], opened)
         if found is None:
             raise web.HTTPNotFound()
         picture, expires = found
-        remaining = expires - float(air.clock())
+        # A clock correction during a slow read cannot extend a browser's lease.
+        remaining = expires - max(opened, float(air.clock()))
         if remaining <= 0:
             raise web.HTTPNotFound()
         seconds = min(PICTURE_CACHE_SECONDS, math.floor(remaining))

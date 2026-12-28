@@ -71,7 +71,7 @@ let previous db (span : Aired.span) (lines : Aired.review list) =
            AND json_extract(pick.copy_json,'$.track_id')=json_extract(pick.copy_json,'$.recording.id') \
          ORDER BY line.start_seq DESC,pick.revision DESC"
         [ Db.text (Script.state_to_string Queued); Db.text (Script.decision_to_string Approve);
-          Db.text (Script.decision_to_string Revise); Db.text ids; Db.text span.channel; Db.text span.host ]
+          Db.text (Script.decision_to_string Revise); ids; Db.text span.channel; Db.text span.host ]
         (pick ~song) in
     match List.find_map Fun.id choices with
     | None -> Ok []
@@ -92,5 +92,5 @@ let read db (ctx : Clock.context) ~current ~actor ~today =
     let* day = today db ctx in
     let+ aside = previous db span lines in
     let recent = match lines with [] -> `Null | _ :: _ -> `Assoc (Aired.page lines) in
-    Some (`Assoc ([ "untrusted_content", `Bool true; "aired_dialogue", dialogue;
-                    "recent_host_lines", recent; "pending_request_count", `Int pending; "today", day ] @ aside))
+    Some ([ "untrusted_content", `Bool true; "aired_dialogue", dialogue;
+            "recent_host_lines", recent; "pending_request_count", `Int pending; "today", day ] @ aside)

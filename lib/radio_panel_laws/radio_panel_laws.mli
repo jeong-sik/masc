@@ -266,7 +266,6 @@ type preview =
 val prepared_lines :
   ask -> string option -> exchange -> bool -> bool -> preview
 
-val heard_by :
-  string -> string -> int -> exchange -> (piece * piece) option
+val heard_by : string -> string -> int -> exchange -> (piece * piece) option
 
 val opens_for : ask -> exchange -> bool

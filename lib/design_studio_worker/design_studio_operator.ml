@@ -7,6 +7,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
+module Flows = Design_studio_flows
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
 module Links = Design_studio_links
@@ -29,6 +30,8 @@ open Result.Syntax
 type comparison_side = { draft : int; render : string }
 
 type reading =
+  | Flows of { design : string; draft : int }
+  | Flow of { design : string; draft : int; name : string; revision : int }
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Release_files of { design : string; tar : string }
@@ -42,6 +45,7 @@ type reading =
   | Check_case of { design : string; frame : string; side : comparison_side; case : Protocol.change * string option }
 
 type act =
+  | Save_flow of Flows.save
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
@@ -98,6 +102,11 @@ let kinds = Argument_shape.(
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
+      "flows", reads (let+ design = design and+ draft = need "draft" from_one in Flows { design; draft });
+      "flow", reads (let+ design = design and+ draft = need "draft" from_one
+                    and+ name = need "name" Flows.name and+ revision = need "revision" from_one in
+                    Flow { design; draft; name; revision });
+      "save_flow", does (let+ change = Flows.fields in Save_flow change);
       "release_files", reads (let+ design = design and+ tar = need "tar" Words.sha in Release_files { design; tar });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
                         Picture { sha; from; most });
@@ -386,6 +395,9 @@ let mix_result to_json = function
 (* -- One call. -- *)
 
 let read kit = function
+  | Flows { design; draft } -> was_read (Store.read kit.Kit.store (Flows.index ~design ~draft))
+  | Flow { design; draft; name; revision } ->
+    found kit (fun db -> Flows.revision db ~design ~draft ~name revision) ~none:"그 동작의 해당 판이 없습니다."
   | Front { from } -> was_read (Board.front kit ~from)
   | Design { design; from } ->
     let* design = design_called kit design in
@@ -403,6 +415,13 @@ let read kit = function
   | Check_case { design; frame; side; case } -> check_case kit design frame side case
 
 let act kit = function
+  | Save_flow change ->
+    let* outcome = was_written (Flows.save kit.Kit.store ~keeper:None ~now:(kit.now ()) change) in
+    (match outcome with
+     | Flows.Saved revision -> Ok (`Assoc [ "revision", `Int revision ])
+     | Changed current -> refused Invalid (Printf.sprintf "이미 %d판이 있습니다. 최신판을 열거나 다른 이름으로 저장하세요." current)
+     | No_frame n -> refused Missing (Printf.sprintf "시안 %d에서 이 화면 크기를 찾지 못했습니다." n)
+     | Denied -> refused Invalid "이 디자인의 동작을 저장할 수 없습니다.")
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
   | Implementation { design; draft; previous; url } ->

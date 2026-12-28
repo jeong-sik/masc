@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Profiler } from 'react'
 import type { PreloadedQuery } from 'react-relay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
@@ -18,6 +19,7 @@ import { graphqlOperation } from '../../test-support/graphql-request'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { BoardTab } from './board-tab'
+import * as feed from './board/board-feed'
 import * as postPane from './board/board-post'
 
 let board: ReturnType<typeof fakeBoard>
@@ -131,6 +133,27 @@ afterEach(() => {
 })
 
 describe('the list', () => {
+  it('keeps a choice made after the rows appear and before the first post opens', async () => {
+    // React commits the rows before running the effect that opens the first one.
+    const draw = feed.BoardFeed
+    let picked = false
+    const chooseOnCommit = () => {
+      if (picked) return
+      const second = list().queryByText('Title of p-2')
+      if (!second) return
+      picked = true
+      second.click()
+    }
+    vi.spyOn(feed, 'BoardFeed').mockImplementation(props => html`
+      <${Profiler} id="feed" onRender=${chooseOnCommit}><${draw} ...${props} /><//>
+    `)
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-2')
+    expect(picked).toBe(true)
+    expect(board.variablesOf('BoardPostQuery').map(v => v.postId)).toEqual(['p-2'])
+    expect(post().queryByText('Body of p-1')).toBeNull()
+  })
+
   it('opens its first post, and a picked post shows what its row knew until it has been read', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2')])
     await screen.findByText('Body of p-1')

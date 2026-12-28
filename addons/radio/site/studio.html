@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/studio/style.css">
   <script src="/studio/art.js" defer></script>
   <script src="/studio/clip.js" defer></script>
-  <script src="/studio/console.js" defer></script>
+  <script type="module" src="/studio/console.js"></script>
 </head>
 <body>
 <main>
@@ -38,6 +38,18 @@
         <h2 id="look" data-en="Scene">장면</h2>
         <button class="text" id="take" type="button" hidden data-en="Switch to preview →">선택한 장면으로 전환 →</button>
       </div>
+      <section id="auto-scenes" aria-labelledby="auto-toggle" hidden>
+        <button id="auto-toggle" type="button" aria-pressed="false" aria-describedby="auto-current">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9.5C15 8 16 6 18 6h3m-3-3 3 3-3 3"/>
+          </svg>
+          <span data-en="Auto scenes">자동 연출</span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <span id="auto-current" role="status"></span>
+        <a id="program-screen" target="_blank" rel="noopener noreferrer" data-en="Open auto screen ↗">자동 방송 화면 열기 ↗</a>
+        <p data-en="The silent screen follows this channel even after you close the console.">별도 화면은 콘솔을 닫아도 이 채널을 따라갑니다. 소리는 나오지 않습니다.</p>
+      </section>
       <div class="choices" role="group" aria-labelledby="look">
         <button type="button" data-scene="rain" aria-pressed="true">
           <canvas width="256" height="144" aria-hidden="true"></canvas>
@@ -74,6 +86,7 @@
         </div>
       </div>
       <div class="readouts">
+        <span id="sending-scene" hidden></span>
         <span><span data-en="Elapsed">송출 시간</span> <b id="elapsed">00:00</b></span>
         <span><span data-en="Screens confirmed">수신 확인</span> <b id="viewers">–</b></span>
       </div>

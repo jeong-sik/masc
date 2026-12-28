@@ -1490,6 +1490,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       impactTarget=${target}
       impactKey=${impactKey}
       isWebhookPackage=${selectedModule.isWebhookPackage}
+      studyRecords=${study?.kind === 'study' && serving}
       guided=${true}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}

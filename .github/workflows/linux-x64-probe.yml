@@ -1,4 +1,5 @@
 name: Manual probe artifacts
+run-name: ${{ inputs.target }} · ${{ inputs.candidate_sha }}
 
 on:
   workflow_dispatch:
@@ -16,6 +17,12 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-compositor
+
+      radio_base:
+        description: Base of the radio changes
+        type: string
+        default: ""
 
       dashboard_browser:
         description: Browser for dashboard-looks only
@@ -51,6 +58,169 @@ permissions:
   contents: read
 
 jobs:
+  radio-features:
+    if: inputs.target == 'radio-compositor'
+    name: Exercise ${{ inputs.target }} in an isolated receiver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE: ${{ inputs.candidate_sha }}
+      BASE: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 32
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Identify the exact source and install the receiver dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --check "$BASE" HEAD
+          mkdir -p artifacts/views
+          git rev-parse HEAD "$BASE" | tee artifacts/views/source.txt
+          python3 scripts/changelog-fragments.py check-files $(git diff --name-only "$BASE" HEAD -- changelog.d)
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Install the dashboard Playwright browsers
+        working-directory: dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Provide Korean fonts for the screenshots
+        working-directory: ${{ runner.temp }}
+        run: |
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Exercise disposable SQLite station and independent browser contexts
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$PWD/artifacts/views"
+          scenario=addons/tests/radio_studio_browser.py
+          result=0
+          for engine in chromium firefox webkit; do
+            case "$engine" in
+              chromium) target="$out" ;;
+              firefox|webkit) target="$out/$engine" ;;
+            esac
+            mkdir -p "$target"
+            timeout 210 "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --browser "$engine" --screens "$target" 2>&1 | tee "$target/results.txt" || result=1
+          done
+          exit "$result"
+      - name: Run the one pre-existing radio test omitted by the runner without FFmpeg
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! command -v ffmpeg >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/codec"
+            cd "$RUNNER_TEMP/codec"
+            mapfile -t missing < <(apt-get --simulate --no-install-recommends install ffmpeg | awk '$1=="Inst" {print $2}')
+            apt-get download "${missing[@]}"
+            for file in *.deb; do dpkg-deb -x "$file" binaries; done
+            export PATH="$PWD/binaries/usr/bin:$PATH"
+            export LD_LIBRARY_PATH="$PWD/binaries/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+          fi
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
+          cd "$GITHUB_WORKSPACE/addons/tests"
+          "$RUNNER_TEMP/radio/bin/python" -B -m unittest -v \
+            test_radio_web.MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/views/ffmpeg.txt"
+      - name: Compare Python diagnostics before and after the feature
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/analysis"
+          "$RUNNER_TEMP/analysis/bin/pip" -q install ruff pyright
+          out="$PWD/artifacts/views"
+          git worktree add -q --detach "$RUNNER_TEMP/before" "$BASE"
+          mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.py')
+          for name in before after; do
+            if [[ "$name" == before ]]; then cd "$RUNNER_TEMP/before"; else cd "$GITHUB_WORKSPACE"; fi
+            files=()
+            for source in "${changed[@]}"; do if [[ -f "$source" ]]; then files+=("$source"); fi; done
+            "$RUNNER_TEMP/analysis/bin/ruff" check --output-format json "${files[@]}" > "$out/$name-ruff.json" || test "$?" -eq 1
+            # The worker and its standalone tests use flat imports relative
+            # to addons/radio, addons/tests and their common parent.
+            config="$RUNNER_TEMP/$name-pyrightconfig.json"
+            jq -n --arg root "$PWD" '{executionEnvironments:[{root:$root,extraPaths:[($root+"/addons/radio"),($root+"/addons/tests"),($root+"/addons")]}]}' > "$config"
+            "$RUNNER_TEMP/analysis/bin/pyright" --project "$config" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
+          done
+          cd "$out"
+          python3 - <<'PY'
+          import collections,json
+          def issues(name,tool):
+              raw=json.load(open(name+'-'+tool+'.json'))
+              if tool=='ruff':
+                  return collections.Counter((row['filename'].split('/')[-1],row['code'],row['message']) for row in raw)
+              return collections.Counter((row['file'].split('/')[-1],row.get('rule'),row['message']) for row in raw['generalDiagnostics'])
+          findings = 0
+          for tool in ['ruff','pyright']:
+              before,after=issues('before',tool),issues('after',tool)
+              delta=after-before
+              findings += delta.total()
+              print(tool, before.total(), after.total(), 'new:',delta.total())
+              for issue in delta: print(str(issue)[:240])
+          if findings:
+              raise SystemExit(f"{findings} new diagnostics in changed Python files")
+          PY
+      - name: Link the tested pictures, silent clip and program window
+        if: ${{ !cancelled() }}
+        run: |
+          cd artifacts/views
+          python3 - <<'PY'
+          from pathlib import Path
+          import html
+          pictures = {
+              "layers-desk": ("네 개의 레이어", "배경을 끄고 빛 물결을 켰어요. 오른쪽에서 송출 중인 레이어를 확인하세요."),
+              "layers-split": ("미리보기와 송출", "기본값을 복원해도 수신기에는 이전 화면이 나와요. 레이어 적용을 눌러야 바뀝니다."),
+              "layers-overlay": ("배경 위에 빛 물결 얹기", "턴테이블과 빛 물결을 함께 미리 봅니다."),
+              "layers-program": ("독립된 방송 화면", "로고와 배경을 뺀 창을 열었어요. 이 창은 선택한 채널의 자막과 빛 물결만 보여 줍니다."),
+              "layers-after-close": ("콘솔을 닫은 뒤", "같은 창에 대화가 나와요. 새 제목과 진행자가 보입니다."),
+              "layers-mobile": ("휴대폰 너비", "390px에서 레이어와 영상 송출을 조작합니다."),
+              "layers-narrow": ("좁은 창", "320px 화면에서 네 스위치를 확인합니다."),
+              "auto-studio": ("다시 자동 연출로", "기본 레이어와 방송국의 대화 장면을 함께 보여 줍니다."),
+          }
+          markup = ['''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MASC Radio · 장면 합성기</title>
+          <style>*{box-sizing:border-box}body{margin:0 auto;padding:40px 4%;max-width:1230px;font:16px/1.55 system-ui,sans-serif;color:#fff6ed;background:#100e13;word-break:keep-all}
+          header{border-bottom:1px solid #423843;padding:10px 0 26px}small{font:700 12px monospace;color:#96e6cf;letter-spacing:.12em}h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.05em;margin:10px 0}p{margin:.2em auto .9em;color:#cec2cf}a{color:#ffda95}h2{font-size:1.3rem;margin:0 0 5px}figure{margin:0}img,video{max-width:100%;height:auto;border:1px solid #453e48;border-radius:10px}main{display:grid;gap:40px 6%;grid-template-columns:1fr 1fr}
+          section{grid-column:1/-1}nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0 34px}section.phone{grid-column:auto}footer{font:12px monospace;color:#c2afbe;margin-top:2em;overflow-wrap:anywhere}
+          @media(max-width:580px){main{display:block}section{margin-bottom:34px}}</style>
+          <header><small>MASC RADIO · STUDIO</small><h1>장면 합성기</h1><p>임시 방송국을 세 브라우저에서 열었습니다. 화면을 누르면 원본이 보입니다.</p></header>''']
+          markup.append('<nav><a href="#clip">무음 영상</a>'+''.join(f'<a href="#{key}">{html.escape(v[0])}</a>' for key,v in pictures.items())+'</nav><main>')
+          for clip in Path('.').glob('radio-preview.*'):
+              if clip.suffix in ('.webm','.mp4'):
+                  markup.append(f'<section id="clip"><h2>10초 미리보기</h2><p>브라우저에서 저장한 빛 물결과 자막입니다. <a href="{clip.name}" download>영상 받기</a></p><video src="{clip.name}" muted controls playsinline preload="metadata"></video></section>')
+          for key, (title, note) in pictures.items():
+              files = [(label, prefix+key+'.png') for label, prefix in [('Chromium',''),('Firefox','firefox/'),('WebKit','webkit/')] if Path(prefix+key+'.png').is_file()]
+              if not files:
+                  continue
+              names = ' · '.join(f'<a href="{p}">{browser}</a>' for browser,p in files)
+              photo = files[0][1]
+              style = 'phone' if key in {'layers-mobile','layers-narrow'} else ''
+              markup.append(f'<section class="{style}" id="{key}"><h2>{html.escape(title)}</h2><p>{html.escape(note)}</p><a href="{photo}"><img alt="{html.escape(title)}" src="{photo}"></a><p>{names}</p></section>')
+          src = Path("source.txt").read_text().splitlines()[0]
+          Path("index.html").write_text(''.join(markup)+f'</main><footer>Source {html.escape(src)}</footer></html>')
+          PY
+      - name: Keep views and measurements even if a scenario failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
+          path: artifacts/views/
+          if-no-files-found: warn
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}

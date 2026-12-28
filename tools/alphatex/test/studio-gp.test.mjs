@@ -176,6 +176,24 @@ test('percussion notation plays kit keys, including overlapping hits with indepe
   assert.deepEqual(heard(midi), [[0, 0, 36, 480], [0, 0, 42, 240], [0, 240, 38, 240], [0, 240, 42, 240]])
 })
 
+test('fractional BPM before an attack and at a later beat survives the GP writer and the MIDI clock', () => {
+  const later = 60_000_000 / 460001
+  const song = { title: 'Clock', kind: 'midi', ppq: 960, ticks: 3840,
+    tempos: [{ tick: 0, bpm: 93.75 }, { tick: 960, bpm: later }],
+    meters: [{ tick: 0, numerator: 4, denominator: 4 }],
+    tracks: [{ id: 'keys', name: 'Keys', channel: 0, program: 0, notes: [strike('after', 960, 60, 960)] }], parts: [] }
+  const original = structuredClone(song)
+  const { score, midi } = playScore(guitarProBytes(song))
+  assert.deepEqual(score.masterBars[0].tempoAutomations.map(event => [event.ratioPosition, event.value]),
+    [[0, 93.75], [0.25, later]])
+  const played = midiSourcePattern(midi)
+  assert.deepEqual(played.events.map(tempoEvent).filter(Boolean).map(t => [t.tick, t.micros]),
+    [[0, 640000], [960, 460001]])
+  assert.equal(played.notes[0].seconds, 0.64)
+  assert.deepEqual(heard(midi), [[0, 960, 60, 960]])
+  assert.deepEqual(song, original)
+})
+
 test('a playable chain of overlapping bass strings exports without changing its timing or fixed positions', () => {
   const notes = [strike('one', 0, 45, 960), strike('two', 480, 46, 960), strike('three', 960, 40, 960)]
   const song = { title: 'Overlap', kind: 'midi', ppq: 960, ticks: 3840,

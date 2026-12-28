@@ -247,12 +247,16 @@ const tasks = {
     await page.getByTestId('connect-result').waitFor({ timeout: ANSWER_MS })
     const form = page.getByTestId('models-new-order')
     await form.waitFor({ timeout: ACTION_MS })
+    // The first list is fetched on request from the account just connected.
+    await click(form.locator('[role="option"][data-more="true"]'))
+    await option(model, form).waitFor({ timeout: ANSWER_MS })
     await page.setViewportSize({ width: 1440, height: 1600 })
     await page.waitForTimeout(SETTLE_MS)
     await page.screenshot({ path: before })
     const said = { result: (await read(page.getByTestId('connect-result'))).join(' '), form: (await read(form)).join(' ') }
     await click(option(model, form))
     await save(() => click(button('만들기', form)))
+    await page.getByTestId('models-order').first().waitFor({ timeout: ACTION_MS })
     return said
   },
   'sign-in-again': async ({ account: id }) => {

@@ -114,6 +114,10 @@ def first_screens(tools: Tools) -> None:
                                alone.root / "first-server-done.png", scale=2, fonts=tools.fonts)
         told("dashboard, a server of one's own", hand)
         ways["a server on the dashboard"] = runs(tools, server, hand, account="own")
+        stored = settings(server)
+        ways["save selected model"] = any(
+            order["name"] == stored["defaultOrder"] and order["steps"] and order["steps"][0]["model"] == OWN_MODEL
+            for order in stored["orders"])
         print_log_problems(server)
         for picture in alone.root.glob("*.png"):
             shutil.copy2(picture, tools.out / "newcomer" / picture.name)

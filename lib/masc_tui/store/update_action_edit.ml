@@ -89,7 +89,7 @@ let in_keepers (m : Model.t) =
   match m.fleet.keeper_dive_tab with
   (* The notice in the chat names this key whichever pane has the focus. *)
   | Keeper_chat ->
-      Option.bind chat_keeper (fun keeper -> take_back_message ~keeper m)
+      Option.bind chat_keeper (fun keeper -> Update_action_steps.take_back_message ~keeper m)
       |> Option.fold ~none:(m, []) ~some:Update_action_focus.focus_composer
   | Keeper_work_sandbox | Keeper_config | Keeper_memory | Keeper_trace | Keeper_identity
     when not in_detail ->

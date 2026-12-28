@@ -141,7 +141,12 @@ let test_return_is_private_to_the_sender () =
         { epoch = old.epoch; target = Cmd.Upload_for_keeper keeper;
           filename = picture.filename; result = Ok picture }
     in
-    let current = fst (Update.step ~now:t2 next late) |> up in
+    let arrived = fst (Update.step ~now:t2 next late) in
+    let outside = press (char_key "e") (leave_box arrived) in
+    check Alcotest.string "editing outside the box cannot recover it" "" (written outside).text;
+    check Alcotest.int "editing cannot recover another sender's file" 0
+      (List.length (written outside).attachments);
+    let current = up arrived in
     check Alcotest.string "the previous sender's words cannot be restored" "" (written current).text;
     let _, fresh = send (write "for my eyes" current) in
     check Alcotest.int "neither the old file nor a late upload was sent" 0

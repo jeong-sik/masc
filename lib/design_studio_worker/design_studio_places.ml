@@ -12,9 +12,7 @@ let render (shown : Protocol.shown) =
   Design_studio_bytes.name (shown.picture ^ shown.facts)
 
 let picture (kit : Kit.t) (design : Designs.t) draft frame =
-  match Drawings.state kit.drawings { draft; brief = design.brief } with
-  | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown
-  | Being_drawn | Not_drawn _ | Never_drawn -> None
+  Drawings.frame kit.drawings { draft; brief = design.brief } frame
 
 (* The host lets in one call at a time, so everybody else waits as long. *)
 let seconds_of_a_call = 1.

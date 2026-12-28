@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
-import { setContrast, waitForColours } from './theme-inspection.mjs'
+import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { checkMadePalette, draftPalette } from './theme-palette-maker.mjs'
 import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
@@ -115,7 +115,7 @@ async function checkPaletteFiles(page, profile, details, first, size, capture) {
   const scale = profile.getByRole('slider', { name: '전체 크기' })
   const original = await scale.inputValue()
   if (size === 'phone') {
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await scale.press('End')
     await page.waitForFunction(value => document.documentElement.style.getPropertyValue('--ui-scale') === value,
       await scale.getAttribute('max'))
@@ -132,7 +132,7 @@ async function checkPaletteFiles(page, profile, details, first, size, capture) {
   if (size === 'phone') {
     await scale.fill(original)
     await page.waitForFunction(value => document.documentElement.style.getPropertyValue('--ui-scale') === value, original)
-    await page.setViewportSize(viewport)
+    await resizeDashboard(page, viewport)
   }
 }
 

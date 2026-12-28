@@ -129,6 +129,11 @@ export class Speakers {
     for (const arrive of late) arrive()
   }
 
+  /** Draw the latest report without advancing the device clock. */
+  picture(): void {
+    for (const picture of this.pictures.splice(0)) picture()
+  }
+
   async pass(frames: number): Promise<void> {
     for (let passed = 0; passed < frames; passed += QUANTUM) {
       for (const context of this.contexts) {
@@ -141,7 +146,7 @@ export class Speakers {
         }
         context.frame += QUANTUM
       }
-      if (passed % PICTURE === 0) for (const picture of this.pictures.splice(0)) picture()
+      if (passed % PICTURE === 0) this.picture()
       await Promise.resolve()
     }
   }

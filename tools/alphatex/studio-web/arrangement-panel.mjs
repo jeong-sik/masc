@@ -324,7 +324,12 @@ export function arrangementPanel(panel, port, studio) {
       panel.hidden = !nextSong
       controls()
     },
-    listening(mode) { ++playbackVersion; listening = mode; controls() },
+    listening(mode) {
+      ++playbackVersion
+      if (listening === mode) return
+      listening = mode
+      controls()
+    },
     open(suggestion, invited) {
       if (suggestion && !working) {
         if (instruction.value.trim() && !window.confirm('작성 중인 편곡 요청을 이 답변으로 바꿀까요?')) return

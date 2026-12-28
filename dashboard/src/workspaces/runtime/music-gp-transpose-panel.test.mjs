@@ -4,8 +4,10 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
-import { noteAt } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
-import { transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
+import { pendingTuning } from '../../../../tools/alphatex/studio-web/gp-tuning-panel.mjs'
+import { tuningLabel, writtenInstrument } from '../../../../tools/alphatex/studio-web/gp-transpose-instrument.mjs'
+import { noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { moveToString, transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 
 const pos = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
 const open = source => openGpArchive(source, { engine, zip })
@@ -14,8 +16,10 @@ function mount(source, anchor = 0) {
   const editor = open(source)
   const host = document.createElement('section')
   document.body.append(host)
-  const apply = vi.fn(change => editor.edit(change))
-  gpInspector(host, 'transpose', editor.current, { ...pos, anchor }, apply)
+  const apply = vi.fn((change, _move, afterWrite) => { editor.edit(change); afterWrite?.() })
+  const previewString = vi.fn()
+  const draw = (position = pos) => gpInspector(host, 'transpose', editor.current, { ...position, anchor }, apply, { previewString })
+  draw()
   const field = key => host.querySelector('[data-gp-field="' + key + '"]')
   const button = key => host.querySelector('[data-gp-action="' + key + '"]')
   function change(key, value) {
@@ -23,7 +27,7 @@ function mount(source, anchor = 0) {
     input.value = String(value)
     input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   }
-  return { editor, field, button, change, apply }
+  return { editor, field, button, change, apply, previewString, draw, host }
 }
 afterEach(() => document.body.replaceChildren())
 
@@ -41,6 +45,44 @@ it('previews without spending an edit and applies the selected measures only', (
   expect([0, 1, 2].map(bar => note(editor, bar).fret)).toEqual([1, 1, 3])
   editor.undo()
   expect(note(editor, 0).fret).toBe(3)
+})
+
+it('places the selected passage in the requested fret range while preserving pitch', () => {
+  const { editor, field, button, change, apply } = mount(':4 0.1 r r r | :4 0.1 r r r')
+  change('firstFret', 4)
+  change('lastFret', 7)
+  change('openStrings', 'no')
+  button('fingerPreview').click()
+  expect(editor.dirty).toBe(false)
+  expect(field('lastFret').form.querySelector('output').hidden).toBe(false)
+  button('finger').click()
+  expect(apply).toHaveBeenCalledOnce()
+  expect(note(editor, 0)).toMatchObject({ string: 5, fret: 5, realValue: 64 })
+  expect(note(editor, 1)).toMatchObject({ string: 6, fret: 0, realValue: 64 })
+  editor.undo()
+  expect(note(editor, 0).fret).toBe(0)
+  change('lastFret', 4)
+  button('finger').click()
+  expect(field('lastFret').form.querySelector('output.is-error').hidden).toBe(false)
+  expect(editor.canRedo).toBe(true)
+  change('capo', 1)
+  expect(button('finger').disabled).toBe(true)
+})
+
+it('moves a tied pair to a new string as one edit and refuses to displace a chord member', () => {
+  const a = open(':4 0.1 0.1 r r')
+  a.edit(tieForward(pos))
+  a.edit(moveToString(pos, 2))
+  const copy = open(a.current.bytes)
+  const start = noteAt(copy.current.score, pos)
+  expect(start).toMatchObject({ string: 5, fret: 5, realValue: 64 })
+  expect(start.tieDestination).toBe(noteAt(copy.current.score, { ...pos, beat: 1 }))
+  a.undo()
+  expect(note(a, 0).fret).toBe(0)
+  const b = open(':4 (0.1 0.2) r r r')
+  const before = b.current
+  expect(() => b.edit(moveToString(pos, 2))).toThrow(/다른 줄/)
+  expect(b.current).toBe(before)
 })
 
 it('loads a matching preset, resets pending input and accepts notes or MIDI numbers for individual strings', () => {
@@ -61,6 +103,79 @@ it('loads a matching preset, resets pending input and accepts notes or MIDI numb
   expect(apply).toHaveBeenCalledTimes(1)
   expect(note(editor, 0)).toMatchObject({ fret: 0, realValue: 39 })
   expect(note(editor, 1)).toMatchObject({ fret: 2, realValue: 69 })
+})
+
+it('keeps an uncommitted tuning by part, hears the capo and writes one reversible edit', () => {
+  const { host, editor, field, change, button, apply, previewString, draw } = mount(
+    String.raw`\track "Main" \instrument 25 :4 0.1 r r r | :1 0.6 \track "Other" \instrument 25 :1 0.1 | :1 0.1`)
+  const dirty = () => pendingTuning(host, editor.current.tree)
+  expect(dirty()).toBe(false)
+  const initial = editor.current
+  change('stringCount', 7)
+  expect(field('tuning-7').value).toBe('')
+  expect(button('hearString-7').disabled).toBe(true)
+  expect(button('transpose').disabled).toBe(true)
+  button('retune').click()
+  expect(apply).not.toHaveBeenCalled()
+  expect(editor.current).toBe(initial)
+  change('tuning-7', 'B1')
+  expect(field('tuningPreset').value).toBe('7현 기타')
+  change('fretCount', 22)
+  change('capo', 2)
+  change('tuningLabel', '연습용 7현')
+  button('hearString-7').click()
+  expect(previewString).toHaveBeenCalledWith(37)
+  change('stringCount', 4)
+  expect(field('tuning-7').disabled).toBe(true)
+  change('stringCount', 7)
+  expect(field('tuning-7').value).toBe('B1')
+  expect(dirty()).toBe(true)
+  draw({ ...pos, track: 1 })
+  expect(field('stringCount').value).toBe('6')
+  expect(button('transpose').disabled).toBe(false)
+  draw({ ...pos, bar: 1 })
+  expect(field('tuningLabel').value).toBe('연습용 7현')
+  expect(field('capo').max).toBe('22')
+  expect(field('tuning-7').value).toBe('B1')
+  button('retunePreview').click()
+  expect(editor.canUndo).toBe(false)
+  button('retune').click()
+  expect(apply).toHaveBeenCalledTimes(1)
+  const copy = open(editor.current.bytes).current
+  expect(writtenInstrument(copy.tree, copy.score, pos)).toEqual({
+    frets: 22, capo: 2, tuning: [64, 59, 55, 50, 45, 40, 35],
+  })
+  expect(tuningLabel(copy.tree, copy.score, pos)).toBe('연습용 7현')
+  expect(noteAt(copy.score, pos).realValue).toBe(64)
+  expect(noteAt(copy.score, { ...pos, bar: 1 }).realValue).toBe(40)
+  expect(copy.score.tracks[1].staves[0].tuning).toHaveLength(6)
+  expect(dirty()).toBe(false)
+  editor.undo()
+  draw()
+  expect(field('stringCount').value).toBe('6')
+  expect(dirty()).toBe(false)
+  expect(editor.canUndo).toBe(false)
+})
+
+it('refuses a fret below the capo and leaves a removed string editable after a failed fingering change', () => {
+  const { editor, host, field, change, button, apply } = mount(':4 0.6 r r r')
+  const original = editor.current
+  change('tuningPreset', 'Bass')
+  change('keep', 'frets')
+  expect(field('stringCount').value).toBe('4')
+  change('capo', 5)
+  change('fretCount', 3)
+  expect(button('hearString-1').disabled).toBe(true)
+  button('retunePreview').click()
+  expect(field('capo').form.querySelector('output.is-error').hidden).toBe(false)
+  change('fretCount', 24)
+  button('retune').click()
+  expect(apply).not.toHaveBeenCalled()
+  expect(editor.current).toBe(original)
+  expect(field('capo').form.querySelector('output.is-error').hidden).toBe(false)
+  button('resetTuning').click()
+  expect(field('tuning-6').value).toBe('E2')
+  expect(pendingTuning(host, editor.current.tree)).toBe(false)
 })
 
 it('keeps an invalid draft editable and uses the selected tuning to preserve sounding pitches by default', () => {
@@ -102,4 +217,60 @@ it('allows transposition on a pitched staff and offers neither command on a drum
   expect(kit.button('transpose')).toBeNull()
   expect(kit.button('retune')).toBeNull()
   expect(kit.editor.canUndo).toBe(false)
+})
+
+it('offers valid interval qualities, previews both tracks and saves an entire score once', () => {
+  const { field, button, change, editor, apply } = mount(String.raw`\track "Guitar" \instrument 25 :1 3.1 | :1 2.1
+    \track "Keys" \staff {score} \tuning piano \instrument 0 :1 c4 | :1 d4`)
+  const read = () => open(editor.current.bytes).current.score.tracks.flatMap(t =>
+    t.staves[0].bars.map(b => b.voices[0].beats[0].notes[0].realValue))
+  const initial = read()
+  change('transposeMode', 'interval')
+  change('transposeNumber', 4)
+  expect(field('transposeQuality').value).toBe('perfect')
+  change('transposeNumber', 3)
+  change('transposeQuality', 'minor')
+  change('transposeDirection', -1)
+  change('transposeRange', 'all')
+  change('transposeScope', 'score')
+  button('transposePreview').click()
+  const result = field('transposeMode').form.querySelector('output')
+  expect(result.hidden).toBe(false)
+  expect(read()).toEqual(initial)
+  expect(apply).not.toHaveBeenCalled()
+  change('transposeScope', 'track')
+  expect(result.hidden).toBe(true)
+  change('transposeScope', 'score')
+  button('transpose').click()
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(read()).toEqual(initial.map(n => n - 3))
+  editor.undo()
+  expect(read()).toEqual(initial)
+  expect(editor.canUndo).toBe(false)
+})
+
+it('clears shared or chromatic-only options when they cease to apply', () => {
+  const { field, button, change, editor, apply } = mount(':1 0.1')
+  const global = [field('transposeKeys'), field('transposeHarmony')]
+  expect(global.every(input => input.disabled)).toBe(true)
+  change('transposeScope', 'score')
+  for (const input of global) input.click()
+  field('transposeChords').click()
+  expect(global.every(input => input.checked)).toBe(true)
+  change('transposeScope', 'track')
+  expect(global.every(input => input.disabled && !input.checked)).toBe(true)
+  expect(field('transposeChords').checked).toBe(true)
+  change('transposeMode', 'interval')
+  change('transposeNumber', 1)
+  button('transpose').click()
+  expect(apply).not.toHaveBeenCalled()
+  change('transposeMode', 'degrees')
+  expect(field('transposeNumber').value).toBe('2')
+  expect(field('transposeChords').checked).toBe(false)
+  expect(field('transposeChords').disabled).toBe(true)
+  change('transposeMode', 'semitones')
+  expect(field('transposeChords').checked).toBe(false)
+  change('semitones', 2)
+  button('transpose').click()
+  expect(note(editor, 0).realValue).toBe(66)
 })

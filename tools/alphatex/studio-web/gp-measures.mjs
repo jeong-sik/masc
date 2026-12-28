@@ -124,6 +124,21 @@ function automation(parent, type, at, ratio) {
   return children(one(parent, 'Automations'), 'Automation').find(node => textOf(node, 'Type') === type
     && Number(textOf(node, 'Bar')) === at && Number(textOf(node, 'Position')) === ratio)
 }
+
+// GP readers link successive pedals in document order. Insert at the
+// written position even when the player entered the release first.
+function insertAutomation(parent, type, bar, ratio) {
+  const list = child(parent, 'Automations')
+  const next = children(list, 'Automation').find(node => {
+    if (textOf(node, 'Type') !== type) return false
+    const index = Number(textOf(node, 'Bar'))
+    return index > bar || index === bar && Number(textOf(node, 'Position')) > ratio
+  })
+  const node = append(list, 'Automation')
+  if (next) list.insertBefore(node, next)
+  return node
+}
+
 export const tempoUnits = { 1: '8분음표', 2: '4분음표', 3: '점4분음표', 4: '2분음표', 5: '점2분음표' }
 
 export function tempoAt(tree, index, ratio = 0) {
@@ -144,16 +159,17 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
   return (tree, score) => {
     if (!['Tempo', 'SustainPedal'].includes(type) || !Number.isFinite(ratio) || ratio < 0 || ratio >= 1)
       throw new Error('마디 안의 위치를 확인하세요.')
-    const master = one(tree.root, 'MasterTrack')
-    const place = gpPlace(tree, score, pos)
-    const parent = type === 'Tempo' ? master : place.part
+    // A tempo point in the graph addresses the master bar alone. A pedal
+    // belongs to the selected track and needs a valid staff address.
+    integer(pos.bar, 0, tree.masters.length - 1, '마디 번호')
+    const parent = type === 'Tempo' ? one(tree.root, 'MasterTrack') : gpPlace(tree, score, pos).part
     const prior = automation(parent, type, pos.bar, ratio)
     if (value === null) {
       prior?.remove()
       return
     }
     const original = tempoAt(tree, pos.bar, ratio)
-    const node = prior ?? append(child(parent, 'Automations'), 'Automation')
+    const node = prior ?? insertAutomation(parent, type, pos.bar, ratio)
     field(node, 'Type', type)
     if (!prior || linear !== undefined) field(node, 'Linear', String(linear ?? false))
     field(node, 'Bar', pos.bar)
@@ -171,17 +187,4 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
   }
 }
 
-export function setBeatText(pos, text, lyric, verse = 0) {
-  return (tree, score) => {
-    const { pulse } = gpPlace(tree, score, pos, 'beat')
-    if (!pulse) throw new Error('가사를 붙일 박을 먼저 만드세요.')
-    if (text !== undefined) field(pulse, 'FreeText', text || null)
-    if (lyric === undefined) return
-    integer(verse, 0, 4, '가사 행')
-    const lyrics = child(pulse, 'Lyrics'), lines = children(lyrics, 'Line')
-    while (lines.length <= verse) lines.push(append(lyrics, 'Line'))
-    lines[verse].textContent = lyric
-    while (lines.length && !lines.at(-1).textContent) lines.pop().remove()
-    if (!lines.length) lyrics.remove()
-  }
-}
+export { setBeatText } from './gp-lyrics.mjs'

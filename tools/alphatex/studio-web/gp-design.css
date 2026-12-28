@@ -1,0 +1,54 @@
+/* Keep the score interactive below the small grip, including notes next to
+   a barline. The rest of the overlay is only a visual guide. */
+.ms-gp-boundaries {
+  position:absolute; inset:0; z-index:2; pointer-events:none;
+  --gp-grip-size:32px;
+}
+.ms-gp-boundaries [data-gp-boundary] {
+  position:absolute; display:grid; place-items:center; box-sizing:border-box;
+  width:var(--gp-grip-size); height:var(--gp-grip-size); transform:translate(-50%,-50%);
+  pointer-events:auto; touch-action:none; cursor:ew-resize;
+  color:var(--brass-1); border-radius:6px;
+}
+.ms-gp-boundaries [data-gp-boundary]::before {
+  content:""; position:absolute; top:50%; left:50%; height:var(--gp-bar-height);
+  border-left:1px dashed var(--brass-border); pointer-events:none;
+}
+.ms-gp-boundaries [data-gp-boundary]::after {
+  content:"↔"; position:relative; display:grid; place-items:center;
+  width:24px; height:16px; border:1px solid currentColor; border-radius:5px;
+  color:inherit; background:var(--bg-2); font:600 16px/1 system-ui,sans-serif;
+}
+.ms-gp-boundaries [data-gp-boundary]:is(:hover,:focus-visible,[data-dragging]) {
+  color:var(--focus); z-index:2;
+}
+.ms-gp-boundaries [data-gp-boundary]:focus-visible {
+  outline:2px solid var(--focus); outline-offset:1px;
+}
+.ms-gp-boundaries [data-gp-boundary][data-dragging]::before { display:none }
+.ms-gp-boundaries [data-gp-width-guide] {
+  position:absolute; z-index:1; border-left:2px dashed var(--focus);
+  transform:translateX(-1px);
+}
+.ms-gp-boundaries [data-gp-width-guide=aligned] { border-left-style:solid; border-color:var(--brass-1) }
+.ms-gp-boundaries [data-gp-width-label] {
+  position:absolute; z-index:3; transform:translate(-50%,calc(-100% - var(--gp-grip-size) / 2));
+  color:var(--fg-1); background:var(--bg-2); border:1px solid var(--line-2); border-radius:5px;
+  padding:4px 7px; white-space:nowrap; font-size:12px; font-variant-numeric:tabular-nums;
+  box-shadow:var(--shadow-2);
+}
+.ms-gp-boundaries [data-gp-width-label][data-below] {
+  transform:translate(-50%,calc(var(--gp-grip-size) / 2));
+}
+@media (any-pointer:coarse) {
+  .ms-gp-boundaries { --gp-grip-size:44px }
+  .ms-gp-boundaries [data-gp-boundary]::after { width:30px; height:22px; font-size:19px }
+}
+@media (forced-colors:active) {
+  .ms-gp-boundaries [data-gp-boundary] { color:ButtonText }
+  .ms-gp-boundaries [data-gp-boundary]::before { border-color:CanvasText }
+  .ms-gp-boundaries [data-gp-boundary]::after { background:ButtonFace }
+  .ms-gp-boundaries [data-gp-boundary]:focus-visible { outline-color:Highlight }
+  .ms-gp-boundaries [data-gp-width-guide] { border-color:Highlight }
+  .ms-gp-boundaries [data-gp-width-label] { color:CanvasText; background:Canvas; border-color:CanvasText }
+}

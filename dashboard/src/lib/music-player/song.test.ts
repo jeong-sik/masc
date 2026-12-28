@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readSmf, type Tempo } from './smf'
-import { MESSAGE, songOf, TempoMap, type Line, type Wish } from './song'
+import { instrumentsOf, MESSAGE, songOf, TempoMap, type Line, type Wish } from './song'
 import { meter, midiFile, note, said, tempo } from './test-support/files'
 import { random } from './test-support/random'
 
@@ -61,6 +61,13 @@ describe('the time of a song', () => {
     const map = new TempoMap({ kind: 'second', ticks: 1000 }, [{ tick: 0, quarter: 250_000 }], RATE)
     expect(map.frameAt(1500)).toBe(72_000)
   })
+
+  it('starts a seconds clock without a phantom frame of count-in', () => {
+    const file = midiFile(0xe728, 1000, note(0, 200, 60))
+    const { song } = songIn(file, { countIn: true, metronome: true })
+    expect(song.countIn.end).toBe(0)
+    expect(heard(song.line)).toEqual(heard(songIn(file).song.line))
+  })
 })
 
 describe('a song', () => {
@@ -101,10 +108,54 @@ describe('a song', () => {
       [said(0, 0xff, 0x21, 1, port), ...note(0, 120, 60)]))
     expect(() => songIn(full, { countIn: true })).toThrow(/MIDI/)
     expect(() => songIn(full, { metronome: true })).toThrow(/MIDI/)
-    expect(heard(songIn(full).song.line)).toHaveLength(512)
+    const original = songIn(full).song
+    expect(heard(original.line)).toHaveLength(512)
+    const muted = songIn(full, { metronome: true, countIn: true, clickVolume: 0, countInBars: 4, visualMetronome: true }).song
+    expect(heard(muted.line)).toEqual(heard(original.line))
+    expect(instrumentsOf(muted)).toEqual(instrumentsOf(original))
+    expect(muted.countIn.messages).toHaveLength(0)
+    expect(muted.countIn.end).toBe(8 * RATE)
+    expect(muted.countIn.pulses?.at(-1)?.value).toEqual({ counting: true, beat: 4, beats: 4, bar: 4, bars: 4 })
+  })
+
+  it('shares frames between a two-bar count-in, tempo-aware clicks and the visible beat after a pickup', () => {
+    const file = midiFile(480, 2160, [meter(0, 3, 3), meter(480, 3, 3), meter(1200, 2, 2), tempo(1200, 1_000_000)])
+    const wish = { metronome: true, countIn: true, countInBars: 2, clickVolume: 50, visualMetronome: true }
+    const { line, countIn } = songIn(file, wish, 120).song
+    expect(countIn.end).toBe(66_000)
+    expect(clicks(countIn, 1)).toEqual([0, 12_000, 24_000, 36_000, 48_000, 60_000])
+    expect(clicks(line, 1)).toEqual([0, 12_000, 24_000, 36_000, 48_000, 60_000, 108_000])
+    for (const part of [line, countIn]) {
+      expect(part.pulses?.map(mark => mark.at)).toEqual(clicks(part, 1))
+      for (const [, , status, , velocity] of heard(part)) expect(velocity).toBe(status === 0x99 ? 64 : 0)
+    }
+    expect(line.pulses?.map(({ value }) => [value.beat, value.beats])).toEqual([
+      [1, 3], [2, 3], [1, 3], [2, 3], [3, 3], [1, 2], [2, 2],
+    ])
+    const silent = songIn(file, { ...wish, clickVolume: 0 }, 120).song
+    expect(silent.countIn.end).toBe(countIn.end)
+    expect(silent.countIn.pulses).toEqual(countIn.pulses)
+    expect(silent.line.pulses).toEqual(line.pulses)
+    expect(instrumentsOf(silent)).toEqual([])
+    const defaults = songIn(file, { metronome: true, countIn: true }).song
+    expect(defaults.countIn.end).toBe(36_000)
+    expect(defaults.line.pulses).toBeUndefined()
+    expect(defaults.countIn.pulses).toBeUndefined()
+    expect(defaults.line.messages[3]).toBe(127)
+    expect(defaults.countIn.messages[3]).toBe(127)
+  })
+
+  it.each([
+    { clickVolume: -1 }, { clickVolume: 101 }, { clickVolume: 0.5 }, { clickVolume: NaN },
+    { countInBars: 0 }, { countInBars: 5 }, { countInBars: 1.5 }, { countInBars: Infinity },
+  ])('rejects invalid metronome settings $0', settings => {
+    expect(() => songIn(midiFile(480, 960, []), settings)).toThrow()
   })
 
   it('clicks where a tempo changes between two beats, and where a meter begins there', () => {
+    const pickup = midiFile(480, 1080, [meter(120, 2, 2)])
+    const part = songIn(pickup, { metronome: true }).song.line
+    expect(heard(part).slice(0, 3).map(([at, , status]) => [at, status])).toEqual([[0, 0x99], [3000, 0x89], [6000, 0x99]])
     const slower = midiFile(480, 480 * 4, [tempo(0, 600_000), tempo(720, 1_000_000), ...note(0, 10, 60)])
     expect(clicks(songIn(slower, { metronome: true }).song.line, 1).map(at => at! / RATE)).toEqual([0, 0.6, 1.4, 2.4])
     const eighths = midiFile(480, 480 * 3, [meter(720, 3, 3), ...note(0, 10, 60)])

@@ -1,4 +1,5 @@
 import { entryStep, onString, putFret } from './gp-entry-edit.mjs'
+import { showsTab } from './gp-screen.mjs'
 import { keyName } from './piano-roll.mjs'
 
 const twoDigitWindow = 650
@@ -19,11 +20,10 @@ function command(event) {
 export function writtenEntry({ archive, position, profile = () => 'score-tab', select, apply, report, fail, changed }) {
   let line = null, pending, moving = false
 
-  function state() {
+  function cursorAtSelection() {
     const pos = position()
-    const staff = pos && archive.current.score.tracks[pos.track]?.staves[pos.staff]
-    if (profile() === 'score' || !staff?.isStringed || staff.isPercussion)
-      return { string: null, strings: 0, fret: null, digits: '' }
+    const staff = pos && pos.selected !== false && archive.current.score.tracks[pos.track]?.staves[pos.staff]
+    if (!showsTab(staff, profile())) return { string: null, strings: 0, fret: null }
     const beat = staff.bars[pos.bar]?.voices[pos.voice]?.beats[pos.beat]
     const strings = staff.tuning.length
     const selected = beat?.notes[pos.note]
@@ -32,9 +32,16 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
     // A restored selection can point to an empty line in a chord.
     if (pos.note === -1 && onString(beat, string) !== -1)
       string = staff.tuning.findIndex((_, i) => onString(beat, i + 1) === -1) + 1
-    if (string < 1 || string > strings) return { string: null, strings, fret: null, digits: '' }
+    if (string < 1 || string > strings) return { string: null, strings, fret: null }
     const fret = beat?.notes[onString(beat, string)]?.fret ?? null
-    return { string, strings, fret, digits: pending?.digits ?? '' }
+    return { string, strings, fret }
+  }
+
+  function state() {
+    const cursor = cursorAtSelection()
+    // A hidden TAB may become visible again before the two-digit timer fires.
+    if (pending && !current(pending, cursor.string)) take()
+    return { ...cursor, digits: pending?.digits ?? '' }
   }
 
   function take() {
@@ -77,16 +84,16 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
 
   // Only the exact revision, address and string that received the first digit
   // may accept its second digit, explicit confirmation or timeout.
-  function current(input) {
+  function current(input, string) {
     const pos = position()
     return pos && input.revision === archive.current && input.profile === profile()
-      && address.every(field => pos[field] === input.pos[field]) && input.string === state().string
+      && address.every(field => pos[field] === input.pos[field]) && input.string === string
   }
 
   function commit() {
     const input = take()
     if (!input) return true
-    if (!current(input)) {
+    if (!current(input, cursorAtSelection().string)) {
       changed(state())
       return false
     }
@@ -98,7 +105,7 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
   }
 
   function digit(key, string) {
-    if (pending && current(pending)) {
+    if (pending && current(pending, string)) {
       pending.digits += key
       commit()
       return
@@ -112,7 +119,8 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
 
   // Called by the editor only while the score surface owns keyboard focus.
   function handle(event) {
-    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+        position()?.selected === false) return false
     const target = event.target
     if (target && (!target.closest?.('[data-gp="paper"]')
         || target.closest('input,textarea,select,button,[contenteditable]'))) return false

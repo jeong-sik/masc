@@ -480,13 +480,26 @@ let test_confirmed_readers () =
   in
   Alcotest.(check (list string)) "readers in both fields" ["alice"; "bob"] checked.targets;
   Alcotest.(check (list string)) "no post while checking" [] (ids (feed ~config ()));
-  let id =
-    match post ~allow_mutations:true (D.Publish checked)
-          |> D.decode_receipt |> expect_ok "publication" with
+  let receipt request =
+    post ~allow_mutations:true request |> D.decode_receipt |> expect_ok "publication"
+  in
+  let published request =
+    match receipt request with
     | D.Created id -> id
     | D.Refused detail | D.Unconfirmed detail -> Alcotest.fail detail
   in
+  let submission = D.new_submission checked in
+  (match receipt (D.Recover submission) with
+   | D.Refused _ -> ()
+   | D.Created _ | D.Unconfirmed _ -> Alcotest.fail "a missing receipt must be refused");
+  Alcotest.(check (list string)) "a lookup never publishes" [] (ids (feed ~config ()));
+  let id = published (D.Publish submission) in
   open_board ~base_path;
+  Alcotest.(check string) "recovery after reopening returns the first post"
+    id (published (D.Recover submission));
+  (match receipt (D.Recover (D.new_submission checked)) with
+   | D.Refused _ -> ()
+   | D.Created _ | D.Unconfirmed _ -> Alcotest.fail "same text cannot recover another submission");
   let read actor_id =
     let board_reader = Board_access.Workspace_member { actor_id; owned_keeper_ids = [] } in
     feed ~config ~board_reader ~hearth:"ops" ()

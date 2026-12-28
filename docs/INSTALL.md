@@ -61,7 +61,7 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
 | N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace and seed configuration, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
 | N+3 | In `masc setup`, press Enter to connect the logins and API keys found on this computer, or pick a service and sign in or paste its key. Setup asks each account one short question. | No account answers: a sign-in, a refused key, or the network. **Later, on the Models screen** goes on without a model. |
-| N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, leave the server running, and open the dashboard on the Patchbay. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
+| N+4 | Prepare the selected sandbox and sign in to the workspace server. Setup leaves the server running and opens **Patchbay** if a model is connected. If you deferred the connection, it opens **Models**. Connect your first account there, then open **Lanes → Workflows → Patchbay**. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
 | N+5 | Create the first Keeper on the Patchbay. In its chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
 
 ## Platforms and prerequisites
@@ -391,14 +391,20 @@ masc sandbox-catalog --backend apple_container  # inspect only Apple Container
 masc runtime-client-path --client claude-code   # where an official client runs from, as JSON
 ```
 
-Preparation verifies the workspace's default model, checks the chosen sandbox
-on this computer and builds its `base` image, and starts or connects to the
-server for this workspace. It creates a local operator credential, leaves the
-server running, and opens the dashboard on the Patchbay, where you create the
-first Keeper. Later, bare `masc` opens the workspace whenever any Keeper has
-saved history, without repeating model selection; the UI observes its current server
-and execution state separately. A persisted history does not prove that the
-current account or sandbox is usable.
+Setup checks the selected sandbox, prepares its `base` image when needed and
+starts or connects to the workspace server. It signs you in as the local
+operator and leaves the server running. Where you land depends on the model step.
+
+- **Connected during setup.** Setup checks the default model and opens
+  **Patchbay**. [Create your first Keeper](#your-first-keeper-on-the-patchbay) there.
+- **Later, on the Models screen.** Setup skips the model check and opens
+  **Models**. In a new workspace, connecting the first account creates the
+  `main` order. Open **Lanes → Workflows → Patchbay** to create a Keeper.
+  If your release does not offer this option, connect an account during setup.
+
+Once a Keeper has saved history, bare `masc` opens the workspace without
+repeating model selection. To check the current account and sandbox, run
+`masc doctor`.
 
 For automation, supply the workspace and selections explicitly. For example:
 

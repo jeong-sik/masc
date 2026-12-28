@@ -1,4 +1,5 @@
 import { barsSelection, selectionBar } from './proposal-audition.mjs'
+import { firstPoint, markerAddress } from './backing-markers.mjs'
 
 // Number the bars as heard. Two visits to the same printed bar may be
 // different takes in the recording, and a pickup need not be a full measure.
@@ -9,18 +10,51 @@ export function playingBar({ timing, tick, maxTick }) {
   return index < 0 ? undefined : index + 1
 }
 
-export function alignmentOf({ timing, maxTick }, markers, duration) {
+function visit({ timing, maxTick }, bar) {
+  if (!timing.bars?.length) return barsSelection(timing, bar, bar, maxTick)
+  const row = timing.bars[bar - 1]
+  return row && { startTick: row.tick, endTick: row.end }
+}
+
+export function cursorAddress(clock) {
+  const tick = clock.cursorTick ?? clock.tick
+  const bar = playingBar({ timing: clock.timing, maxTick: clock.maxTick, tick })
+  const row = bar && visit(clock, bar)
+  if (!row || !Number.isSafeInteger(tick) || tick < row.startTick || tick >= row.endTick)
+    throw new Error('마디 안에서 맞출 박을 선택하세요.')
+  return markerAddress({ bar, position: (tick - row.startTick) / (row.endTick - row.startTick) })
+}
+
+function markerTick(clock, point) {
+  const { bar, position = 0 } = markerAddress(point)
+  if (firstPoint(point)) {
+    if (!(clock.maxTick > 0)) throw new Error('반주를 맞출 악보의 길이를 확인하세요.')
+    return 0
+  }
+  const row = visit(clock, bar)
+  if (!Number.isSafeInteger(row?.startTick) || row.startTick >= clock.maxTick)
+    throw new Error(bar + '마디의 시작 위치를 찾을 수 없습니다.')
+  if (!position) return row.startTick
+  const tick = row.startTick + Math.round((row.endTick - row.startTick) * position)
+  if (!Number.isSafeInteger(tick) || tick <= row.startTick || tick >= row.endTick || tick >= clock.maxTick)
+    throw new Error(bar + '마디 경계와 구분할 수 없습니다. 마디 안의 위치를 조절하세요.')
+  return tick
+}
+
+// Reading a GP precedes decoding its audio. Check the file duration as
+// soon as the clip is available, and the musical positions on both paths.
+export function alignmentOf(clock, markers, duration) {
+  if (!Array.isArray(markers) || !markers[0] || !firstPoint(markers[0]))
+    throw new Error('첫 마디의 시작점이 필요합니다.')
   let previous
-  return markers.map(({ bar, seconds }) => {
-    if (!Number.isSafeInteger(bar) || bar < 1) throw new Error('마디 번호는 1 이상의 정수로 입력하세요.')
-    const tick = bar === 1 ? 0 : timing.bars?.length
-      ? timing.bars[bar - 1]?.tick : barsSelection(timing, bar, bar, maxTick)?.startTick
-    if (!Number.isSafeInteger(tick) || tick >= maxTick)
-      throw new Error(bar + '마디의 시작 위치를 찾을 수 없습니다.')
-    if (!Number.isFinite(seconds) || seconds > duration || (bar === 1 ? seconds === duration : seconds < 0))
-      throw new Error('파일 안의 시각을 입력하세요. 음수는 첫 마디에만 쓸 수 있습니다.')
+  return markers.map(point => {
+    const tick = markerTick(clock, point)
+    const { seconds } = point
+    if (!Number.isFinite(seconds) || previous && seconds < 0 ||
+        duration !== undefined && (seconds > duration || !previous && seconds === duration))
+      throw new Error('파일 안의 시각을 입력하세요. 음수는 첫 시작점에만 쓸 수 있습니다.')
     if (previous && (tick <= previous.tick || seconds <= previous.seconds))
-      throw new Error('뒤쪽 마디에는 더 늦은 파일 시각을 넣으세요.')
+      throw new Error('악보의 연주 위치와 반주 파일 시각이 모두 차례로 늘어나야 합니다.')
     previous = { tick, seconds }
     return previous
   })

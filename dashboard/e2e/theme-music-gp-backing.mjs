@@ -31,6 +31,13 @@ export async function checkGpBacking(page, app, gp, wave, directory, template) {
   await field('pan').fill('-100')
   await field('applySound').click()
   await field('volume').fill('50')
+  // The exercise is in 4/4 at 100 BPM. Move the midpoint of its first
+  // bar (1.2s in the score) to 1.5s in the file, then verify the audio.
+  await field('percent').fill('50')
+  await field('seconds').fill('1.5')
+  await field('apply').click()
+  const marker = gp('recording').locator('[data-backing-bar="1"][data-backing-position="0.5"]')
+  assert.equal(Number(await marker.getAttribute('aria-valuenow')), 1.5)
   await field('solo').click()
   assert.equal(await field('solo').getAttribute('aria-pressed'), 'true')
   await field('wave').scrollIntoViewIfNeeded()
@@ -44,6 +51,9 @@ export async function checkGpBacking(page, app, gp, wave, directory, template) {
   const copy = await download(field('embed'))
   const restored = engine.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(copy), new engine.Settings())
   assert(Buffer.from(restored.backingTrack.rawAudioFile).equals(audio))
+  assert.equal(restored.tempo, 100)
+  assert.equal(restored.masterBars[0].calculateDuration(), 3840)
+  assert.deepEqual(restored.masterBars[0].syncPoints.map(p => p.ratioPosition), [0, 0.5])
   await gp('format').selectOption('wav')
   await gp('download').click()
   assert.equal(await wave('backing').isChecked(), false)
@@ -67,9 +77,14 @@ export async function checkGpBacking(page, app, gp, wave, directory, template) {
   // The browser converts between the decoder and export sample rates.
   assert(Math.abs(left - 4096) <= 4, JSON.stringify({ left, right }))
   assert.equal(right, 0)
+  // The file's plateau runs from 0.2s to 1.8s. The new point advances
+  // its start to 0.16s and, at natural speed after the point, its end to 1.5s.
+  const early = sample(0.18), late = sample(1.65)
+  assert(Math.abs(early[0] - 4096) <= 4 && early[1] === 0, JSON.stringify({ early }))
+  assert.deepEqual(late, [0, 0])
   await field('remove').click()
   await gp('download').click()
   assert(await wave('backingRow').isHidden())
   await wave('close').click()
-  console.info('GP backing clock, original file, solo WAV sample and consent reset passed', { left, right })
+  console.info('GP backing clock, original file, solo WAV samples and consent reset passed', { left, right, early, late })
 }

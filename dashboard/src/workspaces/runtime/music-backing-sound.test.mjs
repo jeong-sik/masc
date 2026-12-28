@@ -21,6 +21,19 @@ it('exports the playback map and settings without names, samples, project data o
   expect(await filteredClip(clip, settings)).toBe(clip)
 })
 
+it('keeps fractional positions but never stores the private measure anchor in settings', async () => {
+  const offsets = [markers[0], { bar: 1, position: 1 / 3, seconds: 0.1 }, { bar: 1, position: 0.5, seconds: 0.2 }]
+  const data = offsets.map(point => ({ ...point, anchor: { pass: 2, key: 'private' } }))
+  const json = await encodeAlignment({ clip, settings, markers: data }, clock, 50, false).text()
+  expect(JSON.parse(json).markers).toEqual(offsets)
+  expect(decodeAlignment(json, clip, clock).markers).toEqual(offsets)
+  for (const position of [null, -1, 1, 1 / 3, '0.5']) {
+    const source = JSON.parse(json)
+    source.markers[2].position = position
+    expect(() => decodeAlignment(JSON.stringify(source), clip, clock)).toThrow()
+  }
+})
+
 it('refuses unreadable and incompatible settings and points outside playback order', async () => {
   const ok = JSON.parse(await encodeAlignment({ clip, markers, settings }, clock, 50, false).text())
   expect(() => decodeAlignment('{', clip, clock)).toThrow()

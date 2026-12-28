@@ -95,12 +95,14 @@ function audioNodes(score, points, engine, zip, limit) {
   // The writer truncates the initial padding to integer frames. Set every
   // offset relative to the same rounded frame, including a negative pickup.
   field(track, 'FramePadding', -points[0].frame)
-  const ordered = points.toSorted((a, b) => a.barIndex - b.barIndex || a.barOccurence - b.barOccurence)
+  const ordered = points.toSorted((a, b) =>
+    a.barIndex - b.barIndex || a.barOccurence - b.barOccurence || a.barPosition - b.barPosition)
   for (const [i, event] of events.entries()) {
     const point = ordered[i], value = one(event, 'Value')
     const bpm = Number(textOf(value, 'ModifiedTempo'))
     if (!Number.isFinite(bpm) || bpm <= 0 || textOf(value, 'BarIndex') !== String(point.barIndex) ||
-        textOf(value, 'BarOccurrence') !== String(point.barOccurence))
+        textOf(value, 'BarOccurrence') !== String(point.barOccurence) ||
+        textOf(event, 'Position') !== String(point.barPosition))
       throw new Error('GP의 동기화점과 반복 차수를 확인할 수 없습니다.')
     field(value, 'FrameOffset', point.frame - points[0].frame)
   }
@@ -168,9 +170,10 @@ export function embedBacking(sourceBytes, { engine, zip, bars, markers, bytes, n
   if (!sameBytes(restored.backingTrack?.rawAudioFile, bytes))
     throw new Error('GP 사본에서 반주 파일을 다시 읽을 수 없습니다.')
   const actual = readMarkers(restored, bars)
-  if (actual.length !== points.length || actual.some(({ bar, seconds }, i) =>
-    bar !== markers[i].bar || Math.round(seconds * gpClock) !== points[i].frame))
+  const timeline = { timing: { bars: played }, maxTick: played.at(-1).end }
+  const aligned = actual.length === points.length ? alignmentOf(timeline, actual, duration) : null
+  if (!aligned || actual.some(({ bar, seconds }, i) =>
+    bar !== markers[i].bar || aligned[i].tick !== points[i].tick || Math.round(seconds * gpClock) !== points[i].frame))
     throw new Error('다시 연 GP의 반주 동기화점이 달라 저장을 중단했습니다.')
-  alignmentOf({ timing: { bars: played }, maxTick: played.at(-1).end }, actual, duration)
   return copy
 }

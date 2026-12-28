@@ -1,8 +1,8 @@
 import { adjusted, byKey, clamp, fileTime, handles, inWindow, windowAt } from './backing-wave-time.mjs'
 import { waveView } from './backing-wave-view.mjs'
+import { markerKey } from './backing-markers.mjs'
 
 const filePoint = seconds => ({ key: null, seconds, label: '파일 시각' })
-const marker = point => typeof point.key === 'number'
 const pointerSlack = 3
 const linePixels = 16
 
@@ -72,13 +72,13 @@ export function backingWave(wave, { select, move, trim, report }) {
     if (!view || !Number.isFinite(seconds)) return
     cancel()
     const point = model.markers.find(item => item.seconds === seconds)
-    focus(point ? points.get(point.bar) : filePoint(clamp(seconds, 0, view.duration)))
+    focus(point ? points.get(markerKey(point)) : filePoint(clamp(seconds, 0, view.duration)))
   }
 
   function pick(point) {
     const before = model
     try {
-      const accepted = marker(point) ? select(point.seconds, point.key)
+      const accepted = point.address ? select(point.seconds, point.address)
         : point.key === null ? select(point.seconds) : true
       if (before !== model) return
       if (accepted !== false) focus(point)
@@ -93,10 +93,10 @@ export function backingWave(wave, { select, move, trim, report }) {
     const start = point.key === 'in' ? seconds : points.get('in').seconds
     const end = point.key === 'out' ? seconds : points.get('out').seconds
     try {
-      const accepted = marker(point) ? move(point.key, seconds) : trim(start, end)
+      const accepted = point.address ? move(point.address, seconds) : trim(start, end)
       if (accepted === false) return paint()
       if (model === before) {
-        const markers = before.markers.map(item => item.bar === point.key ? { ...item, seconds } : item)
+        const markers = before.markers.map(item => markerKey(item) === point.key ? { ...item, seconds } : item)
         update({ ...before, markers, settings: { ...before.settings, inSeconds: start, outSeconds: end } })
       }
       if (model?.clip === before.clip && points.has(point.key)) {
@@ -123,8 +123,7 @@ export function backingWave(wave, { select, move, trim, report }) {
   function hit(target) {
     const node = target.closest('[role=slider]')
     if (!node) return null
-    const bar = node.getAttribute('data-backing-bar')
-    return points.get(bar === null ? node.getAttribute('data-backing-wave') : Number(bar))
+    return points.get(node.getAttribute('data-backing-key'))
   }
 
   function down(event) {

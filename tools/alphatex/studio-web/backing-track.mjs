@@ -1,4 +1,5 @@
-import { alignmentOf, decodeBacking, playingBar, waveform, waveWidth } from './backing-track-grid.mjs'
+import { alignmentOf, cursorAddress, decodeBacking, playingBar, waveform, waveWidth } from './backing-track-grid.mjs'
+import { compareMarkers, firstPoint, markerAddress, markerKey, markerLabel, percentOf } from './backing-markers.mjs'
 import { backingControls, initialVolume } from './backing-controls.mjs'
 import { backingWave } from './backing-wave.mjs'
 import { checkedSound, decodeAlignment, encodeAlignment, filteredClip,
@@ -14,16 +15,16 @@ const sameSound = (a, b) => Object.keys(a).every(key => a[key] === b[key])
 export function backingTrack(ui, { player, adjust, state, fail, archive, pane }) {
   const { panel, field, paint, read } = backingControls(ui, pane)
   const summary = panel.querySelector('summary'), error = panel.querySelector('[role=alert]')
-  const bar = field('bar'), seconds = field('seconds')
+  const bar = field('bar'), percent = field('percent'), seconds = field('seconds')
   const file = field('file'), volume = field('volume'), mute = field('mute')
   const back = [], ahead = []
   let projectId, projectSource, pending, recording, bound, muted = false, original
   const wave = backingWave(field('wave'), {
-    select(at, index) {
-      if (index) bar.value = index
+    select(at, address) {
+      if (address) showAddress(address)
       seconds.value = String(at)
     },
-    move: (index, at) => marker(index, at),
+    move: marker,
     trim: (inSeconds, outSeconds) => edit({ settings: { ...recording.settings, inSeconds, outSeconds } }),
     report,
   })
@@ -55,8 +56,15 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     status()
   }
 
-  function select(point) {
+  let displayed
+  function showAddress(point) {
+    displayed = markerAddress(point)
     bar.value = point.bar
+    percent.value = percentOf(point)
+  }
+  const atAddress = point => point.bar === bar.valueAsNumber && percentOf(point) === percent.valueAsNumber
+  function select(point) {
+    showAddress(point)
     seconds.value = point.seconds
     wave.reveal(point.seconds)
   }
@@ -66,16 +74,16 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     list.replaceChildren()
     const lines = []
     for (const point of recording.markers) {
-      const { bar, seconds } = point
+      const { seconds } = point
       const row = document.createElement('div')
       const button = document.createElement('button')
-      button.textContent = (bar === 1 ? '시작점' : bar + '마디') + ' · ' + seconds.toFixed(3) + '초'
+      button.textContent = (firstPoint(point) ? '시작점' : markerLabel(point)) + ' · ' + seconds.toFixed(3) + '초'
       button.onclick = () => select(point)
       row.append(button)
-      if (bar !== 1) {
+      if (!firstPoint(point)) {
         const remove = document.createElement('button')
         remove.textContent = '삭제'
-        remove.setAttribute('aria-label', bar + '마디 동기화점 삭제')
+        remove.setAttribute('aria-label', markerLabel(point) + ' 동기화점 삭제')
         remove.onclick = () => edit({ markers: recording.markers.filter(item => item !== point) })
         row.append(remove)
       }
@@ -153,10 +161,11 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     }
   }
 
-  function marker(index, at) {
-    const markers = recording.markers.filter(point => point.bar !== index)
-    const point = { bar: index, seconds: at }
-    const changed = edit({ markers: [...markers, point].sort((a, b) => a.bar - b.bar) })
+  function marker(address, at) {
+    const key = markerKey(address)
+    const markers = recording.markers.filter(point => markerKey(point) !== key)
+    const point = { ...address, seconds: at }
+    const changed = edit({ markers: [...markers, point].sort(compareMarkers) })
     if (changed) select(point)
     return changed
   }
@@ -174,11 +183,11 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     try {
       clock = state()
       if (clock.timing !== recording.timing || clock.maxTick !== recording.maxTick) {
-        const selected = recording.markers.findIndex(p => p.bar === bar.valueAsNumber && p.seconds === seconds.valueAsNumber)
+        const selected = recording.markers.findIndex(p => atAddress(p) && p.seconds === seconds.valueAsNumber)
         connect(recording, clock)
         if (clock.measures) {
           drawMarkers()
-          if (selected >= 0) bar.value = recording.markers[selected].bar
+          if (selected >= 0) showAddress(recording.markers[selected])
         }
       }
     } catch (problem) {
@@ -256,13 +265,25 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
   })
   field('point').onsubmit = event => {
     event.preventDefault()
-    marker(bar.valueAsNumber, seconds.valueAsNumber)
+    try {
+      // Keep the exact fraction for stored points and the selected beat.
+      // A tuplet may have a repeating decimal in the percentage field.
+      const place = recording.markers.find(atAddress) ?? (atAddress(displayed)
+        ? displayed : { bar: bar.valueAsNumber, position: percent.valueAsNumber / 100 })
+      marker(markerAddress(place), seconds.valueAsNumber)
+    } catch (problem) { report(problem) }
   }
   field('current').onclick = () => {
     try {
       const index = playingBar(state())
       if (!index) throw new Error('현재 마디를 확인할 수 없습니다.')
-      bar.value = index
+      showAddress({ bar: index })
+    } catch (problem) { report(problem) }
+  }
+  field('here').onclick = () => {
+    try {
+      showAddress(cursorAddress(state()))
+      error.textContent = ''
     } catch (problem) { report(problem) }
   }
   field('sound').onsubmit = event => { event.preventDefault(); return edit({ settings: read(recording) }) }
@@ -309,6 +330,7 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
     detach(resume)
     back.length = ahead.length = 0
     recording = null
+    displayed = undefined
     muted = false
     volume.value = initialVolume
     error.textContent = ''

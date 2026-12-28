@@ -1,4 +1,5 @@
 import { alignmentOf } from './backing-track-grid.mjs'
+import { markerAddress } from './backing-markers.mjs'
 
 const octave = 1200
 const format = 'masc-studio-backing'
@@ -81,7 +82,7 @@ function settingsOf(data, clip, clock) {
       data.channels !== clip.channels.length) throw new Error('이 녹음의 길이와 채널에 맞는 반주 설정 파일을 고르세요.')
   if (!Array.isArray(data.markers) || data.markers[0]?.bar !== 1 || data.markers.some(item => !item))
     throw new Error('첫 마디부터 동기화점을 확인하세요.')
-  const markers = data.markers.map(({ bar, seconds }) => ({ bar, seconds }))
+  const markers = data.markers.map(item => ({ ...markerAddress(item), seconds: item.seconds }))
   alignmentOf(clock, markers, duration)
   const settings = checkedSound(data.settings, duration)
   const volume = number(data.volume, 0, 100, '음량')

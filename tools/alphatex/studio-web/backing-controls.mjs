@@ -58,13 +58,16 @@ export function backingControls(ui, pane) {
         </form>
         <p>음높이를 유지할 때 한 옥타브 안에서 조율할 수 있습니다. 짧은 반복이나 타격음은 다르게 들릴 수 있습니다.</p>
         <h4>악보와 동기화</h4>
-        <p>연주 순서로 마디를 셉니다. 첫 점의 파일 시각이 음수면 그만큼 늦게 시작합니다.</p>
+        <p>연주 순서로 마디를 셉니다. 0%는 첫 박, 50%는 마디의 절반입니다. 같은 위치에 적용하면 파일 시각만 바뀝니다.</p>
         <form novalidate data-backing="point">
           <label>마디 (연주 순서)<input type="number" min="1" value="1" data-backing="bar"></label>
+          <label>마디 안 위치 (%)<input type="number" min="0" step="any" value="0" data-backing="percent"></label>
           <label>파일 시각 (초)<input type="number" step="0.001" value="0" data-backing="seconds"></label>
           <button type="button" data-backing="current">현재 마디</button>
+          <button type="button" data-backing="here" title="재생 위치 또는 선택한 박의 시작">현재 위치</button>
           <button type="submit" class="ms-primary" data-backing="apply">동기화점 적용</button>
         </form>
+        <p>첫 시작점의 파일 시각을 음수로 지정하면 그만큼 반주를 늦게 시작합니다.</p>
         <div data-backing="list"></div>
         <button type="button" data-backing="reset">시작점과 동기화점 초기화</button>
         <h4>내 기기에 저장</h4>

@@ -58,6 +58,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     for (const address of ['/settings/prompts', '/settings?section=prompts', '/runtime/prompts', '/observability/prompts']) {
       expect(resolveRoute(address)).toMatchObject({ path: '/settings/prompts', workspace: 'settings', subroute: 'prompts', query: {}, access: 'member' })
     }
+    expect(resolveRoute('/settings?section=presets')).toMatchObject({ path: '/settings/presets', workspace: 'settings', subroute: 'presets', query: {}, access: 'member' })
     // An attached Lane Add-on has its own address under Lanes -> Add-ons (#56660).
     expect(resolveRoute('/lanes/addons/music-studio')).toMatchObject({
       path: '/lanes/addons/music-studio',

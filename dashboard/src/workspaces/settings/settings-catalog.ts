@@ -117,8 +117,8 @@ export const SETTINGS_PAGES = [
     about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, 서비스 로그인을 기다리는 시간, Keeper 기록을 읽는 사람, 접근 변경을 몇 개까지 보일지 정합니다.', en: 'Set how approvals wait, where secrets are read from, how long a sign-in to a service waits, who reads Keeper records, and how many access changes are shown.' },
     sections: [
       { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, note: {
-        ko: '사람이 승인할지 모델이 판단할지는 [승인 · 질문](#/work/inbox)의 「승인 방식」에서 고릅니다.',
-        en: 'Whether a person or a model approves is chosen under Approval methods on [Approvals](#/work/inbox).',
+        ko: '사람이 승인할지 모델이 판단할지는 [승인 · 질문](#/work/inbox)의 「승인 방식」에서 고릅니다. 판단하는 모델은 [모델 화면](#/models?job=hitl_auto_judge)의 「도구 승인」에서 바꿉니다.',
+        en: 'Whether a person or a model approves is chosen under Approval methods on [Approvals](#/work/inbox). The model that decides is Tool approval on the [Models screen](#/models?job=hitl_auto_judge).',
       }, holds: ['approval'] },
       { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
       { id: 'hidden', title: { ko: '대화와 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
@@ -150,6 +150,13 @@ export const SETTINGS_PAGES = [
     group: 'keepers',
     title: { ko: '공유 프롬프트', en: 'Shared prompts' },
     about: { ko: '모든 Keeper와 내부 작업이 함께 받는 글입니다.', en: 'The text every Keeper and internal job receives.' },
+    sections: [],
+  },
+  {
+    id: 'presets',
+    group: 'keepers',
+    title: { ko: '저장해 둔 모델과 지시문 (프리셋)', en: 'Saved models & instructions (presets)' },
+    about: { ko: 'Keeper마다 쓰는 모델, 내부 작업의 모델, 지시문, 공유 프롬프트를 한 이름으로 저장해 두고 한 번에 되돌립니다.', en: 'Save the models of every Keeper and internal job, the instructions and the shared prompts under one name, and restore them at once.' },
     sections: [],
   },
   {

@@ -35,6 +35,7 @@ export const ROUTE = {
   sharedStorage: '/settings/storage',
   settingsRepositories: '/settings/repositories',
   settingsPrompts: '/settings/prompts',
+  settingsPresets: '/settings/presets',
   account: '/account',
   accountProfile: '/account/profile',
   accountPats: '/account/pats',

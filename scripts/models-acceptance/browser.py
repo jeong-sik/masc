@@ -14,7 +14,7 @@ from world import TIMEZONE
 
 SCRIPT = Path(__file__).resolve().parent / "dashboard_tasks.mjs"
 TIMEOUT_S = 240
-KEPT = ("PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "ACCEPTANCE_CHROMIUM")
+KEPT = ("PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "ACCEPTANCE_CHROMIUM", "MODELS_BROWSER")
 
 
 def perform(server: Server, task: str, want: Mapping[str, object], shot: Path, *, language: str = "ko", scale: int = 1,

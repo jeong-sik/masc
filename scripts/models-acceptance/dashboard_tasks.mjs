@@ -35,7 +35,7 @@ const problems = []
 const routes = new Set()
 const sending = new Map()
 
-const browser = await chromium.launch({ executablePath: process.env.ACCEPTANCE_CHROMIUM || undefined })
+const browser = await chromium.connect(process.env.MODELS_BROWSER)
 const context = await browser.newContext({
   viewport: { width: 1440, height: 1000 }, deviceScaleFactor: scale, colorScheme: 'dark', locale: LOCALES[language], timezoneId: timezone,
 })
@@ -638,6 +638,7 @@ try {
 // A window that is open lies over the screen, and is what a person reads.
 const seen = await page.evaluate(() =>
   (document.querySelector('.mdl-dialog') ?? document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
-if (shot) await page.screenshot({ path: shot, clip: frame }).catch(() => {})
+if (shot) await page.screenshot({ path: shot, clip: frame })
+await context.close()
 await browser.close()
 console.log(JSON.stringify({ ...hand, screens: routes.size, seconds, said, error, saves, problems, seen: seen.slice(0, 4000) }))

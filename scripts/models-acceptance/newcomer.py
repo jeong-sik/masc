@@ -6,6 +6,7 @@ server runs, every Keeper has an order, and the stand-in was asked on the new ac
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -34,7 +35,10 @@ def empty(tools: Tools, name: str) -> Iterator[tuple[worlds.World, Server]]:
     alone = worlds.World(root=root, base=base, state=state, bin=programs, home=home, claude_rests_until=0,
                          provider=tools.provider, labels={})
     env = worlds.server_environment(alone, tools.assets.parent)
-    server = Server(binary=tools.server, base=base, log=root / "server.log", env=env, port=free_port())
+    # setup owns the listener and writes its output under the workspace.
+    port = free_port()
+    log = base / ".masc" / "logs" / f"masc-server-{port}.log"
+    server = Server(binary=tools.server, base=base, log=log, env=env, port=port)
     setup = [str(tools.server), "setup", "--models-later", "--no-browser", "--base-path", str(base), "--port", str(server.port)]
     try:
         done = subprocess.run(setup, env=env, capture_output=True, text=True, timeout=300, check=False, stdin=subprocess.DEVNULL)
@@ -44,6 +48,12 @@ def empty(tools: Tools, name: str) -> Iterator[tuple[worlds.World, Server]]:
         if done.returncode != 0:
             raise RuntimeError("setup did not finish")
         server.sign_in()
+        startup = json.loads(server.get("/health?full=1"))["startup"]
+        readiness = startup["model_runtime"]
+        if not (startup["state_ready"] and readiness["status"] == "setup_required"
+                and readiness["reason"] == "no_model"):
+            raise RuntimeError("fresh server did not come up waiting for its first model")
+        say(f"[{name}] server ready, no model yet")
         yield alone, server
     finally:
         subprocess.run([str(tools.server), "stop", "--base-path", str(base)], env=env, capture_output=True, timeout=120, check=False)
@@ -59,12 +69,15 @@ def told(what: str, hand: Hand) -> None:
         say(f"         | {line}")
 
 
-def runs(tools: Tools, server: Server, hand: Hand) -> bool:
+def runs(tools: Tools, server: Server, hand: Hand, *, account: str) -> bool:
     view = settings(server)
     print_settings(view)
     asked = [call.line() for call in tools.provider.taken() if call.asked == "check"]
     say(f"       checks that went out: {asked}")
-    return hand.error is None and bool(view["running"]) and view["defaultOrder"] is not None
+    reached = any(call.key == account and call.status == 200 and call.asked in ("models", "check")
+                  for call in tools.provider.taken())
+    return (hand.error is None and reached and bool(view["running"])
+            and any(order["name"] == view["defaultOrder"] for order in view["orders"]))
 
 
 def first_screens(tools: Tools) -> None:
@@ -74,23 +87,33 @@ def first_screens(tools: Tools) -> None:
         view = settings(server)
         print_settings(view)
         say(f"  running={view['running']} changed={view['changedRevision']} refusal={view['refusal']}")
+        if view["running"] or view["defaultOrder"] is not None or view["orders"] or view["refusal"] is not None:
+            raise RuntimeError("expected an empty, valid initial configuration")
         for language in ("ko", "en"):
-            told(f"dashboard {language}", browser.perform(server, "first-look", {}, root / f"first-{language}.png",
-                                                          language=language, scale=2, fonts=tools.fonts))
+            picture = root / f"first-{language}.png"
+            first = browser.perform(server, "first-look", {}, picture, language=language, scale=2, fonts=tools.fonts)
+            told(f"dashboard {language}", first)
+            ways[f"initial {language}"] = (first.error is None and first.said.get("orders") == 0
+                                            and not first.problems and picture.is_file())
         if tools.tui:
-            told("terminal", tui_tasks.perform(alone, server, tools.tui, "look", {"press": []}))
-            told("terminal, closed", tui_tasks.perform(alone, server, tools.tui, "look", {"press": ["esc"]}))
+            opened = tui_tasks.perform(alone, server, tools.tui, "look", {"press": []})
+            closed = tui_tasks.perform(alone, server, tools.tui, "look", {"press": ["esc"]})
+            told("terminal", opened)
+            told("terminal, closed", closed)
+            ways["connection list opens and closes"] = (
+                opened.error is None and closed.error is None and SERVICE in opened.seen
+                and SERVICE not in closed.seen and bool(closed.seen.strip()))
         hand = browser.perform(server, "first-key", {"service": SERVICE, "key": KEY}, root / "first-key.png",
                                scale=2, fonts=tools.fonts)
         told("dashboard, a key", hand)
-        ways["a key on the dashboard"] = runs(tools, server, hand)
+        ways["a key on the dashboard"] = runs(tools, server, hand, account="glm-new")
         print_log_problems(server)
     with empty(tools, "newcomer-server") as (alone, server):
         address = f"http://127.0.0.1:{tools.provider.port}/v1"
         hand = browser.perform(server, "first-server", {"address": address, "model": OWN_MODEL, "before": str(alone.root / "first-server.png")},
                                alone.root / "first-server-done.png", scale=2, fonts=tools.fonts)
         told("dashboard, a server of one's own", hand)
-        ways["a server on the dashboard"] = runs(tools, server, hand)
+        ways["a server on the dashboard"] = runs(tools, server, hand, account="own")
         print_log_problems(server)
         for picture in alone.root.glob("*.png"):
             shutil.copy2(picture, tools.out / "newcomer" / picture.name)
@@ -98,7 +121,7 @@ def first_screens(tools: Tools) -> None:
         with empty(tools, "newcomer-terminal") as (alone, server):
             hand = tui_tasks.perform(alone, server, tools.tui, "first-key", {"service": SERVICE, "key": KEY})
             told("terminal, a key", hand)
-            ways["a key in the terminal"] = runs(tools, server, hand)
+            ways["a key in the terminal"] = runs(tools, server, hand, account="glm-new")
             print_log_problems(server)
     say(f"  ways: {ways}")
     if not all(ways.values()):

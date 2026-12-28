@@ -5,6 +5,8 @@ import type { FlowDisplay } from './design-flow-preview'
 
 export type Mode = 'recording' | 'playing' | 'paused'
 
+const STEP_DWELL_MS = 1500
+
 interface NextPage {
   readonly step: Extract<FlowStep, { kind: 'go' }>
   readonly recording: boolean
@@ -98,7 +100,11 @@ export function useFlowPlayer(start: number, steps: readonly FlowStep[], append:
   // A jump forward has to exercise every intervening control. Otherwise a
   // missing button on one page could look like a successful navigation.
   function seek(at: number) {
-    if (at <= cursor) reset(at, 'paused')
+    if (at === cursor && display && !error) {
+      setMode('paused')
+      setLink(undefined)
+      setStopAt(undefined)
+    } else if (at <= cursor) reset(at, 'paused')
     else {
       setLink(undefined)
       setError('')
@@ -119,7 +125,9 @@ export function useFlowPlayer(start: number, steps: readonly FlowStep[], append:
   useEffect(() => {
     if (mode !== 'playing' || !display || !next || pending) return
     const pause = () => { if (document.hidden) setMode('paused') }
-    const dwellMs = 1500 / speed
+    // Leave reading time between playback steps. Start immediately and
+    // let a requested jump run one verified step per turn without a dwell.
+    const dwellMs = cursor === 0 || stopAt !== undefined ? 0 : STEP_DWELL_MS / speed
     const timer = window.setTimeout(() => advance(next, false), dwellMs)
     document.addEventListener('visibilitychange', pause)
     return () => {

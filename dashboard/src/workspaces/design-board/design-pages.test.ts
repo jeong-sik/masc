@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designAskLink, designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
@@ -81,6 +81,35 @@ it('shows the drafts that were read beside the reason why the others are missing
 
   await screen.findByRole('heading', { name: '시안 1' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('loads only the visible round and drops hidden requests when a search replaces the cards', async () => {
+  const cards = new Set<Element>()
+  let notify: (entries: readonly { target: Element; isIntersecting: boolean }[]) => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(tell: typeof notify) { notify = tell }
+    observe(card: Element) { cards.add(card) }
+    disconnect() { cards.clear() }
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const reads: string[] = []
+  let respond: (answer: Response) => void
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; sha: string } } | undefined)?.action
+    if (action?.kind !== 'picture') return undefined
+    reads.push(action.sha)
+    return new Promise<Response>(resolve => { respond = resolve })
+  }
+  openAt(designBoardPath(board))
+  // A question has two pictures. Its second draft also appears on the design card.
+  await waitFor(() => expect(cards.size).toBe(3))
+  expect(reads).toEqual([])
+  act(() => notify([...cards].map(target => ({ target, isIntersecting: true }))))
+  await waitFor(() => expect(reads).toEqual(['2'.repeat(64)]))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '없는 디자인' } })
+  await waitFor(() => expect(cards.size).toBe(0))
+  await act(async () => respond(Response.json({ status: 'failed_before_effect' })))
+  expect(reads).toEqual(['2'.repeat(64)])
 })
 
 it('fetches the selected draft first and leaves other screen sizes until chosen', async () => {

@@ -4,6 +4,7 @@
 module Form = Update_submit_form
 
 val post_to_board : Form.t -> Form.sent
+val publish_direct : Form.t -> Form.sent
 val propose_goal : Form.t -> Form.sent
 val comment : Form.t -> post_id:string -> parent_id:string option -> Form.sent
 val author_change :

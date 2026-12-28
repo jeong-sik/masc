@@ -78,6 +78,12 @@ export function markShellNotificationRead(id: string): void {
   items.value = cur.map((item) => (item.id === id ? { ...item, read: true } : item))
 }
 
+/** A shared route identifies the question, not which wait was clicked. */
+export function markWaitDisplayRead(path: string, pageNoticeId: string): void {
+  const row = items.peek().find(item => item.href === path && item.wait?.pageNoticeId === pageNoticeId)
+  if (row !== undefined) markShellNotificationRead(row.id)
+}
+
 export function markAllShellNotificationsRead(): void {
   const cur = items.peek()
   if (!cur.some((item) => !item.read)) return
@@ -86,8 +92,8 @@ export function markAllShellNotificationsRead(): void {
 
 export function clearWaitNotifications(source: WaitSource): void {
   const current = items.peek()
-  if (current.some(item => item.waitSource === source)) {
-    items.value = current.filter(item => item.waitSource !== source)
+  if (current.some(item => item.wait?.source === source)) {
+    items.value = current.filter(item => item.wait?.source !== source)
   }
 }
 

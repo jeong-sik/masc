@@ -25,8 +25,9 @@ import { browserLocks } from '../../test-support/browser-locks'
 import { makePendingAsk } from '../../test-support/pending-ask'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
-import { pushPermission, setPushOpener } from './push'
-import { waitNoticeTag } from './wait-notice'
+import { listenForWorkerOpens, pushPermission, setPushOpener } from './push'
+import { clickPlan } from '../../sw/push-notice'
+import { readWaitNoticeData, waitNoticeTag } from './wait-notice'
 import { shellNotifications } from './store'
 import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
 
@@ -88,11 +89,14 @@ function stubWorker(notices: WorkerNotice[], active: object | null = {}) {
     }),
     getNotifications: vi.fn(() => listing()),
   }
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: { getRegistration: vi.fn(async () => registration) },
-  })
-  return { shown, registration, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
+  const container = Object.assign(new EventTarget(), { getRegistration: vi.fn(async () => registration) })
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container })
+  const click = (data: unknown) => {
+    const plan = clickPlan(data, [{ url: 'https://masc.example/dashboard/' }])
+    if (plan.kind !== 'focus') throw new Error('The open dashboard did not receive a click')
+    container.dispatchEvent(new MessageEvent('message', { data: plan.message }))
+  }
+  return { shown, registration, click, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
 }
 
 /** Notifications permitted, as the browser says it: the page reads the
@@ -268,7 +272,7 @@ describe('what began to wait for a person', () => {
       await settle()
       expect(worker.shown).toHaveLength(5)
       expect(worker.shown.at(-1)?.options).toMatchObject({ tag: gateTag, body: expect.stringContaining('사람에게') })
-      expect(shellNotifications.value.filter(row => row.waitSource === 'gate' && !row.read).map(about))
+      expect(shellNotifications.value.filter(row => row.wait?.source === 'gate' && !row.read).map(about))
         .toEqual(['approval:gate:same:human_required'])
     } finally {
       updateUserPrefs({ language: previous })
@@ -294,8 +298,67 @@ describe('what began to wait for a person', () => {
     // One tag per Inbox item, as the worker gives a pushed wait: other tabs and
     // pushes replace this notice instead of adding theirs.
     expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ap-1?source=tool_approval', renotify: true })
+    expect(unread()).toHaveLength(1)
     shown[0]!.onclick?.()
     expect(open).toHaveBeenCalledWith('/work/inbox/ap-1?source=tool_approval')
+    expect(unread()).toEqual([])
+    expect(shown[0]!.close).toHaveBeenCalledOnce()
+
+    readApprovals()
+    readApprovals(approval('ap-1'))
+    await settle()
+    expect(shown).toHaveLength(2)
+    const nextVisit = vi.fn()
+    setPushOpener(nextVisit)
+    shown[1]!.onclick?.()
+    expect(shown[1]!.close).toHaveBeenCalledOnce()
+    expect(nextVisit).not.toHaveBeenCalled()
+    expect(open).toHaveBeenCalledOnce()
+    expect(unread()).toHaveLength(1)
+  })
+
+  it('reads one worker display, never a later wait for the same decision or a different tab’s row', async () => {
+    const worker = stubWorker([])
+    const stop = listenForWorkerOpens()
+    const open = vi.fn()
+    setPushOpener(open)
+    const path = inboxItemPath('channel_gate', 'again')
+    try {
+      grant()
+      readGate()
+      readGate(gate('again', 'human_required'))
+      await settle()
+      const first: unknown = worker.shown[0]?.options.data
+      readGate()
+      await settle()
+      readGate(gate('again', 'human_required'), gate('other', 'queued'), gate('other', 'queued'))
+      await settle()
+      const pending = pendingGateApprovals.peek().map(row => ({ ...row }))
+      expect(pending).toHaveLength(3)
+      const display = worker.shown.slice(1).find(row => row.options.tag === waitNoticeTag(path))
+      const current = readWaitNoticeData(display?.options.data)
+      expect(worker.shown).toHaveLength(3)
+      expect(current).toMatchObject({ path, pageNoticeId: expect.any(String) })
+      expect(current).not.toEqual(first)
+      const both = ['approval:gate:again:human_required', 'approval:gate:other:queued']
+      expect(unread().sort()).toEqual(both)
+      worker.click(first)
+      worker.click({ kind: 'wait', source: 'gate', path })
+      worker.click({ kind: 'wait', source: 'gate', path, pageNoticeId: 'another-tab' })
+      expect(open.mock.calls).toEqual([[path], [path], [path]])
+      worker.click({ ...current, path: inboxItemPath('channel_gate', 'other') })
+      expect(unread().sort()).toEqual(both)
+      worker.click(current)
+      expect(open).toHaveBeenLastCalledWith(path)
+      expect(unread()).toEqual(['approval:gate:other:queued'])
+      expect(pendingGateApprovals.peek()).toEqual(pending)
+      readGate(...pending)
+      await settle()
+      expect(worker.shown).toHaveLength(3)
+      expect(unread()).toEqual(['approval:gate:other:queued'])
+    } finally {
+      stop()
+    }
   })
 
   it('shows a wait through the dashboard worker where it is registered', async () => {

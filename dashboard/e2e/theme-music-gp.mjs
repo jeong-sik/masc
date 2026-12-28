@@ -56,6 +56,7 @@ function openGp(modules) {
           transport.loop = wish.repeat
           transport.countIn = wish.countIn
           const output = midiSourcePattern(importMidiSource(await make()))
+          transport.previewPitches = output.notes.map(note => note.pitch)
           results.attacks = output.notes.length
           if (wish.repeat) results.loop = wish.repeat
           if (wish.practice) results.training = { from: wish.speed, ...wish.practice, repeat: wish.repeat }

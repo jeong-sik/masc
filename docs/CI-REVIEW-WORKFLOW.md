@@ -293,6 +293,13 @@ a failed suite selection cannot stand in for a test. The `changes` summary
 links the run doing the work. A skipped copy has a separate name so the merge
 sweep still sees the selected job's result if it fails later.
 
+For a same-repository stack targeting main, the top PR can also share
+the Python tests that run without a compiled binary. This applies only
+to first attempts of stack updates outside release branches. The merge
+ref, merge commit and comparison base must match. The other run must
+show one queued, running or successful job from the called workflow.
+The skipped caller named `binary-free` cannot cover another run.
+
 The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
 are checked again. If GitHub has yet to list a test, both runs can start it.
 If a reused job is cancelled or fails after the lookup, rerun all jobs of

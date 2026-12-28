@@ -609,7 +609,13 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
 let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
   let m, stop =
     match next_session with
-    | Rbac.Signed_out _ -> forget_chat m
+    | Rbac.Signed_out _ ->
+        (* A probe can hide the previous login from [finish_auth_transition].
+           Invalidate its upload replies before discarding the owner. *)
+        let after_probe =
+          Option.is_some m.chat_origin && not (Rbac.is_authenticated m.auth_session)
+        in
+        forget_chat (if after_probe then { m with epoch = Epoch.next m.epoch } else m)
     | Rbac.Auth_unavailable _ | Rbac.Probing_health | Rbac.Probing_identity _ -> m, []
     | Rbac.Signed_in _ ->
         let here =

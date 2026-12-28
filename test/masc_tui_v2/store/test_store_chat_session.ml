@@ -121,6 +121,36 @@ let test_credentials () =
       { auth_methods = Rbac.default_auth_methods; reason = Rbac.Token_required } in
   check_swap (Update_session.apply_auth_session_transition ~now:t1 ~next_session m)
 
+let test_expired_login_during_upload () =
+  let m, _, waiting = prepared () in
+  let old = { m with drafts = Drafts.inc_uploading ~keeper m.drafts } in
+  let probe = health (sample_health ()) old in
+  let refused status =
+    let error = Msg.Http_error { status; body = "rejected"; api_error = None } in
+    let reply = Msg.Reply_auth_whoami (Error (Msg.startup_probe_error error)) in
+    fst (Update.step ~now:t2 probe (Msg.Http_reply { epoch = probe.epoch; reply }))
+  in
+  let late (m : Model.t) =
+    fst (Update.step ~now:t2 m
+           (Msg.Attachment_uploaded
+              { epoch = old.epoch; target = Cmd.Upload_for_keeper keeper;
+                filename = image.filename; result = Ok image }))
+  in
+  List.iter
+    (fun status ->
+      let signed_out = refused status in
+      check_empty (late signed_out);
+      let next, commands = identify colleague (health (sample_health ()) signed_out) in
+      Alcotest.(check bool) "no receipt request from the expired login" false
+        (asks_about waiting commands);
+      check_empty (late next))
+    [ 401; 403 ];
+  let same, commands = identify operator (health (sample_health ()) (refused 503)) in
+  Alcotest.(check bool) "a temporary outage preserves the sender's receipt" true
+    (asks_about waiting commands);
+  Alcotest.(check string) "a temporary outage preserves the draft" "unfinished"
+    (Drafts.draft_for ~keeper same.drafts).text
+
 let test_dictation_switch () =
   let m, _, _ = prepared () in
   let recording = Drafts.voice_start_recording ~now:t0 m.drafts in
@@ -154,5 +184,6 @@ let suites =
       Alcotest.test_case "a new identity after a health probe" `Quick test_identity_after_health;
       Alcotest.test_case "a different workspace" `Quick test_workspace_change;
       Alcotest.test_case "changing credentials and signing out" `Quick test_credentials;
+      Alcotest.test_case "an upload outlives a refused login" `Quick test_expired_login_during_upload;
       Alcotest.test_case "switching accounts during dictation" `Quick test_dictation_switch;
       Alcotest.test_case "reconnecting during an upload" `Quick test_interrupted_upload ] ]

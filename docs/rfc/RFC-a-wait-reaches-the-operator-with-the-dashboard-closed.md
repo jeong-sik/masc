@@ -207,7 +207,8 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   읽을 수 있는 원문과 클릭 주소는 표시 정보가 없거나 잘못되어도 그대로 남긴다.
 - [서비스 워커는 localStorage를 읽지 못한다](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers).
   대시보드는 실제 저장한 언어 코드 `ko` 또는 `en`만 같은 출처의 전용 CacheStorage에 복사한다.
-  설정을 지우면 그 복사본도 지운다. 다른 기기와 공유하거나 구독에 붙이지 않는다.
+  설정을 지우거나 읽기 권한을 잃으면 그 복사본을 지운다. 쓰기만 거절되면 마지막으로 저장한 값을 쓴다.
+  다른 기기와 공유하거나 구독에 붙이지 않는다.
   캐시가 없거나 읽을 수 없으면 [브라우저 언어](https://developer.mozilla.org/en-US/docs/Web/API/WorkerNavigator/language)를 보고
   지원하는 언어가 아니면 대시보드 기본값을 쓴다.
 - 저장된 설정은 [쓰기 순서를 잡은 뒤](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) 다시 읽는다.
@@ -219,7 +220,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 빌드한 대시보드의 Chromium 시험은 별도 브라우저 컨텍스트에 서비스 워커를 등록한다.
 언어를 바꾸고 대시보드 창을 닫은 뒤 [DevTools의 합성 푸시](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/ServiceWorker.pdl)를 그 등록에 보낸다.
 화면을 다시 열기 전에 [표시한 알림](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/getNotifications)의 언어, 본문과 주소를 확인한다.
-실제 푸시 서비스와 기기 전달은 이 시험 범위 밖이다.
+세 단계에서 비동기 조회가 끝난 뒤 그 결과를 확인한다. 실제 푸시 서비스와 기기 전달은 이 시험 범위 밖이다.
 
 ### 3.5 끝난 기다림
 

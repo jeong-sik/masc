@@ -1,6 +1,7 @@
 // The control page is outside /dashboard/. It observes the browser's
 // notifications while the dashboard itself has no open windows.
 import assert from 'node:assert/strict'
+import { expect } from 'playwright/test'
 import { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL, waitNoticeTag } from '../src/shell/notifications/wait-notice.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 
@@ -16,24 +17,31 @@ async function register(page, origin) {
   await page.evaluate(async ({ url, scope }) => {
     await navigator.serviceWorker.register(url, { scope })
   }, { url: DASHBOARD_WORKER_URL, scope })
-  await page.waitForFunction(async scope => {
+  // waitForFunction checks a Promise for truthiness before it settles.
+  // Read the browser state to completion on each attempt.
+  await expect.poll(() => page.evaluate(async scope => {
     const registration = await navigator.serviceWorker.getRegistration(scope)
-    return registration?.active?.state === 'activated'
-  }, scope)
+    return registration?.active?.state
+  }, scope)).toBe('activated')
   assert.ok(registrationId, 'The local dashboard worker registered with Chromium')
   return async message => {
     await cdp.send('ServiceWorker.deliverPushMessage', {
       origin, registrationId, data: JSON.stringify(message),
     })
-    const shown = await page.waitForFunction(async ({ scope, tag }) => {
-      const registration = await navigator.serviceWorker.getRegistration(scope)
-      const [notice] = await registration.getNotifications({ tag })
-      if (!notice) return false
-      const { title, body, lang, data } = notice
-      notice.close()
-      return { title, body, lang, data }
-    }, { scope, tag: waitNoticeTag(message.path) })
-    return shown.jsonValue()
+    let shown
+    const tag = waitNoticeTag(message.path)
+    await expect.poll(async () => {
+      shown = await page.evaluate(async ({ scope, tag }) => {
+        const registration = await navigator.serviceWorker.getRegistration(scope)
+        const [notice] = await registration.getNotifications({ tag })
+        if (!notice) return null
+        const { title, body, lang, data } = notice
+        notice.close()
+        return { title, body, lang, data }
+      }, { scope, tag })
+      return shown
+    }, { message: 'The registered worker shows ' + tag }).not.toBeNull()
+    return shown
   }
 }
 
@@ -60,10 +68,10 @@ export async function checkClosedWaitPush(browser, origin) {
       const dashboard = await context.newPage()
       dashboard.on('pageerror', error => errors.push(error.message))
       await dashboard.goto(`${origin}${DASHBOARD_WORKER_SCOPE}?lang=${lang}#${ROUTE.lanes}`)
-      await dashboard.waitForFunction(async ({ lang, scope }) => {
+      await expect.poll(() => dashboard.evaluate(async scope => {
         const code = await caches.match(scope + 'push-language')
-        return document.documentElement.lang === lang && (await code?.text()) === lang
-      }, { lang, scope: DASHBOARD_WORKER_SCOPE })
+        return [document.documentElement.lang, await code?.text()]
+      }, DASHBOARD_WORKER_SCOPE)).toEqual([lang, lang])
       await dashboard.close()
       assert.deepEqual(context.pages().map(page => page.url()), [control])
       const path = ROUTE.workInbox + '/question-' + lang

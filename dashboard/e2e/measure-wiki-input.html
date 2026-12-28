@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Wiki edit measurement</title></head>
+<body><div id="app"></div>
+<script type="module">
+import '../src/styles/tokens.generated.css'
+import '../src/styles/primitives.css'
+import '../src/workspaces/knowledge/knowledge.css'
+import '../src/workspaces/knowledge/wiki-editor.css'
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { html } from '../src/lib/html.ts'
+import { WikiConflict } from '../src/workspaces/knowledge/wiki-conflict.ts'
+import { prepareWikiSave } from '../src/workspaces/knowledge/wiki-save.ts'
+
+// Render the product comparison with a controlled editor immediately below it.
+// The driver supplies the two documents. No network calls or server are timed.
+const mode = new URL(location.href).searchParams.get('mode')
+const paragraph = i => i + '. 함께 작성하는 창고 점검 기록입니다.\n'
+const paragraphs = Array.from({ length: 1200 }, (_, i) => {
+  if (mode === 'headings' && i % 30 === 10) return '## 확인할 항목\n'
+  if (mode === 'headings' && i % 30 === 11) return '\n'
+  return paragraph(i)
+})
+const reference = mode === 'short' ? '처음 문단'
+  : mode === 'terminal-lf' ? '마지막 줄\n'
+  : mode === 'one-paragraph' ? paragraphs.join('').replaceAll('\n', ' ')
+  : mode === 'split' ? '서버의 한 줄'
+  : paragraphs.join('')
+const initial = mode === 'split' ? '첫 줄\n둘째 줄'
+  : mode === 'server-multiline' ? '초안은 한 줄'
+  : mode === 'moved' ? [...paragraphs.slice(40), ...paragraphs.slice(0, 40)].join('')
+  : mode === 'separate' || mode === 'headings' ? reference.replaceAll('창고 점검', '재고 정리') : reference
+const state = {
+  slug: 'notes', title: '점검', summary: '요약', tags: 'shared', note: '', source: 'OBSERVATION', body: initial,
+  changed: true, base: { kind: 'saved', revision: 8, sha256: 'prior' },
+  casConflict: {
+    slug: 'notes', sha256: 'other', detail: { bodyMarkdown: reference },
+    title: '점검', summary: '요약', tags: ['shared'], revision: 9, source: 'OBSERVATION',
+  },
+}
+window.receipt = { lines: initial.split('\n').length, bytes: new TextEncoder().encode(initial).length, series: [] }
+function Frame() {
+  const [draft, setDraft] = useState(state)
+  const save = page => {
+    const result = prepareWikiSave(draft, { revision: page.revision, sha256: page.sha256 })
+    if (result.kind !== 'ready') throw new Error('missing submitted draft')
+    const { input } = result
+    window.receipt.submission = {
+      matched: input.body === document.querySelector('textarea').value && input.body.endsWith(initial),
+      version: input.expectedRevision, hash: input.expectedSha256, prefix: input.body.slice(0, 8),
+    }
+  }
+  return html`<main className="kn-detail-pad">
+    <${WikiConflict} draft=${draft} busy=${false} onRetry=${save} openPage=${{ label: '다시 읽기', open: () => {} }}/>
+    <textarea className="kn-textarea kn-textarea--editor" aria-label="본문" value=${draft.body}
+      onInput=${event => setDraft({ ...draft, body: event.currentTarget.value })} />
+  </main>`
+}
+document.addEventListener('input', ({target}) => {
+  const start = performance.now()
+  const before = target.getBoundingClientRect().top
+  requestAnimationFrame(() => {
+    const top = target.getBoundingClientRect().top
+    const duration = performance.now() - start
+    window.receipt.series.push([Number(duration.toFixed(2)), before, top, document.activeElement === target])
+  })
+}, {capture: true})
+createRoot(document.getElementById('app')).render(html`<${Frame} />`)
+</script></body></html>

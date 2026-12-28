@@ -113,7 +113,7 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
         <button data-gp-action="swapVoice">교환</button>
         <p>이미 음표나 쉼표가 있는 성부와는 교환할 수 있습니다.</p>
         <button data-gp-action="rebar">마디에 맞춰 박 정리</button>
-        <p>마디를 넘는 음은 붙임줄로 이어요. 곡 끝에서 자리가 부족하면 새 마디를 만듭니다.</p>
+        <p>넘친 음은 붙임줄로 잇고 곡 끝에 필요한 마디를 더합니다. 못갖춘마디와 자유 박자는 그대로 두고 양옆을 따로 정리합니다.</p>
       </fieldset>
       <fieldset data-passage="strings">
         <legend>${passageName({ bar: last, anchor: first })} · 줄별 주법</legend>

@@ -344,6 +344,26 @@ it('sends the same single Scottish eighth to the loop and WAV renderer, includin
   expect(panel.dirty()).toBe(false)
 })
 
+it('arranges a reverse selection from the passage panel without filling its free-time bar', () => {
+  const source = openGpArchive(String.raw`\track "Test" \instrument 25 :4 0.1 | :8 1.1 | :4 2.1`, { engine, zip })
+  source.edit(setMeasure({ track: 0, staff: 0, bar: 1, voice: 0, beat: 0, note: 0 }, { free: true }))
+  const { host, pick, action, key, current } = editor({ bytes: source.current.bytes })
+  const written = () => current().tracks[0].staves[0].bars.map(bar =>
+    bar.voices[0].beats.map(beat => beat.notes[0]?.fret ?? 'rest'))
+  pick('after').click()
+  pick('after').click()
+  key('ArrowLeft', { shiftKey: true })
+  key('ArrowLeft', { shiftKey: true })
+  host.querySelector('[data-panel=passage]').click()
+  action('rebar').click()
+  expect(written()).toEqual([[0, 'rest'], [1], [2, 'rest']])
+  expect(current().masterBars[1].isFreeTime).toBe(true)
+  expect(pick('meter').dataset.meter).toBe('full')
+  pick('undo').click()
+  expect(written()).toEqual([[0], [1], [2]])
+  expect(pick('meter').dataset.meter).toBe('under')
+})
+
 it('marks only chosen strings, copies into a fourth voice, and checks all staves from the passage panel', () => {
   const { host, pick, action, field, key, current } = editor()
   const first = () => current().tracks[0].staves[0].bars[0]

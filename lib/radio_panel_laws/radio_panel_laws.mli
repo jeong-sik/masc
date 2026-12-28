@@ -247,7 +247,8 @@ val latest_answer :
 
 val reads_return : bool -> bool -> bool -> bool
 
-val before_question : string -> string list -> string list option
+val before_question :
+  string -> string list -> string list -> string list option
 
 val preview_for : string option -> exchange -> bool
 

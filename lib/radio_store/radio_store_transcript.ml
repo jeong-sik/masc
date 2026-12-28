@@ -48,17 +48,19 @@ let opening db ~channel ~thread ~told =
       `Assoc [ "thread_id", text thread; "host", text pair.ask.ak_host; "guest", text pair.ask.ak_guest;
                "question", optional text q.pc_words; "answer", optional text r.pc_words ]
 
-(* Bound the candidates by the size of the transcript. The queue, not
-   this query's order, tells us which answers have overtaken which. *)
-let candidates db (a : Laws.ask) =
+(* Restrict each read to the next positions in the actual playout.
+   A newer invitation can have its answer well behind the target. *)
+let candidates db (a : Laws.ask) ids =
+  let* ids = Radio_store_column.texts ids in
   Ask.found db
+    ~from:"json_each(?) pos CROSS JOIN panel_asks a ON a.reply_segment_id=pos.value"
     "a.channel=? AND a.thread_id=? AND a.host=? AND a.guest=? AND a.turn_index<? \
      AND a.state='answered' AND r.status='queued' \
      AND q.channel=a.channel AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0 \
      AND r.channel=a.channel AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1 \
-     AND r.programme_key=q.programme_key ORDER BY a.turn_index DESC, a.rowid DESC LIMIT ?"
-    [ Db.text a.ak_channel; Db.text a.ak_thread; Db.text a.ak_host; Db.text a.ak_guest;
-      Db.number a.ak_turn; Db.number most ]
+     AND r.programme_key=q.programme_key ORDER BY pos.key"
+    [ ids; Db.text a.ak_channel; Db.text a.ak_thread; Db.text a.ak_host; Db.text a.ak_guest;
+      Db.number a.ak_turn ]
 
 let id (line : Piece.kept) = line.piece.pc_id
 
@@ -66,30 +68,38 @@ let prepared db ~preparing_for ~waiting ~ready (current : Ask.kept) =
   match current.question with
   | Some source when Laws.preview_for preparing_for (Ask.exchange current) ->
     let a = current.ask and target = id source in
-    let* pairs = candidates db a in
-    let answer key =
-      List.find_opt (fun (item : Ask.kept) -> Option.equal String.equal item.ask.ak_reply (Some key)) pairs in
     let relevant (line : Piece.kept) =
-      let key = id line in
-      if String.equal line.piece.pc_channel a.ak_channel && Laws.queued line.piece &&
-         (String.equal target key || Option.is_some (answer key))
-      then Some key else None in
-    let collect key =
-      match answer key with
-      | Some ({ question = Some q; reply = Some r; _ } as earlier) ->
+      let p = line.piece in
+      if String.equal p.pc_channel a.ak_channel && Laws.queued p &&
+         (String.equal target p.pc_id || (p.pc_panel && Laws.said_by a a.ak_guest p))
+      then Some p.pc_id else None in
+    let collect acc (earlier : Ask.kept) =
+      match earlier.question, earlier.reply with
+      | Some q, Some r ->
         let* reply_ready = ready r in
         let+ question_ready = if reply_ready && not (Laws.began q.piece) then ready q else Ok false in
         (match Laws.prepared_lines a source.piece.pc_programme (Ask.exchange earlier)
                  question_ready reply_ready with
-         | Omit -> []
-         | Only_answer -> [r]
-         | Both_lines -> [q; r])
-      | Some _ | None -> Ok [] in
-    (match Laws.before_question target (List.filter_map relevant waiting) with
+         | Omit -> acc
+         | Only_answer -> r :: acc
+         | Both_lines -> q :: r :: acc)
+      | None, _ | Some _, None -> Ok acc in
+    let rec more acc = function
+      | [] -> Ok acc
+      | _ when List.length acc >= most -> Ok acc
+      | keys ->
+        let* rows = candidates db a (List.take most keys) in
+        add acc rows (List.drop most keys)
+    and add acc rows rest =
+      match rows with
+      | [] -> more acc rest
+      | _ when List.length acc >= most -> Ok acc
+      | item :: tail ->
+        let* acc = collect acc item in
+        add acc tail rest in
+    (match Laws.before_question target [] (List.filter_map relevant waiting) with
      | None -> Ok []
-     | Some keys ->
-       let+ history = Masc_result_list.map collect keys in
-       List.concat history @ [source])
+     | Some keys -> more [source] keys)
   | Some _ | None -> Ok []
 
 type t = {

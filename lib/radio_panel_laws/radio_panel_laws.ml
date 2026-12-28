@@ -953,16 +953,15 @@ let latest_answer programme first past closed now wanted newest =
 let reads_return current own available =
   (&&) ((&&) current own) available
 
-(** val before_question : string -> string list -> string list option **)
+(** val before_question :
+    string -> string list -> string list -> string list option **)
 
-let rec before_question target = function
+let rec before_question target seen = function
 | [] -> None
 | id :: rest ->
   if (=) id target
-  then Some []
-  else (match before_question target rest with
-        | Some prior -> Some (id :: prior)
-        | None -> None)
+  then Some seen
+  else before_question target (id :: seen) rest
 
 (** val preview_for : string option -> exchange -> bool **)
 
@@ -1009,7 +1008,8 @@ let prepared_lines current programme e question_ready answer_ready =
                         ((&&) (named e.ex_ask.ak_question q.pc_id)
                           (named e.ex_ask.ak_reply r.pc_id))
                         (both_named q.pc_programme programme))
-                      (both_named r.pc_programme programme)) (queued r))
+                      (both_named r.pc_programme programme))
+                    (queued r))
                   (negb (began r))
              then if began q
                   then if on_air q then Only_answer else Omit

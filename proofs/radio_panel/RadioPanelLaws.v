@@ -1257,32 +1257,32 @@ Proof. intros. unfold reads_return. rewrite !andb_true_iff. tauto. Qed.
 
 (** The addressed guest can prepare a reply before the presenter is heard.
     A turn number orders invitations. It cannot tell whether an answer
-    caught up with its question in the playout. *)
-Fixpoint before_question (target : string) (waiting : list string)
+    caught up with its question in the playout.
+    Walk the queue once. Collect the candidates nearest the target first
+    so that the reader can stop as soon as its window of lines is full. *)
+Fixpoint before_question (target : string) (seen waiting : list string)
     : option (list string) :=
   match waiting with
   | [] => None
   | id :: rest =>
-      if String.eqb id target then Some []
-      else match before_question target rest with
-           | Some prior => Some (id :: prior)
-           | None => None
-           end
+      if String.eqb id target then Some seen
+      else before_question target (id :: seen) rest
   end.
 
-Theorem the_prefix_ends_at_the_question : forall target waiting prior,
-  before_question target waiting = Some prior ->
-  exists later, waiting = List.app prior (target :: later).
+Theorem the_prefix_ends_at_the_question : forall target waiting seen prior,
+  before_question target seen waiting = Some prior ->
+  exists earlier later, waiting = List.app earlier (target :: later) /\
+    prior = List.app (List.rev earlier) seen.
 Proof.
-  intros target waiting. induction waiting as [| id rest IH]; intros prior H.
+  intros target waiting. induction waiting as [| id rest IH]; intros seen prior H.
   - discriminate.
   - cbn [before_question] in H. destruct (String.eqb id target) eqn:E.
-    + apply String.eqb_eq in E. subst id. inversion H. exists rest. reflexivity.
-    + destruct (before_question target rest) as [first |] eqn:P; [| discriminate].
-      injection H as H. subst prior.
-      assert (found : exists later, rest = List.app first (target :: later)).
-      { apply IH. first [reflexivity | exact P]. }
-      destruct found as [later L]. exists later. simpl. now rewrite L.
+    + apply String.eqb_eq in E. subst id. injection H as H. subst prior.
+      exists [], rest. split; reflexivity.
+    + destruct (IH (id :: seen) prior H) as [earlier [later [L R]]].
+      exists (id :: earlier), later. split.
+      * simpl. now rewrite L.
+      * simpl. rewrite <- List.app_assoc. exact R.
 Qed.
 
 Definition preview_for (guest : option string) (e : exchange) :=

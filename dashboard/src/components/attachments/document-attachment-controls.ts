@@ -2,6 +2,8 @@ import { html } from '../../lib/html'
 import { useEffect, useState } from 'react'
 import type { AttachmentRef } from '../../api/attachments'
 import { resolveWorkspaceUrl } from '../../core/auth'
+import { tCommon } from '../../lib/copy'
+import { pushShellToast } from '../../shell/shell-state'
 import { copyToClipboard } from '../common/copyable-code'
 import { formatAttachmentBytes, formatAttachmentOrigin } from './validation'
 
@@ -23,14 +25,18 @@ export function DocumentAttachmentCopyButtons({ attachment, buttonClass }: {
 
   async function copy(kind: 'id' | 'url') {
     const text = kind === 'id' ? attachment.attachment_id : resolveWorkspaceUrl(attachment.url)
-    if (await copyToClipboard(text)) setCopied({ kind })
+    if (await copyToClipboard(text)) {
+      setCopied({ kind })
+    } else {
+      pushShellToast(tCommon('clipboardUnsupported'), 'warning')
+    }
   }
 
   return html`
-    <button type="button" className=${buttonClass} onClick=${() => void copy('id')}>
+    <button type="button" className=${buttonClass} aria-live="polite" onClick=${() => void copy('id')}>
       ${copied?.kind === 'id' ? 'ID 복사됨' : 'ID 복사'}
     </button>
-    <button type="button" className=${buttonClass} onClick=${() => void copy('url')}>
+    <button type="button" className=${buttonClass} aria-live="polite" onClick=${() => void copy('url')}>
       ${copied?.kind === 'url' ? 'URL 복사됨' : 'URL 복사'}
     </button>
   `

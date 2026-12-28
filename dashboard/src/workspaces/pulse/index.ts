@@ -34,6 +34,7 @@ import {
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { prefersReducedMotion } from '../../components/common/pan-zoom'
 import { ReadAgain } from '../../components/common/read-state'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { ShellIcon, type ShellIconName } from '../../shell/icons'
@@ -684,7 +685,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     const el = attentionCardRef.current
     if (!el) return
     if (typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
     }
     el.focus({ preventScroll: true })
   }, [])

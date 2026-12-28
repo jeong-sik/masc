@@ -61,7 +61,6 @@
   gap: var(--sp-2);
   max-height: 30dvh;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .kp-unsent {

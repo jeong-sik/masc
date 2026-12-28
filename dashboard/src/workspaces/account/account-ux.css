@@ -97,6 +97,8 @@
 .ap-provider-row[data-kbd-cursor="true"] {
   border-color: var(--focus);
   background: var(--selection-bg);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: var(--focus-ring);
 }
 

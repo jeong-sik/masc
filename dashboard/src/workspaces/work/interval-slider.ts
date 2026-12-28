@@ -2,6 +2,7 @@
 import type { KeyboardEvent, SyntheticEvent } from 'react'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { intervalAmount } from './schedule-words'
 import { RulerNames } from './time-ruler'
 
@@ -61,6 +62,7 @@ export function IntervalSlider({ seconds, disabled, onChange }: {
           aria-valuetext=${seconds === null ? '정하지 않음' : words(seconds)}
           onChange=${(event: SyntheticEvent) => toStop(INTERVAL_STOPS[Math.round(Number((event.currentTarget as HTMLInputElement).value))])}
           onKeyDown=${(event: KeyboardEvent) => {
+            if (!isUnmodifiedKeyDown(event)) return
             const stop = stopByKey(event.key, seconds ?? 0)
             if (stop === null) return
             event.preventDefault()

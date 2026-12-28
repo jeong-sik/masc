@@ -4,6 +4,7 @@ import { isEpochCurrent } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet, apiMutate } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
+import { isImeComposing } from '../../lib/keyboard'
 import { inputStyle } from './addon-instance-detail'
 import {
   decodeRoomPage, isPlayRoomChange, mergeMessages, roomIdentifier, ROOM_TEXT_MAX_BYTES,
@@ -246,7 +247,7 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
         placeholder="함께 보는 사람에게 말합니다. Enter로 보내고 Shift+Enter로 줄을 바꿉니다."
         onChange=${(event: { currentTarget: HTMLTextAreaElement }) => setDraft(event.currentTarget.value)}
         onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+          if (event.key !== 'Enter' || event.shiftKey || isImeComposing(event)) return
           event.preventDefault()
           void send()
         }} />

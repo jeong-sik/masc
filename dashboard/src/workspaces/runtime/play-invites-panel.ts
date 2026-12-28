@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
 import { useRef, useState } from 'react'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import { isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -118,10 +119,9 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   }
 
   const copy = async (link: string) => {
-    try {
-      await navigator.clipboard.writeText(link)
+    if (await copyToClipboard(link)) {
       setStatus('링크를 복사했습니다.')
-    } catch {
+    } else {
       setStatus('링크를 복사하지 못했습니다. 직접 선택해 복사해 주세요.')
     }
   }

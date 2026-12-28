@@ -1,8 +1,8 @@
 import { html } from '../../lib/html'
-import { preventRepeatedEnter } from '../../lib/keyboard'
+import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import {
   useEffect, useId, useLayoutEffect, useRef, useState,
-  type MouseEvent as ReactMouseEvent, type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type SyntheticEvent,
 } from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
@@ -179,7 +179,20 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             id=${messageId}
             ref=${textInput}
             rows=${4}
-            onKeyDown=${preventRepeatedEnter}
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+              preventRepeatedEnter(event)
+              if (
+                !isImeComposing(event)
+                && !event.repeat
+                && (event.metaKey || event.ctrlKey)
+                && event.key === 'Enter'
+                && !busy
+                && message
+              ) {
+                event.preventDefault()
+                void act('preview')
+              }
+            }}
             value=${draft}
             disabled=${busy}
             onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}

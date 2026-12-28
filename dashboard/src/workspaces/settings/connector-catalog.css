@@ -48,6 +48,17 @@
   background: transparent;
 }
 
+.conn-oauth-search:focus-within {
+  border-color: var(--input-border-focus);
+  box-shadow: var(--focus-ring);
+  outline: 2px solid transparent;
+}
+
+.conn-oauth-search input:focus-visible {
+  box-shadow: none;
+  background: transparent;
+}
+
 .catalog-overlay {
   display: grid;
   place-items: center;
@@ -92,8 +103,7 @@
 .catalog-panel [data-tone="warn"] { color: var(--warn-fg); }
 .catalog-panel a { color: var(--info-fg); font-size: var(--fs-13); text-decoration: none; white-space: nowrap; }
 .catalog-panel a:hover { text-decoration: underline; }
-.catalog-panel :is(button, a, select):focus-visible,
-.conn-oauth-search:focus-within {
+.catalog-panel :is(button, a, select):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

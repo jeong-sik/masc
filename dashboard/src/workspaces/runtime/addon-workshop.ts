@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import { formatTimestampKo } from '../../lib/format-time'
 import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
@@ -526,7 +527,13 @@ function WorkshopSession(props: Props) {
               <textarea id=${inputId} ref=${textarea} rows=${3} value=${draft} disabled=${!enabled}
                 placeholder=${offer.example ?? '궁금한 내용을 입력하세요'} required
                 aria-invalid=${count > offer.max} aria-describedby=${`${inputId}-hint`}
-                onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => setDraft({ ...writing, text: e.currentTarget.value })} />
+                onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => setDraft({ ...writing, text: e.currentTarget.value })}
+                onKeyDown=${(e: KeyboardEvent<HTMLTextAreaElement>) => {
+                  if (!isImeComposing(e) && !e.repeat && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && canReview) {
+                    e.preventDefault()
+                    e.currentTarget.form?.requestSubmit()
+                  }
+                }} />
               ${related.length > 0 && html`<div className="lw-related">
                 <small>이미 공개된 문서</small>
                 ${related.map(item => html`<a key=${item.key} href=${item.href}

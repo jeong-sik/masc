@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { VoiceInput } from '../../components/common/voice-input'
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import { randomUuid } from '../../lib/uuid'
 import type { ListenerMessage, ListenerPage, ListenerReceipt } from './addon-listener'
 import type { MediaSession } from './addon-media'
@@ -173,7 +174,13 @@ export function AddonMediaFeedback({ request, session, current, refresh, refresh
         </div>
         <textarea rows="2" aria-label="DJ에게 보낼 사연" value=${draft} readOnly=${!live || sending}
           placeholder=${kind === 'question' ? 'DJ에게 질문을 남겨 보세요.' : '오늘 방송은 어떠셨습니까?'}
-          onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.currentTarget.value)} />
+          onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.currentTarget.value)}
+          onKeyDown=${(event: KeyboardEvent<HTMLTextAreaElement>) => {
+            if (!isImeComposing(event) && !event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSend && !navigating) {
+              event.preventDefault()
+              void submit()
+            }
+          }} />
         ${live && html`
           <div className="addon-playbar-row">
             ${!sending && html`<${VoiceInput} signal=${session.signal} onActiveChange=${setRecording}

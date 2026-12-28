@@ -1215,10 +1215,6 @@
   background: var(--bg-0);
 }
 
-.ap-shell:not([data-mobile="true"]) .ap-main {
-  scrollbar-gutter: stable;
-}
-
 /* WorkspaceHost adds this class, with aria-busy, while it keeps the screen that is left on display until
    the next one can be drawn. The dim starts after 0.2s, so a move whose code is already here shows no
    change. .ap-main itself has no transition: the next screen is drawn at full strength at once. */
@@ -2200,6 +2196,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-copy {
+  min-width: 4.4em;
   padding: 0 var(--sp-1);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-xs);
@@ -2208,6 +2205,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   font: inherit;
   font-size: var(--fs-10);
   line-height: 1.6;
+  text-align: center;
   cursor: pointer;
 }
 

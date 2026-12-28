@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import {
   useCallback,
   useMemo,
@@ -120,7 +121,17 @@ export function DocumentTabs({
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent, tab: DocumentTabItem, visibleIndex: number) => {
     const fullIndex = tabs.findIndex((t) => t.id === tab.id)
-    if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && onReorder && fullIndex !== -1) {
+    if (
+      event.altKey
+      && !event.defaultPrevented
+      && !isImeComposing(event)
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.shiftKey
+      && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      && onReorder
+      && fullIndex !== -1
+    ) {
       const delta = event.key === 'ArrowLeft' ? -1 : 1
       const targetIndex = fullIndex + delta
       if (targetIndex >= 0 && targetIndex < tabs.length) {
@@ -130,6 +141,7 @@ export function DocumentTabs({
       }
       return
     }
+    if (!isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowRight') {
       event.preventDefault()
       const next = visibleTabs[(visibleIndex + 1) % visibleTabs.length]

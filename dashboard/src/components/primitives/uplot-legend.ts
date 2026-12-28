@@ -7,6 +7,8 @@
 // keeps the width of its widest text, so the series after it stay where they
 // are while the pointer moves.
 
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
+
 /** The legend's name for the time. */
 export const LEGEND_TIME_LABEL = '시각'
 
@@ -130,6 +132,7 @@ export function makeLegendTogglesReachable(chart: LegendToggleTarget): void {
     name.setAttribute('role', 'button')
     name.setAttribute('aria-pressed', String(chart.series[seriesIdx]?.show !== false))
     name.addEventListener('keydown', (event) => {
+      if (!isUnmodifiedKeyDown(event) || event.repeat) return
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       chart.setSeries(seriesIdx, { show: chart.series[seriesIdx]?.show === false })

@@ -217,7 +217,7 @@
 /* ── Context Window & Cache Breakdown Strip ── */
 .kpt-ctx-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: var(--sp-2);
   min-width: 0;
 }

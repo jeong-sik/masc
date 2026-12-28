@@ -1,8 +1,9 @@
 /** A request to change a drawing is an ordinary message, separate from the answer to a round. */
 
 import { signal, type Signal } from '@preact/signals-react'
-import type { ChangeEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import { conversation, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import type { Pin } from './design-answers'
 import type { Board } from './design-board'
@@ -93,6 +94,11 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const selected = pins.filter(pin => !state.omitted.includes(pin.id))
     const include = reference === state.include ? reference : null
     const ready = recipient !== undefined && (selected.length > 0 || state.text.trim() !== '')
+    const submitRevision = () => {
+      if (!ready) return
+      const message = messageOf(design.design, draft, selected, state.text, include)
+      void send(request, state, recipient.name, message, include?.image?.file)
+    }
     return html`
       <label className="db-revision-recipient" title="원본을 유지하고 새 시안을 요청합니다.">
         <strong>시안 ${draft} → 새 시안</strong>
@@ -125,7 +131,20 @@ export function RevisionRequest({ board, design, draft, reference }: {
         </label>`)}
       ${words.length > pins.length && html`<p role="status">아직 저장되지 않은 메모는 보내지 않습니다.</p>`}
       <textarea className="db-words" rows="2" aria-label="수정할 내용" placeholder="어떻게 바꿀까요?"
-        value=${state.text} onInput=${({ currentTarget }: ChangeEvent<HTMLTextAreaElement>) => {
+        value=${state.text}
+        onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+          if (
+            !isImeComposing(event)
+            && !event.repeat
+            && (event.metaKey || event.ctrlKey)
+            && event.key === 'Enter'
+            && ready
+          ) {
+            event.preventDefault()
+            submitRevision()
+          }
+        }}
+        onInput=${({ currentTarget }: ChangeEvent<HTMLTextAreaElement>) => {
           request.value = { ...state, text: currentTarget.value }
         }}></textarea>
       ${reference && html`
@@ -141,11 +160,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
         ? html`<p role="status">받을 Keeper를 확인하고 있습니다.</p>`
         : html`<p role="alert">${state.recipient ?? '이 디자인의 Keeper'}와 대화할 수 있는지 확인하지 못했습니다.</p>`)}
       <div className="db-reference-row">
-        <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
-          if (!ready) return
-          const message = messageOf(design.design, draft, selected, state.text, include)
-          void send(request, state, recipient.name, message, include?.image?.file)
-        }}>수정 요청 보내기</button>
+        <button type="button" className="db-key" disabled=${!ready} onClick=${submitRevision}>수정 요청 보내기</button>
         ${recipient && conversation(recipient.name)}
       </div>`
   }

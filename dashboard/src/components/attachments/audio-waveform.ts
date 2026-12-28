@@ -10,6 +10,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 // Decoding draws the whole file into PCM memory. That memory and the peak walk grow with the
 // listening time, not with the compressed bytes (a 20 MB MP3 is about twenty minutes, hundreds
@@ -117,6 +118,7 @@ export function AudioWaveform({
   }
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (!isUnmodifiedKeyDown(event)) return
     const audio = audioRef.current
     if (!audio || !seekable) return
     const jump = event.key === 'Home' ? 0 : event.key === 'End' ? safeDuration : null

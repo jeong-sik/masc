@@ -78,7 +78,6 @@
 .lw-library-list {
   max-height: min(45dvh, 28rem);
   overflow: auto;
-  overscroll-behavior: contain;
   list-style: none;
   padding: 0;
   background: var(--bg-1);

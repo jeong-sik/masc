@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { AttachmentComposer } from '../../../components/attachments'
+import { prefersReducedMotion } from '../../../components/common/pan-zoom'
 import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
@@ -34,7 +35,7 @@ export function BoardCommentComposer(props: {
   useEffect(() => {
     if (!open || replyTo === null) return
     field.current?.focus()
-    field.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    field.current?.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [open, replyTo])
 
   if (!write) {

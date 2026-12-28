@@ -97,8 +97,8 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | n
 
   const activeOption = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
-    if (open && id) activeOption.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [open, id, clampedActive, query])
+    if (open) activeOption.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [open, clampedActive, query])
   if (!open) return null
 
   let lastCategory: string | undefined

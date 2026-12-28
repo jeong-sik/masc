@@ -1,9 +1,11 @@
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import {
   useEffect,
   useId,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type SubmitEvent as ReactSubmitEvent,
   type SyntheticEvent,
@@ -227,7 +229,13 @@ export function WorkMaterials({ target, onNavigate }: {
           <input id=${titleId} value=${title} onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)} disabled=${publication !== 'idle'} />
           <label htmlFor=${bodyId}>내용</label>
           <textarea id=${bodyId} value=${body} rows="3" placeholder="설명이나 링크를 넣을 수 있습니다"
-            onInput=${(e: SyntheticEvent) => setBody((e.target as HTMLTextAreaElement).value)} disabled=${publication !== 'idle'} />
+            onInput=${(e: SyntheticEvent) => setBody((e.target as HTMLTextAreaElement).value)}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+              if (isImeComposing(e) || e.repeat || !(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return
+              if (!canPublish || publication !== 'idle') return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }} disabled=${publication !== 'idle'} />
           <${AttachmentComposer} items=${attachments} onChange=${setAttachments} disabled=${publication !== 'idle'}
             triggerLabel="이미지·파일 첨부" onError=${setProblem} />
           ${problem && html`<div className="wk-notice wk-notice--warn" role="alert">${problem}</div>`}

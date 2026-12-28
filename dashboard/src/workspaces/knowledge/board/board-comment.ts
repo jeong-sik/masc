@@ -5,6 +5,7 @@ import { graphql, useFragment } from 'react-relay'
 import type { BoardComment_comment$key } from '../../../__generated__/BoardComment_comment.graphql'
 import { AttachmentNodes } from '../../../components/attachments/attachment-nodes'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
+import { prefersReducedMotion } from '../../../components/common/pan-zoom'
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatRelativeTime } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
@@ -51,7 +52,7 @@ export function BoardComment(props: {
   const { id, commentId } = comment
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (here) card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (here) card.current?.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [here])
   return html`<${BoardCommentId.Provider} value=${commentId}>
     <div

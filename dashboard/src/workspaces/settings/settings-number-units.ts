@@ -8,6 +8,7 @@
 import { type KeyboardEvent, type SyntheticEvent, useId } from 'react'
 import type { ConfigFieldKind, ConfigNumberUnit } from '../../api/config-schema'
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import {
   formatNumberInUnit, formatSeconds, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, unitWord,
 } from './settings-number-format'
@@ -235,6 +236,7 @@ export function NumberPicture({ kind, current, written, after, defaultValue, lab
             disabled=${disabled}
             onInput=${(event: SyntheticEvent) => move(scale.snap(Number((event.target as HTMLInputElement).value)))}
             onKeyDown=${(event: KeyboardEvent) => {
+              if (!isUnmodifiedKeyDown(event)) return
               const steps = keySteps(event.key)
               if (steps === null) return
               event.preventDefault()

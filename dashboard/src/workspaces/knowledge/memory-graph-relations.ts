@@ -1,5 +1,6 @@
 import './memory-graph-relations.css'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import {
   type ReactNode,
   type RefObject,
@@ -154,7 +155,7 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
         }
       }}
       onKeyDown=${(event: ReactKeyboardEvent) => {
-        if (!open || event.key !== 'Escape') return
+        if (!open || !isDismissEscape(event)) return
         event.preventDefault()
         event.stopPropagation()
         triggerRef.current?.focus({ preventScroll: true })

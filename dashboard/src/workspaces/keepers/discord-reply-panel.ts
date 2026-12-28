@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { isImeComposing } from '../../lib/keyboard'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import {
   AttachmentComposer,
   readyAttachmentsOf,
@@ -254,7 +255,13 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
         <${AttachmentComposer} items=${files} onChange=${setFiles} maxItems=${DISCORD_REPLY_FILE_LIMIT}
           triggerLabel="파일 첨부" disabled=${pending} onError=${setError}>
           <textarea className="kp-textarea" aria-label="Discord 답장 내용" rows="3" ref=${inputRef}
-            value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)} />
+            value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+              if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+              if (!canSend) return
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }} />
         <//>
         ${voiceOffered && html`
           <label><input type="checkbox" checked=${asVoice}

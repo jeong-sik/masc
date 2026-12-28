@@ -55,11 +55,15 @@ export function useReaderNames(): Readers | null {
   return directory && directory.choices !== 'failed' ? directory.choices : null
 }
 
-export function BoardReaderLookup() {
+export function BoardReaderLookup({ matched }: { readonly matched: boolean }) {
   const directory = useContext(Directory)
-  if (!directory || (directory.choices !== null && directory.choices !== 'failed')) return null
+  if (!directory || matched) return null
   const { choices, loading, refresh } = directory
+  if (choices !== null && choices !== 'failed') {
+    return html`<span className="kn-body-sm">내 Keeper와 일치하는 주소가 없습니다.</span>`
+  }
   return html`
+    ${choices === 'failed' && html`<span className="kn-body-sm">이름을 불러오지 못했습니다.</span>`}
     <button type="button" className="btn-ghost" disabled=${loading} onClick=${refresh}>
       ${loading ? '확인 중…' : choices === 'failed' ? '내 Keeper 이름 다시 확인' : '내 Keeper 이름 확인'}
     </button>

@@ -1,0 +1,279 @@
+"""Project draft runs onto files just produced by the pinned HWPX editor.
+
+Read only its first section and its style dictionary. Never apply this edit to
+an uploaded HWPX. Positions belong to the scaffold, not to matching words.
+"""
+
+from dataclasses import dataclass
+from itertools import count
+import re
+from typing import Iterator
+import unicodedata
+from xml.dom import minidom as xml
+import zipfile
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    text: str
+    bold: bool
+    italic: bool
+    href: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    block: int
+    cell: tuple[int, int] | None
+    runs: tuple[Run, ...]
+
+
+def parse_run(value: object) -> Run:
+    match value:
+        case {"text": str(text), "bold": bool(bold), "italic": bool(italic), "href": href} if (
+            text and (href is None or isinstance(href, str))
+        ):
+            return Run(text, bold, italic, href)
+    raise ValueError("invalid HWPX text run")
+
+
+def prepare(scaffold: dict[str, object]) -> tuple[dict[str, object], tuple[Target, ...]]:
+    """Give rhwp plain text derived from the runs, with no second text source."""
+    targets: list[Target] = []
+
+    def text(value: object, index: int, cell: tuple[int, int] | None = None) -> str:
+        if isinstance(value, str):
+            return value
+        if not isinstance(value, list) or not value:
+            raise ValueError("expected HWPX text or a nonempty list of runs")
+        runs = tuple(parse_run(run) for run in value)
+        targets.append(Target(index, cell, runs))
+        return "".join(run.text for run in runs)
+
+    raw = scaffold.get("blocks")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("missing HWPX blocks")
+    blocks: list[dict[str, object]] = []
+    for index, block in enumerate(raw):
+        match block:
+            case {"type": "table", "rows": list(rows)}:
+                cells: list[list[str]] = []
+                for r, row in enumerate(rows):
+                    if not isinstance(row, list):
+                        raise ValueError("invalid HWPX table row")
+                    cells.append([text(item, index, (r, c)) for c, item in enumerate(row)])
+                blocks.append({**block, "rows": cells})
+            case {"type": "heading" | "paragraph", "text": value}:
+                blocks.append({**block, "text": text(value, index)})
+            case _:
+                raise ValueError("invalid HWPX draft block")
+    return {**scaffold, "blocks": blocks}, tuple(targets)
+
+
+def children(parent: xml.Element, name: str) -> list[xml.Element]:
+    return [n for n in parent.childNodes if isinstance(n, xml.Element) and n.tagName == name]
+
+
+def only(elements: list[xml.Element], name: str) -> xml.Element:
+    if len(elements) != 1:
+        raise ValueError(f"expected one HWPX {name}")
+    return elements[0]
+
+
+def child(parent: xml.Element, name: str) -> xml.Element:
+    return only(children(parent, name), name)
+
+
+def clone(node: xml.Element, *, deep: bool) -> xml.Element:
+    copied = node.cloneNode(deep)
+    if not isinstance(copied, xml.Element):
+        raise ValueError("expected an HWPX element")
+    return copied
+
+
+class Faces:
+    """Share a derived character shape without changing the original."""
+
+    def __init__(self, header: xml.Document) -> None:
+        self.header = header
+        self.table = only(list(header.getElementsByTagName("hh:charProperties")), "character table")
+        entries = children(self.table, "hh:charPr")
+        self.base = {entry.getAttribute("id"): entry for entry in entries}
+        if not entries or len(entries) != len(self.base):
+            raise ValueError("missing or duplicate HWPX character styles")
+        self.ids = count(1 + max(int(key) for key in self.base))
+        self.variants: dict[tuple[str, bool, bool, bool], str] = {}
+
+    def reference(self, original: str, run: Run) -> str:
+        base = self.base.get(original)
+        if base is None:
+            raise ValueError("missing HWPX base character style")
+        bold = run.bold and not children(base, "hh:bold")
+        italic = run.italic and not children(base, "hh:italic")
+        link = run.href is not None
+        if not (bold or italic or link):
+            return original
+        key = original, bold, italic, link
+        if key not in self.variants:
+            shape = clone(base, deep=True)
+            style_id = str(next(self.ids))
+            shape.setAttribute("id", style_id)
+            underline = child(shape, "hh:underline")
+            if bold:
+                shape.insertBefore(self.header.createElement("hh:bold"), underline)
+            if italic:
+                before = children(shape, "hh:bold") or [underline]
+                shape.insertBefore(self.header.createElement("hh:italic"), before[0])
+            if link:
+                underline.setAttribute("type", "BOTTOM")
+            self.table.appendChild(shape)
+            self.variants[key] = style_id
+            self.table.setAttribute("itemCnt", str(len(self.base) + len(self.variants)))
+        return self.variants[key]
+
+
+def web_command(url: str) -> str:
+    # Match rhwp's web_command grammar. The XML writer separately escapes
+    # the text node. Never feed an arbitrary string to a HWP command field.
+    scheme, _, tail = url.partition("://")
+    authority = re.split(r"[/#?]", tail, maxsplit=1)[0]
+    if (
+        scheme.lower() not in ("https", "http") or not authority or authority.startswith(":")
+        or "@" in authority
+        or any(c.isspace() or unicodedata.category(c) == "Cc" or c == "\\" for c in url)
+    ):
+        raise ValueError("invalid HWPX web target")
+    command = "".join(("\\" + c) if c in ":;#" else c for c in url) + ";1;0;0;"
+    # HWP stores the command length in an unsigned 16-bit field in UTF-16 units.
+    if len(command.encode("utf-16-le")) // 2 > 0xFFFF:
+        raise ValueError("HWPX web target is too long")
+    return command
+
+
+def field(doc: xml.Document, number: int, url: str | None) -> xml.Element:
+    control = doc.createElement("hp:ctrl")
+    if url is None:
+        end = doc.createElement("hp:fieldEnd")
+        end.setAttribute("beginIDRef", str(number))
+        control.appendChild(end)
+    else:
+        begin = doc.createElement("hp:fieldBegin")
+        for name, value in (("id", str(number)), ("type", "HYPERLINK"), ("name", ""), ("editable", "0")):
+            begin.setAttribute(name, value)
+        parameters = doc.createElement("hp:parameters")
+        command = doc.createElement("hp:stringParam")
+        command.setAttribute("name", "Command")
+        command.appendChild(doc.createTextNode(web_command(url)))
+        parameters.appendChild(command)
+        begin.appendChild(parameters)
+        control.appendChild(begin)
+    return control
+
+
+def displayed(node: xml.Node) -> str:
+    if isinstance(node, xml.Text):
+        return node.data
+    if isinstance(node, xml.Element):
+        if node.tagName == "hp:tab":
+            return "\t"
+        if node.tagName == "hp:lineBreak":
+            return "\n"
+    raise ValueError("unexpected HWPX text control")
+
+
+def apply_runs(doc: xml.Document, paragraph: xml.Element, runs: tuple[Run, ...],
+               faces: Faces, ids: Iterator[int]) -> None:
+    index = offset = 0
+    link_id: int | None = None
+    for original in children(paragraph, "hp:run"):
+        if not children(original, "hp:t"):
+            continue
+        base = original.getAttribute("charPrIDRef")
+        for child_node in list(original.childNodes):
+            if not isinstance(child_node, xml.Element):
+                continue
+            if child_node.tagName != "hp:t" or not child_node.childNodes:
+                # Retain section properties, pictures and other controls in
+                # their original order, even when they share a run with text.
+                extra = clone(original, deep=False)
+                extra.appendChild(clone(child_node, deep=True))
+                paragraph.insertBefore(extra, original)
+                continue
+            for token in child_node.childNodes:
+                text = displayed(token)
+                cursor = 0
+                while cursor < len(text):
+                    if index >= len(runs):
+                        raise ValueError("extra text in HWPX paragraph")
+                    part = runs[index]
+                    size = min(len(part.text) - offset, len(text) - cursor)
+                    chunk = text[cursor:cursor + size]
+                    if chunk != part.text[offset:offset + size]:
+                        raise ValueError("HWPX text and draft disagree")
+                    new = clone(original, deep=False)
+                    new.setAttribute("charPrIDRef", faces.reference(base, part))
+                    if part.href is not None and link_id is None:
+                        link_id = next(ids)
+                        new.appendChild(field(doc, link_id, part.href))
+                    content = clone(child_node, deep=False)
+                    if isinstance(token, xml.Text):
+                        content.appendChild(doc.createTextNode(chunk))
+                    else:
+                        content.appendChild(token.cloneNode(True))
+                    new.appendChild(content)
+                    cursor += size
+                    offset += size
+                    if offset == len(part.text):
+                        index += 1
+                        offset = 0
+                        if link_id is not None and (index == len(runs) or runs[index].href != part.href):
+                            new.appendChild(field(doc, link_id, None))
+                            link_id = None
+                    paragraph.insertBefore(new, original)
+        paragraph.removeChild(original)
+    if index != len(runs):
+        raise ValueError("missing text in HWPX paragraph")
+
+
+def table_cells(paragraph: xml.Element) -> dict[tuple[int, int], xml.Element]:
+    table = only([t for r in children(paragraph, "hp:run") for t in children(r, "hp:tbl")], "table")
+    cells: dict[tuple[int, int], xml.Element] = {}
+    for row in children(table, "hp:tr"):
+        for cell in children(row, "hp:tc"):
+            address = child(cell, "hp:cellAddr")
+            key = int(address.getAttribute("rowAddr")), int(address.getAttribute("colAddr"))
+            if key in cells:
+                raise ValueError("duplicate HWPX cell")
+            cells[key] = child(child(cell, "hp:subList"), "hp:p")
+    return cells
+
+
+HEADER = "Contents/header.xml"
+SECTION = "Contents/section0.xml"
+
+
+def write(source: str, destination: str, positions: tuple[int, ...], targets: tuple[Target, ...]) -> None:
+    with zipfile.ZipFile(source) as archive, xml.parseString(archive.read(HEADER)) as header, \
+            xml.parseString(archive.read(SECTION)) as section:
+        faces = Faces(header)
+        fields = section.getElementsByTagName("hp:fieldBegin")
+        ids = count(1 + max((int(n.getAttribute("id")) for n in fields), default=0))
+        paragraphs = children(section.documentElement, "hp:p")
+        tables: dict[int, dict[tuple[int, int], xml.Element]] = {}
+        for target in targets:
+            position = positions[target.block]
+            if position >= len(paragraphs):
+                raise ValueError("missing HWPX block after picture insertion")
+            paragraph = paragraphs[position]
+            if target.cell is not None:
+                if position not in tables:
+                    tables[position] = table_cells(paragraph)
+                if target.cell not in tables[position]:
+                    raise ValueError("missing HWPX table cell")
+                paragraph = tables[position][target.cell]
+            apply_runs(section, paragraph, target.runs, faces, ids)
+        changed = {HEADER: header.toxml(encoding="utf-8"), SECTION: section.toxml(encoding="utf-8")}
+        with zipfile.ZipFile(destination, "w") as output:
+            for entry in archive.infolist():
+                data = changed.get(entry.filename)
+                output.writestr(entry, archive.read(entry) if data is None else data)

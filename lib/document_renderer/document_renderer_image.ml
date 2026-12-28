@@ -5,7 +5,7 @@ type file =
 
 let image_name = "masc-document-renderer:latest"
 let image_label = "org.masc.document-renderer.inputs"
-let contract_revision = "1"
+let contract_revision = "2"
 
 let by_path a b = String.compare a.path b.path
 
@@ -13,6 +13,7 @@ let image_inputs =
   List.sort
     by_path
     [ { path = "Dockerfile"; contents = Document_renderer_image_source.dockerfile }
+    ; { path = "hwpx_inline.py"; contents = Document_renderer_image_source.hwpx_inline_py }
     ; { path = "worker.py"; contents = Document_renderer_image_source.worker_py }
     ]
 ;;

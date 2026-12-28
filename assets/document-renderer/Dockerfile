@@ -56,7 +56,7 @@ RUN set -eux; \
 
 RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer
 WORKDIR /opt/masc-document-renderer
-COPY worker.py /opt/masc-document-renderer/worker.py
+COPY worker.py hwpx_inline.py /opt/masc-document-renderer/
 RUN chmod 0555 /opt/masc-document-renderer/worker.py
 
 USER 10001:10001

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
 function project(title = 'Track scroll') {
@@ -67,12 +68,16 @@ async function sample(app, click) {
       resolve({ ...frames, frames: performance.now() - start })
     })))
   })
+  const finish = await observeGesture(app)
   try {
     await click()
     const row = await pending.evaluate(end => end())
     assert(Number.isFinite(row.frames))
     return row
-  } finally { await pending.dispose() }
+  } finally {
+    await pending.dispose()
+    console.info('MUSIC_GESTURE', JSON.stringify(await finish()))
+  }
 }
 
 async function wheel(page, target, amount) {
@@ -181,8 +186,17 @@ export async function checkInteraction(page, app, directory) {
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()
   const width = (await lane.boundingBox()).width
-  for (const fraction of [0.08, 0.22, 0.42])
+  for (const fraction of [0.08, 0.22, 0.42]) {
     meter.push(await sample(app, () => lane.click({ position: { x: width * fraction, y: 16 } })))
+    const playing = await lane.evaluate(canvas => {
+      const box = canvas.getBoundingClientRect()
+      const y = box.top + box.height / 2
+      const head = [...canvas.closest('[data-el=tracks]').querySelectorAll('.ms-lane-head')]
+        .map(node => node.getBoundingClientRect()).find(rect => rect.top <= y && rect.bottom > y)
+      return head && head.left - box.left
+    })
+    assert(Math.abs(playing - width * fraction) < 2, 'The playhead must cross the clicked point on the scrolled lane')
+  }
   assert.equal(new Set(meter.map(row => row.scope)).size, meter.length)
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })

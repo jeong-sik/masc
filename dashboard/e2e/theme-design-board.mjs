@@ -7,6 +7,7 @@ import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
+import { observeGesture } from './studio-gesture.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -133,6 +134,50 @@ export function Schedule() {
   console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
+async function scrollHistory({ page, board, installation, designs, cards }) {
+  // Keep the assets identical across revisions to isolate the cost of
+  // scrolling the board from the cost of downloading and decoding images.
+  const design = 'season', count = 160
+  const drafts = Array.from({ length: count }, (_, i) => {
+    const n = count - i
+    return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1 })
+  })
+  const pins = drafts.map(({ n, shots: [shot] }) => ({
+    id: n, draft: n, frame: shot.frame, picture: shot.picture, x: 12, y: 40, say: String(n), at: 1798000000,
+  }))
+  designs.push({ design, owner: 'dawn', brief: design, frames: [pins[0].frame], drafts, pins, rounds: [] })
+  try {
+    await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), page.url()).href)
+    const table = board.locator('.db-table')
+    await table.locator('.db-drawn .db-leaf img').first().waitFor()
+    const gaps = await table.evaluate(async table => {
+      const height = table.clientHeight, end = table.scrollHeight - height
+      if (!height || end <= 0) throw new Error('Expected a scrollable design history')
+      const gaps = []
+      let previous = await new Promise(requestAnimationFrame)
+      for (let y = 0; y < end + height; y += height) {
+        table.scrollTop = y
+        const now = await new Promise(requestAnimationFrame)
+        gaps.push(now - previous)
+        previous = now
+      }
+      return gaps
+    })
+    console.info('DESIGN_HISTORY', JSON.stringify({ count, gaps }))
+    const oldest = table.locator('.db-drawn').last()
+    assert(await oldest.evaluate(node => {
+      const { top, bottom } = node.getBoundingClientRect()
+      return top < innerHeight && bottom > 0
+    }), 'The oldest draft should be reachable')
+    const sibling = table.locator('.db-drawn').nth(count - 2).locator('.db-branch-link').last()
+    assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
+    const pin = oldest.locator('.db-remark')
+    assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
+  } finally {
+    designs.pop()
+  }
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -147,8 +192,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }
-  const studio = designStudio({ installation, files, pinTarget, designs: [kept] })
-  const messages = []
+  const designs = [kept]
+  const studio = designStudio({ installation, files, pinTarget, designs })
+  const messages = [], inspections = []
   const goalId = 'weekend-league'
   // A draft already names its author. Only the roster can say whether a
   // message may be addressed to them. Exercise both response orders.
@@ -172,6 +218,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
     if (action.kind === 'inspect') {
+      inspections.push(action)
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
@@ -324,6 +371,32 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
   await press('빼기')
   await savedPin.waitFor({ state: 'detached' })
+  if (size === 'desktop') {
+    await picture.click({ position: point })
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    const pin = primary.locator('button[data-in-hand]')
+    await pin.hover()
+    const before = await pin.boundingBox()
+    const x = before.x + before.width / 2, y = before.y + before.height / 2
+    const start = inspections.length
+    const distance = Math.round(32 * scale)
+    const finish = await observeGesture(board)
+    try {
+      await page.mouse.down()
+      await page.mouse.move(x + distance, y, { steps: 24 })
+      const preview = await pin.boundingBox()
+      assert(Math.abs(preview.x - before.x - distance) < 2)
+    } finally {
+      await page.mouse.up()
+      console.info('DESIGN_GESTURE', JSON.stringify(await finish()))
+    }
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    const drop = inspections.at(-1)
+    assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
+    console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
+  }
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
@@ -423,6 +496,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await capture(page, size + '-design-story')
   await checkPublishedFiles({ page, size, capture, studio, files, kept })
+  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)

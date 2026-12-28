@@ -43,6 +43,8 @@ type line = {
   reflection : Copy.reflection option;
 }
 
+let copy line = Copy.Presents { words = line.words; reflection = line.reflection; about = line.about }
+
 type plan = {
   channel : string;
   programme : string;
@@ -53,7 +55,28 @@ type plan = {
   speech : line option;
 }
 
-type intake = Preview of plan | Immediate of plan | Filed of Yojson.Safe.t | Repeated of Yojson.Safe.t
+type immediate = {
+  writer : Database.writing;
+  context : Clock.context;
+  plan : plan;
+  mutable used : bool;
+}
+
+type intake =
+  | Preview of plan
+  | Record of plan
+  | Immediate of immediate
+  | Filed of Yojson.Safe.t
+  | Repeated of Yojson.Safe.t
+
+let planned current = current.plan
+
+let use current admit =
+  if current.used then Error (Command.Failed "This microphone turn has already been used")
+  else begin
+    current.used <- true;
+    admit current.writer current.context current.plan
+  end
 
 let invalid message = Command.refused "invalid_input" message
 let checked = function Ok value -> Ok value | Error reason -> invalid reason
@@ -184,17 +207,31 @@ let receive writer ctx ~checks ~actor ~desk ~installation ~mark_effect ~fits ~re
   let* plan = prepare db ctx ~checks ~actor request in
   let* () = match recorded with Some first -> confirm first plan | None -> Ok () in
   let* mode = Command.failed (Mode.read db) in
+  let desk = desk plan in
+  let immediate () =
+    let song = match plan.speech with
+      | Some line -> line.about.song
+      | None -> Option.map (fun row ->
+          { Copy.recording = Copy.of_track row; listen_for = None; note = None;
+            station_music = None; offer = None }) plan.selected in
+    let* () = Submission.unreserved db desk ~channel:plan.channel ~listener:plan.listener in
+    let* () = match song with
+      | None -> Ok ()
+      | Some song -> desk.music song ~reserve:true ~planned:false in
+    match plan.speech, recorded with
+    | Some _, None -> Ok (Record plan)
+    | Some _, Some _ | None, _ -> Ok (Immediate { writer; context = ctx; plan; used = false }) in
   if mode = Rehearsal then Ok (Preview plan)
   else match plan.speech, actor with
-    | None, _ -> Ok (Immediate plan)
+    | None, _ -> immediate ()
     | Some line, None ->
       if line.delivery = Scripted || Option.is_some line.about.report then
         invalid "Only a presenter can submit a script to the editor"
-      else Ok (Immediate plan)
+      else immediate ()
     | Some line, Some author ->
-      let+ result = Submission.present writer ctx ~desk ~installation ~author ~delivery:line.delivery
+      let* result = Submission.present writer ctx ~desk ~installation ~author ~delivery:line.delivery
           ~consent:line.consent ~mark_effect ~fits ~words:line.words ~reflection:line.reflection line.about in
       match result with
-      | No_review -> Immediate plan
-      | Filed page -> Filed page
-      | Repeated page -> Repeated page
+      | No_review -> immediate ()
+      | Filed page -> Ok (Filed page)
+      | Repeated page -> Ok (Repeated page)

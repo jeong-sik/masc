@@ -15,6 +15,12 @@ type desk = {
 
 type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
 
+val unreserved :
+  Radio_store_database.t -> desk -> channel:string -> listener:string option ->
+  (unit, Radio_store_command.trouble) result
+(** After checking the listener request itself, check all outstanding
+    promises on the channel, including approved copy without audio. *)
+
 val present :
   Radio_store_database.writing -> Radio_store_clock.context -> desk:desk ->
   installation:string -> author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->

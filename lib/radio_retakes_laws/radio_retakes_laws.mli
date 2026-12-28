@@ -64,3 +64,7 @@ val release_action_for : placement -> release_action
 val check_booking : capacity -> bool
 
 val check_requests : capacity -> bool -> bool -> bool
+
+val song_fits : bool -> int -> int -> int option -> bool
+
+val register_question : bool -> invitation -> bool

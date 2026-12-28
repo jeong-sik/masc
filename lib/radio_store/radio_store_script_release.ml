@@ -103,10 +103,7 @@ let description db (ctx : Clock.context) ~feeds ~name = function
     | Not_yet_published -> Error "The approved edition has not been published"
     | Retired_copy -> Error "The approved edition is no longer available"
 
-let line (approval : approval) (ctx : Clock.context) ~feeds (audio : recording) =
-  let kept = approval.kept in
-  let copy = kept.version.copy in
-  let author = kept.script.sc_author in
+let line writer (ctx : Clock.context) ~feeds ~author copy (audio : recording) =
   let* words = Option.to_result ~none:"No approved speech" (Copy.words copy) in
   let* programme = Option.to_result ~none:"No programme on air" ctx.programme in
   let* _ = Instant.duration "approved speech" audio.seconds in
@@ -116,28 +113,34 @@ let line (approval : approval) (ctx : Clock.context) ~feeds (audio : recording) 
   then Error "The recording and the approved line differ"
   else
     let name = Config.credit ctx.station author in
-    let db = Database.reading approval.writer in
+    let db = Database.reading writer in
     let* sort, panel, title = description db ctx ~feeds ~name copy in
-    let+ thread = thread approval.writer copy in
-    { Admission.channel = kept.channel; sort; speaker = Some author; speaker_name = Some name;
+    let+ thread = thread writer copy in
+    { Admission.channel = ctx.place.channel.id; sort; speaker = Some author; speaker_name = Some name;
       panel; words = Some words; title = Some title; file = Some audio.file; track = None;
       thread; programme = Some programme; seconds = audio.seconds }
 
-let accompany (approval : approval) (line : Admission.admission) voice = function
+let song writer (ctx : Clock.context) ~speaker ~thread ~listen_for (track : Copy.recording) =
+  let* selected = Copy.in_catalog (Database.reading writer) track in
+  let* _ = Option.to_result ~none:"The selected recording changed" selected in
+  let* programme = Option.to_result ctx.programme ~none:"No programme for the song" in
+  let piece =
+    { Admission.channel = ctx.place.channel.id; sort = Track; speaker = Some speaker;
+      speaker_name = Some (Config.credit ctx.station speaker); panel = false; words = listen_for;
+      file = None; track = Some (Radio_station.Track.to_string track.track);
+      title = Some (track.artist ^ " - " ^ track.title); thread;
+      programme = Some programme; seconds = float_of_int track.seconds } in
+  Admission.admit writer piece ~at:ctx.at
+
+let accompany (approval : approval) ctx (line : Admission.admission) voice = function
   | None -> Ok None
-  | Some (song : Copy.song) ->
-    let track = song.recording in
-    let* selected = Copy.in_catalog (Database.reading approval.writer) track in
-    let* _ = Option.to_result ~none:"The selected recording changed" selected in
+  | Some (choice : Copy.song) ->
     let* () = match Copy.song approval.kept.version.copy with
-      | Some original when original.offer = song.offer -> Ok ()
-      | Some _ -> Script.credit approval.writer approval.kept.script.sc_id song.offer
+      | Some original when original.offer = choice.offer -> Ok ()
+      | Some _ -> Script.credit approval.writer approval.kept.script.sc_id choice.offer
       | None -> Error "The script has no song" in
-    let piece = { line with sort = Track; words = song.listen_for; file = None;
-                            track = Some (Radio_station.Track.to_string track.track);
-                            title = Some (track.artist ^ " - " ^ track.title);
-                            seconds = float_of_int track.seconds } in
-    let* id = Admission.admit approval.writer piece ~at:approval.at in
+    let* id = song approval.writer ctx ~speaker:approval.kept.script.sc_author
+        ~thread:line.thread ~listen_for:choice.listen_for choice.recording in
     let+ () = Admission.introduce approval.writer ~song:id ~words:voice in
     Some id
 
@@ -158,9 +161,9 @@ let enqueue (approval : approval) (ctx : Clock.context) ~feeds ~desk audio =
     match allowed with
     | Withheld -> Ok None
     | Ready selection ->
-      let* piece = line approval ctx ~feeds audio in
+      let* piece = line writer ctx ~feeds ~author:kept.script.sc_author kept.version.copy audio in
       let* voice = Admission.admit writer piece ~at in
-      let* song = accompany approval piece voice selection in
+      let* song = accompany approval ctx piece voice selection in
       let* queued = Script.queue writer kept.script.sc_id ~revision:kept.version.revision ~voice ?song () in
       let* () = attach writer queued in
       let+ () = Script.tell_the_author writer queued ~queued:true ~at in

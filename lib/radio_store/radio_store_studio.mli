@@ -1,4 +1,4 @@
-(** Admission of approved speech against the actual queue. All callback
+(** Admission of approved and immediate speech against the actual queue. All callback
     reads use the same transaction and station as the approval. *)
 
 type booth = {
@@ -8,7 +8,7 @@ type booth = {
   ready : Radio_store_piece.kept -> bool;
   tick : float;
   order : Radio_store_piece.kept -> (float * Radio_store_piece.kept list, string) result;
-  (** Next handoff and running order including the newly linked voice.
+  (** Next handoff and running order including the new voice or standalone song.
       Read this after insertion, without starting another transaction. *)
 }
 
@@ -36,3 +36,21 @@ val publish :
     the outcome. [Postponed] keeps the approval and no tentative rows.
     [Withdrawn] cancels only after undoing that attempt. Reconcile the
     next turn under the same writer. Wake the sender after commit. *)
+
+type queued = private {
+  voice : Radio_store_piece.kept option;
+  song : Radio_store_piece.kept option;
+  ask : Radio_store_ask.kept option;
+}
+
+val direct :
+  Radio_store_speech.immediate -> booth -> audio:Radio_store_script_release.recording option ->
+  mark_effect:(unit -> unit) -> finish:(queued -> ('a, string) result) ->
+  ('a, Radio_store_command.trouble) result
+(** Consume the turn in its original writer. Supply the confirmed voice
+    file for speech, and no file for a standalone song. Queue the request
+    and any guest question with the actual pieces. A shared line must wait
+    for the question to start before inviting the guest. A placement
+    refusal leaves no partial admission. [finish] stages the presenter's
+    receipts and response before commit. Propagate failures to the writer,
+    and wake external senders only after a successful commit. *)

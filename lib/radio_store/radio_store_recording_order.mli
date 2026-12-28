@@ -1,6 +1,12 @@
 (** Place a recording in the actual running order inside the queue
     writer. No reservation or notification is published by this read. *)
 
+val song :
+  Radio_store_clock.context -> handoff:float -> id:string -> requested:bool ->
+  Radio_store_piece.kept list -> (bool, string) result
+(** Standalone track, at its actual position. A listener must hear it
+    in full. Even a presenter's own choice has to start in this slot. *)
+
 val place :
   Radio_store_database.t -> Radio_store_clock.context ->
   handoff:float -> tick:float -> voice:string -> Radio_store_recording_window.need ->

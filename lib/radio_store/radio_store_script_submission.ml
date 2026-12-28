@@ -29,12 +29,10 @@ type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
 
 let invalid reason = Command.refused "invalid_input" reason
 
-let request db (desk : desk) ~channel (about : Copy.presenter) =
-  match about.request with
+let unreserved db (desk : desk) ~channel ~listener =
+  match listener with
   | None -> Ok ()
   | Some id ->
-    let song = Option.map (fun (s : Copy.song) -> Track.to_string s.recording.track) about.song in
-    let* _ = Requests.claimable db id ~channel ?song () in
     let* held = Command.failed (Script.requests_kept db ~channel ~request:id ()) in
     let rec free = function
       | [] -> Ok ()
@@ -42,6 +40,14 @@ let request db (desk : desk) ~channel (about : Copy.presenter) =
         let* current = Command.failed (desk.actions.inputs.current other) in
         if current then invalid "Another draft is already answering this listener" else free rest in
     free held
+
+let request db desk ~channel (about : Copy.presenter) =
+  match about.request with
+  | None -> Ok ()
+  | Some id ->
+    let song = Option.map (fun (s : Copy.song) -> Track.to_string s.recording.track) about.song in
+    let* _ = Requests.claimable db id ~channel ?song () in
+    unreserved db desk ~channel ~listener:about.request
 
 let music db (ctx : Clock.context) desk ~scripted ~planned (about : Copy.presenter) =
   match about.song with

@@ -24,3 +24,8 @@ Print Assumptions only_a_later_turn_can_note_a_song.
 Print Assumptions queueing_and_withdrawal_do_not_overlap.
 Print Assumptions the_request_keeps_the_decision.
 Print Assumptions omitted_reads_preserve_placement.
+Print Assumptions a_listener_gets_the_entire_song.
+Print Assumptions an_unrequested_song_still_begins_before_handover.
+Print Assumptions an_immediate_question_survives_the_queue.
+Print Assumptions a_script_can_wait_for_the_shared_line.
+Print Assumptions an_unroutable_question_is_never_recorded.

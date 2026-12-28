@@ -46,31 +46,40 @@ let cuts_request db ~channel ~until ~start ~finish order =
   | None -> Ok false
   | Some _ -> scan start finish order
 
-let place db (ctx : Clock.context) ~handoff ~tick ~voice need order =
+let locate (ctx : Clock.context) ~handoff ~id order check =
   let channel = ctx.place.channel.id in
   let* first = Instant.exact "next handoff" handoff in
   let* now = Instant.exact "running order clock" ctx.at in
   let* until = Window.limit (Clock.programme_end ctx) in
-  let rec locate start = function
-    | [] -> Error "The recorded voice is missing from the running order"
+  let rec visit start = function
+    | [] -> Error "The new piece is missing from the running order"
     | (line : Piece.kept) :: tail ->
       let* () = validate ~channel line in
       let* span = Window.span line.duration in
       let* finish = Instant.advance start span in
-      if not (String.equal line.piece.pc_id voice) then locate finish tail
+      if not (String.equal line.piece.pc_id id) then visit finish tail
       else if not (Panel.both_named ctx.programme line.piece.pc_programme) then
         Error "The recording belongs to a different programme"
-      else if line.piece.pc_sort = Track then Error "The recorded voice cannot be a song"
-      else
-        let need = if line.piece.pc_panel then Window.Conversation else need in
-        let* room = Window.at_position ~now ~start ~until ~tick ~seconds:(Some line.duration) need in
-        (* Read only the facts that [place] can still consult. A broken
-           later request cannot turn an impossible slot into a retry. *)
-        let* busy = if Laws.check_booking room then booked db ctx line ~start ~finish else Ok false in
-        let+ lost =
-          if Laws.check_requests room busy line.piece.pc_panel then
-            cuts_request db ~channel ~until ~start ~finish tail
-          else Ok false in
-        Laws.place busy lost room in
+      else check line ~now ~start ~finish ~until tail in
   if first < now then Error "The handoff is in the past"
-  else locate first order
+  else visit first order
+
+let song ctx ~handoff ~id ~requested order =
+  locate ctx ~handoff ~id order (fun line ~now:_ ~start ~finish ~until _ ->
+    if line.piece.pc_sort <> Track then Error "Expected a queued song"
+    else Ok (Laws.song_fits requested start finish until))
+
+let place db (ctx : Clock.context) ~handoff ~tick ~voice need order =
+  locate ctx ~handoff ~id:voice order (fun line ~now ~start ~finish ~until tail ->
+    if line.piece.pc_sort = Track then Error "The recorded voice cannot be a song"
+    else
+      let need = if line.piece.pc_panel then Window.Conversation else need in
+      let* room = Window.at_position ~now ~start ~until ~tick ~seconds:(Some line.duration) need in
+      (* Read only the facts that [place] can still consult. A broken
+         later request cannot turn an impossible slot into a retry. *)
+      let* busy = if Laws.check_booking room then booked db ctx line ~start ~finish else Ok false in
+      let+ lost =
+        if Laws.check_requests room busy line.piece.pc_panel then
+          cuts_request db ~channel:ctx.place.channel.id ~until ~start ~finish tail
+        else Ok false in
+      Laws.place busy lost room)

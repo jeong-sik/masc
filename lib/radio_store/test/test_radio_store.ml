@@ -870,6 +870,11 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "recording window", [
+        Alcotest.test_case "fractional frames on a small clock" `Quick Radio_window_cases.early_clock;
+        Alcotest.test_case "the last usable clock unit" `Quick Radio_window_cases.final_unit;
+        Alcotest.test_case "the request and the transition fit" `Quick Radio_window_cases.song;
+        station "another decision during the settings read" Radio_window_cases.changed_during_read ];
       "approved recordings", [
         station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
         station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;

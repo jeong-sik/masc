@@ -4,10 +4,10 @@ import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent 
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
 import { AttachmentComposer } from '../../../components/attachments'
-import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
+import { authSession, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
-import { pushShellToast } from '../../../shell/shell-state'
+import { tellWriteResult } from '../write-feedback'
 import { useBoardDraft } from './board-draft'
 import { DirectRecovery, firstSend, PreviousDirectPosts, type Recovery, useDirectPost } from './board-direct'
 import { addressedBody, BoardPersonalReaders, readerLabel, type PersonalReader } from './board-personal-readers'
@@ -76,6 +76,7 @@ export function BoardPostComposer(props: {
   const text = { title: title.trim(), body: addressedBody(chosen, body.trim()) }
   const fields = { ...text, hearth: hearth.trim() || null }
   const recovery = restricted ? direct.recoveryFor(fields) : null
+  const epoch = currentSessionEpoch()
   const change = (part: Partial<Draft>) => {
     setDraft(now => {
       const before = resume(now)
@@ -87,6 +88,7 @@ export function BoardPostComposer(props: {
   const empty = title.trim() === '' || body.trim() === ''
 
   const send = (action: 'submit' | 'confirm' | Recovery) => {
+    if (!isEpochCurrent(epoch) || !canWriteWorkspaceContent(authSession.peek())) return
     const submittedForm = form.current
     if (sending || pending.current || !submittedForm) return
     const check = typeof action === 'object' ? action : null
@@ -99,7 +101,6 @@ export function BoardPostComposer(props: {
       if (empty) return
     } else if (!previous) setFailure(null)
     pending.current = true
-    const epoch = currentSessionEpoch()
     const submitted = revision.current
     const current = () => isEpochCurrent(epoch) && revision.current === submitted && form.current === submittedForm
     if (restricted && targets === null && !check) {
@@ -126,13 +127,13 @@ export function BoardPostComposer(props: {
     const tell = (what: string) => {
       if (!isEpochCurrent(epoch)) return
       if (previous) {
-        pushShellToast(`「${previous.title}」 ${what}`, 'error')
+        tellWriteResult(epoch, `「${previous.title}」 ${what}`, 'error')
         return
       }
       if (restricted && revision.current === submitted) change({ readers: unchecked(chosen) })
       const told = revision.current === submitted ? what : `「${title.trim()}」 ${what}`
       if (form.current === submittedForm) setFailure(told)
-      else pushShellToast(told, 'error')
+      else tellWriteResult(epoch, told, 'error')
     }
     const uncertain = (detail: string) => {
       pending.current = false
@@ -149,7 +150,7 @@ export function BoardPostComposer(props: {
       switch (answer.__typename) {
         case 'BoardPostCreated':
           if (check) direct.forget(check.input.submission.id)
-          pushShellToast(check ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
+          tellWriteResult(epoch, check ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
           if (!previous && revision.current === submitted) {
             setDraft(null)
             files.clear()

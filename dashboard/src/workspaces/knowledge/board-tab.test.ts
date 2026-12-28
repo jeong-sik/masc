@@ -1528,7 +1528,8 @@ describe('files', () => {
     fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
     await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
 
-    const previous = list().getByRole('button', { name: 'Warehouse 전송 결과 확인' })
+    press(list().getByText('Warehouse', { selector: 'summary' }))
+    const previous = list().getByRole('button', { name: 'Warehouse 전송 결과 확인', description: /@alice actual count/ })
     press(previous)
     press(previous)
     await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(2))
@@ -2415,6 +2416,7 @@ describe('a new post', () => {
     await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
 
     openForm()
+    press(list().getByText('For @a-team', { selector: 'summary' }))
     const check = () => list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })
     board.directRecipients = ['carol']
     press(check())
@@ -2434,6 +2436,44 @@ describe('a new post', () => {
     expect(board.posts).toHaveLength(3)
     expect(title().value).toBe('')
     expect(body().value).toBe('')
+  })
+
+  it('distinguishes identical titles by the original message when a check fails and is repeated', async () => {
+    await composeDirect()
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    write(body(), '@bob later count')
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    board.instead.delete(direct)
+    write(title(), 'Work in progress')
+    const summaries = list().getAllByText('For @a-team', { selector: 'summary' })
+    expect(summaries).toHaveLength(2)
+    summaries.forEach(press)
+    const check = (description: RegExp) => list().getByRole('button', { name: 'For @a-team 전송 결과 확인', description })
+    const first = check(/review these counts/)
+    const second = check(/later count/)
+    board.directRecipients = ['carol']
+    press(first)
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(3))
+    await waitFor(() => expect(first.hasAttribute('disabled')).toBe(false))
+    expect(list().getAllByText('For @a-team', { selector: 'summary' })).toEqual(summaries)
+    board.directRecipients = ['alice', 'bob']
+    press(second)
+    await waitFor(() => expect(second.isConnected).toBe(false))
+    expect(check(/review these counts/)).toBe(first)
+    expect(board.variablesOf(direct).slice(2)).toMatchObject([0, 1].map(at => ({
+      input: { submission: { mode: 'RECOVER', id: submissionId(at) } },
+    })))
+    expect(title().value).toBe('Work in progress')
+    expect(body().value).toBe('@bob later count')
+    expect(board.posts).toHaveLength(3)
   })
 
   it('retains a saved send when the current audience temporarily differs from the confirmed one', async () => {
@@ -2488,6 +2528,33 @@ describe('a new post', () => {
     expect(board.variablesOf(direct)[3]).toMatchObject({ input: { submission: { mode: 'PUBLISH' } } })
   })
 
+  it('clears a previous send notice on account change and ignores a later check result', async () => {
+    await composeDirect()
+    board.instead.set(direct, () => failing())
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    write(title(), 'A later post')
+    press(list().getByText('For @a-team', { selector: 'summary' }))
+    const check = () => list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })
+    board.instead.delete(direct)
+    press(check())
+    const privateNotice = () => shellToasts.value.find(toast => toast.message.includes('For @a-team'))
+    await waitFor(() => expect(privateNotice()).toBeDefined())
+    const release = hold(direct)
+    press(check())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(3))
+    act(() => {
+      authSession.value = makeSignedInSession({ accountId: 'next-writer' })
+      bumpSessionEpoch()
+    })
+    await screen.findByText('Body of p-1')
+    expect(privateNotice()).toBeUndefined()
+    await release()
+    expect(privateNotice()).toBeUndefined()
+    expect(board.posts).toHaveLength(1)
+  })
+
   it('recovers only the sent draft and does not pass it to another account', async () => {
     await composeDirect()
     board.instead.set(direct, () => Response.json({ data: {
@@ -2502,18 +2569,20 @@ describe('a new post', () => {
     await recover()
     write(body(), 'another draft')
     expect(checkReaders()).toBeTruthy()
+    press(list().getByText('For @a-team', { selector: 'summary' }))
     expect(list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })).toBeTruthy()
     write(body(), '@bob review these counts')
-    await recover()
+    const oldCheck = await recover()
     act(() => {
       authSession.value = makeSignedInSession({ accountId: 'another-writer' })
       bumpSessionEpoch()
+      press(oldCheck)
     })
     await screen.findByText('Body of p-1')
     openForm()
     expect(title().value).toBe('')
     expect(body().value).toBe('')
-    expect(list().queryByRole('button', { name: 'For @a-team 전송 결과 확인' })).toBeNull()
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
     expect(board.variablesOf(direct)).toHaveLength(1)
     expect(board.posts).toHaveLength(1)
   })

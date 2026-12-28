@@ -65,7 +65,12 @@ export function useDirectPost() {
   const remember = (input: Attempt, refused: boolean) => {
     const id = input.submission.id
     const recovery: Recovery = { input: { ...input, submission: { id, mode: 'RECOVER' } }, refused }
-    setRecoveries(previous => [...previous.filter(entry => entry.input.submission.id !== id), recovery])
+    setRecoveries(previous => {
+      const existing = previous.find(entry => entry.input.submission.id === id)
+      return existing
+        ? previous.map(entry => entry === existing ? recovery : entry)
+        : [...previous, recovery]
+    })
   }
   const forget = (id: string) => {
     setRecoveries(previous => previous.filter(entry => entry.input.submission.id !== id))
@@ -97,18 +102,22 @@ export function PreviousDirectPosts({ entries, current, busy, check }: {
   return html`
     <section className="kn-notice" aria-label="이전 글 전송 확인">
       <h3 className="kn-section-title">전송 결과를 확인할 글</h3>
-      ${others.map(entry => html`
-        <div className="kn-board-confirm-readers kn-inset" key=${entry.input.submission.id}>
-          <details className="kn-board-pending-post">
-            <summary>${entry.input.title}</summary>
-            <div>${entry.input.hearth ?? '게시 위치 미지정'} · ${entry.input.confirmedTargets.map(name => `@${name}`).join(', ')}</div>
-            <p>${entry.input.body}</p>
+      ${others.map(entry => {
+        const { title, hearth, body, submission, confirmedTargets } = entry.input
+        const description = `board-pending-${submission.id}`
+        return html`
+          <details className="kn-board-pending-post kn-inset" key=${submission.id}>
+            <summary aria-describedby=${description}>${title}</summary>
+            <div id=${description}>
+              <div>${hearth ?? '게시 위치 미지정'} · ${confirmedTargets.map(name => `@${name}`).join(', ')}</div>
+              <p>${body}</p>
+            </div>
+            <button type="button" className="btn-ghost" disabled=${busy}
+              aria-label=${`${title} 전송 결과 확인`} aria-describedby=${description}
+              onClick=${() => check(entry)}>전송 결과 확인</button>
           </details>
-          <button type="button" className="btn-ghost" disabled=${busy}
-            aria-label=${`${entry.input.title} 전송 결과 확인`}
-            onClick=${() => check(entry)}>전송 결과 확인</button>
-        </div>
-      `)}
+        `
+      })}
     </section>
   `
 }

@@ -36,6 +36,10 @@ PROBE_ROUTES = frozenset({
     '/api/v1/auth/events', '/api/v1/auth/whoami', '/api/v1/auth/keepers',
     '/api/v1/stream/fleet', '/api/v1/activity/events', '/api/v1/machines/stream',
     '/api/v1/models/metrics/stream', '/api/v1/dashboard/logs/stream',
+    '/api/v1/voice/config', '/api/v1/tool-metrics/series/stream', '/api/v1/voice/transcribe',
+    '/api/v1/workspace/children', '/api/v1/auth/local-login', '/api/v1/keepers/ask-answer',
+    '/api/v1/keepers/tool-approval-mode', '/api/v1/runtime/models/accounts',
+    '/api/v1/skills/editor/sources', '/api/v1/runtime/models/listed',
     '/api/v1/tui/preferences', '/api/v1/config/schema', '/api/v1/runtime/config/raw',
     '/api/v1/attachments', '/api/v1/attachments/limits', '/api/v1/workspace/files',
     '/api/v1/tools/masc_board_comment', '/api/v1/tools/masc_board_post',
@@ -165,9 +169,19 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent],
                     if response and reply.headers.get_content_type() == 'application/json':
                         decoded = json.loads(response)
                         if isinstance(decoded, dict):
-                            for field in ('error', 'errors', 'message', 'code', 'detail', 'result'):
+                            for field in ('error', 'errors', 'message', 'code', 'detail', 'result', 'config_path'):
                                 if field in decoded:
                                     counts.put(label + ' has-' + field)
+                if route == '/api/v1/voice/config' and reply.status == 200 and response:
+                    config = as_object(json.loads(response))
+                    body = as_object(config.get('data', config))
+                    stt = body['stt']
+                    if stt is None:
+                        counts.put(label + ' no-stt')
+                    elif isinstance(stt, dict) and isinstance(stt.get('active_endpoint'), dict):
+                        available = stt['active_endpoint']['enabled']
+                        if isinstance(available, bool):
+                            counts.put(label + (' enabled' if available else ' disabled'))
                 if sent is not None and reply.status == 200:
                     if response is None:
                         raise TrialFailure('streamed direct mutation')

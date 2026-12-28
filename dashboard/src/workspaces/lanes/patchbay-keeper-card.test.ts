@@ -10,8 +10,8 @@ import {
   keeperNowIndex,
   turnReadNames,
   patchbayMemberLabel,
-  wakeModeText,
 } from './patchbay-keeper-card'
+import { wakeModeText } from '../../patchbay/patchbay-model'
 
 function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name'>): SpotlightActor {
   return {

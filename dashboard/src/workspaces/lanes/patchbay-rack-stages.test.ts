@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { ok } from '../../lib/result'
 import { shellToasts } from '../../shell/shell-state'
-import type { PatchbayPatch, PatchbaySnapshot, PatchbayTemplate } from '../../patchbay/patchbay-model'
+import { wakeModeText, type PatchbayPatch, type PatchbaySnapshot, type PatchbayTemplate } from '../../patchbay/patchbay-model'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
-import { KEEPER_CARD_TEXT, wakeModeText } from './patchbay-keeper-card'
+import { KEEPER_CARD_TEXT } from './patchbay-keeper-card'
 import {
   blankRackSnapshot,
   container,

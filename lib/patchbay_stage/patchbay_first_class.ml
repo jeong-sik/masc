@@ -571,7 +571,7 @@ type wake_mode =
   | Wake_now
   | Wake_at_tick
   | Wake_carry
-[@@deriving eq]
+[@@deriving eq, enumerate]
 
 let wake_mode_to_string = function
   | Wake_steer -> "steer"
@@ -579,12 +579,10 @@ let wake_mode_to_string = function
   | Wake_at_tick -> "at_tick"
   | Wake_carry -> "carry"
 
-let wake_mode_of_string = function
-  | "steer" -> Some Wake_steer
-  | "now" -> Some Wake_now
-  | "at_tick" -> Some Wake_at_tick
-  | "carry" -> Some Wake_carry
-  | _ -> None
+let wake_mode_names = List.map wake_mode_to_string all_of_wake_mode
+
+let wake_mode_of_string raw =
+  List.find_opt (fun mode -> String.equal raw (wake_mode_to_string mode)) all_of_wake_mode
 
 type out_jack = {
   owner : module_addr;

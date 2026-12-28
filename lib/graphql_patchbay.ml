@@ -115,11 +115,14 @@ let make_fields (type ctx)
            Graphql_patch_view.all_of_utility_kind)
   in
   let wake_mode_typ =
+    let module FC = Patchbay_first_class in
     Schema.enum "PatchbayWakeMode"
       ~values:
         (List.map
-           (fun v -> Schema.enum_value (Graphql_patch_view.wake_mode_name v) ~value:v)
-           Graphql_patch_view.all_of_wake_mode)
+           (fun mode ->
+             let name = String.uppercase_ascii (FC.wake_mode_to_string mode) in
+             Schema.enum_value name ~value:mode)
+           FC.all_of_wake_mode)
   in
   let lane_archetype_typ =
     Schema.enum "PatchbayLaneArchetype"

@@ -28,7 +28,8 @@ import { formatDurationCompound } from '../lib/format-time'
 /** The optional archetype stored in the patch TOML. */
 export type LaneArchetype = 'goal' | 'pipeline' | 'watch' | 'solo'
 
-export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
+type WakeOption = (typeof WAKE_OPTIONS)[number]
+export type PatchbayWakeMode = WakeOption['mode']
 
 export type PatchbayControlKind = 'GATE' | 'SWITCH'
 export type PanelMemberKind = 'FUSION_PANEL' | 'FUSION_JUDGE'
@@ -693,12 +694,14 @@ export const DOMAIN_SOURCES: readonly {
   { source: 'board', ports: ['all'] },
 ]
 
-export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly label: string; readonly toml: string }[] = [
+// Editor order and labels live here. Relay checks both directions of
+// the mapping against its generated enum at the transport boundary.
+export const WAKE_OPTIONS = [
   { mode: 'NOW', label: '즉시 깨움', toml: 'now' },
   { mode: 'STEER', label: '진행 중인 턴에 알림', toml: 'steer' },
   { mode: 'AT_TICK', label: '주기마다 모아서', toml: 'at_tick' },
   { mode: 'CARRY', label: '다음 턴에 동봉', toml: 'carry' },
-]
+] as const
 
 export function isGoalSource(owner: ParsedModuleAddr): boolean {
   return owner.kind === 'goal' || (owner.kind === 'domain' && owner.source === 'goals')
@@ -1491,7 +1494,7 @@ function gateState(gate: Gate, ctx: GateEvalContext): PatchbayGateState {
   }
 }
 
-export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): typeof WAKE_OPTIONS {
+export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): readonly WakeOption[] {
   // The host delivers such a post at once.
   if (bringsOwnerMentions(cable)) return WAKE_OPTIONS.filter(option => option.mode === 'NOW')
   const from = parseOutJack(cable.fromJack)
@@ -1501,36 +1504,22 @@ export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>
   return WAKE_OPTIONS.filter(option => option.mode !== 'STEER')
 }
 
-export function wakeModeToToml(mode: PatchbayWakeMode): 'steer' | 'now' | 'at_tick' | 'carry' {
-  switch (mode) {
-    case 'STEER':
-      return 'steer'
-    case 'NOW':
-      return 'now'
-    case 'AT_TICK':
-      return 'at_tick'
-    case 'CARRY':
-      return 'carry'
-  }
+function wakeOption(mode: PatchbayWakeMode): WakeOption {
+  const option = WAKE_OPTIONS.find(entry => entry.mode === mode)
+  if (!option) throw new Error(`Unknown PatchbayWakeMode: ${mode}`)
+  return option
+}
+
+export function wakeModeText(mode: PatchbayWakeMode): string {
+  return wakeOption(mode).label
+}
+
+export function wakeModeToToml(mode: PatchbayWakeMode): Lowercase<PatchbayWakeMode> {
+  return wakeOption(mode).toml
 }
 
 export function wakeModeFromToml(raw: string): PatchbayWakeMode | null {
-  switch (raw) {
-    case 'steer':
-    case 'STEER':
-      return 'STEER'
-    case 'now':
-    case 'NOW':
-      return 'NOW'
-    case 'at_tick':
-    case 'AT_TICK':
-      return 'AT_TICK'
-    case 'carry':
-    case 'CARRY':
-      return 'CARRY'
-    default:
-      return null
-  }
+  return WAKE_OPTIONS.find(option => option.toml === raw || option.mode === raw)?.mode ?? null
 }
 
 export function quoteTomlString(value: string): string {

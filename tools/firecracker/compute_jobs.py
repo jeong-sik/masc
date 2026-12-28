@@ -370,6 +370,7 @@ class Jobs:
                     self.db.execute("""
                         UPDATE jobs SET phase=?,outcome=?,result=?,request=NULL,preserve_work=? WHERE id=?
                     """, (Phase.RELEASING, outcome, canonical(result), preserve, job))
+                    release_row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
                 break
             except sqlite3.Error:
                 logging.exception("Cannot persist compute result %s", job)
@@ -377,6 +378,9 @@ class Jobs:
                     if self.stopping:
                         return
                     self.changed.wait(timeout=2)
+
+        # Shutdown waits for active workers after the scheduler has stopped.
+        self.reclaim(release_row, cancellation)
 
     def reclaim(self, row: sqlite3.Row, _cancellation: Cancellation):
         job = row["id"]

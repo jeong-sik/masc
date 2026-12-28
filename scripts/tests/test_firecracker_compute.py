@@ -173,6 +173,11 @@ class ComputeJobsTest(unittest.TestCase):
         job = self.submit("before-restart")
         until(lambda: job in self.backend.entered)
         self.jobs.close()
+        self.assertEqual(self.backend.released, {job: True})
+        with closing(sqlite3.connect(self.state / "jobs.sqlite3")) as db:
+            settled = db.execute("SELECT phase, outcome FROM jobs WHERE id=?", (job,)).fetchone()
+        self.assertEqual(settled, ("finished", "outcome_unknown"))
+
         # Persist the observable state of an interrupted process that
         # did not have time to write a terminal receipt.
         with closing(sqlite3.connect(self.state / "jobs.sqlite3")) as db, db:

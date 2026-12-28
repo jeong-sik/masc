@@ -9,6 +9,7 @@ import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
 import { checkPedalAndPulse } from './theme-music-pulse.mjs'
+import { checkPowerTab, powerTabProject } from './theme-music-powertab.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
 import { checkMidiOutput } from './theme-music-midi-output.mjs'
@@ -34,11 +35,14 @@ const inventory = laneAddonsRelayData({
     runtime_presence: 'live', stopping: false, phase: { kind: 'attached' } }],
 })
 
-function project({ name, data }) {
-  const score = engine.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(Buffer.from(data, 'base64')))
-  const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() })
+function project({ name, data, firstBar }, id) {
+  const bytes = new Uint8Array(Buffer.from(data, 'base64'))
+  const copy = powerTabProject(name, bytes, firstBar)
+  const score = copy ? copy.score : engine.importer.ScoreLoader.loadScoreFromBytes(bytes)
+  const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, { preserveSilentTracks: !!copy })
   const info = { kind: 'gp', bars, trackNames: score.tracks.map(t => t.name) }
-  return { id: 'preview', revision, title: score.title, parts: [], midi, source: { name, data },
+  return { id, revision, title: score.title, parts: [], midi, source: { name, data },
+    ...copy?.details,
     ...info, ...describePerformance(info, midi) }
 }
 
@@ -55,6 +59,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
+  const projects = new Map()
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
   let song
@@ -91,14 +96,18 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       if (path === 'command') {
         const command = request.postDataJSON()
         const reply = value => route.fulfill({ json: { ok: true, value } })
-        if (command.op === 'list') return reply({ projects: song ? [{ id: song.id, title: song.title, kind: song.kind }] : [] })
+        if (command.op === 'list') return reply({ projects: [...projects.values()].map(({ id, title, kind }) => ({ id, title, kind })) })
         if (command.op === 'import') {
           imports.push(command)
-          try { song = project(command) }
+          try { song = project(command, projects.size ? 'preview-' + projects.size : 'preview') }
           catch (error) { errors.push(error.message); return route.fulfill({ status: 400 }) }
+          projects.set(song.id, song)
           return reply(song)
         }
-        if (command.op === 'open' && command.id === song?.id) return reply(song)
+        const saved = projects.get(command.id)
+        if (command.op === 'open' && saved) return reply(saved)
+        if (command.op === 'export' && command.format === 'gp' && saved?.gpSource && command.revision === saved.revision)
+          return reply(saved.gpSource)
         errors.push('Unexpected operation ' + command.op)
       }
       errors.push('Unexpected music route ' + path)
@@ -199,10 +208,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     await checkPedalAndPulse(page, app, gp, wave, directory)
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
+    await checkPowerTab(page, app, gp, imports, directory)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
+    const beforeRepeats = imports.length
     await checkMeasureRepeats(page, app, el, gp, directory)
-    assert.deepEqual(imports.map(item => item.name), ['Single.gp', 'Repeats.gp'])
+    assert.deepEqual(imports.slice(beforeRepeats).map(item => item.name), ['Repeats.gp'])
     assert.deepEqual(errors, [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))

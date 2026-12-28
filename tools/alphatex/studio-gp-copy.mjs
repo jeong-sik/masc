@@ -49,6 +49,7 @@ function fromTab(track, staff, attacks) {
 export async function editableGuitarPro({ info, original, midi, sheet, parts }, projection) {
   const attacks = new Map()
   const { score } = await playImportedScore(info.sourceName, original, {
+    firstBar: info.firstBar,
     onTabAttack(note, position) { attacks.set(attack(note), position) },
   })
   // Guitar Pro groups the channels of a staff. The MIDI editor addresses
@@ -56,7 +57,7 @@ export async function editableGuitarPro({ info, original, midi, sheet, parts }, 
   const { tracks } = describePerformance({ kind: 'midi' }, midi)
   const byIndex = new Map(projection.tracks.map(track => [track.index, track]))
   const sounds = {}, base = sheet ?? emptySheet, staves = [...base.staves.filter(s => parts.some(p => p.id === s.id))]
-  const warnings = []
+  const warnings = [...(info.warnings ?? [])]
   let considered = 0
   for (const track of tracks) {
     const sound = byIndex.get(track.index)?.sound

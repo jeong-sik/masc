@@ -10,7 +10,7 @@ import { setContrast } from './theme-inspection.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
 // modules and styles without a project, player or model connection.
-const base = '/music-score-preview/'
+export const base = '/music-score-preview/'
 const assets = new URL('../../', import.meta.url)
 const font = import.meta.resolve('@coderline/alphatab/font/Bravura.woff2')
 const engine = import.meta.resolve('@coderline/alphatab')
@@ -19,7 +19,7 @@ const browserModules = new Map([
   ['tools/alphatex/alphaTab.core.mjs', new URL('alphaTab.core.mjs', engine)],
   ['tools/alphatex/fflate.mjs', import.meta.resolve('fflate/browser')],
 ])
-async function serveScore(route) {
+export async function serveScore(route) {
   const path = new URL(route.request().url()).pathname.slice(base.length)
   if (browserModules.has(path)) return route.fulfill({ path: fileURLToPath(browserModules.get(path)), contentType: 'text/javascript' })
   if (path === 'tools/alphatex/Bravura.woff2') return route.fulfill({ path: fileURLToPath(font), contentType: 'font/woff2' })

@@ -789,6 +789,37 @@ it('reconnects the earlier interrupted question without overwriting the latest a
   expect(retry()).toBeNull()
 })
 
+it('keeps reference choices after Escape, without reopening a song until another comparison', async () => {
+  const other = { id: 'other', title: 'Reference', kind: 'midi' }
+  const { field, key, command } = await editor({ ...source, ticks: 3840 }, undefined, undefined,
+    req => req.op === 'list' ? { projects: [source, other] } : undefined)
+  const host = field('composition')
+  const panel = host.querySelector('details')!
+  const control = (id: string) => host.querySelector<HTMLButtonElement>('[data-compare=' + id + ']')!
+  const choices = host.querySelector<HTMLSelectElement>('select[data-compare=reference]')!
+  panel.open = true
+  await vi.waitFor(() => expect(control('list').disabled).toBe(false))
+  control('list').click()
+  await vi.waitFor(() => expect(choices.options).toHaveLength(2))
+  choices.value = other.id
+  choices.dispatchEvent(new Event('change'))
+  control('add').click()
+  const reads = () => command.mock.calls.filter(([req]) => req.op === 'open').length
+  const before = reads()
+  key('Escape')
+  expect(panel.hidden).toBe(true)
+  expect(control('start').disabled).toBe(true)
+  const tools = field('scoreTools')
+  tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = '2'
+  tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(panel.hidden).toBe(false)
+  expect(control('remove').dataset.project).toBe(other.id)
+  expect(control('start').disabled).toBe(false)
+  expect(reads()).toBe(before)
+  control('clear').click()
+  expect(control('start').disabled).toBe(true)
+})
+
 it('asks about the selected measures and transfers the answer to a separate, unsent arrangement request', async () => {
   const song = { ...source, ticks: 7680 }
   const answer = '마지막 박의 반주를 비워 후렴으로 연결해 보세요.'

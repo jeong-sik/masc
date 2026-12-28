@@ -33,18 +33,29 @@ let page messages : Slack_rest_client.conversations_replies_ok =
   { messages; has_more = false; next_cursor = None }
 ;;
 
-(* [read] is the message Slack gives. The channel is asked about only when
-   the event does not say what it is. *)
-let react ?(is_im = None) ?(read = fun () -> Ok (page [ reply ])) (rig : Rig.t) event =
+let channel_info ?name ?is_im ~channel_id () : Slack_rest_client.conversation_info_ok =
+  { channel_id; channel_name = name; is_im }
+;;
+
+let react ?(channel = fun ~channel_id -> Ok (channel_info ~channel_id ()))
+    ?(read = fun () -> Ok (page [ reply ])) (rig : Rig.t) event =
   let reads : Server_slack_reaction_turn.reads =
-    { channel = (fun ~channel_id -> Ok { channel_id; channel_name = None; is_im })
-    ; message = (fun ~channel_id:_ ~ts:_ -> read ())
-    }
+    { channel; message = (fun ~channel_id:_ ~ts:_ -> read ()) }
   in
   Rig.receipt_label (rig.react ~reads event)
 ;;
 
 let not_read () = Error "the message was not to be read"
+
+let last_channel_name (rig : Rig.t) =
+  match !(rig.asked) with
+  | [] -> fail "missing Slack turn"
+  | { Rig.delivery; _ } :: _ ->
+    match delivery.surface with
+    | Surface_ref.Slack { channel_name; _ } -> channel_name
+    | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+    | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ -> fail "not a Slack turn"
+;;
 
 let the_keeper_is_asked_in_the_message_s_thread () =
   Rig.with_rig @@ fun rig ->
@@ -92,18 +103,19 @@ let a_reply_after_the_turn_needs_no_mention ~asked_before () =
    when the event does not say. *)
 let a_reaction_in_a_direct_message_finds_its_keeper () =
   Rig.with_rig @@ fun rig ->
-  (* Known, so the app does not ask Slack for the name. *)
-  Keeper_connector_names.remember_slack_channels ~base_dir:(Env_config_core.base_path ())
-    ~team_id:Rig.team [ "D0ADMIN1", "D0ADMIN1" ];
+  let never ~channel_id = failf "a direct conversation asked for a label on %s" channel_id in
   let in_dm ~event_ts conversation = reaction ~channel_id:"D0ADMIN1" ~conversation ~event_ts () in
   check string "the event says so" "durable"
-    (react rig (in_dm ~event_ts:"1710000001.000100" (Some Gw.Direct_message)));
+    (react ~channel:never rig (in_dm ~event_ts:"1710000001.000100" (Some Gw.Direct_message)));
+  check string "the app Home conversation" "durable"
+    (react ~channel:never rig (in_dm ~event_ts:"1710000001.000200" (Some Gw.App_home_messages)));
   check string "Slack says so" "durable"
-    (react ~is_im:(Some true) rig (in_dm ~event_ts:"1710000002.000100" None));
+    (react ~channel:(fun ~channel_id -> Ok (channel_info ~channel_id ~is_im:true ()))
+       rig (in_dm ~event_ts:"1710000002.000100" None));
   (* [keeper_surface_post] may answer in the DM only when the turn carries
      its workspace. *)
-  check (list (option string)) "both turns carry the direct message's workspace"
-    [ Some Rig.team; Some Rig.team ]
+  check (list (option string)) "all direct turns carry their workspace"
+    [ Some Rig.team; Some Rig.team; Some Rig.team ]
     (List.map
        (fun { Rig.delivery; _ } ->
           match delivery.continuation_channel with
@@ -115,7 +127,8 @@ let a_reaction_in_a_direct_message_finds_its_keeper () =
           | Keeper_continuation_channel.Unrouted _ -> None)
        !(rig.asked));
   check string "a channel Slack says is no DM is still the Keeper's" "durable"
-    (react ~is_im:(Some false) rig (in_dm ~event_ts:"1710000003.000100" None));
+    (react ~channel:(fun ~channel_id -> Ok (channel_info ~channel_id ~is_im:false ()))
+       rig (in_dm ~event_ts:"1710000003.000100" None));
   match !(rig.asked) with
   | { Rig.delivery; _ } :: (_ : Rig.asked list) ->
     check (option string) "and its turn carries no DM workspace" None
@@ -127,6 +140,39 @@ let a_reaction_in_a_direct_message_finds_its_keeper () =
        | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
        | Keeper_continuation_channel.Unrouted _ -> fail "not a Slack answer")
   | [] -> fail "expected a turn"
+;;
+
+let one_channel_read_per_reaction () =
+  Rig.with_rig @@ fun rig ->
+  let submit ~channel ~conversation ~channel_id ~event_ts =
+    react ~channel rig (reaction ~conversation ~channel_id ~event_ts ())
+  in
+  let calls = ref [] in
+  let read ~channel_id =
+    calls := channel_id :: !calls;
+    Ok (channel_info ~channel_id ~is_im:false ~name:"updates" ())
+  in
+  let channel_id = "C0UPDATES" in
+  check string "Slack supplies both type and name" "durable"
+    (submit ~channel:read ~channel_id ~conversation:None ~event_ts:"1710000001.000100");
+  check (option string) "the turn carries the returned channel name" (Some "updates") (last_channel_name rig);
+  check string "the next reaction names its kind" "durable"
+    (submit ~channel:read ~channel_id ~conversation:(Some Gw.Private_channel)
+       ~event_ts:"1710000002.000100");
+  check (option string) "the next turn has the saved label" (Some "updates") (last_channel_name rig);
+  check (list string) "one request across both turns" [ channel_id ] !calls;
+  let denied ~channel_id:_ = Error "missing_scope" in
+  let channel_id = "C0UNNAMED" in
+  check string "a label alone is optional" "durable"
+    (submit ~channel:denied ~channel_id ~conversation:(Some Gw.Public_channel)
+       ~event_ts:"1710000003.000100");
+  check (option string) "no label" None (last_channel_name rig);
+  check string "an unread kind cannot be guessed" "retryable"
+    (submit ~channel:denied ~channel_id ~conversation:None ~event_ts:"1710000004.000100");
+  let wrong ~channel_id:_ = Ok (channel_info ~channel_id:"D0OTHER" ~is_im:true ()) in
+  check string "a different channel cannot identify the DM" "retryable"
+    (submit ~channel:wrong ~channel_id ~conversation:None ~event_ts:"1710000005.000100");
+  check int "only the three admitted turns ran" 3 !(rig.turns)
 ;;
 
 let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =
@@ -268,15 +314,24 @@ let queued_turns_keep_the_gateway_registration () =
 
 let a_registration_change_during_the_read_drops_the_reaction () =
   Rig.with_rig @@ fun rig ->
+  let channel_id = "C0CHANGED" in
+  let channel ~channel_id = Ok (channel_info ~channel_id ~is_im:false ~name:"old-room" ()) in
+  let book = Keeper_slack_channel_names.open_app ~keeper_name:Rig.keeper ~team_id:Rig.team in
+  Fun.protect ~finally:(fun () -> Keeper_slack_channel_names.close book) @@ fun () ->
   let read () =
     register rig "AREPLACEMENT";
     register rig "AOWN";
     Ok (page [ reply ])
   in
   check string "the admission expired while Slack was answering" "sender_not_allowed"
-    (react ~read rig (reaction ()));
+    (react ~channel ~read rig (reaction ~channel_id ~conversation:None ()));
   check (pair int int) "no observation or wake" (0, 0) (rig.kept ());
   check (option string) "no name on disk" None (rig.remembered "U0ADMIN1");
+  check (option string) "no channel label in the app" None
+    (Keeper_slack_channel_names.lookup book ~channel_id);
+  check (option string) "no channel label in the workspace" None
+    (Keeper_connector_names.recall_slack_channel ~base_dir:(Env_config_core.base_path ())
+       ~team_id:(Some Rig.team) ~channel_id);
   check int "no turn" 0 !(rig.turns)
 ;;
 
@@ -372,6 +427,8 @@ let cases =
   ; test_case "joins the thread, from the table" `Quick
       (a_reply_after_the_turn_needs_no_mention ~asked_before:true)
   ; test_case "a direct message" `Quick a_reaction_in_a_direct_message_finds_its_keeper
+  ; test_case "one channel read supplies the reaction and its label" `Quick
+      one_channel_read_per_reaction
   ; test_case "one turn per reaction" `Quick each_reaction_is_its_own_turn_and_a_resent_one_is_not
   ; test_case "the gateway registration reaches queued turns, answers and approvals" `Quick
       queued_turns_keep_the_gateway_registration

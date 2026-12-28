@@ -9,7 +9,7 @@ type admitted_reaction =
   ; reactor_team_id : string
   ; root_ts : string
   ; content : string
-  ; channel_name : string option
+  ; channel_label : Server_slack_original_messages.channel_label
   }
 
 type judged_reaction =
@@ -30,9 +30,9 @@ let default_reaction_reads ~(app : Server_slack_gateway_app.gateway_app) ~clock 
 
 (* Who reacted, and where and on what. The event names
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
-   of the reaction is kept yet. A read that fails refuses the event, so
-   Slack sends it again. *)
-let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~clock ~base_dir ~conversation
+   of the reaction is kept yet. Failed identity and thread reads ask Slack
+   to send the event again. A missing channel label alone is harmless. *)
+let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~base_dir ~conversation
     ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
@@ -48,12 +48,19 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
               detail))
       answer
   in
+  (* Only a missing conversation kind makes this read mandatory. If a
+     label is needed too, use the same answer, including an absent name. *)
+  let channel_info = lazy (
+    let* info = reads.channel ~channel_id in
+    if String.equal info.channel_id channel_id then Ok info
+    else Error "Slack returned a different channel")
+  in
   let* conversation =
     match conversation with
     | Some (_ : Gw.conversation_kind) -> Ok conversation
     | None ->
       let* (channel : Slack_rest_client.conversation_info_ok) =
-        from_slack "conversations.info" (reads.channel ~channel_id)
+        from_slack "conversations.info" (Lazy.force channel_info)
       in
       (match channel.is_im with
        | Some true -> Ok (Some Gw.Direct_message)
@@ -104,13 +111,10 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
                   ; reactor_team_id
                   ; root_ts
                   ; content = Server_slack_reaction_turn.content reaction
-                  ; channel_name =
-                      (match conversation with
-                       | Some (Gw.Direct_message | Gw.App_home_messages) -> None (* Slack names none. *)
-                       | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
-                         Server_slack_original_messages.resolve_channel_name
-                           ~writer:Server_slack_keeper_queue_entry.Owner_message ~clock ~base_dir
-                           ~app ~channel_id)
+                  ; channel_label =
+                      Server_slack_original_messages.prepare_channel_name
+                        ~writer:Server_slack_keeper_queue_entry.Owner_message ~conversation
+                        ~base_dir ~app ~channel_id ~read:(fun () -> Result.to_option (Lazy.force channel_info))
                   }))))
 
 (* Records the reaction and hands it to the Keeper's queue. An event Slack
@@ -137,8 +141,9 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~dispatch_for_
       -> Keeper_external_attention.Mention
   in
   let* (original : Keeper_external_attention.item) =
+    let channel_name = Server_slack_original_messages.remember_channel_name admitted.channel_label in
     Server_slack_original_messages.record_reaction_attention ~app ~base_dir ~admission
-      ~channel_name:admitted.channel_name ~root_ts:admitted.root_ts ~user_name
+      ~channel_name ~root_ts:admitted.root_ts ~user_name
       ~content:admitted.content ~urgency reaction
     |> retryable
   in
@@ -222,7 +227,7 @@ let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_director
       match
         Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
           Ok
-            (judge_reaction ~app ~user_directory ~clock ~base_dir ~conversation
+            (judge_reaction ~app ~user_directory ~base_dir ~conversation
                ~event_team_id ~reads reaction))
       with
       | Ok judged -> judged

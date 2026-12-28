@@ -35,7 +35,13 @@ SONG = """COALESCE(l.isrc, t.isrc) AS isrc,
         (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
          WHERE o.recording_key=l.recording_key AND y.source='youtube')
     END AS video"""
-SONG_TABLES = "segments s JOIN tracks t ON t.id=s.track_id LEFT JOIN recording_links l ON l.track_id=t.id"
+LINKS = "LEFT JOIN recording_links l ON l.track_id=t.id"
+SONG_TABLES = f"segments s JOIN tracks t ON t.id=s.track_id {LINKS}"
+# The original credit survives removal. Only a matching catalogue entry can
+# lend an old broadcast its current recording link, cover or artist profile.
+AIRED_SONGS = f"""segments s JOIN track_air_credits c ON c.segment_id=s.id
+    LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title {LINKS}"""
+STARTED = "s.kind='track' AND s.status IN ('playing','finished') AND s.start_seq>0 AND s.started_at IS NOT NULL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +174,7 @@ def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: floa
 def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> dict[str, str]:
     """The address of each song's cover, for the segments that have one."""
     with archive(path) as db:
-        rows = db.execute(f"SELECT s.id, {SONG} FROM {SONG_TABLES} WHERE s.id IN (SELECT value FROM json_each(?))",
+        rows = db.execute(f"SELECT s.id, {SONG} FROM {AIRED_SONGS} WHERE {STARTED} AND s.id IN (SELECT value FROM json_each(?))",
                           (json.dumps(segments),)).fetchall()
     asked = {row["id"]: f"cover:{video}" for row in rows if (video := Song.of(row).video)}
     if not asked:
@@ -186,19 +192,25 @@ def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> di
 def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, now: float) -> tuple[str, dict] | None:
     """The channel a song aired on, and what there is to read about it."""
     with archive(path) as db:
+        db.execute("BEGIN")
         row = db.execute(
-            f"""SELECT s.channel, s.started_at, t.artist, t.title, {SONG} FROM {SONG_TABLES}
-                WHERE s.id=? AND s.kind='track' AND s.started_at >= ?""", (segment, since)).fetchone()
+            f"""SELECT s.channel, s.start_seq, c.artist, c.title, {SONG} FROM {AIRED_SONGS}
+                WHERE s.id=? AND {STARTED} AND s.started_at >= ?""", (segment, since)).fetchone()
         if row is None:
             return None
+        # The sequence orders actual starts even when the station clock went back.
         said = db.execute(
             f"""SELECT s.speaker_name AS speaker, s.text FROM track_intros i JOIN segments s ON s.id=i.intro_segment_id
-                 WHERE i.track_segment_id=:segment AND s.speaker != 'station' AND {SPOKEN}""",
-            {"segment": segment, "since": since}).fetchone()
+                 WHERE i.track_segment_id=:segment AND s.channel=:channel AND s.start_seq<:sequence
+                   AND s.speaker NOT IN ('', 'station') AND {SPOKEN}""",
+            {"segment": segment, "since": since, "channel": row["channel"], "sequence": row["start_seq"]}).fetchone()
         plays = db.execute(
-            """SELECT t.title, s.started_at FROM tracks t JOIN segments s ON s.channel=? AND s.track_id=t.id
-                WHERE t.artist=? AND s.kind='track' AND s.status='finished' AND s.started_at < ?
-                ORDER BY s.started_at DESC""", (row["channel"], row["artist"], row["started_at"])).fetchall()
+            """SELECT c.title, s.started_at, COUNT(*) OVER () AS total
+                 FROM segments s JOIN track_air_credits c ON c.segment_id=s.id
+                WHERE s.channel=? AND c.artist=? AND s.kind='track' AND s.status='finished'
+                  AND s.start_seq>0 AND s.start_seq<? AND s.started_at IS NOT NULL
+                ORDER BY s.start_seq DESC LIMIT ?""",
+            (row["channel"], row["artist"], row["start_seq"], RECENT_PLAYS)).fetchall()
     song = Song.of(row)
     cover = who = artist = None
     if shelf:
@@ -213,5 +225,6 @@ def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, no
     return row["channel"], {
         "segment": segment, "title": row["title"], "performer": row["artist"], "cover": picture_path(cover) if cover else None,
         "story": dict(said) if said else None, "artist": artist,
-        "plays": {"count": len(plays), "recent": [dict(one) for one in plays[:RECENT_PLAYS]]},
+        "plays": {"count": plays[0]["total"] if plays else 0,
+                  "recent": [{"title": one["title"], "started_at": one["started_at"]} for one in plays]},
     }

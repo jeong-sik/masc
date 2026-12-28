@@ -456,6 +456,52 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.store.attach_intro(song, intro)
         self.assertIsNone((await self.page(song))["story"])
 
+    async def test_the_listener_sees_the_original_credits_even_after_the_track_is_removed(self):
+        self.keep()
+        first = self.aired(SegmentKind.TRACK, self.now - 30)
+        self.assertIsNotNone((await self.page(first))["cover"])
+        self.store.db.execute("UPDATE tracks SET title='Replacement',artist='Other' WHERE id=?", (VIDEO,))
+        changed = await self.page(first)
+        self.assertEqual((changed["title"], changed["performer"]), ("Town Called Malice", "The Jam"))
+        self.assertEqual((changed["artist"], changed["cover"]), (None, None))
+        playlist = await (await self.client.get("/playlist?ch=main")).json()
+        self.assertNotIn("cover", next(item for item in playlist["items"] if item["id"] == first))
+        self.store.db.execute("DELETE FROM tracks WHERE id=?", (VIDEO,))
+        self.assertEqual(await self.page(first), changed)
+
+    async def test_previous_plays_and_the_introduction_follow_starts_when_the_clock_goes_back(self):
+        earlier = []
+        for index in range(6):
+            title = f"Title {index}"
+            self.store.db.execute("UPDATE tracks SET title=? WHERE id=?", (title, VIDEO))
+            at = self.now - 100 - index * 10
+            self.aired(SegmentKind.TRACK, at)
+            earlier.append({"title": title, "started_at": at})
+        intro = self.aired(SegmentKind.VOICE, self.now - 160, words="Heard in full.")
+        song = self.aired(SegmentKind.TRACK, self.now - 170)
+        self.store.attach_intro(song, intro)
+        self.aired(SegmentKind.TRACK, self.now - 180)
+        self.now -= 200
+        page = await self.page(song)
+        self.assertEqual(page["story"], {"speaker": "Host Alpha", "text": "Heard in full."})
+        self.assertEqual(page["plays"], {"count": len(earlier), "recent": earlier[::-1][:5]})
+
+    async def test_an_introduction_must_have_finished_before_the_song_on_the_same_channel(self):
+        intro = self.aired(SegmentKind.VOICE, self.now - 30, words="First line.")
+        song = self.aired(SegmentKind.TRACK, self.now - 20)
+        later = self.aired(SegmentKind.VOICE, self.now - 10, words="Later line.")
+        self.store.attach_intro(song, later)
+        self.assertIsNone((await self.page(song))["story"])
+        self.store.db.execute("UPDATE track_intros SET intro_segment_id=? WHERE track_segment_id=?", (intro, song))
+        self.assertEqual((await self.page(song))["story"]["text"], "First line.")
+        self.store.db.execute("UPDATE segments SET channel='other' WHERE id=?", (intro,))
+        self.assertIsNone((await self.page(song))["story"])
+        self.store.db.execute("UPDATE segments SET channel='main',ends_at=ends_at-1 WHERE id=?", (intro,))
+        self.assertIsNone((await self.page(song))["story"])
+        replay = await (await self.client.get(f"/replays/{'a' * 64}?ch=main")).json()
+        self.assertNotIn(intro, [line["id"] for line in replay["items"]])
+        self.assertIn(later, [line["id"] for line in replay["items"]])
+
     async def test_a_listener_reads_only_what_is_kept(self):
         song = self.aired(SegmentKind.TRACK, self.now - 10)
         with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:
@@ -474,7 +520,8 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
             channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=self.track["id"], now=self.now)["id"]
         talk = self.aired(SegmentKind.VOICE, self.now - 30, words="Not a song.")
         old = self.aired(SegmentKind.TRACK, self.now - 8 * 86400)
-        for refused in (waiting, talk, old, "f" * 64):
+        skipped = self.aired(SegmentKind.TRACK, self.now - 10, status=SegmentStatus.SKIPPED)
+        for refused in (waiting, talk, old, skipped, "f" * 64):
             self.assertEqual(await self.page(refused), 404)
 
     async def test_only_a_linked_recording_can_supply_another_services_cover(self) -> None:

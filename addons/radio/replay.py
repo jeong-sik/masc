@@ -16,8 +16,9 @@ from models import public_track
 # One rule for the list, a programme's lines and the recording. It keeps lines that
 # aired to the end and whose script is public; a retracted line has no text.
 # News was true for its hour, so a bulletin is not replayed.
-SPOKEN = """s.kind='voice' AND s.status='finished' AND s.started_at >= :since
-    AND s.audio_file IS NOT NULL AND s.programme_key IS NOT NULL AND TRIM(COALESCE(s.text, '')) != ''
+SPOKEN = """s.kind='voice' AND s.status='finished' AND s.start_seq>0 AND s.started_at >= :since
+    AND s.duration>0 AND s.ends_at>=s.started_at+s.duration
+    AND TRIM(COALESCE(s.audio_file, '')) != '' AND s.programme_key IS NOT NULL AND TRIM(COALESCE(s.text, '')) != ''
     AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
     AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)"""
 

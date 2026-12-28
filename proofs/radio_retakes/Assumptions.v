@@ -29,3 +29,6 @@ Print Assumptions an_unrequested_song_still_begins_before_handover.
 Print Assumptions an_immediate_question_survives_the_queue.
 Print Assumptions a_script_can_wait_for_the_shared_line.
 Print Assumptions an_unroutable_question_is_never_recorded.
+Print Assumptions a_queued_pair_requires_the_song.
+Print Assumptions a_missing_song_never_withdraws_the_approval.
+Print Assumptions an_intervening_line_cannot_take_the_listeners_time.

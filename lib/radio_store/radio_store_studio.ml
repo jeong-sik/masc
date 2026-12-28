@@ -127,9 +127,9 @@ let reason : Laws.placement -> string = function
   | Cuts_request -> "The reply would displace a listener request"
   | Wait_for_queue | Cannot_finish | In_place -> "Waiting for room before handover"
 
-let placement ?introduced db ctx booth (voice : Piece.kept) window =
+let placement db ctx booth (voice : Piece.kept) ~selection window =
   let* handoff, order = booth.order voice in
-  Order.place ?introduced db ctx ~handoff ~tick:booth.tick ~voice:voice.piece.pc_id window order
+  Order.place db ctx ~handoff ~tick:booth.tick ~voice:voice.piece.pc_id ?selection window order
 
 let stage (approval : Release.approval) ctx ~desk ~feeds booth audio =
   let writer = approval.writer in
@@ -142,7 +142,7 @@ let stage (approval : Release.approval) ctx ~desk ~feeds booth audio =
   let copy = queued.version.copy in
   let* message = link writer ctx voice copy route ~scripted:true ~review:ctx.station.review_prepared_replies in
   let* window = need db ctx ~feeds copy ~selection:(Copy.song copy) in
-  let* place = placement db ctx booth voice window in
+  let* place = placement db ctx booth voice ~selection:queued.song window in
   match Laws.release_action_for place with
   | Keep_recording ->
     let+ () = notify writer ctx booth message in
@@ -205,13 +205,7 @@ let spoken writer (ctx : Clock.context) booth (plan : Speech.plan) (line : Speec
   let* () = attach writer plan.listener (Option.value song ~default:voice) in
   let* message = link writer ctx voice copy route ~scripted:false ~review:false in
   let* window = need db ctx ~feeds:None copy ~selection:line.about.song in
-  let introduced = match song, line.about.song with
-    | Some row, Some pick ->
-      let requested = Option.is_some plan.listener || Option.is_some (Copy.request copy) in
-      let deadline = Option.map (fun (offer : Copy.offer) -> offer.deadline) pick.offer in
-      Some (row.piece.pc_id, requested, deadline)
-    | _ -> None in
-  let* place = placement ?introduced db ctx booth voice window in
+  let* place = placement db ctx booth voice ~selection:song window in
   match place with
   | In_place ->
     let+ () = notify writer ctx booth message in

@@ -155,3 +155,8 @@ let register_question scripted = function
 | On_start -> if scripted then false else true
 | Prepare_now -> true
 | Missing_route -> false
+
+(** val with_selection : bool -> capacity **)
+
+let with_selection reachable =
+  capacity_for true true reachable

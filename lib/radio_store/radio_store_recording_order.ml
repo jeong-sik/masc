@@ -46,13 +46,10 @@ let cuts_request db ~channel ~until ~start ~finish order =
   | None -> Ok false
   | Some _ -> scan start finish order
 
-let locate (ctx : Clock.context) ~handoff ~id order check =
+let locate (ctx : Clock.context) ~first ~id ~missing order check =
   let channel = ctx.place.channel.id in
-  let* first = Instant.exact "next handoff" handoff in
-  let* now = Instant.exact "running order clock" ctx.at in
-  let* until = Window.limit (Clock.programme_end ctx) in
   let rec visit start = function
-    | [] -> Error "The new piece is missing from the running order"
+    | [] -> missing
     | (line : Piece.kept) :: tail ->
       let* () = validate ~channel line in
       let* span = Window.span line.duration in
@@ -60,40 +57,56 @@ let locate (ctx : Clock.context) ~handoff ~id order check =
       if not (String.equal line.piece.pc_id id) then visit finish tail
       else if not (Panel.both_named ctx.programme line.piece.pc_programme) then
         Error "The recording belongs to a different programme"
-      else check line ~now ~start ~finish ~until tail in
+      else check line ~start ~finish tail in
+  visit first order
+
+let times (ctx : Clock.context) handoff =
+  let* first = Instant.exact "next handoff" handoff in
+  let* now = Instant.exact "running order clock" ctx.at in
+  let* until = Window.limit (Clock.programme_end ctx) in
   if first < now then Error "The handoff is in the past"
-  else visit first order
+  else Ok (first, now, until)
 
 let song ctx ~handoff ~id ~requested order =
-  locate ctx ~handoff ~id order (fun line ~now:_ ~start ~finish ~until _ ->
+  let* first, _, until = times ctx handoff in
+  locate ctx ~first ~id ~missing:(Ok false) order (fun line ~start ~finish _ ->
     if line.piece.pc_sort <> Track then Error "Expected a queued song"
     else Ok (Laws.song_fits requested start finish until))
 
-let introduced_fits ctx ~handoff ~id ~requested ~deadline order =
-  locate ctx ~handoff ~id order (fun line ~now:_ ~start ~finish ~until _ ->
-    if line.piece.pc_sort <> Track then Error "Expected a queued song"
-    else
-      let+ deadline = Window.limit (Option.map float_of_int deadline) in
-      Laws.song_fits requested start finish until && Laws.by_deadline finish deadline)
+(* A guest can move between an introduction and its song. Look for
+   the linked segment in the suffix of the very same order, starting
+   exactly when the voice ends. Never substitute another upload. *)
+let paired ctx ~after ~tick ~until ~selection need tail =
+  match need, selection with
+  | Window.Introduction { song; requested }, Some (selected : Piece.kept) ->
+    let id = selected.piece.pc_id in
+    locate ctx ~first:after ~id ~missing:(Ok false) tail (fun row ~start ~finish _ ->
+      if row.piece.pc_sort <> Track || not (Float.equal row.duration selected.duration) ||
+         not (Panel.named row.track (Radio_station.Track.to_string song.recording.track)) then Ok false
+      else Window.song_fits song ~requested ~start ~finish ~until ~tick)
+  | Introduction _, None | (Conversation | Finish _), Some _ -> Ok false
+  | (Conversation | Finish _), None -> Ok true
 
-let place ?introduced db (ctx : Clock.context) ~handoff ~tick ~voice need order =
-  locate ctx ~handoff ~id:voice order (fun line ~now ~start ~finish ~until tail ->
+let place db (ctx : Clock.context) ~handoff ~tick ~voice ?selection need order =
+  let* first, now, until = times ctx handoff in
+  let missing = Error "The new voice is missing from the running order" in
+  locate ctx ~first ~id:voice ~missing order (fun line ~start ~finish tail ->
     if line.piece.pc_sort = Track then Error "The recorded voice cannot be a song"
     else
       let need = if line.piece.pc_panel then Window.Conversation else need in
       let* room = Window.at_position ~now ~start ~until ~tick ~seconds:(Some line.duration) need in
+      let* room = match room with
+        | Fits ->
+          let+ fits = paired ctx ~after:finish ~tick ~until ~selection need tail in
+          (* The voice fits. A missing or delayed song can postpone it,
+             never make the measured voice itself too long. *)
+          Laws.with_selection fits
+        | Too_long | Wait_for_room -> Ok room in
       (* Read only the facts that [place] can still consult. A broken
          later request cannot turn an impossible slot into a retry. *)
       let* busy = if Laws.check_booking room then booked db ctx line ~start ~finish else Ok false in
-      let* lost =
+      let+ lost =
         if Laws.check_requests room busy line.piece.pc_panel then
           cuts_request db ~channel:ctx.place.channel.id ~until ~start ~finish tail
         else Ok false in
-      match Laws.place busy lost room, introduced with
-      | In_place, Some (id, requested, deadline) ->
-        if not (List.exists (fun (piece : Piece.kept) -> String.equal piece.piece.pc_id id) tail)
-        then Ok Laws.Wait_for_queue
-        else
-          let+ fits = introduced_fits ctx ~handoff ~id ~requested ~deadline order in
-          if fits then Laws.In_place else Laws.Wait_for_queue
-      | place, _ -> Ok place)
+      Laws.place busy lost room)

@@ -275,3 +275,26 @@ Proof. reflexivity. Qed.
 Theorem an_unroutable_question_is_never_recorded : forall scripted,
     register_question scripted Missing_route = false.
 Proof. reflexivity. Qed.
+
+(** The introduction itself fits, but the guest may have moved its
+    song later. An absent or displaced selection is a queue refusal. *)
+Definition with_selection (reachable : bool) := capacity_for true true reachable.
+
+Theorem a_queued_pair_requires_the_song : forall busy cuts reachable,
+    place busy cuts (with_selection reachable) = In_place -> reachable = true.
+Proof. intros busy cuts []; simpl; intro H; [reflexivity | discriminate H]. Qed.
+
+Theorem a_missing_song_never_withdraws_the_approval : forall busy cuts,
+    release_action_for (place busy cuts (with_selection false)) = Postpone_recording.
+Proof. intros. reflexivity. Qed.
+
+Theorem an_intervening_line_cannot_take_the_listeners_time : forall start finish limit,
+    limit < finish -> with_selection (song_fits true start finish (Some limit)) = Wait_for_room.
+Proof.
+  intros start finish limit late.
+  assert (H : song_fits true start finish (Some limit) = false).
+  { destruct (song_fits true start finish (Some limit)) eqn:ok.
+    - apply a_listener_gets_the_entire_song in ok. lia.
+    - reflexivity. }
+  rewrite H. reflexivity.
+Qed.

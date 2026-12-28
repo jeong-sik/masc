@@ -9,6 +9,7 @@ type booth = {
   tick : float;
   order : Radio_store_piece.kept -> (float * Radio_store_piece.kept list, string) result;
   (** Next handoff and running order including the new voice or standalone song.
+      Include the exact introduced song and all pieces on the way to it.
       Read this after insertion, without starting another transaction. *)
 }
 

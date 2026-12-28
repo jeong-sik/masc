@@ -166,8 +166,17 @@ let during_settings_read db =
   Alcotest.(check int) "one settings read" 1 !reads;
   let fresh = only station !clock in
   refusal "the old failure did not delay the new approval" station fresh None;
-  let review = require "missing new decision" fresh.version.review in
-  Alcotest.(check (float 0.)) "a new approval is ready immediately" !clock review.decided_at
+  (* Repeating an approval without feedback keeps the original decision.
+     Readiness is observable by claiming it again before the delay ends. *)
+  Alcotest.(check bool) "the stored approval was not rewritten" true
+    (first.version = fresh.version);
+  let again = Retakes.run station ~now:(fun () -> !clock) ~retry_seconds:settings fresh
+      (fun active ->
+        let current = ok (Database.snapshot db (Retakes.current active)) in
+        Alcotest.(check bool) "the retry owns the approved script" true current;
+        Ok Retakes.Settled) in
+  Alcotest.(check bool) "immediately recordable" true (ok again);
+  Alcotest.(check int) "no delay needed after settling" 1 !reads
 
 let before_reopen db =
   let station, invitation = start db in

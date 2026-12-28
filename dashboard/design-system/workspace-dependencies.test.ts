@@ -3,11 +3,15 @@ import ts from 'typescript'
 import { expect, it } from 'vitest'
 
 // Follow the real imports, including types, re-exports and lazy chunks. The
-// application shell can register Workflows, but opening either of these
-// workspaces must not require its code (even through a shared library).
-it('keeps Keepers and Runtime usable independently of the Lanes workspace', () => {
+// application shell can register Workflows. Keep its workspace out of
+// Keepers, Runtime and the shared Patchbay modules, including their tests.
+it('keeps Keepers, Runtime and shared Patchbay independent of the Lanes workspace', () => {
   const root = resolve('src/workspaces')
-  const entries = ['keepers/index.ts', 'runtime/index.ts'].map(file => resolve(root, file))
+  const entries = [
+    resolve(root, 'keepers/index.ts'),
+    resolve(root, 'runtime/index.ts'),
+    ...ts.sys.readDirectory(resolve('src/patchbay'), ['.ts', '.tsx']),
+  ]
   const program = ts.createProgram(entries, {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,

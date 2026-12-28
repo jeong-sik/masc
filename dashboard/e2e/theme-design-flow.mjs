@@ -161,17 +161,25 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
 export async function checkFlowExample({ page, directory, capture }) {
   const url = pathToFileURL(await writeFlowExample(directory)).href
   const unexpected = []
-  await page.context().setOffline(true)
-  await page.route('**/*', route => {
+  const context = page.context()
+  // WebKit's offline emulation also prevents file navigation and local Blob
+  // reads. Only the exported document may be requested in this context.
+  if (context.browser().browserType().name() !== 'webkit') await context.setOffline(true)
+  await context.route('**/*', route => {
     const request = route.request()
     if (request.url() === url && request.isNavigationRequest()) return route.continue()
     unexpected.push(request.url())
     return route.abort()
   })
+  await context.routeWebSocket('**/*', socket => {
+    unexpected.push(socket.url())
+    return socket.close()
+  })
   await page.goto(url)
   assert.equal(page.url(), url)
   console.info('Flow example from disk', await page.evaluate(() => ({
-    protocol: location.protocol, secure: isSecureContext, digest: typeof globalThis.crypto?.subtle?.digest,
+    protocol: location.protocol, secure: isSecureContext, online: navigator.onLine,
+    digest: typeof globalThis.crypto?.subtle?.digest,
   })))
   const open = label => page.getByLabel('저장한 동작').selectOption({ label })
   const press = name => page.getByRole('button', { name, exact: true }).click()

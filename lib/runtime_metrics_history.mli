@@ -12,10 +12,6 @@ val bucket_minutes : int
 val history_now : base_path:string -> float * Model_inference_metrics.runtime_history
 (** [(observed_at, history)], read at the live clock. *)
 
-val install : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> config:Workspace.config -> unit
-(** Announce [runtime_metrics] when a cost ledger row lands in [config]'s
-    workspace ({!Cost_ledger_row_signal}; decision rows announce at their
-    writer, {!Keeper_types_support.append_decision_record}), and when a row or
-    cost day file the history keeps leaves its window. The fiber forked on
-    [sw] sleeps until the earliest such instant and wakes early when a read
-    keeps new rows. *)
+val next_change : base_path:string -> after:float -> float option
+(** The earliest instant after [after] when a kept row or cost day file leaves
+    the window. [None] when no row is kept. *)

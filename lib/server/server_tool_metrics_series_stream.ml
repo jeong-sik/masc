@@ -1,78 +1,16 @@
 let stream_path = "/api/v1/tool-metrics/series/stream"
 
-let observation_dataset = Workspace_dataset_event.dataset_name
-    (Workspace_dataset_event.Dashboard_observation { topic = `Tool_metrics; scope = `Workspace })
+(* A read shows a tool by its public name, which the catalog decides. *)
+let topics = [ `Tool_metrics; `Tools ]
 
-let is_invalidation (event : Sse.external_event) =
-  if Safe_ops.json_string_opt "type" event.ext_payload <> Some Workspace_dataset_event.event_type
-     || Safe_ops.json_string_opt "dataset" event.ext_payload <> Some observation_dataset
-  then false
-  else match Sse_event.dashboard_observation_changed_payload_of_json event.ext_payload with
-    | Error _ -> false
-    | Ok payload -> payload.topic = `Tool_metrics || payload.topic = `Tools
-;;
-
-let serve ~sw ~clock ~config ~request ~may_read reqd =
-  let response =
-    Httpun.Response.create ~headers:(Server_observer_instance.response_headers ()) `OK
-  in
-  let output = Server_sse_response.respond ~sw ~clock
-      ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-      ~flush_headers_immediately:true reqd response in
-  Server_sse_response.serve ~sw output (fun () ->
-    Eio.Switch.run (fun stream_sw ->
-      let changes = Change_signal.create () in
-      let active = Atomic.make true in
-      let id = "tool-series:" ^ Random_id.uuid_v7 () in
-      let callback event =
-        if Atomic.get active && is_invalidation event then Change_signal.announce changes in
-      Server_bootstrap_http.with_cleanups_on_release ~sw:stream_sw
-        [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
-      (* Register before the pool read. A write during that read retains
-         one wake, so the first snapshot cannot swallow the newest commit. *)
-      Sse.subscribe_external ~id ~may_read ~callback
-        ~is_alive:(fun () -> Atomic.get active) ();
-      let send frame =
-        match Server_sse_response.send output frame with
-        | Written -> true
-        | Closed | Stalled -> false in
-      let rec deliver () =
-        if not (Server_sse_response.is_closed output) then
-          let result =
-            Server_tool_series_read.tool_series_snapshot
-              ~config ~request ~clock:Time_compat.now
-          in
-          match result with
-          | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
-          | Ok snapshot -> if send snapshot.frame then wait snapshot.next_change_at
-      and wait deadline =
-        let remaining = max 0.0 (deadline -. Time_compat.now ()) in
-        let action = Eio.Fiber.first
-            (fun () -> Server_sse_response.await_closed output; `Closed)
-            (fun () -> Eio.Fiber.first
-              (fun () -> Change_signal.await changes; `Changed)
-              (fun () -> Eio.Time.sleep clock remaining; `Deadline)) in
-        match action with
-        | `Closed -> ()
-        | `Changed | `Deadline -> deliver ()
-      in
-      deliver ()))
+let reader ~config request () =
+  match Server_tool_series_read.tool_series_snapshot ~config ~request ~clock:Time_compat.now with
+  | Error detail -> Server_change_stream.Refused detail
+  | Ok snapshot ->
+    Until_change { frame = snapshot.frame; next_change_at = Some snapshot.next_change_at }
 ;;
 
 let add_routes ~sw ~clock router =
-  router |> Server_route.get Server_route.Read_auth stream_path (fun state req reqd ->
-    Http_server_eio.Response.with_scoped_headers
-      (Http_server_eio.Response.scoped_headers () @ Server_auth.public_read_cors_headers req) (fun () ->
-    match Server_tool_series_read.tool_series_request req with
-    | Error detail -> Http_server_eio.Response.json_value ~status:`Bad_request
-        (`Assoc ["error", `String detail]) reqd
-    | Ok request ->
-        (match Server_observer_instance.admit req with
-         | Error refusal -> Server_observer_instance.refuse refusal reqd
-         | Ok () ->
-             (match Server_keeper_event_readers.current () with
-             | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
-             | Some admission ->
-               serve ~sw ~clock ~config:(Mcp_server.workspace_config state) ~request
-                 ~may_read:(Server_keeper_event_readers.may_read admission) reqd))))
+  Server_change_stream.add_route ~sw ~clock ~path:stream_path ~topics
+    ~request:Server_tool_series_read.tool_series_request ~reader router
 ;;

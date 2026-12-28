@@ -749,7 +749,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
         ~tell_operator:Server_accounts_stopped.tell_operator)
     (Runtime_account_access.current_multi_account_zone ());
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
-  Runtime_metrics_history.install ~sw ~clock ~config;
+  Server_runtime_metrics_broadcast.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->

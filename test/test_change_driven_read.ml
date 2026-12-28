@@ -277,6 +277,34 @@ let test_a_deadline_inside_the_spacing_keeps_its_time () =
       check int "that read also answers the change" 3 !reads)
 ;;
 
+(* The look at 0 ends after the row it found has left. *)
+let test_a_row_that_left_during_the_look_is_announced () =
+  Eio_mock.Backend.run (fun () ->
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock 0.0;
+    let kept_rows = Change_signal.create () and announced = Eio.Stream.create 8 in
+    let edges = [ 10.0; 30.0 ] and looks = ref 0 in
+    Eio.Switch.run (fun sw ->
+      Server_window_edges.announce_leaving ~sw ~clock ~label:"test window" ~kept_rows
+        ~next_edge:(fun ~now ->
+          incr looks;
+          if !looks = 1 then Eio.Time.sleep clock 20.0;
+          List.find_opt (fun edge -> edge > now) edges)
+        ~announce:(fun () -> Eio.Stream.add announced (Eio.Time.now clock));
+      settle ();
+      check bool "the first look takes until 20" true (Eio_mock.Clock.try_advance clock);
+      check (float 0.0) "the row that left meanwhile is announced" 20.0
+        (Eio.Stream.take announced);
+      settle ();
+      Change_signal.announce kept_rows;
+      settle ();
+      check int "a kept row that leaves later is no announcement" 0
+        (Eio.Stream.length announced);
+      check bool "the next row has its time" true (Eio_mock.Clock.try_advance clock);
+      check (float 0.0) "and is announced when it leaves" 30.0 (Eio.Stream.take announced);
+      assert_settled clock))
+;;
+
 let () =
   run "change-driven read"
     [ "signal", [ test_case "announcements before a wait are one change" `Quick test_a_signal_is_one_change ]
@@ -302,6 +330,10 @@ let () =
             test_a_change_after_the_spacing_is_read_at_once
         ; test_case "a deadline inside the spacing keeps its time" `Quick
             test_a_deadline_inside_the_spacing_keeps_its_time
+        ] )
+    ; ( "window"
+      , [ test_case "a row that left during the look is announced" `Quick
+            test_a_row_that_left_during_the_look_is_announced
         ] )
     ]
 ;;

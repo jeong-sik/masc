@@ -77,14 +77,28 @@ const playing = {
   previous_song: { title: "One" },
 };
 
-test("the local three states can preview while an active call, unknown state and public pages cannot", () => {
+test("only the direct receiver opens tools, and only the selected tool does work", () => {
   const f = fixture();
+  const buttons = ["open", "open-script", "open-check"].map(f.get);
   f.inCall(true);
-  f.get("open").click();
+  for (const button of buttons) button.click();
   assert.equal(f.preview.active(), false);
   f.inCall(false);
   for (const state of ["ready", "configuration", "preview"]) {
     f.configure(state);
+    f.get("open-check").click();
+    assert.equal(f.get("check").hidden, false);
+    assert.equal(f.get("songs").hidden, true);
+    f.get("run").click();
+    assert.ok(!f.checks.at(-1).signal.aborted);
+    f.get("dismiss").click();
+    assert.ok(f.checks.at(-1).signal.aborted);
+    f.get("open-script").click();
+    assert.equal(f.get("script").hidden, false);
+    f.get("host").type("A line I wrote");
+    f.get("next").click();
+    assert.ok(f.get("line").textContent.includes("A line I wrote"));
+    f.get("dismiss").click();
     f.get("open").click();
     assert.ok(f.preview.active());
     f.get("dismiss").click();
@@ -92,9 +106,17 @@ test("the local three states can preview while an active call, unknown state and
   }
   for (const state of [undefined, null, "unknown"]) {
     f.configure(state);
-    assert.ok(f.get("open").hidden);
+    for (const button of buttons) {
+      assert.ok(button.hidden);
+      button.click();
+    }
+    assert.equal(f.preview.active(), false);
   }
   assert.equal(f.reads.length, 3);
+  assert.equal(f.checks.length, 3);
+  assert.equal(f.lines.length, 0);
+  assert.equal(f.counters.paused, 0);
+  assert.deepEqual(f.handoffs, []);
 });
 
 test("choose either aired song, edit, decline replacement, then move the draft without sending", async () => {

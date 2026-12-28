@@ -1,4 +1,17 @@
+.station-tools {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.station-tools:not(:has(button:not([hidden]))) { display: none; }
+.station-tools:has(#live-open:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container listen (min-width: 460px) {
+  .station-tools:has(#live-open:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.station-tools button { padding-inline: 4px; }
 #preview-open { color: var(--accent); border-color: currentColor; }
+#live-open { color: var(--guest); border-color: currentColor; }
 :is(#live-room, #preview-room) {
   --room-padding: clamp(15px, 4vw, 26px);
   width: min(32rem, 94vw);
@@ -102,7 +115,14 @@
 #live-apply { margin: 12px 0 6px; }
 #live-review { display: block; color: var(--muted); }
 #live-room footer { margin-top: 20px; }
-#live-room #live-fee { font-size: .8rem; color: var(--muted); margin-bottom: 10px; }
+#live-room #live-fee {
+  font-size: .86rem;
+  background: var(--sunken);
+  border-inline-start: 3px solid var(--guest);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
 :is(#live-room, #preview-room) .call-controls button { flex: auto; }
 #live-room #live-stop { background: var(--live); color: white; }
 /* Keep switching and closing available while scrolling a long song or script. */

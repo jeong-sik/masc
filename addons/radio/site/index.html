@@ -61,8 +61,12 @@
             </div>
             <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
             <div class="listen-bar">
-              <button type="button" id="preview-open" class="btn-secondary" aria-haspopup="dialog" hidden>Free preview</button>
-              <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" hidden>Talk to the station</button>
+              <div class="station-tools">
+                <button type="button" id="preview-open" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="preview-open-script" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="preview-open-check" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" aria-controls="live-room" hidden></button>
+              </div>
               <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
                 <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
               </button>
@@ -403,7 +407,7 @@
     <footer>
       <p id="live-fee"></p>
       <div class="call-controls">
-        <button type="button" id="live-start" class="btn-primary"></button>
+        <button type="button" id="live-start" class="btn-primary" aria-describedby="live-fee"></button>
         <button type="button" id="live-mute" class="btn-secondary" aria-pressed="false" hidden></button>
         <button type="button" id="live-stop" class="btn-primary" hidden></button>
       </div>

@@ -7,8 +7,8 @@
 
   function bind({ language: t, channel, interrupt, useDraft, inCall }) {
     const dialog = el("room");
-    const open = el("open");
-    if (!dialog?.showModal || !open) return null;
+    const entries = { listener: el("open"), studio: el("open-script"), device: el("open-check") };
+    if (!dialog?.showModal || Object.values(entries).some(button => !button)) return null;
 
     let target, mode, reading = false;
     let read, facts, checking, narration;
@@ -236,7 +236,10 @@
       if (mode === "listener") void refresh();
       if (mode === "studio") script();
     }
-    for (const id of Object.keys(modes)) el(id).onclick = () => select(id);
+    for (const [id, button] of Object.entries(entries)) {
+      el(id).onclick = () => select(id);
+      button.onclick = () => openTool(id);
+    }
     function dismiss(leaving = false) {
       read?.abort();
       read = null;
@@ -248,8 +251,8 @@
       for (const name of ["query", "note", "host", "panel"]) el(name).value = "";
       put("line", "");
     }
-    open.onclick = () => {
-      if (!target || open.hidden || dialog.open || inCall() || channel() !== target.id) return;
+    function openTool(id) {
+      if (!target || entries[id].hidden || dialog.open || inCall() || channel() !== target.id) return;
       window.RadioListening?.closePanel();
       labels();
       put("channel", target.name);
@@ -260,8 +263,9 @@
       device("audio", "idle");
       device("run", "idle");
       dialog.showModal();
-      select("listener");
-    };
+      select(id);
+      el(id).focus();
+    }
     dialog.onkeydown = event => {
       if (event.repeat && event.key === "Enter" && event.target.tagName === "BUTTON") event.preventDefault();
     };
@@ -276,12 +280,10 @@
     window.addEventListener("pagehide", () => dismiss(true));
 
     function labels() {
-      put("title", t("Free preview", "무료 체험"));
+      put("title", t("Radio tools", "방송국 도구"));
       put("dismiss", t("Close", "닫기"));
-      put("about", t("No microphone or paid AI calls.", "마이크와 유료 AI 통화를 사용하지 않아요."));
-      put("listener", t("Songs", "곡과 사연"));
-      put("studio", t("Rehearse", "리허설"));
-      put("device", t("Device", "기기 점검"));
+      put("about", t("These tools use neither the microphone nor the OpenAI API.", "마이크와 OpenAI API를 쓰지 않아요."));
+      for (const [id, button] of Object.entries(entries)) put(id, button.textContent);
       put("refresh", t("Refresh", "새로고침"));
       put("now-label", t("On air", "지금"));
       put("last-label", t("Previous", "직전"));
@@ -293,7 +295,7 @@
       put("host-label", t("Host", "진행자"));
       put("panel-label", t("Guest", "패널"));
       put("next", t("Next line", "한 줄씩 보기"));
-      put("config-label", t("Paid calls", "유료 통화 설정"));
+      put("config-label", t("AI voice", "AI 음성 대화"));
       put("mic-label", t("Microphone", "마이크"));
       put("mic", navigator.mediaDevices?.getUserMedia ? t("Supported, permission untested", "기능 지원 · 권한 미확인")
         : t("Unavailable", "기능 미지원"));
@@ -303,15 +305,17 @@
     }
     return {
       configure(state, next) {
-        const enabled = next && ["preview", "ready", "configuration"].includes(state);
+        const enabled = Boolean(next) && ["preview", "ready", "configuration"].includes(state);
         if (!enabled || target?.id !== next.id) dismiss(true);
         target = next;
-        open.hidden = !enabled;
-        open.textContent = t("Free preview", "무료 체험");
+        for (const button of Object.values(entries)) button.hidden = !enabled;
+        entries.listener.textContent = t("Songs & requests", "곡과 사연");
+        entries.studio.textContent = t("Read script", "대본 연습");
+        entries.device.textContent = t("Device check", "기기 점검");
         // A poll may discover a new paid configuration while someone is typing.
-        if (enabled) put("config", state === "ready" ? t("Settings file read", "설정 파일 읽음")
+        if (enabled) put("config", state === "ready" ? t("Station configured", "방송국 설정 완료")
           : state === "configuration" ? t("Check openai-live.toml and its permissions", "openai-live.toml 내용과 파일 권한 확인 필요")
-          : t("No openai-live.toml file", "openai-live.toml 없음"));
+          : t("Not configured at this station", "방송국에서 설정하지 않음"));
       },
       busy: () => Boolean(narration),
       active: () => dialog.open,

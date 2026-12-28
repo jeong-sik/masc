@@ -76,11 +76,11 @@
         : t("Ask what just played, or dictate a song request and a message. Only you hear the answer.",
             "“방금 나온 곡이 뭐야?”라고 묻거나 신청곡과 사연을 말해 보세요. 답변은 나만 들어요."));
       put("fee", studio
-        ? t("Two paid OpenAI Live sessions run until stopped. Your opening line is shared with OpenAI.",
-            "첫 멘트를 OpenAI에 보냅니다. 멈출 때까지 유료 음성 세션 2개가 동시에 실행됩니다.")
-        : t("This tab pauses the radio. OpenAI receives microphone audio and requested programme details. Voice time and backend usage are billed.",
-            "이 탭의 방송을 잠시 멈춥니다. 마이크 음성과 요청한 방송 정보를 OpenAI에 보내며 통화 시간과 도구 사용에 따라 요금이 듭니다."));
-      put("start", studio ? t("Start private rehearsal", "비공개 리허설 시작") : t("Start voice call", "마이크로 대화 시작"));
+        ? t("Starting sends your opening line to OpenAI. The station’s API account pays for both AI connections by duration and model usage. End the rehearsal to disconnect both.",
+            "시작하면 첫 멘트를 OpenAI로 보냅니다. 두 AI의 연결 시간과 모델 사용량이 각각 방송국의 API 계정에 청구됩니다. 종료를 누르면 둘 다 끊깁니다.")
+        : t("Starting pauses this tab’s radio and sends mic audio and requested programme details to OpenAI. The station’s API account pays for connection time and model usage. Muting keeps the call running. Choose End to disconnect.",
+            "시작하면 이 탭의 방송을 멈추고 마이크 음성과 요청한 방송 정보를 OpenAI로 보냅니다. 연결 시간과 모델 사용량은 방송국의 API 계정에 청구됩니다. 음소거 중에도 요금이 발생하니 대화를 마치면 종료를 눌러 주세요."));
+      put("start", studio ? t("Start AI rehearsal", "AI 리허설 시작") : t("Start with microphone", "마이크로 대화 시작"));
       const supported = window.isSecureContext && window.RTCPeerConnection && window.AudioContext &&
         window.RadioLivePeer && window.RadioLiveAudio && window.RadioLiveTools &&
         (studio || navigator.mediaDevices?.getUserMedia);
@@ -192,9 +192,9 @@
       if (availability !== "ready" || preview?.active() || !target || call || dialog.open) return;
       window.RadioListening?.closePanel();
       put("channel", target.name);
-      put("title", t("Talk to the station", "라디오와 대화"));
+      put("title", button.textContent);
       put("dismiss", t("Close", "닫기"));
-      put("listener", t("Listener", "청취자"));
+      put("listener", t("Talk to AI", "AI와 대화"));
       put("studio", t("AI rehearsal", "AI 리허설"));
       put("topic-label", t("Host’s opening line", "진행자의 첫 멘트"));
       part("opening").placeholder = t("What do you put on when you cook?", "집에서 요리할 때 어떤 음악을 틀어요?");
@@ -228,7 +228,7 @@
       call.mute(muted);
       part("mute").setAttribute("aria-pressed", String(muted));
       put("mute", muted ? t("Unmute mic", "마이크 켜기") : t("Mute mic", "마이크 끄기"));
-      status("connected", muted ? t("Microphone muted", "마이크 꺼짐") : t("Microphone on", "마이크 켜짐"));
+      status("connected", muted ? t("Muted · still connected", "음소거 · 연결 유지 중") : t("Microphone on", "마이크 켜짐"));
     });
     part("apply").addEventListener("click", () => {
       if (!draft || reading || draft.channel !== channel()) return;
@@ -251,7 +251,7 @@
         availability = state;
         target = next;
         button.hidden = !next || state !== "ready";
-        button.textContent = t("Voice call · Paid", "라디오와 대화 · 유료");
+        button.textContent = t("AI voice", "AI 음성 대화");
         preview?.configure(state, next);
       },
       busy: () => Boolean(call || preview?.busy()),

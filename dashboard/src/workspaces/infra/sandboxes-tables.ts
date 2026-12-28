@@ -16,6 +16,7 @@ import {
   formatSshHost,
   guestSpecWord,
   networkWord,
+  poolShimWord,
   presenceWord,
   reachabilityWord,
   shimWord,
@@ -310,6 +311,14 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       sortValue: rttSortValue,
       cell: (pool) => html`<span className="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
       same: { label: '응답', word: reachabilityWord },
+    },
+    {
+      id: 'shim',
+      header: 'Shim',
+      sortable: true,
+      sortValue: (pool) => poolShimWord(pool).text,
+      cell: (pool) => html`<${WordPill} word=${poolShimWord(pool)} />`,
+      same: { label: 'Shim', word: poolShimWord },
     },
     {
       id: 'sessions',

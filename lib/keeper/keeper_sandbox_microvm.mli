@@ -535,6 +535,10 @@ type shim_inspection =
   ; source : Source_identity.scan
   }
 
+val read_shim : dir:string -> (string * shim_inspection, string) result
+(** {!inspect_shim} with the bytes it inspected, for a caller that hands on
+    the shim it has checked. *)
+
 val inspect_shim : dir:string -> (shim_inspection, string) result
 (** Reads [dir/masc-exec-shim] once: its source identity declarations, and,
     when [dir/masc-exec-shim.sha256] is present, whether its digest equals

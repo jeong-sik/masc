@@ -16,10 +16,9 @@ val json_of_report : Keeper_sandbox_remote.lane_report -> Yojson.Safe.t
     Execute on that endpoint as what asks it again; this read does not.
     Execute never reads this observation; an OpenSSH Execute reuses only what
     the endpoint refused in its own Keeper's preflight, for
-    [ssh_preflight_ttl_sec]. A matching reported
-    release needs no action; an unequal reported release and an unreported
-    release have distinct guidance. An unreported release means provenance
-    cannot be compared, not that a mismatch was established. A local timeout
+    [ssh_preflight_ttl_sec]. A shim built from this server's source needs no
+    action; one built from another source and one that names no source have
+    distinct guidance, because the second cannot be compared. A local timeout
     does not establish whether the payload started or what effects occurred;
     a remote timeout is the shim's report of its own payload timeout. *)
 

@@ -43,7 +43,7 @@ Effect 상자의 규칙 전체는 [SSH endpoint 운영서](../operations/ssh-end
 
 - Landlock ABI 3 이상인 Linux 커널(6.2 이상). 아니면 서버가 모든 검사 요청을 `remote_ssh_effect_box_missing` 으로 거절하고 shim 에 보내지 않는다.
 - sshd. 키로만 로그인하게 둔다.
-- `masc-exec-shim`. masc 서버와 같은 릴리스의 `masc-exec-shim-linux-<arch>` 를 쓴다. 3절의 bootstrap 이 깐다.
+- `masc-exec-shim`. masc 서버와 같은 소스에서 빌드한 것을 쓴다. 서버를 릴리스로 깔았으면 같은 릴리스의 `masc-exec-shim-linux-<arch>` 다. 3절의 bootstrap 이 깐다.
 - `sh`, `tar`, `xz`. 압축한 하네스 묶음은 `tar -xf` 가 `xz` 를 불러 푼다.
 - Node. shim 설정의 `path` 에 있는 폴더에 둔다. 다른 폴더에 두면 그 폴더를 `path` 에 더한다.
 - Chromium 이 쓰는 시스템 라이브러리.
@@ -130,7 +130,7 @@ VM 이 따로 도는 상자라면 그 VM 안에 Keeper 계정이 없으면 된�
    - shim 과 설정 파일을 깔려면 이 단계 동안만 계정에 비밀번호 없는 `sudo` 가 있어야 한다. 상자에 `python3` 도 있어야 한다.
    - 끝나면 `sudo` 를 거둔다. 검사는 Keeper 가 만든 코드를 상자에서 돌린다.
      `sudo -l -U masc-check` 가 아무 권한도 보여 주지 않아야 한다.
-   - shim 이 서버와 다른 릴리스면 로그에 `remote_shim_outdated` 가 남는다. v0.83.17 이하의 shim 은
+   - shim 이 서버와 다른 소스에서 나왔으면 로그에 `remote_shim_outdated` 가 남는다. v0.83.17 이하의 shim 은
      `effect_box` 를 몰라서 검사 요청이 모두 거절된다.
 
 6. 확인한다. `masc-exec-shim --probe` 의 `capabilities` 에 `effect_box` 가 있어야 한다.

@@ -416,6 +416,11 @@ type probe =
           on the way in and an absent key is [None], so a v3 shim and a v3
           server disagree about this field without either refusing the
           other. *)
+  ; source_identity : Source_identity.t option
+      (** The source the shim was built from, as it names itself. Two builds of
+          one release can come from different sources, so this and not [release]
+          says whether the shim is this server's own. [None] from a shim built
+          before this field existed, or by a build that knew no source. *)
   ; boot_id : string option
       (** Canonical kernel boot UUID when the shim can read one. This names a
           kernel boot, not a physical host or a durable workspace. An old shim

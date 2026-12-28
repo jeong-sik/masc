@@ -372,9 +372,12 @@ type probe_report =
       ; capabilities : string list
       ; release : string option
           (** The MASC release the shim was built from, as it named itself in
-              the probe. [None] from a shim built before the field existed,
-              which the server treats as a skew and says so once
-              ([remote_shim_outdated]). *)
+              the probe. [None] from a shim built before the field existed. *)
+      ; source_identity : Source_identity.t option
+          (** The source the shim was built from, as it named itself. A shim
+              whose source is not {!Source_identity.current}, or that names
+              none, is not this server's own; the server says so once
+              ([remote_shim_outdated]) and keeps using it. *)
       ; observed_at : float
           (** Unix time this process got the probe's answer. The answer is
               kept for the life of the process, so it is the shim as of this
@@ -394,8 +397,8 @@ type lane_report =
   }
 
 val outdated_shim_repair : t -> string
-(** What an operator does when this endpoint's shim came from another release
-    than this server, as the [remote_shim_outdated] WARN says it. The shim is
+(** What an operator does when this endpoint's shim was not built from this
+    server's source, as the [remote_shim_outdated] WARN says it. The shim is
     installed on the OpenSSH host or in this host's microVM shim directory.
     Firecracker copies it onto a read-only disk at boot. Container runtimes
     mount the host directory.

@@ -199,6 +199,38 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     ])
   })
 
+  it('says which SSH server runs another shim, and which machine folder kept its old one', async () => {
+    const [pool] = SAMPLE_FLEET.ssh_pools
+    const server = (pool_name: string, shim_parity: Record<string, unknown>) =>
+      ({ ...pool, pool_name, shim_probe: { status: 'answered', shim_parity } })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        ssh_pools: [
+          server('current-box', { status: 'matched', build_identity: 'build-abc' }),
+          server('behind-box', { status: 'mismatch', shim_identity: 'build-old', server_identity: 'build-abc' }),
+        ],
+        ssh_shims_not_placed: [{ folder: 'behind-folder', reason: 'the new shim refuses its config' }],
+      }))
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(rowTexts('sandbox-ssh-pools')).toHaveLength(2))
+
+    const tones = Object.fromEntries(
+      Array.from(container.querySelectorAll('[data-testid="sandbox-ssh-pools"] tbody tr')).map((row) => [
+        ['current-box', 'behind-box'].find((name) => row.textContent?.includes(name)),
+        row.querySelector('.sbx-pill')?.getAttribute('data-tone'),
+      ]),
+    )
+    expect(tones).toEqual({ 'current-box': 'ok', 'behind-box': 'warn' })
+
+    const notice = container.querySelector('[data-testid="sandbox-ssh-shims-not-placed"]')?.textContent
+    expect(notice).toContain('behind-folder')
+    expect(notice).toContain('the new shim refuses its config')
+  })
+
   it('focuses filter on /, guards IME/modifiers/modals/editable targets, filters all 4 tables, and clears/blurs on Escape', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (isSandboxesFleetGqlUrl(String(input))) return jsonResponse(sandboxesFleetFromLegacy(SAMPLE_FLEET))

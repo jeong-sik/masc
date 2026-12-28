@@ -434,6 +434,7 @@ let test_unverified_microvm_guest_local_reaches_the_judge_without_running () =
     ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
     ; capabilities = [ Exec_ssh_protocol.observe_capability ]
     ; release = None
+    ; source_identity = None
     ; boot_id = None }
   in
   let oc = open_out probe_script in

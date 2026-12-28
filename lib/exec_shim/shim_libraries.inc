@@ -54,7 +54,7 @@
 (library
  (name exec_shim)
  (modules exec_shim shim_build_id)
- (libraries exec_ssh_protocol shim_agent shim_clock shim_fdpass shim_stream unix uuidm)
+ (libraries exec_ssh_protocol exec_shim_config shim_agent shim_clock shim_fdpass shim_stream unix uuidm)
  (foreign_stubs
   (language c)
   (names prctl_stub observe_stub)))

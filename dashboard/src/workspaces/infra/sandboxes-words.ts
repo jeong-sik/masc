@@ -95,6 +95,53 @@ export function shimNeedsAction(shim: ShimParity): boolean {
   }
 }
 
+/** A mismatch without a server mark says so: that is why the two differ. */
+function serverMark(shim: ShimParity): readonly string[] {
+  if (shim.serverIdentity !== null) return [`서버 빌드 ${shim.serverIdentity}`]
+  const mismatch = shim.status.kind === 'known' && shim.status.code === 'mismatch'
+  return mismatch ? ['서버 빌드 표시 없음'] : []
+}
+
+/** The build marks the shim and the server declared. */
+export function shimMarks(shim: ShimParity): readonly string[] {
+  return [
+    ...(shim.buildIdentity !== null ? [`빌드 ${shim.buildIdentity}`] : []),
+    ...(shim.shimIdentity !== null ? [`Shim 빌드 ${shim.shimIdentity}`] : []),
+    ...serverMark(shim),
+  ]
+}
+
+/** An SSH server with another shim still runs commands, so the shim is to be
+ *  replaced and nothing has failed. A shim that declares no build is not this
+ *  server's either: the server's own declares one. */
+const POOL_SHIM_TONES: Record<ShimStatus, Tone> = {
+  matched: 'ok',
+  mismatch: 'warn',
+  undeclared: 'warn',
+  unavailable: 'warn',
+}
+
+/** The shim an SSH server runs, by its own answer, with the build marks
+ *  behind it. */
+export function poolShimWord(pool: SshPool): Word {
+  const { shim } = pool
+  switch (shim.kind) {
+    case 'answered': {
+      const word = shimWord(shim.parity)
+      const { status } = shim.parity
+      const raw = [...(word.raw !== null ? [word.raw] : []), ...shimMarks(shim.parity)].join(' · ')
+      return {
+        text: word.text,
+        tone: status.kind === 'known' ? POOL_SHIM_TONES[status.code] : word.tone,
+        raw: raw === '' ? null : raw,
+      }
+    }
+    case 'failed': return { text: '확인 못 함', tone: 'warn', raw: shim.detail ?? shim.kind }
+    case 'not_asked': return { text: '확인 전', tone: 'muted', raw: shim.kind }
+    case 'unknown': return { text: shim.raw, tone: 'warn', raw: shim.raw }
+  }
+}
+
 /** The inventory keeps stopped guests, so a listed guest is
  *  running, stopped, or `present`: listed in a state the list does not name
  *  as either, which says it exists and not whether it runs. */

@@ -129,9 +129,40 @@ export const sandboxesRelayFleetQuery = graphql`
               detail
             }
           }
+          shimProbe {
+            __typename
+            ... on SandboxShimProbeAnswered {
+              shimParity {
+                __typename
+                ... on SandboxShimMatched {
+                  buildIdentity
+                }
+                ... on SandboxShimMismatch {
+                  shimIdentity
+                  serverIdentity
+                }
+                ... on SandboxShimUndeclared {
+                  undeclared
+                }
+                ... on SandboxShimUnavailable {
+                  detail
+                }
+              }
+            }
+            ... on SandboxShimProbeFailed {
+              detail
+            }
+            ... on SandboxShimProbeNotAsked {
+              notAsked
+            }
+          }
           keeperSessions {
             keeper
           }
+        }
+        sshShimsNotPlaced {
+          folder
+          reason
         }
         sshUnboundKeepers {
           keeper
@@ -307,6 +338,22 @@ export const sandboxesRelayKeeperQuery = graphql`
                   capabilities
                   observedAtUnix
                   bootChange
+                  shimParity {
+                    __typename
+                    ... on SandboxShimMatched {
+                      buildIdentity
+                    }
+                    ... on SandboxShimMismatch {
+                      shimIdentity
+                      serverIdentity
+                    }
+                    ... on SandboxShimUndeclared {
+                      undeclared
+                    }
+                    ... on SandboxShimUnavailable {
+                      detail
+                    }
+                  }
                 }
                 ... on SandboxShimProbeFailed {
                   atUnix
@@ -607,6 +654,7 @@ function projectShimProbe(probe: SshBoundSandbox['pool']['shimProbe']): Record<s
         capabilities: [...probe.capabilities],
         observed_at_unix: probe.observedAtUnix,
         boot_change: bootChangeWire(probe.bootChange),
+        shim_parity: projectShimParity(probe.shimParity),
       }
     case 'SandboxShimProbeFailed':
       return { status: 'failed', at_unix: probe.atUnix, detail: probe.detail }

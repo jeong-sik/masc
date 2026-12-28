@@ -83,6 +83,7 @@ let stub_main () =
            ; version = Printf.sprintf "%d.0.0" Exec_ssh_protocol.protocol_version
            ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
            ; release = Some Build_version.current
+           ; source_identity = Source_identity.current
            ; boot_id = None
            })
     | "skew" ->

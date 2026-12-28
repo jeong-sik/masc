@@ -74,16 +74,18 @@ let sidecar_provenance ~sidecar ~binary contents =
                binary got sidecar want)
 ;;
 
-let inspect_shim ~dir =
+let read_shim ~dir =
   let binary = Filename.concat dir shim_binary_name in
   let sidecar = Filename.concat dir shim_sidecar_name in
   match read_binary binary with
   | Error detail -> Error (Printf.sprintf "microvm_shim_unreadable: %s: %s" binary detail)
   | Ok contents ->
     Result.map
-      (fun provenance -> { provenance; source = Source_identity.scan contents })
+      (fun provenance -> contents, { provenance; source = Source_identity.scan contents })
       (sidecar_provenance ~sidecar ~binary contents)
 ;;
+
+let inspect_shim ~dir = Result.map snd (read_shim ~dir)
 
 let shim_guest_path = Filename.concat shim_guest_dir shim_binary_name
 

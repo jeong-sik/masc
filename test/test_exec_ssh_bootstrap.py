@@ -115,7 +115,6 @@ for old, new in [
     ("/etc/masc-exec-shim.conf", str(root / "shim.conf")),
     ("/usr/local/bin/masc-exec-shim", str(root / "masc-exec-shim")),
     ("/usr/local/bin/.masc-exec-shim.", str(root / "upload.")),
-    ("/usr/local/share/masc", str(root / "share")),
     ("/tmp/masc-exec-shim.", str(root / "tmp/masc-exec-shim.")),
 ]:
     command = command.replace(old, new)

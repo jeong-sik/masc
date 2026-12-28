@@ -727,7 +727,9 @@ let () =
         case "only expired answers and temporary failures are due again" (fun ~state ~file:_ ->
           using state (Radio_lookup_cases.timing ~directory:state));
         case "a slow failure leaves a full minute before retry" (fun ~state ~file:_ ->
-          using state (Radio_lookup_cases.slow_failure ~directory:state)) ];
+          using state (Radio_lookup_cases.slow_failure ~directory:state));
+        case "an answer expiring as it arrives waits before retry" (fun ~state ~file:_ ->
+          using state (Radio_lookup_cases.expired_on_arrival ~directory:state)) ];
       "note pictures", [
         case "a failed answer write rolls back its picture" (Radio_picture_cases.rollback ~change_file);
         case "match the answer and the cover URL before writing" Radio_picture_cases.associations;

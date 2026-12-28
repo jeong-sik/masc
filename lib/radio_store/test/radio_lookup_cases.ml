@@ -103,12 +103,16 @@ let timing ~directory db =
     Alcotest.(check (float 0.)) "retry the temporary failure only" 160. retry;
     Alcotest.(check (list string)) "both causes reach the station" ["offline"; "bad answer"] (reports ()))
 
-let slow_failure ~directory db =
+let delayed ~reply ~directory db =
   let song = songs db 1 in
   let start queue = Lookups.request queue [song 1]; db in
   exercise ~directory start (fun _ clock expect _ ->
     let first, respond = expect (song 1) in
-    Eio.Time.sleep clock 65.;
-    respond (Lookups.Unanswered "slow connection");
+    let elapsed = 65. in
+    Eio.Time.sleep clock elapsed;
+    respond (reply (first +. elapsed));
     let retry, _ = expect (song 1) in
-    Alcotest.(check (float 0.)) "a minute after the failure" (first +. 65. +. 60.) retry)
+    Alcotest.(check (float 0.)) "a minute after the reply" (first +. elapsed +. 60.) retry)
+
+let slow_failure = delayed ~reply:(fun _ -> Lookups.Unanswered "slow connection")
+let expired_on_arrival = delayed ~reply:(fun finished -> Lookups.Valid_until finished)

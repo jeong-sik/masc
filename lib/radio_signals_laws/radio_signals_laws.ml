@@ -930,3 +930,24 @@ let pursue waiting after_song same = function
 
 let fresh_break after_song same_anchor =
   (&&) after_song (negb same_anchor)
+
+type admission =
+| Ordinary
+| Attested of string
+| Unverified
+| Unasked
+
+(** val verify : string option -> string option -> admission **)
+
+let verify requested0 grant =
+  match requested0 with
+  | Some id ->
+    (match grant with
+     | Some given ->
+       if (&&) (negb ((=) id "")) ((=) id given)
+       then Attested given
+       else Unverified
+     | None -> Unverified)
+  | None -> (match grant with
+             | Some _ -> Unasked
+             | None -> Ordinary)

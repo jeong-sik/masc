@@ -42,6 +42,7 @@ module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
 module Script_pages = Radio_store_script_pages
+module Invitation = Radio_store_invitation
 module Absence = Radio_store_absence
 module Expiry = Radio_store_expiry
 module Reserve = Radio_store_reserve

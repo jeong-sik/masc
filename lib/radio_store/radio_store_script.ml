@@ -733,6 +733,11 @@ let reviewed db (asked : Ask.kept) =
     | Copy.Answers _ | Copy.Presents _ | Copy.Reads _ -> None in
   Ok (Option.bind script answer)
 
+let reply_draft db (asked : Ask.kept) ~reader =
+  let+ review = reviewed db asked in
+  Option.bind review (fun (draft, answer) ->
+    if Laws.pending_answer reader asked.ask.ak_guest asked.ask.ak_id answer then Some draft else None)
+
 let as_accepted (asked : Ask.kept) (piece : Piece.kept) answer =
   let says words =
     Laws.says_what_was_accepted asked.ask.ak_id asked.ask.ak_guest piece.piece.pc_id words answer in

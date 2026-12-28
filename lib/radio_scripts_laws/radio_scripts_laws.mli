@@ -131,3 +131,5 @@ val open_notice : notice -> string -> bool -> bool -> script -> bool
 val history_for :
   bool -> bool -> 'a1 -> 'a1 list -> int option -> ('a1 list * int option)
   option
+
+val pending_answer : string option -> string -> string -> answer -> bool

@@ -27,3 +27,5 @@ Print Assumptions results_return_to_the_writer.
 Print Assumptions an_invitation_shows_one_revision.
 Print Assumptions an_invitation_cannot_page_back.
 Print Assumptions a_history_cursor_requires_an_earlier_version.
+Print Assumptions a_draft_belongs_to_the_reader_and_the_question.
+Print Assumptions only_a_pending_review_has_a_draft.

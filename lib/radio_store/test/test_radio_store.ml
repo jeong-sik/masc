@@ -614,6 +614,54 @@ let test_stop_recovery close_after ~state ~file =
     check_end "a retry leaves the new cue alone" later original_end;
     Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
 
+let test_comparison_snapshot db = Eio_mock.Backend.run_full (fun _ ->
+  let module Catalog = Radio_catalog_cases in
+  let module Results = Radio_search.Results in
+  let module Json = Yojson.Safe.Util in
+  let module Desk = Radio_desk_fixture in
+  let query, other = match Catalog.pages with
+    | [ left; right ] -> left, right
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "expected two catalogue queries" in
+  let request = Desk.accepted (Results.request (`Assoc [
+    "query", `String query; "compare_with", `String other; "limit", `Int 3 ])) in
+  let batch = ok (Results.collect db (Catalog.services ()) ~by:Catalog.by Catalog.station request) in
+  let authorize _ ~by:_ ~at:_ = Ok Catalog.station in
+  let pages = Desk.accepted (Results.publish batch ~now:(fun () -> Desk.now) ~authorize) in
+  let change_one sql =
+    let rows = Desk.write db (fun writer -> Database.change writer sql []) in
+    Alcotest.(check int) "one recording changed" 1 rows in
+  change_one {|UPDATE tracks SET tags_json='["desk"]' WHERE id='apple:1220001001'|};
+  let histories = ref [] in
+  let airplay ids =
+    histories := List.sort String.compare (List.map Radio_station.Track.to_string ids) :: !histories;
+    Ok (fun _ -> Ok `Null) in
+  let read station = Radio_store.Command.read db (fun reading ->
+    Results.read reading ~by:Catalog.by station pages ~airplay) in
+  let reply = Desk.accepted (read Catalog.station) in
+  let ids page = Json.member "tracks" page |> Json.to_list
+    |> List.map (fun track -> Json.member "id" track |> Json.to_string)
+    |> List.sort String.compare in
+  let left = [ "apple:1220001001" ] and right = [ "apple:1220001002"; "otherShow01" ] in
+  let result = `Assoc reply.fields in
+  Alcotest.(check (list string)) "first page" left (ids result);
+  Alcotest.(check (list string)) "second page" right (ids (Json.member "comparison" result));
+  let first = Json.member "tracks" result |> Json.index 0 in
+  Alcotest.(check string) "no album supplied" "" (Json.member "album" first |> Json.to_string);
+  Alcotest.(check (list string)) "presenter sees current tags" [ "desk" ]
+    (Json.member "tags" first |> Json.to_list |> List.map Json.to_string);
+  let id = ok (Radio_station.Track.of_string (Json.member "id" first |> Json.to_string)) in
+  let row = Desk.require "missing recording" (ok (Radio_store.Tracks.find db id)) in
+  let public = Radio_store.Song.(fields (from_catalog row)) in
+  Alcotest.(check bool) "public description omits tags" false (List.mem_assoc "tags" public);
+  Desk.refused "station_changed" (read { Catalog.station with country = "JP" });
+  (* The first page is still valid. Neither page can be offered alone. *)
+  let invalidate sql =
+    change_one sql;
+    Desk.refused "recording_changed" (read Catalog.station) in
+  invalidate "UPDATE tracks SET seconds=seconds+1 WHERE id='apple:1220001002'";
+  invalidate "DELETE FROM tracks WHERE id='apple:1220001002'";
+  Alcotest.(check (list (list string))) "only the valid pair reads history" [ left @ right ] !histories)
+
 let test_guest_playout_order db =
   let module Panel = Radio_store.Panel in
   let module Piece = Radio_store.Piece in
@@ -725,6 +773,7 @@ let () =
                   case "one new call after a song covers a fill" test_reopened_song_gap;
                   case "a reminder follows a break across clips and restart" test_break_reminder ];
       "catalogue", [ station "a failed video rolls back both search pages" Radio_catalog_cases.rollback;
+                     station "a stale comparison stops both pages before the history lookup" test_comparison_snapshot;
                      station "a country change during search prevents registration" Radio_catalog_cases.market;
                      station "the writer rechecks the caller after a handover" Radio_catalog_cases.handover ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];

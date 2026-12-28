@@ -162,9 +162,7 @@
 .cf-subjects li {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
   min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
   font-size: var(--fs-13);
   transition: background var(--t-fast) var(--ease);
 }
@@ -177,7 +175,9 @@
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
 }
+.cf-subjects li:has(> a) .cf-subject { padding-inline-end: var(--sp-2); }
 .cf-subject .identity-mark,
 .cf-subject > svg { flex: none; color: var(--fg-2); }
 .cf-subject b { flex: none; color: var(--fg-3); font-size: var(--fs-12); font-weight: 560; }
@@ -205,7 +205,9 @@
   white-space: nowrap;
 }
 .cf-subjects li:has(button):hover { background: color-mix(in oklch, var(--fg-1) 5%, transparent); }
-.cf-subjects a { display: inline-flex; flex: none; color: var(--fg-3); }
+.cf-subjects .cf-more { width: 100%; padding: var(--sp-2) var(--sp-3); }
+.cf-subjects :is(button, a, li):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cf-subjects a { display: inline-flex; flex: none; align-items: center; justify-content: center; padding: var(--sp-2) var(--sp-3); color: var(--fg-3); }
 .cf-subjects a:hover { color: var(--info-fg); }
 
 .cf-view .cf-thread { display: flex; align-items: center; gap: var(--sp-2); color: var(--info-fg); font-size: var(--fs-13); }
@@ -276,7 +278,7 @@
 .cf-kind li button > :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-kind li button small { color: var(--fg-3); font-size: var(--fs-12); }
 .cf-kind li .cf-strip { grid-area: 1 / 2 / span 2; }
-.cf-kind > .cf-more { margin: var(--sp-2) 0 0 var(--sp-4); }
+.cf-kind > .cf-more { margin-block-start: var(--sp-2); margin-inline-start: var(--sp-4); }
 .cf-unnamed { margin: 0; padding: var(--sp-3) var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); }
 
 .cf-older { position: relative; display: grid; justify-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); text-align: center; }
@@ -298,7 +300,20 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
   .cf-subjects a, .cf-controls button { min-width: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
   .cf-body { gap: 0; }
   .cf-line { scroll-margin-top: 144px; }
-  .cf-subjects li { padding-block: 0; }
+  .cf-subjects a { padding: 0; }
+  .cf-view .cf-subject {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    align-content: center;
+    gap: 2px var(--sp-2);
+  }
+  .cf-view .cf-subject:has(.cf-subject-count) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .cf-subject > :is(.identity-mark, svg) { grid-column: 1; grid-row: 1; }
+  .cf-subject b { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cf-subject .cf-subject-count { grid-column: 3; grid-row: 1; margin-inline-start: 0; }
+  .cf-subject .cf-subject-ref { grid-column: 2 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
   .cf-kind ul { margin-inline: var(--sp-3); }
+  .cf-kind > .cf-more { margin-inline-start: var(--sp-3); }
   .cf-bar h1, .cf-view .cf-head[data-from="list"] .cf-back, .cf-controls .ct-add span { display: none; }
 }

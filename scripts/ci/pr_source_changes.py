@@ -83,7 +83,9 @@ HIVE_CLI = "scripts/ci/hive-cli/"
 ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
-CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
+CHECK_DEFINITIONS = (
+    ".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py", "scripts/ci/pr_opening_stack.py",
+)
 # The binary-free workflow exercises installer and CI scripts, radio fixtures,
 # proof tooling, the sandbox compiler pin and generated TUI GraphQL queries.
 # Its OCaml inputs are the generated queries, not every module in the tree.

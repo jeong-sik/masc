@@ -3,7 +3,7 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   createContext, useContext, useEffect, useEffectEvent, useRef, useState,
-  type PointerEvent, type ReactNode, type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
@@ -191,6 +191,12 @@ export function DialogOverlay({
         aria-modal=${modal ? 'true' : undefined}
         aria-labelledby=${labelledBy}
         aria-describedby=${describedBy}
+        onKeyDown=${modal ? undefined : (event: ReactKeyboardEvent) => {
+          // A side panel has no modal lock. Keys inside it must not move
+          // the background list or decide a pending approval. Keep Escape
+          // with the dialog stack and leave browser shortcuts available.
+          if (event.key !== 'Escape' && !event.ctrlKey && !event.metaKey) event.stopPropagation()
+        }}
         tabIndex=${-1}
         data-state=${state}
       >

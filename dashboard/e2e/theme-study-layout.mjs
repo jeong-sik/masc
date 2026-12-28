@@ -27,8 +27,11 @@ export async function checkStudyLayout({ page, mobile, panel, picked, filter, ca
     await press('퀴즈 줄이기')
   } else {
     assert(first.modal === null && first.left > 0 && first.left < first.workRight && Math.abs(first.right) < 1, JSON.stringify(first))
+    const workspace = page.url()
+    await picked.press('2')
     await press('사이드바에 고정')
     const pinned = await geometry(panel)
+    assert.equal(page.url(), workspace, 'Typing a number on a choice must not switch workspaces')
     assert(pinned.workRight <= pinned.left + 1 && pinned.workWidth > 0 && pinned.workWidth < first.workWidth, JSON.stringify(pinned))
     const before = await filter.inputValue()
     await filter.fill('study')

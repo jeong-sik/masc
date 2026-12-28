@@ -69,21 +69,21 @@ let probe_failed_action =
 
 (* The lane answered, so the keeper's own work is fine; this
    tells it not to read a later transport failure as its own doing. *)
-let outdated_shim_action =
-  "The endpoint answers, but its shim came from a different release than this \
-   server. The lane still runs: the two negotiate the protocol and tolerate one \
-   release apart. Nothing you run changes it, and the operator repairs it by \
-   reinstalling the shim from this server's release. The release shown is what \
-   the endpoint answered at observed_at_unix; a shim replaced since is not \
-   seen until the server asks again."
+let other_shim_source_action =
+  "The endpoint answers, but its shim was not built from this server's source. \
+   The lane still runs with the protocol version the two agreed on. Nothing \
+   you run changes it, and the operator repairs it by installing the shim \
+   built with this server. The source shown is what the endpoint answered at \
+   observed_at_unix; a shim replaced since is not seen until the server asks \
+   again."
 ;;
 
-let unreported_shim_release_action =
-  "The endpoint answered, but its shim did not report a release. Its release \
-   cannot be compared with this server's; a mismatch has not been established. \
-   The lane still runs with the negotiated protocol. The operator can inspect \
-   the shim's provenance and, if needed, reinstall it from this server's \
-   release. This is the probe's observation at observed_at_unix."
+let unknown_shim_source_action =
+  "The endpoint answered, but shim_source and server_source do not both name \
+   the source they were built from, so whether the shim is this server's own \
+   is not known. The lane still runs with the protocol version the two agreed \
+   on. The operator can install the shim built with this server. This is the \
+   probe's observation at observed_at_unix."
 ;;
 
 let report_fields (r : Keeper_sandbox_remote.lane_report) : (string * Yojson.Safe.t) list =
@@ -91,7 +91,12 @@ let report_fields (r : Keeper_sandbox_remote.lane_report) : (string * Yojson.Saf
     match r.probe with
     | Keeper_sandbox_remote.Probe_not_asked ->
       `Assoc [ "state", `String "not_asked" ], None
-    | Keeper_sandbox_remote.Probe_answered { major; capabilities; release; observed_at; boot } ->
+    | Keeper_sandbox_remote.Probe_answered
+        { major; capabilities; release; source_identity; observed_at; boot } ->
+      let source = function
+        | Some identity -> `String (Source_identity.to_string identity)
+        | None -> `Null
+      in
       ( `Assoc
           [ "state", `String "answered"
           ; "protocol_major", `Int (Exec_ssh_protocol.int_of_major major)
@@ -101,6 +106,8 @@ let report_fields (r : Keeper_sandbox_remote.lane_report) : (string * Yojson.Saf
               | Some release -> `String release
               | None -> `Null )
           ; "server_release", `String Build_version.current
+          ; "shim_source", source source_identity
+          ; "server_source", source Source_identity.current
           ; "observed_at_unix", `Float observed_at
           ; ( "kernel_boot"
             , `Assoc
@@ -114,10 +121,10 @@ let report_fields (r : Keeper_sandbox_remote.lane_report) : (string * Yojson.Saf
                 ] )
           ; "workspace_continuity", `String "unknown"
           ]
-      , (match release with
-         | Some release when String.equal release Build_version.current -> None
-         | Some _ -> Some outdated_shim_action
-         | None -> Some unreported_shim_release_action) )
+      , (match source_identity, Source_identity.current with
+         | Some shim, Some server ->
+           if Source_identity.equal shim server then None else Some other_shim_source_action
+         | Some _, None | None, (Some _ | None) -> Some unknown_shim_source_action) )
     | Keeper_sandbox_remote.Probe_failed { at; detail } ->
       ( `Assoc
           [ "state", `String "failed"; "at_unix", `Float at; "detail", `String detail ]

@@ -105,6 +105,7 @@ type probe_report =
       { major : Exec_ssh_protocol.major
       ; capabilities : string list
       ; release : string option
+      ; source_identity : Source_identity.t option
       ; observed_at : float
       ; boot : boot_observation
       }
@@ -129,6 +130,7 @@ type probe_answer =
   { major : Exec_ssh_protocol.major
   ; capabilities : string list
   ; release : string option
+  ; source_identity : Source_identity.t option
   ; observed_at : float
   ; boot_id : string option
   }
@@ -818,22 +820,26 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
 ;;
 
 (* The transport determines where the operator replaces the shim and
-   whether the running guest can see the replacement. *)
+   whether the running guest can see the replacement. Only a shim built from
+   this server's source is its own: a server built from a checkout has the
+   release number of the last release and no release's shim. *)
 let outdated_shim_repair t =
-  let asset =
-    Printf.sprintf "the masc-exec-shim-linux-ARCH asset of %s" Build_version.current
+  let own_shim = "a masc-exec-shim built from this server's source" in
+  let host_shim =
+    Filename.concat
+      (Config_dir_resolver.microvm_shim_dir ~base_path:t.base_path)
+      shim_command
   in
   match t.transport with
   | Openssh _ ->
     Printf.sprintf
-      "reinstall it with masc-exec-ssh-bootstrap --endpoint %s --shim <%s>"
-      t.name asset
+      "install %s: masc-exec-ssh-bootstrap --endpoint %s --shim FILE. The \
+       server's installer puts such a file for this host's CPU at %s. A machine \
+       with a folder under %s gets it there when the server starts \
+       (docs/operations/ssh-endpoints-runbook.md, section 5)"
+      own_shim t.name host_shim
+      (Filename.concat t.base_path Exec_ssh_endpoint.credentials_dir)
   | Microvm m ->
-    let host_shim =
-      Filename.concat
-        (Config_dir_resolver.microvm_shim_dir ~base_path:t.base_path)
-        (Filename.basename m.shim_path)
-    in
     let activate =
       match m.delivery with
       | Agent_socket { connection = Keeper_guest_socket.Firecracker_vsock; _ } ->
@@ -843,44 +849,54 @@ let outdated_shim_repair t =
         "The next request runs the updated shim through the guest mount"
     in
     Printf.sprintf
-      "on this host, replace %s with %s and the .sha256 beside it with that \
-       asset's SHA256SUMS line (docs/MICROVM-REMOTE-RUNBOOK.md). %s"
-      host_shim asset activate
+      "on this host, replace %s with %s and the .sha256 beside it with the new \
+       file's hash (docs/MICROVM-REMOTE-RUNBOOK.md). %s"
+      host_shim own_shim activate
   | Docker_exec c ->
     Printf.sprintf
       "replace the shim container %s runs at %s with %s; whatever started that \
        container put it there"
-      c.container_name c.shim_path asset
+      c.container_name c.shim_path own_shim
 ;;
 
-(* The shim names the release it was built from and the server
-   compares it with its own. A difference is what 2026-09-05 looked like from
-   the inside: an endpoint one release behind, found by symptom because
-   nothing on the wire carried the answer.
+let source_text = function
+  | Some identity -> Source_identity.to_string identity
+  | None -> "a source it does not name"
+;;
+
+let release_text release = Option.value release ~default:"not named"
+
+(* The shim names the source it was built from and the server compares it with
+   its own. The release number cannot answer this: every build between two
+   releases has the number of the last one, so a server built from a checkout
+   and that release's shim agree on the number and differ in what they do.
 
    This is a WARN and not a refusal. The two sides negotiate the protocol
-   major (#33425) and keep running one release apart on purpose, so a release
-   difference is a thing to repair, not a reason to stop the lane. The line
-   names the repair, because a log line that only says something is wrong is
-   an alarm and not a fix.
+   major (#33425), and a machine the server cannot write to is upgraded after
+   the server, so a difference is a thing to repair, not a reason to stop the
+   lane. The line names the repair, because a log line that only says
+   something is wrong is an alarm and not a fix.
 
    Keepers share the endpoint's last successful answer. Warn on the first
-   mismatch, a different release (including a missing stamp), or a confirmed
+   mismatch, another shim that is not this server's either, or a confirmed
    reboot. A failed probe reports its own error without losing this baseline. *)
-let warn_on_release_skew t release =
-  match release with
-  | Some release when String.equal release Build_version.current -> ()
-  | Some release ->
+let warn_on_other_source t (answer : probe_answer) =
+  match answer.source_identity, Source_identity.current with
+  | Some shim, Some server when Source_identity.equal shim server -> ()
+  | Some _, (Some _ | None) | None, (Some _ | None) ->
     Log.Keeper.warn
       ?keeper_name:(log_keeper_name t)
-      "remote_shim_outdated: endpoint %s runs the shim from release %s and this server is %s; %s"
-      t.name release Build_version.current (outdated_shim_repair t)
-  | None ->
-    Log.Keeper.warn
-      ?keeper_name:(log_keeper_name t)
-      "remote_shim_outdated: endpoint %s runs a shim that does not name its \
-       release (it predates the stamp) and this server is %s; %s"
-      t.name Build_version.current (outdated_shim_repair t)
+      "remote_shim_outdated: endpoint %s runs a shim built from %s (release %s) and \
+       this server was built from %s (release %s); %s"
+      t.name
+      (source_text answer.source_identity) (release_text answer.release)
+      (source_text Source_identity.current) Build_version.current
+      (outdated_shim_repair t)
+;;
+
+let same_build (one : probe_answer) (other : probe_answer) =
+  Option.equal Source_identity.equal one.source_identity other.source_identity
+  && Option.equal String.equal one.release other.release
 ;;
 
 let record_probe_answer t (answer : probe_answer) =
@@ -899,14 +915,14 @@ let record_probe_answer t (answer : probe_answer) =
     let boot = { boot_id = answer.boot_id; change; last_changed_at = last_boot_change_at } in
     let latest = Probe_answered
       { major = answer.major; capabilities = answer.capabilities;
-        release = answer.release; observed_at = answer.observed_at; boot } in
+        release = answer.release; source_identity = answer.source_identity;
+        observed_at = answer.observed_at; boot } in
     { next_state = { latest; previous_boot_id; last_boot_change_at }; result = change })
   in
   match prior, change with
-  | None, _ | Some _, Boot_changed -> warn_on_release_skew t answer.release
+  | None, _ | Some _, Boot_changed -> warn_on_other_source t answer
   | Some previous, (Boot_unreported | Boot_first | Boot_unchanged) ->
-    if not (Option.equal String.equal previous.release answer.release)
-    then warn_on_release_skew t answer.release
+    if not (same_build previous answer) then warn_on_other_source t answer
 ;;
 
 let record_probe_failure shared ~at ~detail =
@@ -955,8 +971,9 @@ let log_ssh_connection ~endpoint (change : Keeper_ssh_connection.change) =
   let why ended = Exec_policy.truncate_for_log (Keeper_ssh_connection.ended_to_string ended) in
   match change with
   | Opened probe ->
-    Log.Keeper.info "ssh connection opened endpoint=%s shim_release=%s" endpoint
-      (Option.value probe.release ~default:"not named")
+    Log.Keeper.info "ssh connection opened endpoint=%s shim_release=%s shim_source=%s"
+      endpoint (release_text probe.release)
+      (Option.fold ~none:"not named" ~some:Source_identity.to_string probe.source_identity)
   | Not_opened ended ->
     Log.Keeper.warn "ssh connection did not open endpoint=%s: %s" endpoint (why ended)
   | Ended { ended; open_sec; commands } ->
@@ -1160,6 +1177,7 @@ let probe_answer_of t (probe : Exec_ssh_protocol.probe) =
       { major
       ; capabilities = probe.capabilities
       ; release = probe.release
+      ; source_identity = probe.source_identity
       ; boot_id = probe.boot_id
       (* NDT-OK: timestamp the received observation, never a retry deadline. *)
       ; observed_at = Unix.gettimeofday ()
@@ -1418,7 +1436,7 @@ let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
              does not offer %s and could run it outside the Keeper's own folder; %s. If \
              the shim is already current, the host's kernel lacks Landlock ABI 3"
             (code t "effect_box_missing") t.name
-            (Option.value answer.release ~default:"not named")
+            (release_text answer.release)
             Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))
   | Effect | Observe | Guest_local -> Ok answer.major
 ;;

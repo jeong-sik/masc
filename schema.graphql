@@ -7218,6 +7218,7 @@ type SandboxFleetSnapshot {
   shimParity: SandboxShimParity!
   microvmGuests: [SandboxMicrovmGuest!]!
   sshPools: [SandboxSshPool!]!
+  sshShimsNotPlaced: [SandboxSshShimNotPlaced!]!
   sshUnboundKeepers: [SandboxSshUnboundKeeper!]!
   dockerKeepers: [SandboxDockerKeeper!]!
   volumeGcReportJson: String
@@ -7318,6 +7319,7 @@ type SandboxShimProbeAnswered {
   capabilities: [String!]!
   observedAtUnix: Float!
   bootChange: SandboxBootChange!
+  shimParity: SandboxShimParity!
 }
 
 type SandboxShimProbeFailed {
@@ -7407,6 +7409,11 @@ union SandboxSshReachability = SandboxSshProbePending | SandboxSshReachable | Sa
 type SandboxSshReachable {
   rttMs: Float!
   measuredAtUnix: Float!
+}
+
+type SandboxSshShimNotPlaced {
+  folder: String!
+  reason: String!
 }
 
 type SandboxSshUnboundKeeper {

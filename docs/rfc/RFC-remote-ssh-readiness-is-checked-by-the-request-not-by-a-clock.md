@@ -494,7 +494,7 @@ endpoint 하나에 두는 것은 넷이다. 새로 생기는 것은 첫 줄의 �
     - 그러니 「서버가 도는 동안 shim 을 바꾸지 않는다」는 지킬 수 없는 전제다. 지킬 수 있는 것은 「더 옛 것을 넘기지 않는다」다.
     - 이 전제는 코드가 지켜 주지 않는다. runbook 에 적는 약속이다. 코드로 막는 것은 B 층의 major 다(§4.8).
   - effect-mode 3층 (b)를 만들 때는 저장된 답을 「지금의 사실」로 읽지 않는다. 새 shim 은 상자를 못 만들면 스스로 거절하므로, 그 gate 가 막아야 하는 것은 「상자를 모르는 shim」뿐이다. 그것은 B 층의 major 가 요청마다 막는다(§4.8).
-  - build-identity RFC D4 는 「첫 dispatch 전 probe 에서」 신원을 견준다(`docs/rfc/RFC-host-and-shim-share-one-build-identity.md:122`). A2 뒤에는 그 비교가 위 넷에서 돈다. 어긋나지 않는다. 다만 도는 중에 바뀐 shim 을 probe 만으로는 못 잡는 것은 그 RFC 도 같다. 거기서 정할 일이라 여기서는 적기만 한다.
+  - build-identity RFC D4 는 probe 답이 올 때마다 신원을 견준다(`docs/rfc/RFC-host-and-shim-share-one-build-identity.md` §3.4). A2 뒤에는 그 비교가 위 넷에서 돈다. 어긋나지 않는다. 다만 도는 중에 바뀐 shim 은 다음 probe 답이 올 때까지 모른다. 그 RFC 는 신원이 달라도 거절하지 않으므로 그동안 멈추는 명령은 없다.
 
 ### 4.7 워크어라운드 점검
 

@@ -251,7 +251,7 @@ let admit
                  in
                  let run () =
                    on_measurement_receipt receipt;
-                   let commit_fence () =
+                   let before_dispatch () =
                      match before_measurement_dispatch receipt with
                      | Ok () -> Ok ()
                      | Error cause ->
@@ -262,24 +262,19 @@ let admit
                         | Error terminal_cause ->
                           Error (`Terminal_callback_failed terminal_cause))
                    in
-                   let dispatch_intent =
-                     Count_tokens.create_measurement_dispatch_intent
-                       ~commit_fence
-                       ~mark_dispatch_started:(fun () ->
-                         advance_receipt receipt Wire_started;
-                         on_measurement_receipt receipt)
-                   in
-                   let dispatch () =
-                     Count_tokens.measure_exact_completion_request
-                       ~net
-                       ~clock
-                       ~dispatch_intent
-                       measurement_request
-                   in
                    (* The walk holds the endpoint's seat around this step, so
                       the measurement takes no permit of its own. The
                       count-tokens request carries its own body deadline. *)
-                   let measured = dispatch () in
+                   let measured =
+                     Count_tokens.measure_exact_completion_request
+                       ~net
+                       ~clock
+                       ~before_dispatch
+                       ~on_dispatch:(fun () ->
+                         advance_receipt receipt Wire_started;
+                         on_measurement_receipt receipt)
+                       measurement_request
+                   in
                    let terminalize outcome_of_dispatch make_outcome =
                      match terminal_callback outcome_of_dispatch with
                      | Ok measurement -> make_outcome measurement

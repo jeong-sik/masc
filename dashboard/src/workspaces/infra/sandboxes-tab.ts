@@ -2,7 +2,8 @@
  * Infra > Sandboxes: the MicroVM guests, the SSH pools and the Docker Keepers, each kind only while something uses it.
  *
  * What needs a hand comes first: a failed probe, SSH Keepers with unresolved assignments, and a shim that differs from
- * the server. What the server could not read follows the tables it is missing from (RFC runtime-and-infra-screens D5).
+ * the server or that the server could not replace. What the server could not read follows the tables it is missing from
+ * (RFC runtime-and-infra-screens D5).
  */
 
 import { html } from '../../lib/html'
@@ -13,17 +14,19 @@ import { useCallback, useMemo, useRef, useState, type KeyboardEvent as ReactKeyb
 import { apiMutate, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { RefreshButton } from '../../components/primitives'
 import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
-import type { ShimParity, Unobserved } from './sandboxes-model'
+import type { ShimNotPlaced, ShimParity, Unobserved } from './sandboxes-model'
 import {
   bindingWord,
   formatSshHost,
   guestSpecWord,
   missingHere,
   networkWord,
+  poolShimWord,
   presenceWord,
   probeWord,
   reachabilityWord,
   scopeWord,
+  shimMarks,
   shimNeedsAction,
   shimWord,
 } from './sandboxes-words'
@@ -35,22 +38,11 @@ import './sandboxes.css'
 import { RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
 
-/** A mismatch without a server mark says so: that is why the two differ. */
-function serverMark(shim: ShimParity): readonly string[] {
-  if (shim.serverIdentity !== null) return [`서버 빌드 ${shim.serverIdentity}`]
-  const mismatch = shim.status.kind === 'known' && shim.status.code === 'mismatch'
-  return mismatch ? ['서버 빌드 표시 없음'] : []
-}
-
 /** A shim that differs from the server or could not be checked, with the build
  *  marks both declared and why the check failed. One that matches has nothing
  *  to say here: the table's own column says it matches. */
 function ShimNotice({ shim }: { readonly shim: ShimParity }) {
-  const marks = [
-    ...(shim.buildIdentity !== null ? [`빌드 ${shim.buildIdentity}`] : []),
-    ...(shim.shimIdentity !== null ? [`Shim 빌드 ${shim.shimIdentity}`] : []),
-    ...serverMark(shim),
-  ]
+  const marks = shimMarks(shim)
   return html`
     <section className="ap-error sev-warn" data-testid="sandbox-shim-parity">
       <span className="sbx-inline">
@@ -59,6 +51,24 @@ function ShimNotice({ shim }: { readonly shim: ShimParity }) {
       </span>
       ${marks.length > 0 && html`<div className="mono sbx-shim-ids">${marks.map((mark) => html`<span key=${mark}>${mark}</span>`)}</div>`}
       ${shim.detail !== null && html`<div className="sbx-shim-detail">${shim.detail}</div>`}
+    </section>
+  `
+}
+
+/** The SSH machines on this host whose folder kept its old shim when the
+ *  server started, and why. What each server runs now is the table's column. */
+function ShimsNotPlaced({ items }: { readonly items: readonly ShimNotPlaced[] }) {
+  if (items.length === 0) return null
+  return html`
+    <section className="ap-error sev-warn" data-testid="sandbox-ssh-shims-not-placed">
+      <strong>서버가 켜질 때 Shim을 바꾸지 못한 SSH 기기</strong>
+      <ul className="sbx-unobserved-list">
+        ${items.map((item, index) => html`
+          <li key=${`${item.folder ?? ''}-${index}`}>
+            <span className="mono">${item.folder ?? '이름 없음'}</span>${item.reason !== null && `: ${item.reason}`}
+          </li>
+        `)}
+      </ul>
     </section>
   `
 }
@@ -126,6 +136,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
     if (!fleet) return []
     return fleet.pools.filter((pool) => {
       const reach = reachabilityWord(pool)
+      const shim = poolShimWord(pool)
       return matchesEveryWord(filterQuery, [
         pool.name,
         formatSshHost(pool),
@@ -135,6 +146,8 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
         pool.note,
         reach.text,
         reach.raw,
+        shim.text,
+        shim.raw,
         ...(pool.keepers ?? []),
       ])
     })
@@ -259,6 +272,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           ${usesMicroVm && html`
             <${MicroVmTable} guests=${filteredGuests} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
+          <${ShimsNotPlaced} items=${fleet.shimsNotPlaced} />
           ${fleet.pools.length > 0 && html`
             <${SshPoolTable} pools=${filteredPools} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}

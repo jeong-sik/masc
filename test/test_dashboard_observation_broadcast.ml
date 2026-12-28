@@ -15,10 +15,10 @@ let with_workspace f =
       match previous_fs with
       | Some fs -> Fs_compat.set_fs fs
       | None -> Fs_compat.clear_fs ()) (fun () ->
-        let state = Mcp_server.For_testing.create_state ~base_path in
+        let config = Workspace.default_config base_path in
         (* Fixture deadlock watchdog only; no product observation cadence. *)
         Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0
-          (fun () -> f env state)))
+          (fun () -> f env config)))
 ;;
 
 let observation (event : Sse.external_event) =
@@ -45,8 +45,7 @@ let subscribe ~sw callback =
 
 let test_actual_leaf_commit_visible_on_notice () =
   let module Api = Server_tool_series_read in
-  with_workspace (fun env state ->
-    let config = Mcp_server.workspace_config state in
+  with_workspace (fun env config ->
     let tool_name = "isolated-observed-tool" in
     let request : Api.tool_series_request =
       { since_hours = 1.; width = Tool_metrics_series.Hour; utc_offset_min = 0; tool_name = Some tool_name }
@@ -68,7 +67,7 @@ let test_actual_leaf_commit_visible_on_notice () =
           match observation event with
           | Some { topic = `Tool_metrics; scope = `Workspace } -> Eio.Stream.add delivered ()
           | Some _ | None -> ());
-        Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+        Broadcast.install ~config ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
         Tool_metrics_persist.enqueue ~base_path:config.base_path
           (Tool_result.Completed
              { retained_artifacts = []; content_blocks = None; tool_name
@@ -78,7 +77,7 @@ let test_actual_leaf_commit_visible_on_notice () =
 ;;
 
 let test_blocked_fanout_preserves_writer_and_trailing_change () =
-  with_workspace (fun env state ->
+  with_workspace (fun env config ->
     let release, resolve = Eio.Promise.create () in
     let started = Eio.Stream.create 1 and other = Eio.Stream.create 1 in
     let metric_notices = ref 0 and rocq_notices = ref 0 in
@@ -93,7 +92,7 @@ let test_blocked_fanout_preserves_writer_and_trailing_change () =
             incr rocq_notices;
             Eio.Stream.add other ()
         | Some _ | None -> ());
-      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Broadcast.install ~config ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       Tool_metrics.clear ();
       Eio.Stream.take started;
       (* This returns while the first delivery is still suspended. *)
@@ -111,8 +110,7 @@ let test_blocked_fanout_preserves_writer_and_trailing_change () =
 ;;
 
 let test_actual_activity_and_runtime_sample_wake_their_readers () =
-  with_workspace (fun env state ->
-    let config = Mcp_server.workspace_config state in
+  with_workspace (fun env config ->
     let notices = Eio.Stream.create 2 in
     Eio.Switch.run (fun sw ->
       subscribe ~sw (fun event ->
@@ -120,7 +118,7 @@ let test_actual_activity_and_runtime_sample_wake_their_readers () =
         | Some { topic = (`Activity | `Runtime_observables) as topic; scope = `Workspace } ->
             Eio.Stream.add notices topic
         | Some _ | None -> ());
-      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Broadcast.install ~config ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       let value = Activity_graph.emit config ~kind:"isolated.source-commit"
           ~payload:(`Assoc ["fixture", `Bool true]) () in
       check bool "the real activity writer precedes its invalidation" true
@@ -135,7 +133,7 @@ let test_actual_activity_and_runtime_sample_wake_their_readers () =
 ;;
 
 let test_canonical_keeper_commit_keeps_its_reader_scope () =
-  with_workspace (fun env state ->
+  with_workspace (fun env config ->
     let notices = Eio.Stream.create 2 in
     Eio.Switch.run (fun sw ->
       subscribe ~sw (fun event ->
@@ -143,7 +141,7 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
         | Some { topic = `Keeper_row | `Keeper_runtime_trace; _ } as payload ->
             Eio.Stream.add notices payload
         | Some _ | None -> ());
-      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Broadcast.install ~config ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       Keeper_row_broadcast.changed ~keeper_name:"exact-keeper";
       let first = Eio.Stream.take notices in
       let second = Eio.Stream.take notices in
@@ -154,9 +152,9 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
 ;;
 
 let test_only_scheduled_writes_publish_schedule_notice () =
-  with_workspace (fun env state ->
+  with_workspace (fun env config ->
     let module Queue = Keeper_event_queue_persistence in
-    let base_path = (Mcp_server.workspace_config state).base_path in
+    let base_path = config.Workspace.base_path in
     let keeper_name = "scheduled-keeper" in
     let occurrence_id = "schedule-due:fixture" in
     let stimulus : Keeper_event_queue.stimulus =
@@ -235,7 +233,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         | Some { topic = `Scheduled_automation; scope = `Workspace } ->
             Eio.Stream.add delivered ()
         | Some _ | None -> ());
-      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Broadcast.install ~config ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       Server_keeper_event_queue_broadcast.install ~sw;
       Eio.Switch.on_release sw (fun () ->
         Queue.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ -> ());

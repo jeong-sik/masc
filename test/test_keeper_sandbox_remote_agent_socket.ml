@@ -291,9 +291,12 @@ let check_real_shim endpoint =
     check int "the shim's major" Exec_ssh_protocol.protocol_version
       (Exec_ssh_protocol.int_of_major major);
     (match (Remote.report endpoint).probe with
-     | Remote.Probe_answered { release; _ } ->
+     | Remote.Probe_answered { release; source_identity; _ } ->
        check (option string) "the agent relayed the Keeper's release"
-         (Some Build_version.current) release
+         (Some Build_version.current) release;
+       check (option string) "and a shim built with this server is its own"
+         (Option.map Source_identity.to_string Source_identity.current)
+         (Option.map Source_identity.to_string source_identity)
      | Remote.Probe_not_asked | Remote.Probe_failed _ ->
        fail "the successful probe left no release observation")
 

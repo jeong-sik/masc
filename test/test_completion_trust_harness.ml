@@ -1315,6 +1315,7 @@ let with_producer_on_a_machine ~config ~meta ~failure fn =
                  ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
                  ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
                  ; release = None
+                 ; source_identity = None
                  ; boot_id = None
                  }))
            (Filename.quote

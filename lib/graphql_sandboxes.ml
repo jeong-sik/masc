@@ -489,23 +489,27 @@ let make_fields ~tool_series_stat_typ ~authorize =
         [ Schema.field "protocolMajor"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (major, _, _, _, _) -> major)
+            ~resolve:(fun _ (major, _, _, _, _, _) -> major)
         ; Schema.field "release"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (_, release, _, _, _) -> release)
+            ~resolve:(fun _ (_, release, _, _, _, _) -> release)
         ; Schema.field "capabilities"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (_, _, caps, _, _) -> caps)
+            ~resolve:(fun _ (_, _, caps, _, _, _) -> caps)
         ; Schema.field "observedAtUnix"
             ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
-            ~resolve:(fun _ (_, _, _, at, _) -> at)
+            ~resolve:(fun _ (_, _, _, at, _, _) -> at)
         ; Schema.field "bootChange"
             ~typ:(Schema.non_null boot_change_enum)
             ~args:Arg.[]
-            ~resolve:(fun _ (_, _, _, _, boot) -> boot)
+            ~resolve:(fun _ (_, _, _, _, boot, _) -> boot)
+        ; Schema.field "shimParity"
+            ~typ:(Schema.non_null shim_parity_union)
+            ~args:Arg.[]
+            ~resolve:(fun _ (_, _, _, _, _, parity) -> inject_shim_parity parity)
         ]
   in
   let shim_probe_failed_typ =
@@ -532,9 +536,11 @@ let make_fields ~tool_series_stat_typ ~authorize =
   let inject_shim_probe = function
     | Spr_not_asked -> spr_as_not_asked ()
     | Spr_answered
-        { protocol_major; release; capabilities; observed_at_unix; boot_change } ->
+        { protocol_major; release; capabilities; observed_at_unix; boot_change
+        ; shim_parity } ->
         spr_as_answered
-          (protocol_major, release, capabilities, observed_at_unix, boot_change)
+          ( protocol_major, release, capabilities, observed_at_unix, boot_change
+          , shim_parity )
     | Spr_failed { at_unix; detail } -> spr_as_failed (at_unix, detail)
   in
   let payload_finished_typ =
@@ -839,6 +845,19 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~resolve:(fun _ (s : fleet_summary) -> s.sum_docker_keepers)
         ]
   in
+  let ssh_shim_not_placed_typ =
+    Schema.obj "SandboxSshShimNotPlaced"
+      ~fields:
+        [ Schema.field "folder"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (kept : ssh_shim_not_placed) -> kept.snp_folder)
+        ; Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (kept : ssh_shim_not_placed) -> kept.snp_reason)
+        ]
+  in
   let fleet_snapshot_typ =
     Schema.obj "SandboxFleetSnapshot"
       ~fields:
@@ -863,6 +882,12 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null ssh_pool_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : fleet_snapshot) -> s.fs_ssh_pools)
+        ; Schema.field "sshShimsNotPlaced"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null ssh_shim_not_placed_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : fleet_snapshot) -> s.fs_ssh_shims_not_placed)
         ; Schema.field "sshUnboundKeepers"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null ssh_unbound_typ)))
             ~args:Arg.[]

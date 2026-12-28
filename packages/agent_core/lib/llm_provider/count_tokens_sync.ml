@@ -44,46 +44,21 @@ let post_count_request
          not (String.equal lower "content-type" || String.equal lower "content-length"))
       (headers @ auth_headers)
   in
-  match
-    Http_client.post_sync_once_with_evidence
-      ?cache:connection_cache
-      ?clock
-      ?body_timeout_s:timeout_s
-      ~net
-      ~url
-      ~headers:
-        (filtered_headers
-         @ [ "Content-Type", "application/json"
-           ; "Content-Length", string_of_int (String.length body)
-           ])
-      ~body
-      ()
-  with
-  | Error transport_error ->
-    let stage, error = transport_error_stage transport_error in
-    Error (Count_failed (Input_token_count.Transport error, stage))
-  | Ok receipt ->
-    let response = receipt.Http_client.response in
-    let response_body =
-      if response.status >= 200 && response.status < 300
-      then Ok response.body
-      else
-        Error
-          (Http_error.HttpError
-             { code = response.status
-             ; body =
-                 Http_error.refusal_body_of_response
-                   ~content_type:response.content_type
-                   receipt.body_receipt
-             ; retry_after_header = response.retry_after_header
-             })
-    in
-    Input_token_count.decode_transport_result
-      ~protocol
-      ~model_id:config.model_id
-      response_body
-    |> Result.map_error (fun error ->
-      Count_failed (error, Measurement_response_received response.status))
+  Http_client.post_sync_once_with_evidence
+    ?cache:connection_cache
+    ?clock
+    ?body_timeout_s:timeout_s
+    ~net
+    ~url
+    ~headers:
+      (filtered_headers
+       @ [ "Content-Type", "application/json"
+         ; "Content-Length", string_of_int (String.length body)
+         ])
+    ~body
+    ()
+  |> count_of_answer ~protocol ~model_id:config.model_id
+  |> Result.map_error (fun (error, stage) -> Count_failed (error, stage))
 ;;
 
 let count_anthropic_staged

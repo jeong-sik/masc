@@ -482,6 +482,7 @@ let fake_shim_probe =
     ; capabilities =
         [ Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability ]
     ; release = None
+    ; source_identity = None
     ; boot_id = None
     }
 
@@ -1619,6 +1620,7 @@ let test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal () =
       ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
       ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
       ; release = None
+      ; source_identity = None
       ; boot_id = None
       }
   in

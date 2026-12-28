@@ -25,9 +25,7 @@ val pulse :
     remain authoritative. The two kinds are independent; each kind keeps its
     existing whole-drain serial order, including unrelated recipients' waits.
 
-    Capture this pulse's workspace configuration only when reserving a worker.
-    A workspace switch cannot retarget an active worker. A pulse while active
-    is coalesced; the next pulse rereads durable work with its own configuration.
+    A pulse while active is coalesced; the next pulse rereads durable work.
     The reservation remains active through the observer and cancellation cleanup.
     Check the supplied switch before reservation and fork; propagate structural
     cancellation. Shutdown still joins protected physical I/O. Single-domain

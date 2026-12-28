@@ -289,21 +289,7 @@ let test_forks_are_operator_only () =
   let status,raw = get ~router ~headers:admin path in
   check int "admin can inspect work" 200 status;
   check bool "reports the actual waiting row" true (contains ~needle:(Keeper_fork.id input) raw);
-  check bool "omits inputs" false (contains ~needle:"private-question" raw);
-  let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
-  let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list admin) `GET path in
-  let reauthorize () =
-    let allowed = Server_auth_gate_wrappers.decide_keeper_subpath
-        ~scope:Server_auth_context.Operator_admin ~keeper:keeper_name request in
-    (match Mcp_server.set_workspace_config state (Mcp_server.workspace_config state) with
-     | Ok () -> () | Error _ -> fail "workspace replacement failed");
-    allowed in
-  let status,raw = exchange ~handler:(fun raw ->
-      Server_dashboard_http_keeper_forks.handle_get ~reauthorize state ~keeper:keeper_name
-        request (Http_reqd.of_httpun raw))
-      ("GET " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
-  check int "same-path replacement while reading" 409 status;
-  check bool "no previous rows" false (contains ~needle:(Keeper_fork.id input) raw)
+  check bool "omits inputs" false (contains ~needle:"private-question" raw)
 ;;
 
 let test_another_workspace_is_refused () =

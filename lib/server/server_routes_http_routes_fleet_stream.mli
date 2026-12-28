@@ -14,8 +14,7 @@
     The route takes the same read authorization as the other operator reads
     ({!Server_route.Read_auth}). A client that sends [expected_base_path] and
     [expected_masc_root] is refused before the first frame when the server
-    holds another workspace, and a connection ends when its workspace is
-    replaced. *)
+    holds another workspace. *)
 
 val can_change_the_reading : Server_observation_input.t -> bool
 (** The changes a connection scans again after. A shutdown fence raised or
@@ -25,11 +24,11 @@ val can_change_the_reading : Server_observation_input.t -> bool
 val follow :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  changes:unit Eio.Stream.t ->
+  changes:Change_signal.t ->
   scan:(unit -> Fleet_stream.fleet) ->
   send:(string -> unit) ->
   unit
-(** One connection: scans now and after each entry of [changes], and gives
+(** One connection: scans now and after each change announced on [changes], and gives
     [send] the frames the outcomes owe it. A scan that raises or runs out of
     time is told once and retried. Runs as a daemon of [sw]. *)
 

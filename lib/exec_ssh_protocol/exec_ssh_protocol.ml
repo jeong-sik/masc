@@ -54,6 +54,7 @@ type probe =
   ; version : string
   ; capabilities : string list
   ; release : string option
+  ; source_identity : Source_identity.t option
   ; boot_id : string option
   }
 
@@ -663,6 +664,14 @@ let settle_acceptance_head (head : string) : string =
 
 (* --- shim probe --- *)
 
+(* The key that carries a {!Source_identity} in the probe's answer and in the
+   guest agent's hello. *)
+let source_identity_field = "source_identity"
+
+let source_identity_member = function
+  | None -> []
+  | Some identity -> [ source_identity_field, `String (Source_identity.to_string identity) ]
+
 let render_probe (p : probe) : string =
   Yojson.Safe.to_string
     (`Assoc
@@ -671,6 +680,7 @@ let render_probe (p : probe) : string =
        ; "capabilities", `List (List.map (fun c -> `String c) p.capabilities)
        ]
        @ (match p.release with None -> [] | Some release -> [ "release", `String release ])
+       @ source_identity_member p.source_identity
        @ (match p.boot_id with None -> [] | Some boot_id -> [ "boot_id", `String boot_id ])))
 
 let parse_probe (s : string) : (probe, string) result =
@@ -687,6 +697,11 @@ let parse_probe (s : string) : (probe, string) result =
     | Some (`String release) when release <> "" -> Some release
     | Some _ | None -> None
   in
+  let source_identity =
+    match List.assoc_opt source_identity_field fields with
+    | Some (`String identity) -> Source_identity.of_string identity
+    | Some _ | None -> None
+  in
   let boot_id =
     match List.assoc_opt "boot_id" fields with
     | Some (`String raw) ->
@@ -696,7 +711,7 @@ let parse_probe (s : string) : (probe, string) result =
        | Some _ | None -> None)
     | Some _ | None -> None
   in
-  Ok { name; version; capabilities; release; boot_id }
+  Ok { name; version; capabilities; release; source_identity; boot_id }
 
 module Relay = struct
   let version = 2
@@ -793,21 +808,14 @@ module Relay = struct
   (* [source_identity] may be absent: an agent built before identities, or
      by a build that knew none, still says hello, and the host refuses it by
      name rather than as an unreadable hello. *)
-  let source_identity_field = "source_identity"
-
   let hello_fields =
     [ "relay_version"; source_identity_field; "root_read_only"; "uid"; "gid"
     ; "no_new_privs" ]
 
   let hello_to_json (hello : hello) =
-    let identity =
-      match hello.source_identity with
-      | Some identity -> [ source_identity_field, `String (Source_identity.to_string identity) ]
-      | None -> []
-    in
     `Assoc
       ([ "relay_version", `Int hello.relay_version ]
-       @ identity
+       @ source_identity_member hello.source_identity
        @ [ "root_read_only", `Bool hello.root_read_only
          ; "uid", `Int hello.uid
          ; "gid", `Int hello.gid

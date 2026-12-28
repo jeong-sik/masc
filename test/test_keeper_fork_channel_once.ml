@@ -104,7 +104,7 @@ let once network () =
   let channel : Keeper_fork_service.channel =
     {reply=Channel.reply ~base_path ~release ~send; settled=ignore} in
   ignore (Keeper_fork_service.For_testing.start ~walk ~sw ~base_path
-            ~instance:(fun () -> Some "lab") ~panel ~channel |> require);
+            ~panel ~channel |> require);
   let submit address = submit ?registration lab ~address ~content:question |> request in
   let busy = address ~channel:"654" (route_of network "9.0") "9.0" in
   check "an ordinary turn keeps the Keeper busy"

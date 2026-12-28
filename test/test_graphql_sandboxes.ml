@@ -649,7 +649,8 @@ let sample_server_snapshot =
     ; sp_shim_probe =
         Spr_answered
           { protocol_major = 2; release = Some "v1.2.3"; capabilities = [ "exec"; "stream" ]
-          ; observed_at_unix = 1700000110.; boot_change = Bc_unchanged }
+          ; observed_at_unix = 1700000110.; boot_change = Bc_unchanged
+          ; shim_parity = Shim_mismatch { shim = "0ther/clean"; server = Some "th1s/clean" } }
     ; sp_accounts =
         [ { sa_unix_user = "masc"; sa_active_sessions = None; sa_max_sessions = 4
           ; sa_keepers = [ session.sks_keeper ] } ]
@@ -663,6 +664,8 @@ let sample_server_snapshot =
       ; sum_ssh_unbound_keepers = 0; sum_ssh_active_sessions = None
       ; sum_ssh_max_sessions = 4; sum_docker_keepers = 0 }
   ; fs_shim_parity = parity; fs_microvm_guests = [ guest ]; fs_ssh_pools = [ pool ]
+  ; fs_ssh_shims_not_placed =
+      [ { snp_folder = "box"; snp_reason = "the new shim refuses its config" } ]
   ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
   ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
   ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
@@ -754,6 +757,30 @@ let test_server_reader_hook_states_and_selection () =
       Alcotest.(check string) "next request sees completed refresh" "KeeperSandboxFound"
         (second |> member "named" |> member "__typename" |> to_string);
       Alcotest.(check int) "separate requests retain distinct readings" 2 !reads);
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_snapshot sample_server_snapshot))
+    (fun () ->
+      let fleet =
+        exec_ok ~config ~caller:admin_session ~authz_state
+          {|{ sandboxes { ... on SandboxFleetSnapshot {
+                sshPools { shimProbe { ... on SandboxShimProbeAnswered {
+                  shimParity { ... on SandboxShimMismatch { shimIdentity serverIdentity } } } } }
+                sshShimsNotPlaced { folder reason }
+             } } }|}
+        |> member "data" |> member "sandboxes"
+      in
+      let same label expected actual =
+        Alcotest.(check string) label (Yojson.Safe.to_string expected)
+          (Yojson.Safe.to_string actual)
+      in
+      same "an SSH machine's shim is compared by the source it names"
+        (`Assoc [ "shimIdentity", `String "0ther/clean"; "serverIdentity", `String "th1s/clean" ])
+        (fleet |> member "sshPools" |> index 0 |> member "shimProbe" |> member "shimParity");
+      same "and a machine that kept its old shim is listed with the reason"
+        (`List
+           [ `Assoc
+               [ "folder", `String "box"; "reason", `String "the new shim refuses its config" ] ])
+        (fleet |> member "sshShimsNotPlaced"));
   let before_gc =
     { sample_server_snapshot with
       fs_volume_gc_report_json = Server_sandbox_volume_gc_report.envelope_json ~base_path ()

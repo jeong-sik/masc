@@ -259,12 +259,10 @@ val check_sse_connect_guard :
     rejections. *)
 
 val check_standalone_observer_connect_guard :
-  observer_instance_id:string ->
-  principal:Request_principal.t ->
+  Request_principal.t ->
   (unit, Sse_reject_reason.t * float) result
 (** Bound fresh standalone Observer registrations by the existing configured
-    sliding window, shared by the admitted caller's name and the admitted
-    workspace instance. Different agents and instances have independent windows.
+    sliding window, one for each admitted caller's name.
     Session cleanup does not reset this history. This includes concurrent first
     subscriptions; it is not a reconnect-only limit. The per-session minimum
     interval is not applied, so tabs can open concurrently within the window.

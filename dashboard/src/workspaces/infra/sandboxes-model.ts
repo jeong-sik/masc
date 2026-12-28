@@ -93,6 +93,14 @@ export interface Reachability {
   readonly detail: string | null
 }
 
+/** What the shim on an SSH server last said of itself. The server asks when a
+ *  Keeper first runs a command there. */
+export type PoolShim =
+  | { readonly kind: 'answered'; readonly parity: ShimParity }
+  | { readonly kind: 'failed'; readonly detail: string | null }
+  | { readonly kind: 'not_asked' }
+  | { readonly kind: 'unknown'; readonly raw: string }
+
 export interface SshPool {
   readonly name: string | null
   readonly host: string | null
@@ -103,9 +111,17 @@ export interface SshPool {
   readonly maxSessions: number | null
   /** Null when the row has no `reachability`. */
   readonly reachability: Reachability | null
+  readonly shim: PoolShim
   /** The Keepers bound to the pool's endpoint, each once. Null when the row
    *  has no `keeper_sessions`. */
   readonly keepers: readonly string[] | null
+}
+
+/** A machine folder on this host that kept its old shim when the server
+ *  started, with the server's own text for why. */
+export interface ShimNotPlaced {
+  readonly folder: string | null
+  readonly reason: string | null
 }
 
 export interface UnboundKeeper {
@@ -147,6 +163,7 @@ export interface SandboxFleet {
   readonly shim: ShimParity
   readonly guests: readonly MicroVmGuest[]
   readonly pools: readonly SshPool[]
+  readonly shimsNotPlaced: readonly ShimNotPlaced[]
   readonly unbound: readonly UnboundKeeper[]
   readonly docker: readonly DockerKeeper[]
   readonly volumeGc: VolumeGcReport | null
@@ -368,6 +385,24 @@ function decodeReachability(reach: RelayPool['reachability']): Reachability {
   }
 }
 
+function decodePoolShim(probe: RelayPool['shimProbe']): PoolShim {
+  switch (probe.__typename) {
+    case 'SandboxShimProbeAnswered':
+      return { kind: 'answered', parity: decodeShimParity(probe.shimParity) }
+    case 'SandboxShimProbeFailed':
+      return { kind: 'failed', detail: text(probe.detail) }
+    case 'SandboxShimProbeNotAsked':
+      return { kind: 'not_asked' }
+    case '%other':
+      return { kind: 'unknown', raw: probe.__typename }
+    default: {
+      const exhaustive: never = probe
+      const raw = String((exhaustive as { readonly __typename?: unknown }).__typename ?? '')
+      return { kind: 'unknown', raw }
+    }
+  }
+}
+
 function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {
   const outcome = readCode(raw.outcome, VOLUME_GC_OUTCOMES)
   const summary = record(record(raw.answer)?.summary)
@@ -438,6 +473,7 @@ export function decodeSandboxFleetResult(
       let hostStorage: Record<string, unknown> | null
       let rawGuests: readonly RelayGuest[]
       let rawPools: readonly RelayPool[]
+      let rawShimsNotPlaced: FleetSnapshot['sshShimsNotPlaced']
       let rawUnbound: FleetSnapshot['sshUnboundKeepers']
       let rawDocker: FleetSnapshot['dockerKeepers']
       let rawUnobserved: FleetSnapshot['unobservedReasons']
@@ -446,6 +482,7 @@ export function decodeSandboxFleetResult(
         hostStorage = parseOptionalJsonObject(result.hostStorageJson, 'hostStorageJson')
         rawGuests = expectRelayObjectArray(result.microvmGuests, 'microvmGuests')
         rawPools = expectRelayObjectArray(result.sshPools, 'sshPools')
+        rawShimsNotPlaced = expectRelayObjectArray(result.sshShimsNotPlaced, 'sshShimsNotPlaced')
         rawUnbound = expectRelayObjectArray(result.sshUnboundKeepers, 'sshUnboundKeepers')
         rawDocker = expectRelayObjectArray(result.dockerKeepers, 'dockerKeepers')
         rawUnobserved = expectRelayObjectArray(result.unobservedReasons, 'unobservedReasons')
@@ -481,7 +518,12 @@ export function decodeSandboxFleetResult(
             note: text(pool.note),
             maxSessions: asFiniteNumber(pool.maxSessions),
             reachability: decodeReachability(pool.reachability),
+            shim: decodePoolShim(pool.shimProbe),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
+          })),
+          shimsNotPlaced: rawShimsNotPlaced.map((row) => ({
+            folder: text(row.folder),
+            reason: text(row.reason),
           })),
           unbound: rawUnbound.map((row) => ({
             keeper: text(row.keeper),

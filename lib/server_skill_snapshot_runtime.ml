@@ -79,17 +79,11 @@ let apply_commit ~base_path (receipt : Runtime_config_projection.config_commit_r
                ~user_home:Config_dir_resolver.initial_env_home
                ~read_config:(fun () -> observation_input receipt.observation)
            in
-           (match publication with
-            | Workspace_retired -> ()
-            | Published _ | Unchanged _ ->
-              slot.applied_order <- Some receipt.order);
-           let applied =
-             Applied
-               { input_source_revision = receipt.observation.source_revision
-               ; publication
-               }
-           in
-           applied))
+           slot.applied_order <- Some receipt.order;
+           Applied
+             { input_source_revision = receipt.observation.source_revision
+             ; publication
+             }))
     (workspace base_path)
 ;;
 
@@ -141,16 +135,16 @@ let publish_lane_skills ~config exports =
   if exports = [] && not (Skill_catalog_snapshot_service.has_additional_sources ~workspace)
   then Ok ()
   else
-  let* publication = Skill_catalog_snapshot_service.update_additional_sources
+  let* (_ : Skill_catalog_snapshot_service.publication) =
+    Skill_catalog_snapshot_service.update_additional_sources
       ~workspace ~sources:(List.rev sources) in
   let errors = List.rev invalid @
     (Skill_catalog_snapshot_service.additional_source_diagnostics ~workspace
      |> List.map (fun (issue : Skill_catalog_snapshot_service.additional_source_diagnostic) ->
        Skill_source_config.source_id_to_string issue.source_id ^ ": " ^ issue.message)) in
-  match publication, errors with
-  | Workspace_retired, _ -> Error "package Skill workspace publication was retired"
-  | (Published _ | Unchanged _), [] -> Ok ()
-  | (Published _ | Unchanged _), _ -> Error (String.concat "; " errors)
+  match errors with
+  | [] -> Ok ()
+  | _ :: _ -> Error (String.concat "; " errors)
 ;;
 
 let boot_notice ~runtime_config_path ~source_text =

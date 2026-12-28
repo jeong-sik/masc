@@ -29,31 +29,34 @@ let read_24h_tool_series ~now ~base_path =
   | Ok window -> Tool_metrics_store.read_series ~masc_root ~window ~max_callers:None ()
 ;;
 
+let shim_parity shim =
+  match shim, Source_identity.current with
+  | Source_identity.Declared shim_id, Some srv_id ->
+    if Source_identity.equal shim_id srv_id
+    then Shim_matched { build_identity = Source_identity.to_string shim_id }
+    else
+      Shim_mismatch
+        { shim = Source_identity.to_string shim_id
+        ; server = Some (Source_identity.to_string srv_id)
+        }
+  | Source_identity.Declared shim_id, None ->
+    Shim_mismatch { shim = Source_identity.to_string shim_id; server = None }
+  | Source_identity.Undeclared, _ -> Shim_undeclared
+  | Source_identity.Several ids, srv_opt ->
+    let shim_desc =
+      ids |> List.map Source_identity.to_string |> String.concat ","
+    in
+    Shim_mismatch
+      { shim = shim_desc
+      ; server = Option.map Source_identity.to_string srv_opt
+      }
+;;
+
 let check_shim_parity ~base_path =
   let dir = Config_dir_resolver.microvm_shim_dir ~base_path in
   match Keeper_sandbox_microvm.inspect_shim ~dir with
   | Error msg -> Shim_unavailable msg
-  | Ok inspection ->
-    (match inspection.source, Source_identity.current with
-     | Source_identity.Declared shim_id, Some srv_id ->
-       if Source_identity.equal shim_id srv_id
-       then Shim_matched { build_identity = Source_identity.to_string shim_id }
-       else
-         Shim_mismatch
-           { shim = Source_identity.to_string shim_id
-           ; server = Some (Source_identity.to_string srv_id)
-           }
-     | Source_identity.Declared shim_id, None ->
-       Shim_mismatch { shim = Source_identity.to_string shim_id; server = None }
-     | Source_identity.Undeclared, _ -> Shim_undeclared
-     | Source_identity.Several ids, srv_opt ->
-       let shim_desc =
-         ids |> List.map Source_identity.to_string |> String.concat ","
-       in
-       Shim_mismatch
-         { shim = shim_desc
-         ; server = Option.map Source_identity.to_string srv_opt
-         })
+  | Ok inspection -> shim_parity inspection.source
 ;;
 
 let socket_status_of_path ~host_socket =
@@ -75,7 +78,12 @@ let shim_probe_of_remote (report : Keeper_sandbox_remote.probe_report) =
   match report with
   | Keeper_sandbox_remote.Probe_not_asked -> Spr_not_asked
   | Keeper_sandbox_remote.Probe_answered
-      { major; capabilities; release; observed_at; boot } ->
+      { major; capabilities; release; source_identity; observed_at; boot } ->
+      let named =
+        match source_identity with
+        | Some identity -> Source_identity.Declared identity
+        | None -> Source_identity.Undeclared
+      in
       let boot_change =
         match boot.change with
         | Keeper_sandbox_remote.Boot_unreported -> Bc_unreported
@@ -89,9 +97,22 @@ let shim_probe_of_remote (report : Keeper_sandbox_remote.probe_report) =
         ; capabilities
         ; observed_at_unix = observed_at
         ; boot_change
+        ; shim_parity = shim_parity named
         }
   | Keeper_sandbox_remote.Probe_failed { at; detail } ->
       Spr_failed { at_unix = at; detail }
+
+let ssh_shims_not_placed ~base_path =
+  Keeper_ssh_machine_shims.placements ~base_path
+  |> List.filter_map (fun (placement : Keeper_ssh_machine_shims.placement) ->
+    match placement.outcome with
+    | Keeper_ssh_machine_shims.Already_own | Keeper_ssh_machine_shims.Placed -> None
+    | Keeper_ssh_machine_shims.Kept kept ->
+      Some
+        { snp_folder = placement.folder
+        ; snp_reason = Keeper_ssh_machine_shims.kept_to_string kept
+        })
+;;
 
 let dispatch_of_remote = function
   | None -> None
@@ -436,6 +457,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?
   ; fs_shim_parity = shim_parity
   ; fs_microvm_guests = microvm_list
   ; fs_ssh_pools = ssh_pools
+  ; fs_ssh_shims_not_placed = ssh_shims_not_placed ~base_path
   ; fs_ssh_unbound_keepers = ssh_unbound_keepers
   ; fs_docker_keepers = docker_list
   ; fs_volume_gc_report_json = volume_gc_report

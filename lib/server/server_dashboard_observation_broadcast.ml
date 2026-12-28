@@ -106,56 +106,45 @@ module Changes = Server_workspace_invalidation.Make (struct
   let compare = Stdlib.compare
 end)
 
-let install ~state ~sw ~mono_clock =
-  let ready, resolve_ready = Eio.Promise.create () in
-  let initial = ref true in
-  Server_observation_refresh.install_scoped ~state ~sw
-    ~install:(fun ~scope ~sw ~is_current ->
-      let base_path = scope.Mcp_server.config.base_path in
-      let publish payload =
-        if is_current () then (
-          if payload.Sse_event.Types.topic = `Activity then
-            Public_activity_window.invalidate ~base_path;
-          if is_current () then
-            Workspace_dataset_event.announce_dashboard_observation
-              ~scope:payload.scope payload.topic)
-      in
-      let enqueue = Changes.start ~sw ~mono_clock ~name:"dashboard observations"
-          ~publish:(function
-        | Commit.Process topic -> publish { Sse_event.Types.topic; scope = `Workspace }
-        | Commit.Workspace { base_path = written_owner; payload } ->
-            (* A writer may use a symlink or a relative spelling. Resolving
-               that owner is deferred until this switch-owned publication;
-               it must not suspend an already-committed store mutation. *)
-            if is_current () && Fs_compat.same_path written_owner base_path
-            then publish payload)
-      in
-      let unsubscribe_commits = Commit.subscribe enqueue in
-      let unsubscribe_metrics = Tool_metrics.subscribe_written
-          (fun () -> enqueue (Commit.Process `Tool_metrics)) in
-      let unsubscribe_activity = Activity_graph.subscribe_written (fun ~base_path ->
-        enqueue (Commit.Workspace {
-          base_path; payload = observation `Workspace `Activity })) in
-      (* The list of provider accounts and the list of Keepers a person made
-         are that person's own, so every such list in the workspace reads
-         itself again (RFC a-notice-names-the-read-that-changed 3.7). *)
-      let unsubscribe_accounts = Provider_accounts_view.subscribe_changed
-          (fun () -> enqueue (Commit.Process `Provider_accounts)) in
-      let unsubscribe_personal_keepers = Personal_keepers_view.subscribe_changed
-          (fun () -> enqueue (Commit.Process `Personal_keepers)) in
-      Eio.Switch.on_release sw (fun () ->
-        unsubscribe_commits ();
-        unsubscribe_metrics ();
-        unsubscribe_activity ();
-        unsubscribe_accounts ();
-        unsubscribe_personal_keepers ());
-      Input.subscribe ~sw ~base_path
-        ~observer_instance_id:(Server_observer_scope.instance_id scope)
-        (fun input ->
-          List.iter (fun payload -> enqueue (Commit.Workspace { base_path; payload }))
-            (observations input));
-      if !initial && is_current () then (
-        initial := false;
-        Eio.Promise.resolve resolve_ready ()));
-  Eio.Promise.await ready
+let install ~(config : Workspace.config) ~sw ~mono_clock =
+  let base_path = config.base_path in
+  let publish payload =
+    if payload.Sse_event.Types.topic = `Activity then
+      Public_activity_window.invalidate ~base_path;
+    Workspace_dataset_event.announce_dashboard_observation
+      ~scope:payload.scope payload.topic
+  in
+  let enqueue = Changes.start ~sw ~mono_clock ~name:"dashboard observations"
+      ~publish:(function
+    | Commit.Process topic -> publish { Sse_event.Types.topic; scope = `Workspace }
+    | Commit.Workspace { base_path = written_owner; payload } ->
+        (* A writer may use a symlink or a relative spelling. Resolving
+           that owner is deferred until this switch-owned publication;
+           it must not suspend an already-committed store mutation. *)
+        if Fs_compat.same_path written_owner base_path
+        then publish payload)
+  in
+  let unsubscribe_commits = Commit.subscribe enqueue in
+  let unsubscribe_metrics = Tool_metrics.subscribe_written
+      (fun () -> enqueue (Commit.Process `Tool_metrics)) in
+  let unsubscribe_activity = Activity_graph.subscribe_written (fun ~base_path ->
+    enqueue (Commit.Workspace {
+      base_path; payload = observation `Workspace `Activity })) in
+  (* The list of provider accounts and the list of Keepers a person made
+     are that person's own, so every such list in the workspace reads
+     itself again (RFC a-notice-names-the-read-that-changed 3.7). *)
+  let unsubscribe_accounts = Provider_accounts_view.subscribe_changed
+      (fun () -> enqueue (Commit.Process `Provider_accounts)) in
+  let unsubscribe_personal_keepers = Personal_keepers_view.subscribe_changed
+      (fun () -> enqueue (Commit.Process `Personal_keepers)) in
+  Eio.Switch.on_release sw (fun () ->
+    unsubscribe_commits ();
+    unsubscribe_metrics ();
+    unsubscribe_activity ();
+    unsubscribe_accounts ();
+    unsubscribe_personal_keepers ());
+  Input.subscribe ~sw ~base_path
+    (fun input ->
+      List.iter (fun payload -> enqueue (Commit.Workspace { base_path; payload }))
+        (observations input))
 ;;

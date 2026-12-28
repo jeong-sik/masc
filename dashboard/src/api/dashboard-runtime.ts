@@ -32,7 +32,6 @@ export type RuntimeConfigCommit = {
 
 export type CommittedRuntimeSkillApplication =
   | { state: 'invalid_workspace' }
-  | { state: 'workspace_retired'; input_source_revision: string }
   | { state: 'superseded'; commit_order: string; applied_order: string }
   | {
       state: 'published' | 'unchanged'
@@ -157,13 +156,6 @@ function decodeCommittedRuntimeSkillApplication(
   const state = asString(raw.state)
   if (state === 'invalid_workspace') {
     return hasExactKeys(raw, ['state']) ? { state } : undefined
-  }
-  if (state === 'workspace_retired') {
-    if (!hasExactKeys(raw, ['state', 'input_source_revision'])) return undefined
-    const inputSourceRevision = asString(raw.input_source_revision)
-    return inputSourceRevision === commit.source_revision
-      ? { state, input_source_revision: inputSourceRevision }
-      : undefined
   }
   if (state === 'superseded') {
     if (!hasExactKeys(raw, ['state', 'commit_order', 'applied_order'])) return undefined

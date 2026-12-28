@@ -1,0 +1,13 @@
+; The grammar of the shim's config file and what it refuses. A library of its
+; own because two programs read that file: the shim, for every request, and the
+; server, before it gives a machine a new shim. It links nothing of the shim's
+; process supervision, and scripts/build-shim-static.sh copies it into its
+; scratch project like the other libraries the shim links.
+
+(include_subdirs no)
+
+(library
+ (name exec_shim_config)
+ (public_name masc.exec_shim_config)
+ (modules exec_shim_config)
+ (libraries masc.exec_ssh_protocol))

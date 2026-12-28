@@ -25,15 +25,6 @@ let read config ?(query = request) ~now kept =
 let json snapshot = Model_inference_metrics.to_json snapshot.Stream.aggregate
 let count snapshot = json snapshot |> member "total_entries" |> to_int
 
-let event topic =
-  let payload = { Sse_event.Types.topic; scope = `Workspace } in
-  let fields = Sse_event.dashboard_observation_changed_payload_to_json payload |> to_assoc in
-  { Masc.Sse.ext_frame = "";
-    ext_payload = `Assoc (["type", `String Masc.Workspace_dataset_event.event_type;
-      "dataset", `String "dashboard_observation"] @ fields);
-    ext_event_id = 1;
-    ext_about = Masc.Sse.About.Workspace }
-
 let test_cold_and_subsequent_direct_reads () = with_workspace (fun config ->
   let now = Unix.gettimeofday () in
   append config (row ~id:"first" ~at:(now -. 20.));
@@ -103,7 +94,8 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
   let owed = ref false in
   Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
-      ~callback:(fun event -> if Stream.is_invalidation event then owed := true) ();
+      ~callback:(fun event ->
+        if Server_change_stream.concerns ~topics:Stream.topics event then owed := true) ();
     let kept, initial = read config ~now Kept.empty in
     append config (row ~id:"after-first-read" ~at:now);
     Masc.Workspace_dataset_event.announce_dashboard_observation
@@ -234,7 +226,7 @@ let test_observe_cost_24h_preserves_cached_cost_on_transient_failure () =
     Alcotest.(check bool) "recovery clears read_failed" false recovered.read_failed;
     Alcotest.(check (option (float 0.001))) "recovery returns live cost" (Some 2.5) recovered.cost_usd)
 
-let test_typed_query_and_invalidation () =
+let test_query_bounds () =
   let parse target = Stream.request (Httpun.Request.create `GET target) in
   Alcotest.(check bool) "zero/negative windows refused" true
     (Result.is_error (parse "/?window=0") && Result.is_error (parse "/?window=-1"));
@@ -257,9 +249,7 @@ let test_typed_query_and_invalidation () =
    | Error msg ->
      Alcotest.(check string) "a refused bucket width names no query parameter"
        "bucket width must be a non-negative number of minutes" msg
-   | Ok _ -> Alcotest.fail "a negative bucket width must be refused");
-  Alcotest.(check bool) "model input wakes model query" true (Stream.is_invalidation (event `Model_metrics));
-  Alcotest.(check bool) "unrelated input does no aggregate work" false (Stream.is_invalidation (event `Logs))
+   | Ok _ -> Alcotest.fail "a negative bucket width must be refused")
 
 let with_read_pool env ~domain_count f =
   Eio.Switch.run (fun sw ->
@@ -685,4 +675,4 @@ let () = Alcotest.run "Native model metrics query"
       test_runtime_history_is_answered_on_the_pool;
     eio_env_test "a stream frame is written once, on the pool"
       test_a_stream_frame_is_written_once_on_the_pool;
-    Alcotest.test_case "typed query and invalidation" `Quick test_typed_query_and_invalidation]]
+    Alcotest.test_case "the bounds of a query" `Quick test_query_bounds]]

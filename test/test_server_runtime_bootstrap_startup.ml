@@ -47,7 +47,7 @@ let test_keeper_msg_startup_recovery_settles_disk_only_running_request () =
     |> Yojson.Safe.to_string
     |> Fs_compat.save_file active_path;
     let report =
-      Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup
+      Server_bootstrap_maintenance.recover_keeper_msg_requests
         ~base_path
     in
     Alcotest.(check int) "startup closed one run" 1 report.cut_off;
@@ -97,24 +97,6 @@ let test_otel_exporter_setup_failure_is_soft () =
   Alcotest.(check bool) "exporter inactive after failure" false
     (Otel_spans.is_exporter_active ());
   Otel_spans.shutdown ~enabled:true ()
-
-let test_otel_exporter_setup_does_not_block_maintenance_wiring () =
-  Eio.Switch.run @@ fun sw ->
-  let started, resolve_started = Eio.Promise.create () in
-  let release, resolve_release = Eio.Promise.create () in
-  let returned = ref false in
-  Server_bootstrap_maintenance.Otel_for_testing.start_exporter_background
-    ~sw
-    (fun () ->
-      Eio.Promise.resolve resolve_started ();
-      Eio.Promise.await release);
-  returned := true;
-  Eio.Promise.await started;
-  Alcotest.(check bool)
-    "maintenance wiring returns while exporter setup is blocked"
-    true
-    !returned;
-  Eio.Promise.resolve resolve_release ()
 
 let test_retention_failure_does_not_fail_owner () =
   let previous = Server_startup_state.snapshot () in
@@ -240,7 +222,7 @@ let test_autoboot_failure_classification_is_typed_and_exhaustive () =
           (Keeper_lane.Fork_failed (Failure "transient")) )
     ]
 
-let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
+let test_autoboot_retry_loop_stops_on_permanent_failure_or_a_start () =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
     (* 1. Transient round 1 followed by permanent refusal on round 2 exits at round 2. *)
@@ -252,7 +234,6 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
         ~clock
         ~retry_interval_s:0.001
         ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> true)
         ~attempt:(fun round ->
           incr attempts;
           if round = 1
@@ -269,28 +250,7 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
     (match !stopped with
      | Some (2, Server_bootstrap_loops.Boot_excluded Keeper_runtime.Paused) -> ()
      | _ -> Alcotest.fail "expected permanent stop on round 2 with Boot_excluded Paused");
-    (* 2. Superseded workspace scope stops retries without another boot attempt. *)
-    let scope_current = ref true in
-    let scope_attempts = ref 0 in
-    let scope_stopped = ref None in
-    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
-      Server_bootstrap_loops.For_testing.run_autoboot_retry_loop
-        ~clock
-        ~retry_interval_s:0.001
-        ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> !scope_current)
-        ~attempt:(fun _round ->
-          incr scope_attempts;
-          scope_current := false;
-          Server_bootstrap_loops.Boot_retryable_failure)
-        ~on_stop:(fun round reason -> scope_stopped := Some (round, reason))
-        ~on_registered:(fun _ -> Alcotest.fail "superseded scope must not register")
-        ());
-    Alcotest.(check int) "superseded scope halts after first round" 1 !scope_attempts;
-    (match !scope_stopped with
-     | Some (2, Server_bootstrap_loops.Boot_workspace_superseded) -> ()
-     | _ -> Alcotest.fail "expected Boot_workspace_superseded on round 2");
-    (* 3. Transient failure that recovers on round 2 reports registration and exits. *)
+    (* 2. Transient failure that recovers on round 2 reports registration and exits. *)
     let recover_attempts = ref 0 in
     let recovered = ref None in
     Eio.Time.with_timeout_exn clock 5.0 (fun () ->
@@ -298,7 +258,6 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
         ~clock
         ~retry_interval_s:0.001
         ~is_registered:(fun () -> false)
-        ~is_scope_current:(fun () -> true)
         ~attempt:(fun round ->
           incr recover_attempts;
           if round = 1
@@ -444,8 +403,6 @@ let suites =
   [ ( "startup"
     , [ Alcotest.test_case "otel exporter setup failure is soft" `Quick
             test_otel_exporter_setup_failure_is_soft
-      ; Alcotest.test_case "otel exporter setup is background" `Quick
-            test_otel_exporter_setup_does_not_block_maintenance_wiring
       ; Alcotest.test_case "retention failure is isolated"
             `Quick test_retention_failure_does_not_fail_owner
       ; Alcotest.test_case "a failed start task degrades a ready server" `Quick
@@ -472,6 +429,6 @@ let suites =
       ; Alcotest.test_case
             "autoboot retry loop stops on permanent failure and scope change"
             `Quick
-            test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change
+            test_autoboot_retry_loop_stops_on_permanent_failure_or_a_start
       ] )
   ]

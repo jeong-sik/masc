@@ -1020,10 +1020,6 @@ describe('runtime.toml raw config API', () => {
       skills: { state: 'superseded', commit_order: '6', applied_order: '9' },
     },
     {
-      label: 'retired source revision',
-      skills: { state: 'workspace_retired', input_source_revision: null },
-    },
-    {
       label: 'open config state',
       skills: {
         state: 'published',

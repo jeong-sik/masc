@@ -740,7 +740,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     startup_config_resolution ~base_path |> Config_dir_resolver.to_json
   in
   let config = Mcp_server.workspace_config state in
-  Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
+  Server_dashboard_observation_broadcast.install ~config ~sw ~mono_clock;
   Server_provider_rest_broadcast.install ~sw ~clock ~config
     ~tell_operator:Server_runtime_alerts.tell_operator;
   Option.iter
@@ -749,7 +749,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
         ~tell_operator:Server_accounts_stopped.tell_operator)
     (Runtime_account_access.current_multi_account_zone ());
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
-  Runtime_metrics_history.install ~sw ~clock ~config;
+  Server_runtime_metrics_broadcast.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
@@ -1034,7 +1034,7 @@ let initialize_owner_state_blocking
      A failed read/restore is an initialization error, as for the other
      authoritative stores; it cannot publish a ready owner. *)
   let recovery =
-    Server_bootstrap_maintenance.recover_keeper_config_journal_on_startup ~base_path
+    Server_boot_configuration.recover_keeper_config_journal ~base_path
   in
   (match recovery.Keeper_config_journal.outcome with
    | No_journal | Recovered_rolled_back _ -> ()
@@ -1156,10 +1156,10 @@ let initialize_owner_state_blocking
   (* A multi-account installation runs the Keepers its authorization log
      names, so its boot makes no Keeper definition (RFC
      a-persons-keeper-runs-on-the-engine, S1). *)
-  let fresh_root = Server_bootstrap_maintenance.Refilled in
+  let fresh_root = Server_boot_configuration.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
   let state, t1, failed_operations, prepared_keeper_persistence, budget =
-    match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
+    match Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
   (* Keep constructor configuration reads, runtime publication and owner
      inventory preparation in one journal-free observation interval. No
@@ -1215,8 +1215,6 @@ let initialize_owner_state_blocking
      Log.Server.error
        "Skill snapshot workspace rejected at boot: %s"
        (Server_skill_snapshot_runtime.error_to_string error)
-   | Ok Workspace_retired ->
-     Log.Server.warn "Skill snapshot workspace retired during boot publication"
    | Ok (Published _ | Unchanged _) ->
      (* The publication logged the config state it published, naming the reason
         and the runtime.toml path when the [skills] table was rejected. *)
@@ -1335,7 +1333,8 @@ let initialize_owner_state_blocking
       ~read:budget.Domain_budget.read_pool
   in
   install_domain_pool_references ~read:read_pool domain_pool;
-  Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock ~state;
+  Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock
+    ~config:(Mcp_server.workspace_config state);
   Systhread_host.start ~minor_heap ();
   (* Owners are registered and shutdown fences restored, but no Keeper loop
      has been claimed or started. Direct operations can now be settled
@@ -1776,7 +1775,8 @@ let start_post_ready_owner_lanes
   Server_runtime_startup_maintenance.report_unknown_typesafeai_exclusions
     ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_runtime_startup_maintenance.report_unarmed_typesafeai_destinations ();
-  Server_bootstrap_loops.start_background_maintenance ~sw ~clock ~net ~env state
+  Server_bootstrap_maintenance.start ~sw ~clock ~net ~env
+    ~config:(Mcp_server.workspace_config state)
 
 let install_keeper_gate_persistence state =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -2087,9 +2087,7 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";
-          ignore
-            (start_post_ready_owner_lanes ~sw ~clock ~net ~env ~access ~failed_operations state
-             : string * string);
+          start_post_ready_owner_lanes ~sw ~clock ~net ~env ~access ~failed_operations state;
           boot_stage "post_ready_lanes.end")
       ; discord_gateway = (fun () ->
           boot_stage "discord_gateway.begin";

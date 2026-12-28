@@ -181,9 +181,8 @@ type http_error =
       { message : string
       ; kind : network_error_kind
       }
-  (* Only the connection functions ([resolve_origin], [make_connection] and the
-     exact-output measurement transport's pair) build this, before dispatch
-     (RFC #52028 §2.3). *)
+  (* Only the connection functions of [Http_connection] build this, before
+     dispatch (RFC #52028 §2.3). *)
   | Connect_failed of
       { message : string
       ; kind : network_error_kind

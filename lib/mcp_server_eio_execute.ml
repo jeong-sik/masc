@@ -95,7 +95,6 @@ let refusal_before_arguments
 let execute_tool_eio
       ~sw
       ~clock
-      ~(workspace_scope : Mcp_server.workspace_scope)
       ?(profile = Mcp_server_eio_tool_profile.Full)
       ?mcp_session_id
       ?invocation_ref
@@ -113,7 +112,7 @@ let execute_tool_eio
   Eio_context.set_clock clock;
   (* Otel_metric_store: count every inbound tool call *)
   Otel_metric_store.record_request ();
-  let config = workspace_scope.config in
+  let config = Mcp_server.workspace_config state in
   (* Fix 3: Cache workspace_initialized to avoid repeated stat syscalls. *)
   let workspace_init_cached = Workspace.is_initialized config in
   (* Fix 4: Check resolved-name cache for fast identity resolution.

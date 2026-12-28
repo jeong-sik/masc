@@ -318,9 +318,9 @@ let respond_direct_requests ~direct_request_index ~credential_request state requ
     | Some { caller; state } ->
       fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
   in
-  let scope = Mcp_server.workspace_scope state in
+  let config = Mcp_server.workspace_config state in
   let read ~sender ~before ~limit =
-    Direct_request_index.read direct_request_index ~state ~scope ~receiver ~sender ~before ~limit
+    Direct_request_index.read direct_request_index ~config ~receiver ~sender ~before ~limit
   in
   let respond ?status body =
     Server_no_store.json_with_cors ?status request reqd body

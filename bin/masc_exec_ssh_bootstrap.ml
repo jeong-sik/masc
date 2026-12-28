@@ -688,10 +688,7 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
           ; as_root privilege [ "chmod 0755 \"$shim_temp\"" ]
           ; as_root privilege [ "mv -f \"$shim_temp\" /usr/local/bin/masc-exec-shim" ]
           ; as_root privilege [ "mv -f \"$config_temp\" /etc/masc-exec-shim.conf" ]
-          ; as_root privilege [ "install -d -m 0755 /usr/local/share/masc" ]
-          ; "probe=$(masc-exec-shim --probe)"
-          ; "printf '%s\\n' \"$probe\" | "
-            ^ as_root privilege [ "tee /usr/local/share/masc/exec-shim.version >/dev/null" ]
+          ; "masc-exec-shim --probe >/dev/null"
           ]
       in
       let* install = pinned_ssh ssh command in
@@ -745,9 +742,7 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
             ^ shell_quote layout.active_shim_link
           ; "rm -f " ^ shell_quote remote_temp
           ; "mv -f \"$config_temp\" " ^ shell_quote layout.shim_conf_path
-          ; "probe=$(" ^ shell_quote layout.active_shim_link ^ " --probe)"
-          ; "printf '%s\\n' \"$probe\" > "
-            ^ shell_quote (Filename.concat layout.shim_conf_dir "exec-shim.version")
+          ; shell_quote layout.active_shim_link ^ " --probe >/dev/null"
           ]
       in
       let* install = pinned_ssh ssh command in

@@ -1,5 +1,5 @@
 module Live = Server_routes_http_routes_lane_addons
-module Scope = Server_observer_scope
+module Instance = Server_observer_instance
 module Response = Server_sse_response
 
 let path = "/api/v1/machines/stream"
@@ -20,8 +20,6 @@ let invalidates ~machine (event : Sse.external_event) =
        | Error _ -> false)
   | `Assoc _ | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false
 
-let unavailable = Sse_wire.format_event_yojson ~event_type:"unavailable" (`Assoc [])
-
 (* The viewer is told what the read refused with, not only that it did. A
    screen that cannot be shown for a reason it can name (a worker whose output
    this server cannot read, a missing screen reference) would otherwise look
@@ -35,96 +33,61 @@ type sent_sample =
   | No_machine
   | Frame of Live.since
 
-let multi_account_caller_active (caller : Auth_gate.authenticated) =
-  Server_auth_context.multi_account_binding_active ~permission caller.Auth_gate.binding
-
-let serve ~sw ~clock ~state ~owner ~machine ~may_read reqd =
-  let config = Scope.stream_config owner in
-  let caller_opt = Server_auth_context.current () in
-  let current () =
-    Option.exists (fun active -> active == state) (Server_auth.current_server_state ())
-    && Scope.stream_is_current owner
-  in
-  let authorized () =
-    current ()
-    &&
-    match caller_opt with
-    | Some { Server_auth_context.caller; state = _ } ->
-      multi_account_caller_active caller && current ()
-    | None -> false
-  in
-  let headers = Scope.private_response_headers ~instance:(Scope.stream_instance owner) in
+(* The response judges the viewer's access again before each frame and each
+   keepalive ({!Server_sse_response}), so the loop below never asks. *)
+let serve ~sw ~clock ~config ~machine ~may_read reqd =
+  let headers = Instance.private_response_headers () in
   let response = Response.respond ~sw ~clock ~flush_headers_immediately:true
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       reqd (Httpun.Response.create ~headers `OK) in
   let id = "machine-stream-" ^ string_of_int (Sse.fresh_client_id ()) in
   Response.serve ~sw ~release:(fun () -> Sse.unsubscribe_external id) response (fun () ->
-    let wake = Eio.Stream.create 1 in
-    let wake_mu = Stdlib.Mutex.create () in
+    let changes = Change_signal.create () in
     let callback event =
-      if invalidates ~machine event then
-        Stdlib.Mutex.protect wake_mu (fun () ->
-          if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
+      if invalidates ~machine event then Change_signal.announce changes
     in
-    (* Install the wake before sampling, including on a fresh connection. A
-       newer commit during the read or socket flush keeps the wake pending. *)
-    Sse.subscribe_external ~id ~may_read ~callback
-      ~observer_instance_id:(Scope.stream_instance owner) ();
+    (* Subscribe before sampling, including on a fresh connection. A newer
+       commit during the read or socket flush stays announced. *)
+    Sse.subscribe_external ~id ~may_read ~callback ();
     let rec send event sample =
       match Response.send response event with
       | Written -> wait sample
-      | Closed | Stalled -> `Finished
+      | Closed | Stalled -> ()
     and wait previous =
-      Eio.Stream.take wake;
+      Change_signal.await changes;
       deliver previous
     and deliver previous =
-      if not (current ()) then `Retired
-      else
-        let since = match previous with
-          | Frame mark -> Some mark
-          | Initial | Unavailable | No_machine -> None in
-        let next = Live.stream_sample ~config machine ~since in
-        (* Reading/encoding the publication can yield. Scope and credential
-           have to be current at the handoff to the response writer. *)
-        if not (authorized ()) then `Retired
-        else match next with
-          | Ok (Live.Frame { mark; event }) -> send event (Frame mark)
-          | Ok Live.Unchanged -> wait previous
-          | Ok Live.Superseded ->
-              ignore (Eio.Stream.take_nonblocking wake : unit option);
-              deliver previous
-          | Ok (Live.No_machine event) ->
-              if previous = No_machine then wait previous else send event No_machine
-          | Error detail ->
-              (* The reason goes out when the stream becomes unavailable, not
-                 again when its text changes: a missing screen blob names its
-                 content hash, so the text differs on every publication. *)
-              if previous = Unavailable then wait previous
-              else begin
-                Log.Server.warn "machine stream %s has no screen to show: %s"
-                  (Machine_lane.to_wire machine) detail;
-                send (unavailable_because detail) Unavailable
-              end
+      let since = match previous with
+        | Frame mark -> Some mark
+        | Initial | Unavailable | No_machine -> None in
+      match Live.stream_sample ~config machine ~since with
+      | Ok (Live.Frame { mark; event }) -> send event (Frame mark)
+      | Ok Live.Unchanged -> wait previous
+      | Ok Live.Superseded ->
+          Change_signal.clear changes;
+          deliver previous
+      | Ok (Live.No_machine event) ->
+          if previous = No_machine then wait previous else send event No_machine
+      | Error detail ->
+          (* The reason goes out when the stream becomes unavailable, not
+             again when its text changes: a missing screen blob names its
+             content hash, so the text differs on every publication. *)
+          if previous = Unavailable then wait previous
+          else begin
+            Log.Server.warn "machine stream %s has no screen to show: %s"
+              (Machine_lane.to_wire machine) detail;
+            send (unavailable_because detail) Unavailable
+          end
     in
-    let rec await_authorization_loss () =
-      Eio.Time.sleep clock Server_mcp_transport_http_headers.sse_ping_interval_s;
-      if authorized () then await_authorization_loss ()
-    in
-    let retired () =
-      Eio.Fiber.first (fun () -> Scope.await_stream_replaced owner) await_authorization_loss;
-      `Retired
-    in
-    match Eio.Fiber.first (fun () -> deliver Initial) retired with
-    | `Finished -> ()
-    | `Retired -> ignore (Response.send response unavailable))
+    deliver Initial)
 
 let add_routes ~sw ~clock router =
   router |> Server_route.get (Server_route.Token_permission permission) path
     (fun state _actor (request : Httpun.Request.t) reqd ->
-      match Scope.capture_or_admit_stream ~state request with
-      | Error error -> Scope.refuse_stream error reqd
-      | Ok owner ->
-          let config = Scope.stream_config owner in
+      match Instance.admit_if_named request with
+      | Error refusal -> Instance.refuse refusal reqd
+      | Ok () ->
+          let config = Mcp_server.workspace_config state in
           let refuse status detail =
             Server_auth.respond_json_value_with_cors ~status request reqd
               (Server_refusal.json
@@ -142,5 +105,5 @@ let add_routes ~sw ~clock router =
                 (match Server_keeper_event_readers.current () with
                  | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
                  | Some admission ->
-                   serve ~sw ~clock ~state ~owner ~machine
+                   serve ~sw ~clock ~config ~machine
                      ~may_read:(Server_keeper_event_readers.may_read admission) reqd))

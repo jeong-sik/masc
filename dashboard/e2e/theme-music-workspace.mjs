@@ -175,6 +175,24 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   assert.equal(await app.evaluate(({ transport }) => transport.tick), 0)
   await transport('stop').click()
 
+  // The reverse selection ends at the opening bar. Inserting before
+  // that cursor and undoing should restore both selected bars.
+  await dialog.locator('[data-panel=measures]').click()
+  await control('blankBars').fill('2')
+  await action('insertBeforeBar').click()
+  assert.equal(await pick('bar').inputValue(), '1')
+  const leadIn = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), 'gp')))
+  assert.equal(leadIn.masterBars.length, 4)
+  assert.equal(leadIn.tracks.length, 2)
+  for (const track of leadIn.tracks) {
+    const bars = track.staves[0].bars
+    assert(bars[0].isEmpty && bars[1].isEmpty && !bars[2].isEmpty)
+  }
+  await pick('undo').click()
+  assert.equal(await pick('bar').getAttribute('max'), '2')
+  console.info(size, 'GP two-bar lead-in reopened on both tracks and undone in one edit')
+
+  for (const bar of [0, 1]) assert.equal(await cell(0, bar).getAttribute('aria-selected'), 'true')
   await cell(0, 0).press('Control+d')
   assert.equal(await pick('bar').getAttribute('max'), '4')
   if (size === 'desktop') {

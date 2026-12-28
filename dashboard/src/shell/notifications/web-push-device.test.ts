@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { createHash } from 'node:crypto'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activeWorkspaceId, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activeWorkspaceId, authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { browserLocks } from '../../test-support/browser-locks'
-import { pushPermission } from './push'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { pushPermission, showWaitNotification } from './push'
 import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving, type PushDevices } from './web-push-device'
 
 const ENDPOINT = 'https://push.example/send/this-browser'
@@ -101,6 +102,10 @@ function stubPermission(answer: NotificationPermission) {
     static requestPermission = vi.fn(async () => answer)
   })
 }
+
+beforeEach(() => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: browserLocks() })
+})
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'serviceWorker')
@@ -238,11 +243,47 @@ describe('device changes from a panel that was left open', () => {
     const unavailable = await readPanel()
     expect(unavailable.devices).toEqual([other])
     expect(unavailable.browser.kind).toBe('unknown')
+    expect((await stopReceiving(other, unavailable)).ok).toBe(false)
     expect((await receiveOnThisDevice(unavailable)).ok).toBe(false)
     expect((await receiveOnThisDevice(panel())).ok).toBe(false)
     expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
     expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
     expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('matches the saved row again even if a newer registration reuses the endpoint', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => listAnswer([device('new-id', ENDPOINT)]))
+    const result = await stopReceiving(device('b', ENDPOINT), heldPanel())
+    expect(result.ok).toBe(false)
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it.each(['refused', 'missing'])('leaves a subscription being saved by another tab alone with %s locks', async mode => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    const worker = stubWorker(held)
+    const operations = stubServer(() => listAnswer([]))
+    const unavailable = { request: async () => { throw new DOMException('No access', 'SecurityError') } }
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: mode === 'missing' ? undefined : unavailable })
+    await forgetDroppedSubscription()
+    const view = await readPanel()
+    expect(view.browser.kind).toBe('unknown')
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    authSession.value = makeSignedInSession()
+    const shown = vi.fn()
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      constructor() { shown() }
+    })
+    await showWaitNotification({ source: 'asks', path: '/work/inbox/q', title: 'Question', body: 'Which?', pushed: true }, () => true)
+    expect(shown).toHaveBeenCalledOnce()
+    worker.pushManager.getSubscription.mockResolvedValue(null)
+    stubPermission('granted')
+    expect((await receiveOnThisDevice(panel())).ok).toBe(false)
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery', 'WebPushDeviceListQuery'])
   })
 
   it('keeps the registration and save together when another tab checks dropped subscriptions', async () => {
@@ -311,11 +352,11 @@ describe('device changes from a panel that was left open', () => {
   it('stops before the server delete when the session changes while unsubscribing', async () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
-    const operations = stubServer(() => listAnswer([]))
+    const operations = stubServer(() => listAnswer([device('b', ENDPOINT)]))
     held.unsubscribe.mockImplementationOnce(async () => { bumpSessionEpoch(); return true })
     expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
     expect(held.unsubscribe).toHaveBeenCalledOnce()
-    expect(operations).toEqual([])
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
   })
 })
 
@@ -412,19 +453,23 @@ describe('the button', () => {
   it('stops this browser here and on the server', async () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
-    const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
+    const operations = stubServer(op => op.name === 'WebPushDeviceListQuery' ? listAnswer([device('b', ENDPOINT)])
+      : { body: { data: { deleteWebPushSubscription: true } } })
     expect(await stopReceiving(device('b', ENDPOINT), heldPanel())).toEqual({ ok: true, value: true })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
-    expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } }])
+    expect(operations).toEqual([
+      { name: 'WebPushDeviceListQuery', variables: {} },
+      { name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } },
+    ])
   })
 
   it('keeps the server listing this browser while the browser keeps its subscription', async () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     held.unsubscribe.mockRejectedValueOnce(new Error('the push service is unreachable'))
     stubWorker(held)
-    const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
+    const operations = stubServer(() => listAnswer([device('b', ENDPOINT)]))
     expect(await stopReceiving(device('b', ENDPOINT), heldPanel())).toEqual({ ok: false, error: 'the push service is unreachable' })
-    expect(operations).toEqual([])
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
   })
 
   it('removes another browser on the server and keeps this one subscribed', async () => {

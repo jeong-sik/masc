@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { h } from '../../lib/html'
+import { browserLocks } from '../../test-support/browser-locks'
 import { PushDevicesSection } from './push-devices'
 
 const json = (status: number, body: unknown) =>
@@ -17,6 +18,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
   let container: HTMLElement
 
   beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: browserLocks() })
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -25,6 +27,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
     render(null, { container })
     container.remove()
     Reflect.deleteProperty(navigator, 'serviceWorker')
+    Reflect.deleteProperty(navigator, 'locks')
     vi.unstubAllGlobals()
     resetRelayEnvironmentForTest()
     resetAuthStateForTests()
@@ -52,6 +55,18 @@ describe('the panel part about receiving with the dashboard closed', () => {
     const rows = container.querySelectorAll('[data-testid="push-device"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain('fcm.googleapis.com')
+  })
+
+  it('shows the server list without offering deletion if the local browser cannot identify itself', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true, value: { getRegistration: async () => { throw new DOMException('locked', 'SecurityError') } },
+    })
+    await show(json(200, { data: { webPushKey: 'key', webPushSubscriptions: devices } }))
+    expect(container.querySelector('[data-testid="push-devices-receive"]')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="push-device"] button')?.disabled).toBe(true)
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
   })
 
   it('removes devices from the previous session before the next account finishes loading', async () => {

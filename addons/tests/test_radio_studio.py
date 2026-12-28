@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 import sys
-import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 import test_radio_receiver_version as receiver
+from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from models import SegmentKind
 from studio_stream import IN_USE, NOT_LIVE
 

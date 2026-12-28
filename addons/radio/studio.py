@@ -7,9 +7,8 @@ from types import MappingProxyType
 from typing import TypeGuard
 
 from aiohttp import web
-
 from models import slug
-from receiver_version import STUDIO_PATH as STUDIO_PATH
+from receiver_version import STUDIO_PATH
 from studio_stream import Programme, Studios
 
 # These files are deliberately outside site_routes.STATIC_FILES. The public

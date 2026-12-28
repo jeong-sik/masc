@@ -1,5 +1,6 @@
 // Launched by radio_studio_browser.py. Only the disposable station is reachable.
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
 const path = require("node:path");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
 const { chromium } = dashboard("playwright");
@@ -62,24 +63,27 @@ async function clip(page) {
   await page.waitForSelector("#save:visible", { timeout: 25000 });
   const data = await page.evaluate(async () => {
     const url = document.getElementById("save").href;
-    const file = await (await fetch(url)).blob();
     const video = document.createElement("video");
     video.muted = true;
     video.src = url;
     document.body.append(video);
     await video.play();
     const stream = video.captureStream();
-    const frame = () => new Promise(resolve => video.requestVideoFrameCallback((_, meta) => {
-      const copy = document.createElement("canvas");
-      copy.width = 160;
-      copy.height = 90;
-      copy.getContext("2d").drawImage(video, 0, 0, copy.width, copy.height);
-      resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL() });
-    }));
+    const frame = () => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("No decoded video frame")), 5000);
+      video.requestVideoFrameCallback((_, meta) => {
+        clearTimeout(timeout);
+        const copy = document.createElement("canvas");
+        copy.width = 160;
+        copy.height = 90;
+        copy.getContext("2d").drawImage(video, 0, 0, copy.width, copy.height);
+        resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL() });
+      });
+    });
     const a = await frame();
     const b = await frame();
     const out = {
-      type: file.type, bytes: file.size, w: video.videoWidth, h: video.videoHeight,
+      w: video.videoWidth, h: video.videoHeight,
       audioTracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length,
       advancing: b.mediaTime > a.mediaTime && b.pixels !== a.pixels,
     };
@@ -92,12 +96,16 @@ async function clip(page) {
   assert.equal(data.videoTracks, 1);
   assert.equal(data.w, 960);
   assert.equal(data.h, 540);
-  assert(data.advancing && data.bytes > 0, JSON.stringify(data));
+  assert(data.advancing, JSON.stringify(data));
   const pending = page.waitForEvent("download");
   await page.click("#save");
   const download = await pending;
   assert.match(download.suggestedFilename(), /^radio-preview\.(mp4|webm)$/);
   assert.equal(await download.failure(), null);
+  data.filename = download.suggestedFilename();
+  data.bytes = (await fs.stat(await download.path())).size;
+  assert(data.bytes > 0);
+  if (screens) await download.saveAs(path.join(screens, data.filename));
   return data;
 }
 
@@ -148,7 +156,6 @@ async function session(browser, width, height) {
     await page.evaluate(() => document.fonts.ready);
     if (width === 1440) report.scenes = await scenes(page);
     await capture(page, width + "-preview");
-    if (width === 1440) report.clip = await clip(page);
     await page.click("#toggle");
     await page.waitForSelector("body[data-sending]");
     assert.equal(await page.textContent("#viewers"), "0");
@@ -214,6 +221,11 @@ async function session(browser, width, height) {
     assert.equal(await receiver.getAttribute("#studio-watch", "aria-pressed"), "false");
     const empty = await read(receiver, "studio-screen");
     assert(empty.every(v => v === 0));
+    if (width === 1440) {
+      await page.bringToFront();
+      await page.waitForSelector("#record:enabled");
+      report.clip = await clip(page);
+    }
     assert.equal(await receiver.evaluate(() => window.deviceRequests), 0);
     if (!page.isClosed()) assert.equal(await page.evaluate(() => window.deviceRequests), 0);
     assert.deepEqual(writes, []);
@@ -234,9 +246,12 @@ async function session(browser, width, height) {
 async function run() {
   const browser = await chromium.launch();
   try {
-    await session(browser, 1440, 960);
-    await session(browser, 390, 844);
-    await session(browser, 320, 568);
+    const failures = [];
+    for (const [width, height] of [[1440, 960], [390, 844], [320, 568]]) {
+      try { await session(browser, width, height); }
+      catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw new AggregateError(failures, "Studio scenarios failed");
   } finally {
     await browser.close();
   }

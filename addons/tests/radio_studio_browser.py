@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 from pathlib import Path
 
-from test_radio_web import MultiChannelWebReceiverTests
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
 from models import SegmentKind
+from test_radio_web import MultiChannelWebReceiverTests
 
 
 async def exercise(screens: Path | None) -> None:

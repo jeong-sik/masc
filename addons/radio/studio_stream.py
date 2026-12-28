@@ -7,12 +7,12 @@ without keeping the sender, the station clock or any other viewer waiting.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
 import logging
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from aiohttp import web, WSMsgType
+from aiohttp import WSMsgType, web
 
 LOG = logging.getLogger("radio.studio")
 # One 960 x 540 JPEG. No file upload, soundtrack or queue of pictures.

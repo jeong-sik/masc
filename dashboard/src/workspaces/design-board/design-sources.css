@@ -1,0 +1,104 @@
+.db-ancestors .db-source-button {
+  color: var(--db-ink);
+  border-radius: var(--radius-md);
+  background: var(--db-soft);
+  padding-inline: var(--sp-3);
+}
+
+.db-source-overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: var(--sp-4);
+  background: var(--dialog-overlay-bg);
+}
+
+.db-source-panel {
+  width: min(100%, 34rem);
+  max-height: 100%;
+  padding: clamp(var(--sp-4), 4vw, var(--sp-6));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  background: var(--dialog-panel-bg);
+  color: var(--fg-1);
+  border: 1px solid var(--dialog-panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  font-size: var(--fs-14);
+}
+
+.db-source-panel header,
+.db-source-field,
+.db-source-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.db-source-panel h2 {
+  margin: 0;
+  font-size: var(--fs-20);
+}
+
+.db-source-panel p {
+  margin-block: var(--sp-2);
+  color: var(--fg-2);
+}
+
+.db-source-panel [role="alert"] {
+  color: var(--err);
+}
+
+.db-source-field {
+  margin-block: var(--sp-4);
+}
+
+.db-source-field label {
+  font-weight: 650;
+}
+
+.db-source-field a,
+.db-source-panel [role="alert"] button {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.db-source-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  font-size: var(--fs-16);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+}
+
+.db-source-panel button {
+  min-height: 42px;
+  padding-inline: var(--sp-3);
+  color: var(--fg-1);
+  background: var(--bg-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.db-source-actions button[type="submit"] {
+  margin-inline-start: auto;
+  color: var(--bg-1);
+  background: var(--fg-1);
+  font-weight: 650;
+}
+
+.db-source-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

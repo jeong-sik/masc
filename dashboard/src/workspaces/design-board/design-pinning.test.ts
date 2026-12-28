@@ -96,6 +96,84 @@ const openDraft = () => {
   return readings
 }
 
+it('keeps private code addresses on the selected measured element, separate from notes and parents', async () => {
+  openDraft()
+  await press('그림에 말 남기기')
+  const note = await screen.findByLabelText<HTMLTextAreaElement>('직접 쓰기')
+  fireEvent.input(note, { target: { value: '제목을 줄여 주세요' } })
+  await screen.findByRole('button', { name: '코드 연결' })
+  expect(studio.calls.some(c => c.kind === 'element_sources')).toBe(false)
+  const open = async () => {
+    await press('코드 연결')
+    return screen.findByLabelText<HTMLInputElement>('화면 코드')
+  }
+  const field = await open()
+  const view = 'https://example.org/bread.tsx#L17'
+  const behavior = 'https://example.org/menu.ts#L8'
+  const writes = () => studio.calls.filter(c => c.kind === 'set_element_sources')
+  for (const value of ['javascript:alert(1)', 'https://private@example.org/a']) {
+    fireEvent.input(field, { target: { value } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '연결 저장' }).disabled).toBe(true)
+  }
+  fireEvent.input(field, { target: { value: view } })
+  fireEvent.input(screen.getByLabelText('동작 코드'), { target: { value: behavior } })
+  expect(writes()).toEqual([])
+  await press('연결 저장')
+  const saved = await screen.findByRole('link', { name: /화면 코드 열기/ })
+  expect(saved.getAttribute('href')).toBe(view)
+  expect(saved.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(writes()).toMatchObject([{
+    design: bread.design, draft: 4, mark: 'e2', picture: shot(4)[0]!.picture, frame: '390',
+    previous: {}, next: { view, behavior },
+  }])
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(note.value).toBe('제목을 줄여 주세요')
+  await press('화면')
+  expect((await open()).value).toBe('')
+  await press('닫기')
+  await press('느린빵')
+  expect((await open()).value).toBe(view)
+  expect(screen.getByLabelText<HTMLInputElement>('동작 코드').value).toBe(behavior)
+  await press('모두 비우기')
+  expect(writes()).toHaveLength(1)
+  await press('연결 해제')
+  await screen.findByText('연결을 해제했습니다.')
+  expect(writes()[1]).toMatchObject({ mark: 'e2', previous: { view, behavior }, next: {} })
+  expect(sentPins()).toEqual([])
+  expect(drafts[0]!.implementation).toBeUndefined()
+  expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).startsWith('https://example.org/'))).toBe(false)
+})
+
+it('does not treat a rejected or unconfirmed source write as a saved address', async () => {
+  openDraft()
+  await press('그림에 말 남기기')
+  await press('코드 연결')
+  const attempted = 'https://example.org/attempted'
+  const latest = 'https://example.org/newer'
+  const entry = await screen.findByLabelText<HTMLInputElement>('화면 코드')
+  fireEvent.input(entry, { target: { value: attempted } })
+  let writes = 0
+  between = async (_, body) => {
+    if (kindOf(body) === 'set_element_sources') {
+      writes++
+      return writes === 1 ? Response.json({ status: 'failed_before_effect', result: { message: '다른 창에서 수정' } })
+        : Response.json({ status: 'no_answer' })
+    }
+    if (kindOf(body) === 'element_sources') return Response.json({ status: 'confirmed', result: { view: latest } })
+    return undefined
+  }
+  await press('연결 저장')
+  await screen.findByText(/다른 창에서 수정/)
+  expect(entry.value).toBe(attempted)
+  await press('연결 저장')
+  await screen.findByText(/답을 읽지 못했습니다/)
+  expect(screen.queryByRole('link', { name: /화면 코드 열기/ })).toBeNull()
+  await press('저장된 주소 다시 읽기')
+  expect((await screen.findByLabelText<HTMLInputElement>('화면 코드')).value).toBe(latest)
+  expect(writes).toBe(2)
+})
+
 it('keeps the unsent text but requires a new position after the same draft is redrawn', async () => {
   const readings = openDraft()
   await press('그림에 말 남기기')

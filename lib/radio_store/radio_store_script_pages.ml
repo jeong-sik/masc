@@ -154,20 +154,27 @@ let history db (form : request) ~invitation (kept : Script.kept) =
   | Some page -> Ok page
   | None -> Command.refused "invalid_input" "An invitation opens only the offered revision"
 
-let detail db context ~invited (form : request) (kept : Script.kept) (versions, cursor) =
+let detail db context ~invited ~fits (form : request) (kept : Script.kept) (versions, cursor) =
   let* summary = Summary.summary db ~refusal:context.inputs.refusal kept in
-  let* history = Masc_result_list.map (Summary.version ~previous:(context.previous kept)) versions in
-  let next = match cursor with
-    | Some n -> [ "next_before_revision", `Int n ]
-    | None -> [] in
+  let version (v : Script.version) =
+    let+ body = Summary.version ~previous:(context.previous kept) v in
+    v.revision, body in
+  let* history = Masc_result_list.map version versions in
   let* extra = context.more { kept; invited; latest = Option.is_none form.revision } in
-  let fields = summary @ [ "programme", `Assoc kept.context; "history", `List history;
-                           "untrusted_content", `Bool true ] @ next @ extra in
-  match Addon_records.Json.repeated (List.map fst fields) with
+  let fields = summary @ [ "programme", `Assoc kept.context ] in
+  let reserved = [ "history"; "untrusted_content"; "next_before_revision" ] in
+  match Addon_records.Json.repeated (reserved @ List.map fst (fields @ extra)) with
   | Some _ -> Error "duplicate field in script details"
-  | None -> Ok (`Assoc fields)
+  | None ->
+    let render ~continued rows =
+      let before = match continued with None -> cursor | Some (revision, _) -> Some revision in
+      let next = match before with
+        | None -> []
+        | Some n -> [ "next_before_revision", `Int n ] in
+      `Assoc (fields @ [ "history", `List (List.map snd rows); "untrusted_content", `Bool true ] @ next @ extra) in
+    Ok (Command.prefix ~fits ~render history)
 
-let inspect db station context ~installation ~actor form =
+let inspect db station context ~installation ~actor ~fits form =
   let* () = match form.event with
     | None -> Presenters.require_participant station ~by:actor
     | Some _ -> Ok () in
@@ -182,7 +189,7 @@ let inspect db station context ~installation ~actor form =
     else
       let* page = history db form ~invitation kept in
       let invited = invitation && not (Laws.on_shelf actor kept.script) in
-      Command.failed (detail db context ~invited form kept page) in
+      Command.failed (detail db context ~invited ~fits form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
     let* kept, kind = delivered db context.inputs ~installation ~actor ~event:(Command.event event) in
@@ -196,6 +203,6 @@ let inspect db station context ~installation ~actor form =
 let read db ~load ~installation ~actor ~fits form =
   Command.read db (fun reading ->
     let* station, context = load reading in
-    let* result = inspect reading station context ~installation ~actor form in
+    let* result = inspect reading station context ~installation ~actor ~fits form in
     if fits result then Ok result
     else Command.refused "response_too_large" "Choose a shorter page of the script history")

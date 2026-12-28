@@ -119,6 +119,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(json(200, { data: { webPushKey: 'key', webPushSubscriptions: [] } }))
       .mockResolvedValueOnce(json(200, { errors: [{ message: 'devices offline' }] }))
+      .mockResolvedValueOnce(json(200, { data: { webPushKey: 'key', webPushSubscriptions: devices } }))
     vi.stubGlobal('fetch', fetch)
     const ui = render(h(PushDevicesSection, {}), { container })
     fireEvent.click(await ui.findByRole('button', { name: '이 기기에서도 받기' }))
@@ -129,6 +130,12 @@ describe('the panel part about receiving with the dashboard closed', () => {
     expect(ui.getByTestId('push-devices-refusal').textContent).toContain('site settings')
     expect(ask).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenCalledTimes(2)
+    fireEvent.click(ui.getByRole('button', { name: 'Reload' }))
+    await ui.findByRole('list', { name: 'Receiving devices' })
+    expect(container.textContent).not.toContain('Could not load receiving devices')
+    expect(ui.getByTestId('push-devices-refusal').textContent).toContain('site settings')
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
   it('shows the server list without offering deletion if the local browser cannot identify itself', async () => {

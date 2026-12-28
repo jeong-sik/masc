@@ -7,6 +7,7 @@ import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.
 import { withBeatAnchor } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
 import { locate, shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { trackOverview } from '../../../../tools/alphatex/studio-web/gp-overview.mjs'
+import { workspacePanels } from '../../../../tools/alphatex/studio-web/gp-workspace.mjs'
 import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { addTrack } from '../../../../tools/alphatex/studio-web/gp-track-add.mjs'
@@ -139,6 +140,45 @@ it('previews a backwards drag across rows and commits only the original track an
   point(window, 'pointercancel')
   expect(selected(cell(1, 0))).toBe(false)
   expect(actions.commit).toHaveBeenCalledOnce()
+})
+
+it('keeps keyboard focus, track and range when the sheet refits on the next frame', () => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  onTestFinished(() => vi.useRealTimers())
+  const { ui, get, cell, layout, position } = mount()
+  const dialog = ui.overview.closest('dialog'), handle = ui.overviewDivider, sheet = get('sheet')
+  // Feed the outer resize separately from the grid's own viewport update.
+  let notify, rows = 96
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback) { this.resize = callback }
+    observe(node) { if (node === sheet) notify = this.resize }
+    disconnect() {}
+  })
+  Object.defineProperty(dialog, 'clientWidth', { value: 1440 })
+  Object.defineProperty(dialog, 'clientHeight', { value: 900 })
+  Object.defineProperty(handle.parentElement, 'clientHeight', { value: 678 })
+  Object.defineProperty(handle, 'offsetHeight', { value: 14 })
+  Object.defineProperty(ui.overview, 'offsetHeight', { get: () => get('scroll').clientHeight + 1 })
+  Object.defineProperty(sheet, 'offsetHeight', { get: () => rows })
+  const panels = workspacePanels(dialog, ui, { commit: () => true, changed() {}, exitFocus() {} })
+  onTestFinished(panels.destroy)
+  layout({ height: rows })
+  click(cell(1, 2))
+  key(cell(1, 2), 'ArrowLeft', { shiftKey: true })
+  const active = cell(1, 1)
+  expect(document.activeElement).toBe(active)
+  expect(handle.getAttribute('aria-valuenow')).toBe('97')
+  rows = 132
+  notify()
+  vi.advanceTimersToNextFrame()
+  expect(handle.getAttribute('aria-valuenow')).toBe('133')
+  layout({ height: rows })
+  expect(document.activeElement).toBe(active)
+  expect(position()).toMatchObject({ track: 1, anchor: 2, bar: 1 })
+  expect(selected(active) && selected(cell(1, 2))).toBe(true)
+  expect(key(active, 'ArrowRight')).toBe(true)
+  expect(document.activeElement).toBe(cell(1, 2))
+  expect(position()).toMatchObject({ track: 1, anchor: 2, bar: 2 })
 })
 
 it('extends with Shift and keyboard, selects all by triple-click and returns to the score with the range intact', () => {

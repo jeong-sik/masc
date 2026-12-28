@@ -13,6 +13,7 @@ export function workspacePanels(dialog, ui, { commit, exitFocus, changed, palett
     initial: () => ui.overview.hidden || ui.palette.hidden ? 0.5 : 0.34,
   })
   const removeOverview = panelDivider(ui.overviewDivider, {
+    content: ui.overview.querySelector('[data-overview=sheet]'),
     ...sizes, initial: () => dialog.hasAttribute('data-touch') ? 0.25 : 0.22,
   })
   const controls = { palette: ui.showPalette, overview: ui.showOverview, inspector: ui.showInspector }

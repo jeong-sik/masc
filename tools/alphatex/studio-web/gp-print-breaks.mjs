@@ -1,4 +1,5 @@
 import { simileReference } from './gp-range-structure.mjs'
+import { expandRestGroups, groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
 
 // Boundary numbers are the 1-based written bars before a line break.
 // Users can keep the same list while printing different excerpts.
@@ -58,7 +59,6 @@ const endings = rows => rows.filter(r => r.firstMasterBarIndex !== -1).map(r => 
 // The two-bar sign is painted by its second measure at the shared barline.
 // Check the excerpt before the renderer can drop a half or compress rests.
 function protectSimiles(parts, marks, first, last, requested, keep) {
-  let markedRest = false
   for (const part of parts) for (const staff of part.staves) {
     for (let i = first - 1; i < last; i++) {
       const bar = staff.bars[i]
@@ -78,10 +78,8 @@ function protectSimiles(parts, marks, first, last, requested, keep) {
       if (link.source < 0) throw new Error(at + '에서 반복할 원래 마디가 없습니다.')
       if (link.source < first - 1)
         throw new Error(at + '에서 반복할 원래 마디(' + (link.source + 1) + '마디)도 인쇄 구간에 넣으세요.')
-      if (bar.isRestOnly) markedRest = true
     }
   }
-  return markedRest
 }
 
 export function renderWithBreaks(engine, copy, settings, options, render) {
@@ -89,15 +87,13 @@ export function renderWithBreaks(engine, copy, settings, options, render) {
   const total = copy.masterBars.length
   const requested = boundaries(breakAfter, total), keep = boundaries(keepAfter, total)
   const parts = tracks.map(index => copy.tracks[index])
-  const markedRest = protectSimiles(parts, engine.model.SimileMark, first, last, requested, keep)
+  protectSimiles(parts, engine.model.SimileMark, first, last, requested, keep)
   const explicit = layout !== 'auto' && layout !== 'source'
   const active = [...requested, ...keep].some(i => i >= first && i < last)
   // A compressed run of empty measures can hide a simile or requested
   // boundary and counts as one bar towards the specified bars per system.
-  if (layout !== 'auto' || active || markedRest) {
-    copy.stylesheet.multiTrackMultiBarRest = false
-    copy.stylesheet.perTrackMultiBarRest = new Set()
-  }
+  if (layout !== 'auto' || active || groupsEnabled(copy, tracks) && hasRestCues(parts, first - 1, last))
+    expandRestGroups(copy)
   if (!active) return render()
   const forced = new Set()
   for (const i of requested) {

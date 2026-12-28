@@ -82,6 +82,44 @@ async function wheel(page, target, amount) {
     resolve([element.scrollTop, element.clientHeight, element.scrollHeight])))))
 }
 
+async function checkSourceRest(page, app, directory) {
+  const reader = new engine.importer.AlphaTexImporter()
+  reader.initFromString(String.raw`\track "Guitar" \instrument 25 :1 0.1 | r | r | r | r | 1.1`, new engine.Settings())
+  const score = reader.readScore()
+  score.title = 'Four silent measures'
+  score.stylesheet.perTrackMultiBarRest = new Set([0])
+  const file = { name: 'Silence.gp', mimeType: 'application/octet-stream',
+    buffer: Buffer.from(new engine.exporter.Gp7Exporter().export(score)) }
+  const source = app.locator('[data-el=score]')
+  const tool = name => app.locator('[data-el=scoreTools] [data-tool="' + name + '"]')
+  await app.locator('[data-el=file]').setInputFiles(file)
+  await app.locator('[data-el=name]').filter({ hasText: score.title }).waitFor()
+  const glyph = String.fromCodePoint(engine.model.MusicFontSymbol.RestHBarLeft)
+  await source.locator('svg text').filter({ hasText: glyph }).first().waitFor()
+  await tool('next').click()
+  assert.equal(await tool('scope').textContent(), '2마디')
+  const cursor = source.locator('.ms-bar-highlight')
+  const first = await cursor.boundingBox()
+  assert(first && first.width > 0)
+  const y = first.y + first.height / 2
+  await page.mouse.click(first.x + 3.5 * first.width, y)
+  assert.equal(await tool('scope').textContent(), '5마디')
+  assert.equal(await app.locator('[data-el=time]').textContent(), '005.01')
+  const last = await cursor.boundingBox()
+  assert(last && Math.abs(last.x - first.x - first.width * 3) < 1)
+  await page.keyboard.down('Shift')
+  try {
+    await page.mouse.click(first.x + 1.5 * first.width, y)
+  } finally { await page.keyboard.up('Shift') }
+  assert.equal(await tool('scope').textContent(), '3–5마디')
+  assert.equal(await tool('loop').getAttribute('aria-pressed'), 'true')
+  await app.screenshot({ path: join(directory, 'desktop-music-source-rest.png') })
+  await page.keyboard.press('Escape')
+  assert.equal(await cursor.isVisible(), false)
+  assert.equal(await tool('clear').isEnabled(), false)
+  console.info('MUSIC_REST', JSON.stringify({ first, last, selected: [3, 5] }))
+}
+
 export async function checkInteraction(page, app, directory) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const meter = []
@@ -247,4 +285,6 @@ export async function checkInteraction(page, app, directory) {
   assert.equal(await rows.evaluate(node => node.scrollTop), 0)
   assert.equal(await el('trackName').innerText(), 'Part 1')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await checkSourceRest(page, app, directory)
 }

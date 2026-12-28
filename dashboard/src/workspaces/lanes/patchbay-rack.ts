@@ -1162,8 +1162,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${stored && approvalPath && transport.approvalRoute && html`
         <${PatchbayApprovalRoute}
-          key=${JSON.stringify([epoch, stored.id])}
+          key=${JSON.stringify([epoch, stored.id, isAdmin])}
           sources=${approvalPath.sources}
+          patch=${stored}
           partial=${snapshot !== null && (snapshot.refusedPatches.length > 0 || (snapshot.outsideTextPolicy?.problems.length ?? 0) > 0)}
           state=${loading ? 'loading' : loadError !== null || !snapshot?.outsideTextPolicy?.readable
             ? 'unreadable' : approvalPath.enabled ? 'enabled' : 'off'}
@@ -1201,6 +1202,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${Judges}
           key=${`judges:${draft.id}`}
           judges=${draft.judges ?? []}
+          wiring=${{
+            cables: visibleCables,
+            state: dirty || preset !== null ? 'draft' : draft.enabled ? 'enabled' : 'off',
+            inspect: (id: string) => {
+              if (rackView === 'diagram') showRackView('shelf')
+              dropCable()
+              selectCable(id)
+            },
+          }}
           editable=${isAdmin && !rights.shapeLocked && !owned}
           onChange=${(judges: readonly PatchbayJudge[]) =>
             edit((prev) => ({

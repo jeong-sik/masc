@@ -10,7 +10,9 @@ import { formatDateTimeKo } from '../../lib/format-time'
 import { decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
 import { parseModuleAddr } from '../../lib/patchbay-address'
-import type { PatchbayOutsideTextRule, PatchbayPatch } from '../../patchbay/patchbay-model'
+import {
+  humanFilterLabel, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
+} from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
@@ -55,6 +57,7 @@ export function savedApprovalPath(stored: PatchbayPatch, patches: readonly Patch
 }
 
 interface Props {
+  readonly patch: Pick<PatchbayPatch, 'enabled' | 'cables'>
   readonly sources: readonly Source[]
   readonly partial: boolean
   readonly state: 'off' | 'loading' | 'unreadable' | 'enabled'
@@ -117,14 +120,14 @@ function useRoute({ state, read, isAdmin, refreshToken }: Props, open: boolean) 
   return { route, reload, refreshing: current !== null && current.history !== history }
 }
 
-function gateLabel(route: Route, count: number) {
+function gateLabel(route: Route, available: boolean) {
   switch (route.kind) {
     case 'off': return '패치 꺼짐'
     case 'loading': return '승인 방식 확인 중'
     case 'unreadable': return '규칙 확인 불가'
     case 'failed': return '승인 방식 확인 불가'
     case 'manual': return '사람이 승인'
-    case 'judge': return `규칙 ${count}개 · 자동 판정 가능`
+    case 'judge': return available ? '자동 판정 가능' : '자동 판정 설정'
   }
 }
 
@@ -219,7 +222,13 @@ export function PatchbayApprovalRoute(props: Props) {
     trigger.current?.focus()
   }
   const promptLink = `#${ROUTE.settingsPrompts}?prompt=${encodeURIComponent(EFFECT_PROMPT)}`
-  const inbox = html`<a href=${`#${ROUTE.workInbox}`}>${props.isAdmin ? '승인 방식' : '승인 · 질문'}</a>`
+  const replies = viewing === 'rules' && props.patch.enabled ? props.patch.cables.flatMap(cable => {
+    const from = parseOutJack(cable.fromJack)
+    if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
+    return [html`<p key=${cable.id}>
+      ${from.owner.name} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}
+    </p>`]
+  }) : []
   return html`
     <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로"
       onKeyDown=${(event: KeyboardEvent<HTMLElement>) => {
@@ -237,7 +246,7 @@ export function PatchbayApprovalRoute(props: Props) {
           value=${keepers.length === 1 ? keepers[0] : keepers.length ? `Keeper ${keepers.length}명` : '규칙 확인 불가'} />
         <${ApprovalEdge} />
         <${ApprovalNode} title="승인 Gate" icon="lock" action=${inspect('gate')}
-          value=${html`<span aria-live="polite">${gateLabel(route, sources.length)}</span>`} />
+          value=${html`<span aria-live="polite">${gateLabel(route, available)}</span>`} />
         ${judge && html`
           <${ApprovalEdge} />
           <${ApprovalNode} title="공용 Judge" icon="models" action=${inspect('judge')}
@@ -259,14 +268,24 @@ export function PatchbayApprovalRoute(props: Props) {
             <strong>${viewing === 'judge' ? '자동 판정' : viewing === 'gate' ? '승인 방식' : '승인을 요청하는 규칙'}</strong>
             <button type="button" onClick=${close} aria-label="승인 경로 상세 닫기"><${ShellIcon} name="x" /></button>
           </div>
-          ${viewing !== 'judge' && html`
-            <p>${gateExplanation(route)}</p>
+          ${viewing === 'rules' && html`
+            <p>같은 Keeper에 적용되는 도구 승인 규칙입니다. 글의 출처와 작업을 한 줄씩 함께 봅니다.</p>
             ${sources.map(({ rule, from }, i) => html`<div key=${i} className="pb-route-source">
               ${from ? html`<a href=${`#${patchbayPath(from.id)}`}>${from.name || from.id}</a>` : html`<span>이 패치</span>`}
               <p>${approvalSummary(rule)}</p>
             </div>`)}
-            <p>같은 Keeper에 적용되는 규칙을 모아 보여 줍니다. 채널의 마지막 답장은 답장 케이블에서 확인하세요.</p>
-            ${inbox}
+            ${replies.length > 0 && html`
+              <div className="pb-route-history">
+                <h4>별도 경로 · 채널 답변 → 채널로 답장</h4>
+                ${replies}
+                <p>이 케이블은 턴의 마지막 답장을 보냅니다. 위 규칙은 도구를 호출할 때 적용됩니다.</p>
+              </div>
+            `}
+          `}
+          ${viewing === 'gate' && html`
+            <p>${gateExplanation(route)}</p>
+            ${judge && html`<p>도구 호출이 규칙에 해당하면 요청자와 출처를 확인합니다. 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>`}
+            <a href=${`#${ROUTE.workInbox}`}>${props.isAdmin ? '승인 방식 열기' : '승인 · 질문 열기'}</a>
           `}
           ${viewing === 'judge' && judge && html`
             <p>요청자와 출처에 따라 Gate가 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>
@@ -293,7 +312,7 @@ export function PatchbayApprovalRoute(props: Props) {
               </div>
             </div>
           `}
-          ${(judge || route.kind === 'manual') && lastReview(route.recent, keepers, props.isAdmin, refreshing)}
+          ${viewing !== 'rules' && (judge || route.kind === 'manual') && lastReview(route.recent, keepers, props.isAdmin, refreshing)}
         `}
       </div>
       ${retry && html`<button type="button" className="pb-btn pb-route-retry" onClick=${reload}>승인 방식 다시 읽기</button>`}

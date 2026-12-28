@@ -6,7 +6,7 @@
  * names its judge by id, so the id is chosen once, when the judge is added.
  */
 
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useRef, useState, type SyntheticEvent } from 'react'
 import { useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
 import { modelsRead } from '../models/models-read'
@@ -15,11 +15,19 @@ import { isBlank } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
-import { nextUniqueSlug, quoteTomlString, type PatchbayJudge } from '../../patchbay/patchbay-model'
+import {
+  humanFilterLabel, nextUniqueSlug, parseInJack, parseOutJack, quoteTomlString, type PatchbayCable, type PatchbayJudge,
+} from '../../patchbay/patchbay-model'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
+import { ApprovalEdge, ApprovalNode } from './patchbay-approval-nodes'
 
 export interface JudgesProps {
   readonly judges: readonly PatchbayJudge[]
+  readonly wiring?: {
+    readonly cables: readonly PatchbayCable[]
+    readonly state: 'enabled' | 'off' | 'draft'
+    readonly inspect: (cableId: string) => void
+  }
   readonly editable: boolean
   readonly onChange: (judges: readonly PatchbayJudge[]) => void
 }
@@ -108,14 +116,53 @@ function NewJudge({ takenIds, onAdd, onCancel }: {
   `
 }
 
-export function Judges({ judges, editable, onChange }: JudgesProps) {
+export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
   const [adding, setAdding] = useState(false)
+  const details = useRef<HTMLDetailsElement>(null)
+  const rows = useRef(new Map<string, HTMLDivElement>())
   // Shown because a tool cable needs a judge: open while there is none to choose.
   const [startsOpen] = useState(judges.length === 0)
   if (!editable && judges.length === 0) return null
+  const reveal = (id: string, control: 'textarea' | 'select') => {
+    const row = rows.current.get(id)
+    if (!details.current || !row) return
+    details.current.open = true
+    const target = row.querySelector<HTMLElement>(control) ?? row
+    target.focus()
+    target.scrollIntoView({ block: 'nearest' })
+  }
+  // Only a tool cable referencing a judge in this very patch creates a path.
+  // An unbound draft still uses the normal cable picker and its validation.
+  const paths = wiring?.cables.flatMap(cable => {
+    const from = parseOutJack(cable.fromJack)
+    const to = parseInJack(cable.toJack)
+    if (from?.port.kind !== 'tool_input' || from.owner.kind !== 'keeper'
+      || to?.port.kind !== 'tool_run' || to.target.kind !== 'keeper' || to.target.name !== from.owner.name) return []
+    const judge = judges.find(item => item.id === cable.judge)
+    if (!judge) return []
+    return [html`<div className="pb-node-path" key=${cable.id}>
+      <${ApprovalNode} title=${humanFilterLabel(cable.whenFilter)} icon="lanes" value=${from.owner.name}
+        action=${{ click: () => wiring.inspect(cable.id) }} />
+      <${ApprovalEdge} />
+      <${ApprovalNode} title="패치 Judge" icon="models" value=${judge.id}
+        action=${{ click: () => reveal(judge.id, 'select') }} />
+      <${ApprovalEdge} input=${true} />
+      <${ApprovalNode} title="전용 지시문" icon="knowledge" value=${editable ? '지시문 편집' : '지시문 보기'}
+        action=${{ click: () => reveal(judge.id, 'textarea') }} />
+    </div>`]
+  })
   return html`
+    ${paths && paths.length > 0 && html`
+      <section className="pb-local-judge-paths" aria-label="패치 전용 심판" data-testid="pb-local-judges">
+        <div className="pb-path-title">
+          <strong>도구 호출 케이블</strong>
+          <span>패치 전용${wiring?.state === 'draft' ? ' · 편집본' : wiring?.state === 'off' ? ' · 패치 꺼짐' : ''}</span>
+        </div>
+        ${paths}
+      </section>
+    `}
     <div className="pb-approval" data-testid="pb-judges">
-      <details open=${startsOpen}>
+      <details ref=${details} open=${startsOpen}>
         <summary>도구 호출 심판 · ${judges.length}개</summary>
         <div className="pb-approval-body">
           <p>심판은 Keeper와 별개인 모델입니다. 여기 적은 지시문, 그 턴의 기록, 도구 호출을 읽고 실행할지, 멈출지, 사람에게 넘길지 정합니다. 설정에서 「${JUDGE_READS_MORE}」를 켜면 도구 결과와 함께 스킬 읽기·도구 찾기·연결한 서비스 호출의 입력도 읽습니다. 패치를 지우면 함께 없어집니다.</p>
@@ -123,7 +170,11 @@ export function Judges({ judges, editable, onChange }: JudgesProps) {
           ${judges.map((judge) => {
             const change = (next: PatchbayJudge) => onChange(judges.map((other) => (other.id === judge.id ? next : other)))
             return html`
-              <div className="pb-approval-row" key=${judge.id}>
+              <div className="pb-approval-row" key=${judge.id} tabIndex=${-1}
+                ref=${(row: HTMLDivElement | null) => {
+                  if (row) rows.current.set(judge.id, row)
+                  else rows.current.delete(judge.id)
+                }}>
                 <div className="pb-approval-head">
                   <strong className="mono">${judge.id}</strong>
                   ${editable

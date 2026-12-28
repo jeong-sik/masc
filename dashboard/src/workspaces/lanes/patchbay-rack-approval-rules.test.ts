@@ -5,9 +5,10 @@ import { err, ok } from '../../lib/result'
 import { bumpSessionEpoch } from '../../core/auth'
 import * as observer from '../../core/observer'
 import type { ScopedDecision } from '../../api/dashboard-gate-read'
+import * as runtimeSettings from '../settings/runtime-settings'
 import * as clipboard from '../../components/common/copyable-code'
 import { shellToasts } from '../../shell/shell-state'
-import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { newCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
@@ -68,35 +69,47 @@ describe('outside_text removal on the rack', () => {
   type ReadRoute = NonNullable<PatchbayTransport['approvalRoute']>
   const lane = { status: 'available', lane_id: 'judge/one', slots: ['model-a', 'model-b'] } as const
   const route = () => q('pb-approval-route')
-  const openRoute = async () => {
-    const panel = route()!
-    await click(panel.querySelector('summary')!)
-    return within(panel)
+  const openRoute = async (name: RegExp) => {
+    const panel = within(route()!)
+    await click(panel.getByRole('button', { name }))
+    return panel
   }
 
   it('follows the shared judge from an always-allow workspace without wiring it into the patch', async () => {
     const first = withRules([rule])
+    const settings = vi.spyOn(runtimeSettings, 'loadRuntimeSettings').mockResolvedValue({ kind: 'absent' })
     const recent = { partial: true, byKeeper: new Map<string, ScopedDecision>([
-      [rule.keeper, { tool: 'held-post', source: 'human_operator', decision: 'approve', resolvedAt: 1_800_000_000 }],
+      [rule.keeper, { tool: 'held-post', source: 'auto_judge', decision: 'approve', resolvedAt: 1_800_000_000,
+        evidence: { slot: 'historic-model', reason: 'same thread' } }],
       ['elsewhere', { tool: 'unrelated', source: 'auto_judge', decision: 'reject', resolvedAt: 1_800_000_001 }],
     ]) }
     const approvalRoute = vi.fn<ReadRoute>().mockResolvedValue(ok({ mode: 'always_allow', lane, recent }))
     const transport = { ...makeMockTransport([]), approvalRoute }
     await mountRack(first, { transport })
-    expect(route()?.querySelector('summary')?.textContent).toContain(lane.lane_id)
-    const panel = await openRoute()
+    expect(settings).not.toHaveBeenCalled()
+    const panel = await openRoute(/공용 Judge/)
+    expect(settings).toHaveBeenCalledOnce()
+    expect(approvalRoute.mock.calls[0]![1]).toBe(true)
     expect(panel.getByText('held-post')).toBeDefined()
+    expect(panel.getByText('historic-model')).toBeDefined()
+    expect(panel.getByText('same thread')).toBeDefined()
     expect(panel.queryByText('unrelated')).toBeNull()
     expect(panel.getAllByRole('listitem').map(el => el.textContent)).toEqual(lane.slots)
     const targets = panel.getAllByRole('link').map(el => el.getAttribute('href'))
     expect(targets).toEqual(expect.arrayContaining([
-      '#/work/inbox', '#/settings/prompts?prompt=judge.effect',
+      '#/settings?q=approval.judge_reads_instructions_and_results', '#/settings/prompts?prompt=judge.effect',
       '#/models?job=judge%2Fone', '#/observability/job-runs?job=judge%2Fone',
     ]))
+    const judge = panel.getByRole('button', { name: /공용 Judge/ })
+    const model = panel.getByRole('link', { name: '모델 설정' })
+    model.focus()
+    await act(async () => { fireEvent.keyDown(model, { key: 'Escape' }) })
+    expect(document.activeElement).toBe(judge)
+    expect(panel.queryByRole('list')).toBeNull()
     expect(leavePage()).toBe(false)
     await start()
     await remove()
-    expect(route()?.querySelector('summary')?.textContent).toContain(lane.lane_id)
+    expect(panel.getByRole('button', { name: /공용 Judge/ }).textContent).toContain(lane.lane_id)
     await click(control('저장된 승인 범위 보기'))
     const scope = within(container).getByRole('group', { name: '저장된 승인 범위' })
     const choose = async (name: string, value: string) => {
@@ -126,12 +139,12 @@ describe('outside_text removal on the rack', () => {
       requestedPatchId: receiver.id, transport: { ...makeMockTransport([]), approvalRoute },
     })
     expect(patchSelect().value).toBe(receiver.id)
-    const panel = await openRoute()
+    const panel = await openRoute(/도구 호출/)
     const targets = panel.getAllByRole('link').map(el => el.getAttribute('href'))
     expect(targets).toContain(`#/lanes?view=patchbay&patch=${guard.id}`)
     expect(targets).not.toContain(`#/lanes?view=patchbay&patch=${off.id}`)
     expect(route()?.textContent).not.toContain('another-keeper')
-    expect(route()?.querySelector('summary')?.textContent).toContain(lane.lane_id)
+    expect(panel.getByRole('button', { name: /공용 Judge/ }).textContent).toContain(lane.lane_id)
   })
 
   it('keeps focus during a queue refresh but drops a late judge response when the policy changes', async () => {
@@ -153,8 +166,8 @@ describe('outside_text removal on the rack', () => {
       .mockImplementationOnce(async () => { await pending; return ok({ mode: 'auto_judge', lane, recent: null }) })
       .mockResolvedValue(ok({ mode: 'manual', lane, recent: null }))
     await mountRack(withRules([rule]), { transport: { ...makeMockTransport([]), approvalRoute } })
-    const panel = await openRoute()
-    const prompt = panel.getByRole('link', { name: /judge\.effect/ })
+    const panel = await openRoute(/승인 Gate/)
+    const prompt = panel.getByRole('link', { name: /판정 프롬프트/ })
     prompt.focus()
     await notice('gate_queue')
     await waitFor(() => expect(approvalRoute).toHaveBeenCalledTimes(2))
@@ -162,24 +175,31 @@ describe('outside_text removal on the rack', () => {
     await notice('gate_policy')
     await waitFor(() => expect(approvalRoute.mock.calls[1]![0].aborted).toBe(true))
     await act(async () => { release() })
-    expect(panel.getAllByRole('link').map(el => el.getAttribute('href'))).toEqual(['#/work/inbox'])
-    expect(panel.queryByRole('button')).toBeNull()
+    expect(panel.getByRole('link', { name: /운영자/ }).getAttribute('href')).toBe('#/work/inbox')
+    expect(panel.queryByRole('button', { name: /공용 Judge/ })).toBeNull()
+    expect(panel.queryByRole('link', { name: /판정 프롬프트/ })).toBeNull()
     expect(route()?.textContent).not.toContain(lane.lane_id)
   })
 
   it('allows a failed read to recover, with only member destinations and no account slots for a member', async () => {
+    const settings = vi.spyOn(runtimeSettings, 'loadRuntimeSettings').mockResolvedValue({ kind: 'absent' })
     const approvalRoute = vi.fn<ReadRoute>()
       .mockResolvedValueOnce(err({ kind: 'network', status: null, code: null, message: 'offline', retryable: true }))
       .mockResolvedValue(ok({ mode: 'auto_judge', lane, recent: null }))
     const transport = { ...makeMockTransport([]), approvalRoute }
     await mountRack(withRules([rule]), { transport, isAdmin: false, canWrite: false })
-    const panel = await openRoute()
+    const panel = await openRoute(/승인 Gate/)
     expect(panel.queryByRole('list')).toBeNull()
-    await click(panel.getByRole('button'))
-    expect(route()?.querySelector('summary')?.textContent).toContain(lane.lane_id)
+    await click(panel.getByRole('button', { name: '승인 방식 다시 읽기' }))
+    expect(panel.getByRole('button', { name: /공용 Judge/ }).textContent).toContain(lane.lane_id)
     expect(panel.getAllByRole('link').map(el => el.getAttribute('href')).sort())
       .toEqual(['#/settings/prompts?prompt=judge.effect', '#/work/inbox'])
     expect(route()?.textContent).not.toContain(lane.slots[0])
+    await openRoute(/공용 Judge/)
+    expect(approvalRoute.mock.calls[1]![1]).toBe(false)
+    expect(settings).not.toHaveBeenCalled()
+    expect(panel.queryByRole('list')).toBeNull()
+    expect(panel.queryByRole('link', { name: '모델 설정' })).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
@@ -188,11 +208,41 @@ describe('outside_text removal on the rack', () => {
     const approvalRoute = vi.fn<ReadRoute>()
     await mountRack({ ...first, patches: [{ ...first.patches[0]!, enabled: false }, first.patches[1]!] },
       { transport: { ...makeMockTransport([]), approvalRoute } })
-    const panel = await openRoute()
+    const panel = await openRoute(/승인 Gate/)
     expect(panel.queryByRole('list')).toBeNull()
     await choosePatch(first.patches[1]!.id)
     expect(route()).toBeNull()
     expect(approvalRoute).not.toHaveBeenCalled()
+  })
+
+  it('follows the bound patch judge to its own editor, even when its name matches the shared lane', async () => {
+    const base = withRules([rule])
+    const one = { id: 'first', instructions: 'Unwired', order: null }
+    const bound = { id: 'review', instructions: 'Check this operation', order: null }
+    const cable = { ...newCable([], 'keeper:b-1.out.tool_input', 'keeper:b-1.in.tool_run'), judge: bound.id }
+    const patch = { ...base.patches[0]!, judges: [one, bound], cables: [cable] }
+    const approvalRoute = vi.fn<ReadRoute>().mockResolvedValue(ok({
+      mode: 'auto_judge', lane: { ...lane, lane_id: bound.id }, recent: null,
+    }))
+    const transport = { ...makeMockTransport([]), approvalRoute }
+    await mountRack({ ...base, patches: [patch] }, { transport })
+    const local = within(q('pb-local-judges')!)
+    expect(local.queryByRole('button', { name: /first/ })).toBeNull()
+    await click(local.getByRole('button', { name: /패치 Judge.*review/ }))
+    expect(q('pb-judges')!.querySelector('details')?.open).toBe(true)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await startEditing(container)
+    await click(local.getByRole('button', { name: /b-1/ }))
+    expect((q('pb-cable-judge') as HTMLSelectElement).value).toBe(bound.id)
+    await click(local.getByRole('button', { name: /전용 지시문/ }))
+    const edit = document.activeElement as HTMLTextAreaElement
+    expect(edit.value).toBe(bound.instructions)
+    await act(async () => { fireEvent.input(edit, { target: { value: 'Explain the post' } }) })
+    await save()
+    expect(parseToml(wrote(transport))).toMatchObject({
+      judges: [{ id: one.id, instructions: one.instructions }, { id: bound.id, instructions: 'Explain the post' }],
+      cables: [{ judge: bound.id }], outside_text: [rule],
+    })
   })
 
   it('saves the replacement rule and cable together, never just the removal', async () => {

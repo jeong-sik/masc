@@ -11,7 +11,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
-import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
+import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion, followGlassLink } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
@@ -207,8 +207,9 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
       await dialog.waitFor({ state: 'detached' })
       assert(await trigger.evaluate(button => document.activeElement === button), 'Restore focus')
     }
-    const visit = async (path, selector) => {
-      await page.evaluate(address => { location.hash = address }, path)
+    const visit = async (path, selector, follow) => {
+      if (follow) await follow(page, path)
+      else await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
@@ -317,15 +318,15 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {
-      for (const [path, selector, id] of [
+      for (const [path, selector, id, follow] of [
         [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
         [ROUTE.knowledgeBoard, boardArticleSelector, 'glass'],
-        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
+        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop', followGlassLink],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
         [ROUTE.accountProfile, '[data-testid=account-sessions-panel] [data-session-id]', 'glass'],
       ]) {
-        await visit(path, selector)
+        await visit(path, selector, follow)
         const draft = page.locator('.kp-composer textarea.kp-textarea')
         if (path === ROUTE.keepers) await draft.fill('어제 메모부터 보여줘')
         await choose(id)

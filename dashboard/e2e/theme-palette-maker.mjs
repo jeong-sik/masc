@@ -171,8 +171,10 @@ export async function checkMadePalette(page, details, draft, capture) {
     assert.equal(await root.getAttribute('data-theme-preset'), draft.data.base)
     assert.notDeepEqual(await sample(), colors)
     console.info('Imported palette at shadow root', draft.data.base, JSON.stringify(colors))
-  } finally {
+    // A failed scenario closes the whole context. Running JS in a crashed
+    // document during cleanup would replace the original error.
     await mount.evaluate(({ host }) => host.remove())
+  } finally {
     await mount.dispose()
   }
 }

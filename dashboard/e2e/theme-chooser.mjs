@@ -232,6 +232,40 @@ export async function checkSavedThemes(page, choose, card, mobile, captureSaved)
   return results
 }
 
+// Move the active marker separately from the panorama. The link must still
+// be reachable when the new workspace takes over the same illustration.
+export async function followGlassLink(page, path) {
+  const link = page.locator(`.ap-rail-item[href="#${path}"]`)
+  const current = page.locator('.ap-rail-item[aria-current=page]')
+  assert.notEqual(await current.getAttribute('href'), '#' + path)
+  const trace = await link.evaluateHandle(node => {
+    const marker = { node, ended: false }
+    const finish = event => {
+      if (event.target === node && event.pseudoElement === '::before' && event.elapsedTime > 0) {
+        node.removeEventListener('animationend', finish)
+        marker.ended = true
+      }
+    }
+    node.addEventListener('animationend', finish)
+    return marker
+  })
+  try {
+    await link.click()
+    const hit = await page.waitForFunction(({ node, ended }) => {
+      if (!node.isConnected) throw new Error('The selected link was replaced')
+      if (!ended || node.getAttribute('aria-current') !== 'page') return false
+      const box = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    }, trace)
+    await hit.dispose()
+    assert.equal(await current.getAttribute('href'), '#' + path)
+    assert.equal(await page.locator('html').getAttribute('data-dashboard-look'), 'glass')
+    console.info('Active link after glass navigation', path)
+  } finally {
+    await trace.dispose()
+  }
+}
+
 // A computed animation name also exists when its keyframes never ran.
 // Listen before the click so even a short entrance is observed in a busy tab.
 export async function chooseWithMotion(page, choose, id) {

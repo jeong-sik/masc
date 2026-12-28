@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activeWorkspaceId, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
+import { activeWorkspaceId, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { browserLocks } from '../../test-support/browser-locks'
 import { pushPermission } from './push'
-import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving } from './web-push-device'
+import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving, type PushDevices } from './web-push-device'
 
 const ENDPOINT = 'https://push.example/send/this-browser'
 const KEY_BYTES = Uint8Array.from({ length: 65 }, (_, index) => (index === 0 ? 4 : index))
@@ -14,6 +15,23 @@ const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
 function device(id: string, endpoint: string) {
   return { id, origin: 'https://push.example', account: 'u-1', savedAt: 1_797_000_000, endpointDigest: digest(endpoint) }
+}
+
+function panel(browser: PushDevices['browser'] = { kind: 'off' }): PushDevices {
+  return {
+    key: KEY, epoch: currentSessionEpoch(), browser,
+    devices: browser.kind === 'on' ? [browser.device] : [],
+  }
+}
+
+async function readPanel(): Promise<PushDevices> {
+  const result = await loadPushDevices()
+  if (!result.ok) throw new Error('expected a device list')
+  return result.value
+}
+
+function heldPanel() {
+  return panel({ kind: 'on', device: device('b', ENDPOINT) })
 }
 
 interface Operation { readonly name: string; readonly variables: Record<string, unknown> }
@@ -86,6 +104,7 @@ function stubPermission(answer: NotificationPermission) {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'serviceWorker')
+  Reflect.deleteProperty(navigator, 'locks')
   vi.unstubAllGlobals()
   pushPermission.value = 'unsupported'
   resetRelayEnvironmentForTest()
@@ -98,7 +117,7 @@ describe('this browser and the server\'s list', () => {
     stubWorker(held)
     stubServer(() => listAnswer([device('a', 'https://push.example/other'), device('b', ENDPOINT)]))
     const result = await loadPushDevices()
-    expect(result.ok && result.value.thisDevice?.id).toBe('b')
+    expect(result.ok && result.value.browser).toMatchObject({ kind: 'on', device: { id: 'b' } })
     expect(held.unsubscribe).not.toHaveBeenCalled()
   })
 
@@ -107,7 +126,7 @@ describe('this browser and the server\'s list', () => {
     stubWorker(held)
     const operations = stubServer(() => listAnswer([device('a', 'https://push.example/other')]))
     const result = await loadPushDevices()
-    expect(result.ok && result.value.thisDevice).toBeNull()
+    expect(result.ok && result.value.browser).toEqual({ kind: 'off' })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(operations.map((operation) => operation.name)).toEqual(['WebPushDeviceListQuery'])
   })
@@ -128,7 +147,7 @@ describe('this browser and the server\'s list', () => {
     stubWorker(held)
     stubServer(() => listAnswer([device('b', ENDPOINT)]))
     const result = await loadPushDevices()
-    expect(result.ok && result.value.thisDevice).toBeNull()
+    expect(result.ok && result.value.browser).toEqual({ kind: 'off' })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
   })
 
@@ -137,13 +156,13 @@ describe('this browser and the server\'s list', () => {
     stubWorker(held)
     stubServer(() => ({ body: { data: { webPushKey: 'not base64url ***', webPushSubscriptions: [device('b', ENDPOINT)] } } }))
     const unreadableServerKey = await loadPushDevices()
-    expect(unreadableServerKey.ok && unreadableServerKey.value.thisDevice?.id).toBe('b')
+    expect(unreadableServerKey.ok && unreadableServerKey.value.browser).toMatchObject({ kind: 'on', device: { id: 'b' } })
     resetRelayEnvironmentForTest()
     const keyless = Object.assign(subscription(ENDPOINT, KEY_BYTES), { options: { applicationServerKey: null } })
     stubWorker(keyless)
     stubServer(() => listAnswer([device('b', ENDPOINT)]))
     const noBrowserKey = await loadPushDevices()
-    expect(noBrowserKey.ok && noBrowserKey.value.thisDevice?.id).toBe('b')
+    expect(noBrowserKey.ok && noBrowserKey.value.browser).toMatchObject({ kind: 'on', device: { id: 'b' } })
     expect(held.unsubscribe).not.toHaveBeenCalled()
     expect(keyless.unsubscribe).not.toHaveBeenCalled()
   })
@@ -159,7 +178,7 @@ describe('this browser and the server\'s list', () => {
       return listAnswer([])
     })
     const result = await loadPushDevices()
-    expect(result.ok && result.value.thisDevice).toBeNull()
+    expect(result.ok && result.value.browser).toEqual({ kind: 'off' })
     expect(made.unsubscribe).not.toHaveBeenCalled()
   })
 
@@ -183,6 +202,123 @@ describe('this browser and the server\'s list', () => {
   })
 })
 
+describe('device changes from a panel that was left open', () => {
+  it('never turns a newer subscription off from a stale stop button', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    const worker = stubWorker(held)
+    const row = device('b', ENDPOINT)
+    const operations = stubServer(() => listAnswer([row]))
+    const selected = await readPanel()
+    const newer = subscription('https://push.example/new', KEY_BYTES)
+    worker.pushManager.getSubscription.mockResolvedValue(newer)
+    expect((await stopReceiving(row, selected)).ok).toBe(false)
+    expect(newer.unsubscribe).not.toHaveBeenCalled()
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('keeps a subscription another tab saved after an empty list', async () => {
+    stubPermission('granted')
+    const worker = stubWorker(null)
+    const operations = stubServer(() => listAnswer([]))
+    const selected = await readPanel()
+    worker.pushManager.getSubscription.mockResolvedValue(worker.made)
+    expect((await receiveOnThisDevice(selected)).ok).toBe(false)
+    expect(worker.made.unsubscribe).not.toHaveBeenCalled()
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('keeps other devices visible on a failed browser read and never treats a failure as permission to subscribe', async () => {
+    stubPermission('granted')
+    const worker = stubWorker(null)
+    const other = device('other', 'https://push.example/other')
+    const operations = stubServer(() => listAnswer([other]))
+    worker.pushManager.getSubscription.mockRejectedValue(new Error('cannot read browser'))
+    const unavailable = await readPanel()
+    expect(unavailable.devices).toEqual([other])
+    expect(unavailable.browser.kind).toBe('unknown')
+    expect((await receiveOnThisDevice(unavailable)).ok).toBe(false)
+    expect((await receiveOnThisDevice(panel())).ok).toBe(false)
+    expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
+    expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('keeps the registration and save together when another tab checks dropped subscriptions', async () => {
+    stubPermission('granted')
+    const locks = browserLocks()
+    const request = vi.spyOn(locks, 'request')
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+    const worker = stubWorker(null)
+    let finish = () => {}
+    let serverHasIt = false
+    const operations = stubServer(operation => {
+      if (operation.name === 'WebPushDeviceSaveMutation') {
+        serverHasIt = true
+        return { body: { data: { saveWebPushSubscription: { id: 'b' } } } }
+      }
+      return listAnswer(serverHasIt ? [device('b', ENDPOINT)] : [])
+    })
+    worker.pushManager.subscribe.mockImplementationOnce(() => {
+      worker.pushManager.getSubscription.mockResolvedValue(worker.made)
+      return new Promise(resolve => { finish = () => resolve(worker.made) })
+    })
+    const saving = receiveOnThisDevice(panel())
+    await vi.waitFor(() => expect(worker.pushManager.subscribe).toHaveBeenCalledOnce())
+    const startup = forgetDroppedSubscription()
+    const opened = loadPushDevices()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const during = operations.map(op => op.name)
+    finish()
+    const [result, , loaded] = await Promise.all([saving, startup, opened])
+    expect(result).toEqual({ ok: true, value: 'b' })
+    expect(loaded.ok && loaded.value.browser.kind).toBe('on')
+    expect(during).toEqual([])
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(1)
+    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceSaveMutation', 'WebPushDeviceListQuery', 'WebPushDeviceListQuery'])
+    expect(worker.made.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('does not send a new subscription to the next session', async () => {
+    stubPermission('granted')
+    const worker = stubWorker(null)
+    const operations = stubServer(() => listAnswer([]))
+    worker.pushManager.subscribe.mockImplementationOnce(async () => {
+      bumpSessionEpoch()
+      return worker.made
+    })
+    expect((await receiveOnThisDevice(panel())).ok).toBe(false)
+    expect(worker.made.unsubscribe).toHaveBeenCalledOnce()
+    expect(operations).toEqual([])
+  })
+
+  it('keeps a different workspace out of a pending stop', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    const worker = stubWorker(held)
+    const operations = stubServer(() => listAnswer([]))
+    worker.pushManager.getSubscription.mockImplementationOnce(async () => {
+      workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+      activeWorkspaceId.value = 'b'
+      return held
+    })
+    expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
+    expect(held.unsubscribe).not.toHaveBeenCalled()
+    expect(operations).toEqual([])
+  })
+
+  it('stops before the server delete when the session changes while unsubscribing', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => listAnswer([]))
+    held.unsubscribe.mockImplementationOnce(async () => { bumpSessionEpoch(); return true })
+    expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
+    expect(held.unsubscribe).toHaveBeenCalledOnce()
+    expect(operations).toEqual([])
+  })
+})
+
 describe('the button', () => {
   it('subscribes with the server key and saves the keys the browser gives', async () => {
     stubPermission('granted')
@@ -190,7 +326,7 @@ describe('the button', () => {
     const operations = stubServer((operation) => operation.name === 'WebPushDeviceSaveMutation'
       ? { body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }
       : listAnswer([]))
-    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: true, value: 'new-id' })
+    expect(await receiveOnThisDevice(panel())).toEqual({ ok: true, value: 'new-id' })
     expect(worker.container.register).toHaveBeenCalledWith('/dashboard/sw.js', { scope: '/dashboard/' })
     expect(worker.pushManager.subscribe).toHaveBeenCalledOnce()
     const options = worker.pushManager.subscribe.mock.calls[0]![0]
@@ -206,8 +342,11 @@ describe('the button', () => {
     stubPermission('granted')
     const old = subscription('https://push.example/old', Uint8Array.from({ length: 65 }, () => 9))
     const worker = stubWorker(old)
-    stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }))
-    await receiveOnThisDevice(KEY)
+    worker.pushManager.getSubscription.mockResolvedValueOnce(old).mockResolvedValue(null)
+    stubServer(operation => operation.name === 'WebPushDeviceListQuery'
+      ? listAnswer([device('old', old.endpoint)])
+      : { body: { data: { saveWebPushSubscription: { id: 'new-id' } } } })
+    expect(await receiveOnThisDevice(await readPanel())).toEqual({ ok: true, value: 'new-id' })
     expect(old.unsubscribe).toHaveBeenCalledOnce()
     expect(worker.pushManager.subscribe).toHaveBeenCalledOnce()
   })
@@ -216,8 +355,11 @@ describe('the button', () => {
     stubPermission('granted')
     const held = subscription('https://push.example/dead', KEY_BYTES)
     const worker = stubWorker(held)
-    const operations = stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }))
-    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: true, value: 'new-id' })
+    worker.pushManager.getSubscription.mockResolvedValueOnce(held).mockResolvedValue(null)
+    const operations = stubServer(operation => operation.name === 'WebPushDeviceListQuery'
+      ? listAnswer([])
+      : { body: { data: { saveWebPushSubscription: { id: 'new-id' } } } })
+    expect(await receiveOnThisDevice(await readPanel())).toEqual({ ok: true, value: 'new-id' })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(worker.pushManager.subscribe).toHaveBeenCalledOnce()
     expect(operations.at(-1)?.variables).toMatchObject({ endpoint: ENDPOINT })
@@ -227,7 +369,7 @@ describe('the button', () => {
     stubPermission('granted')
     const worker = stubWorker(null)
     stubServer(() => ({ body: { data: null, errors: [{ message: 'a subscription is saved by a person' }] } }))
-    expect(await receiveOnThisDevice(KEY)).toEqual({ ok: false, error: 'a subscription is saved by a person' })
+    expect(await receiveOnThisDevice(panel())).toEqual({ ok: false, error: 'a subscription is saved by a person' })
     expect(worker.made.unsubscribe).toHaveBeenCalledOnce()
   })
 
@@ -236,7 +378,7 @@ describe('the button', () => {
     stubServer(() => ({ body: { data: { saveWebPushSubscription: { id: 'new-id' } } } }))
     const first = installingWorker()
     const worker = stubWorker(null, first.worker)
-    const saved = receiveOnThisDevice(KEY)
+    const saved = receiveOnThisDevice(panel())
     await vi.waitFor(() => expect(worker.container.register).toHaveBeenCalled())
     expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
     first.settle('activated')
@@ -244,7 +386,7 @@ describe('the button', () => {
 
     const second = installingWorker()
     const failing = stubWorker(null, second.worker)
-    const refused = receiveOnThisDevice(KEY)
+    const refused = receiveOnThisDevice(panel())
     await vi.waitFor(() => expect(failing.container.register).toHaveBeenCalled())
     second.settle('redundant')
     expect((await refused).ok).toBe(false)
@@ -254,7 +396,7 @@ describe('the button', () => {
   it('answers a key it cannot read instead of throwing', async () => {
     stubPermission('granted')
     const worker = stubWorker(null)
-    const result = await receiveOnThisDevice('not base64url ***')
+    const result = await receiveOnThisDevice({ ...panel(), key: 'not base64url ***' })
     expect(result.ok).toBe(false)
     expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
   })
@@ -262,7 +404,7 @@ describe('the button', () => {
   it('subscribes nothing without permission', async () => {
     stubPermission('denied')
     const worker = stubWorker(null)
-    const result = await receiveOnThisDevice(KEY)
+    const result = await receiveOnThisDevice(panel())
     expect(result.ok).toBe(false)
     expect(worker.container.register).not.toHaveBeenCalled()
   })
@@ -271,7 +413,7 @@ describe('the button', () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
     const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
-    expect(await stopReceiving(device('b', ENDPOINT), true)).toEqual({ ok: true, value: true })
+    expect(await stopReceiving(device('b', ENDPOINT), heldPanel())).toEqual({ ok: true, value: true })
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } }])
   })
@@ -281,7 +423,7 @@ describe('the button', () => {
     held.unsubscribe.mockRejectedValueOnce(new Error('the push service is unreachable'))
     stubWorker(held)
     const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
-    expect(await stopReceiving(device('b', ENDPOINT), true)).toEqual({ ok: false, error: 'the push service is unreachable' })
+    expect(await stopReceiving(device('b', ENDPOINT), heldPanel())).toEqual({ ok: false, error: 'the push service is unreachable' })
     expect(operations).toEqual([])
   })
 
@@ -289,7 +431,7 @@ describe('the button', () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
     const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
-    expect(await stopReceiving(device('a', 'https://push.example/other'), false)).toEqual({ ok: true, value: true })
+    expect(await stopReceiving(device('a', 'https://push.example/other'), heldPanel())).toEqual({ ok: true, value: true })
     expect(held.unsubscribe).not.toHaveBeenCalled()
     expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'a' } }])
   })

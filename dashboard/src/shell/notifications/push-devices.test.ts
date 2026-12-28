@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { act, render } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { h } from '../../lib/html'
 import { PushDevicesSection } from './push-devices'
 
@@ -26,6 +27,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
     Reflect.deleteProperty(navigator, 'serviceWorker')
     vi.unstubAllGlobals()
     resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
   })
 
   async function show(answer: Response): Promise<void> {
@@ -50,6 +52,23 @@ describe('the panel part about receiving with the dashboard closed', () => {
     const rows = container.querySelectorAll('[data-testid="push-device"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain('fcm.googleapis.com')
+  })
+
+  it('removes devices from the previous session before the next account finishes loading', async () => {
+    await show(json(200, { data: { webPushKey: 'key', webPushSubscriptions: devices } }))
+    await waitFor(() => expect(container.textContent).toContain('u-1'))
+    let finish = () => {}
+    const response = new Promise<Response>(resolve => {
+      finish = () => resolve(json(200, { data: {
+        webPushKey: 'key', webPushSubscriptions: [{ ...devices[0], id: 'b', account: 'u-2' }],
+      } }))
+    })
+    vi.stubGlobal('fetch', vi.fn(() => response))
+    await act(async () => { bumpSessionEpoch() })
+    expect(container.querySelector('[data-testid="push-device"]')).toBeNull()
+    finish()
+    await waitFor(() => expect(container.textContent).toContain('u-2'))
+    expect(container.textContent).not.toContain('u-1')
   })
 
   it('says why a browser cannot receive instead of offering the button', async () => {

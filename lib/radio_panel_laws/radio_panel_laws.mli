@@ -242,6 +242,10 @@ val asked_here : string -> int -> int -> int -> exchange -> bool
 
 val heard_now : string -> int -> ask -> exchange -> bool
 
+val last_question :
+  string -> int -> int -> int -> string option -> exchange list -> exchange
+  option
+
 val latest_answer :
   string -> int -> int -> int -> int -> ask -> exchange list -> bool
 
@@ -261,3 +265,7 @@ type preview =
 
 val prepared_lines :
   ask -> string option -> exchange -> bool -> bool -> preview
+
+val heard_by : string -> string -> int -> exchange -> (piece * piece) option
+
+val opens_for : ask -> exchange -> bool

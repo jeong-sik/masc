@@ -27,6 +27,9 @@ val state_of_string : string -> Laws.state option
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val pending_count : Radio_store_database.t -> channel:string -> (int, string) result
+(** All pending mail including older requests. No listener text is read. *)
+
 val has_pending : Radio_store_database.t -> channel:string -> (bool, string) result
 (** Includes requests whose reply is reserved but has not aired. *)
 

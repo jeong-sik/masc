@@ -40,6 +40,7 @@ Print Assumptions a_withdrawn_guest_has_no_recording_in_the_recap.
 Print Assumptions a_recalled_reply_started_before_the_cut.
 Print Assumptions no_unsounded_question_in_the_recap.
 Print Assumptions no_interrupted_piece_can_prompt_a_return.
+Print Assumptions asking_about_one_thread_cannot_reveal_another.
 Print Assumptions a_newer_question_blocks_a_previous_answer.
 Print Assumptions an_answer_must_be_the_one_the_presenter_heard.
 Print Assumptions a_closed_turn_cannot_be_the_latest_question.
@@ -49,3 +50,5 @@ Print Assumptions only_the_invited_guest_previews.
 Print Assumptions a_private_answer_is_earlier_and_has_the_same_speakers.
 Print Assumptions an_unavailable_answer_hides_its_question.
 Print Assumptions a_different_guests_answer_stays_private.
+Print Assumptions a_presenter_quotes_only_their_own_completed_exchange.
+Print Assumptions an_opening_belongs_to_the_same_discussion.

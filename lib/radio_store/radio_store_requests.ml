@@ -83,9 +83,12 @@ let some_of db ?channel ?state () =
 
 let pending db ?channel () = some_of db ?channel ~state:Laws.Pending ()
 
-let has_pending db ~channel =
-  let+ rows = pending db ~channel () in
-  not (List.is_empty rows)
+let pending_count db ~channel =
+  let* rows = Database.rows db "SELECT count(*) FROM listener_requests WHERE channel=? AND status=?"
+      [ Db.text channel; Db.text (state_to_string Laws.Pending) ] (fun row -> Db.number_at row 0) in
+  Db.only rows
+
+let has_pending db ~channel = Result.map (fun count -> count > 0) (pending_count db ~channel)
 
 let pending_tracks db ~channel =
   let+ requests = pending db ~channel () in

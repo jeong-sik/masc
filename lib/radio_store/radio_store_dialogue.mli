@@ -1,5 +1,12 @@
 (** What the channel has aired, and what its presenter can pick up. *)
 
+val aired :
+  Radio_store_database.t -> Radio_store_clock.context ->
+  host:string -> thread:string option -> (Yojson.Safe.t, string) result
+(** In the caller's authorized programme snapshot, quote only completed
+    speech. With no [thread], a newer question in any discussion blocks
+    an older exchange. A closed thread cannot supply either turn. *)
+
 type page = private {
   handover : Yojson.Safe.t;
   fields : Radio_store_fields.fields;

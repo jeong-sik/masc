@@ -43,10 +43,12 @@ function openGp(modules) {
     score: load, encode, remember(id) { modules.opened = id }, recall() {},
     createPlayer(listener) {
       return {
+        setMastering(settings) { results.master = settings },
         async play(make, wish) {
           const output = midiSourcePattern(importMidiSource(await make()))
           results.attacks = output.notes.length
           if (wish.repeat) results.loop = wish.repeat
+          if (wish.practice) results.training = { from: wish.speed, ...wish.practice, repeat: wish.repeat }
           listener.began()
         },
         stop() {}, change() {}, move() {}, close() {},
@@ -294,6 +296,117 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   console.info(size, 'GP fret entry, custom command, transpose, piano, track move and deletion passed')
 }
 
+// Send a constant half-scale signal through the browser's Web Audio graph.
+// Only the device provider is replaced. No real capture request is made.
+async function checkLineInput(page, dialog, path) {
+  const input = await page.evaluateHandle(() => {
+    const prior = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const context = new AudioContext()
+    const out = context.createMediaStreamDestination()
+    const signal = context.createConstantSource()
+    signal.offset.value = 0.5
+    signal.connect(out)
+    signal.start()
+    const devices = Object.assign(new EventTarget(), {
+      enumerateDevices: async () => [],
+      async getUserMedia() {
+        await context.resume()
+        return out.stream
+      },
+    })
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices })
+    const track = out.stream.getAudioTracks()[0]
+    return { track, async close() {
+      if (prior) Object.defineProperty(navigator, 'mediaDevices', prior)
+      else delete navigator.mediaDevices
+      signal.stop()
+      track.stop()
+      await context.close()
+    } }
+  })
+  try {
+    await dialog.locator('[data-mix-mode=input]').click()
+    await dialog.locator('[data-line=connect]').click()
+    await page.waitForFunction(() => {
+      const level = document.querySelector('.ms-gp-editor [data-line=level]')
+      return level && Math.abs(level.value - 20 * Math.log10(0.5)) < 0.1
+    }, undefined, { timeout: 8000 })
+    assert.equal(await dialog.locator('[data-line=monitor]').getAttribute('aria-pressed'), 'false')
+    await dialog.locator('[data-line=freeze]').click()
+    await dialog.screenshot({ path })
+    await dialog.locator('[data-mix-mode=automation]').click()
+    assert.equal(await input.evaluate(({ track }) => track.readyState), 'ended')
+    assert.equal(await dialog.locator('[data-line=monitor]').count(), 0)
+  } finally {
+    await input.evaluate(handle => handle.close())
+    await input.dispose()
+  }
+}
+
+async function checkMixer(page, app, dialog, pick, directory, size) {
+  const curve = key => dialog.locator('[data-curve="' + key + '"]')
+  await dialog.locator('[data-panel=mix]').click()
+  const handle = pick('divider')
+  await handle.focus()
+  await page.waitForFunction(() => document.querySelector('.ms-gp-editor [data-gp=divider]').hasAttribute('aria-valuenow'))
+  const height = Number(await handle.getAttribute('aria-valuenow'))
+  const panelHeight = (await pick('mix').boundingBox()).height
+  const scoreHeight = (await pick('paper').boundingBox()).height
+  await handle.press('Shift+ArrowUp')
+  assert(Number(await handle.getAttribute('aria-valuenow')) > height)
+  assert((await pick('mix').boundingBox()).height > panelHeight)
+  assert((await pick('paper').boundingBox()).height < scoreHeight)
+  await curve('value').fill('32')
+  await curve('linear').selectOption('ramp')
+  await curve('apply').click()
+  await curve('point').selectOption('')
+  await curve('value').fill('112')
+  await curve('position').fill('75')
+  await curve('apply').click()
+  const dot = curve('graph').locator('[data-mix-point="1"]')
+  assert.equal(await curve('point').locator('option').count(), 3)
+  if (size === 'desktop') {
+    await dot.scrollIntoViewIfNeeded()
+    const geometry = await dot.boundingBox()
+    const chart = await curve('graph').boundingBox()
+    await page.mouse.move(geometry.x + geometry.width / 2, geometry.y + geometry.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(chart.x + chart.width / 2, chart.y + chart.height / 2, { steps: 6 })
+    await page.mouse.up()
+    assert(Math.abs(Number(await curve('position').inputValue()) - 50) < 1)
+    assert(Math.abs(Number(await curve('value').inputValue()) - 64) < 2)
+  }
+  await dialog.screenshot({ path: join(directory, size + '-gp-mixer.png') })
+  await curve('kind').selectOption('sound')
+  await curve('position').fill('50')
+  await curve('program').selectOption('27')
+  await curve('apply').click()
+  assert.equal(await curve('point').locator('option').count(), 2)
+  await curve('kind').selectOption('pan')
+  await curve('position').fill('25')
+  await curve('value').fill('32')
+  await curve('apply').click()
+  await checkLineInput(page, dialog, join(directory, size + '-gp-input.png'))
+  const edits = size === 'desktop' ? 5 : 4
+  for (let i = 0; i < edits; i++) await pick('undo').click()
+  assert.equal(await pick('undo').isDisabled(), true)
+  await dialog.locator('[data-panel=practice]').click()
+  const practice = key => pick('practice').locator('[data-practice="' + key + '"]')
+  await pick('paper').press('Control+a')
+  await practice('from').fill('45')
+  await practice('target').fill('95')
+  await practice('step').fill('10')
+  await practice('times').fill('3')
+  await practice('run').click()
+  await page.waitForFunction(({ results }) => !!results.training, app)
+  assert.deepEqual(await app.evaluate(({ results }) => results.training), {
+    from: 45, target: 95, step: 10, repetitions: 3, repeat: { startTick: 0, endTick: 7680 },
+  })
+  await dialog.screenshot({ path: join(directory, size + '-gp-practice.png') })
+  await pick('repeat').click()
+  console.info(size, 'GP splitter, control points, instrument change, line input dismissal and speed training passed')
+}
+
 async function checkSheetResize(page, app, selector) {
   const original = page.viewportSize()
   const widths = []
@@ -390,6 +503,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
+    await checkMixer(page, app, dialog, pick, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()

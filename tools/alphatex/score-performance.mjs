@@ -5,6 +5,7 @@
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { controllers, cueOffset, mixLanes, performedSteps, stepped, stripAt, tempoPoints, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
@@ -63,6 +64,12 @@ function performance(alphaTab, score, settings, captureTab) {
   const at = tick => Math.max(0, Math.round(tick + shift))
 
   class Generator extends alphaTab.midi.MidiFileGenerator {
+    _generateNonTempoAutomation(beat, change, barStart) {
+      const kind = alphaTab.model.AutomationType
+      if (change.type === kind.Instrument || change.type === kind.Bank)
+        barStart += cueOffset(beat, change) - beat.playbackStart
+      super._generateNonTempoAutomation(beat, change, barStart)
+    }
     _addProgramChange(track, tick, channel, program) {
       // Source channels can be shared by tracks that get separate output channels.
       this._handler.addProgramChange(track.index, tick, channel, program)
@@ -239,11 +246,83 @@ function concertKeys(score, bars, sounds) {
   return events
 }
 
+// A repeated section can begin between two program changes. Restore the
+// program and bank that were active at that written downbeat. An explicit
+// change on the downbeat itself must remain last at the same tick.
+function returnToSound(played, score, kinds) {
+  const jumps = played.bars.filter((bar, i, bars) => i && bar.index !== bars[i - 1].index + 1)
+  if (!jumps.length) return
+  for (const track of score.tracks) {
+    if (track.staves.some(s => s.isPercussion)) continue
+    const changes = []
+    for (const bar of track.staves[0].bars) {
+      for (const beat of bar.voices[0]?.beats ?? []) {
+        for (const event of beat.automations) {
+          if (event.type === kinds.Instrument || event.type === kinds.Bank)
+            changes.push({ bar: bar.index, offset: cueOffset(beat, event), kind: event.type, value: event.value })
+        }
+      }
+    }
+    if (!changes.some(c => c.bar || c.offset > 0)) continue
+    const { program, bank, primaryChannel: channel } = track.playbackInfo
+    const { controls } = played.tracks[track.index]
+    const ordered = changes.sort((a, b) => a.bar - b.bar || a.offset - b.offset)
+    const before = new Map()
+    let cursor = 0, currentProgram = program, currentBank = bank
+    for (const bar of score.masterBars) {
+      before.set(bar.index, { program: currentProgram, bank: currentBank })
+      while (cursor < ordered.length && ordered[cursor].bar === bar.index) {
+        const event = ordered[cursor++]
+        if (event.kind === kinds.Instrument) currentProgram = event.value
+        else currentBank = event.value
+      }
+    }
+    const restored = []
+    for (const { tick, index } of jumps) {
+      const start = before.get(index)
+      restored.push({ tick, channel, type: type.control, data: [0, start.bank >> 7] },
+        { tick, channel, type: type.control, data: [32, start.bank & 127] },
+        { tick, channel, type: type.program, data: [start.program] })
+    }
+    played.tracks[track.index].controls = restored.concat(controls)
+  }
+}
+
+function automate(played, score, mix) {
+  const tempos = tempoPoints(score)
+  // A jump may return to a bar with no tempo event of its own. Restore
+  // the written tempo for stepped changes as well as gradual changes.
+  const remapTempo = tempos.some(p => p.linear) || tempos.length > 0 &&
+    played.bars.some((bar, i, bars) => i && bar.index !== bars[i - 1].index + 1)
+  if (!mix.length && !remapTempo) return
+  const bars = writtenBars(score)
+  if (remapTempo) {
+    const changes = performedSteps(stepped(tempos, bars), bars, played.bars, score.tempo)
+    played.conductor = played.conductor.filter(event => event.type !== 0x51)
+    if (!changes.length || changes[0].tick !== 0) changes.unshift({ tick: 0, value: score.tempo })
+    for (const event of changes) played.conductor.push(meta(event.tick, 0x51, tempoBytes(event.value)))
+  }
+  for (const [index, group] of mixLanes(mix, bars)) {
+    const track = score.tracks[index], { controls } = played.tracks[index]
+    const channel = track.playbackInfo.primaryChannel
+    for (const [kind, steps] of Object.entries(group)) {
+      if (!steps.length) continue
+      const start = stripAt(track, kind)
+      for (const { tick, value } of performedSteps(steps, bars, played.bars, start))
+        controls.push({ tick, channel, type: type.control, data: [controllers[kind], value] })
+    }
+  }
+}
+
 // The score with its MIDI source document, and its bars in the order they play.
-export function scorePerformance(alphaTab, { score, settings }, { tracks, notation, onTabAttack, preserveSilentTracks = false } = {}) {
+export function scorePerformance(alphaTab, { score, settings }, {
+  tracks, notation, onTabAttack, preserveSilentTracks = false, mix = [],
+} = {}) {
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
   const played = performance(alphaTab, score, settings, !!onTabAttack)
+  returnToSound(played, score, alphaTab.model.AutomationType)
+  automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
     const notes = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []

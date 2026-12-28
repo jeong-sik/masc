@@ -147,3 +147,41 @@ Studio의 기존 음계·코드 분석과 장르별 제안을 사용하고
 [음색 변경](https://www.guitar-pro.com/docs/gp8/audio/automations/sound-automation)은
 마디 중간에도 일어날 수 있다. 음표와 달리 다음 변경까지 이어진다.
 파일에 적힌 값, 미리 듣기, MIDI와 오디오 파일에서 바뀌는 시점을 대조한다.
+
+## 믹서, 곡 전체의 소리와 입력
+
+[믹서](https://www.guitar-pro.com/docs/gp8/audio/mixtable)에서
+트랙의 레벨과 좌우, 음소거와 솔로를 쓴다. 시간에 따라 바뀌는 값은
+시작값과 구분된다. 변화 지점 사이에서 이전 값을 유지하거나 다음 값까지
+점진적으로 바꾼다. [트랙 음색](https://www.guitar-pro.com/docs/gp8/audio/soundsetup/sound-settings)은
+한 트랙에 여러 개를 지정할 수 있다. 악기 설정과 특정 박에서의 변경을
+같은 편집으로 취급하면 기존 음색을 쓰는 부분까지 바뀐다.
+
+설치 버전 alphaTab 1.8.4의 GPIF 파서는 Sound 변경을 읽어
+해당 마디 첫 박에 둔다. 내보내는 MIDI에서 해당 박의 시작점을 사용한다.
+Tempo는 마디 길이에 상대 위치를 곱한다. Volume과 Pan의 GPIF 값은
+이 버전의 파서에서 읽지 않는다. 사용자 파일에 있는 값을 임의로
+해석하지 않는다. GP 기보에 원래 들어 있는 정보와 Studio 재생용 설정을
+구분하고 두 곳에서 같은 정보를 고치지 않도록 한다.
+
+[곡 전체 효과](https://www.guitar-pro.com/docs/gp8/audio/score-mastering)는
+다이내믹 처리, 잔향, 주파수 조절의 순서를 정한다. 효과를 끈 상태에서
+같은 파일의 소리가 바뀌지 않는지 확인한다. [프리셋](https://www.guitar-pro.com/docs/gp8/audio/soundsetup/custom-sounds)을
+적용할 때는 장치의 녹음 권한이나 모니터링 상태를 함께 복구하지 않는다.
+[파일 출력](https://www.guitar-pro.com/docs/gp8/import-export/export/export-audio)에서는
+선택 구간 앞에 소리가 시작된 경우와 마지막 음 뒤 잔향도 확인한다.
+
+[라인 입력](https://www.guitar-pro.com/docs/gp8/audio/line-in)은
+기타나 인터페이스를 직접 연결하는 작업이다. 브라우저에서 입력을 열고
+소리를 스피커에 내보내는 일은 구별한다. 레벨을 본 뒤 헤드폰을 연결하고
+직접 모니터링을 켜도록 한다. 입력을 닫거나 취소한 뒤 늦게 도착한
+스트림도 멈춰야 한다. 녹음이나 서버 전송은 사용하지 않는다.
+
+[W3C Audio EQ Cookbook의 필터 계산식](https://www.w3.org/TR/audio-eq-cookbook/#filters)을
+저음과 고음의 셸프 필터, 중음의 피크 필터에 사용한다.
+Studio에서는 180 Hz, 1 kHz, 4.5 kHz를 기준으로 삼는다.
+음악가가 설정한 이득은 기기 표본율이 달라도 같은 위치에서 확인한다.
+
+[WAI-ARIA 창 분리선](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)의
+조작 원칙을 따라 악보 아래 도구의 높이를 포인터와 키보드로 바꾼다.
+높이를 바꿔도 악보 폭이 그대로라면 음표와 마디 좌표를 다시 만들지 않는다.

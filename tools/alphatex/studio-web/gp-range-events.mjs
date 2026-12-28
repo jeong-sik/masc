@@ -1,4 +1,5 @@
 import { carries, move, point } from './gp-continuity.mjs'
+import { soundId } from './gp-track.mjs'
 import { child, children, field, one, textOf, words } from './gp-tree.mjs'
 
 // Keep one lane per GP owner, including a slot for tracks without changes.
@@ -63,7 +64,7 @@ function restoreDefaults(owner, tempo, active, prior, written) {
   if (owner.localName === 'MasterTrack') restore('Tempo', tempo + ' 2')
   if (owner.localName === 'Track') {
     const sound = one(one(owner, 'Sounds'), 'Sound')
-    if (sound) restore('Sound', ['Path', 'Name', 'Role'].map(key => textOf(sound, key)).join(';'))
+    if (sound) restore('Sound', soundId(sound))
     if (words(value(active.get(pedal)))[1] === '1') restore(pedal, '0 3')
   }
 }

@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
-function editor({ command, project } = {}) {
+function editor({ command, project, player } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -23,7 +23,7 @@ function editor({ command, project } = {}) {
       paper.replaceChildren()
       return new Map(score.masterBars.map(bar => [bar.index, { x: 10 + 90 * bar.index, y: 5, w: 90, h: 40 }]))
     },
-    createPlayer() { return { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
+    createPlayer() { return player ?? { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
   }
   const bytes = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
   const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, project, saved() {}, closed() {} })
@@ -223,6 +223,75 @@ it('switches from a TAB-only staff to two piano staves without carrying a blank 
   expect(inserted.map(n => [n.isStringed, n.realValue])).toEqual([[false, 60]])
   pick('undo').click()
   expect(current().tracks[1].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(0)
+})
+
+it('keeps a playing loop while moving a control point and restores the mix after a failed edit', async () => {
+  const player = { play: vi.fn(), change: vi.fn(), stop: vi.fn(), close: vi.fn(), setMastering: vi.fn() }
+  const { host, pick, panel } = editor({ player })
+  const curve = id => host.querySelector('[data-curve=' + id + ']')
+  const change = (name, value) => {
+    curve(name).value = value
+    curve(name).dispatchEvent(new Event('change'))
+  }
+  host.querySelector('[data-panel=mix]').click()
+  pick('repeat').click()
+  player.stop.mockClear()
+  change('kind', 'pan')
+  curve('position').value = '25'
+  curve('value').value = '51'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(curve('position').valueAsNumber).toBe(25)
+  curve('position').value = '50'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(curve('position').valueAsNumber).toBe(50)
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(player.change).toHaveBeenCalledTimes(2)
+  expect(player.change.mock.calls[1][1].repeat).toEqual({ startTick: 0, endTick: 3840 })
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(await player.change.mock.calls[1][0]()).toBeInstanceOf(Uint8Array)
+  change('point', '')
+  curve('position').value = '50'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(pick('message').classList.contains('is-error')).toBe(true)
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(2)
+  pick('undo').click()
+  expect(player.stop).toHaveBeenCalledOnce()
+  change('point', '0')
+  expect(curve('position').valueAsNumber).toBe(25)
+  curve('delete').click()
+  expect(curve('point').options).toHaveLength(1)
+  pick('undo').click()
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+})
+
+it('changes the live master and restores a local preset without changing GP or requesting input access', () => {
+  const storageKey = 'masc.music.gp.masterPresets'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const player = { play: vi.fn(), stop: vi.fn(), close: vi.fn(), setMastering: vi.fn() }
+  const { host, pick, panel } = editor({ player })
+  const field = id => host.querySelector('[data-master=' + id + ']')
+  const mode = id => host.querySelector('[data-mix-mode=' + id + ']').click()
+  host.querySelector('[data-panel=mix]').click()
+  mode('master')
+  pick('play').click()
+  field('reverb').value = '35'
+  field('reverb').dispatchEvent(new Event('input'))
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: true, reverb: 35 })
+  field('name').value = 'Verse'
+  field('store').click()
+  const saved = field('preset').selectedIndex
+  field('reset').click()
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: false, reverb: 0 })
+  field('preset').selectedIndex = saved
+  field('preset').dispatchEvent(new Event('change'))
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: true, reverb: 35 })
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(panel.dirty()).toBe(false)
 })
 
 it('resolves a played window without including a skipped first ending', () => {

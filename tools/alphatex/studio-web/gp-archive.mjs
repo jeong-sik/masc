@@ -1,5 +1,7 @@
 import { gpTree } from './gp-tree.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
+import { bindMix, mixOf } from './gp-mix-edit.mjs'
+import { mixPath, readMix } from '../score-mix.mjs'
 import { parseAlphaTex } from './score-formats.mjs'
 import { keepSimileSources } from './gp-simile-links.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
@@ -51,23 +53,39 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
-  const initial = (id, choices) => ({ archiveId, tree: bindHarmony(xmlOf(files[path]), choices), bytes: original, score: read(original), id,
-    views: trackViews(files) })
+  function snapshot(bytes, tree, id, views, settings) {
+    const score = read(bytes)
+    if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
+      throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
+    const mix = readMix(settings, tree.order.length, tree.masters.length)
+    bindMix(tree, mix)
+    return { archiveId, tree, bytes, score, id, views, mix }
+  }
+  function initial(id, choices) {
+    return snapshot(original, bindHarmony(xmlOf(files[path]), choices), id, trackViews(files), files[mixPath])
+  }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
-  function candidate(xml, id, views, choices) {
+  function candidate(xml, id, views, choices, mix) {
     const tree = bindHarmony(xmlOf(xml), choices)
-    const bytes = zip.zipSync({ ...files, ...views, [path]: xml })
-    const score = read(bytes)
-    if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
-      throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
-    return { archiveId, tree, bytes, score, id, views }
+    const packed = { ...files, ...views, [path]: xml }
+    if (mix.length) packed[mixPath] = encoder.encode(JSON.stringify(mix))
+    else delete packed[mixPath]
+    const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
+    if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
+    // alphaTab inflates every entry, even ones it doesn't use. Its decoder
+    // requires both branches of a distance tree. Tiny JSON records can
+    // legitimately have only one distance code, so store them verbatim.
+    const settings = packed[mixPath]
+    if (settings) packed[mixPath] = [settings, { level: 0 }]
+    const bytes = zip.zipSync(packed)
+    return snapshot(bytes, tree, id, views, settings)
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
-      views: state.views, choices: harmonyOf(state.tree) }
+      views: state.views, choices: harmonyOf(state.tree), mix: state.mix }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -79,7 +97,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const entry = source.at(-1)
     if (!entry) return
     const next = entry.compressed === null ? initial(entry.id, entry.choices)
-      : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views, entry.choices)
+      : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views, entry.choices, entry.mix)
     destination.push(checkpoint())
     source.pop()
     state = next
@@ -105,9 +123,10 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     edit(operation) {
       const change = keepSimileSources(operation, engine.model)
       const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
+      bindMix(draft, state.mix)
       const views = trackViews(state.views)
-      const check = change(draft, state.score, views, archiveId)
-      const next = candidate(bytesOf(draft.doc), serial + 1, views, harmonyOf(draft))
+      const check = change(draft, state.score, views, archiveId, engine)
+      const next = candidate(bytesOf(draft.doc), serial + 1, views, harmonyOf(draft), mixOf(draft))
       check?.(next)
       commit(next)
     },
@@ -122,7 +141,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
         if (!tracks.length) throw new Error('들을 트랙의 음소거를 해제하세요.')
       }
       const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() },
-        { preserveSilentTracks: true, tracks })
+        { preserveSilentTracks: true, tracks, mix: state.mix })
       return { bars, bytes: exportMidiSource(midi) }
     },
   }

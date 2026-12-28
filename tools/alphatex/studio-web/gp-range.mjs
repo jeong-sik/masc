@@ -1,8 +1,10 @@
 import { append, attr, field, gpTree, one, refs } from './gp-tree.mjs'
 import { alignVoices } from './gp-rhythm.mjs'
-import { copyHarmony } from './gp-harmony-edit.mjs'
+import { copyBarSettings } from './gp-harmony-edit.mjs'
 import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
+import { arrangeMix, copyMixSpan } from './gp-range-mix.mjs'
+import { bindMix } from './gp-mix-edit.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
 
 const clips = new WeakMap()
@@ -45,12 +47,12 @@ export function copyWritten({ archiveId, tree, score }, first, last, { cut = fal
   const bars = append(doc.documentElement, 'MasterBars')
   for (const master of tree.masters.slice(first, end)) bars.appendChild(doc.importNode(master, true))
   const snapshot = gpTree(doc)
-  snapshot.masters.forEach((master, i) => copyHarmony(tree, tree.masters[first + i], snapshot, master))
+  snapshot.masters.forEach((master, i) => copyBarSettings(tree, tree.masters[first + i], snapshot, master))
   transfer(tree, snapshot, snapshot.masters)
   const block = Object.freeze({ first, last, length: end - first })
   clips.set(block, {
     archiveId, tree: snapshot, tempo: score.tempo, instruments: instruments(tree, score),
-    written: rememberBars(score, first, end), events,
+    written: rememberBars(score, first, end), events, mix: copyMixSpan(tree, score, first, end),
   })
   return block
 }
@@ -61,6 +63,7 @@ export function copyWritten({ archiveId, tree, score }, first, last, { cut = fal
 const span = (start, end, clip) => ({ start, end, clip })
 function arrange(tree, score, pieces, deleting) {
   const spans = pieces.filter(piece => piece.start !== piece.end)
+  const mix = arrangeMix(tree, score, spans)
   if (deleting) {
     relocateEvents(tree, deleting.first, -deleting.length)
     if (deleting.first === 0) one(one(tree.root, 'MasterTrack'), 'Anacrusis')?.remove()
@@ -70,7 +73,7 @@ function arrange(tree, score, pieces, deleting) {
     const rows = clip ? clip.tree.masters.map(master => tree.doc.importNode(master, true))
       : tree.masters.slice(start, end)
     if (clip) {
-      rows.forEach((master, i) => copyHarmony(clip.tree, clip.tree.masters[i], tree, master))
+      rows.forEach((master, i) => copyBarSettings(clip.tree, clip.tree.masters[i], tree, master))
       transfer(clip.tree, tree, rows)
     }
     const entries = clip ? clip.written : rememberBars(score, start, end)
@@ -97,6 +100,7 @@ function arrange(tree, score, pieces, deleting) {
     }
   }
   tree.masters = masters
+  bindMix(tree, mix)
   for (const [slot, width] of widths.entries()) if (width.size > 1) alignVoices(tree, slot)
   return checkWritten(masters, plan)
 }

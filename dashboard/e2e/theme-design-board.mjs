@@ -203,13 +203,13 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       await table.evaluate(root => { root.scrollTop = 0 })
       const link = table.locator('.db-drawn > a').first()
       await link.hover()
-      assert(await link.evaluate(a => parseFloat(getComputedStyle(a.querySelector('.db-leaf')).outlineWidth) > 0))
+      assert(await link.evaluate(a => getComputedStyle(a.querySelector('.db-leaf')).outlineStyle !== 'none'))
       await link.focus()
       await page.keyboard.press('Tab')
       await page.keyboard.press('Shift+Tab')
       const focused = await link.evaluate(a => a.matches(':hover:focus-visible')
-        && parseFloat(getComputedStyle(a).outlineWidth) > 0
-        && parseFloat(getComputedStyle(a.querySelector('.db-leaf')).outlineWidth) === 0)
+        && getComputedStyle(a).outlineStyle !== 'none'
+        && getComputedStyle(a.querySelector('.db-leaf')).outlineStyle === 'none')
       assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
     }
     await capture(page, 'desktop-design-history')

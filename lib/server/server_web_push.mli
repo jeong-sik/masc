@@ -42,8 +42,10 @@ val ttl_seconds : int
 val plaintext :
   Server_operator_waiting.item -> (Web_push_encryption.plaintext, string) result
 (** The JSON the service worker reads: [source] (the dashboard's list name),
-    [path], [title] and [body]. Keep the longest prefix of whole grapheme
-    clusters that fits after JSON escaping. [Error] if the notice cannot
+    [path], [title] and [body]. Add [labels] for the worker to localize
+    the notice only when the original text still fits. Keep the longest
+    prefix of whole grapheme clusters after JSON escaping.
+    [Error] if the notice cannot
     fit with an empty body or the sampled text contains invalid UTF-8. *)
 
 val teller :

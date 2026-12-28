@@ -671,6 +671,10 @@ let () =
         station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;
         station "the decision time places a carried question in one slot" Radio_recap_cases.decisions;
         station "a later turn cannot reopen its thread after a stop" Radio_recap_cases.restart ];
+      "presenter context", [
+        station "only the presenter can read pending requests for the channel" Radio_music_context_cases.access;
+        station "the latest question owns the dialogue across clock changes" Radio_music_context_cases.questions;
+        station "a reviewed choice expires at the first note" Radio_music_context_cases.set_aside ];
       "aircheck", [
         station "a substitute sees only complete turns accepted for this slot" test_relief_history;
         station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<bfd56356fa14c78326649ee6e30598a4>>
+ * @generated SignedSource<<fad0d1cb6b747b24531b45ee60e373ce>>
  * @lightSyntaxTransform
  */
 
@@ -16,7 +16,6 @@ export type GoalVerificationRunsProofVerdict_verdict$data = {
     readonly GoalVerificationRunsRow_run: {
       readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
     } | null | undefined;
-    readonly runId: string;
   } | {
     readonly __typename: "GoalVerificationReviewRunUnavailable";
     readonly reason: VerificationRunUnavailableReason;
@@ -25,7 +24,6 @@ export type GoalVerificationRunsProofVerdict_verdict$data = {
     // value in case none of the concrete values match.
     readonly __typename: "%other";
   };
-  readonly verificationRunId: string;
   readonly " $fragmentType": "GoalVerificationRunsProofVerdict_verdict";
 };
 export type GoalVerificationRunsProofVerdict_verdict$key = {
@@ -38,6 +36,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalVerificationRunsProofVerdict_verdict"
 };
 
-(node as any).hash = "a6e79c8af494dcda7f7d809f3605f65a";
+(node as any).hash = "9d032765ad254b8e034e4e82b63de0f8";
 
 export default node;

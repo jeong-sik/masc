@@ -479,9 +479,7 @@ let ops_core_query_fields =
       | Error msg -> Error msg
       | Ok live ->
           Ok
-            { Graphql_ops_core.config = live.Graphql_request_context.workspace_config
-            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
-            })
+            { Graphql_ops_core.config = live.Graphql_request_context.workspace_config })
     ~task_typ:Graphql_entity_graph.task_typ
 
 let goal_mutation_fields =
@@ -624,6 +622,19 @@ let world_memory_and_skills_fields =
           ; verification_page = live.Graphql_request_context.verification_page
           })
 
+let memory_diff_query_fields =
+  Graphql_memory_diff.make_fields
+    ~authorize:(fun ctx ~parent ~field ->
+      match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            { Graphql_memory_diff.config = live.Graphql_request_context.workspace_config
+            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+            })
+    ~writer_typ:
+      world_memory_and_skills_fields.Graphql_world_memory_and_skills.writer_typ
+
 (* ------------------------------------------------------------------------- *)
 (* node(id:): the WikiPage record (backed by Graphql_wiki via wiki_bundle),  *)
 (* and the match over [node_ref] that picks each type's record.              *)
@@ -652,6 +663,23 @@ let repository_node =
            | Some row -> Graphql_node_ref.Found row
            | None -> Graphql_node_ref.Hidden))
     Graphql_repositories.repository_typ
+
+(* One prompt file is read for each. *)
+let prompt_item_node =
+  Graphql_nodes.make_node_entry Graphql_node_ref.Prompt_item_node
+    ~load:(fun (_ : Graphql_request_context.live_ctx) key ->
+      Graphql_nodes.loaded_of_option
+        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+             Prompt_registry.find_prompt key)))
+    Graphql_prompts.prompt_item_typ
+
+let prompt_override_node =
+  Graphql_nodes.make_node_entry Graphql_node_ref.Prompt_override_node
+    ~load:(fun (_ : Graphql_request_context.live_ctx) key ->
+      Graphql_nodes.loaded_of_option
+        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+             Prompt_registry.find_saved_override key)))
+    Graphql_prompts.prompt_override_typ
 
 let answer_node ctx entry id =
   match entry.Graphql_nodes.authorize ctx with
@@ -690,6 +718,9 @@ let refetch_node ctx = function
       answer_node ctx published_artifact_node id
   | Graphql_node_ref.Keeper name -> answer_node ctx Graphql_entity_graph.entity_graph.Graphql_entity_graph.eg_keeper name
   | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
+  | Graphql_node_ref.Prompt (Item key) -> answer_node ctx prompt_item_node key
+  | Graphql_node_ref.Prompt (Override key) ->
+      answer_node ctx prompt_override_node key
 
 (* The aggregate comes from a read that every reader of the window shares and
    that a first read holds for as long as the ledger takes. The request's own

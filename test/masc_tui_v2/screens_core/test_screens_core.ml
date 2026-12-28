@@ -501,13 +501,32 @@ let populated_model ~cols ~rows ~lang =
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "abc123";
-      claims_count = 1025;
-      facts_count = 1134;
-      conflicts_count = 2;
       claims = [];
       edges = [];
-      active_conflicts = [];
+      conflicts =
+        (let claim claim_id text : Wire_world_memory.world_claim =
+           {
+             claim_id;
+             claim = text;
+             stage = "consolidated";
+             supporting_keepers = [ "alpha" ];
+             support_count = 1;
+             category = "constraint";
+             scope = "workspace";
+           }
+         in
+         [
+           {
+             from_claim = claim "c-1" "CI runs every 30 minutes";
+             to_claim = claim "c-2" "CI runs on every push";
+             reason = "when CI runs";
+           };
+           {
+             from_claim = claim "c-3" "The port is 8935";
+             to_claim = claim "c-4" "The port is 8936";
+             reason = "two ports";
+           };
+         ]);
       briefing =
         {
           status = Wire_world_memory.Briefing_current;
@@ -2318,6 +2337,7 @@ let test_setup_key_inline_modal_masks_secret () =
       skill_preview_id = None;
       note_prefill_id = None;
       goal_standing = None;
+      prompt_as_read = None;
       error = None;
     }
   in
@@ -2447,6 +2467,55 @@ let test_memory_activity_journal_window () =
   assert_contains ~label:"the selected event remains visible" ~needle:"visible claim" bounded;
   assert_contains ~label:"a single available body row still shows the selected event"
     ~needle:"visible claim" (render ~journal_lines:3 ~rows:2)
+
+(* A Keeper's diff that is drawn from an incomplete history says which changes
+   are missing, and a complete one says nothing. *)
+let test_a_partial_memory_history_is_drawn_as_such () =
+  let keeper = "alpha" in
+  let render ?partial_history () =
+    let model = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
+    let diff =
+      Tui_memory_diff_fixture.(
+        keeper_diff ?partial_history ~total_facts_now:1
+          [ Wire_memory_diff.Fact_added { fact = fact ~id:"m-1" "The port is 8935" } ])
+    in
+    let knowledge =
+      model.knowledge
+      |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
+      |> Knowledge_memory_store.set_memory_diff ~keeper:(Some keeper)
+           ~window:model.knowledge.memory_diff_window (obs diff)
+    in
+    let cols = 120 and rows = 24 in
+    let grid = Cell_grid.create ~cols ~rows in
+    Memory_explorer.render_keeper_memory ~grid
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:cols ~h:rows)
+      ~theme:Theme.default ~model:{ model with knowledge } ~keeper ~focused:true
+      ~diff_scroll:0;
+    grid_all_text grid
+  in
+  let whole = render () in
+  let partial =
+    render
+      ~partial_history:
+        {
+          Wire_memory_diff.folded_through_seq = None;
+          limit_causes = [];
+          archive_inconsistent = false;
+          conflicting_sequences = 0;
+          missing_sequences = [ { first = 7; last = 9 } ];
+          unreadable_lines = 0;
+          unplaced_changes = 0;
+          unresolved_successors = 0;
+          snapshot_ahead = false;
+          snapshot_behind = false;
+        }
+      ()
+  in
+  List.iter
+    (assert_contains ~label:"the change is drawn" ~needle:"The port is 8935")
+    [ whole; partial ];
+  assert_contains ~label:"the missing changes are named" ~needle:"7–9" partial;
+  assert_not_contains ~label:"a complete history names none" ~needle:"7–9" whole
 
 let test_memory_health_os_read_errors () =
   let keeper = "alpha" in
@@ -2889,6 +2958,8 @@ let () =
         [
           Alcotest.test_case "bounded journal activity keeps the selected event visible"
             `Quick test_memory_activity_journal_window;
+          Alcotest.test_case "a partial history names the changes it misses"
+            `Quick test_a_partial_memory_history_is_drawn_as_such;
           Alcotest.test_case "Memory Health carries read failure details"
             `Quick test_memory_health_os_read_errors;
           Alcotest.test_case

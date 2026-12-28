@@ -234,14 +234,14 @@ Applied `Revised_into`, `Superseded_by`, `Merged_into`, and `Retracted` effects
 are recorded directly on each committed line in
 `<keeper_name>.memory-log.jsonl`. Read-only dashboard and TUI surfaces
 (`Keeper_memory_activity`, `memory-facts`, `memory-journal`, and TUI v2
-`/api/v1/memory/diff`) project lineage directly from the commit log.
+`Query.keeperMemoryDiff`) project lineage directly from the commit log.
 
-The diff's `retrieval_heat.status` is `complete` when the retrieval events and
-required snapshots were readable. A missing event sidecar means zero recorded
-retrievals. An `incomplete` observation reports unavailable inventory,
-unreadable event sources, unreadable snapshots, and undecodable event lines
-without including heat totals. Keeper fact changes remain visible with null
-retrieval fields when their event source could not be fully observed.
+`retrievalHeat` of `Query.keeperMemoryDiff` and `Query.worldMemoryDiff` is null
+when a row of a retrieval event log could not be read. `Query.worldMemoryDiff`
+counts every Keeper, so there a snapshot that could not be read makes it null
+too; for one Keeper, `Query.keeperMemoryDiff` answers `MemoryDiffUnavailable`.
+A missing event sidecar means zero recorded retrievals. A Keeper's changes
+remain visible without their event log, with a null `retrieval`.
 
 The Keeper Memory reader groups statements across the last 10 or 100 captured
 turns. The capture index's `ordinary_memory_ids` lists the ordinary facts whose

@@ -1,15 +1,17 @@
 import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
 import { pulseKeeperRows } from '../../test-support/keeper-rows'
 import { graphqlOperation } from '../../test-support/graphql-request'
+import type { PulseDataWorldMemoryQuery$data } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
 import { makePendingAsk } from '../../test-support/pending-ask'
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import {
   isKeepersRosterGqlUrl,
   makeKeepersRosterGqlEnvelope,
 } from '../../test-support/keepers-graphql'
 import { unreadBoardNote } from '../../lib/board-sources'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { render, act, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import {
   formatObserved,
   observedAbsent,
@@ -23,8 +25,9 @@ import { ok } from '../../lib/result'
 import { taskLoopReadOf } from './pulse-task-loop-reads'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
-import { resetAuthStateForTests, authSession } from '../../core/auth'
+import { resetAuthStateForTests, authSession, bumpSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { gqlAwaitingGoal, readAwaitingGoals } from '../../test-support/awaiting-goals'
 import {
   keeperToolApprovalsData,
   type KeeperToolApprovalWaitFields,
@@ -54,7 +57,6 @@ import {
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
-  pendingGoalConfirmations,
   pendingVerifications,
   resetShellStateForTests,
   type HitlSourceStatusMap,
@@ -811,9 +813,9 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             worldMemory: {
               state: 'AVAILABLE',
-              digest: { text: 'ok', wikiCount: 14, artifactCount: 7 },
+              digest: { wikiCount: 14 },
               claims: Array.from({ length: 42 }, (_, i) => ({ claimId: `c-${i}` })),
-              conflicts: [{ fromFactId: 'f-1' }],
+              edges: [{ kind: 'CONTRADICTS' }],
             },
           },
         })
@@ -1333,12 +1335,9 @@ describe('PulseWorkspace DOM Integration', () => {
       // Auto Judge is deciding this one: nobody is asked.
       heldGate('gate-judging', 'judging', nowSec - 9000),
     ]
-    pendingGoalConfirmations.value = [{
-      goalId: 'goal-1',
-      title: 'Ship the release',
-      updatedAt: isoAt(nowSec - 3600),
-      workspaceId: 'default', pushedToOperator: null,
-    }]
+    // The Goals are in the store of this session, which would answer the next test too.
+    onTestFinished(() => { bumpSessionEpoch() })
+    await readAwaitingGoals(gqlAwaitingGoal('goal-1', { title: 'Ship the release', updatedAt: isoAt(nowSec - 3600) }))
     pendingVerifications.value = [
       submitted('stopped', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 600) * 1000),
       // Under review: on the quick peek, not here.
@@ -1704,7 +1703,7 @@ describe('PulseWorkspace DOM Integration', () => {
       [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
     const shellReads = [
       'KeeperToolApprovalsQuery', 'KeeperAsksOpenQuery', '/api/v1/lane-addons/asks', 'DashboardGateQueueQuery',
-      'ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery',
+      'InboxGoalsQuery', 'ShellVerificationRequestsQuery',
     ]
     const asked = (): readonly number[] =>
       shellReads.map((name) => fetchMock.mock.calls.filter(([input]) => String(input).includes(name)).length)
@@ -1985,9 +1984,9 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             worldMemory: {
               state: 'AVAILABLE',
-              digest: { text: 'World briefing', wikiCount: 9, artifactCount: 4 },
+              digest: { wikiCount: 9 },
               claims: [{ claimId: 'c1' }, { claimId: 'c2' }, { claimId: 'c3' }],
-              conflicts: [{ fromFactId: 'f1' }],
+              edges: [{ kind: 'REFINES' }, { kind: 'CONTRADICTS' }, { kind: 'SUPERSEDES' }],
             },
           },
         })
@@ -2031,19 +2030,7 @@ describe('PulseWorkspace DOM Integration', () => {
         }],
       },
     })
-    expect(bundle.worldMemory).toMatchObject({
-      kind: 'value',
-      data: {
-        source: 'world_memory_db',
-        ledger_state: 'available',
-        claims_count: 3,
-        conflicts_count: 1,
-        briefing_status: 'current',
-        briefing_text: 'World briefing',
-        wiki_count: 9,
-        artifact_count: 4,
-      },
-    })
+    expect(bundle.worldMemory).toMatchObject({ kind: 'value', data: { claims: 3, conflicts: 1, wikiPages: 9 } })
 
     mode = 'unavailable_and_error'
     resourceCache.clearAll()
@@ -2057,6 +2044,31 @@ describe('PulseWorkspace DOM Integration', () => {
       const alerts = [...view.container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
       expect(alerts.some((t) => t.includes('공유 기억 조회 실패') && t.includes('world memory db unreadable'))).toBe(true)
     })
+  })
+
+  it('counts only a shared memory the server says is there, and no Wiki pages before the first briefing', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-memory', role: 'worker' })
+    let worldMemory: PulseDataWorldMemoryQuery$data['worldMemory'] = { state: 'MISSING', digest: null, claims: [], edges: [] }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      graphqlOperation(String(input), init) === 'PulseDataWorldMemoryQuery'
+        ? Response.json({ data: { worldMemory } })
+        : quietPulseResponse(input, init)))
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    // The card is drawn anew when the Candle beside it arrives.
+    const card = () => within(view.getByRole('region', { name: resolveCopy(NAV_SUBTAB_COPY.memory) }))
+    await waitFor(() => card().getByText('없음'))
+    expect(card().queryByText('0')).toBeNull()
+
+    worldMemory = { state: 'AVAILABLE', digest: null, claims: [{ claimId: 'c1' }], edges: [] }
+    await act(async () => { await loadPulseBundle('manual') })
+    const counted = (name: string) => card().getByText(name).nextElementSibling?.textContent?.trim()
+    expect(['주장', '충돌', 'Wiki 페이지'].map(counted)).toEqual(['1', '0', '없음'])
+
+    // A later server may name a state this screen does not know.
+    worldMemory = { ...worldMemory, state: '%future added value' }
+    await act(async () => { await loadPulseBundle('manual') })
+    card().getByRole('alert')
+    expect(card().queryByText('주장')).toBeNull()
   })
 
   it('refetches taskLoop on task SSE topic while ignoring unrelated board/keeper_turn/candle SSE topics', async () => {

@@ -1,6 +1,6 @@
 /**
  * Typed mappers from Relay-generated GraphQL planning unions/enums into Work
- * domain types (`GoalItem`, `GoalPhase`, `GoalStoreUnavailable`).
+ * domain types (`GoalItem`, `GoalPhase`).
  *
  * Notice zero `unknown` / hand JSON decoding: every field shape is statically
  * checked by `relay-compiler` against `schema.graphql`.
@@ -11,7 +11,6 @@ import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCore
 import type { GoalsTabCriterion_criterion$key } from '../../__generated__/GoalsTabCriterion_criterion.graphql'
 import type { GoalsTabMeasure_measure$key } from '../../__generated__/GoalsTabMeasure_measure.graphql'
 import type { GoalsTabProofVerdict_verdict$key } from '../../__generated__/GoalsTabProofVerdict_verdict.graphql'
-import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { goalMeasureText, type GoalMeasure } from '../../api/goal-measure'
 import type {
   GoalConfirmationTiming,
@@ -19,12 +18,6 @@ import type {
   GoalProofCompletion,
   GoalProofCriterion,
 } from '../../types/core'
-import type {
-  GoalStoreMirrorStatus,
-  GoalStoreResetStep,
-  GoalStoreUnavailable,
-  GoalStoreUnavailableReason,
-} from '../../types/goal-store-unavailable'
 import type {
   GoalActivity,
   GoalActivitySource,
@@ -35,17 +28,6 @@ import type {
   GoalResumablePhase,
   TaskStatus,
 } from './types'
-
-export interface RelayUnavailableShape {
-  readonly reason: string
-  readonly field: string | null | undefined
-  readonly file: string
-  readonly mirror: {
-    readonly status: string
-    readonly goalCount: number | null | undefined
-  }
-  readonly resetStep: string
-}
 
 export function mapRelayPhaseKind(kind: string): GoalPhase {
   switch (kind) {
@@ -80,95 +62,6 @@ export function mapRelayResumablePhase(kind: string | null | undefined): GoalRes
     default:
       throw new Error(`알 수 없는 GoalResumablePhase 값: ${kind}`)
   }
-}
-
-function mapUnavailableReason(raw: string): GoalStoreUnavailableReason {
-  switch (raw) {
-    case 'MISSING_AFTER_INIT':
-      return 'missing_after_init'
-    case 'UNREADABLE':
-      return 'unreadable'
-    case 'NONREGULAR':
-      return 'nonregular'
-    case 'NOT_JSON':
-      return 'not_json'
-    case 'SCHEMA_REJECTED':
-      return 'schema_rejected'
-    default:
-      throw new GoalStoreEnvelopeError(`unknown reason: ${raw}`)
-  }
-}
-
-function mapMirrorStatus(raw: string): GoalStoreMirrorStatus {
-  switch (raw) {
-    case 'MIRROR_ABSENT':
-      return 'mirror_absent'
-    case 'MIRROR_UNREADABLE':
-      return 'mirror_unreadable'
-    case 'MIRROR_NONREGULAR':
-      return 'mirror_nonregular'
-    case 'MIRROR_DECODES':
-      return 'mirror_decodes'
-    case 'MIRROR_REJECTED':
-      return 'mirror_rejected'
-    default:
-      throw new GoalStoreEnvelopeError(`unknown mirror status: ${raw}`)
-  }
-}
-
-function mapResetStep(raw: string): GoalStoreResetStep {
-  switch (raw) {
-    case 'REPAIR_FIELD':
-      return 'repair_field'
-    case 'RESET_GOAL_STORE':
-      return 'reset_goal_store'
-    case 'RESTORE_PERMISSION':
-      return 'restore_permission'
-    case 'INSPECT_PATH':
-      return 'inspect_path'
-    default:
-      throw new GoalStoreEnvelopeError(`unknown resetStep: ${raw}`)
-  }
-}
-
-export function mapRelayGoalStoreUnavailable(raw: RelayUnavailableShape): GoalStoreUnavailable {
-  const reason = mapUnavailableReason(raw.reason)
-  const mirrorStatus = mapMirrorStatus(raw.mirror.status)
-  const resetStep = mapResetStep(raw.resetStep)
-  const file = raw.file.trim()
-  if (!file) {
-    throw new GoalStoreEnvelopeError('file must be non-empty')
-  }
-  const field = raw.field ?? null
-  if (reason === 'schema_rejected' && field === null) {
-    throw new GoalStoreEnvelopeError('schema_rejected requires field')
-  }
-  if (reason !== 'schema_rejected' && field !== null) {
-    throw new GoalStoreEnvelopeError(`${reason} must not carry field`)
-  }
-  const goalCount = raw.mirror.goalCount ?? null
-  if (mirrorStatus === 'mirror_decodes') {
-    if (typeof goalCount !== 'number' || !Number.isSafeInteger(goalCount) || goalCount < 0) {
-      throw new GoalStoreEnvelopeError('mirror_decodes requires non-negative integer goalCount')
-    }
-  } else if (goalCount !== null) {
-    throw new GoalStoreEnvelopeError(`${mirrorStatus} must not carry goalCount`)
-  }
-  return {
-    kind: 'unavailable',
-    reason,
-    field,
-    file,
-    mirror: {
-      status: mirrorStatus,
-      goalCount,
-    },
-    resetStep,
-  }
-}
-
-export function relayGoalStoreUnavailableError(raw: RelayUnavailableShape): GoalSourceUnavailableError {
-  return new GoalSourceUnavailableError(mapRelayGoalStoreUnavailable(raw))
 }
 
 export type RelayMeasureShape =
@@ -874,9 +767,13 @@ function readInlineMeasure(ref: GoalsTabMeasure_measure$key): RelayMeasureShape 
   return readInlineData<GoalsTabMeasure_measure$key>(goalsTabMeasureFragment, ref)
 }
 
-/** A Goal's measure in words. */
-export function readGoalMeasureText(ref: GoalsTabMeasure_measure$key): string {
-  return goalMeasureText(mapRelayMeasure(readInlineMeasure(ref)))
+/** A Goal's measure in words, or `null` for one this build does not know. */
+export function readGoalMeasureText(ref: GoalsTabMeasure_measure$key): string | null {
+  try {
+    return goalMeasureText(mapRelayMeasure(readInlineMeasure(ref)))
+  } catch {
+    return null
+  }
 }
 
 function readInlineCriterion(ref: GoalsTabCriterion_criterion$key): RelayCriterionShape {

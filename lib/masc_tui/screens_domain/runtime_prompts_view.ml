@@ -173,22 +173,27 @@ let render ~(model : Model.t) ~cache ~(panes : Pane_split.t)
                     match p.source with
                     | Prompts_graphql_t.MISSING ->
                         ("[MISS]", Some Theme.Status_critical)
-                    | Prompts_graphql_t.(OVERRIDE | FILE) ->
-                        if p.has_override && p.override_default_moved then
-                          ("[DRIFT]", Some Theme.Status_attention)
-                        else if p.has_override then
-                          ("[OVR]", Some Theme.Status_attention)
-                        else ("[DEF]", Some Theme.Status_ok)
+                    | Prompts_graphql_t.(OVERRIDE | FILE) -> (
+                        match Runtime_prompts_store.saved_text_in_force p with
+                        | Some { default_moved = true; _ } ->
+                            ("[DRIFT]", Some Theme.Status_attention)
+                        | Some { default_moved = false; _ } ->
+                            ("[OVR]", Some Theme.Status_attention)
+                        | None -> ("[DEF]", Some Theme.Status_ok))
                   in
-                  (b, Printf.sprintf "%s (%dB)" p.key p.char_count, tone))
+                  ( b
+                  , Printf.sprintf "%s (%dB)" p.key (String.length p.effective)
+                  , tone ))
                 items
             in
             let held_rows =
               List.map
-                (fun (h : Wire_prompts.prompt_held_back) ->
+                (fun (h : Wire_prompts.saved_text) ->
                   ( "[HELD]"
-                  , Printf.sprintf "%s (%dB: %s)" h.key h.bytes
-                      (H.redact_secrets_in_text h.reason)
+                  , Printf.sprintf "%s (%dB%s)" h.key (String.length h.value)
+                      (match h.held_back_reason with
+                      | None -> ""
+                      | Some reason -> ": " ^ H.redact_secrets_in_text reason)
                   , Some Theme.Status_critical ))
                 cat.held_back
             in

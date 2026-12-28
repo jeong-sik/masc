@@ -531,43 +531,38 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       };
     ]
   in
+  let world_claim claim_id claim : Wire_world_memory.world_claim =
+    {
+      claim_id;
+      claim;
+      stage = "consolidated";
+      supporting_keepers = [ "alpha" ];
+      support_count = 1;
+      category = "uncategorized";
+      scope = "unreported";
+    }
+  in
+  let ttl_60 = world_claim "cl-1" "Cache TTL is 60s" in
   let conflicts : Wire_world_memory.memory_conflict list =
     [
       {
-        conflict_id = "conf-1";
-        description = "Cache TTL disagreement";
-        member_count = 2;
-        competing_claims = [];
+        from_claim = ttl_60;
+        to_claim = world_claim "cl-2" "Cache TTL is 300s";
+        reason = "Cache TTL disagreement";
       };
       {
-        conflict_id = "conf-2";
-        description = "Port binding preference";
-        member_count = 2;
-        competing_claims = [];
+        from_claim = world_claim "cl-3" "Bind to 127.0.0.1";
+        to_claim = world_claim "cl-4" "Bind to ::1";
+        reason = "Port binding preference";
       };
     ]
   in
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "deadbeef";
-      claims_count = 2;
-      facts_count = 10;
-      conflicts_count = 2;
-      claims =
-        [
-          {
-            claim_id = "cl-1";
-            claim = "Cache TTL is 60s";
-            stage = "accepted";
-            supporting_keepers = [ "alpha" ];
-            support_count = 1;
-            category = "uncategorized";
-            scope = "unreported";
-          };
-        ];
+      claims = [ ttl_60 ];
       edges = [];
-      active_conflicts = conflicts;
+      conflicts;
       briefing =
         {
           status = Wire_world_memory.Briefing_current;
@@ -577,69 +572,15 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let memory_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_world;
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 3;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 3;
-          warm = 2;
-          cold = 1;
-          never_retrieved = 0;
-          total_events = 6;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.World_diff
-          {
-            counts =
-              {
-                total_claims_now = 5;
-                added = 2;
-                updated = 0;
-                retracted = 0;
-                incomplete_batches = 0;
-                aborted_batches = 0;
-              };
-            history = None;
-            unparseable_timestamps = 0;
-            revisions = [];
-            added =
-              [
-                {
-                  seq = 1;
-                  batch_id = "b-1";
-                  fact_id = "f-1";
-                  summary = "Added cache policy";
-                  recorded_at = "2026-11-22T10:00:00Z";
-                  claim_id = None; author_keeper = None;
-                  claim_text = None;
-                  payload = `Null;
-                };
-                {
-                  seq = 2;
-                  batch_id = "b-2";
-                  fact_id = "f-2";
-                  summary = "Added failover route";
-                  recorded_at = "2026-11-22T10:05:00Z";
-                  claim_id = None; author_keeper = None;
-                  claim_text = None;
-                  payload = `Null;
-                };
-              ];
-            updated = [];
-            retracted = [];
-          };
-    }
+  let memory_diff =
+    let open Tui_memory_diff_fixture in
+    let added seq id text =
+      Wire_memory_diff.Claim_changed (claim_change ~seq ~kind:Claim_added ~id text) in
+    world_diff
+      ~range:(range ~from_rev:1 ~to_rev:3 ())
+      ~total_claims_now:5
+      ~retrieval_heat:(heat ~warm:2 ~cold:1 ~total_events:6 3)
+      [ added 1 "f-1" "Added cache policy"; added 2 "f-2" "Added failover route" ]
   in
   let knowledge =
     Knowledge_state.empty

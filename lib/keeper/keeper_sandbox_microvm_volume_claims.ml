@@ -33,6 +33,80 @@ let volume_claims_of_output output =
     | _ -> Claims_invalid "the claims marker is not a JSON array"
 ;;
 
+type missing_workspace =
+  { workspace : string
+  ; at : string
+  }
+
+type volume_workspaces =
+  { claimed : string list
+  ; left : string list
+  ; gone : missing_workspace list
+  }
+
+let volume_workspaces_of_output output =
+  let open Result.Syntax in
+  let departure (left, gone) = function
+    | `Assoc fields ->
+      (match String_assoc.unique "workspace" fields, String_assoc.unique "reason" fields with
+       | Some (`String workspace), Some (`String reason) when valid_volume_claimant workspace ->
+         (match reason with
+          | "copy" | "start_empty" | "keep" | "keeper_removed" -> Ok (workspace :: left, gone)
+          | "workspace_gone" ->
+            (match String_assoc.unique "at" fields with
+             | Some (`String at) when at <> "" -> Ok (left, { workspace; at } :: gone)
+             | Some _ | None -> Error "a missing workspace has no confirmation time")
+          | _ -> Error "unknown volume departure reason")
+       | _ -> Error "an entry needs a workspace and a reason")
+    | _ -> Error "an entry is not an object"
+  in
+  match Yojson.Safe.from_string output with
+  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
+  | `Assoc fields ->
+    let* claimed =
+      match String_assoc.unique "claims" fields with
+      | Some `Null -> Ok []
+      | Some claims ->
+        (match volume_claims_of_output (Yojson.Safe.to_string claims) with
+         | Claims_read claimants -> Ok claimants
+         | Marker_absent -> Error "the claims marker is empty"
+         | Claims_invalid detail -> Error detail)
+      | None -> Error "the claims are missing"
+    in
+    let* left, gone =
+      match String_assoc.unique "left" fields with
+      | Some (`List entries) ->
+        List.fold_right
+          (fun entry rest -> Result.bind rest (fun seen -> departure seen entry))
+          entries (Ok ([], []))
+      | Some _ | None -> Error "the workspaces that left are missing"
+    in
+    let paths = List.map (fun entry -> entry.workspace) gone @ left in
+    if List.length (List.sort_uniq String.compare paths) <> List.length paths
+    then Error "a workspace has more than one departure"
+    else Ok { claimed; left; gone }
+  | _ -> Error "the answer is not an object"
+;;
+
+(* A confirmation belongs to a claim. A 0.92 client can release the
+   claim without erasing the confirmation. Retire it before another
+   claim at that path could inherit it, even if the disk is absent. *)
+let departures ~base_path { claimed; left; gone } =
+  let module Record = Keeper_microvm_volume_record in
+  let open Result.Syntax in
+  List.fold_left
+    (fun result entry ->
+       let* departed, withdraw = result in
+       if not (List.mem entry.workspace claimed)
+       then Ok (departed, entry :: withdraw)
+       else (
+         match Record.at_path ~base_path entry.workspace with
+         | Record.No_folder -> Ok (entry.workspace :: departed, withdraw)
+         | Record.Another_folder | Record.This_folder -> Ok (departed, entry :: withdraw)
+         | Record.Not_known detail -> Error detail))
+    (Ok (left, [])) gone
+;;
+
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
    without a container runtime. *)
@@ -104,7 +178,7 @@ let apple_claims_helper_absent ~run ~timeout_sec ~keeper_name =
    a live guest mounting it, or a helper mid-operation -- so a release
    refuses rather than race it. Unlabelled foreign rows prove nothing and
    are not treated as owners. *)
-let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper_name =
+let apple_keeper_owner_containers_with ?(helpers = []) ~matches_labels ~run ~timeout_sec ~keeper_name () =
   match apple_claims_inventory ~run ~timeout_sec with
   | Error _ as error -> error
   | Ok inventory ->
@@ -118,15 +192,16 @@ let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper
         (Inventory.rows inventory)
     in
     let helpers =
-      List.filter_map
+      helpers
+      @ [ work_volume_trim_name ~keeper_name
+        ; volume_repair_name ~keeper_name
+        ; volume_claim_helper_name ~keeper_name
+        ]
+      |> List.filter_map
         (fun name ->
            match Inventory.presence ~guest_name:name inventory with
            | Ok Inventory.Present -> Some name
            | Ok Inventory.Absent | Error Inventory.Invalid_guest_name -> None)
-        [ work_volume_trim_name ~keeper_name
-        ; volume_repair_name ~keeper_name
-        ; volume_claim_helper_name ~keeper_name
-        ]
     in
     Ok (guests @ helpers)
 ;;
@@ -135,15 +210,31 @@ let apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name =
   apple_keeper_owner_containers_with
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
-let apple_keeper_workspace_owner_containers ~run ~timeout_sec ~workspace_hash ~keeper_name =
+let apple_keeper_workspace_owner_containers ?helpers ~run ~timeout_sec ~workspace_hash ~keeper_name
+      ()
+  =
   apple_keeper_owner_containers_with
+    ?helpers
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name
       && String.starts_with ~prefix:workspace_hash labels.base_path_hash)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
+;;
+
+let apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name =
+  let of_the_volume =
+    match volume_workspace_hash volume_name with
+    | None -> fun _ -> true
+    | Some hash -> fun base_path_hash -> String.starts_with ~prefix:hash base_path_hash
+  in
+  apple_keeper_owner_containers_with
+    ~helpers:[ Keeper_sandbox_microvm_volume_copy.helper_name ~base_path ~keeper_name ]
+    ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
+      String.equal labels.keeper keeper_name && of_the_volume labels.base_path_hash)
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
 (* Record one workspace's claim, idempotently. Fresh Apple provisioning stops
@@ -182,9 +273,85 @@ let add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~ima
              (output_for_log ~stdout ~stderr))
 ;;
 
+let run_volume_helper ~run ~timeout_sec ~keeper_name argv ~read =
+  match run ~timeout_sec argv with
+  | Unix.WEXITED 0, stdout, _ -> read stdout
+  | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), stdout, stderr ->
+    Error
+      (Printf.sprintf "microvm_volume_claim_helper_failed: %s (%s; %s)"
+         (volume_claim_helper_name ~keeper_name)
+         (Process_exit_text.label status)
+         (output_for_log ~stdout ~stderr))
+;;
+
+let read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image)
+    ~read:(fun stdout ->
+      volume_workspaces_of_output stdout
+      |> Result.map_error (fun detail -> "microvm_volume_claims_unreadable: " ^ detail))
+;;
+
+let leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at)
+    ~read:(function
+      | "left\n" -> Ok ()
+      | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
+;;
+
+let withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image { workspace; at } =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant:workspace ~at)
+    ~read:(function
+      | "withdrawn\n" -> Ok ()
+      | "changed\n" -> Error "the missing-folder decision could not be confirmed"
+      | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
+;;
+
+type observation_error =
+  | Claims_unreadable of string
+  | Withdrawal_failed of string
+
+(* A boot may be the only observation before a disk is disconnected or
+   a claim made again. Withdraw only the exact decision we read. *)
+let observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image =
+  let open Result.Syntax in
+  let unreadable detail = Claims_unreadable detail in
+  let read () =
+    read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
+    |> Result.map_error unreadable
+  in
+  let withdraw entry =
+    match withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry with
+    | Ok () -> None
+    | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail)
+  in
+  let rec observe observed =
+    let* departed, retired = departures ~base_path observed |> Result.map_error unreadable in
+    match retired with
+    | [] -> Ok { Keeper_microvm_volume_choice.paths = observed.claimed; departed }
+    | _ :: _ ->
+      (match List.filter_map withdraw retired with
+       | _ :: _ as failures -> Error (Withdrawal_failed (String.concat "; " failures))
+       | [] ->
+         (* Another disk can return while a helper runs. Check its path again
+            only after confirming that the marker lost exactly these entries.
+            Each pass removes at least one pending confirmation. *)
+         let gone = List.filter (fun entry -> not (List.mem entry retired)) observed.gone in
+         let* current = read () in
+         if current <> { observed with gone }
+         then Error (Claims_unreadable "the volume's claims changed during withdrawal")
+         else observe current)
+  in
+  let* observed = read () in
+  observe observed
+;;
+
 type apple_volume_claim_release =
   | Kept_for_claimants of string list
   | Kept_for_containers of string list
+  | Kept_unclaimed
   | Skipped_unverified of string
 
 (* Release one workspace's claim and always keep the volumes. The last
@@ -201,10 +368,10 @@ type apple_volume_claim_release =
    keep the marker naming it forever. A helper failure does not prove that
    the release took effect. One helper reads the marker, filters our claim
    out and rewrites it: the read and the write are one container, so no
-   other helper can land a claim between them. When ours was the last
-   recorded claim the helper removes the marker; the volumes stay, and the
-   outcome reports the observation. *)
-let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant
+   other helper can land a claim between them. It also writes on the volume
+   that this workspace left. When ours was the last recorded claim the helper
+   removes the marker and the volumes stay: the operator can delete them. *)
+let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant ~at
   : apple_volume_claim_release
   =
   let skipped detail = Skipped_unverified detail in
@@ -217,7 +384,7 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
   else
     let status, stdout, stderr =
       run ~timeout_sec
-        (apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant)
+        (apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant ~at)
     in
     let report = volume_claim_helper_report_of_output stdout in
     match apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name with
@@ -277,13 +444,7 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
        | Unix.WEXITED 0, Kept_with_claimants claimants -> Kept_for_claimants claimants
        | Unix.WEXITED 0, Released_last_claim ->
          (match owners with
-          | [] ->
-            skipped
-              "microvm_volume_ownership_unprovable: the last recorded claim was \
-               released and no owner container was observed, but a legacy, \
-               adopted, or paused-unrecorded owner in another workspace cannot \
-               be excluded and a concurrent boot is not fenced; the work and \
-               build volumes are kept"
+          | [] -> Kept_unclaimed
           | _ :: _ -> Kept_for_containers owners)
        | Unix.WEXITED 0, Report_unrecognized word ->
          skipped

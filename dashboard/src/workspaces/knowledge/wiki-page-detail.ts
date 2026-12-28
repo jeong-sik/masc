@@ -1,54 +1,35 @@
 import { html } from '../../lib/html'
-import { Fragment, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useMemo, type MouseEvent as ReactMouseEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import { useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { WikiPageDetailQuery } from '../../__generated__/WikiPageDetailQuery.graphql'
-import type { WikiTabLinkedPageQuery } from '../../__generated__/WikiTabLinkedPageQuery.graphql'
 import type { WikiPageDetail_page$data, WikiPageDetail_page$key } from '../../__generated__/WikiPageDetail_page.graphql'
-import type { WikiPageDetail_inline$data } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent } from '../../components/primitives/master-detail'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import { isMobileViewport } from '../../shell/shell-state'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { formatRelativeTime } from '../../lib/format-time'
 import { navigate, resolveRoute } from '../../routes/router'
 import { ROUTE, entityPath } from '../../routes/paths'
-import { mapWikiLintFinding, mapWikiSource } from '../../api/wiki'
 import { wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
-import { WikiAnswer, useWikiRead } from './wiki-read'
-import { WikiBodyWithToc } from './wiki-toc'
 import type { WikiPageListNode } from './wiki-page-list'
-import {
-  WIKI_LINK_KINDS,
-  type WikiLinkKind,
-  type WikiLintFinding,
-  type WikiOutgoingLink,
-  type WikiPageData,
-  type WorkspaceViewProps,
-} from './types'
+import { WikiAnswer, useWikiRead } from './wiki-read'
+import { wikiSourceLabel } from './wiki-source'
+import { WikiBodyWithToc } from './wiki-toc'
+import { wikiEditedPage, type WikiEditedPage } from './wiki-unsaved-drafts'
+import type { WorkspaceViewProps } from './types'
 
 export const wikiPageDetailQuery = graphql`
   query WikiPageDetailQuery($slug: String!) {
     wikiPage(slug: $slug) {
       ...WikiPageDetail_page
-      ...WikiPageDetail_inline
+      ...WikiUnsavedDrafts_page
     }
   }
 `
 
-const wikiTabLinkedPageQuery = graphql`
-  query WikiTabLinkedPageQuery($slug: String!) {
-    wikiPages(slugs: [$slug]) {
-      id
-    }
-  }
-`
-
-export const wikiPageDetailFragment = graphql`
+const wikiPageDetailFragment = graphql`
   fragment WikiPageDetail_page on WikiPage {
-    id
     slug
     file
     title
@@ -86,124 +67,17 @@ export const wikiPageDetailFragment = graphql`
   }
 `
 
-export const wikiPageDetailInlineFragment = graphql`
-  fragment WikiPageDetail_inline on WikiPage @inline {
-    id
-    slug
-    file
-    title
-    summary
-    source
-    author
-    created
-    updated
-    revision
-    tags
-    sha256
-    detail {
-      bodyMarkdown
-      outgoingLinks {
-        text
-        kind
-        target
-        raw
-        line
-        exists
-        shape
-      }
-      backlinks
-      lintFindings {
-        kind
-        subject
-        page
-        file
-        line
-        target
-        form
-        reason
-      }
-    }
-  }
-`
-
-type RelayWikiLinkKind = WikiPageDetail_inline$data['detail']['outgoingLinks'][number]['kind']
-
-function isWikiLinkKind(value: string): value is WikiLinkKind {
-  return (WIKI_LINK_KINDS as readonly string[]).includes(value)
-}
-
-function mapWikiLinkKind(kind: RelayWikiLinkKind, shape: string | null | undefined): WikiLinkKind {
-  switch (kind) {
-    case 'PAGE': return 'page'
-    case 'OWN_FILE': return 'own_file'
-    case 'EXTERNAL': return 'external'
-    case 'INVALID_NAME': return 'invalid_name'
-    case 'UNSUPPORTED': {
-      const candidate = shape ? `unsupported:${shape}` : ''
-      if (isWikiLinkKind(candidate)) return candidate
-      throw new Error(`알 수 없는 Wiki 링크 형식입니다: ${candidate || 'unsupported'}`)
-    }
-    default: {
-      const unnamed: '%future added value' = kind
-      throw new Error(`알 수 없는 Wiki 링크 종류입니다: ${String(unnamed)}`)
-    }
-  }
-}
-
-export function wikiPageDetailData(page: WikiPageDetail_page$data | WikiPageDetail_inline$data): WikiPageData {
-  if (typeof page.slug !== 'string' || typeof page.title !== 'string' || typeof page.detail.bodyMarkdown !== 'string') {
-    throw new Error(`Wiki 페이지 응답의 필수 필드(slug/title/bodyMarkdown)가 누락되었습니다 (title=${String(page.title)}).`)
-  }
-  if (!Array.isArray(page.tags)) throw new Error('Wiki 페이지 응답의 tags 필드가 배열이 아닙니다.')
-  if (!Array.isArray(page.detail.outgoingLinks)) {
-    throw new Error('Wiki 페이지 응답의 detail.outgoingLinks 필드가 배열이 아닙니다.')
-  }
-  if (!Array.isArray(page.detail.backlinks)) {
-    throw new Error('Wiki 페이지 응답의 detail.backlinks 필드가 배열이 아닙니다.')
-  }
-  if (!Array.isArray(page.detail.lintFindings)) {
-    throw new Error('Wiki 페이지 응답의 detail.lintFindings 필드가 배열이 아닙니다.')
-  }
-  return {
-    page: page.slug,
-    slug: page.slug,
-    file: page.file,
-    frontmatter: {
-      title: page.title,
-      summary: page.summary,
-      source: mapWikiSource(page.source),
-      author: page.author,
-      created: page.created,
-      updated: page.updated,
-      revision: page.revision,
-      tags: page.tags,
-    },
-    sha256: page.sha256,
-    body_markdown: page.detail.bodyMarkdown,
-    outgoing_links: page.detail.outgoingLinks.map((link): WikiOutgoingLink => ({
-      text: link.text,
-      kind: mapWikiLinkKind(link.kind, link.shape),
-      target: link.target,
-      raw: link.raw,
-      line: link.line,
-      exists: link.exists ?? null,
-    })),
-    backlinks: page.detail.backlinks,
-    lint_findings: page.detail.lintFindings.map(mapWikiLintFinding),
-  }
-}
-
-function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
-  const warningCounts = new Map<string, number>()
+function summarizeWikiPageLint(findings: WikiPageDetail_page$data['detail']['lintFindings']) {
+  const warningCounts = new Map<(typeof findings)[number]['kind'], number>()
   let warningCount = 0
   let informationalCount = 0
-  for (const finding of findings) {
-    if (wikiLintKindTone(finding.kind) === 'info') {
+  for (const { kind } of findings) {
+    if (wikiLintKindTone(kind) === 'info') {
       informationalCount += 1
       continue
     }
     warningCount += 1
-    warningCounts.set(finding.kind, (warningCounts.get(finding.kind) ?? 0) + 1)
+    warningCounts.set(kind, (warningCounts.get(kind) ?? 0) + 1)
   }
   return {
     warningCount,
@@ -213,46 +87,30 @@ function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
   }
 }
 
-interface WikiPageDetailAnswerProps {
-  readonly queryRef: PreloadedQuery<WikiPageDetailQuery>
-  readonly slug: string
-  readonly linked: boolean
+interface WikiPageViewProps {
+  readonly page: WikiPageDetail_page$key
   readonly pages: readonly WikiPageListNode[]
-  readonly canEdit: boolean
-  readonly saveError: string | null
-  readonly onEdit: (page: WikiPageData) => void
+  /** `null` for a reader who may not write. */
+  readonly onEdit: (() => void) | null
   readonly onInspect: WorkspaceViewProps['onInspect']
   readonly onSelectPage: (slug: string) => void
 }
 
-function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
-  const pageRef = usePreloadedQuery<WikiPageDetailQuery>(wikiPageDetailQuery, props.queryRef).wikiPage
-  const page = useFragment<WikiPageDetail_page$key>(wikiPageDetailFragment, pageRef)
-  const pageDetail = useMemo(() => page ? wikiPageDetailData(page) : null, [page])
+function WikiPageView(props: WikiPageViewProps) {
+  const page = useFragment<WikiPageDetail_page$key>(wikiPageDetailFragment, props.page)
+  const { bodyMarkdown, outgoingLinks, backlinks, lintFindings } = page.detail
   const bodyPageLinks = useMemo(() => {
     const summaries = new Map(props.pages.map((listed) => [listed.slug, listed.summary]))
     const rewrites = new Map<string, LinkRewrite>()
     const slugByHref = new Map<string, string>()
-    const point = (raw: string, target: string) => {
-      const href = `#${resolveRoute(entityPath(ROUTE.knowledgeWiki, target)).path}`
-      rewrites.set(raw, { href, title: summaries.get(target) || undefined })
-      slugByHref.set(href, target)
-    }
-    for (const link of pageDetail?.outgoing_links ?? []) {
-      if (link.kind === 'page' && link.exists === true) point(link.raw, link.target)
+    for (const link of outgoingLinks) {
+      if (link.kind !== 'PAGE' || link.exists !== true) continue
+      const href = `#${resolveRoute(entityPath(ROUTE.knowledgeWiki, link.target)).path}`
+      rewrites.set(link.raw, { href, title: summaries.get(link.target) || undefined })
+      slugByHref.set(href, link.target)
     }
     return { rewrites, slugByHref }
-  }, [pageDetail, props.pages])
-
-  if (!pageDetail) {
-    return html`
-      <div className="kn-detail-pad">
-        ${props.linked
-          ? html`<${LinkedItemAbsent} kind="Wiki 페이지" id=${props.slug} class="kn-notice kn-notice--warn" />`
-          : html`<div className="kn-notice kn-notice--err" role="alert">Wiki 페이지 응답 형식이 올바르지 않습니다.</div>`}
-      </div>
-    `
-  }
+  }, [outgoingLinks, props.pages])
 
   const openBodyPageLink = (event: ReactMouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -260,49 +118,48 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
     const slug = anchor ? bodyPageLinks.slugByHref.get(anchor.getAttribute('href') ?? '') : undefined
     if (!slug) return
     event.preventDefault()
-    navigate(entityPath(ROUTE.knowledgeWiki, pageDetail.slug), { replace: true })
+    navigate(entityPath(ROUTE.knowledgeWiki, page.slug), { replace: true })
     navigate(entityPath(ROUTE.knowledgeWiki, slug))
     props.onSelectPage(slug)
   }
-  const pageLintSummary = summarizeWikiPageLint(pageDetail.lint_findings ?? [])
+  const pageLintSummary = summarizeWikiPageLint(lintFindings)
 
   return html`
     <div className="kn-detail-pad">
-      ${props.saveError && html`<div className="kn-notice kn-notice--err" role="alert">${props.saveError}</div>`}
       <div className="kn-section-head">
         <div className="kn-min-w-0">
           <div className="kn-row-meta">
-            <span className="mono">${pageDetail.slug}</span>
-            <span className="kn-badge">${pageDetail.frontmatter.source}</span>
-            <span className="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
-            ${!isMobileViewport.value && html`<span className="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>`}
+            <span className="mono">${page.slug}</span>
+            <span className="kn-badge">${wikiSourceLabel(page.source)}</span>
+            <span className="mono tnum">rev ${page.revision}</span>
+            ${!isMobileViewport.value && html`<span className="mono">sha256:${page.sha256.slice(0, 12)}</span>`}
           </div>
-          <h2 className="kn-heading">${pageDetail.frontmatter.title}</h2>
-          ${pageDetail.frontmatter.summary && html`
-            <${MarkdownContent} class="kn-subcopy" text=${pageDetail.frontmatter.summary} />
+          <h2 className="kn-heading">${page.title}</h2>
+          ${page.summary && html`
+            <${MarkdownContent} class="kn-subcopy" text=${page.summary} />
           `}
         </div>
         <div className="kn-actions">
-          ${props.canEdit && html`
-            <button type="button" className="btn-primary" onClick=${() => props.onEdit(pageDetail)}>편집</button>
+          ${props.onEdit && html`
+            <button type="button" className="btn-primary" onClick=${props.onEdit}>편집</button>
           `}
           <button
             type="button"
             className="btn-ghost"
             onClick=${() => props.onInspect({
-              title: `Wiki: ${pageDetail.frontmatter.title}`,
-              subtitle: `${pageDetail.slug} · rev ${pageDetail.frontmatter.revision}`,
+              title: `Wiki: ${page.title}`,
+              subtitle: `${page.slug} · rev ${page.revision}`,
               kind: 'wiki',
-              data: pageDetail,
+              data: page,
             })}
           >메타데이터</button>
         </div>
       </div>
 
       <div className="kn-row-meta">
-        <${KeeperBadge} id=${pageDetail.frontmatter.author} />
-        <span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>
-        ${pageDetail.frontmatter.tags.map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
+        <${KeeperBadge} id=${page.author} />
+        <span>수정: ${formatRelativeTime(page.updated)}</span>
+        ${page.tags.map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
       </div>
 
       ${pageLintSummary.warningCount > 0 && html`
@@ -316,96 +173,94 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
         </div>
       `}
 
-      <${WikiBodyWithToc} source=${pageDetail.body_markdown}>
+      <${WikiBodyWithToc} source=${bodyMarkdown}>
         <article className="kn-md-panel" onClick=${openBodyPageLink}>
-          <${MarkdownContent} text=${pageDetail.body_markdown} document linkRewrites=${bodyPageLinks.rewrites} />
+          <${MarkdownContent} text=${bodyMarkdown} document linkRewrites=${bodyPageLinks.rewrites} />
         </article>
       <//>
 
-      ${pageDetail.backlinks !== null && pageDetail.outgoing_links !== null && html`
-        <details className="ap-disclosure" data-testid="wiki-links-disclosure">
-          <summary className="ap-disclosure-trigger">
-            <span>연결 문서: Backlinks ${pageDetail.backlinks.length} · Outgoing ${pageDetail.outgoing_links.length}</span>
-          </summary>
-          <div className="ap-disclosure-body">
-            <div className="kn-grid-links">
-              <section className="kn-section">
-                <h3 className="kn-section-title">역링크 (${pageDetail.backlinks.length})</h3>
-                ${pageDetail.backlinks.length === 0
-                  ? html`<span className="dtable-absent">없음</span>`
-                  : html`<div className="kn-chips">
-                      ${pageDetail.backlinks.map((slug) => html`
-                        <button key=${slug} type="button" className="btn-ghost btn-sm mono" onClick=${() => props.onSelectPage(slug)}>${slug}</button>
-                      `)}
-                    </div>`}
-              </section>
-              <section className="kn-section">
-                <h3 className="kn-section-title">연결된 문서 (${pageDetail.outgoing_links.length})</h3>
-                ${pageDetail.outgoing_links.length === 0
-                  ? html`<span className="dtable-absent">없음</span>`
-                  : html`<div className="kn-chips">
-                      ${pageDetail.outgoing_links.map((link, index) => html`
-                        <button
-                          key=${`${link.target}-${index}`}
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          onClick=${() => {
-                            if (link.kind === 'page' && link.exists) props.onSelectPage(link.target)
-                          }}
-                        >
-                          ${link.text || link.target}
-                          ${link.exists === false && html`<span className="kn-badge kn-badge--err">broken</span>`}
-                        </button>
-                      `)}
-                    </div>`}
-              </section>
-            </div>
+      <details className="ap-disclosure" data-testid="wiki-links-disclosure">
+        <summary className="ap-disclosure-trigger">
+          <span>연결 문서: Backlinks ${backlinks.length} · Outgoing ${outgoingLinks.length}</span>
+        </summary>
+        <div className="ap-disclosure-body">
+          <div className="kn-grid-links">
+            <section className="kn-section">
+              <h3 className="kn-section-title">역링크 (${backlinks.length})</h3>
+              ${backlinks.length === 0
+                ? html`<span className="dtable-absent">없음</span>`
+                : html`<div className="kn-chips">
+                    ${backlinks.map((slug) => html`
+                      <button key=${slug} type="button" className="btn-ghost btn-sm mono" onClick=${() => props.onSelectPage(slug)}>${slug}</button>
+                    `)}
+                  </div>`}
+            </section>
+            <section className="kn-section">
+              <h3 className="kn-section-title">연결된 문서 (${outgoingLinks.length})</h3>
+              ${outgoingLinks.length === 0
+                ? html`<span className="dtable-absent">없음</span>`
+                : html`<div className="kn-chips">
+                    ${outgoingLinks.map((link, index) => html`
+                      <button
+                        key=${`${link.target}-${index}`}
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick=${() => {
+                          if (link.kind === 'PAGE' && link.exists) props.onSelectPage(link.target)
+                        }}
+                      >
+                        ${link.text || link.target}
+                        ${link.exists === false && html`<span className="kn-badge kn-badge--err">broken</span>`}
+                      </button>
+                    `)}
+                  </div>`}
+            </section>
           </div>
-        </details>
-      `}
+        </div>
+      </details>
     </div>
   `
 }
 
-export interface WikiPageDetailProps extends Omit<WikiPageDetailAnswerProps, 'queryRef' | 'linked'> {
+interface WikiPageDetailProps extends Pick<WikiPageViewProps, 'pages' | 'onInspect' | 'onSelectPage'> {
   readonly slug: string
-  readonly linked?: boolean
+  /** Whether a link brought the reader here, and not the list. */
+  readonly linked: boolean
+  readonly canEdit: boolean
+  readonly onEdit: (page: WikiEditedPage) => void
+}
+
+function WikiPageDetailAnswer({ queryRef, slug, linked, canEdit, onEdit, ...view }: WikiPageDetailProps & {
+  readonly queryRef: PreloadedQuery<WikiPageDetailQuery>
+}) {
+  const page = usePreloadedQuery<WikiPageDetailQuery>(wikiPageDetailQuery, queryRef).wikiPage
+  if (page) {
+    return html`
+      <${WikiPageView} ...${view} page=${page} onEdit=${canEdit ? () => onEdit(wikiEditedPage(page)) : null} />
+    `
+  }
+  return html`
+    <div className="kn-detail-pad">
+      ${linked
+        ? html`<${LinkedItemAbsent} kind="Wiki 페이지" id=${slug} class="kn-notice kn-notice--warn" />`
+        : html`
+            <div className="kn-notice kn-notice--warn" role="status">
+              이 이름의 Wiki 페이지가 없습니다: <span className="mono">${slug}</span>
+            </div>
+          `}
+    </div>
+  `
 }
 
 export function WikiPageDetail(props: WikiPageDetailProps) {
   const page = useWikiRead<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: props.slug })
-  const [linkedPageAbsent, setLinkedPageAbsent] = useState(false)
-  useEffect(() => {
-    if (!props.linked) {
-      setLinkedPageAbsent(false)
-      return
-    }
-    const controller = new AbortController()
-    const startEpoch = currentSessionEpoch()
-    setLinkedPageAbsent(false)
-    void fetchRelayQuery<WikiTabLinkedPageQuery>(
-      wikiTabLinkedPageQuery,
-      { slug: props.slug },
-      { signal: controller.signal },
-    ).then((result) => {
-      if (controller.signal.aborted || !isEpochCurrent(startEpoch)) return
-      setLinkedPageAbsent(result.ok && Array.isArray(result.value.wikiPages) && result.value.wikiPages[0] === null)
-    })
-    return () => controller.abort()
-  }, [props.linked, props.slug])
-
-  return html`<${Fragment}>
-    ${linkedPageAbsent && page.state.observation.kind !== 'value' && html`
-      <div className="kn-detail-pad">
-        <${LinkedItemAbsent} kind="Wiki 페이지" id=${props.slug} class="kn-notice kn-notice--warn" />
-      </div>
-    `}
+  return html`
     <${WikiAnswer}
       label="Wiki 페이지"
       read=${page}
       draw=${(queryRef: PreloadedQuery<WikiPageDetailQuery>) => html`
-        <${WikiPageDetailAnswer} ...${props} linked=${props.linked ?? false} queryRef=${queryRef} />
+        <${WikiPageDetailAnswer} ...${props} queryRef=${queryRef} />
       `}
     />
-  <//>`
+  `
 }

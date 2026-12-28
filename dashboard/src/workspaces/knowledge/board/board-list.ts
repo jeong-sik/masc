@@ -13,7 +13,7 @@ import { html } from '../../../lib/html'
 import { useShortcutSearchTarget } from '../../../lib/shortcut-search'
 import { ShellIcon } from '../../../shell/icons'
 import { isMobileViewport } from '../../../shell/shell-state'
-import { BoardFeed, BoardFeedSize, boardFeedConnection, type BoardFeedPost } from './board-feed'
+import { BoardFeed, BoardFeedSize, boardFeedConnection, type OpenFeedPost } from './board-feed'
 import { BoardFilterBar } from './board-filter-bar'
 import type { BoardFilters } from './board-filters'
 import { BoardHearths } from './board-hearths'
@@ -39,7 +39,7 @@ interface BoardListProps {
   readonly filters: BoardFilters
   readonly onFilter: (change: Partial<BoardFilters>) => void
   readonly openPostId: string | null
-  readonly onOpen: (post: BoardFeedPost) => void
+  readonly onOpen: OpenFeedPost
 }
 
 type Read = { readonly queryRef: PreloadedQuery<BoardListQuery> }

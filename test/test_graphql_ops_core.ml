@@ -1,14 +1,15 @@
-(** Contract tests for standalone [Graphql_ops_core]:
-    - [Query.memoryDiff]
+(** Contract tests for standalone [Graphql_ops_core] and [Graphql_memory_diff]:
+    - [Query.worldMemoryDiff]
+    - [Query.keeperMemoryDiff]
     - [Query.configSchema]
     - [Query.taskInspection]
     - [Task.history] and [runPlan] under [taskInspection]
 
     Verifies RBAC ([CanReadState] vs [CanAdmin], [FORBIDDEN] extensions vs
-    plain [Failed] input/config errors), per-Keeper privacy on [memoryDiff],
-    secret redaction and target validation on [configSchema],
-    backlog/unobserved/invalid-id observations on [taskInspection], and the
-    Relay connection contract of [Task.history]. *)
+    plain [Failed] input/config errors), per-Keeper privacy on
+    [keeperMemoryDiff], secret redaction and target validation on
+    [configSchema], backlog/unobserved/invalid-id observations on
+    [taskInspection], and the Relay connection contract of [Task.history]. *)
 
 open Masc
 
@@ -110,86 +111,101 @@ let assert_failed_no_extensions label json =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 1. Query.memoryDiff                                                       *)
+(* 1. Query.worldMemoryDiff and Query.keeperMemoryDiff                       *)
 (* ------------------------------------------------------------------------- *)
 
-let test_memory_diff_world_keeper_and_privacy () =
+let write_world_claim ~base_path claim =
+  let scope = "workspace" in
+  let fact_id =
+    match World_memory_types.scope_of_string scope with
+    | Ok scope -> World_memory_types.fact_id_of_claim ~scope ~claim
+    | Error detail -> Alcotest.fail detail
+  in
+  match
+    World_memory_facts.put ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
+      ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope
+      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+      ~lifecycle:Working
+  with
+  | Ok (_ : World_memory_types.world_fact) -> fact_id
+  | Error error -> Alcotest.fail (World_memory_db.error_to_string error)
+;;
+
+let test_world_memory_diff () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let caller = make_worker_caller () in
+  assert_forbidden "player on worldMemoryDiff"
+    (exec_api ~config ~caller:(make_player_caller ()) "{ worldMemoryDiff { __typename } }");
+  let claim_id = write_world_claim ~base_path "the build is green" in
+  let read_by keeper =
+    exec_api ~config ~caller ~reads_keeper:(String.equal keeper)
+      {|{
+          worldMemoryDiff(fromRev: 1) {
+            ... on WorldMemoryDiff {
+              totalClaimsNow
+              changes { ... on WorldMemoryDiffClaimChange { kind claimId claim } }
+            }
+          }
+        }|}
+    |> member "data"
+    |> member "worldMemoryDiff"
+  in
+  let hidden = read_by "beta" in
+  Alcotest.(check (pair int int)) "a reader who may not read the writer: no claim, no change"
+    (0, 0)
+    ( hidden |> member "totalClaimsNow" |> to_int
+    , hidden |> member "changes" |> to_list |> List.length );
+  let diff = read_by "alpha" in
+  Alcotest.(check int) "claims now" 1 (diff |> member "totalClaimsNow" |> to_int);
+  Alcotest.(check (list (list string))) "the write is the one change"
+    [ [ "ADDED"; claim_id; "the build is green" ] ]
+    (diff
+     |> member "changes"
+     |> to_list
+     |> List.map (fun change ->
+       List.map
+         (fun name -> change |> member name |> to_string)
+         [ "kind"; "claimId"; "claim" ]));
+  List.iter
+    (fun (label, arguments) ->
+      assert_failed_no_extensions label
+        (exec_api ~config ~caller
+           (Printf.sprintf "{ worldMemoryDiff(%s) { __typename } }" arguments)))
+    [ "a window with a revision", "window: WINDOW_24H, fromRev: 1"
+    ; "an end without a start", "toRev: 5"
+    ; "an end before its start", "fromRev: 5, toRev: 2"
+    ; "a start below zero", "fromRev: -1"
+    ]
+;;
+
+let test_keeper_memory_diff_is_private () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
-  let worker = make_worker_caller () in
-  let player = make_player_caller () in
-  (* Player lacks CanReadState -> FORBIDDEN *)
-  let player_res =
-    exec_api ~config ~caller:player "{ memoryDiff(scope: WORLD) { __typename } }"
-  in
-  assert_forbidden "player on memoryDiff" player_res;
-  (* World diff on fresh workspace succeeds cleanly with WorldMemoryDiff *)
-  let world_res =
-    exec_api ~config ~caller:worker
+  let ask ~reads_keeper =
+    exec_api ~config ~caller:(make_worker_caller ()) ~reads_keeper
       {|{
-          memoryDiff(scope: WORLD, window: WINDOW_24H) {
-            __typename
-            ... on WorldMemoryDiff {
-              source
-              observedRev
-              range { window toRev }
-              counts { totalClaimsNow added updated retracted incompleteBatches abortedBatches }
-              history { edgeChanges indexUpdates digestCommits missingEvidence }
-              retrievalHeat { __typename }
-              unparseableTimestamps
-            }
-          }
-        }|}
-  in
-  Alcotest.(check int) "world diff no errors" 0 (List.length (error_list world_res));
-  let wd = world_res |> member "data" |> member "memoryDiff" in
-  Alcotest.(check string) "world typename" "WorldMemoryDiff"
-    (wd |> member "__typename" |> to_string);
-  Alcotest.(check string) "world source" "world_memory_db"
-    (wd |> member "source" |> to_string);
-  Alcotest.(check (option string)) "world window" (Some "WINDOW_24H")
-    (wd |> member "range" |> member "window" |> to_string_option);
-  (* Keeper diff with reads_keeper=false returns FORBIDDEN *)
-  let denied =
-    exec_api ~config ~caller:worker ~reads_keeper:(fun _ -> false)
-      "{ memoryDiff(scope: KEEPER, keeper: \"alpha\") { __typename } }"
-  in
-  assert_forbidden "keeper diff denied" denied;
-  (* Keeper diff with reads_keeper=true returns KeeperMemoryDiff *)
-  let allowed =
-    exec_api ~config ~caller:worker ~reads_keeper:(fun k -> String.equal k "alpha")
-      {|{
-          memoryDiff(scope: KEEPER, keeper: "alpha", window: WINDOW_7D) {
+          keeperMemoryDiff(keeper: "alpha", window: WINDOW_7D) {
             __typename
             ... on KeeperMemoryDiff {
-              keeper
-              range { window }
-              coverage { status rowLimit byteLimit }
-              counts { totalFactsNow added updated retracted invalidated }
-              writerStatus { __typename }
+              totalFactsNow
+              writerStatus { ... on KeeperMemoryWriterAbsence { reason } }
             }
           }
         }|}
   in
-  Alcotest.(check int) "keeper diff no errors" 0 (List.length (error_list allowed));
-  let kd = allowed |> member "data" |> member "memoryDiff" in
-  Alcotest.(check string) "keeper typename" "KeeperMemoryDiff"
-    (kd |> member "__typename" |> to_string);
-  Alcotest.(check string) "keeper name" "alpha" (kd |> member "keeper" |> to_string);
-  (* Validation failures return plain Failed errors *)
-  assert_failed_no_extensions "world with keeper"
-    (exec_api ~config
-       "{ memoryDiff(scope: WORLD, keeper: \"alpha\") { __typename } }");
-  assert_failed_no_extensions "keeper without keeper arg"
-    (exec_api ~config "{ memoryDiff(scope: KEEPER) { __typename } }");
-  assert_failed_no_extensions "window + fromRev"
-    (exec_api ~config
-       "{ memoryDiff(scope: WORLD, window: WINDOW_24H, fromRev: 1) { __typename } }");
-  assert_failed_no_extensions "toRev without fromRev"
-    (exec_api ~config "{ memoryDiff(scope: WORLD, toRev: 5) { __typename } }");
-  assert_failed_no_extensions "toRev < fromRev"
-    (exec_api ~config
-       "{ memoryDiff(scope: WORLD, fromRev: 5, toRev: 2) { __typename } }")
+  assert_forbidden "a Keeper the caller may not read"
+    (ask ~reads_keeper:(fun _ -> false));
+  let diff =
+    ask ~reads_keeper:(String.equal "alpha")
+    |> member "data"
+    |> member "keeperMemoryDiff"
+  in
+  Alcotest.(check string) "the Keeper's diff" "KeeperMemoryDiff"
+    (diff |> member "__typename" |> to_string);
+  Alcotest.(check int) "a Keeper without facts" 0 (diff |> member "totalFactsNow" |> to_int);
+  Alcotest.(check string) "this process runs no writers" "NONE_IN_PROCESS"
+    (diff |> member "writerStatus" |> member "reason" |> to_string)
 ;;
 
 (* ------------------------------------------------------------------------- *)
@@ -691,8 +707,10 @@ let test_task_history_tool () =
 let () =
   Alcotest.run "graphql_ops_core"
     [ ( "memory_diff"
-      , [ Alcotest.test_case "world, keeper, privacy, validation" `Quick
-            test_memory_diff_world_keeper_and_privacy
+      , [ Alcotest.test_case "World: authz, a written claim, and wrong ranges" `Quick
+            test_world_memory_diff
+        ; Alcotest.test_case "Keeper: only who may read the Keeper" `Quick
+            test_keeper_memory_diff_is_private
         ] )
     ; ( "config_schema"
       , [ Alcotest.test_case "authz, secret redaction, and targets" `Quick

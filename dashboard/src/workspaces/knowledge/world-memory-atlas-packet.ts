@@ -17,7 +17,6 @@ export interface WorldAtlasJob {
   readonly claims: WorldAtlasGeometrySnapshot['claims']
   readonly relationInputs: Int32Array<ArrayBuffer>
   readonly sequences: Float64Array<ArrayBuffer>
-  readonly activeConflicts: WorldAtlasGeometrySnapshot['activeConflicts']
   readonly compact: boolean
 }
 
@@ -34,15 +33,12 @@ export function packWorldAtlasRequest(snapshot: WorldRelationSnapshot, compact: 
     relationInputs[offset + 2] = EDGE_KIND_ORDER.get(kind)!
     sequences[ordinal] = createdSeq ?? Number.NaN
   })
-  return {
-    claims, relationInputs, sequences, compact,
-    activeConflicts: snapshot.activeConflicts.map(({ conflictId }) => ({ conflictId })),
-  }
+  return { claims, relationInputs, sequences, compact }
 }
 
 function readWorldAtlasRequest(job: WorldAtlasJob): WorldAtlasGeometrySnapshot {
   const edges: WorldAtlasGeometrySnapshot['edges'][number][] = []
-  const { claims, relationInputs, sequences, activeConflicts } = job
+  const { claims, relationInputs, sequences } = job
   for (let ordinal = 0; ordinal < sequences.length; ordinal += 1) {
     const offset = ordinal * RELATION_INPUT_WIDTH
     const seq = sequences[ordinal]!
@@ -53,7 +49,7 @@ function readWorldAtlasRequest(job: WorldAtlasJob): WorldAtlasGeometrySnapshot {
       createdSeq: Number.isNaN(seq) ? null : seq,
     })
   }
-  return { claims, edges, activeConflicts }
+  return { claims, edges }
 }
 
 export interface WorldAtlasPacket {
@@ -71,7 +67,7 @@ export function buildWorldAtlasPacket(job: WorldAtlasJob): WorldAtlasPacket {
   const snapshot = readWorldAtlasRequest(job)
   const topology = prepareWorldAtlasTopology(snapshot)
   const placed = topology.nodes.length > 0 ? placeWorldTerritories(topology, job.compact) : (() => {
-    const empty = prepareWorldRelationGraph({ claims: [], edges: [], activeConflicts: [] }).layout
+    const empty = prepareWorldRelationGraph({ claims: [], edges: [] }).layout
     return { nodes: [], clusters: empty.clusters, width: empty.width, height: empty.height }
   })()
   const claimOrdinals = new Map(snapshot.claims.map(({ claimId }, ordinal) => [claimId, ordinal]))

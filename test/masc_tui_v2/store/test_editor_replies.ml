@@ -4,7 +4,19 @@ open Masc_tui_protocol
 open Masc_tui_store
 
 let now = Clock.Mono.zero
-let initial () = Model.initial ~cols:120 ~rows:40 ~auth_session:Rbac.admin_session ()
+let prompt ?(revision = "as opened") key : Wire_prompts.prompt_item =
+  { node_id = "prompt-" ^ key; key; category = "keeper";
+    operator_surface = "primary"; description = ""; effective = "text of " ^ key;
+    source = Prompts_graphql_t.FILE; saved = None; revision; template_variables = [] }
+
+let initial () =
+  let m = Model.initial ~cols:120 ~rows:40 ~auth_session:Rbac.admin_session () in
+  let runtime =
+    Runtime_prompts_store.apply_prompts_catalog ~observed_at:now
+      { prompts = [ prompt "alpha"; prompt "beta" ]; held_back = [] }
+      m.runtime
+  in
+  { m with runtime }
 let error = Msg.Decode_error "write failed"
 
 let receive (m : Model.t) reply =
@@ -47,7 +59,7 @@ let submit m kind =
        | _ -> fail "missing editor submission")
   | _ -> fail "no pending write"
 
-let check_reopened kind reply () =
+let check_reopened kind reply ~written () =
   let first, old_id = submit (initial ()) (kind "alpha") in
   let closed, _ =
     Update.execute_action ~now first Masc_tui_keymap.Keymap.Pop_back_or_close
@@ -57,9 +69,210 @@ let check_reopened kind reply () =
     check_preserved reopened (reply (Some old_id) "alpha" result);
     check_preserved reopened (reply (Some current_id) "beta" result);
     check_preserved reopened (reply None "alpha" result))
-    [ Ok (); Error error ];
+    [ Ok written; Error error ];
   check_failure reopened (reply (Some current_id) "alpha" (Error error));
-  check_success reopened (reply (Some current_id) "alpha" (Ok ()))
+  check_success reopened (reply (Some current_id) "alpha" (Ok written))
+
+(* Somebody else saved this prompt while the form was open. *)
+let test_prompt_changed_meanwhile () =
+  let pending, id =
+    submit (initial ()) (Nav.Prompt_override_form { key = "alpha" })
+  in
+  let answered now_there =
+    receive pending
+      (Msg.Reply_prompt_override
+         { modal_submission_id = Some id;
+           write = Wire_prompts.Save { prompt = prompt "alpha"; value = "42" };
+           result = Ok (Wire_prompts.Moved now_there) })
+  in
+  let sent m =
+    Update_nav_submit.submit_inline_modal ~now m
+    |> snd
+    |> List.filter_map (function
+         | Cmd.Http_post
+             { req = Cmd.Post_prompt_override { write = Wire_prompts.Save { prompt; value }; _ }; _ } ->
+             Some (prompt.revision, value)
+         | _ -> None)
+  in
+  let theirs = prompt ~revision:"as saved by another" "alpha" in
+  let still_open, cmds = answered (Some theirs) in
+  (match still_open.inline_modal with
+   | Some modal ->
+       check (pair string bool) "the form keeps the text and says why" ("42", true)
+         (Modal_form.modal_active_field_value modal, Option.is_some modal.error)
+   | None -> fail "lost the text");
+  check bool "the list is read again" true
+    (List.exists (function
+       | Cmd.Http_get { req = Cmd.Get_prompts; _ } -> true
+       | _ -> false) cmds);
+  check (list (pair string string)) "the next save is over what is there now"
+    [ ("as saved by another", "42") ] (sent still_open);
+  check (list (pair string string)) "nothing is sent over a prompt that is gone" []
+    (sent (fst (answered None)))
+
+let test_prompt_refused () =
+  let pending, id =
+    submit (initial ()) (Nav.Prompt_override_form { key = "alpha" })
+  in
+  let reason = "the text names a variable the prompt does not have" in
+  let next, _ =
+    receive pending
+      (Msg.Reply_prompt_override
+         { modal_submission_id = Some id;
+           write = Wire_prompts.Save { prompt = prompt "alpha"; value = "42" };
+           result = Ok (Wire_prompts.Refused reason) })
+  in
+  let says_why = Text_util.contains_ci ~needle:reason in
+  (match next.inline_modal with
+   | Some modal ->
+       check (pair string bool) "the text stays and can be sent again" ("42", false)
+         (Modal_form.modal_active_field_value modal, modal.submitting);
+       check bool "the form says why" true (Option.exists says_why modal.error)
+   | None -> fail "lost the text");
+  check bool "and so does the toast" true
+    (Option.exists
+       (fun (toast : Model.toast) -> says_why (Say.resolve Say.Lang_ko toast.message))
+       next.toast)
+
+(* {1 A wiki page} *)
+
+let guide ?(revision = 3) ?(body = "# Guide\nThe page") () : Wire_wiki.wiki_page_detail =
+  { page = "guide"; slug = "guide"; file = "guide.md";
+    frontmatter =
+      { title = "Guide"; summary = "Summary"; source = Wire_wiki.Source_research;
+        author = "alpha"; created = "2026-11-20"; updated = "2026-11-22"; revision;
+        tags = [ "ops" ] };
+    sha256 = Printf.sprintf "sha-%d" revision; body_markdown = body;
+    outgoing_links = []; embeds = []; backlinks = []; lint_findings = [] }
+
+let version_of (page : Wire_wiki.wiki_page_detail) =
+  { Wire_wiki.revision = page.frontmatter.revision; sha256 = page.sha256 }
+
+let guide_slot (m : Model.t) =
+  Knowledge_documents_store.wiki_page_for ~slug:"guide" m.knowledge
+
+(* The Wiki tab on the page, which its slot holds. *)
+let reading_guide page =
+  let m = initial () in
+  let knowledge =
+    Knowledge_store.set_tab Nav.Knowledge_wiki m.knowledge
+    |> Knowledge_documents_store.set_wiki_page ~slug:"guide"
+         (Observed.known ~observed_at:now page)
+  in
+  { m with
+    nav = { m.nav with workspace = Nav.Knowledge };
+    knowledge = { knowledge with pending_wiki_jump_slug = Some "guide" } }
+
+let typed = "# Guide\nWhat I wrote"
+
+let write_over page m =
+  let opened = Wiki_edit_modal.open_wiki_edit_modal_for_detail page m in
+  let type_in (field : Model.modal_form_field) =
+    if String.equal field.key "wiki_body" then { field with value = typed } else field
+  in
+  { opened with
+    inline_modal =
+      Option.map
+        (fun (modal : Model.inline_modal_state) ->
+          { modal with fields = List.map type_in modal.fields })
+        opened.inline_modal }
+
+(* Submits the open form: the model that waits, and what was sent. *)
+let send_page m =
+  let pending, cmds = Update_nav_submit.submit_inline_modal ~now m in
+  match pending.inline_modal, cmds with
+  | Some modal, [ Cmd.Http_post { req = Cmd.Post_wiki_page { save; modal_submission_id }; _ } ]
+    when modal.submitting ->
+      pending, save, modal_submission_id
+  | _ -> fail "the page was not sent"
+
+let answer_save (save, modal_submission_id) result =
+  Msg.Reply_wiki_save { modal_submission_id; save; result }
+
+let asks_for_guide cmds =
+  List.exists
+    (function
+      | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "guide" }; _ } -> true
+      | _ -> false)
+    cmds
+
+let test_wiki_page_not_saved () =
+  let opened = guide () in
+  let pending, save, id = send_page (write_over opened (reading_guide opened)) in
+  check bool "the save is over the page the form opened on" true
+    (save.replaces = Some (version_of opened) && String.equal save.body typed);
+  List.iter
+    (fun result -> check_failure pending (answer_save (save, id) result))
+    [ Error error;
+      Ok (Wire_wiki.Wiki_refused "summary must not be blank");
+      Ok (Wire_wiki.Wiki_moved None);
+      Ok (Wire_wiki.Wiki_moved (Some (guide ~revision:4 ()))) ]
+
+let test_wiki_page_changed_meanwhile () =
+  let opened = guide () in
+  let pending, save, id = send_page (write_over opened (reading_guide opened)) in
+  let next_save now_there =
+    let answered, _ =
+      receive pending (answer_save (save, id) (Ok (Wire_wiki.Wiki_moved now_there)))
+    in
+    let _, (next : Wire_wiki.wiki_save), _ = send_page answered in
+    check string "the next save has the same text" typed next.body;
+    check bool "and stays what the page was" true
+      (next.source = opened.frontmatter.source && next.tags = opened.frontmatter.tags);
+    answered, next.replaces
+  in
+  let theirs = guide ~revision:4 ~body:"# Guide\nWhat they wrote" () in
+  let answered, replaces = next_save (Some theirs) in
+  check bool "the next save is over what is there now" true
+    (replaces = Some (version_of theirs));
+  check bool "which is the page the tab shows" true
+    (Observed.to_option (guide_slot answered) = Some theirs);
+  let answered, replaces = next_save None in
+  check bool "a page that is gone is made again" true (Option.is_none replaces);
+  check bool "and the tab does not show the one that is gone" true
+    (Option.is_none (Observed.to_option (guide_slot answered)))
+
+let test_wiki_page_saved () =
+  let opened = guide () in
+  let written = guide ~revision:4 ~body:typed () in
+  let saved : Wire_wiki.wiki_save_outcome =
+    Wire_wiki.Wiki_saved
+      { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = [];
+        page = Some written }
+  in
+  let pending, save, id = send_page (write_over opened (reading_guide opened)) in
+  let reply = answer_save (save, id) (Ok saved) in
+  check_success pending reply;
+  let next, cmds = receive pending reply in
+  check bool "the tab shows the page as it was written" true
+    (Observed.to_option (guide_slot next) = Some written);
+  check bool "without asking for it" false (asks_for_guide cmds);
+  (* The page was being read when the save went out: that read may still bring
+     the older page. *)
+  let read = Cmd.read_of_get ~epoch:pending.epoch ~now (Cmd.Get_wiki_page { page = "guide" }) in
+  let being_read =
+    { pending with
+      knowledge =
+        Knowledge_documents_store.set_wiki_page ~slug:"guide"
+          (Observed.reserve read (guide_slot pending)) pending.knowledge }
+  in
+  let _, cmds = receive being_read reply in
+  check bool "a page being read is asked for once more" true (asks_for_guide cmds)
+
+(* Esc closed the first form while its save was out. *)
+let test_wiki_form_reopened () =
+  let opened = guide () in
+  let pending, save, id = send_page (write_over opened (reading_guide opened)) in
+  let closed, _ =
+    Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
+  in
+  let later = guide ~revision:5 () in
+  let reopened = write_over later closed in
+  let late = answer_save (save, id) (Ok (Wire_wiki.Wiki_moved (Some (guide ~revision:4 ())))) in
+  check_preserved reopened late;
+  let _, (next : Wire_wiki.wiki_save), _ = send_page (fst (receive reopened late)) in
+  check bool "its save is still over the page it opened on" true
+    (next.replaces = Some (version_of later))
 
 let before_save name : Wire_skills.skill_history =
   { previous = { identity = { source_id = "workspace"; package_id = name; name };
@@ -586,7 +799,17 @@ let () =
     test_case "prompt" `Quick
       (check_reopened (fun key -> Nav.Prompt_override_form { key })
         (fun modal_submission_id key result ->
-          Msg.Reply_prompt_override { modal_submission_id; key; cleared = false; result }));
+          Msg.Reply_prompt_override
+            { modal_submission_id;
+              write = Wire_prompts.Save { prompt = prompt key; value = "42" };
+              result })
+        ~written:Wire_prompts.Written);
+    test_case "prompt changed meanwhile" `Quick test_prompt_changed_meanwhile;
+    test_case "prompt refused" `Quick test_prompt_refused;
+    test_case "wiki page not saved" `Quick test_wiki_page_not_saved;
+    test_case "wiki page changed meanwhile" `Quick test_wiki_page_changed_meanwhile;
+    test_case "wiki page saved" `Quick test_wiki_page_saved;
+    test_case "wiki form reopened" `Quick test_wiki_form_reopened;
     test_case "unrelated skill write" `Quick test_unrelated_skill_write;
     test_case "saved after closing the editor" `Quick test_saved_after_escape;
     test_case "failed read of a different skill" `Quick test_failed_other_source;

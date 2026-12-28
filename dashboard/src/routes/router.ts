@@ -112,7 +112,8 @@ export const SETTINGS_CONNECTORS = {
 export const SETTINGS_MEMBER_PAGES: readonly APlusRouteEntry[] = Object.freeze([
   SETTINGS_CONNECTORS,
   { id: 'settings-repositories', workspace: 'settings', subroute: 'repositories', path: ROUTE.settingsRepositories, keywords: ['repo', 'repos', 'git', 'diff', '저장소', 'repositories', 'clone', 'sync', '동기화'], access: 'member', defaultProvenance: 'SNAPSHOT' },
-  { id: 'settings-prompts', workspace: 'settings', subroute: 'prompts', path: ROUTE.settingsPrompts, keywords: ['prompt', 'prompts', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'settings-prompts', workspace: 'settings', subroute: 'prompts', path: ROUTE.settingsPrompts, keywords: ['prompt', 'prompts', 'world', 'worldview', 'override', '프롬프트', '세계관', '공유'], access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'settings-presets', workspace: 'settings', subroute: 'presets', path: ROUTE.settingsPresets, keywords: ['preset', 'presets', 'snapshot', 'restore', 'backup', 'model', 'instructions', '프리셋', '모델', '지시문', '저장', '복원', '되돌리기'], access: 'member', defaultProvenance: 'SYNCED' },
 ])
 
 export function isKeeperTimeline(route: ResolvedRoute): boolean {

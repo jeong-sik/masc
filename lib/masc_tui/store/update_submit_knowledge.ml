@@ -176,21 +176,21 @@ let recover_memory form =
 let default_wiki_note = "TUI inline edit"
 
 let save_wiki_page (form : Form.t) =
-  let page = Form.text form "wiki_slug" in
-  (* The save names the revision the form opened on, not the one the slot holds
+  let slug = Form.text form "wiki_slug" in
+  (* The save names the page the form opened on, not the one the slot holds
      now: a page read again while the form is open must not let the old text
-     pass the server's check. A slug typed over the base's creates a page,
+     pass the server's check. A slug typed over the base's makes a new page,
      which the server refuses if one exists. *)
-  let expected_revision, expected_sha256, source, tags =
+  let replaces, source, tags =
     match form.m.knowledge.wiki_edit_base with
-    | Some base when String.equal base.slug page ->
-        (Some base.revision, Some base.sha256, base.source, base.tags)
-    | Some _ | None -> (None, None, Wire_wiki.Source_observation, [])
+    | Some base when String.equal base.slug slug ->
+        (base.replaces, base.source, base.tags)
+    | Some _ | None -> (None, Wire_wiki.Source_observation, [])
   in
-  let request : Wire_wiki.wiki_put_request =
+  let save : Wire_wiki.wiki_save =
     {
-      expected_revision;
-      expected_sha256;
+      slug;
+      replaces;
       title = Form.text form "wiki_title";
       summary = Form.text form "wiki_summary";
       source;
@@ -202,16 +202,5 @@ let save_wiki_page (form : Form.t) =
           ~default:default_wiki_note;
     }
   in
-  let knowledge =
-    Knowledge_documents_store.end_wiki_edit form.m.knowledge
-  in
-  Ok
-    ( Form.close
-        { form with m = { form.m with knowledge } }
-        (Say.make
-           ~ko:("Wiki 문서 저장 중: " ^ page)
-           ~en:("Saving wiki page: " ^ page))
-    , [
-        Cmd.Http_put
-          { epoch = form.m.epoch; req = Cmd.Put_wiki_page { page; request } };
-      ] )
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_wiki_page { save; modal_submission_id = Some modal_submission_id })

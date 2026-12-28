@@ -6,13 +6,13 @@ import { indexWorldMemoryBundles } from './world-memory-bundles'
 function claim(claimId: string, text: string): WorldClaimRow {
   return {
     claimId, claim: text, stage: 'canonical', supportingKeepers: ['atlas'],
-    supportCount: 1, hasSourceBound: false, category: 'fact', scope: 'workspace',
+    supportCount: 1, category: 'fact', scope: 'workspace',
     facets: [], revision: 1,
   }
 }
 
 function edge(fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind'] = 'refines'): WorldMemoryEdge {
-  return { fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null }
+  return { fromFactId, toFactId, kind, reason: '', createdSeq: null }
 }
 
 describe('indexWorldMemoryBundles', () => {
@@ -24,7 +24,6 @@ describe('indexWorldMemoryBundles', () => {
         claim('wf-d', 'Replacing claim'), claim('wf-e', 'Replaced claim'),
       ],
       edges: [edge('wf-a', 'wf-z'), edge('wf-d', 'wf-e', 'supersedes')],
-      activeConflicts: [],
     })
 
     const { bundles, bundleByClaim } = indexWorldMemoryBundles(layout)
@@ -44,7 +43,6 @@ describe('indexWorldMemoryBundles', () => {
     const layout = buildWorldRelationGraphLayout({
       claims: [claim('wf-b', 'Claim B'), claim('wf-a', 'Claim A'), claim('wf-c', 'Claim C')],
       edges: [edge('wf-a', 'wf-b'), edge('wf-b', 'wf-c'), edge('wf-c', 'wf-a')],
-      activeConflicts: [],
     })
 
     const result = indexWorldMemoryBundles(layout)
@@ -58,7 +56,6 @@ describe('indexWorldMemoryBundles', () => {
     const layout = buildWorldRelationGraphLayout({
       claims: [claim('wf-a', 'Claim A'), claim('wf-b', 'Claim B'), claim('wf-c', 'Claim C')],
       edges: [edge('wf-b', 'wf-a', 'contradicts')],
-      activeConflicts: [],
     })
     const conflict = layout.edges[0]!
 

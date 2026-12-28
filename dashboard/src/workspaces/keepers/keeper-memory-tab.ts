@@ -1,12 +1,11 @@
 import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
-import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
  * Entity Tab 2: `Memory` (`/keepers/:name/memory`)
  *
  * - `Query.keeperMemoryFacts` (`ordinary` & `source_bound` are unions of absent, present and read error)
  * - `Query.keeperMemoryJournal` with the activity events
  * - `Query.keeperMemoryOsInternals` (compaction, canonical_turns, memory_digest, librarian_molt)
- * - `POST /keepers/:k/memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
+ * - `POST /keepers/:k/memory/act` for a stuck memory job (../knowledge/memory-acts.ts)
  * - `POST /keepers/:k/memory/retractions` cleanup CRUD with TargetLockedAction safety
  * - `POST /keepers/:k/memory/corrections` one fact's text, by a form (keeper-memory-correction.ts)
  * - `Query.keeperPersonalMemory` per-account facts, read when opened (keeper-personal-memory.ts)
@@ -25,7 +24,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
-import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { activeWorkspaceId, authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import type { ResolvedRoute } from '../../routes/router'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -40,7 +39,10 @@ import {
   normalizeCategory,
   toneForActivityKind,
 } from '../knowledge/memory-graph-model'
+import { MemoryActButtons, MemoryActPanel, useMemoryActs } from '../knowledge/memory-acts'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from '../knowledge/memory-graph-view'
+import { jobWords, say } from '../models/words'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperMemoryReading } from './keeper-memory-reading'
 import { KeeperMemoryCorrection } from './keeper-memory-correction'
@@ -62,7 +64,7 @@ import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
 import { readKeeperMemoryInternals } from './keeper-memory-internals-read'
 import { readKeeperMemoryJournal } from './keeper-memory-journal-read'
 import { toKeeperGraphFacts, type RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
-import { postKeeperMemoryAct, postKeeperMemoryRetractions } from './keeper-memory-actions-api'
+import { postKeeperMemoryRetractions } from './keeper-memory-actions-api'
 import { keeperMemoryEvidenceChanged } from './keeper-observer-events'
 import type { KeeperOwnership, SourceBoundMemoryFact } from './types'
 
@@ -201,21 +203,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const [openClaims, setOpenClaims] = useState<ReadonlySet<string>>(() => new Set())
   const toggleClaim = useCallback((key: string) => setOpenClaims((open) => withToggled(open, key)), [])
 
-  // memory/act controls
-  const [actKind, setActKind] = useState<'resume' | 'adopt' | 'restart_reading' | 'skip_line' | 'skip_item'>('resume')
-  const [actObserved, setActObserved] = useState('')
-  const [actOffset, setActOffset] = useState('0')
-  const [actStore, setActStore] = useState('')
-  const [actAt, setActAt] = useState('')
-  const [actFeedback, setActFeedback] = useState<MemoryActionState | null>(null)
-
   // memory/retractions cleanup controls
   const [retractId, setRetractId] = useState('')
   const [retractReason, setRetractReason] = useState('')
   const [retractFeedback, setRetractFeedback] = useState<MemoryActionState | null>(null)
   const [correcting, setCorrecting] = useState<RichOrdinaryMemoryFact | null>(null)
 
-  const actRequest = useRef<AbortController | null>(null)
   const mounted = useRef(false)
   const retracting = retractionInFlight(keeperName)
   const joined = useRef(retracting)
@@ -230,6 +223,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     () => Promise.all([refreshFacts(), refreshJournal(), refreshCaptures(), ...(diveOpen ? [refreshInternals()] : [])]),
     [refreshFacts, refreshInternals, refreshJournal, refreshCaptures, diveOpen],
   )
+
+  const memoryJob = jobWords('librarian_memory')
+  const acts = useMemoryActs({ canAct: (session) => canAccessKeeperPrivateContent(props.ownership, session), onActed: loadAll })
 
   // A re-opened tab can have read its rows while a detached POST was
   // committing. Its original component cannot refresh this resource.
@@ -267,7 +263,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     mounted.current = true
     return () => {
       mounted.current = false
-      actRequest.current?.abort()
     }
   }, [])
 
@@ -466,40 +461,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     { id: 'sha', header: 'SHA256', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.sha256} />` },
   ], [openClaims, toggleClaim])
 
-  const handleRunAct = async () => {
-    const cur = authSession.peek()
-    if (!canAccessKeeperPrivateContent(props.ownership, cur)) return
-    if (actRequest.current) return
-    const parsedPayload = buildMemoryRecoveryPayload({
-      action: actKind,
-      observed: actObserved,
-      turnLog: actObserved,
-      line: actOffset,
-      offset: actOffset,
-      store: actStore,
-      at: actAt,
-    })
-    if (!parsedPayload.ok) {
-      setActFeedback({ kind: 'error', text: parsedPayload.error })
-      return
-    }
-    const payload = parsedPayload.value
-    const epoch = currentSessionEpoch()
-    const controller = new AbortController()
-    actRequest.current = controller
-    setActFeedback({ kind: 'pending' })
-    const res = await postKeeperMemoryAct(keeperName, payload, controller.signal)
-    if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-    actRequest.current = null
-    if (!res.ok) {
-      setActFeedback({ kind: 'error', text: res.error.message })
-      return
-    }
-    setActFeedback(null)
-    pushShellToast(`${payload.action} 적용 완료`, 'success')
-    void loadAll()
-  }
-
   const verifyRecovery = async () => {
     if (!recovery) return
     const result = await refreshFacts()
@@ -615,6 +576,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       </div>
 
       ${diveOpen && html`
+      ${internals && (internals.librarian_molt.available_acts.length > 0 || acts.refusal !== null) && html`
+        <section className="kp-card" aria-label=${resolveCopy(memoryJob.name)}>
+          <div className="kp-card-head">
+            <h3>${resolveCopy(memoryJob.name)}</h3>
+            ${canManageWorkspaceContent(authSession.value) && html`<a href=${`#${MEMORY_JOB_PATH}`}>${say('모든 Keeper 보기 →', 'See every Keeper →')}</a>`}
+          </div>
+          <${MemoryActPanel} acts=${acts} />
+          <${MemoryActButtons} acts=${acts} target=${{ keeper: keeperName, acts: internals.librarian_molt.available_acts, file: { kind: 'not_read' } }} />
+        </section>
+      `}
       ${categoryGraphLayout && html`
         <${MemoryGraphView}
           primaryLayout=${categoryGraphLayout}
@@ -712,9 +683,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               </span>
               <span
                 className="kp-roster-sub kp-wrap-text"
-                title=${`${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `정리 대기: ${internals.librarian_molt.pending_molt_categories.join(', ')} · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}`}
+                title=${`${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `정리 대기: ${internals.librarian_molt.pending_molt_categories.join(', ')}` : ''}`}
               >
-                ${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `molt 대상 ${internals.librarian_molt.pending_molt_categories.length}개 · ` : ''}acts: ${internals.librarian_molt.available_acts.length > 0 ? internals.librarian_molt.available_acts.join(', ') : '없음'}
+                ${pendingMoltLabel ? `대기 molt: ${pendingMoltLabel} · ` : ''}${internals.librarian_molt.pending_molt_categories.length > 0 ? `molt 대상 ${internals.librarian_molt.pending_molt_categories.length}개` : ''}
               </span>
             </div>
           </section>
@@ -897,7 +868,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       <${KeeperPersonalMemory} key=${postcardId ?? ''} keeperName=${keeperName} postcardSelection=${postcardSelection}
         ownership=${props.ownership} initialPostcardId=${personalLink} onRetracted=${loadAll} />
 
-      <!-- Memory Recovery (memory/act) & Retraction Cleanup (memory/retractions) -->
+      <!-- Retraction Cleanup (memory/retractions) -->
       <details
         className="ap-disclosure"
         data-testid="memory-tools-disclosure"
@@ -905,104 +876,53 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         onToggle=${(e: SyntheticEvent) => setToolsOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary className="ap-disclosure-trigger">
-          <span>메모리 복구 · 철회 도구</span>
+          <span>기억 철회 도구</span>
         </summary>
         <div className="ap-disclosure-body">
-          <div className="kp-grid-2">
-            <section className="kp-card" aria-label="Librarian 메모리 복구">
-              <div className="kp-card-head">
-                <h3>Librarian 메모리 복구</h3>
-              </div>
-              <select
+          <section className="kp-card" aria-label="기억 철회 정리">
+            <div className="kp-card-head">
+              <h3>기억 철회</h3>
+            </div>
+            ${recoveryNotice}
+            <${TargetLockedAction}
+              target=${{
+                workspaceId: activeWorkspaceId.value,
+                keeper: keeperName,
+                requestId: `memory-retract:${keeperName}`,
+                revision,
+              }}
+            >
+              <input
+                type="text"
                 className="kp-input"
-                aria-label="메모리 복구 작업 선택"
-                value=${actKind}
-                onChange=${(e: SyntheticEvent) => setActKind((e.currentTarget as HTMLSelectElement).value as typeof actKind)}
-              >
-                <option value="resume">resume</option>
-                <option value="adopt">adopt</option>
-                <option value="restart_reading">restart_reading</option>
-                <option value="skip_line">skip_line</option>
-                <option value="skip_item">skip_item</option>
-              </select>
-              ${(actKind === 'adopt' || actKind === 'restart_reading' || actKind === 'skip_item') && html`
-                <input
-                  type="text"
-                  className="kp-input"
-                  placeholder=${actKind === 'adopt' ? 'observed digest sha256' : 'turn_log id'}
-                  value=${actObserved}
-                  onInput=${(e: SyntheticEvent) => setActObserved((e.currentTarget as HTMLInputElement).value)}
-                />
-              `}
-              ${(actKind === 'skip_line' || actKind === 'skip_item') && html`
-                <input
-                  type="number"
-                  className="kp-input"
-                  placeholder="offset / line"
-                  value=${actOffset}
-                  onInput=${(e: SyntheticEvent) => setActOffset((e.currentTarget as HTMLInputElement).value)}
-                />
-              `}
-              ${actKind === 'skip_item' && html`
-                <input type="text" className="kp-input" placeholder="store (head_item일 때)" aria-label="store" value=${actStore} onInput=${(e: SyntheticEvent) => setActStore((e.currentTarget as HTMLInputElement).value)} />
-                ${(actStore.trim() || actAt.trim()) && html`<input type="number" min="0" className="kp-input" placeholder="항목 인덱스" aria-label="항목 인덱스" value=${actAt} onInput=${(e: SyntheticEvent) => setActAt((e.currentTarget as HTMLInputElement).value)} />`}
-              `}
+                placeholder="memory_id"
+                aria-label="철회할 memory_id"
+                disabled=${!!recovery}
+                value=${retractId}
+                onInput=${(e: SyntheticEvent) => setRetractId((e.currentTarget as HTMLInputElement).value)}
+              />
+              <input
+                type="text"
+                className="kp-input"
+                placeholder="철회 사유 (필수)"
+                aria-label="철회 사유"
+                disabled=${!!recovery}
+                value=${retractReason}
+                onInput=${(e: SyntheticEvent) => setRetractReason((e.currentTarget as HTMLInputElement).value)}
+              />
               <button
                 type="button"
-                className="btn-primary"
-                disabled=${actFeedback?.kind === 'pending'}
-                onClick=${() => void handleRunAct()}
+                className="kp-btn-danger"
+                disabled=${!!recovery || retracting || retractFeedback?.kind === 'pending'}
+                onClick=${() => void handleRetract()}
               >
-                ${actFeedback?.kind === 'pending' ? html`<${InlineSpinner} size="xs" /> 복구 적용 중…` : '메모리 복구 적용'}
+                ${retractFeedback?.kind === 'pending'
+                  ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…`
+                  : 'Fact 철회'}
               </button>
-              <${MemoryActionNotice} state=${actFeedback} pending="메모리 복구 적용 중…" />
-            </section>
-
-            <section className="kp-card" aria-label="기억 철회 정리">
-              <div className="kp-card-head">
-                <h3>기억 철회</h3>
-              </div>
-              ${recoveryNotice}
-              <${TargetLockedAction}
-                target=${{
-                  workspaceId: activeWorkspaceId.value,
-                  keeper: keeperName,
-                  requestId: `memory-retract:${keeperName}`,
-                  revision,
-                }}
-              >
-                <input
-                  type="text"
-                  className="kp-input"
-                  placeholder="memory_id"
-                  aria-label="철회할 memory_id"
-                  disabled=${!!recovery}
-                  value=${retractId}
-                  onInput=${(e: SyntheticEvent) => setRetractId((e.currentTarget as HTMLInputElement).value)}
-                />
-                <input
-                  type="text"
-                  className="kp-input"
-                  placeholder="철회 사유 (필수)"
-                  aria-label="철회 사유"
-                  disabled=${!!recovery}
-                  value=${retractReason}
-                  onInput=${(e: SyntheticEvent) => setRetractReason((e.currentTarget as HTMLInputElement).value)}
-                />
-                <button
-                  type="button"
-                  className="kp-btn-danger"
-                  disabled=${!!recovery || retracting || retractFeedback?.kind === 'pending'}
-                  onClick=${() => void handleRetract()}
-                >
-                  ${retractFeedback?.kind === 'pending'
-                    ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…`
-                    : 'Fact 철회'}
-                </button>
-              <//>
-              <${MemoryActionNotice} state=${retractFeedback} pending="메모리 철회 요청 중…" />
-            </section>
-          </div>
+            <//>
+            <${MemoryActionNotice} state=${retractFeedback} pending="메모리 철회 요청 중…" />
+          </section>
         </div>
       </details>
 

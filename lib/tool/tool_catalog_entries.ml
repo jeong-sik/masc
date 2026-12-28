@@ -164,10 +164,6 @@ let route_auth_rows : (string * metadata) list =
          path, route-authority only. Admin tier: only the operator takes \
          over a Lane instance's resources."
         admin_tool );
-    (* POST /api/v1/prompts. An override replaces a prompt for every keeper the
-       runtime serves, so it carries the same admin permission as the other
-       fleet-wide mutations here. *)
-    ("masc_prompt_override", admin_tool);
   ]
 
 (* Every row names its Keeper slot (RFC keeper-events-reach-their-readers D7,
@@ -318,6 +314,8 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     (* Volume reclamation deletes retired keepers' disks; the report-only
        call shares the tier so the tool is one surface, not two. *)
     ("masc_sandbox_volume_gc", No_keeper, admin_tool);
+    ("masc_sandbox_volume_choose_again", No_keeper, admin_tool);
+    ("masc_sandbox_old_volumes", No_keeper, admin_tool);
     ("masc_pause_status", No_keeper, read_state_tool);
     ("masc_run_get", No_keeper, broadcast_tool);
     ("masc_run_list", No_keeper, read_state_tool);

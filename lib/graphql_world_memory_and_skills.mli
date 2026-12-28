@@ -19,6 +19,9 @@ type 'ctx fields =
   { verification_requests_field : ('ctx, unit) Gql_field_error.Schema.field
   ; skills_field : ('ctx, unit) Gql_field_error.Schema.field
   ; world_memory_field : ('ctx, unit) Gql_field_error.Schema.field
+  ; writer_typ :
+      ('ctx, (string * Keeper_memory_writer_health.row) option)
+      Gql_field_error.Schema.typ
   }
 
 val make_fields :
@@ -30,4 +33,5 @@ val make_fields :
   'ctx fields
 (** Builds all Verification Requests, World Memory, and Skills Catalog GraphQL
     types and returns the three [Query] fields individually so {!Graphql_api}
-    can splice each field at its exact canonical schema position. *)
+    can splice each field at its exact canonical schema position. [writer_typ]
+    is the type of one Keeper's Memory writer, named by its Keeper. *)

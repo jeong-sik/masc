@@ -4,7 +4,7 @@ import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 
 const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
-  fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
+  fromFactId, toFactId, kind, reason: '', createdSeq: null,
 })
 
 describe('Atlas relationship overview', () => {
@@ -12,7 +12,7 @@ describe('Atlas relationship overview', () => {
     const layout = layoutMemoryDependencies(buildWorldRelationGraphLayout({
       claims: ['first', 'second', 'third', 'fourth'].map((claimId) => ({
         claimId, claim: claimId, category: 'fact', supportingKeepers: [], revision: 1,
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [],
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [],
       })),
       edges: [
         edge('first', 'third', 'refines'),
@@ -21,7 +21,6 @@ describe('Atlas relationship overview', () => {
         edge('fourth', 'second', 'refines'),
         edge('second', 'fourth', 'contradicts'),
       ],
-      activeConflicts: [],
     }))
     const nodeIds = new Set(['first', 'second'])
     const nodes = layout.nodes.map((node) => ({

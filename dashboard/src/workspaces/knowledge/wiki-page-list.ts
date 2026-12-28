@@ -3,22 +3,21 @@ import { startTransition, useMemo, useState } from 'react'
 import { usePaginationFragment, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import type { WikiPageListPaginationQuery } from '../../__generated__/WikiPageListPaginationQuery.graphql'
 import type { WikiPageList_query$data, WikiPageList_query$key } from '../../__generated__/WikiPageList_query.graphql'
-import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiPageSort, WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
 import { apiErrorOf } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
-
-export type WikiPageSort = 'updated' | 'title' | 'rank'
+import type { WikiSource } from './wiki-source'
 
 export interface WikiPageFilters {
   readonly sort: WikiPageSort
   readonly tag: string
-  readonly source: string
+  readonly source: WikiSource | null
 }
 
 export const DEFAULT_WIKI_PAGE_FILTERS: WikiPageFilters = {
-  sort: 'updated',
+  sort: 'UPDATED',
   tag: '',
-  source: '',
+  source: null,
 }
 
 export const wikiTabIndexQuery = graphql`
@@ -91,31 +90,12 @@ const wikiPageListFragment = graphql`
 
 export type WikiPageListNode = WikiPageList_query$data['wikiIndex']['pages']['edges'][number]['node']
 
-function relaySort(sort: WikiPageSort): 'TITLE' | 'UPDATED' | 'RANK' {
-  switch (sort) {
-    case 'title': return 'TITLE'
-    case 'updated': return 'UPDATED'
-    case 'rank': return 'RANK'
-  }
-}
-
-function relaySource(source: string): 'DIRECT_EXPERIENCE' | 'RESEARCH' | 'EXPERIMENT' | 'OBSERVATION' | null {
-  switch (source) {
-    case '': return null
-    case 'direct_experience': return 'DIRECT_EXPERIENCE'
-    case 'research': return 'RESEARCH'
-    case 'experiment': return 'EXPERIMENT'
-    case 'observation': return 'OBSERVATION'
-    default: throw new Error(`알 수 없는 Wiki 출처 필터입니다: ${source}`)
-  }
-}
-
 export function wikiPageQueryVariables(filters: WikiPageFilters) {
   return {
     count: 50,
-    sort: relaySort(filters.sort),
+    sort: filters.sort,
     tag: filters.tag.trim() || null,
-    source: relaySource(filters.source),
+    source: filters.source,
   }
 }
 

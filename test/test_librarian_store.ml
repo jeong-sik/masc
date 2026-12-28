@@ -1680,6 +1680,8 @@ let with_clock_store f =
 
 let bad_times = [ 1e18; 253402300800.; -0.5; Float.nan; Float.infinity; Float.neg_infinity ]
 
+module Memory_diff = Masc.Memory_diff_projection
+
 let with_balance_store run =
   let base_path = Filename.temp_dir "memory-balance" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -1690,39 +1692,30 @@ let with_balance_store run =
   Fs_compat.mkdir_p place.turns_dir;
   start_turn_log place;
   let read ?(now = 400.) range =
-    let module Route = Server_dashboard_http_memory_v2 in
-    match
-      Route.diff_json ~now ~reads_keeper:(Fun.const true) ~config
-        ~scope:(Scope_keeper keeper_id) ~range ()
-    with
-    | Error (_, json) -> fail (Yojson.Safe.to_string json)
-    | Ok json -> Yojson.Safe.Util.member "data" json
+    match Memory_diff.read_keeper ~now ~config ~keeper_id ~range () with
+    | Error detail -> fail detail
+    | Ok diff -> diff
   in
   run place read
 ;;
 
-let revisions a b : Masc.Memory_diff_projection.diff_range =
+let revisions a b : Memory_diff.diff_range =
   Range_revs { from_rev = a; to_rev = Some b }
 ;;
 
-let check_total name expected data =
-  let open Yojson.Safe.Util in
-  let range = member "range" data in
-  check bool "explicit endpoint status" true (List.mem_assoc "end_total" (to_assoc range));
-  check (option int) name expected (range |> member "end_total" |> to_int_option)
+let check_total name expected (diff : Memory_diff.keeper_diff) =
+  check (option int) name expected diff.range.end_total
 ;;
 
 let test_window_end () =
-  let open Yojson.Safe.Util in
   with_balance_store @@ fun place read ->
   let one, r1 = committed (booted place) ~at:201. (remember port) in
   let two, r2 = committed one ~at:202. (remember owner) in
   let three, r3 = committed two ~at:203. (remember "the build is ready") in
   let first_two = revisions r1.revision r2.revision in
-  let data = read first_two in
-  check int "current inventory stays separate" 3
-    (data |> member "counts" |> member "total_facts_now" |> to_int);
-  check_total "undo a later addition" (Some 2) data;
+  let diff = read first_two in
+  check int "current inventory stays separate" 3 diff.total_facts_now;
+  check_total "undo a later addition" (Some 2) diff;
   check_total "past time window" (Some 2) (read ~now:202.5 (Range_window Window_24h));
   check_total "current window" (Some 3) (read (revisions r2.revision r3.revision));
   check_total "no changes" None (read (revisions 0 0));
@@ -1752,7 +1745,7 @@ let test_window_end () =
   write_file (Filename.concat dir names.(0)) "[]";
   let missing = read first_two in
   check_total "broken segment prevents a balance" None missing;
-  check int "the recorded changes remain" 2 (List.length (missing |> member "revisions" |> to_list))
+  check int "the recorded changes remain" 2 (List.length missing.revisions)
 ;;
 
 let test_unchanged_tail mode () =
@@ -1801,7 +1794,7 @@ let test_window_prefix () =
   let one, _ = committed (booted place) ~at:86700. (remember port) in
   let two, _ = committed one ~at:50. (remember owner) in
   let three, _ = committed two ~at:150. (remember "confirmed") in
-  let range : Masc.Memory_diff_projection.diff_range = Range_window Window_24h in
+  let range : Memory_diff.diff_range = Range_window Window_24h in
   let data () = read ~now:86500. range in
   check_total "future change before a selected change" None (data ());
   let _ = Result.get_ok (Store.compact_log three ~at:160.) in
@@ -1815,9 +1808,8 @@ let test_window_prefix () =
   let lines = In_channel.with_open_bin path In_channel.input_lines in
   write_file path (String.concat "\n" (List.map rewrite lines) ^ "\n");
   let revised = data () in
-  let open Yojson.Safe.Util in
-  check string "diff still contains a contiguous sequence" "complete"
-    (revised |> member "coverage" |> member "status" |> to_string);
+  check bool "diff still contains a contiguous sequence" true
+    (Option.is_none revised.partial_history);
   check_total "the selected segment contradicts the archive prefix" None revised
 ;;
 
@@ -1916,14 +1908,17 @@ let test_window_footer () =
   let rewrite rows = write_file path (String.concat "\n" rows ^ "\n") in
   rewrite (prefix @ [Yojson.Safe.to_string (extend (Yojson.Safe.from_string footer))]);
   let partial label =
-    let open Yojson.Safe.Util in
-    let response = read range in
-    check_total label None response;
-    check string "limited coverage" "partial"
-      (response |> member "coverage" |> member "status" |> to_string);
+    let diff = read range in
+    check_total label None diff;
+    check bool "the archive does not hold what its summary says" true
+      (Option.fold ~none:false
+         ~some:(fun (history : Memory_diff.partial_history) ->
+           history.archive_inconsistent && List.is_empty history.limit_causes)
+         diff.partial_history);
     check int "both additions remain alongside the checkpoint" 2
-      (response |> member "revisions" |> to_list
-       |> List.fold_left (fun n row -> n + (row |> member "added" |> to_int)) 0)
+      (List.fold_left
+         (fun n (revision : Memory_diff.keeper_revision) -> n + revision.added)
+         0 diff.revisions)
   in
   partial "unwitnessed archive head";
   rewrite (footer :: lines);
@@ -2151,11 +2146,9 @@ let test_archived_edits variant () =
   in
   let write lines = write_file path (String.concat "\n" lines ^ "\n") in
   write (List.map rewrite lines);
-  let data = read full in
-  let open Yojson.Safe.Util in
-  check string "edits are still readable" "complete"
-    (data |> member "coverage" |> member "status" |> to_string);
-  check_total "a cold edit disagrees with the formation record" None data;
+  let edited = read full in
+  check bool "edits are still readable" true (Option.is_none edited.partial_history);
+  check_total "a cold edit disagrees with the formation record" None edited;
   check_total "a narrower request cannot hide the contradiction" None (read narrow);
   write lines;
   check_total "restored records" (Some 1) (read full)

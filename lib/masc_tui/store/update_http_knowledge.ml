@@ -168,10 +168,23 @@ let wiki_index ~now
 
 let wiki_page ~now
     ~(page : string)
-    (result : (Wire_wiki.wiki_page_detail, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_page_detail option, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok detail ->
+  | Ok None ->
+      let knowledge =
+        Knowledge_documents_store.set_wiki_page ~slug:page
+          (Observed.settle Observed.answer_absent
+             (Knowledge_documents_store.wiki_page_for ~slug:page m.knowledge))
+          m.knowledge
+      in
+      let knowledge =
+        if Option.equal String.equal knowledge.pending_wiki_edit_slug (Some page)
+        then Knowledge_documents_store.clear_pending_wiki_edit knowledge
+        else knowledge
+      in
+      ({ m with knowledge }, [])
+  | Ok (Some detail) ->
       let matches_pending =
         Option.equal String.equal m.knowledge.pending_wiki_edit_slug (Some page)
       in
@@ -290,51 +303,6 @@ let wiki_lint ~now
                { x with wiki_lint = settle_failed_read x.wiki_lint })))
         ~source:Health.Source_client_http ~ko:"Wiki 린트 조회"
         ~en:"Wiki lint fetch" err m
-
-let wiki_put ~now
-    ~(page : string)
-    (result : (Wire_wiki.wiki_put_result, Msg.http_error) result)
-    (m : Model.t) =
-  match result with
-  | Ok saved ->
-      (* The answer names the revision written but no rendered page, so the
-         stored page and index are marked stale and the current view reads
-         them again instead of patching them. *)
-      let knowledge =
-        let k = m.knowledge in
-        Knowledge_documents_store.set_wiki_page ~slug:page
-          (Observed.invalidate (Knowledge_documents_store.wiki_page_for ~slug:page k))
-          { k with wiki_index = Observed.invalidate k.wiki_index }
-      in
-      let done_ko, done_en =
-        match saved.action with
-        | Wire_wiki.Wiki_page_created -> ("Wiki 생성 완료", "Created Wiki")
-        | Wire_wiki.Wiki_page_updated -> ("Wiki 저장 완료", "Saved Wiki")
-      in
-      let level, warning_note =
-        match saved.warnings with
-        | [] -> (Model.Toast_success, "")
-        | warnings -> (Model.Toast_warning, " · " ^ String.concat "; " warnings)
-      in
-      let saved_page = Printf.sprintf "%s (rev %d)" page saved.revision in
-      let next =
-        { m with knowledge }
-        |> Model.with_toast ~now ~level
-             (Say.make
-                ~ko:(done_ko ^ ": " ^ saved_page ^ warning_note)
-                ~en:(done_en ^ ": " ^ saved_page ^ warning_note))
-      in
-      (next, View_fetches.fetches_for_current_view next)
-  | Error err ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:
-            (Say.make ~ko:("Wiki 저장: " ^ page) ~en:("Save Wiki: " ^ page))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
 
 let artifacts ~now
     ~(generation : int)
@@ -589,7 +557,7 @@ let world_memory ~now
 let memory_diff ~now
     ~(keeper : string option)
     ~(window : Knowledge_state.memory_diff_window)
-    (result : (Wire_memory_diff.memory_diff, Msg.http_error) result)
+    (result : (Wire_memory_diff.memory_diff_read, Msg.http_error) result)
     (m : Model.t) =
   let on_error err =
       Update_reply_failure.read_err_reply ~now
@@ -604,29 +572,28 @@ let memory_diff ~now
         ~en:"Memory diff fetch" err m
   in
   match result with
-  | Ok diff ->
-      (* A diff is stored for the scope it was asked about. One whose scope
-         differs from the request is not stored. *)
-      let scope_ok =
-        match keeper, diff.scope with
-        | None, Wire_memory_diff.Scope_world -> true
-        | Some kp, Wire_memory_diff.Scope_keeper dk -> String.equal kp dk
-        | None, Wire_memory_diff.Scope_keeper _
-        | Some _, Wire_memory_diff.Scope_world ->
-            false
-      in
-      if scope_ok then
-        ( {
-            m with
-            knowledge =
-              Knowledge_memory_store.set_memory_diff ~keeper ~window
-                (Observed.settle
-                   (Observed.answer ~observed_at:now diff)
-                   (Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge))
-                m.knowledge;
-          }
-        , [] )
-      else on_error (Msg.Decode_error "memory diff reply does not match the request")
+  | Ok (Wire_memory_diff.Memory_diff_ready diff) ->
+      ( {
+          m with
+          knowledge =
+            Knowledge_memory_store.set_memory_diff ~keeper ~window
+              (Observed.settle
+                 (Observed.answer ~observed_at:now diff)
+                 (Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge))
+              m.knowledge;
+        }
+      , [] )
+  | Ok (Wire_memory_diff.Memory_diff_unavailable { detail }) ->
+      Update_reply_failure.rejected_read ~now ~source:Health.Source_client_http
+        ~summary:(Say.make ~ko:"기억 변화 조회 실패" ~en:"Memory diff unavailable")
+        ~retryable:true
+        ~fail:(fun failure ->
+          on_knowledge (fun (x : Knowledge_state.t) ->
+            Knowledge_memory_store.set_memory_diff ~keeper ~window
+              (Observed.settle (Observed.answer_failed failure)
+                 (Knowledge_memory_store.memory_diff_for ~keeper ~window x))
+              x))
+        detail m
   | Error err -> on_error err
 
 let keeper_memory_os_internals ~now

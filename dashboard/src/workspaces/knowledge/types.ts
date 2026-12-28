@@ -2,17 +2,11 @@
  * Knowledge Workspace (`3 Knowledge`) — Shared Props, Wire Types, Decoders & Helpers.
  *
  * Covers:
- * - Librarian Wiki: V2Envelope types + sanitized Markdown (`marked` + `dompurify`) + CAS 409 diff helper (`diff`).
  * - Artifacts: Sandboxed HTML (`sandbox=""`), Markdown, and supported document previews.
- * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`), enforces `scope=world`
- *   on `/api/v1/memory/diff`, Memory Flow `uPlot` series builder, and all 5 Librarian Recovery Acts.
+ * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`) and all 5 Librarian Recovery Acts.
  */
 
-import { memoryInstant } from './memory-time'
-import type { TimeWindow } from '../../core/time-window'
-import { err, ok, type Result } from '../../lib/result'
-import { isRecord } from '../../lib/type-guards'
-import { asFiniteNumber, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -33,91 +27,7 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-// ── 1. Librarian Wiki Types (`#36`, V2Envelope) & CAS Conflict Diff ───────
-
-export type WikiSource = 'direct_experience' | 'research' | 'experiment' | 'observation'
-
-export const WIKI_SOURCES: readonly WikiSource[] = [
-  'direct_experience',
-  'research',
-  'experiment',
-  'observation',
-] as const
-
-/** Every link kind the server writes in `outgoing_links[].kind`
- * (`link_to_json` in lib/server/server_dashboard_http_wiki.ml). */
-export const WIKI_LINK_KINDS = [
-  'page',
-  'own_file',
-  'external',
-  'invalid_name',
-  'unsupported:anchor',
-  'unsupported:scheme',
-  'unsupported:path',
-  'unsupported:not_markdown',
-  'unsupported:wikilink',
-] as const
-
-export type WikiLinkKind = (typeof WIKI_LINK_KINDS)[number]
-
-export interface WikiOutgoingLink {
-  readonly text: string
-  readonly kind: WikiLinkKind
-  readonly target: string
-  readonly raw: string
-  readonly line: number
-  readonly exists: boolean | null
-}
-
-export interface WikiLintFinding {
-  readonly kind: string
-  readonly subject: string
-  readonly page?: string
-  readonly line?: number
-  readonly target?: string
-  readonly form?: string
-  readonly file?: string
-  readonly reason?: string
-}
-
-/** One page. A shared source sends only `slug`, `sha256`, `body_markdown` and the
- * frontmatter `title`, `revision` and `tags`; the other fields are `null` there,
- * and the page is not editable. */
-export interface WikiPageData {
-  readonly page: string | null
-  readonly slug: string
-  readonly file: string | null
-  readonly frontmatter: {
-    readonly title: string
-    readonly summary: string | null
-    readonly source: WikiSource | null
-    readonly author: string | null
-    readonly created: string | null
-    readonly updated: string | null
-    readonly revision: number
-    readonly tags: readonly string[]
-  }
-  readonly sha256: string
-  readonly body_markdown: string
-  readonly outgoing_links: readonly WikiOutgoingLink[] | null
-  readonly backlinks: readonly string[] | null
-  readonly lint_findings: readonly WikiLintFinding[] | null
-}
-
-export interface WikiPutRespData {
-  readonly action: 'created' | 'updated'
-  readonly slug: string
-  readonly revision: number
-  readonly sha256: string
-  readonly warnings: readonly string[]
-}
-
-export interface LineDiffChunk {
-  readonly kind: 'equal' | 'added' | 'removed'
-  readonly text: string
-}
-
-// ── 2. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
+// ── 1. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
 
 export interface PublishedArtifactItem {
   readonly id: string
@@ -161,17 +71,7 @@ export interface ArtifactDocumentData {
   readonly share: ArtifactShareState
 }
 
-// ── 3. World Memory & Librarian Recovery Types (`#36`) ────────────────────
-
-export interface WorldClaimProposal {
-  readonly keeperId: string
-  readonly sourceFactIds: readonly string[]
-}
-
-/** Who proposed a World fact: one Keeper, or one proposal per Keeper when two or more did. */
-export type WorldClaimProvenance =
-  | ({ readonly kind: 'proposed_by' } & WorldClaimProposal)
-  | { readonly kind: 'proposed_by_keepers'; readonly proposals: readonly WorldClaimProposal[] }
+// ── 2. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
 export interface WorldClaimRow {
   readonly claimId: string
@@ -179,301 +79,30 @@ export interface WorldClaimRow {
   readonly stage: string
   readonly supportingKeepers: readonly string[]
   readonly supportCount: number
-  readonly hasSourceBound: boolean
   readonly category: string | null
   readonly scope: string | null
   readonly facets: readonly string[]
   readonly revision: number | null
-  readonly provenance?: WorldClaimProvenance | null
 }
 
-export interface CompetingClaimItem {
-  readonly claimId: string
-  readonly supportingKeepers: readonly string[]
-  readonly claim: string | null
-  readonly category: string | null
-  readonly origin: string
-}
-
-export interface MemoryConflictRow {
-  readonly conflictId: string
-  readonly description: string
-  readonly memberCount: number
-  readonly competingClaims: readonly CompetingClaimItem[]
-}
+export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'resting' | 'refused_at_bottom' | 'stopped'
 
 export interface LibrarianWriterRow {
   readonly keeper: string
-  readonly state: string
+  readonly state: MemoryWriterState
   readonly stopReason: string | null
-  readonly availableActs: readonly string[]
+  /** What the server would do now if asked. */
+  readonly availableActs: readonly MemoryRecoveryAct[]
   readonly snapshotSha: string | null
   readonly snapshotBytes: number | null
   readonly snapshotFault: string | null
 }
 
-export interface WorldMvccSummary {
-  readonly digestRevision: number | null
-  readonly digestSha256: string | null
-  readonly edgesCount: number
-  readonly indexCount: number
-  readonly canonicalCount: number
-  readonly wikiCount: number
-  readonly artifactCount: number
-  readonly resourceCount: number
-}
-
-export interface WorldMemoryViewModel {
-  readonly ledgerState: 'available' | 'missing'
-  readonly claimsCount: number
-  readonly worldMvcc: WorldMvccSummary | null
-  readonly observedRev?: number
-  readonly claims: readonly WorldClaimRow[]
-  readonly activeConflicts: readonly MemoryConflictRow[]
-  readonly briefing: {
-    readonly status: string
-    readonly text: string | null
-    readonly sourceIdsCount: number
-  }
-  readonly writersMode: 'none_in_process' | 'running'
-  readonly writersErrorCount: number
-  readonly writersWarnCount: number
-  readonly writers: readonly LibrarianWriterRow[]
-}
-
-type PublicReplacementEndpoint = { readonly factId: string; readonly claim: string }
-
-export interface PublicReplacement {
-  readonly predecessor: PublicReplacementEndpoint
-  readonly successor: PublicReplacementEndpoint
-}
-
-export interface WorldDiffViewModel {
-  /** Server-verified active public claims at the end of this selection. */
-  readonly rangeEndTotal?: number | null
-  readonly window: string | null
-  readonly sourceKind?: 'world_memory_db'
-  readonly observedRev?: number
-  readonly rangeStartSec?: number | null
-  readonly rangeEndSec?: number | null
-  readonly historyCoverage?: {
-    readonly retainedFromSequence: number | null
-    readonly missingEvidenceCount: number | null
-    readonly unparseableTimestamps?: number
-  }
-  readonly counts: {
-    readonly totalClaimsNow: number
-    readonly added: number
-    readonly updated: number
-    readonly retracted: number
-    readonly incompleteBatches: number
-    readonly abortedBatches: number
-  }
-  readonly retrievalHeat: {
-    readonly hot: number
-    readonly warm: number
-    readonly cold: number
-    readonly neverRetrieved: number
-    readonly totalEvents: number
-  } | null
-  readonly revisions: readonly {
-    readonly rev: number
-    readonly batchId: string
-    readonly factId: string
-    readonly recordedAt: string
-    readonly op: string
-    readonly replacement?: PublicReplacement
-  }[]
-  readonly added: readonly unknown[]
-  readonly updated: readonly unknown[]
-  readonly retracted: readonly unknown[]
-}
-
-export function hasPartialWorldHistory(coverage: WorldDiffViewModel['historyCoverage']): boolean {
-  return (coverage?.missingEvidenceCount ?? 0) > 0 || (coverage?.unparseableTimestamps ?? 0) > 0
-}
-
-/**
- * ALWAYS includes `scope=world` per `#36` (`?window=24h` alone returns 400!).
- */
-export function buildWorldMemoryDiffUrl(win: TimeWindow): string {
-  const params = new URLSearchParams({ scope: 'world', window: win })
-  return `/api/v1/memory/diff?${params.toString()}`
-}
-
-function decodePublicReplacement(raw: unknown, successorId: string): PublicReplacement | null {
-  if (!isRecord(raw)) return null
-  const endpoint = (value: unknown): PublicReplacementEndpoint | null => {
-    if (!isRecord(value)) return null
-    const factId = asNonEmptyString(value.fact_id)
-    const claim = typeof value.claim === 'string' && value.claim.trim() ? value.claim : null
-    return factId && claim ? { factId, claim } : null
-  }
-  const predecessor = endpoint(raw.predecessor)
-  const successor = endpoint(raw.successor)
-  return predecessor && successor && successor.factId === successorId && predecessor.factId !== successorId
-    ? { predecessor, successor }
-    : null
-}
-
-export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string> {
-  if (!isRecord(raw)) return err('공유 기억 변경 응답이 JSON 객체가 아닙니다.')
-  const range = isRecord(raw.range) ? raw.range : {}
-  const counts = isRecord(raw.counts) ? raw.counts : {}
-  const heat = decodeWorldRetrievalHeat(raw.retrieval_heat)
-  const history = isRecord(raw.history) ? raw.history : null
-  const unparseable = asSafeInt(raw.unparseable_timestamps)
-  const undated = unparseable !== null && unparseable >= 0 ? unparseable : undefined
-  const observedRev = raw.source === 'world_memory_db' ? asSafeInt(raw.observed_rev) : null
-  const revisionsRaw = Array.isArray(raw.revisions) ? raw.revisions : []
-  const revisions: WorldDiffViewModel['revisions'][number][] = []
-  for (const r of revisionsRaw) {
-    if (!isRecord(r)) continue
-    const rev = asSafeInt(r.rev) ?? 0
-    const factId = asString(r.fact_id, '')
-    const op = asString(r.op, '')
-    const replacement = observedRev !== null && rev > 0 && rev <= observedRev && op === 'edge_added'
-      ? decodePublicReplacement(r.replacement, factId) : null
-    revisions.push({
-      rev,
-      batchId: asString(r.batch_id, ''),
-      factId,
-      recordedAt: asString(r.recorded_at, ''),
-      op,
-      ...(replacement && { replacement }),
-    })
-  }
-  const endTotal = asSafeInt(range.end_total)
-  const complete = observedRev !== null && observedRev >= 0
-    && asSafeInt(history?.missing_evidence) === 0 && undated === 0
-    && asSafeInt(counts.incomplete_batches) === 0 && asSafeInt(counts.aborted_batches) === 0
-    && revisions.length === revisionsRaw.length
-  return ok({
-    rangeEndTotal: complete && endTotal !== null && endTotal >= 0 ? endTotal : null,
-    window: asNonEmptyString(range.window),
-    ...(raw.source === 'world_memory_db' && { sourceKind: 'world_memory_db' }),
-    ...(observedRev !== null && observedRev >= 0 && { observedRev }),
-    rangeStartSec: asFiniteNumber(range.from_unix),
-    rangeEndSec: asFiniteNumber(range.to_unix),
-    ...((history || undated !== undefined) && {
-      historyCoverage: {
-        retainedFromSequence: asSafeInt(history?.retained_from_seq),
-        missingEvidenceCount: asSafeInt(history?.missing_evidence),
-        ...(undated !== undefined && { unparseableTimestamps: undated }),
-      },
-    }),
-    counts: {
-      totalClaimsNow: asSafeInt(counts.total_claims_now) ?? 0,
-      added: asSafeInt(counts.added) ?? 0,
-      updated: asSafeInt(counts.updated) ?? 0,
-      retracted: asSafeInt(counts.retracted) ?? 0,
-      incompleteBatches: asSafeInt(counts.incomplete_batches) ?? 0,
-      abortedBatches: asSafeInt(counts.aborted_batches) ?? 0,
-    },
-    retrievalHeat: heat,
-    revisions,
-    added: Array.isArray(raw.added) ? raw.added : [],
-    updated: Array.isArray(raw.updated) ? raw.updated : [],
-    retracted: Array.isArray(raw.retracted) ? raw.retracted : [],
-  })
-}
-
-function decodeWorldRetrievalHeat(raw: unknown): WorldDiffViewModel['retrievalHeat'] {
-  if (!isRecord(raw) || raw.status !== 'complete') return null
-  const hot = asSafeInt(raw.hot)
-  const warm = asSafeInt(raw.warm)
-  const cold = asSafeInt(raw.cold)
-  const neverRetrieved = asSafeInt(raw.never_retrieved)
-  const totalEvents = asSafeInt(raw.total_events)
-  if (hot === null || warm === null || cold === null || neverRetrieved === null || totalEvents === null) return null
-  if (Math.min(hot, warm, cold, neverRetrieved, totalEvents) < 0) return null
-  return { hot, warm, cold, neverRetrieved, totalEvents }
-}
-
-export interface MemoryFlowSeries {
-  readonly timestamps: number[]
-  readonly added: number[]
-  readonly retracted: number[]
-  readonly netTotal: number[] | null
-}
-
-/**
- * Aggregates world diff revision ticks into chronological buckets for `UPlotChart`
- * (`Added ▲`, `Retracted ▼` as negative values, and `Net Total` trajectory).
- */
-export function buildMemoryFlowSeries(diff: WorldDiffViewModel): MemoryFlowSeries {
-  if (diff.revisions.length === 0) {
-    return { timestamps: [], added: [], retracted: [], netTotal: null }
-  }
-  const parsed = diff.revisions
-    .map((r) => ({
-      ts: Math.floor((Date.parse(r.recordedAt) || 0) / 1000),
-      op: r.op.trim().toLowerCase(),
-      rev: r.rev,
-    }))
-    .filter((p) => memoryInstant(p.ts) !== null)
-    .sort((a, b) => a.ts - b.ts || a.rev - b.rev)
-
-  if (parsed.length === 0) {
-    return { timestamps: [], added: [], retracted: [], netTotal: null }
-  }
-
-  // Group into 6-hour (>3d), 1-hour (>=2h), or 1-minute buckets
-  const spanSec = parsed[parsed.length - 1]!.ts - parsed[0]!.ts
-  const bucketSize = spanSec > 3 * 86_400 ? 21_600 : spanSec >= 7200 ? 3600 : 60
-
-  const RETRACT_OPS = new Set(['retracted', 'retract', 'removed', 'remove', 'deleted', 'delete'])
-  const ADD_OPS = new Set(['added', 'add', 'created', 'create', 'inserted', 'insert'])
-  const buckets = new Map<number, { added: number; retracted: number }>()
-  for (const p of parsed) {
-    const key = Math.floor(p.ts / bucketSize) * bucketSize
-    const cur = buckets.get(key) ?? { added: 0, retracted: 0 }
-    if (RETRACT_OPS.has(p.op)) {
-      cur.retracted += 1
-    } else if (ADD_OPS.has(p.op)) {
-      cur.added += 1
-    }
-    buckets.set(key, cur)
-  }
-
-  const keys = [...buckets.keys()].sort((a, b) => a - b)
-  const timestamps: number[] = []
-  const added: number[] = []
-  const retracted: number[] = []
-  for (const k of keys) {
-    const b = buckets.get(k)!
-    timestamps.push(k)
-    added.push(b.added)
-    retracted.push(b.retracted === 0 ? 0 : -b.retracted)
-  }
-
-  // Undo each tick, including those sharing a bucket. A net delta can
-  // hide an impossible intermediate balance. Keep the dated flows either way.
-  const balances = (): number[] | null => {
-    let stock = diff.rangeEndTotal
-    if (stock == null || !Number.isSafeInteger(stock) || stock < 0 || parsed.length !== diff.revisions.length) return null
-    const { rangeStartSec: start, rangeEndSec: end } = diff
-    if (start == null || end == null || start >= end) return null
-    const totals: number[] = []
-    let nextRev = Infinity
-    let nextBucket = Infinity
-    for (let i = parsed.length - 1; i >= 0; i--) {
-      const { rev, ts, op } = parsed[i]!
-      if (rev <= 0 || rev >= nextRev || (diff.observedRev !== undefined && rev > diff.observedRev)) return null
-      // World revision timestamps are serialized to whole seconds.
-      if (ts < Math.floor(start) || ts > end) return null
-      nextRev = rev
-      const bucket = Math.floor(ts / bucketSize)
-      if (bucket !== nextBucket) totals.push(stock)
-      nextBucket = bucket
-      if (op === 'added') stock--
-      else if (op === 'retracted') stock++
-      else if (!['updated', 'edge_added', 'index_upserted', 'digest_committed'].includes(op)) return null
-      if (stock < 0 || !Number.isSafeInteger(stock)) return null
-    }
-    return totals.reverse()
-  }
-  return { timestamps, added, retracted, netTotal: balances() }
+export interface LibrarianWriters {
+  readonly errorCount: number
+  readonly warnCount: number
+  readonly keepers: readonly LibrarianWriterRow[]
 }
 
 export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
+export type { MemoryRecoveryAct }

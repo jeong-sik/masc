@@ -1,5 +1,5 @@
 /**
- * Prompt presets: list, read, save, restore and delete (#32777).
+ * Presets: list, read, save, restore and delete (#32777).
  *
  * - The list counts what each preset holds; picking one reads it whole
  *   (`preset-detail.ts`). Directories the server could not read are listed
@@ -9,7 +9,7 @@
  *   name is taken the server answers 409, and the operator chooses to
  *   replace that preset (`POST /api/v1/presets`) or not. The name and the
  *   description that met the 409 are kept with the other write outcomes, so
- *   the choice is still there after leaving the Presets view.
+ *   the choice is still there after leaving the page.
  * - A restore changes prompt overrides and the `_autosave` preset, so both
  *   the preset list and the prompt catalog are read again afterwards.
  * - Transport decodes only a 2xx answer, so an answer that fails to decode is
@@ -23,7 +23,7 @@
  *   clicking the selected row reads its preset again.
  * - The write in flight and what it left live in `preset-writes.ts`, outside
  *   this view. Failed answers are read by `failureOutcome`, the same function
- *   the Prompts view uses.
+ *   the shared prompts use.
  */
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
@@ -32,17 +32,21 @@ import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { listNavDelta, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
+import type { PresetDetailOverrides_catalog$key } from '../../__generated__/PresetDetailOverrides_catalog.graphql'
 import type {
   PresetsPanelListingQuery,
   PresetsPanelListingQuery$data,
 } from '../../__generated__/PresetsPanelListingQuery.graphql'
-import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError } from '../../core'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { resolveCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
+import { TimeAgo } from '../../components/common/time-ago'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
+import { settingsPageTitle } from '../settings/settings-catalog'
 import { Chip } from './prompt-chip'
 import { loadPresetShow, PresetDetail } from './preset-detail'
 import { restoreSummary } from './preset-restore-report'
@@ -70,7 +74,7 @@ import {
   type PresetRestored,
   type PresetSaved,
 } from './presets-wire'
-import type { PromptCatalog } from './prompts-wire'
+import { rereadPrompts } from './prompts-read'
 import { failureOutcome } from './write-outcome'
 import { decodeFailed } from '../../core/transport'
 
@@ -140,12 +144,11 @@ function loadPresetListing(reason: 'mount' | 'manual') {
 
 export interface PresetsPanelProps {
   readonly canEdit: boolean
-  readonly catalog: PromptCatalog | null
-  /** Reads the prompt catalog again, after a restore changed overrides or on refresh. */
-  readonly onPromptsChanged: () => Promise<Observed<PromptCatalog>>
+  /** The shared prompts as the page read them; `null` until it has. */
+  readonly catalog: PresetDetailOverrides_catalog$key | null
 }
 
-export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPanelProps) {
+export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const session = authSession.value
   const canReadPresets = canAccessMemberWorkspace(session)
   const epoch = sessionEpoch.value
@@ -158,7 +161,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const filterInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Kept outside this component: the answer can arrive after the operator
-  // left the Presets view, and the form's own fields are gone by then.
+  // left the page, and the form's own fields are gone by then.
   const { busy, taken } = presetWriteState(epoch)
   const promptDrafts = [...promptEditsFor(epoch).drafts.keys()]
 
@@ -235,13 +238,13 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const reread = async (alsoPrompts: boolean): Promise<boolean> => {
     resourceCache.invalidateTopic('presets')
     const shown = shownPreset()
-    const [listingRead, promptsRead] = await Promise.all([
+    const [listingRead, arePromptsRead] = await Promise.all([
       // A read that a later one replaced answers with the cache; join the later one.
       loadPresetListing('manual').then(read => (read.kind === 'value' && read.stale ? loadPresetListing('mount') : read)),
-      alsoPrompts ? onPromptsChanged() : null,
+      alsoPrompts ? rereadPrompts() : true,
       shown === null ? null : loadPresetShow(shown, 'manual'),
     ])
-    return listingRead.kind === 'value' && (promptsRead === null || promptsRead.kind === 'value')
+    return listingRead.kind === 'value' && arePromptsRead
   }
 
   /** A write ends when the lists read after it do, and says whether that read succeeded. */
@@ -268,7 +271,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (epoch !== sessionEpoch.peek()) return
     if (!res.ok && res.error.kind === 'conflict_cas') {
       finishWrite(epoch, { taken: target })
-      pushShellToast(`${target.name} 프리셋이 이미 있어 저장하지 않았습니다. 「프리셋」에서 덮어쓸지 선택하세요.`, 'warning')
+      pushShellToast(`${target.name} 프리셋이 이미 있어 저장하지 않았습니다. 「${resolveCopy(settingsPageTitle('presets'))}」 화면에서 덮어쓸지 선택하세요.`, 'warning')
       return
     }
     const out = await settle(res, false)
@@ -333,8 +336,35 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         <${RefreshButton} onRefresh=${() => reread(true)} />
       </div>
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        프롬프트 override, Keeper instructions, Runtime 배정과 내부 작업 설정을 한 이름으로 저장하고 되돌립니다.
+        지금 쓰는 모델 순서와 지시문을 이름을 붙여 저장해 두고, 나중에 한 번에 되돌립니다. 내부 작업 설정과 고친 공유 프롬프트도 함께 저장합니다.
       </div>
+      ${canEdit && html`
+        <form
+          data-testid="preset-save-form"
+          style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
+          onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
+        >
+          <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+            <input aria-label="새 프리셋 이름" placeholder="이름 (영문)" value=${name} disabled=${busy}
+              onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
+            <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
+              onInput=${(e: SyntheticEvent) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
+            <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
+          </div>
+          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
+          ${taken !== null && html`
+            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
+              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
+              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
+                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
+              </div>
+            </div>
+          `}
+        </form>
+      `}
       <div role="search" aria-label="프리셋 필터" data-testid="preset-filter-bar"
         style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
         <input
@@ -343,7 +373,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
           data-testid="preset-filter-input"
           data-shortcut-search="true"
           aria-label="프리셋 필터"
-          placeholder="프리셋 이름, 설명, 키, Keeper로 필터 (/)"
+          placeholder="이름, 설명, Keeper로 찾기 (/)"
           value=${filterQuery}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setFilterQuery(e.currentTarget.value)}
           onKeyDown=${handleFilterKeyDown}
@@ -368,33 +398,6 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
           >지우기</button>
         `}
       </div>
-      ${canEdit && html`
-        <form
-          data-testid="preset-save-form"
-          style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
-          onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
-        >
-          <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-            <input aria-label="새 프리셋 이름" placeholder="이름 (A-Z a-z 0-9 . _ -)" value=${name} disabled=${busy}
-              onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
-              style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
-            <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
-              onInput=${(e: SyntheticEvent) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
-              style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
-            <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
-          </div>
-          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
-          ${taken !== null && html`
-            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
-              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
-                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
-              </div>
-            </div>
-          `}
-        </form>
-      `}
       ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했습니다: ${obs.error.message}</div>`}
       ${listing !== null && listing.unreadable.length > 0 && html`
         <div role="alert" className="ap-error" data-testid="presets-unreadable">
@@ -431,7 +434,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                    override ${p.override_count} · Keeper ${p.keepers.length} · 배정 ${p.assignment_count} · 내부 작업 ${p.lane_count} · ${p.created_at}
+                    Keeper 모델 ${p.assignment_count} · 내부 작업 ${p.lane_count} · 지시문 ${p.keepers.length} · 공유 프롬프트 ${p.override_count} · <${TimeAgo} timestamp=${p.created_at} />
                   </span>
                 </button>
               </div>

@@ -310,15 +310,16 @@ type http_reply =
   | Reply_wiki_index of (Wire_wiki.wiki_index, http_error) result
   | Reply_wiki_page of {
       page : string;
-      result : (Wire_wiki.wiki_page_detail, http_error) result;
+      result : (Wire_wiki.wiki_page_detail option, http_error) result;
     }
   | Reply_wiki_log of (Wire_wiki.wiki_log_response, http_error) result
   | Reply_wiki_search of
       (Wire_wiki.wiki_search_response, http_error) result
   | Reply_wiki_lint of (Wire_wiki.wiki_lint_report, http_error) result
-  | Reply_wiki_put of {
-      page : string;
-      result : (Wire_wiki.wiki_put_result, http_error) result;
+  | Reply_wiki_save of {
+      modal_submission_id : int option;
+      save : Wire_wiki.wiki_save;
+      result : (Wire_wiki.wiki_save_outcome, http_error) result;
     }
   | Reply_artifacts of {
       generation : int;
@@ -343,7 +344,7 @@ type http_reply =
   | Reply_memory_diff of {
       keeper : string option;
       window : Knowledge_state.memory_diff_window;
-      result : (Wire_memory_diff.memory_diff, http_error) result;
+      result : (Wire_memory_diff.memory_diff_read, http_error) result;
     }
   | Reply_keeper_memory_os_internals of {
       keeper : string;
@@ -805,9 +806,8 @@ type http_reply =
   | Reply_prompts of (Wire_prompts.prompts_catalog, http_error) result
   | Reply_prompt_override of {
       modal_submission_id : int option;
-      key : string;
-      cleared : bool;
-      result : (unit, http_error) result;
+      write : Wire_prompts.write;
+      result : (Wire_prompts.write_outcome, http_error) result;
     }
   | Reply_presets of (Wire_presets.presets_listing, http_error) result
   | Reply_preset_detail of {

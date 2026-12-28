@@ -140,6 +140,7 @@ function gqlGoal(opts: {
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
+    pushedToOperator: null,
     criterionReview: opts.criterionReview ?? { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: opts.verification ?? {
       __typename: 'GoalVerificationRecord',
@@ -190,6 +191,34 @@ function isTasksVerificationEvidenceRead(url: string, init?: RequestInit): boole
 
 function isTaskVerificationsRead(url: string, init?: RequestInit): boolean {
   return graphqlOperation(url, init) === 'TaskVerificationsReadQuery'
+}
+
+/** Answers `TaskVerificationRunsQuery` with one run that has not ended. */
+function gqlTaskVerificationRun(taskId: string, verificationId: string, authorityActor: string): Response {
+  return jsonResponse({
+    data: {
+      taskInspection: {
+        __typename: 'TaskInspectionBacklog',
+        task: {
+          id: taskGid(taskId),
+          verificationRuns: {
+            totalCount: 1,
+            edges: [{
+              cursor: `after-${verificationId}`,
+              node: {
+                __typename: 'VerificationRun',
+                id: btoa(`VerificationRun:${verificationId}`),
+                verificationId,
+                authorityActor,
+                state: { __typename: 'VerificationRunRunning', running: true },
+              },
+            }],
+            pageInfo: { endCursor: `after-${verificationId}`, hasNextPage: false },
+          },
+        },
+      },
+    },
+  })
 }
 
 function isPublishedArtifactsRead(url: string, init?: RequestInit): boolean {
@@ -1783,6 +1812,46 @@ describe('workspaces/work', () => {
     answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-99' } }]))))
     await flushUi()
     expect(shownTaskHistory(container)).toEqual(['step-100'])
+  })
+
+  it("Tasks tab does not show a Task's verifier runs on the Task picked after it", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-99', title: 'First task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
+        ])
+      }
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests()
+      const asked = parseGraphqlRequest(input, init)
+      if (asked?.op === 'TaskVerificationRunsQuery') {
+        const taskId = String(asked.vars.taskId)
+        return gqlTaskVerificationRun(taskId, `vr-${taskId}`, `verifier of ${taskId}`)
+      }
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    const runs = () => container.querySelector<HTMLElement>('[data-testid="task-verification-runs"]')!
+    const askForRuns = async () => {
+      runs().querySelector('button')!.click()
+      await flushUi(4)
+    }
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(4)
+    await askForRuns()
+    expect(runs().textContent).toContain('verifier of task-99')
+
+    ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
+      .find((row) => row.textContent?.includes('Second task'))!.click()
+    await flushUi(4)
+    expect(runs().textContent).not.toContain('verifier of task-99')
+    await askForRuns()
+    expect(runs().textContent).toContain('verifier of task-100')
   })
 
   it('keeps the tool approvals and asks current through raw Keeper events that name neither list', async () => {
@@ -3901,7 +3970,7 @@ describe('workspaces/work', () => {
   ] as const
 
   /** Opens the Inbox on two requests of one kind. */
-  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number]) {
+  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void>) {
     const answered: string[] = []
     let isReadHeld = false
     const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
@@ -3910,6 +3979,7 @@ describe('workspaces/work', () => {
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         answered.push(String(body.approval_id ?? body.id))
+        if (reply) await reply
         if (url === '/api/v1/dashboard/gate/resolve') {
           return jsonResponse({
             ok: true,
@@ -3949,15 +4019,34 @@ describe('workspaces/work', () => {
       return jsonResponse({ goals: [] })
     }) as typeof fetch
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const openInbox = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openInbox()
     const decide = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
       .find((button) => button.textContent?.trim() === '승인')
     const ready = (id: string) => vi.waitFor(() => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    return { answered, decide, ready, holdReads: () => { isReadHeld = true } }
+    return { answered, decide, ready, openInbox, holdReads: () => { isReadHeld = true } }
   }
+
+  it.each(waitingPairs)('moves on when our $kind reply reaches an Inbox we have reopened', async (pair) => {
+    const clock = stillClock()
+    let deliver!: () => void
+    const reply = new Promise<void>((resolve) => { deliver = resolve })
+    const { answered, decide, ready, openInbox } = openWaitingPair(pair, reply)
+    await ready(pair.first)
+    clock.pass(500)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([pair.first]))
+    render(null, { container })
+    openInbox()
+    await flushUi()
+    deliver()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
+    expect(container.querySelector('[data-testid="inbox-request-gone"]')).toBeNull()
+  })
 
   it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
     const clock = stillClock()
@@ -6201,24 +6290,8 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
         return jsonResponse({ ok: true })
       }
-      if (operation === 'DashboardVerificationRunsQuery') {
-        return jsonResponse({
-          data: {
-            verificationRuns: {
-              __typename: 'VerificationRunsSnapshot',
-              generatedAt: '2026-12-07T00:00:00Z',
-              runs: [{
-                verificationId: 'vr-100',
-                taskId: 'task-goalless-1',
-                producer: 'sangsu',
-                authorityKind: 'SYSTEM_LLM_AGENT',
-                authorityActor: 'verifier-bot',
-                startedAt: 1700000000,
-                state: { __typename: 'VerificationRunRunning', running: true },
-              }],
-            },
-          },
-        })
+      if (operation === 'TaskVerificationRunsQuery') {
+        return gqlTaskVerificationRun('task-goalless-1', 'vr-100', 'verifier-bot')
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
@@ -6305,12 +6378,12 @@ describe('workspaces/work', () => {
     await flushUi(12)
 
     // Verification history and evidence are requested independently.
-    expect(operations).not.toContain('DashboardVerificationRunsQuery')
+    expect(operations).not.toContain('TaskVerificationRunsQuery')
     expect(operations).not.toContain('TasksTabVerificationEvidenceQuery')
     const runsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('검증기 실행 기록 조회'))!
     runsBtn.click()
     await flushUi(8)
-    expect(operations.filter(op => op === 'DashboardVerificationRunsQuery')).toHaveLength(1)
+    expect(operations.filter(op => op === 'TaskVerificationRunsQuery')).toHaveLength(1)
     expect(operations).not.toContain('TasksTabVerificationEvidenceQuery')
     expect(container.querySelector('[data-testid="task-verification-runs"]')?.textContent).toContain('verifier-bot')
 

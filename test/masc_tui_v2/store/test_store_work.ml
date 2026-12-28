@@ -294,24 +294,26 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
 
   (* Knowledge_memory: 4 conflicts on pane 0, 1 diff entry on pane 1 *)
   let conflicts4 =
+    let claim side i : Wire_world_memory.world_claim =
+      {
+        claim_id = Printf.sprintf "%s-%d" side i;
+        claim = "Claim";
+        stage = "working";
+        supporting_keepers = [ "alpha" ];
+        support_count = 1;
+        category = "fact";
+        scope = "workspace";
+      }
+    in
     List.init 4 (fun i : Wire_world_memory.memory_conflict ->
-        {
-          conflict_id = Printf.sprintf "cf-%d" i;
-          description = "Conflict";
-          member_count = 2;
-          competing_claims = [];
-        })
+        { from_claim = claim "from" i; to_claim = claim "to" i; reason = "Conflict" })
   in
   let world_mem : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = None;
-      claims_count = 0;
-      facts_count = 0;
-      conflicts_count = 4;
       claims = [];
       edges = [];
-      active_conflicts = conflicts4;
+      conflicts = conflicts4;
       briefing =
         {
           status = Wire_world_memory.Briefing_current;
@@ -321,63 +323,10 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let diff1 : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_world;
-      range =
-        {
-          window = Some "24h";
-          from_rev = None;
-          to_rev = None;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 1;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 1;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
-          {
-            counts =
-              {
-                total_facts_now = 1;
-                added = 1;
-                updated = 0;
-                retracted = 0;
-                invalidated = 0;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added =
-              [
-                {
-                  event_order = None;
-                  added_at_rev = Some 1;
-                  memory_id = "mem-1";
-                  category = "fact";
-                  origin = "keeper";
-                  text = "One diff entry";
-                  first_seen_unix = 100.0;
-                  last_seen_unix = None;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_memory_diff.Heat_hot };
-                };
-              ];
-            updated = [];
-            retracted = [];
-            invalidated = [];
-            writer_status = None;
-          };
-    }
+  let diff1 =
+    Tui_memory_diff_fixture.(
+      world_diff
+        [ Claim_changed (claim_change ~seq:1 ~kind:Claim_added ~id:"mem-1" "One diff entry") ])
   in
   let m_km =
     {

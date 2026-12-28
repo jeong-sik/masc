@@ -1,4 +1,4 @@
-(** GraphQL types for the parts of a verification run, of a Task and of a Goal: tools, stages, outcomes, and state. *)
+(** GraphQL types for the parts of a verification run, of a Task and of a Goal: outcomes and state. *)
 
 type verification_run_unavailable_reason = Vru_absent [@@deriving enumerate]
 
@@ -16,28 +16,9 @@ val goal_verification_review_run_unavailable_as_result :
   verification_run_unavailable_reason ->
   (Graphql_request_context.ctx, [ `GoalVerificationReviewRunResult ]) Gql_field_error.Schema.abstract_value
 
-type verification_tool_call
-(** A tool call of the verifier, as one caller reads it. *)
-
-val tool_calls :
-  words_readable:bool ->
-  Verification_run_registry.tool_observation list ->
-  verification_tool_call list
-(** What a call asked and what the tool answered quote the files the verifier
-    read. [words_readable] says whether the caller may read those files.
-    Without it both answer null; the tool's name, its disposition and its
-    times stay. *)
-
 type verification_run_completed_view = {
   vr_outcome : Verification_run_registry.outcome;
   vr_evaluator_runtime : string option;
-  vr_elapsed_seconds : float;
-  vr_tools : verification_tool_call list;
-}
-
-type verification_runs_snapshot = {
-  vr_generated_at : string;
-  vr_runs : Verification_run_registry.run list;
 }
 
 val verification_run_state_typ :
@@ -67,6 +48,17 @@ val gvr_state_as_completed :
 val gvr_state_as_running :
   unit ->
   (Graphql_request_context.ctx, [ `GoalVerificationRunState ]) Gql_field_error.Schema.abstract_value
+
+val verification_run_key_codec : (float * string) Graphql_relay_connection.key_codec
+
+val verification_run_key : Verification_run_registry.run -> float * string
+
+val task_review_runs :
+  Graphql_request_context.memoized_verification_runs ->
+  task_id:string ->
+  Verification_run_registry.run list
+
+val verification_run_total_count_doc : string
 
 val goal_verification_review_run_key_codec : (float * string) Graphql_relay_connection.key_codec
 

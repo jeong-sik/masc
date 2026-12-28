@@ -701,7 +701,6 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -767,6 +766,11 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volume_removal
+  test_keeper_microvm_old_volumes
+  test_keeper_microvm_volume_choice
+  test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol
@@ -1058,7 +1062,6 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -1131,6 +1134,11 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volume_removal
+  test_keeper_microvm_old_volumes
+  test_keeper_microvm_volume_choice
+  test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol
@@ -3472,6 +3480,11 @@
  (libraries masc_test_deps masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_keeper_memory_diff)
+ (modules test_tui_graphql_keeper_memory_diff)
+ (libraries masc_test_deps masc_tui_protocol uri yojson))
+
+(test
  (name test_tui_graphql_keeper_memory_health)
  (modules test_tui_graphql_keeper_memory_health)
  (libraries masc_test_deps masc_tui_protocol yojson))
@@ -4085,6 +4098,7 @@
 (include stanzas/test_graphql_logs_and_keeper_memory.inc)
 (include stanzas/test_graphql_ops_core.inc)
 (include stanzas/test_graphql_goal_confirmation.inc)
+(include stanzas/test_graphql_prompt_writes.inc)
 (include stanzas/test_graphql_lane_addons.inc)
 (include stanzas/test_graphql_merged_activity.inc)
 
@@ -4805,7 +4819,7 @@
 (test
  (name test_workspace_memory_ledger_view)
  (modules test_workspace_memory_ledger_view)
- (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.server masc.fs_compat masc.config_dir_resolver masc.sqlite_file masc.string_util unix))
+ (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.fs_compat masc.config_dir_resolver masc.sqlite_file masc.string_util unix))
 
 (test
  (name test_workspace_memory_ledger)

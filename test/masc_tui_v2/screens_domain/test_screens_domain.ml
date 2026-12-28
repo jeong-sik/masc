@@ -500,10 +500,6 @@ let make_rich_model ~lang ~cols ~rows =
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "9f86d081884c";
-      claims_count = 1025;
-      facts_count = 1134;
-      conflicts_count = 2;
       claims =
         [
           {
@@ -517,27 +513,30 @@ let make_rich_model ~lang ~cols ~rows =
           };
         ];
       edges = [];
-      active_conflicts =
+      conflicts =
         [
           {
-            conflict_id = "conf-01";
-            description = "main CI trigger policy mismatch";
-            member_count = 2;
-            competing_claims =
-              [
-                {
-                  keeper_id = "e-masc-the-leader";
-                  claim_sha256 = "1111aaaa";
-                  claim = "cron-minimal every 30m only";
-                  origin = "derived:board:p-1";
-                };
-                {
-                  keeper_id = "ci-watcher";
-                  claim_sha256 = "2222bbbb";
-                  claim = "full PR trigger on push";
-                  origin = "derived:board:p-2";
-                };
-              ];
+            from_claim =
+              {
+                claim_id = "1111aaaa";
+                claim = "cron-minimal every 30m only";
+                stage = "consolidated";
+                supporting_keepers = [ "e-masc-the-leader"; "code-reviewer" ];
+                support_count = 2;
+                category = "constraint";
+                scope = "workspace";
+              };
+            to_claim =
+              {
+                claim_id = "2222bbbb";
+                claim = "full PR trigger on push";
+                stage = "working";
+                supporting_keepers = [ "ci-watcher" ];
+                support_count = 1;
+                category = "constraint";
+                scope = "workspace";
+              };
+            reason = "main CI trigger policy mismatch";
           };
         ];
       briefing =
@@ -570,130 +569,55 @@ let make_rich_model ~lang ~cols ~rows =
           };
     }
   in
-  let fact_added : Wire_memory_diff.memory_fact_entry =
-    {
-      event_order = None;
-      added_at_rev = Some 3828;
-      memory_id = "mem-101";
-      category = "constraint";
-      origin = "derived:board:p-ead334";
-      text = "Check full stack approval before ready transition";
-      first_seen_unix = now_unix -. 7200.0;
-      last_seen_unix = Some (now_unix -. 600.0);
-      retrieval = Some { retrieval_count = 12; last_retrieved_at_unix = Some (now_unix -. 120.0); heat = Wire_memory_diff.Heat_hot };
-    }
-  in
-  let fact_before : Wire_memory_diff.memory_fact_entry =
-    {
-      fact_added with
-      memory_id = "mem-102";
-      category = "lesson";
-      text = "Run full dune build before push";
-      retrieval = Some { retrieval_count = 4;
-                         last_retrieved_at_unix = Some (now_unix -. 120.0);
-                         heat = Wire_memory_diff.Heat_warm };
-    }
-  in
-  let fact_after : Wire_memory_diff.memory_fact_entry =
-    {
-      fact_before with
-      text = "Use targeted minimal check; skip full local sweep";
-    }
-  in
-  let keeper_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 3794;
-          to_rev = Some 3828;
-          end_total = None;
-          from_unix = Some (now_unix -. 86400.0);
-          to_unix = Some now_unix;
-        };
-      retrieval_heat =
-        Some {
-          hot = 14;
-          warm = 28;
-          cold = 90;
-          never_retrieved = 12;
-          total_events = 1186;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
+  let keeper_diff =
+    let open Tui_memory_diff_fixture in
+    let fact ~id ~category ~heat ~hits =
+      fact ~category ~id
+        ~first_seen_unix:(now_unix -. 7200.0)
+        ~retrieval:{ Wire_memory_diff.retrieval_count = hits; heat }
+    in
+    let lesson = fact ~category:"lesson" ~heat:Wire_memory_diff.Heat_warm ~hits:4 in
+    keeper_diff
+      ~range:
+        (range ~from_rev:3794 ~to_rev:3828
+           ~from_unix:(now_unix -. 86400.0)
+           ~to_unix:now_unix ())
+      ~retrieval_heat:
+        (heat ~warm:28 ~cold:90 ~never_retrieved:12 ~total_events:1186 14)
+      ~total_facts_now:313
+      ~revisions:[ { rev = 3828; at_unix = now_unix -. 300.0; added = 1; removed = 1 } ]
+      ~writer_status:
+        (Wire_memory_diff.Keeper_writer_active
+           {
+             keeper = "e-masc-the-leader";
+             state = Wire_world_memory.Writer_idle;
+             available_act_tokens = [ "resume"; "adopt" ];
+             snapshot_file = None;
+           })
+      [
+        Wire_memory_diff.Fact_retracted
+          (retraction ~id:"mem-099" ~at_rev:3825
+             ~removed_by:Wire_memory_diff.Removed_by_librarian
+             ~drop_reason:"superseded" "Legacy serve binding active");
+        Wire_memory_diff.Fact_retracted
+          (retraction ~id:"mem-098" ~at_rev:3826 ~missing_premise_ids:[ "mem-010" ]
+             "Stale premise fact");
+        Wire_memory_diff.Fact_updated
           {
-            counts =
-              {
-                total_facts_now = 313;
-                added = 1;
-                updated = 1;
-                retracted = 1;
-                invalidated = 1;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions =
-              [
-                {
-                  rev = 3828;
-                  at_unix = now_unix -. 300.0;
-                  source = "turn:3588";
-                  added = 1;
-                  removed = 1;
-                  invalidated = 0;
-                };
-              ];
-            added = [ fact_added ];
-            updated =
-              [
-                {
-                  relation = Wire_memory_diff.Revision;
-                  after_source = None;
-                  event_order = None;
-                  at_rev = Some 3827;
-                  at_unix = None;
-                  before = fact_before;
-                  after = fact_after;
-                };
-              ];
-            retracted =
-              [
-                {
-                  memory_id = "mem-099";
-                  category = "fact";
-                  text = "Legacy serve binding active";
-                  event_order = None;
-                  removed_at_rev = Some 3825;
-                  at_unix = None;
-                  removed_by = Some "librarian";
-                  drop_reason = Some "superseded";
-                };
-              ];
-            invalidated =
-              [
-                {
-                  memory_id = "mem-098";
-                  text = "Stale premise fact";
-                  event_order = None;
-                  at_rev = Some 3826;
-                  at_unix = None;
-                  missing_premise_ids = [ "mem-010" ];
-                };
-              ];
-            writer_status =
-              Some
-                (Wire_memory_diff.Keeper_writer_active
-                   {
-                     state = Wire_world_memory.Writer_idle;
-                     available_act_tokens = [ "resume"; "adopt" ];
-                     snapshot_file = None;
-                   });
+            relation = Wire_memory_diff.Revision;
+            after_source = Wire_memory_diff.Same_commit;
+            at_rev = Some 3827;
+            at_unix = now_unix -. 900.0;
+            before = lesson ~id:"mem-102" "Run full dune build before push";
+            after = lesson ~id:"mem-103" "Use targeted minimal check; skip full local sweep";
           };
-    }
+        Wire_memory_diff.Fact_added
+          {
+            fact =
+              fact ~id:"mem-101" ~category:"constraint" ~heat:Wire_memory_diff.Heat_hot
+                ~hits:12 "Check full stack approval before ready transition";
+          };
+      ]
   in
   let knowledge =
     m0.knowledge
@@ -1441,84 +1365,23 @@ let test_knowledge_all_tabs_and_dives () =
                    assert_grid_invariants ~label:(lbl ^ "/Artifacts") grid
                | Nav.Knowledge_memory ->
                    (* Also test World_diff variant *)
-                   let world_diff : Wire_memory_diff.memory_diff =
-                     {
-                       scope = Wire_memory_diff.Scope_world;
-                       range =
-                         {
-                           window = Some "7d";
-                           from_rev = Some 100;
-                           to_rev = Some 105;
-                           end_total = None;
-                           from_unix = None;
-                           to_unix = None;
-                         };
-                       retrieval_heat =
-                         Some {
-                           hot = 3;
-                           warm = 5;
-                           cold = 2;
-                           never_retrieved = 1;
-                           total_events = 40;
-                           unreadable_event_lines = 0;
-                         };
-                       body =
-                         Wire_memory_diff.World_diff
-                           {
-                             counts =
-                               {
-                                 total_claims_now = 1025;
-                                 added = 1;
-                                 updated = 1;
-                                 retracted = 1;
-                                 incomplete_batches = 0;
-                                 aborted_batches = 0;
-                               };
-                             history = None;
-                             unparseable_timestamps = 0;
-                             revisions = [];
-                             added =
-                               [
-                                 {
-                                   seq = 1;
-                                   batch_id = "b1";
-                                   fact_id = "f-add-1";
-                                   summary = "Added world claim";
-                                   recorded_at = "2026-11-21T18:00:00Z";
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   payload = `Assoc [ ("claim", `String "ok") ];
-                                 };
-                               ];
-                             updated =
-                               [
-                                 {
-                                   seq = 2;
-                                   fact_id = "f-upd-2";
-                                   summary = "Updated world claim";
-                                   recorded_at = "2026-11-21T19:00:00Z";
-                                   before_text = None;
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   before = `Assoc [ ("ttl", `Int 30) ];
-                                   after = `Assoc [ ("ttl", `Int 300) ];
-                                 };
-                               ];
-                             retracted =
-                               [
-                                 {
-                                   seq = 3;
-                                   batch_id = "b2";
-                                   fact_id = "f-ret-3";
-                                   summary = "Retracted stale claim";
-                                   recorded_at = "2026-11-21T19:30:00Z";
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   payload = `Null;
-                                 };
-                               ];
-                           };
-                     }
+                   let world_diff =
+                     let open Tui_memory_diff_fixture in
+                     let change ?before_text seq kind id text =
+                       Wire_memory_diff.Claim_changed
+                         (claim_change ?before_text ~seq ~kind ~id text)
+                     in
+                     world_diff
+                       ~range:(range ~from_rev:100 ~to_rev:105 ())
+                       ~retrieval_heat:
+                         (heat ~warm:5 ~cold:2 ~never_retrieved:1 ~total_events:40 3)
+                       ~total_claims_now:1025
+                       [
+                         change 1 Claim_added "f-add-1" "Added world claim";
+                         change 2 Claim_updated "f-upd-2" "Updated world claim"
+                           ~before_text:"World claim";
+                         change 3 Claim_retracted "f-ret-3" "Retracted stale claim";
+                       ]
                    in
                    let m_wd =
                      {
@@ -1567,6 +1430,28 @@ let test_knowledge_all_tabs_and_dives () =
             ])
         langs)
     sizes
+
+let test_a_competing_claim_names_who_supports_it () =
+  let conflict ~cols ~rows =
+    let m = make_rich_model ~lang:Say.Lang_en ~cols ~rows in
+    let model =
+      {
+        m with
+        knowledge = Knowledge_store.set_tab Nav.Knowledge_memory m.knowledge;
+      }
+    in
+    render_into ~cols ~rows (fun ~cache ~rect g ->
+        Screen_knowledge.render ~model ~cache ~rect g)
+    |> grid_all_text
+  in
+  Alcotest.(check bool) "every Keeper where a claim has a line of its own" true
+    (contains_sub ~needle:"A · @e-masc-the-leader · @code-reviewer"
+       ~haystack:(conflict ~cols:140 ~rows:40));
+  let narrow = conflict ~cols:90 ~rows:28 in
+  Alcotest.(check bool) "the first one and how many more beside the claim" true
+    (contains_sub ~needle:"A · @e-masc-the-leader +1: cron-minimal" ~haystack:narrow);
+  Alcotest.(check bool) "and the only one" true
+    (contains_sub ~needle:"B · @ci-watcher: full PR trigger" ~haystack:narrow)
 
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
@@ -2457,23 +2342,38 @@ let test_wave2_tools_artifacts_board_renders () =
            prompts =
              [
                {
+                 node_id = "prompt-1";
                  key = "keeper.system";
                  category = "keeper";
                  operator_surface = "tui";
                  description = "Keeper prompt";
                  effective = "Line1\nLine2";
-                 file_value = Some "Default";
-                 override_value = Some "Line1\nLine2";
-                 file_path = None;
                  source = Prompts_graphql_t.OVERRIDE;
-                 has_override = true;
-                 override_default_moved = false;
-                 char_count = 11;
+                 saved =
+                   Some
+                     {
+                       node_id = "text-1";
+                       key = "keeper.system";
+                       value = "Line1\nLine2";
+                       held_back_reason = None;
+                       default_moved = false;
+                       revision = "r-1";
+                     };
+                 revision = "r-1";
                  template_variables = [ "keeper" ];
                };
              ];
            held_back =
-             [ { key = "bad.prompt"; bytes = 99999; reason = "size limit" } ];
+             [
+               {
+                 node_id = "text-2";
+                 key = "bad.prompt";
+                 value = String.make 99999 'x';
+                 held_back_reason = Some "size limit";
+                 default_moved = true;
+                 revision = "r-2";
+               };
+             ];
          }
     |> Runtime_prompts_store.apply_presets_listing ~observed_at:now_mono
          {
@@ -3323,9 +3223,9 @@ let test_sandbox_d5_progressive_disclosure () =
     empty_wide.show_storage_card;
   Alcotest.(check bool) "empty has no storage alert lead" false
     empty_wide.storage_first;
-  Alcotest.(check int) "empty wide collapses to 1 quiet row" 1
+  Alcotest.(check int) "empty wide has a quiet row and pending report" 2
     empty_wide.top_height;
-  Alcotest.(check int) "empty compact collapses to 1 quiet row" 1
+  Alcotest.(check int) "empty compact has a quiet row and pending report" 2
     empty_compact.top_height;
   Alcotest.(check int) "empty lists 4 quiet empty groups" 4
     (List.length empty_wide.quiet_empty_groups);
@@ -3374,7 +3274,7 @@ let test_sandbox_d5_progressive_disclosure () =
     vm_only.storage_first;
   Alcotest.(check int) "vm_only lists 3 quiet empty groups" 3
     (List.length vm_only.quiet_empty_groups);
-  Alcotest.(check int) "vm_only top_height stays 6 (5 card + 1 quiet)" 6
+  Alcotest.(check int) "vm_only reserves the card, quiet row and pending report" 7
     vm_only.top_height;
   let vm_alert =
     Sandbox_inspection.summary_layout ~wide:true
@@ -3402,8 +3302,8 @@ let test_sandbox_d5_progressive_disclosure () =
     vm_alert_compact.storage_first;
   Alcotest.(check int) "compact vm_alert lists 3 quiet empty groups" 3
     (List.length vm_alert_compact.quiet_empty_groups);
-  Alcotest.(check int) "compact vm_alert reserves 2 borders + storage + vm + quiet"
-    5 vm_alert_compact.top_height;
+  Alcotest.(check int) "compact vm_alert reserves the pending report below the cards"
+    6 vm_alert_compact.top_height;
   (* A Keeper whose cleanup asks for a look is named above the list, and its
      own rows say why. *)
   let result ~keeper ~outcome ~needs_look : Sandboxes_graphql_t.keeper_cleanup_result =
@@ -3451,6 +3351,53 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check bool) "a cleanup that has not run is not one that found nothing" true
     (cleanup_rows ~snapshot:before_the_first_pass "delta"
      = Sandbox_inspection.[ Not_run_yet ]);
+  (* What was not read is said, and is not the same as no old volumes. *)
+  let with_left_volumes fields =
+    { empty_snap with volume_gc_report = Some (`Assoc [ "left_volumes", `Assoc fields ]) }
+  in
+  let reading snap =
+    let layout = Sandbox_inspection.summary_layout ~wide:false snap in
+    Sandbox_inspection.left_volumes snap, List.map snd layout.volume_lines
+  in
+  let left_volumes fields = reading (with_left_volumes fields) in
+  let skipped =
+    { empty_snap with volume_gc_report =
+        Some (`Assoc [ "outcome", `String "skipped"; "reason", `String "no container service" ]) }
+  in
+  let no_count =
+    { empty_snap with volume_gc_report = Some (`Assoc [ "outcome", `String "failed" ]) }
+  in
+  let counts count size_bytes size_unknown records_not_read =
+    [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
+      "records_not_read", `Int records_not_read ]
+  in
+  let counted count size_bytes size_unknown records_not_read =
+    left_volumes (counts count size_bytes size_unknown records_not_read)
+  in
+  let measured : Sandbox_inspection.observed_volumes =
+    { count = 3; size_bytes = 2 * 1024 * 1024 * 1024; size_unknown = 1 }
+  in
+  Alcotest.(check bool) "waiting for the first report" true
+    (reading empty_snap = (Sandbox_inspection.Report_pending, [ false ]));
+  Alcotest.(check bool) "skipping a pass does not count any volumes" true
+    (reading skipped = (Sandbox_inspection.Report_skipped, [ false ]));
+  Alcotest.(check bool) "a report without a count is not zero" true
+    (reading no_count = (Sandbox_inspection.Count_unavailable, [ true ]));
+  Alcotest.(check bool) "an inconsistent zero is not a complete count" true
+    (counted 0 0 1 0 = (Sandbox_inspection.Count_unavailable, [ true ]));
+  Alcotest.(check bool) "only a verified empty inventory is quiet" true
+    (counted 0 0 0 0 =
+       (Sandbox_inspection.Counted { count = 0; size_bytes = 0; size_unknown = 0 }, []));
+  Alcotest.(check bool) "every record read, some sizes unknown" true
+    (counted 3 measured.size_bytes 1 0 = (Sandbox_inspection.Counted measured, [ false ]));
+  Alcotest.(check bool) "an unreadable record precludes a zero total" true
+    (counted 0 0 0 1 =
+       (Sandbox_inspection.Partially_read { records_not_read = 1; observed = None }, [ true ]));
+  Alcotest.(check bool) "warn and retain the observed subtotal" true
+    (counted 3 measured.size_bytes 1 2 =
+       (Sandbox_inspection.Partially_read { records_not_read = 2; observed = Some measured }, [ true; true ]));
+  Alcotest.(check bool) "no reading at all" true
+    (left_volumes [ "error", `String "no answer" ] = (Sandbox_inspection.Not_read "no answer", [ true ]));
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with
@@ -3463,6 +3410,31 @@ let test_sandbox_d5_progressive_disclosure () =
         ];
     }
   in
+  let busy_partial =
+    let report =
+      `Assoc
+        [ "left_volumes", `Assoc (counts 3 measured.size_bytes 1 2)
+        ; "outcome", `String "failed"
+        ; "reason", `String "no image" ]
+    in
+    { catalog_unavail_snap with
+      microvm_declared = 1;
+      microvm_running = 1;
+      microvm_guests = [ guest ];
+      host_storage = Some alert_storage;
+      volume_gc_report = Some report }
+  in
+  List.iter
+    (fun wide ->
+      let layout = Sandbox_inspection.summary_layout ~wide busy_partial in
+      Alcotest.(check bool) "a partial count does not mask a disk alert" true layout.storage_first;
+      Alcotest.(check bool) "only the independent GC outcome remains" true
+        (layout.gc_details =
+           Some (`Assoc [ "outcome", `String "failed"; "reason", `String "no image" ]));
+      Alcotest.(check bool) "an unread record without other GC details" true
+        ((Sandbox_inspection.summary_layout ~wide (with_left_volumes (counts 0 0 0 1))).gc_details
+         = None))
+    [ true; false ];
   let catalog_unavail_wide =
     Sandbox_inspection.summary_layout ~wide:true
       catalog_unavail_snap
@@ -3475,8 +3447,8 @@ let test_sandbox_d5_progressive_disclosure () =
     catalog_unavail_wide.show_ssh_card;
   Alcotest.(check int) "catalog_unavailable lists only microVM 0 & Docker 0" 2
     (List.length catalog_unavail_wide.quiet_empty_groups);
-  Alcotest.(check int) "catalog_unavailable compact reserves 2 + ssh + storage + quiet"
-    5 catalog_unavail_compact.top_height;
+  Alcotest.(check int) "compact keeps SSH, storage, quiet groups and the pending report"
+    6 catalog_unavail_compact.top_height;
   (* Verify render invariants on loaded empty, compact alert, and catalog_unavailable snapshots *)
   List.iter
     (fun (label, snap) ->
@@ -3506,9 +3478,15 @@ let test_sandbox_d5_progressive_disclosure () =
                           (Say.lang_code lang))
                 grid)
             [ Say.Lang_ko; Say.Lang_en ])
-        [ (140, 40); (90, 28) ])
+        [ (140, 40); (100, 28); (90, 28) ])
     [
       ("Sandboxes/empty", empty_snap);
+      ("Sandboxes/skipped", skipped);
+      ("Sandboxes/no-count", no_count);
+      ("Sandboxes/complete-empty", with_left_volumes (counts 0 0 0 0));
+      ("Sandboxes/records-unread", with_left_volumes (counts 0 0 0 1));
+      ("Sandboxes/partial", with_left_volumes (counts 3 measured.size_bytes 1 2));
+      ("Sandboxes/partial-with-alert", busy_partial);
       ( "Sandboxes/vm-alert"
       , {
           empty_snap with
@@ -3744,6 +3722,8 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
+          Alcotest.test_case "Memory: a competing claim names who supports it"
+            `Quick test_a_competing_claim_names_who_supports_it;
           Alcotest.test_case "Studio tab opens the workbench" `Quick
             test_studio_navigation_renders_workbench;
           Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"

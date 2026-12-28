@@ -144,8 +144,7 @@ let test_permission_set_narrowing_denies_reads () =
         ("narrowed worker gets " ^ label ^ " error")
         true
         (List.length errs >= 1))
-    [ ("verificationRuns", "{ verificationRuns { __typename } }")
-    ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
+    [ ("verificationRocq", "{ verificationRocq { generatedAt } }")
     ; ( "verificationRequests"
       , "{ verificationRequests(view: ALL) { truncated } }" )
     ; ("runtimeObservables", "{ runtimeObservables { __typename } }")
@@ -229,7 +228,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryHealth", "{ keeperMemoryHealth(keeper: \"alpha\") { facts } }")
     ; ("keeperMemoryHealthFleet", "{ keeperMemoryHealthFleet { facts } }")
-    ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
+    ; ("keeperMemoryDiff", "{ keeperMemoryDiff(keeper: \"alpha\") { __typename } }")
+    ; ("worldMemoryDiff", "{ worldMemoryDiff { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ; ("laneAddons", "{ laneAddons { __typename } }")
@@ -274,7 +274,6 @@ let test_permission_set_narrowing_denies_reads () =
     [ "planning"
     ; "goals"
     ; "keeperGroups"
-    ; "verificationRuns"
     ; "verificationRocq"
     ; "verificationRequests"
     ; "runtimeObservables"
@@ -320,7 +319,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperPersonalMemory"
     ; "keeperMemoryHealth"
     ; "keeperMemoryHealthFleet"
-    ; "memoryDiff"
+    ; "keeperMemoryDiff"
+    ; "worldMemoryDiff"
     ; "taskInspection"
     ; "laneAddons"
     ; "laneAddonAsks"
@@ -1063,9 +1063,9 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ keeperAsks(keeper: \"unshared-keeper\") { __typename } }");
   ignore
-    (check_forbidden "admin denied on unshared Keeper memoryDiff"
+    (check_forbidden "admin denied on unshared Keeper keeperMemoryDiff"
        ~reads_keeper:deny_all_keepers ~caller:operator
-       "{ memoryDiff(scope: KEEPER, keeper: \"unshared-keeper\") { __typename } }");
+       "{ keeperMemoryDiff(keeper: \"unshared-keeper\") { __typename } }");
   (* 3. Input validation and ordinary store errors omit extensions. Only a
      typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"

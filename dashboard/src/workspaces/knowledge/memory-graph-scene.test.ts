@@ -5,10 +5,9 @@ import { indexMemoryGraphScene } from './memory-graph-scene'
 const worldLayout = buildWorldRelationGraphLayout({
   claims: [{
     claimId: 'root', claim: 'Shared claim', stage: 'canonical', supportingKeepers: ['atlas'],
-    supportCount: 1, hasSourceBound: false, category: 'fact', scope: 'workspace', facets: [], revision: 1,
+    supportCount: 1, category: 'fact', scope: 'workspace', facets: [], revision: 1,
   }],
   edges: [],
-  activeConflicts: [],
 })
 const sampleNode = worldLayout.nodes[0]!
 const sampleCluster = worldLayout.clusters[0]!

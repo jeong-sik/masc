@@ -69,9 +69,20 @@ export function routeQuery(request) {
     case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady())
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
-        claims: [{ claim_id: 'c-1', claim: '오늘 일정', stage: 'canonical', supporting_keepers: ['dawn'], support_count: 1 }],
-        world_mvcc: { index_count: 1 },
+        claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],
       }))
+    case 'WorldMemoryDiffReadsQuery': {
+      const toUnix = Date.parse(iso) / 1000
+      return data({ worldMemoryDiff: {
+        __typename: 'WorldMemoryDiff', observedRev: 1, missingEvidence: 0, retainedFromSeq: 1,
+        range: { endTotal: 1, fromUnix: toUnix - 86_400, toUnix },
+        retrievalHeat: { hot: 1, warm: 0, cold: 0, neverRetrieved: 0 },
+        changes: [{
+          __typename: 'WorldMemoryDiffClaimChange', seq: 1, recordedAt: toUnix - 3_600, kind: 'ADDED', claimId: 'c-1',
+          revision: 1, actor: 'dawn', summary: '일정', claim: '오늘 일정', previousClaim: null,
+        }],
+      } })
+    }
     case 'WikiTabIndexQuery':
     case 'WikiTabLintQuery':
       return Response.json(normalizeWikiGraphqlFixture({ data: { wikiIndex: {
@@ -144,6 +155,8 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/dashboard/workspace-memory-curator':
+      return Response.json({ owner: null })
     case '/api/v1/keepers/dawn/gift-windows':
       return Response.json({ keeper: 'dawn', gifts: [] })
     case '/api/v1/keepers/dawn/items':
@@ -217,19 +230,6 @@ export function routeResponse(url, init, instance) {
     case '/api/v1/auth/permission-sets':
       return Response.json({ permission_sets: [], member_permissions: [], effects: [] })
     case '/api/v1/gate/connector/status': return Response.json({ recent_audit: [] })
-    case '/api/v1/memory/diff':
-      return Response.json({
-        schema_version: 1, instance_id: instance, generated_at_unix: now / 1000,
-        data: {
-          scope: { kind: 'world' },
-          range: { window: url.searchParams.get('window'), from_rev: 0, to_rev: 1, from_unix: null, to_unix: null },
-          counts: { total_claims_now: 1, added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-          retrieval_heat: {
-            status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0,
-          },
-          revisions: [], added: [{ fact_id: 'c-1' }], updated: [], retracted: [], unparseable_timestamps: 0,
-        },
-      })
     default: return null
   }
 }

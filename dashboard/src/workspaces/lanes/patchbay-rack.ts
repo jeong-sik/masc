@@ -33,8 +33,8 @@ import { isSignedInAccountMember } from '../keepers/keeper-access'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
-import type { GoalItem } from '../work/types'
 import { resolvePatchIdentity } from './lane-identity'
+import type { LanesGoal } from './lanes-model'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
@@ -143,7 +143,7 @@ export interface PatchbayRackProps {
   readonly practice?: PatchbayPractice | null
   readonly isAdmin: boolean
   readonly canWrite: boolean
-  readonly goals?: readonly GoalItem[]
+  readonly goals?: readonly LanesGoal[]
   readonly keeperNames?: readonly string[]
   readonly personalKeepers?: ReadonlySet<string>
   readonly refreshToken?: number
@@ -174,7 +174,7 @@ const createKeeperModal = createPreloadableLazy(async () => (await import('../ke
 
 const NO_GROUPS: readonly PatchbayGroup[] = []
 const NO_NAMES: readonly string[] = []
-const NO_GOALS: readonly GoalItem[] = []
+const NO_GOALS: readonly LanesGoal[] = []
 
 export function PatchbayRack(input: PatchbayRackProps) {
   const practice = input.practice ?? null

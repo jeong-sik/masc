@@ -25,6 +25,7 @@ import type {
 } from '../../__generated__/TaskHistorySectionList_task.graphql'
 import type { TaskHistorySectionNextPageQuery } from '../../__generated__/TaskHistorySectionNextPageQuery.graphql'
 import type { TaskHistorySectionQuery } from '../../__generated__/TaskHistorySectionQuery.graphql'
+import { askedTask, unreadTask, type AskedTask } from './asked-task'
 
 /** Events asked for per "더 불러오기". The first page size is the `count` default below. */
 const NEXT_PAGE_SIZE = 20
@@ -123,31 +124,8 @@ function historyAnswered(read: HistoryRead): boolean {
   }
 }
 
-type AskedTask =
-  | { readonly kind: 'found'; readonly task: TaskHistorySectionList_task$key }
-  | { readonly kind: 'not_found'; readonly reason: string }
-
-/** The Task the server found for the id, or why there is none to read the history of. */
-function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedTask {
-  const { taskInspection } = usePreloadedQuery<TaskHistorySectionQuery>(taskHistorySectionQuery, queryRef)
-  switch (taskInspection.__typename) {
-    case 'TaskInspectionBacklog':
-    case 'TaskInspectionArchive':
-      return { kind: 'found', task: taskInspection.task }
-    case 'TaskInspectionDeletionRecorded':
-      return { kind: 'not_found', reason: '이 Task는 삭제되었습니다.' }
-    case 'TaskInspectionInvalidRequest':
-      return { kind: 'not_found', reason: `서버가 이 Task id를 받지 않았습니다 (${taskInspection.detail}).` }
-    case 'TaskInspectionNotObserved':
-      return { kind: 'not_found', reason: '이 Task는 현재 목록과 보관함 어디에도 없습니다.' }
-    case 'TaskInspectionUnavailable':
-      return { kind: 'not_found', reason: '이 Task가 어디에 있는지 확인하지 못했습니다.' }
-    default: {
-      // A member this screen does not read arrives under its own name.
-      const unnamed: '%other' = taskInspection.__typename
-      return { kind: 'not_found', reason: `알 수 없는 응답입니다 (${unnamed}). 페이지를 새로고침하세요.` }
-    }
-  }
+function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedTask<TaskHistorySectionList_task$key> {
+  return askedTask(usePreloadedQuery<TaskHistorySectionQuery>(taskHistorySectionQuery, queryRef).taskInspection)
 }
 
 /** Where the next page starts: the Task and the cursor after the list's last event. */
@@ -247,6 +225,7 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
     void fetchRelayQuery<TaskHistorySectionQuery>(taskHistorySectionQuery, variables, {
       environment,
       signal: controller.signal,
+      refusal: unreadTask,
     }).then((res) => {
       if (!endRead(controller)) return
       setRead(res.ok ? { kind: 'answered' } : { kind: 'first_failed', answered, message: res.error.message })

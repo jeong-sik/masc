@@ -14,6 +14,7 @@ import {
   type DockTarget,
 } from './patchbay-dock'
 import { defaultPatchbayTransport } from './patchbay-relay'
+import type { PatchResponse } from './patchbay-model.test-fixture'
 
 type DockPayload = Parameters<typeof decodeDockOutcome>[0]
 type TargetsPayload = Parameters<typeof decodeDockTargetsOutcome>[0]
@@ -233,6 +234,7 @@ describe('defaultPatchbayTransport dock queries', () => {
         focusModule: 'keeper:reader',
         patch: {
           id: 'draft',
+          revision: 'after-drop',
           name: 'Draft',
           description: '',
           enabled: true,
@@ -265,12 +267,13 @@ describe('defaultPatchbayTransport dock queries', () => {
               gate: null,
               fromJackProduced: true,
               review: null,
+              judge: null,
               passage: null,
               lastSubjectKey: null,
               lastFiredAt: null,
             },
           ],
-        },
+        } satisfies PatchResponse,
       },
     })
 
@@ -290,9 +293,9 @@ describe('defaultPatchbayTransport dock queries', () => {
         answers: [{ fieldId: 'exclude_actor', flag: false }],
       },
     ])
-    expect(res.ok).toBe(true)
-    if (!res.ok || res.value.kind !== 'docked') return
+    if (!res.ok || res.value.kind !== 'docked') throw new Error('Expected a connected patch after the drop')
     expect(res.value.focusModule).toBe('keeper:reader')
+    expect(res.value.patch.revision).toBe('after-drop')
     expect(res.value.patch.outsideText).toEqual([])
     expect(res.value.patch.cables.map((c) => [c.fromJack, c.toJack])).toEqual([
       ['keeper:scout.out.turn_closed', 'keeper:reader.in.inbox'],

@@ -163,21 +163,31 @@ let comment_line ~shown ({ post; comment; offset } : Board_dispatch.comment_hit)
           [ { comment with content = shown comment.content } ]))
 ;;
 
-(** Search the posts, and the comments when no post answers. With compact=false
+let search_scope args =
+  match Json_util.assoc_member_opt "scope" args with
+  | None | Some (`String "auto") -> Ok Board_dispatch.Posts_then_comments
+  | Some (`String "posts") -> Ok Board_dispatch.Posts_only
+  | Some (`String "comments") -> Ok Board_dispatch.Comments_only
+  | Some _ -> Error "scope must be auto, posts or comments"
+;;
+
+(** Search the requested part of the board. With compact=false
     the first hits are full and the rest one line each once the full text would
     pass the call's inline ceiling. *)
 let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_result.result =
   let query = get_string args "query" "" |> String.trim in
   let limit = get_int args "limit" 20 |> max 1 |> min 100 in
   let compact = get_bool args "compact" true in
-  if String.equal query ""
-  then
+  match search_scope args with
+  | Error message ->
+    Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection ~start_time message
+  | Ok _ when String.equal query "" ->
     Tool_result.make_err
       ~tool_name
       ~class_:Tool_result.Workflow_rejection
       ~start_time
       "query required"
-  else (
+  | Ok scope ->
     let listing ~found ~more ~row ~full hits =
       let header =
         Printf.sprintf
@@ -198,13 +208,18 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
              hits)
     in
     let answer text = Tool_result.make_ok ~tool_name ~start_time ~data:(`String text) () in
-    match Board_dispatch.search ~reader ~query ~limit with
+    match Board_dispatch.search ~reader ~scope ~query ~limit with
     | Ok (Board_dispatch.In_posts { posts; more }) ->
       answer (listing ~found:"검색 결과" ~more ~row:post_row ~full:post_text posts)
     | Ok (Board_dispatch.In_comments { comments; more }) ->
+      let found =
+        match scope with
+        | Posts_then_comments -> "글에는 없고 댓글에 있음"
+        | Posts_only | Comments_only -> "댓글 검색 결과"
+      in
       answer
         (listing
-           ~found:"글에는 없고 댓글에 있음"
+           ~found
            ~more
            ~row:
              (comment_line ~shown:(fun text ->
@@ -212,8 +227,14 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
            ~full:(comment_line ~shown:Fun.id)
            comments)
     | Ok Board_dispatch.Nowhere ->
-      answer (Printf.sprintf "'%s' 글과 댓글에 검색 결과 없음" query)
-    | Error error -> Board_tool_format.error_of_board_error ~tool_name ~start_time error)
+      let where =
+        match scope with
+        | Posts_then_comments -> "글과 댓글"
+        | Posts_only -> "글"
+        | Comments_only -> "댓글"
+      in
+      answer (Printf.sprintf "'%s' %s에 검색 결과 없음" query where)
+    | Error error -> Board_tool_format.error_of_board_error ~tool_name ~start_time error
 ;;
 
 (** Vote on comment. *)

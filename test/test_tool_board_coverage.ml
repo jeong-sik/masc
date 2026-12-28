@@ -4218,6 +4218,47 @@ let test_search_names_the_offset_that_reads_a_comment () =
   Alcotest.(check bool) "the page is the comment the search found" true
     (contains page "needleword")
 
+let test_search_reads_a_reply_despite_a_matching_post () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let post_id = create_post_with_comments ~count:2 in
+  let reply_id = add_comment_id ~post_id "산책 탭을 오른쪽으로 옮겼어요" in
+  let other =
+    dispatch_result "masc_board_post"
+      (make_args ["content", `String "산책 기록 탭"; "author", `String "search-writer"])
+  in
+  Alcotest.(check bool) "matching post created" true (Tool_result.is_success other);
+  let other_id = Yojson.Safe.Util.(Tool_result.data other |> member "id" |> to_string) in
+  let query = ["query", `String "산책 탭"] in
+  let find fields = search_on_lane official_client_lane (query @ fields) in
+  List.iter (fun fields ->
+      let response = find fields in
+      Alcotest.(check bool) "post wins in the default and posts-only searches" true
+        (contains response other_id && not (contains response reply_id)))
+    [[]; ["scope", `String "auto"]; ["scope", `String "posts"]];
+  List.iter (fun compact ->
+      let response = find ["scope", `String "comments"; "compact", `Bool compact] in
+      Alcotest.(check bool) "the reply belongs to the original thread" true
+        (contains response post_id && contains response reply_id && not (contains response other_id));
+      let offset =
+        match Str.split (Str.regexp_string "comment_offset=") response with
+        | [_; rest] -> Scanf.sscanf rest "%d" Fun.id
+        | parts -> Alcotest.failf "expected one reply, got %d" (List.length parts - 1)
+      in
+      let page = read_page ~result_boundary:official_client_lane ~label:"comment search"
+          post_id ["comment_offset", `Int offset; "comment_limit", `Int 1] in
+      Alcotest.(check int) "read one result" 1 page.returned;
+      Alcotest.(check bool) "the offset reopens the matching reply" true
+        (contains page.body reply_id))
+    [true; false];
+  List.iter (fun value ->
+      let result = dispatch_result "masc_board_search"
+          (make_args (("scope", value) :: query)) in
+      check_failure_class "a malformed scope cannot fall back to posts"
+        (Some "workflow_rejection") result)
+    [`Null; `String "replies"; `Int 1]
+
 let test_stats () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4612,6 +4653,8 @@ let () =
             test_full_search_row_marks_a_closed_post;
           Alcotest.test_case "search names the offset that reads a comment" `Quick
             test_search_names_the_offset_that_reads_a_comment;
+          Alcotest.test_case "search reads a reply despite a matching post" `Quick
+            test_search_reads_a_reply_despite_a_matching_post;
           Alcotest.test_case "stats" `Quick test_stats;
           Alcotest.test_case "hearth list empty" `Quick test_hearth_list_empty;
         ] );

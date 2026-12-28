@@ -6,8 +6,8 @@
  *   the flow chart and the list of changes each read their own part of that one answer.
  * - World Briefing + Claims `DataTable`.
  * - Memories that contradict each other, side by side.
- * - Librarian Writers Status Table with direct 1-click Recovery Acts
- *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
+ * - How the job that picks what a Keeper remembers stands for each Keeper (`memory-job-state.ts`), alone on the
+ *   screen at `?section=writers` (`MEMORY_JOB_PATH`).
  */
 
 import { graphql, useFragment } from 'react-relay'
@@ -37,7 +37,6 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
   authSession,
   canAccessMemberWorkspace,
-  canManageWorkspaceContent,
   isEpochCurrent,
   isSharedWorkspaceReadOnly,
   sessionEpoch,
@@ -50,19 +49,22 @@ import { TIME_WINDOW_PARAM, TIME_WINDOWS, timeWindow, type TimeWindow } from '..
 import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { answerRoot, type StoreReadReceipt, useStoreRead } from '../../core/relay-store-read'
-import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
+import { type ApiError, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { ReadState } from '../../components/common/read-state'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
+import { MEMORY_JOB_PATH, MEMORY_SECTION_QUERY, ROUTE } from '../../routes/paths'
+import { jobWords } from '../models/words'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import { normalizeCategory, prepareWorldRelationGraph, type WorldMemoryEdge } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
 import { CuratorConflicts } from './curator-conflicts'
 import { CuratorStatus } from './curator-status'
+import { MemoryJobState } from './memory-job-state'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import { askWorldMemoryChange, useWorldMemoryChange, type WorldMemoryChangeRef } from './world-memory-change'
@@ -94,9 +96,10 @@ import {
   WorldMemoryScopePanel,
 } from './world-memory-scope'
 import {
-  buildMemoryRecoveryPayload,
-  formatBytes,
   type LibrarianWriterRow,
+  type LibrarianWriters,
+  type MemoryRecoveryAct,
+  type MemoryWriterState,
   type WorldClaimRow,
   type WorkspaceViewProps,
 } from './types'
@@ -104,8 +107,7 @@ import { unixSecondsToDate } from '../../lib/format-time'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import { toggled } from '../settings/toggled'
 
-type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff' | 'writers'
-type RecoveryActKind = 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
+type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff'
 
 /** The change itself stays in the Relay store (`world-memory-change.ts`). */
 interface PickedChange extends WorldMemoryChangeRef {
@@ -121,7 +123,6 @@ interface WorldMemorySelection {
 const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: null }
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
-const NO_WRITERS: readonly LibrarianWriterRow[] = []
 
 const WORLD_KEY = 'kn:memory:world'
 
@@ -144,11 +145,7 @@ interface WorldMemoryViewModel {
   readonly claims: readonly WorldClaimRow[]
   readonly digest: RelayWorldMemory['digest']
   /** `null` when this server runs no Librarian writer. */
-  readonly writers: {
-    readonly errorCount: number
-    readonly warnCount: number
-    readonly keepers: readonly LibrarianWriterRow[]
-  } | null
+  readonly writers: LibrarianWriters | null
 }
 
 interface WorldMemoryBundle {
@@ -278,7 +275,7 @@ function mapWorldMemoryEdgeKind(
 
 function mapWorldMemoryWriterState(
   raw: RelayWorldWriter['state'],
-): string | null {
+): MemoryWriterState | null {
   switch (raw) {
     case 'BOOTING':
       return 'booting'
@@ -304,7 +301,7 @@ function mapWorldMemoryWriterState(
 
 function mapWorldMemoryAct(
   raw: RelayWorldWriter['availableActs'][number],
-): string | null {
+): MemoryRecoveryAct | null {
   switch (raw) {
     case 'RESUME':
       return 'resume'
@@ -409,7 +406,7 @@ function mapWorldMemoryData(
       if (state === null) {
         return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryWriterState: ${String(w.state)}`))
       }
-      const availableActs: string[] = []
+      const availableActs: MemoryRecoveryAct[] = []
       for (const act of w.availableActs) {
         const mapped = mapWorldMemoryAct(act)
         if (mapped === null) {
@@ -512,9 +509,7 @@ function readHistory(picks: readonly (WorldMemoryChangeRead | null)[], reason: F
 export function MemoryTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const canAdminRecovery = canManageWorkspaceContent(session)
-  const recoveryUnavailable = isSharedWorkspaceReadOnly(session)
-  const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
+  const directRequestAccess = isSharedWorkspaceReadOnly(session) ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
   const period = PERIOD_WORDS[activeWin]
   const epoch = sessionEpoch.value
@@ -541,12 +536,14 @@ export function MemoryTab(props: WorkspaceViewProps) {
     return kind === 'contradicts' && from && to ? [{ reason, sides: [from, to] }] : []
   }), [worldEdges, worldNow])
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
-  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
-  const diving = canReadMember && diveEpoch === epoch
-  const opener = useRef<HTMLButtonElement | null>(null)
-  const returnButton = useRef<HTMLButtonElement>(null)
   const { route } = props
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
+  /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
+  const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
+  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
+  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
   const linkRevision = memoryQuery?.claim_revision
   const linkSeq = memoryQuery?.claim_seq
@@ -601,23 +598,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const linkedId = worldLocation?.id
   const lastLinkedLocation = useRef<(WorldMemoryLocation & { epoch: number }) | null>(null)
 
-  // Librarian Recovery Act panel state
-  const [actKeeper, setActKeeper] = useState<string | null>(null)
-  const [actKind, setActKind] = useState<RecoveryActKind>('adopt')
-  const [actObserved, setActObserved] = useState('')
-  const [actTurnLog, setActTurnLog] = useState('')
-  const [actLine, setActLine] = useState('0')
-  const [actStore, setActStore] = useState('')
-  const [actAt, setActAt] = useState('')
-  const [actOffset, setActOffset] = useState('0')
-  const [actBusy, setActBusy] = useState<string | null>(null)
-  const [actFeedback, setActFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
-
   useLayoutEffect(() => {
     lastLinkedLocation.current = null
-    setActBusy(null)
-    setActFeedback(null)
-    setActKeeper(null)
     setGraphScope(emptyWorldMemoryScope)
     setKeeperComparison(null)
     setFocusClaimReq(null)
@@ -640,10 +622,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
         && diffObs.kind === 'value' && !diffObs.stale) markViewSynced()
   }, [worldObs, diffObs])
 
-  useEffect(() => {
-    if (!canAdminRecovery) setActKeeper(null)
-  }, [canAdminRecovery])
-
   const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), ...readHistory([picked.read, linked.read], reason)])
   // The notice of a changed memory says nothing of what two Keepers asked each other.
   const rereadWithRequests = (reason: FetchReason) => {
@@ -653,50 +631,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
   useFollowedReads(WORLD_MEMORY_READS, (cause) => {
     void (cause === 'changed' ? reread('sse') : rereadWithRequests('sse'))
   })
-
-  const executeRecoveryAct = async (
-    keeper: string,
-    kind: RecoveryActKind,
-    override?: { observed?: string; turnLog?: string; line?: number; store?: string; at?: number; offset?: number },
-  ) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
-    if (!isEpochCurrent(epoch)) return
-    const payloadRes = buildMemoryRecoveryPayload({
-      action: kind,
-      observed: override?.observed ?? actObserved,
-      turnLog: override?.turnLog ?? actTurnLog,
-      line: override?.line ?? actLine,
-      store: override?.store ?? actStore,
-      at: override?.at ?? actAt,
-      offset: override?.offset ?? actOffset,
-    })
-    if (!payloadRes.ok) {
-      setActFeedback({ kind: 'err', message: payloadRes.error })
-      return
-    }
-    setActBusy(`${keeper}:${kind}`)
-    setActFeedback(null)
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/act`,
-      payloadRes.value,
-    )
-    if (!isEpochCurrent(epoch)) return
-    setActBusy(null)
-    if (!res.ok) {
-      const isRefused = res.error.status === 409
-      setActFeedback({
-        kind: isRefused ? 'warn' : 'err',
-        message: `${keeper} (${kind}) ${isRefused ? '거절됨' : '실패'}: ${res.error.message}`,
-      })
-      return
-    }
-    const summary = typeof res.value === 'string' ? res.value : JSON.stringify(res.value)
-    setActFeedback(null)
-    pushShellToast(`${keeper} → ${kind}: ${summary}`, 'success')
-    resourceCache.invalidateTopic('memory')
-    await rereadWithRequests('manual')
-  }
 
   const worldCategories = useMemo(() => {
     if (!diving || !worldClaims) return []
@@ -1069,89 +1003,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
     },
   ], [openGraphClaim])
 
-  const writerColumns = useMemo<readonly DataTableColumn<LibrarianWriterRow>[]>(() => [
-    {
-      id: 'keeper',
-      header: 'Keeper',
-      sortable: true,
-      sortValue: (r) => r.keeper,
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} portrait=${true} />`,
-    },
-    {
-      id: 'state',
-      header: '상태',
-      sortable: true,
-      accessor: (r) => r.state,
-      cell: (r) => {
-        const tone = r.state === 'open' || r.state === 'idle'
-          ? 'ok'
-          : r.state === 'stopped' || r.state === 'refused_at_bottom'
-            ? 'err'
-            : 'warn'
-        return html`
-          <span className=${`kn-badge kn-badge--${tone}`}>
-            ${r.state}${r.stopReason ? ` (${r.stopReason})` : ''}
-          </span>
-        `
-      },
-    },
-    {
-      id: 'snapshot',
-      header: '스냅샷 파일',
-      cell: (r) => r.snapshotFault
-        ? html`<span className="kn-badge kn-badge--err">읽기 실패: ${r.snapshotFault}</span>`
-        : r.snapshotSha
-          ? html`<span className="mono kn-sub-id">${r.snapshotSha.slice(0, 12)}… (${formatBytes(r.snapshotBytes)})</span>`
-          : html`<span className="dtable-absent">없음</span>`,
-    },
-    {
-      id: 'recovery',
-      header: '메모리 복구',
-      cell: (r) => canAdminRecovery
-        ? html`
-            <div className="kn-actions">
-              <button
-                type="button"
-                className="btn-ghost kn-btn-compact"
-                disabled=${actBusy !== null}
-                onClick=${() => void executeRecoveryAct(r.keeper, 'resume')}
-              >
-                resume
-              </button>
-              ${r.snapshotSha && html`
-                <button
-                  type="button"
-                  className="kn-btn-warn kn-btn-compact"
-                  disabled=${actBusy !== null}
-                  onClick=${() => void executeRecoveryAct(r.keeper, 'adopt', { observed: r.snapshotSha! })}
-                >
-                  adopt
-                </button>
-              `}
-              <button
-                type="button"
-                className="btn-ghost kn-btn-compact"
-                onClick=${() => {
-                  setActKeeper(r.keeper)
-                  setActKind(r.snapshotSha ? 'adopt' : 'restart_reading')
-                  setActObserved(r.snapshotSha ?? '')
-                  setActTurnLog('')
-                  setActLine('0')
-                  setActStore('')
-                  setActAt('')
-                  setActOffset('0')
-                }}
-              >
-                고급 복구…
-              </button>
-            </div>
-          `
-        : html`<span className="dtable-absent" data-testid="memory-recovery-admin-locked">
-            ${recoveryUnavailable ? '조회 전용' : '관리자 전용'}
-          </span>`,
-    },
-  ], [actBusy, epoch, canAdminRecovery, recoveryUnavailable])
-
   const filteredClaims = useMemo(() => {
     const all = worldClaims ?? []
     const needle = claimQuery.trim().toLowerCase()
@@ -1170,6 +1021,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     firstSearch?.setAttribute('data-shortcut-search', 'true')
   }, [diving, visibleSection])
 
+  const failingJobs = world?.writers?.errorCount ?? 0
   // On the way down: a press on the linked change itself comes after this, and is waited for. The map tells of
   // its moves itself: a drag is a press only when it ends, and a wheel never is.
   const goOn = () => { if (awaitedLinkChange.current) awaitedLinkChange.current = { waiting: false } }
@@ -1184,7 +1036,22 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </p>
       `}
 
-      <div ref=${readingRegion} hidden=${diving}>
+      ${showsMemoryJob && html`
+        <div className="wm-dive-bar"><a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← ${resolveCopy(NAV_SUBTAB_COPY.memory)}</a></div>
+        ${world && html`
+          <${MemoryJobState} key=${epoch} writers=${world.writers} onActed=${() => {
+            resourceCache.invalidateTopic('memory')
+            return rereadWithRequests('manual')
+          }} />
+        `}
+      `}
+      ${!showsMemoryJob && failingJobs > 0 && html`
+        <p className="kn-notice kn-notice--warn">
+          <a href=${`#${MEMORY_JOB_PATH}`}>기억 정리에 오류가 난 Keeper ${failingJobs}명 보기 →</a>
+        </p>
+      `}
+
+      <div ref=${readingRegion} hidden=${diving || showsMemoryJob}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
           chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}
           currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
@@ -1194,6 +1061,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       ${diving && html`
       <div className="wm-dive-bar">
         <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+        ${world && html`<a className="btn-ghost" href=${`#${MEMORY_JOB_PATH}`}>${resolveCopy(jobWords('librarian_memory').name)} →</a>`}
         <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       </div>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
@@ -1334,9 +1202,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
             바뀐 기억 · ${period}
           </button>
-          ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
-            Librarian Writers ${world.writers && html`<span className="kn-count">${world.writers.keepers.length}</span>`}
-          </button>`}
         </div>
 
         <div className="ap-tab-body" ...${sectionTabs.panel}>
@@ -1417,136 +1282,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <${WorldMemoryDiffChanges} diff=${diff} period=${period} kind=${diffKind} onKind=${setDiffKind}
             brushRange=${brushRange} onClearBrush=${() => setBrushRange(null)} />
         `}
-
-        ${world && visibleSection === 'writers' && html`
-          <section className="kn-section" aria-label="사서 기록기 상태 및 복구">
-            <div className="kn-section-head">
-              <h3 className="kn-section-title">사서 기록기 상태 · 기억 복구</h3>
-              <div className="kn-chips">
-                ${world.writers ? html`
-                  <span className="kn-badge kn-badge--ok">도는 중</span>
-                  <span className="kn-badge kn-badge--err">오류: ${world.writers.errorCount}</span>
-                  <span className="kn-badge kn-badge--warn">경고: ${world.writers.warnCount}</span>
-                ` : html`<span className="kn-badge kn-badge--idle">이 서버에서 돌지 않음</span>`}
-              </div>
-            </div>
-
-            ${actFeedback && html`
-              <div className=${`kn-notice kn-notice--${actFeedback.kind}`} role="alert">${actFeedback.message}</div>
-            `}
-
-            <${DataTable}
-              data=${world.writers?.keepers ?? NO_WRITERS}
-              columns=${writerColumns}
-              getRowId=${(r: LibrarianWriterRow) => r.keeper}
-              caption="Librarian Writer 상태 및 복구 작업"
-              emptyLabel="이 프로세스에서 실행 중인 Librarian Writer가 없습니다."
-            />
-
-            ${canAdminRecovery && actKeeper && html`
-              <form
-                className="kn-section kn-recovery-box"
-                onSubmit=${(e: SyntheticEvent) => {
-                  e.preventDefault()
-                  void executeRecoveryAct(actKeeper, actKind)
-                }}
-              >
-                <div className="kn-section-head">
-                  <strong>Librarian 메모리 복구 — ${actKeeper}</strong>
-                  <button type="button" className="btn-ghost" onClick=${() => setActKeeper(null)}>닫기</button>
-                </div>
-                <div className="kn-grid-auto">
-                  <select
-                    className="kn-select"
-                    value=${actKind}
-                    onChange=${(e: SyntheticEvent) => setActKind((e.target as HTMLSelectElement).value as RecoveryActKind)}
-                    aria-label="메모리 복구 작업 선택"
-                  >
-                    <option value="resume">resume</option>
-                    <option value="adopt">adopt (snapshot sha256)</option>
-                    <option value="restart_reading">restart_reading (turn_log id)</option>
-                    <option value="skip_item">skip_item (target)</option>
-                    <option value="skip_line">skip_line (byte offset)</option>
-                  </select>
-
-                  ${(actKind === 'adopt' || actKind === 'restart_reading') && html`
-                    <input
-                      type="text"
-                      className="kn-input mono"
-                      placeholder=${actKind === 'adopt' ? 'snapshot SHA-256' : 'turn_log Log_started ID'}
-                      value=${actObserved}
-                      onInput=${(e: SyntheticEvent) => setActObserved((e.target as HTMLInputElement).value)}
-                      aria-label="observed 값"
-                    />
-                  `}
-
-                  ${actKind === 'skip_item' && html`
-                    <input
-                      type="text"
-                      className="kn-input mono"
-                      placeholder="turn_log ID"
-                      value=${actTurnLog}
-                      onInput=${(e: SyntheticEvent) => setActTurnLog((e.target as HTMLInputElement).value)}
-                      aria-label="turn_log ID"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      className="kn-input tnum"
-                      placeholder="line offset"
-                      value=${actLine}
-                      onInput=${(e: SyntheticEvent) => setActLine((e.target as HTMLInputElement).value)}
-                      aria-label="line offset"
-                    />
-                    <input
-                      type="text"
-                      className="kn-input mono"
-                      placeholder="store (head_item일 때만)"
-                      value=${actStore}
-                      onInput=${(e: SyntheticEvent) => setActStore((e.target as HTMLInputElement).value)}
-                      aria-label="store"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      className="kn-input tnum"
-                      placeholder="at index (head_item일 때만)"
-                      value=${actAt}
-                      onInput=${(e: SyntheticEvent) => setActAt((e.target as HTMLInputElement).value)}
-                      aria-label="at index"
-                    />
-                  `}
-
-                  ${actKind === 'skip_line' && html`
-                    <input
-                      type="number"
-                      min="0"
-                      className="kn-input tnum"
-                      placeholder="byte offset"
-                      value=${actOffset}
-                      onInput=${(e: SyntheticEvent) => setActOffset((e.target as HTMLInputElement).value)}
-                      aria-label="byte offset"
-                    />
-                  `}
-                </div>
-                <div className="kn-actions">
-                  <button type="submit" className="kn-btn-warn" disabled=${actBusy !== null}>
-                    ${actBusy ? '실행 중…' : `${actKind} 실행`}
-                  </button>
-                </div>
-              </form>
-            `}
-          </section>
-        `}
         </div>
       `}
       <${ReadState}
         reads=${[
           { label: '공유 기억', observation: worldObs, late: worldLate },
-          {
+          ...(showsMemoryJob ? [] : [{
             label: `${period} 변경 기록`, observation: diffObs, late: diffLate,
             retained: diffObs.kind !== 'value' && diffOpening.kind === 'readable',
-          },
+          }]),
         ]}
         onReread=${() => rereadWithRequests('manual')}
       />

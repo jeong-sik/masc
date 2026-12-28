@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
+import { SettingsLink } from '../settings/settings-link'
 import { Accounts } from './accounts'
 import { Blocked } from './blocked'
 import { ConnectWindow } from './connect/connect-window'
@@ -62,6 +63,7 @@ export function Body({ linkedJob, linkedAccount }: {
         <div className="mdl-leads">
           ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
           <${Jumps} />
+          ${mayChange && html`<${SettingsLink} page="presets" className="mdl-link" nameOnly />`}
         </div>
       </div>
       <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>

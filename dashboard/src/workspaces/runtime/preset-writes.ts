@@ -1,10 +1,10 @@
 /**
  * The preset write in flight and what the last one left, kept outside the
- * Presets view.
+ * page that lists them.
  *
- * - One write may be in flight even when its form or the whole tab is gone,
+ * - One write may be in flight even when its form or the whole page is gone,
  *   so the outcome lives in a module signal and `PresetFeedback` shows it
- *   in either view of Runtime → Prompts.
+ *   when the page is open again.
  * - A write ends when the lists read after it do. What the operator is told
  *   says whether that read succeeded (`endUnsettled`).
  * - A new write replaces what the last one left: its refusal, its taken
@@ -47,7 +47,7 @@ sessionEpoch.subscribe(epoch => {
   writeFeedback.value = idleFeedback(epoch)
 })
 
-/** What the Presets view reads: whether a write is out, and a taken name waiting for the operator. */
+/** What the list of presets reads: whether a write is out, and a taken name waiting for the operator. */
 export function presetWriteState(epoch: number): { readonly busy: boolean; readonly taken: TakenName | null } {
   const state = writeFeedback.value
   return state.epoch === epoch ? { busy: state.active !== null, taken: state.taken } : { busy: false, taken: null }
@@ -123,10 +123,10 @@ export function PresetFeedback() {
 }
 
 // The preset whose detail is on screen. An answer reads it once, to read
-// that detail again; it is `null` while the Presets view is not mounted.
+// that detail again; it is `null` while the page is not open.
 let shown: string | null = null
 
-/** Called by the mounted Presets view. */
+/** Called by the list of presets while it is on screen. */
 export function markShownPreset(name: string | null): void {
   shown = name
 }

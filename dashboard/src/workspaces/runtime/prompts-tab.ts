@@ -15,8 +15,8 @@
  * - Only an admin may write, so another session gets no editor.
  * - Drafts and requests live in `prompt-edits.ts`, so they outlast the detail
  *   and the tab.
- * - The second view lists prompt presets (`presets-panel.ts`), which snapshot
- *   the overrides together with keeper instructions and runtime routing.
+ * - Presets hold these texts together with the models and the Keepers' own
+ *   instructions, and have a page of their own (`presets-tab.ts`).
  */
 
 import { html } from '../../lib/html'
@@ -44,20 +44,11 @@ import { SettingsLink } from '../settings/settings-link'
 import { Chip, SourceChip } from './prompt-chip'
 import { PromptDetail } from './prompt-detail'
 import { promptEditsFor, setPromptDraft, type PromptDraft, type PromptEdits } from './prompt-edits'
-import { PresetsPanel } from './presets-panel'
-import { PresetFeedback } from './preset-writes'
 import { groupPrompts, type NamedPrompt } from './prompt-names'
 import { fieldStyle } from './prompt-styles'
 import { HeldBackTexts } from './prompts-held-back'
 import { promptsRead } from './prompts-read'
 import './prompts.css'
-
-type Section = 'prompts' | 'presets'
-
-const SECTIONS: readonly (readonly [Section, string])[] = [
-  ['prompts', '프롬프트'],
-  ['presets', '프리셋 (저장해 둔 구성)'],
-]
 
 void graphql`
   query PromptsTabCatalogQuery {
@@ -125,15 +116,22 @@ function readFailure(opening: StoreReadOpening<PromptsTabCatalogQuery>): string 
   }
 }
 
-/** `title` is the heading of the settings page; the choice of view sits beside it. */
+/** The shared prompts, read again when a person comes back to the page. `null` until there is a list. */
+export function usePromptCatalog() {
+  const opening = useStoreRead(promptsRead)
+  const root: PromptsTabCatalog_query$key | null = answerRoot(promptsRead, opening)
+  const catalog = useFragment(catalogFragment, root)?.prompts ?? null
+  useUnnamedReads(() => { if (canAccessMemberWorkspace(authSession.peek())) void promptsRead.refresh('mount') })
+  return { opening, catalog }
+}
+
+/** `title` is the heading of the settings page. */
 export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadPrompts = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
-  const opening = useStoreRead(promptsRead)
-  const root: PromptsTabCatalog_query$key | null = answerRoot(promptsRead, opening)
-  const catalog = useFragment(catalogFragment, root)?.prompts ?? null
+  const { opening, catalog } = usePromptCatalog()
   const failure = readFailure(opening)
   const [search, setSearch] = useState('')
   const [withFragments, setWithFragments] = useState(false)
@@ -148,9 +146,6 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   useShortcutSearchTarget(rootRef)
   const listRef = useRef<HTMLDivElement>(null)
   const { drafts, writes } = promptEditsFor(epoch)
-  const [section, setSection] = useState<Section>('prompts')
-
-  useUnnamedReads(() => { if (canReadPrompts) void promptsRead.refresh('mount') })
 
   const attentionCount = useMemo(
     () => (catalog === null ? 0 : catalog.prompts.filter(p => needsPromptAttention(p, drafts)).length),
@@ -177,7 +172,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   rowsRef.current = rows
 
   useEffect(() => {
-    if (!canReadPrompts || section !== 'prompts') return
+    if (!canReadPrompts) return
     const onKeyDown = (event: KeyboardEvent) => {
       const action = listNavDelta(event)
       if (action === null) return
@@ -219,7 +214,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canReadPrompts, section])
+  }, [canReadPrompts])
 
   // An edited prompt stays open while a search or a filter changes the list.
   const setDraft = (key: string, draft: PromptDraft | undefined) => {
@@ -308,6 +303,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
             `)}
         ${canEdit && html`
           <p className="pr-elsewhere">Keeper가 스스로 깨어날 때 받는 글은 따로 있습니다. <${SettingsLink} page="keepers" section="start" /></p>
+          <p className="pr-elsewhere">고친 글은 모델, 지시문과 함께 이름을 붙여 저장해 둘 수 있습니다. <${SettingsLink} page="presets" nameOnly /></p>
         `}
       </div>
     </div>
@@ -329,7 +325,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
       <div className="ap-tab-body" data-testid="settings-prompts">
         <header className="set-page-head">${title}</header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          작업 공간 구성원(Admin/Worker)만 공유 프롬프트와 프리셋을 조회할 수 있습니다.
+          작업 공간 구성원(Admin/Worker)만 공유 프롬프트를 조회할 수 있습니다.
         </div>
       </div>
     `
@@ -337,34 +333,22 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
 
   return html`
     <div ref=${rootRef} className="set-panel-fill" data-testid="settings-prompts">
-      <header className="set-page-head">
-        ${title}
-        <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
-          ${SECTIONS.map(([id, label]) => html`
-            <button key=${id} type="button" data-section=${id} aria-pressed=${section === id} className=${`ap-viewbtn ${section === id ? 'on' : ''}`} onClick=${() => setSection(id)}>
-              ${label}
-            </button>
-          `)}
-        </div>
-      </header>
+      <header className="set-page-head">${title}</header>
       ${!canEdit && html`
         <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          읽을 수만 있습니다. 프롬프트와 프리셋은 관리자가 고칩니다.
+          읽을 수만 있습니다. 프롬프트는 관리자가 고칩니다.
         </div>
       `}
-      <${PresetFeedback} />
       <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
-        ${section === 'presets'
-          ? html`<${PresetsPanel} canEdit=${canEdit} catalog=${catalog} />`
-          : html`<${MasterDetail}
-              masterLabel="프롬프트 목록"
-              detailLabel="프롬프트"
-              master=${master}
-              detail=${detail}
-              hasSelection=${selected !== null}
-              selectionKey=${selectedKey}
-              emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
-            />`}
+        <${MasterDetail}
+          masterLabel="프롬프트 목록"
+          detailLabel="프롬프트"
+          master=${master}
+          detail=${detail}
+          hasSelection=${selected !== null}
+          selectionKey=${selectedKey}
+          emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
+        />
       </div>
     </div>
   `

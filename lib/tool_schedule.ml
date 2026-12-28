@@ -2008,6 +2008,20 @@ let check_note_target args (request : Schedule_domain.schedule_request) =
       Error (Refusal "expected_schedule_instance_id must be a string")
 ;;
 
+let note_submission args =
+  let field = "submission_id" in
+  if has_duplicate_field field args then Error (Refusal "repeated submission_id")
+  else
+    match Json_util.assoc_member_opt field args with
+    | None -> Ok None
+    | Some (`String raw) ->
+      let* id = plain (Schedule_store.note_submission_id_of_string raw
+        |> Result.map_error (fun reason -> "invalid submission_id: " ^ reason)) in
+      Ok (Some id)
+    | Some (`Null | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Assoc _ | `List _) ->
+      Error (Refusal "submission_id must be a UUIDv7 string")
+;;
+
 (* Notes append to the store directly (task-381): the note tool owns the
    argument contract while the store owns identity and ordering. The author is
    the caller by the same rule as [scheduled_by] on create. *)
@@ -2015,6 +2029,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
   match
     let* schedule_id = plain (required_string args "schedule_id") in
     let* body = plain (required_string args "body") in
+    let* submission_id = note_submission args in
     let* author =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
@@ -2022,11 +2037,11 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
     let* stored =
       plain (Schedule_domain.note_body_for_publication ~author_id:author.id ~body)
     in
-    if String.equal body stored then Ok (schedule_id, body, author)
+    if String.equal body stored then Ok (schedule_id, body, author, submission_id)
     else Error (Refusal "schedule note body contains characters that cannot be recorded unchanged")
   with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
-  | Ok (schedule_id, body, author) ->
+  | Ok (schedule_id, body, author, submission_id) ->
     (match Schedule_store.read_state_result ctx.config with
      | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
      | Ok state ->
@@ -2054,7 +2069,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
              let author_kind = author.kind in
              let now = Time_compat.now () in
              (match
-                Schedule_store.append_note
+                Schedule_store.submit_note ~submission_id
                   ~expected_instance_id:stored.schedule_instance_id
                   ctx.config
                   ~schedule_id
@@ -2120,7 +2135,10 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                    | Schedule_store.Schedule_not_due_candidate
                    | Schedule_store.Running_attempt_superseded _) as err) ->
                 workflow_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
-              | Ok (note, note_count) ->
+              | Ok Schedule_store.Note_submission_conflict ->
+                workflow_error ~tool_name ~start_time
+                  "submission_id already belongs to a different schedule or note body"
+              | Ok (Schedule_store.Recorded_note (note, note_count)) ->
                 ok ~tool_name ~start_time
                   (`Assoc
                     [ "status", `String "ok"

@@ -24,6 +24,14 @@ type = "string"
 description = "If supplied, append only to the definition you read. A replacement requires another read."
 
 [[params]]
+name = "submission_id"
+type = "string"
+description = """Choose a fresh UUIDv7 for each new note. With the same author,
+schedule and body, retrying that ID returns the original note and current count.
+Reusing the ID for a different schedule or body is refused. Without this field
+each call appends a separate note."""
+
+[[params]]
 name = "body"
 type = "string"
 required = true

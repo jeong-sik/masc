@@ -396,7 +396,7 @@ let list_field name fields =
 module Schedule_id_map = Map.Make (String)
 module Schedule_id_set = Set.Make (String)
 module Attempt_id_set = Set.Make (String)
-module Note_id_set = Set.Make (String)
+module Note_id_map = Map.Make (String)
 
 module Schedule_instance_key = struct
   type t = string * string
@@ -739,7 +739,7 @@ type notes_index =
         (** Newest-first by [created_at] so monotonic appends are O(1) and
             [List.rev] yields oldest-first chronological order. *)
   ; counts : int Schedule_id_map.t
-  ; seen_ids : Note_id_set.t
+  ; by_id : Schedule_domain.schedule_note Note_id_map.t
   ; max_numeric_id : int
   ; rows_end : int
   ; file_snapshot : Unix.stats option
@@ -749,7 +749,7 @@ type notes_index =
 let empty_notes_index =
   { rev_by_schedule_id = Schedule_id_map.empty
   ; counts = Schedule_id_map.empty
-  ; seen_ids = Note_id_set.empty
+  ; by_id = Note_id_map.empty
   ; max_numeric_id = 0
   ; rows_end = 0
   ; file_snapshot = None
@@ -773,10 +773,10 @@ let rec insert_newest_first (note : Schedule_domain.schedule_note) = function
 ;;
 
 let insert_note_into_index (idx : notes_index) (note : Schedule_domain.schedule_note) =
-  if Note_id_set.mem note.note_id idx.seen_ids
+  if Note_id_map.mem note.note_id idx.by_id
   then idx
   else (
-    let seen_ids = Note_id_set.add note.note_id idx.seen_ids in
+    let by_id = Note_id_map.add note.note_id note idx.by_id in
     let max_numeric_id =
       match numeric_note_id_opt note.note_id with
       | Some n -> max idx.max_numeric_id n
@@ -791,7 +791,7 @@ let insert_note_into_index (idx : notes_index) (note : Schedule_domain.schedule_
     { rev_by_schedule_id =
         Schedule_id_map.add note.schedule_id (insert_newest_first note prev_rev) idx.rev_by_schedule_id
     ; counts = Schedule_id_map.add note.schedule_id (prev_count + 1) idx.counts
-    ; seen_ids
+    ; by_id
     ; max_numeric_id
     ; rows_end = idx.rows_end
     ; file_snapshot = idx.file_snapshot
@@ -1542,10 +1542,23 @@ let notes_for_mutation config =
   |> Result.map_error (fun msg -> Persistence_failed ("schedule notes load failed: " ^ msg))
 ;;
 
-(* [note_id] stays above both the ledger revision and the highest numeric id
-   already in the log. The ledger lock protects schedule authority and note
-   identity, while the append publishes only to [schedule_notes.jsonl]. *)
-let append_note ?expected_instance_id config ~schedule_id ~author_id ~author_kind ~body ~now =
+type note_submission_id = string
+let note_submission_id_of_string = Random_id.parse_uuid_v7
+
+type note_receipt =
+  | Recorded_note of Schedule_domain.schedule_note * int
+  | Note_submission_conflict
+
+let recorded_count notes_idx schedule_id =
+  match Schedule_id_map.find_opt schedule_id notes_idx.counts with
+  | Some count -> Ok count
+  | None -> Error (Persistence_failed "stored note has no schedule count")
+;;
+
+(* Lookup and append share the existing schedule lock. Replays do not mark
+   a write attempt or notify observers. Only an append takes the write lease. *)
+let with_note_writer ?expected_instance_id config ~schedule_id ~author_id ~author_kind
+      ~body ~now decide =
   with_observed_mutation_core config (fun ~mark_attempted ->
     let* state = load_for_mutation config in
     match find_schedule state ~schedule_id with
@@ -1557,31 +1570,69 @@ let append_note ?expected_instance_id config ~schedule_id ~author_id ~author_kin
         |> Result.map_error (fun message -> Persistence_failed message)
       in
       let* notes_idx = notes_for_mutation config in
-      mark_attempted ();
-      let next_numeric_id = max (state.version + 1) (notes_idx.max_numeric_id + 1) in
-      let note =
-        { Schedule_domain.note_id = string_of_int next_numeric_id
-        ; schedule_id
-        ; author_id
-        ; author_kind
-        ; created_at = now
-        ; body
-        }
-      in
-      let* encoded_line, repaired_note =
-        encode_note_line note
-        |> Result.map_error (fun msg ->
-          Persistence_failed ("schedule note encoding failed: " ^ msg))
-      in
-      publish_under_ledger_lease config (fun () ->
-        let* next_idx =
-          append_encoded_note_under_fence config ~current_index:notes_idx
-            ~note:repaired_note encoded_line
+      let append note_id =
+        mark_attempted ();
+        let note =
+          { Schedule_domain.note_id
+          ; schedule_id
+          ; author_id
+          ; author_kind
+          ; created_at = now
+          ; body
+          }
         in
-        let count =
-          Option.value (Schedule_id_map.find_opt schedule_id next_idx.counts) ~default:0
+        let* encoded_line, repaired_note =
+          encode_note_line note
+          |> Result.map_error (fun msg ->
+            Persistence_failed ("schedule note encoding failed: " ^ msg))
         in
-        Ok (repaired_note, count)))
+        publish_under_ledger_lease config (fun () ->
+          let* next_idx =
+            append_encoded_note_under_fence config ~current_index:notes_idx
+              ~note:repaired_note encoded_line
+          in
+          let* count = recorded_count next_idx schedule_id in
+          Ok (repaired_note, count))
+      in
+      decide ~body ~notes_idx ~version:state.version ~append)
+;;
+
+let append_note ?expected_instance_id config ~schedule_id ~author_id ~author_kind ~body ~now =
+  with_note_writer ?expected_instance_id config ~schedule_id ~author_id ~author_kind ~body ~now
+    (fun ~body:_ ~notes_idx ~version ~append ->
+      (* Independent appends keep their monotonically allocated numeric ids. *)
+      append (string_of_int (max version notes_idx.max_numeric_id + 1)))
+;;
+
+(* A note cannot be edited or detached from its schedule. Its own immutable
+   row can answer a retry. A new definition still has to pass the instance
+   check above. Do not expose the caller's submission id to other readers. *)
+let submit_note ~expected_instance_id ~submission_id config ~schedule_id ~author_id
+      ~author_kind ~body ~now =
+  let recorded (note, count) = Recorded_note (note, count) in
+  match submission_id with
+  | None ->
+    append_note ~expected_instance_id config ~schedule_id ~author_id ~author_kind ~body ~now
+    |> Result.map recorded
+  | Some id ->
+    let note_id =
+      `List [ `String (Schedule_domain.actor_kind_to_string author_kind)
+            ; `String author_id; `String id ]
+      |> Yojson.Safe.to_string
+      |> Agent_core_sha256.(fun key -> "note-" ^ to_hex (digest_string key))
+    in
+    with_note_writer ~expected_instance_id config ~schedule_id ~author_id ~author_kind ~body ~now
+      (fun ~body ~notes_idx ~version:_ ~append ->
+        match Note_id_map.find_opt note_id notes_idx.by_id with
+        | None -> Result.map recorded (append note_id)
+        | Some note ->
+          if String.equal note.schedule_id schedule_id
+             && String.equal note.author_id author_id && note.author_kind = author_kind
+             && String.equal note.body body
+          then
+            let* count = recorded_count notes_idx schedule_id in
+            Ok (Recorded_note (note, count))
+          else Ok Note_submission_conflict)
 ;;
 
 let is_due_wake_candidate (request : schedule_request) =

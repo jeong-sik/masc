@@ -2,6 +2,8 @@ import { standardFrets } from '../studio-sheet.mjs'
 import { checkTuning } from './ascii-tab-values.mjs'
 import { attr, child, children, field, integer, one, property, setProperty, textOf } from './gp-tree.mjs'
 
+export const minStrings = 3, maxStrings = 10
+
 export function selectedStaff(score, { track, staff }) {
   integer(track, 0, score.tracks.length - 1, '트랙')
   const staves = score.tracks[track].staves
@@ -69,8 +71,8 @@ export function changedInstrument(current, { tuning, capo, keep, frets = current
   if (keep !== 'pitch' && keep !== 'frets') throw new Error('실음과 운지 중 무엇을 유지할지 고르세요.')
   integer(frets, 1, 127, '마지막 프렛')
   integer(capo, 0, frets, '카포')
-  if (!Array.isArray(tuning) || tuning.length < 3 || tuning.length > 10)
-    throw new Error('1번 줄부터 개방현을 3~10개 지정하세요.')
+  if (!Array.isArray(tuning) || tuning.length < minStrings || tuning.length > maxStrings)
+    throw new Error('1번 줄부터 개방현을 ' + minStrings + '~' + maxStrings + '개 지정하세요.')
   checkTuning(tuning.map(() => ''), tuning, capo)
   const renamed = label !== (current.label ?? '')
   if (renamed && (typeof label !== 'string' || /[\p{Cc}\p{Cs}\u2028\u2029\ufffe\uffff]/u.test(label) || label && !label.trim()))

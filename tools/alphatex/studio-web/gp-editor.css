@@ -135,6 +135,10 @@
 .ms-gp-main fieldset :is(input,select,textarea) { width:100%; min-width:0 }
 .ms-gp-main textarea { font:inherit; color:var(--fg-1); background:var(--bg-0); resize:vertical }
 .ms-gp-main fieldset input[type=checkbox] { width:16px; min-height:16px; accent-color:var(--brass-1); justify-self:end }
+.ms-gp-tuning { display:grid; width:100%; min-width:0; gap:6px }
+.ms-gp-tuning > div { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto; gap:6px }
+.ms-gp-main fieldset .ms-gp-tuning label { grid-template-columns:max-content minmax(0,1fr) }
+.ms-gp-tuning [hidden] { display:none }
 .ms-gp-stylesheet > summary { cursor:pointer; color:var(--fg-1); padding:8px 0 }
 .ms-gp-stylesheet > fieldset { margin-block:6px }
 .ms-gp-stylesheet label.is-changed { color:var(--brass-1); border-inline-start:2px solid currentColor; padding-inline-start:6px }

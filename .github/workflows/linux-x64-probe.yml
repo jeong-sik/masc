@@ -62,7 +62,7 @@ jobs:
     env:
       CANDIDATE: ${{ inputs.candidate_sha }}
       FEATURE: ${{ inputs.target }}
-      BASE: 637c198476cb45048dc790ab52ac981be31e737a
+      BASE: ${{ inputs.target == 'radio-inbox' && '90fe806affcade915c100a0b9dff156b765c0d6e' || '637c198476cb45048dc790ab52ac981be31e737a' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,7 +122,11 @@ jobs:
             files=()
             for source in "${changed[@]}"; do if [[ -f "$source" ]]; then files+=("$source"); fi; done
             "$RUNNER_TEMP/analysis/bin/ruff" check --output-format json "${files[@]}" > "$out/$name-ruff.json" || test "$?" -eq 1
-            "$RUNNER_TEMP/analysis/bin/pyright" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
+            # The worker and its standalone tests use flat imports relative
+            # to addons/radio, addons/tests and their common parent.
+            config="$RUNNER_TEMP/$name-pyrightconfig.json"
+            jq -n --arg root "$PWD" '{executionEnvironments:[{root:$root,extraPaths:[($root+"/addons/radio"),($root+"/addons/tests"),($root+"/addons")]}]}' > "$config"
+            "$RUNNER_TEMP/analysis/bin/pyright" --project "$config" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
           done
           cd "$out"
           python3 - <<'PY'
@@ -132,11 +136,15 @@ jobs:
               if tool=='ruff':
                   return collections.Counter((row['filename'].split('/')[-1],row['code'],row['message']) for row in raw)
               return collections.Counter((row['file'].split('/')[-1],row.get('rule'),row['message']) for row in raw['generalDiagnostics'])
+          findings = 0
           for tool in ['ruff','pyright']:
               before,after=issues('before',tool),issues('after',tool)
               delta=after-before
+              findings += delta.total()
               print(tool, before.total(), after.total(), 'new:',delta.total())
               for issue in delta: print(str(issue)[:240])
+          if findings:
+              raise SystemExit(f"{findings} new diagnostics in changed Python files")
           PY
       - name: Keep views and measurements even if a scenario failed
         if: ${{ !cancelled() }}

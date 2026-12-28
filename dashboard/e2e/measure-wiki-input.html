@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Wiki edit measurement</title></head>
+<body><div id="app"></div>
+<script type="module">
+import '../src/styles/tokens.generated.css'
+import '../src/styles/base.css'
+import '../src/styles/primitives.css'
+import '../src/workspaces/knowledge/knowledge.css'
+import '../src/workspaces/knowledge/wiki-editor.css'
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { html } from '../src/lib/html.ts'
+import { WikiConflict } from '../src/workspaces/knowledge/wiki-conflict.ts'
+import { prepareWikiSave } from '../src/workspaces/knowledge/wiki-save.ts'
+import { MarkdownContent } from '../src/components/common/markdown-renderer.ts'
+
+// Render the product comparison with a controlled editor immediately below it.
+// The driver supplies the two documents. No network calls or server are timed.
+const query = new URL(location.href).searchParams
+const mode = query.get('mode')
+const atEnd = query.get('position') === 'end'
+if (query.get('hide') === '1') {
+  const style = document.createElement('style')
+  style.textContent = '.kn-diff-box pre { display: none }'
+  document.head.appendChild(style)
+}
+const paragraph = i => i + '. 함께 작성하는 창고 점검 기록입니다.\n'
+const paragraphs = Array.from({ length: 1200 }, (_, i) => {
+  if (mode === 'headings' && i % 30 === 10) return '## 확인할 항목\n'
+  if (mode === 'headings' && i % 30 === 11) return '\n'
+  return paragraph(i)
+})
+const reference = mode === 'short' ? '처음 문단'
+  : mode === 'terminal-lf' ? '마지막 줄\n'
+  : mode === 'one-paragraph' ? paragraphs.join('').replaceAll('\n', ' ')
+  : mode === 'split' ? '서버의 한 줄'
+  : paragraphs.join('')
+const initial = mode === 'split' ? '첫 줄\n둘째 줄'
+  : mode === 'server-multiline' ? '초안은 한 줄'
+  : mode === 'moved' ? [...paragraphs.slice(40), ...paragraphs.slice(0, 40)].join('')
+  : mode === 'separate' || mode === 'headings' ? reference.replaceAll('창고 점검', '재고 정리') : reference
+const state = {
+  slug: 'notes', title: '점검', summary: '요약', tags: 'shared', note: '', source: 'OBSERVATION', body: initial,
+  changed: true, base: { kind: 'saved', revision: 8, sha256: 'prior' },
+  casConflict: {
+    slug: 'notes', sha256: 'other', detail: { bodyMarkdown: reference },
+    title: '점검', summary: '요약', tags: ['shared'], revision: 9, source: 'OBSERVATION',
+  },
+}
+window.receipt = { lines: initial.split('\n').length, bytes: new TextEncoder().encode(initial).length, series: [] }
+function Frame() {
+  const [draft, setDraft] = useState(state)
+  const [previewBody, setPreviewBody] = useState(draft.body)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPreviewBody(draft.body)
+      window.receipt.series.push(draft.body.length - initial.length)
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [draft.body])
+  const save = page => {
+    const result = prepareWikiSave(draft, { revision: page.revision, sha256: page.sha256 })
+    if (result.kind !== 'ready') throw new Error('missing submitted draft')
+    const { input } = result
+    window.receipt.submission = {
+      matched: input.body === document.querySelector('textarea').value
+        && input.body === (atEnd ? initial + 'abcdefgh' : 'abcdefgh' + initial),
+      version: input.expectedRevision, hash: input.expectedSha256,
+    }
+  }
+  return html`<main className="kn-detail-pad">
+    <${WikiConflict} draft=${draft} busy=${false} onRetry=${save} openPage=${{ label: '다시 읽기', open: () => {} }}/>
+    <div className="kn-editor-workspace kn-editor-workspace--split">
+      <div className="kn-editor-dropzone">
+        <textarea className="kn-textarea kn-textarea--editor" aria-label="본문" value=${draft.body}
+          onInput=${event => setDraft({ ...draft, body: event.currentTarget.value })} />
+      </div>
+      <article className="kn-md-panel kn-editor-preview-pane">
+        <div className="kn-editor-preview-head"><span>실시간 미리보기</span><span>${draft.body.length}자</span></div>
+        <${MarkdownContent} text=${previewBody} document />
+      </article>
+    </div>
+  </main>`
+}
+createRoot(document.getElementById('app')).render(html`<${Frame} />`)
+</script></body></html>

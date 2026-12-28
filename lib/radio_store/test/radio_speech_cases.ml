@@ -6,7 +6,9 @@ module Clock = Radio_store.Clock
 module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
 module Exchange = Radio_recap_cases
+module Piece = Radio_store.Piece
 module Programme = Radio_store.Script_programme
+module Requests = Radio_store.Requests
 module Script = Radio_store.Script
 module Speech = Radio_store.Speech
 module Studio = Radio_store.Studio
@@ -67,8 +69,12 @@ let receive ?recorded ?(writes = false) db ~at proposal consume =
                     inputs = { current; usable = current; refusal = Fun.const None };
                     retire = (fun _ _ _ -> Ok ()) };
         outputs = []; limits = false; follow;
-        origin = (fun _ -> Alcotest.fail "no song credit");
-        music = (fun _ ~reserve:_ ~planned:_ -> Alcotest.fail "no song reservation") } in
+        origin = Radio_release_cases.origin reading;
+        music = (fun song ~reserve ~planned ->
+          let selected = require "no selection in the plan" plan.selected in
+          Alcotest.(check bool) "reserve the selected recording" true
+            (reserve && not planned && Copy.matches selected song.recording);
+          Ok ()) } in
     let* intake = Speech.receive writer ctx ~checks ~actor:(Some host) ~desk ~installation:Draft.installation
         ~mark_effect ~fits:(Fun.const true) ~recorded proposal in
     consume ~mark_effect intake in
@@ -80,18 +86,20 @@ let record ~mark_effect:_ = function
   | Speech.Record plan -> Ok plan
   | Preview _ | Immediate _ | Filed _ | Repeated _ -> Alcotest.fail "expected a recording request"
 
+let booth order : Studio.booth = {
+  prepare = false; lines = { outputs = [Signal.cue]; returns = Fun.const None };
+  on_duty = (fun _ -> Alcotest.fail "the shared line must wait for playout");
+  ready = Fun.const true; tick = 1.; order;
+}
+
+let recording turn : Radio_store.Script_release.recording =
+  let line = require "missing speech" (Speech.planned turn).speech in
+  { speaker = host; words = line.words; file = String.make 64 'e' ^ ".mp3"; seconds = 2. }
+
 let publish ~at ~twice ~mark_effect = function
   | Speech.Immediate turn ->
-    let plan = Speech.planned turn in
-    let line = require "missing speech" plan.speech in
-    let audio : Radio_store.Script_release.recording = {
-      speaker = host; words = line.words; file = String.make 64 'e' ^ ".mp3"; seconds = 2.
-    } in
-    let booth : Studio.booth = {
-      prepare = false; lines = { outputs = [Signal.cue]; returns = Fun.const None };
-      on_duty = (fun _ -> Alcotest.fail "the shared line must wait for playout");
-      ready = Fun.const true; tick = 1.; order = (fun voice -> Ok (at, [voice]));
-    } in
+    let audio = recording turn in
+    let booth = booth (fun voice -> Ok (at, [voice])) in
     let finish (queued : Studio.queued) =
       let voice = require "missing queued question" queued.voice in
       let ask = require "missing guest invitation" queued.ask in
@@ -147,6 +155,84 @@ let during_recording db =
     (Radio_release_cases.ids db "SELECT id FROM signals");
   Alcotest.(check (list string)) "no editorial drafts" []
     (Radio_release_cases.ids db "SELECT script_id FROM radio_scripts")
+
+type running_order = Displaced | Missing | On_time
+
+let extra = "intervening-piece"
+let intros db = Radio_release_cases.ids db "SELECT track_segment_id FROM track_intros"
+
+let insert_extra db (ctx : Clock.context) =
+  let programme = require "no show" ctx.programme in
+  Exchange.voice ~programme db ~thread ~panel:false extra 111.
+
+(* Both clips are already linked in this transaction. Move an unrelated
+   second of audio from after the song to between the two clips. *)
+let requested_order db ~ending ~track order =
+  let piece id = require "missing queued piece" (ok (Piece.find db id)) in
+  let reads = ref 0 in
+  let current (voice : Piece.kept) =
+    incr reads;
+    let song = match intros db with
+      | [id] -> piece id
+      | [] | _ :: _ :: _ -> Alcotest.fail "expected one linked recording" in
+    let time = ending -. voice.duration -. song.duration in
+    Alcotest.(check (option string)) "the requested track" (Some track) song.track;
+    Alcotest.(check bool) "request linked before placement" true
+      (ok (Requests.carried db ~channel:"main" ~piece:song.piece.pc_id ~songs_only:true));
+    let rest = piece extra in
+    let items = match order with
+      | Displaced -> [voice; rest; song]
+      | Missing -> [voice; rest]
+      | On_time -> [voice; song; rest] in
+    Ok (time, items) in
+  booth current, (fun () -> Alcotest.(check int) "one order for both pieces" 1 !reads)
+
+let play_request db order =
+  air db first 1 100.;
+  let track = "apple:1220001003" in
+  let selected = Radio_curation_cases.register db track 30 in
+  let request = match write db (fun writer ->
+      Requests.add writer ~channel:"main" ~listener:"listener" ~query:"Catalogue entry"
+        ~note:"" ~song:track ~accepting:true ~at:110. ()) with
+    | Requests.Added item -> item.id
+    | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed | Requests.Full ->
+      Alcotest.fail "missing song request" in
+  let intro = accepted (Speech.request Play (`Assoc [
+    "track_id", `String track; "request_id", `String request;
+    "intro", `String "For our listener, {song}."; "delivery", `String "ad_lib";
+    "consent", `Bool true ])) in
+  let ctx = Radio_assignment_cases.context db station now in
+  insert_extra db ctx;
+  let ending = require "no handover" (Clock.programme_end ctx) in
+  let runtime, observed = requested_order db ~ending ~track order in
+  let ready = accepted (receive db ~at:now intro record) in
+  let admit ~mark_effect = function
+    | Speech.Immediate turn ->
+      let finish (queued : Studio.queued) =
+        let voice = require "missing introduction" queued.voice in
+        let song = require "missing requested recording" queued.song in
+        Ok (voice.piece.pc_id, song.piece.pc_id) in
+      Studio.direct turn runtime ~audio:(Some (recording turn)) ~mark_effect ~finish
+    | Preview _ | Record _ | Filed _ | Repeated _ -> Alcotest.fail "expected immediate playback" in
+  let result = receive ~recorded:ready ~writes:(order = On_time) db ~at:(now +. 1.) intro admit in
+  observed ();
+  let waiting () = List.map (fun (r : Requests.kept) -> r.id) (ok (Requests.unanswered db ())) in
+  let check_ids = Alcotest.(check (list string)) in
+  match order with
+  | On_time ->
+    let voice, song = accepted result in
+    check_ids "only the attached track answers this listener" [song] (intros db);
+    check_ids "the request has a reply" [] (waiting ());
+    let carries piece = ok (Requests.carried db ~channel:"main" ~piece ~songs_only:false) in
+    Alcotest.(check bool) "the song answers the request" true (carries song);
+    Alcotest.(check bool) "the introduction is not the requested song" false (carries voice)
+  | Missing | Displaced ->
+    refused "no_airtime" result;
+    check_ids "only the old entry remains" [extra] (queued db);
+    check_ids "rolled back the pair" [] (intros db);
+    check_ids "the listener still awaits that song" [request] (waiting ());
+    check_ids "the same selection is pending" [Radio_station.Track.to_string selected.id]
+      (ok (Requests.pending_tracks db ~channel:"main"))
 
 let submit db =
   air db first 1 100.;

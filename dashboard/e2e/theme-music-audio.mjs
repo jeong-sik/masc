@@ -8,10 +8,11 @@ const bytesPerFrame = 4
 const leadBytes = 44
 
 async function save(page, wave, extension) {
-  const pending = page.waitForEvent('download', { timeout: 30000 })
-  await wave('run').click()
   try {
-    const file = await pending
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 30000 }),
+      wave('run').click(),
+    ])
     assert(file.suggestedFilename().endsWith('.' + extension))
     assert.equal(await file.failure(), null)
     return await readFile(await file.path())
@@ -84,6 +85,9 @@ export async function checkAudioFiles(page, app, wave, gp, mixed, directory) {
   await wave('level').selectOption('rms')
   await wave('rmsDb').fill('-36')
   await app.locator('.ms-wave-export').screenshot({ path: join(directory, 'desktop-gp-stems.png') })
+  // A pointer press commits the edited level before the button receives a click.
+  assert(await wave('rmsDb').evaluate(input => input === input.ownerDocument.activeElement),
+    'Activate ZIP directly from the edited level without an intermediate blur')
   const archive = unzipSync(new Uint8Array(await save(page, wave, 'zip')))
   const names = Object.keys(archive).sort()
   assert.equal(names.length, 2)

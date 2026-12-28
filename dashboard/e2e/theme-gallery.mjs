@@ -11,7 +11,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
-import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
+import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion, followGlassLink } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
@@ -50,7 +50,7 @@ const errors = []
 
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
-  await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+  return page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
 }
 
 // The app marks the shell on window blur. Clearing an animation on blur and
@@ -154,6 +154,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     deviceScaleFactor,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   let crashed = false
+  let closing = false
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
@@ -169,7 +170,13 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
-    page.once('crash', () => { crashed = true })
+    page.once('crash', () => {
+      crashed = true
+      errors.push(label + ' crashed at ' + new Date().toISOString())
+    })
+    page.once('close', () => {
+      if (!closing) errors.push(label + ' closed before teardown at ' + new Date().toISOString())
+    })
     page.on('pageerror', error => {
       console.error('Page error', label, error.message)
       errors.push(label + ': ' + error)
@@ -200,8 +207,9 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
       await dialog.waitFor({ state: 'detached' })
       assert(await trigger.evaluate(button => document.activeElement === button), 'Restore focus')
     }
-    const visit = async (path, selector) => {
-      await page.evaluate(address => { location.hash = address }, path)
+    const visit = async (path, selector, follow) => {
+      if (follow) await follow(page, path)
+      else await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
@@ -310,15 +318,15 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {
-      for (const [path, selector, id] of [
+      for (const [path, selector, id, follow] of [
         [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
         [ROUTE.knowledgeBoard, boardArticleSelector, 'glass'],
-        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
+        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop', followGlassLink],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
         [ROUTE.accountProfile, '[data-testid=account-sessions-panel] [data-session-id]', 'glass'],
       ]) {
-        await visit(path, selector)
+        await visit(path, selector, follow)
         const draft = page.locator('.kp-composer textarea.kp-textarea')
         if (path === ROUTE.keepers) await draft.fill('어제 메모부터 보여줘')
         await choose(id)
@@ -358,6 +366,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     }
     throw error
   } finally {
+    closing = true
     await context.close()
   }
 }

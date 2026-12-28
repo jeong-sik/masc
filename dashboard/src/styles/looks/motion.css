@@ -60,10 +60,11 @@
   }
 }
 
+/* Open the cut edges inside the mark. Turning it edge-on projects the
+   clipped gradient onto a line each time a workspace becomes active. */
 @keyframes dl-facet {
-  from { transform: perspective(5rem) rotateY(-90deg); }
-  50% { transform: perspective(5rem) rotateY(25deg); filter: brightness(1.6); }
-  to { transform: perspective(5rem) rotateY(0); }
+  from { clip-path: polygon(50% 33%, 75% 42%, 75% 58%, 50% 67%, 25% 58%, 25% 42%); opacity: .45; }
+  55% { clip-path: polygon(50% 0, 100% 12%, 100% 67%, 50% 100%, 0 88%, 0 33%); opacity: 1; }
 }
 
 @keyframes dl-wax {

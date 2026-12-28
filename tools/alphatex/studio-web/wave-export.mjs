@@ -130,10 +130,17 @@ export function openWaveExport(host, { bridge, title, tracks, ranges, performanc
     }
   }
 
-  for (const field of fields) field.onchange = () => {
-    if (current || disposed) return
-    describe(field)
-    status('')
+  for (const field of fields) {
+    // Committing the number on blur may happen between pressing and releasing
+    // Export. Editing it changes no other controls. Leave the pressed button
+    // intact and let read() validate the current value on activation.
+    const editsLevel = field === ui.rmsDb
+    field.addEventListener(editsLevel ? 'input' : 'change', () => {
+      if (current || disposed) return
+      if (editsLevel) field.removeAttribute('aria-invalid')
+      else describe(field)
+      status('')
+    })
   }
   ui.run.onclick = render
   ui.cancel.onclick = cancel

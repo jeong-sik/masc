@@ -1,16 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { previewSurface } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
+import { watchScoreWidth } from '../../../../tools/alphatex/studio-web/score-width.mjs'
 
 afterEach(() => {
   vi.unstubAllGlobals()
   document.body.replaceChildren()
 })
 
-function preview() {
+function scrollport() {
   const host = document.createElement('section')
   document.body.append(host)
-  let width = 380
+  let width = 380, height = 640
   Object.defineProperty(host, 'clientWidth', { get: () => width })
+  Object.defineProperty(host, 'clientHeight', { get: () => height })
   const frames = new Map()
   let serial = 0
   let notify
@@ -25,6 +27,21 @@ function preview() {
     return id
   })
   vi.stubGlobal('cancelAnimationFrame', id => frames.delete(id))
+  function resize(next, tall = height) {
+    width = next
+    height = tall
+    notify()
+  }
+  function advance() {
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const callback of pending) callback()
+  }
+  return { host, frames, resize, advance }
+}
+
+function preview() {
+  const { host, frames, resize, advance } = scrollport()
   const draw = vi.fn(node => {
     node.replaceChildren()
     return new Map([[0, { x: 0, y: 0, w: node.clientWidth, h: 60 }]])
@@ -38,14 +55,30 @@ function preview() {
   return {
     host, surface, draw, frames,
     marker: () => host.querySelector('.ms-gp-selected-bar'),
-    resize(next) { width = next; notify() },
-    advance() {
-      const pending = [...frames.values()]
-      frames.clear()
-      for (const callback of pending) callback()
-    },
+    resize, advance,
   }
 }
+
+it('uses the final height when the width returns to its painted size before the next frame', () => {
+  const p = scrollport()
+  const paint = vi.fn()
+  const place = vi.fn(() => p.host.clientHeight)
+  const stop = watchScoreWidth(p.host, () => 380, paint, place)
+  p.resize(365, 510)
+  p.resize(380, 480)
+  expect(place).not.toHaveBeenCalled()
+  p.advance()
+  expect(paint).not.toHaveBeenCalled()
+  expect(place).toHaveBeenCalledOnce()
+  expect(place).toHaveReturnedWith(480)
+  p.resize(380, 480)
+  expect(p.frames.size).toBe(0)
+  p.resize(375, 460)
+  p.advance()
+  expect(paint).toHaveBeenCalledOnce()
+  expect(place).toHaveBeenCalledOnce()
+  stop()
+})
 
 it('updates the selected bar once at the final width, outside resize delivery', () => {
   const p = preview()

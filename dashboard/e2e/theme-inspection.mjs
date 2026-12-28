@@ -83,6 +83,35 @@ export async function setContrast(page, contrast) {
   }
 }
 
+// A restored preference can arrive before the first frame using it. Test
+// the control in that document without letting a locator scroll it into view.
+export async function checkRestoredPicture(button, picture) {
+  const page = button.page()
+  const control = await button.evaluateHandle(node => {
+    const state = { node, frame: null, visible: document.visibilityState }
+    requestAnimationFrame(time => { state.frame = time })
+    return state
+  })
+  try {
+    console.info('Restoring picture', picture, await control.evaluate(state => state.visible))
+    const ready = await page.waitForFunction(({ control, picture }) => {
+      const { node, frame } = control
+      if (!node.isConnected) throw new Error('Restoring the picture replaced the button')
+      if (frame === null || document.visibilityState !== 'visible') return false
+      if (document.documentElement.dataset.dashboardLook !== picture) return false
+      const stage = getComputedStyle(document.querySelector('.ap-stage'), '::before')
+      if (stage.display === 'none' || stage.backgroundImage === 'none') return false
+      const rect = node.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return node.contains(hit) && !node.disabled && { frame, width: innerWidth, picture }
+    }, { control, picture })
+    console.info('Restored picture and reachable control', await ready.jsonValue())
+    await ready.dispose()
+  } finally {
+    await control.dispose()
+  }
+}
+
 // Replacing a transition cancels its finished promise. Read the frame
 // after all current transitions on the sampled nodes have settled.
 export async function waitForColours(target) {

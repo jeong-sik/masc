@@ -633,6 +633,16 @@ let test_wave4_layer3_wire_codecs () =
   in
   Alcotest.(check string) "loaded access" "read_write"
     (Wire_skills.skill_access_to_string loaded.access);
+  let read status reference =
+    Wire_skills.decode_skill_editor_loaded
+      (`Assoc [ "status", `String status; "reference", reference;
+                "snapshot_revision", `String "snap-1"; "source_text", `String "draft";
+                "access", `String "read_write" ])
+  in
+  Alcotest.(check bool) "an error cannot supply writable text" true
+    (Result.is_error (read "failed" loaded.reference_json));
+  Alcotest.(check bool) "an unversioned read cannot supply writable text" true
+    (Result.is_error (read "ready" (`Assoc [ "identity", `Assoc [] ])));
   let prev =
     expect_ok "decode_skill_editor_preview"
       (Wire_skills.decode_skill_editor_preview
@@ -641,13 +651,73 @@ let test_wave4_layer3_wire_codecs () =
   in
   Alcotest.(check string) "the preview names the skill it checked"
     loaded.reference prev.checked;
-  let outcome =
-    expect_ok "decode_skill_editor_outcome"
-      (Wire_skills.decode_skill_editor_outcome
-         (parse_json
-            {|{"status":"deleted_and_published","snapshot_revision":"snap-2","recovery_id":"rec-1","audit_status":"audit_call_returned"}|}))
+  let deleted =
+    parse_json
+      {|{"status":"deleted_and_published","reference":{"identity":{"source_id":"workspace","package_id":"demo","name":"demo"},"content_revision":"rev-1"},"snapshot_revision":"snap-2","recovery_id":"rec-1","audit_status":"audit_call_returned"}|}
   in
-  Alcotest.(check string) "outcome status" "deleted_and_published" outcome.status;
+  let decode request json = Wire_skills.decode_skill_editor_outcome ~request json in
+  let removal = Wire_skills.Delete_skill loaded.reference_json in
+  let update = Wire_skills.Save_skill loaded.reference_json in
+  let creation = Wire_skills.Create_skill { source_id = "workspace"; package_id = "demo" } in
+  let outcome = expect_ok "decode deleted" (decode removal deleted) in
+  Alcotest.(check bool) "delete status and recovery location" true
+    (outcome.status = Wire_skills.Skill_deleted_published && outcome.recovery_id = Some "rec-1");
+  let document ?(source = "workspace") ?(revision = "rev-2") ?(previous = "rev-1") status =
+    let identity =
+      `Assoc [ "source_id", `String source; "package_id", `String "demo"; "name", `String "demo" ]
+    in
+    let reference = `Assoc [ "identity", identity; "content_revision", `String revision ] in
+    let fields =
+      match status with
+      | "saved_and_published" | "saved_but_unpublished" ->
+          [ "previous_content_revision", `String previous;
+            "previous_body_root", `String "workspace";
+            "previous_body_path", `String (".masc/skill-history/" ^ previous ^ ".md") ]
+      | _ -> []
+    in
+    `Assoc ([ "status", `String status; "snapshot_revision", `String "snap-2";
+               "reason", `String "catalog unavailable";
+               "preview", `Assoc [ "reference", reference ] ] @ fields)
+  in
+  let unchanged = expect_ok "unchanged" (decode update (document ~revision:"rev-1" "unchanged")) in
+  Alcotest.(check bool) "same source and revision" true (unchanged.status = Wire_skills.Skill_unchanged);
+  let applied = expect_ok "applied" (decode update (document "saved_and_published")) in
+  let unpublished = expect_ok "not live" (decode update (document "saved_but_unpublished")) in
+  (match applied.status, unpublished.status with
+   | Skill_saved_published applied_change, Skill_saved_unpublished pending ->
+       Alcotest.(check bool) "both recover the overwritten document" true
+         (applied_change = pending &&
+          Wire_skills.history_for_reference ~stale:true applied.status loaded.reference_json =
+          Some applied_change.history)
+   | _ -> Alcotest.fail "the write result lost the publication distinction");
+  let failure code previous =
+    Wire_skills.decode_skill_save_failure ~requested:loaded.reference_json
+      (`Assoc [ "ok", `Bool false; "code", `String code;
+                "previous_content_revision", `String previous;
+                "previous_body_root", `String "source";
+                "previous_body_path", `String (".masc-skill-history/" ^ previous ^ ".md") ])
+  in
+  let unknown = expect_ok "previous text survived" (failure "write_failed" "rev-1") in
+  Alcotest.(check bool) "a failed replacement only confirms the archive" true
+    (match unknown.status with
+     | Skill_save_unconfirmed { root = Source_root; previous; _ } ->
+         String.equal previous.content_revision "rev-1" && Option.is_none unknown.snapshot_revision
+     | _ -> false);
+  Alcotest.(check bool) "another error or file cannot supply recovery metadata" true
+    (Result.is_error (failure "write_failed" "rev-other") &&
+     Result.is_error (failure "previous_body_not_saved" "rev-1"));
+  List.iter
+    (fun (request, reply) ->
+      Alcotest.(check bool) "no confirmation for another action, source or revision" true
+        (Result.is_error (decode request reply)))
+    [ update, deleted; creation, deleted; removal, document "created_and_published";
+      update, document "created_and_published"; creation, document "saved_and_published";
+      creation, document ~source:"elsewhere" "created_and_published";
+      update, document "saved"; update, document "unchanged";
+      update, document ~revision:"rev-1" "saved_and_published";
+      update, document ~revision:"rev-1" "saved_but_unpublished";
+      update, document ~source:"elsewhere" "saved_and_published";
+      update, document ~previous:"rev-9" "saved_but_unpublished" ];
   let refresh =
     expect_ok "decode_skill_refresh_receipt"
       (Wire_skills.decode_skill_refresh_receipt

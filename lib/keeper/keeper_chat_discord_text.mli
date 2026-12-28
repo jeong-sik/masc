@@ -4,8 +4,9 @@
     The tool trail block rides whole on the reply, and the text gives way to
     it: a live draft cuts its text short, and a final reply splits only its
     text. A split that ran through the trail's fence started the next message
-    with half a row and an unopened fence (#57193). Every cut lands on a
-    codepoint boundary, so each body is valid UTF-8 for Discord. *)
+    with half a row and an unopened fence (#57193). A preview keeps only
+    whole graphemes. A final answer splits a grapheme only if it could
+    not fit by itself in a message. *)
 
 val live : Keeper_chat_reply_draft.t -> trail:string option -> string * bool
 (** The body of a live draft, and whether a reader sees words of the reply in

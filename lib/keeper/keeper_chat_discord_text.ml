@@ -29,12 +29,12 @@ let live draft ~trail =
   in
   match trail with
   | None ->
-    let text = String_util.utf8_char_prefix ~max_chars:limit text in
+    let text = Discord_wire.Text.prefix ~limit text in
     text, has_words text
   | Some block ->
     let block = Observability_redact.redact_text block in
     let room = limit - String_util.utf8_length block - 1 in
-    (match String_util.utf8_char_prefix ~max_chars:room text with
+    (match Discord_wire.Text.prefix ~limit:room text with
      | "" -> block, false
      | text -> text ^ "\n" ^ block, has_words text)
 ;;

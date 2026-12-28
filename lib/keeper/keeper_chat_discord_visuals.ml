@@ -122,7 +122,7 @@ let render ~target ~filenames ~available_bytes source =
           | Complete_text -> plan.next_chart | Table_in_upload _ -> plan.next_table in
         let filename, next = next_name plan.names ~start ~prefix ~extension in
         let description =
-          String_util.utf8_char_prefix ~max_chars:Rest.upload_description_limit summary in
+          Discord_wire.Text.prefix ~limit:Rest.upload_description_limit summary in
         let standalone upload =
           match target with
           | One_message -> true

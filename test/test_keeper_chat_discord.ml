@@ -144,6 +144,29 @@ let test_live_draft_shortens_text_for_the_trail () =
   check string "a draft without text shows the trail" block
     (fst (Text.live Draft.empty ~trail))
 
+let test_draft_and_posts_keep_whole_graphemes () =
+  let limit = Discord_rest_client.message_content_limit in
+  let leading n = String.concat "" (List.init (n - 1) (fun _ -> "가")) in
+  let remaining = "👩\u{200d}💻 done " in
+  let before = leading limit in
+  let text = before ^ remaining in
+  check string "unfinished emoji is absent from the preview" before (live_content text);
+  let sent = ref [] in
+  let post ~content = sent := content :: !sent; Ok () in
+  check bool "send the whole answer" true (Result.is_ok (Text.send_chunks ~post text));
+  check (list string) "the next post starts with the intact emoji"
+    [before; remaining] (List.rev !sent);
+  let block = "```\nRead\n```" in
+  let room = limit - String_util.utf8_length block - 1 in
+  let before_trail = leading room in
+  check string "reserve the activity block before cutting" (before_trail ^ "\n" ^ block)
+    (live_content ~trail:block (before_trail ^ remaining));
+  let one_slot = String.make (limit - 2) 'x' in
+  check string "one slot does not show half the first emoji" one_slot
+    (live_content ~trail:one_slot remaining);
+  check (pair (list string) (option string)) "the final activity follows the last chunk"
+    ([before; remaining ^ "\n" ^ block], None) (Text.final_parts ~text ~trail:(Some block))
+
 let test_rich_embeds_of_text_projects_links_and_images () =
   let embeds =
     embeds_of_text
@@ -3464,6 +3487,8 @@ let () =
             test_final_split_keeps_the_trail_whole
         ; test_case "a live draft shortens text for the trail" `Quick
             test_live_draft_shortens_text_for_the_trail
+        ; test_case "draft, activity and posts keep whole graphemes" `Quick
+            test_draft_and_posts_keep_whole_graphemes
         ; test_case "callback once for fallback POST" `Quick
             test_terminal_callback_once_for_fallback_post
         ; test_case "stable prefix across chunk boundaries" `Quick

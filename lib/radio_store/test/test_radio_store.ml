@@ -865,6 +865,14 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "unread invitations", [
+        station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
+        station "the host received the editor's read" Radio_unread_cases.read;
+        station "a withdrawn source stays withdrawn" Radio_unread_cases.withdrawn;
+        station "a refused commit leaves the same recovery available" Radio_unread_cases.failed_commit;
+        case "a fresh connection has no evidence of unread mail" (fun ~state ~file:_ ->
+          let first = using state Radio_unread_cases.delivered in
+          using state (Radio_unread_cases.reopened first)) ];
       "newsroom", [ station "a feed change beyond the first page ends the old edition" Radio_newsroom_cases.wire_pages;
                     station "the fourth item can be picked only while both deadlines hold" Radio_newsroom_cases.wire_pick;
                     case "a calendar receipt arrives after its replacement" test_calendar_receipt;

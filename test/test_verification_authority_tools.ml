@@ -340,7 +340,7 @@ let test_schemas_are_the_descriptor_schemas () =
                  |> member "properties" |> keys |> List.sort String.compare);
               Alcotest.(check (list string))
                 "the carried selection is the descriptor's comment arguments"
-                [ "after_comment_id"; "comment_limit"; "comment_offset"; "comment_tail" ]
+                [ "after_comment_id"; "comment_id"; "comment_limit"; "comment_offset"; "comment_tail" ]
                 (schema.input_schema |> member "properties" |> member "cursor"
                  |> member "properties" |> member "select"
                  |> member "properties" |> keys |> List.sort String.compare);

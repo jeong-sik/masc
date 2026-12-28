@@ -9,11 +9,11 @@ post body and its newest comments (up to 20). The first line gives \
 comment_offset and comment_limit for the preceding page; \
 Repeat toward offset 0 for older comments. The post header marks a post that \
 takes no more comments; for a closed post it also names the successor, if one \
-was given. To read only the comments that came after one you know, such as \
-your own, pass its id as after_comment_id; if none came, the answer is a \
-short page with no comments. comment_tail returns the newest N, read or not. \
+was given. To read one comment from search, send post_id and comment_id. \
+Its position can change when older comments expire. To read only the replies \
+after it, use after_comment_id. comment_tail returns the newest N. \
 If no post_id is visible, call masc_board_list or masc_board_search first; never call this tool with empty arguments. \
-If the post is missing, search by title or topic in the current Board. Use comment_tail by itself, without comment_limit, comment_offset or after_comment_id. A result that repeats an earlier \
+If the post is missing, search by title or topic in the current Board. A result that repeats an earlier \
 result of the same turn byte for byte may arrive as one line, \
 [masc:same-result first_tool_use_id="..." bytes=N sha256=...]: the post and \
 the comments you asked for are the same as in that first result."""
@@ -54,20 +54,16 @@ Zero-based comment offset. Omit it to read the newest comments; pass 0 to \
 read from the oldest. At the comment count: an empty end page; past it: \
 rejected. To read from the end, use comment_tail; the offset is never negative."""
 
-# No machine-readable [default] on comment_offset or comment_limit: both are
-# mutually exclusive with comment_tail and after_comment_id (Board_types
-# request_of_args), so a client that filled a declared default would send a
-# value that conflicts with the argument the caller actually chose. The
-# server applies the default itself (bounded_limit None), and the description
-# keeps it visible. minimum/maximum still mirror Board_types.Limits.
+# A client-supplied offset or limit would conflict with comment_id and
+# comment_tail. Board_types.Comment_page applies defaults after parsing.
 [[params]]
 name = "comment_limit"
 type = "integer"
 minimum = 1
 maximum = 100
 description = """
-Max comments per page: 20 if omitted, at most 100; also bounded by output size.
-Not with comment_tail.
+At most 100 comments per page, 20 by default, subject to output size.
+Omit when sending comment_tail or comment_id.
 """
 
 # maximum mirrors Board_types.Limits.max_comment_page_limit, like comment_limit.
@@ -77,8 +73,7 @@ type = "integer"
 minimum = 0
 maximum = 100
 description = """
-Newest N comments, no post body (0: body only). Not with comment_offset,
-comment_limit, or after_comment_id.
+Send with post_id alone. Returns the newest N comments or just the post body for 0.
 """
 
 # The pattern mirrors Board_types.Comment_id.json_schema_pattern (#29457).
@@ -87,6 +82,15 @@ name = "after_comment_id"
 type = "string"
 pattern = "^c-[0-9a-f]{32}$"
 description = """
-Comments after this ID; empty if none. Allows comment_limit, not
-comment_offset or comment_tail.
+Read comments after this ID. The result is empty if none followed.
+Send with post_id and optionally comment_limit.
+"""
+
+[[params]]
+name = "comment_id"
+type = "string"
+pattern = "^c-[0-9a-f]{32}$"
+description = """
+Read this one comment by its exact ID. Send with post_id alone. A missing
+comment is an error even if another comment now occupies its old position.
 """

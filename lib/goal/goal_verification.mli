@@ -154,6 +154,7 @@ val reopen_goal :
     filesystem write. *)
 
 val mark_proof_pending :
+  ?request_id:string ->
   ?submitted_evidence:Workspace_verification_store.submitted_evidence_item list ->
   Workspace_utils.config ->
   goal_id:string ->
@@ -164,8 +165,9 @@ val mark_proof_pending :
     does not check the phase or establish that earlier originals have ended.
     Persist before invoking a reviewer. The same pending criterion and exact
     submitted evidence return the identical request. Omitted evidence preserves
-    the same criterion's prior snapshot, including after refutation; explicit
-    evidence replaces it. A changed criterion does not inherit omitted evidence.
+    the same criterion's prior collaboration snapshot, including after refutation.
+    Image bodies belong to their original request and require explicit resubmission.
+    Explicit evidence replaces the snapshot. A changed criterion does not inherit omitted evidence.
     Changed evidence, criterion, or refutation creates a new request identity. A proven current criterion refuses
     replacement; a historical proof for another criterion may be superseded. *)
 

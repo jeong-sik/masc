@@ -520,7 +520,7 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
           starts at the post: no start argument, [comment_offset=0], and
           [comment_tail=0], which is the body alone. A read that names where
           in the comments it starts ([comment_tail] of 1 or more,
-          [comment_offset] past 0, [after_comment_id]) names the post in one
+          [comment_offset] past 0, [comment_id], [after_comment_id]) names the post in one
           line: most of those reads come from a reader that read the post
           before. *)
        let intake = Board.comment_intake post in
@@ -543,7 +543,7 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
          match request.Board.Comment_page.start with
          | Board.Comment_page.From_offset 0 | Board.Comment_page.Latest -> full_post ()
          | Board.Comment_page.From_offset _
-         | Board.Comment_page.After_comment _
+         | Board.Comment_page.By_id _
          | Board.Comment_page.Tail ->
            Board_tool_format.format_post_compact ~replies:total ~intake post
        in
@@ -590,15 +590,16 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
                  (Board.Post_id.to_string post.id)
                  total
                  (total - 1))
-        | Board.Comment_page.Comment_not_found { comment_id; total } ->
+        | Board.Comment_page.Comment_not_found { anchor; comment_id; total } ->
           Tool_result.make_err
             ~tool_name
             ~class_:Tool_result.Workflow_rejection
             ~start_time
             (Printf.sprintf
-               "after_comment_id %s names no comment of %s, which has %d comments \
+               "%s %s names no comment of %s, which has %d comments \
                 now. Read the newest comments with comment_tail, or the thread \
                 with comment_offset=0."
+               (Board.Comment_page.anchor_name anchor)
                (Board.Comment_id.to_string comment_id)
                (Board.Post_id.to_string post.id)
                total)

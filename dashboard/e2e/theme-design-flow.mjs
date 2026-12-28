@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { writeFlowExample } from '../fixtures/design-flow/export.ts'
 import { pages } from '../fixtures/design-flow/pages.ts'
 import { designDraftLink } from '../src/routes/paths.ts'
@@ -87,7 +88,17 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   await board.getByLabel('재생 속도').selectOption('2')
   await hit('재생')
   await position(3, 3)
-  await hit('이전 단계')
+  const previous = board.getByRole('button', { name: '이전 단계', exact: true })
+  const bounds = await previous.evaluate(async button => {
+    await document.fonts.ready
+    const { x, y, width, height } = button.getBoundingClientRect()
+    const center = document.elementFromPoint(x + width / 2, y + height / 2)
+    return { viewport: [innerWidth, innerHeight], x, y, width, height, reachable: button.contains(center) }
+  })
+  console.info('Flow previous before scrolling', size, JSON.stringify(bounds))
+  assert(bounds.reachable, 'The previous step must be reachable without scrolling after playback')
+  await previous.click()
+  await position(2, 3)
   await quarter.locator('table').waitFor()
   assert(await inside.locator('input').isChecked())
   assert.equal(await note.inputValue(), comment)
@@ -107,21 +118,23 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   assert.equal(studio.calls.filter(action => action.kind === 'save_flow').length, 1)
 }
 
-/** The portable example is also an artifact of the manual browser run.
- * Load its bytes alone. No MASC fixture APIs should be contacted. */
-export async function checkFlowExample({ page, origin, directory, capture }) {
-  const url = origin + '/wkbl-flow.html'
-  const body = await writeFlowExample(directory)
+/** Open the artifact from disk as documented. A loopback origin would give
+ * the example different browser capabilities from a file opened offline. */
+export async function checkFlowExample({ page, directory, capture }) {
+  const url = pathToFileURL(await writeFlowExample(directory)).href
   const unexpected = []
+  await page.context().setOffline(true)
   await page.route('**/*', route => {
     const request = route.request()
-    if (request.url() === url && request.isNavigationRequest()) {
-      return route.fulfill({ contentType: 'text/html; charset=utf-8', body })
-    }
+    if (request.url() === url && request.isNavigationRequest()) return route.continue()
     unexpected.push(request.url())
     return route.abort()
   })
   await page.goto(url)
+  assert.equal(page.url(), url)
+  console.info('Flow example from disk', await page.evaluate(() => ({
+    protocol: location.protocol, secure: isSecureContext, digest: typeof globalThis.crypto?.subtle?.digest,
+  })))
   const open = label => page.getByLabel('저장한 동작').selectOption({ label })
   const press = name => page.getByRole('button', { name, exact: true }).click()
   const inside = page.frameLocator('iframe')
@@ -136,6 +149,7 @@ export async function checkFlowExample({ page, origin, directory, capture }) {
   await page.getByLabel('재생 속도').selectOption('2')
   await press('재생')
   await inside.getByText('경기 정보를 복사했어요').waitFor()
+  await capture(page, 'wkbl-flow-result')
   const success = await save('wkbl-result.json')
   assert.equal(success.flow.steps.at(-1).to, 2)
   await open('복사 권한이 없을 때 · 1판')

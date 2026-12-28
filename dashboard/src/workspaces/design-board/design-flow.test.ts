@@ -76,6 +76,31 @@ it('records the effect of each press and never follows the link or clicks a form
   expect(clicked).not.toHaveBeenCalled()
 })
 
+it('records and replays a blank id only on the original page after a JSON round trip', () => {
+  function unnamed() {
+    const shown = fixture()
+    const summary = shown.doc.querySelector('summary')
+    if (!summary) throw new Error('Expected the summary')
+    summary.id = '   '
+    return shown
+  }
+  const shown = unnamed()
+  const events: FlowStep[] = []
+  const { result } = renderHook(() => useFlowPlayer(1, events, event => events.push(event)))
+  act(() => result.current.ready(shown))
+  const disclosure = onPage(shown.doc, page).find(one => one.action.kind === 'open')
+  if (!disclosure) throw new Error('Expected the disclosure')
+  act(() => result.current.select(disclosure))
+  const file = readFlowFile(JSON.parse(JSON.stringify({ flow: { ...flow, steps: events }, revision: 1 })))
+  const { doc } = unnamed()
+  const step = file.flow.steps[0]
+  expect(step.target).toEqual({ kind: 'control', index: 0, page })
+  expect(press(doc, 'b'.repeat(64), step).ok).toBe(false)
+  expect(doc.querySelector('details')?.open).toBe(false)
+  expect(press(doc, page, step).ok).toBe(true)
+  expect(doc.querySelector('details')?.open).toBe(true)
+})
+
 it('reaches a requested step in order and resumes only after its destination is ready', () => {
   vi.useFakeTimers()
   const shown = fixture()

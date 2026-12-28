@@ -42,8 +42,9 @@ ${style.source.replace(/<\/style/gi, '<\\/style')}
 <main id="example" class="db-room"></main>
 <script>${script.code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
   await mkdir(directory, { recursive: true })
-  await writeFile(resolve(directory, 'wkbl-flow.html'), page)
-  return page
+  const file = resolve(directory, 'wkbl-flow.html')
+  await writeFile(file, page)
+  return file
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

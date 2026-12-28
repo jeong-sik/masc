@@ -188,7 +188,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
-    if (journey === 'design-example') return await checkFlowExample({ page, origin, directory, capture })
+    if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')

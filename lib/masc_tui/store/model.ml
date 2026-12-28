@@ -147,11 +147,28 @@ type modal_form_field = {
   secret : bool;
 }
 
+type direct_review =
+  | Confirm_readers of Wire_board.Direct.checked
+  | Check_submission of Wire_board.Direct.submission
+
+type direct_status =
+  | Publishing_direct of int
+  | Recovering_direct of int
+  | Unconfirmed_direct of Say.t
+  | Refused_direct of Say.t
+
+type direct_attempt = {
+  submission : Wire_board.Direct.submission;
+  status : direct_status;
+  draft_fields : modal_form_field list;
+  draft_focus : int;
+}
+
 type board_draft =
   | Workspace_post of Drafts.board_attachments
   | Attachment_conflict of Drafts.board_attachments
   | Direct_draft
-  | Direct_review of Wire_board.Direct.checked
+  | Direct_review of direct_review
 
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
@@ -316,6 +333,7 @@ type t = {
   personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
+  direct_attempt : direct_attempt option;
   image_inspector : image_inspector_state option;
   discord_replies : Discord_reply_store.t;
   ask_modal : ask_modal option;
@@ -359,6 +377,24 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             error = None;
           };
     } )
+
+let resume_direct (modal : inline_modal_state) m =
+  match m.direct_attempt with
+  | None -> m, modal
+  | Some { submission; status; draft_fields; draft_focus } ->
+      let modal =
+        { modal with fields = draft_fields; active_field = draft_focus;
+                     board_draft = Direct_review (Check_submission submission) }
+      in
+      let stopped reason =
+        { modal with submitting = false; error = Some (Say.resolve m.lang reason) }
+      in
+      match status with
+      | Publishing_direct submission_id | Recovering_direct submission_id ->
+          m, { modal with submitting = true; submission_id; error = None }
+      | Unconfirmed_direct reason -> m, stopped reason
+      | Refused_direct reason ->
+          { m with direct_attempt = None }, { (stopped reason) with board_draft = Direct_draft }
 
 let equal_breakpoint = Masc_tui_ui.Layout.equal_breakpoint
 let equal_composer_mode = Masc_tui_ui.Composer.equal_mode
@@ -497,6 +533,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     personal_memory = Personal_memory_store.empty;
     palette = { mode = Palette_commands; query = ""; selected = 0 };
     inline_modal = None;
+    direct_attempt = None;
     image_inspector = None;
     discord_replies = Discord_reply_store.empty;
     ask_modal = None;

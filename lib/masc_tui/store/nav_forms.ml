@@ -146,6 +146,11 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Browser_interact_form _ ->
         modal
   in
+  let m, modal =
+    if Nav.equal_inline_action_kind kind Nav.Board_new_post
+    then Model.resume_direct modal m
+    else m, modal
+  in
   let modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal) in
   let return_overlay =
     if Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account) then

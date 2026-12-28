@@ -292,6 +292,9 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       m with
       nav;
       inline_modal;
+      direct_attempt =
+        (if Rbac_policy.can_access_inline_action session Nav.Board_new_post
+         then m.direct_attempt else None);
       ask_modal;
       config;
       infra;
@@ -399,6 +402,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   let personal_keepers = Personal_keepers_store.purge m.personal_keepers in
   {
     m with
+    direct_attempt = None;
     fleet;
     work;
     knowledge;

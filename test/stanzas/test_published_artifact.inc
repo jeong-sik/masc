@@ -27,6 +27,19 @@
  (libraries masc masc.draft_block masc.attachment_store masc.media_format masc.keeper_registry masc.masc_core masc.masc_random_id masc.fs_compat
   alcotest eio eio_main unix yojson zipc))
 
+; Manual Test workflow suite=hwpx_draft_roundtrip. The driver builds the
+; embedded document renderer, so only use it on a disposable hosted runner.
+(executable
+ (name hwpx_draft_roundtrip)
+ (modules hwpx_draft_roundtrip)
+ (libraries masc masc.attachment_store masc.media_format masc.fs_compat
+  masc_process eio eio_main yojson))
+
+(rule
+ (alias runtest-hwpx_draft_roundtrip)
+ (action
+  (run python3 -I -B %{dep:hwpx_draft_roundtrip.py} %{exe:hwpx_draft_roundtrip.exe})))
+
 (test
  (name test_artifact_discussion)
  (modules test_artifact_discussion)

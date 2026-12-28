@@ -481,30 +481,27 @@ let find_input path =
 ;;
 
 let test_image_inputs_preserve_bytes_and_digest () =
-  let dockerfile = find_input "Dockerfile" in
-  let worker_py = find_input "worker.py" in
-  Alcotest.(check bool)
-    "Dockerfile starts without leading newline"
-    true
-    (String.starts_with ~prefix:"# MASC" dockerfile);
-  Alcotest.(check bool)
-    "worker.py starts without leading newline"
-    true
-    (String.starts_with ~prefix:"#!/usr/bin/env" worker_py);
-  Alcotest.(check int) "Dockerfile byte length" 2386 (String.length dockerfile);
+  let paths = [ "Dockerfile"; "worker.py" ] in
+  let embedded =
+    List.map
+      (fun (file : Document_renderer_image.file) -> file.path)
+      Document_renderer_image.image_inputs
+  in
+  Alcotest.(check (list string)) "build context in path order" paths embedded;
+  let original path =
+    let bytes =
+      In_channel.with_open_bin
+        (Filename.concat "../assets/document-renderer" path)
+        In_channel.input_all
+    in
+    Alcotest.(check bool) (path ^ " embedded byte for byte") true
+      (String.equal bytes (find_input path));
+    Printf.sprintf "%s\000%d\000%s" path (String.length bytes) bytes
+  in
+  let expected = List.map original paths |> String.concat "" |> Agent_core_sha256.hex in
   Alcotest.(check string)
-    "Dockerfile sha256"
-    "e521ecb9cb75a8c1ae4eec48b7df9a98dcfe28bcb6ea80b905e7df215eacefff"
-    (Agent_core_sha256.hex dockerfile);
-  Alcotest.(check int) "worker.py byte length" 26491 (String.length worker_py);
-  Alcotest.(check string)
-    "worker.py sha256"
-    "6dda3c0b3825e844da4e86229954de0ff3fe7a9e2a0b2ac2de6fd1929855fb80"
-    (Agent_core_sha256.hex worker_py);
-  Alcotest.(check string)
-    "image digest matches embedded inputs without rebuild"
-    "8094bb91c431a645684279f2afabd410540a7906306a6a777607edd252382cb4"
-    Document_renderer_image.image_digest
+    "renderer image label covers the files from disk"
+    expected Document_renderer_image.image_digest
 ;;
 
 let test_worker_refusal_after_noisy_tool_output () =

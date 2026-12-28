@@ -362,9 +362,19 @@ describe('shell notifications · feeds to badge to panel', () => {
       expect(shellNotifications.value).toEqual([])
       batch(() => { activeWorkspaceId.value = initial; bumpSessionEpoch() })
       addShellNotifications([row])
+      const beforeClick = currentRoute.value.path
+      expect(beforeClick).not.toBe(row.href)
       shown[0]!.onclick?.()
-      expect(currentRoute.value.path).toBe('/pulse')
+      expect(shown[0]!.close).toHaveBeenCalledOnce()
+      expect(currentRoute.value.path).toBe(beforeClick)
       expect(unreadNotificationCount.value).toBe(1)
+
+      // A new notification for that same event belongs to the current visit.
+      expect(showPushNotification(row)).toBe(true)
+      shown[1]!.onclick?.()
+      expect(shown[1]!.close).toHaveBeenCalledOnce()
+      expect(currentRoute.value.path).toBe(row.href)
+      expect(unreadNotificationCount.value).toBe(0)
     } finally {
       stop()
       activeWorkspaceId.value = initial

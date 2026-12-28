@@ -254,6 +254,18 @@ it('tracks the recorded second bar in the editor, including insertion, removal a
   await field('embedded').onclick()
   expect(new Uint8Array(decode.mock.calls[0][0])).toEqual(take)
   expect(panel.dirty()).toBe(false)
+  pick('beat').value = '1'
+  pick('beat').dispatchEvent(new Event('change'))
+  field('here').click()
+  expect(field('bar').valueAsNumber).toBe(1)
+  expect(field('percent').valueAsNumber).toBe(25)
+  field('seconds').value = '0.65'
+  field('apply').form.requestSubmit()
+  expect(attached().points).toEqual([{ tick: 0, seconds: 0 },
+    { tick: 960, seconds: 0.65 }, { tick: bars[1].tick, seconds: 2.5 }])
+  expect(panel.dirty()).toBe(false)
+  field('undo').click()
+  expect(attached().points).toHaveLength(2)
   pick('repeat').click()
   expect(attached().points[1]).toEqual({ tick: bars[1].tick, seconds: 2.5 })
   expect(player.setBackingVolume).toHaveBeenCalledWith(0.65)

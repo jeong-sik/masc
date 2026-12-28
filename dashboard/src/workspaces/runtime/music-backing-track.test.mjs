@@ -129,6 +129,45 @@ it('links only local playback, follows the heard cursor and leaves both MIDI and
   expect(JSON.stringify(remember.mock.calls)).not.toContain('<img src=x>')
 })
 
+it('adds, corrects and removes a point at the transport without replacing the first sync point', async () => {
+  const { ui, field, load, mark, tracks, output, error } = await editor()
+  ui('play').click()
+  decode.mockResolvedValueOnce(audio(2))
+  await load('timing.wav')
+  mark(1, -0.1)
+  output().place(960, 1.2)
+  field('here').click()
+  expect(field('bar').valueAsNumber).toBe(1)
+  expect(field('percent').valueAsNumber).toBe(50)
+  mark(1, 1.2)
+  const read = () => tracks.at(-1).points.map(point => [point.tick, point.seconds])
+  expect(read()).toEqual([[0, -0.1], [960, 1.2]])
+  field('percent').value = '25'
+  mark(1, 0.5)
+  expect(read()).toEqual([[0, -0.1], [480, 0.5], [960, 1.2]])
+  const list = field('list')
+  list.querySelectorAll('div')[2].querySelector('button').click()
+  expect(field('percent').valueAsNumber).toBe(50)
+  mark(1, 1.1)
+  const valid = tracks.at(-1)
+  expect(read()).toEqual([[0, -0.1], [480, 0.5], [960, 1.1]])
+  for (const percent of ['', '-1', '100', '25.001']) {
+    field('percent').value = percent
+    mark(1, 0.8)
+    expect(error.textContent).not.toBe('')
+    expect(tracks.at(-1)).toBe(valid)
+  }
+  list.querySelector('[aria-label="1마디 25% 동기화점 삭제"]').click()
+  expect(read()).toEqual([[0, -0.1], [960, 1.1]])
+  field('undo').click()
+  expect(read()).toEqual([[0, -0.1], [480, 0.5], [960, 1.1]])
+  field('redo').click()
+  expect(read()).toEqual([[0, -0.1], [960, 1.1]])
+  field('current').click()
+  expect(field('percent').valueAsNumber).toBe(0)
+  expect(list.querySelectorAll('[aria-label]')).toHaveLength(1)
+})
+
 it('keeps the last valid attachment on invalid edits and unsupported, unreadable or corrupt replacements', async () => {
   const { tracks, field, load, mark, error } = await editor()
   await load()

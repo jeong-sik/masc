@@ -111,6 +111,44 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   await position(0, 3)
   await hit('다음 단계')
   await quarter.locator('table').waitFor()
+
+  // Reopen the saved revision with an empty page cache. Losing the next
+  // drawing after save must not consume the last successful interaction.
+  await page.reload()
+  await hit('동작 보기')
+  await selection.selectOption({ label: '경기 결과 공유 · 1판' })
+  await position(0, 3)
+  await hit('다음 단계')
+  await position(1, 3)
+  await hit('다음 단계')
+  await position(2, 3)
+  const destination = drafts.find(draft => draft.n === 2).page
+  const savedPage = files.get(destination)
+  assert(savedPage)
+  const reads = () => studio.calls.filter(action => action.kind === 'page' && action.draft === 2).length
+  const before = reads()
+  files.delete(destination)
+  try {
+    await hit('다음 단계')
+    await board.getByRole('alert').waitFor()
+    await position(2, 3)
+    assert.equal(reads(), before + 1)
+  } finally {
+    files.set(destination, savedPage)
+  }
+  await hit('이전 단계')
+  await quarter.locator('table').waitFor()
+  await position(2, 3)
+  assert(await inside.locator('input').isChecked())
+  assert.equal(await note.inputValue(), comment)
+  assert.equal(await board.getByRole('alert').count(), 0)
+  await capture(page, size + '-design-flow-recovered')
+  await hit('다음 단계')
+  await hit('다시 읽기')
+  await position(3, 3)
+  await inside.getByText('경기 정보를 복사했어요').waitFor()
+  assert.equal(reads(), before + 2)
+  console.info('Flow restored after missing page', size, { reads: reads() - before })
   assert.equal(await page.locator('body').getAttribute('data-unsealed'), null)
   assert.equal(await board.locator('iframe').getAttribute('sandbox'), 'allow-same-origin')
   assert.equal(page.url(), url)

@@ -732,6 +732,65 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
   check string "a carried artifact is served from the record" "SMALL_BODY_9a0f"
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
+let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
+  let png = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=" in
+  let store = Attachment_store.create ~base_path:config.base_path in
+  let image = Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"producer" ~retention:Attachment_store.Durable store ~bytes:png
+    |> require "stored PNG" in
+  let image_post = Board_dispatch.create_post ~author:"producer"
+      ~content:"Image proof" ~post_kind:Board.System_post ~visibility:Board.Internal
+      ~attachment_ids:[image.id] ~ttl_hours:0 ()
+    |> require "post with image" in
+  let empty_post = post ~author:"producer" ~visibility:Board.Internal "Other thread" in
+  let image_ref (p : Board.post) =
+    "board-image:" ^ Board.Post_id.to_string p.id ^ ":" ^ image.id in
+  let submit goal_id refs =
+    let ctx : Tool_workspace.context = {config; agent_name="producer"} in
+    Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
+      ~args:(`Assoc ["goal_id", `String goal_id; "action", `String "request_complete";
+        "evidence_refs", `List (List.map (fun ref_ -> `String ref_) refs)])
+    |> Option.get in
+  let make_goal title =
+    let goal, _, _ = Goal_store.upsert_goal_with_events
+        ~actor:(Goal_event_row.Person "test") config ~title
+        ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" ()
+      |> require "Goal" in goal.id in
+  let record goal_id = Goal_verification.get_record_authoritative config ~goal_id
+    |> require "Goal record" |> Option.get in
+  let complete = function
+    | Tool_result.Completed _ -> ()
+    | result -> fail (Tool_result.message result) in
+  let goal_id = make_goal "Selected image proof" in
+  let refs = [board_ref image_post; image_ref image_post] in
+  complete (submit goal_id refs);
+  let captured = record goal_id in
+  let request_id = match captured.completion with
+    | Goal_verification.Proof_pending {request_id; _} -> request_id
+    | _ -> fail "proof did not enter pending state" in
+  (match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (restored captured.submitted_evidence) with
+   | [Store.Evidence_artifact_binary {reference; bytes; body; _} as item] ->
+     check string "exact image locator" (image_ref image_post) reference;
+     check int "exact byte count" (String.length png) bytes;
+     check (option string) "body is owned by this proof request"
+       (Some ("evidence/" ^ request_id ^ "/0.bin")) body;
+     check string "stored original bytes" png
+       (Store.read_binary_body_base64 ~base_path:config.base_path item
+        |> require "filed image" |> Base64.decode_exn)
+   | _ -> fail "expected exactly one filed image");
+  complete (submit goal_id (List.rev refs));
+  check bool "repeat retains the original capture" true (captured = record goal_id);
+  let other = make_goal "Unselected image proof" in
+  (match submit other [board_ref empty_post; image_ref empty_post] with
+   | Tool_result.Failed _ -> ()
+   | _ -> fail "an image outside the submitted thread was accepted");
+  complete (submit other [board_ref image_post]);
+  check bool "another proof holds no unselected binary" false
+    (List.exists (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (record other).submitted_evidence))
+
 let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task and Goal submission preserve exact prior committed state" `Quick test_task_sources_preserve_committed_state;
   test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
@@ -739,6 +798,7 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
+  test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;

@@ -38,6 +38,16 @@ val capture : config:Workspace.config -> authority:authority -> references:strin
     observation. Captured items carry the whole source and its ownership, with
     bytes that are not UTF-8 replaced as the stores replace them; reads never
     consult live Board or Task state. *)
+val board_image_reference :
+  string -> (string * string * Agent_core_sha256.t) option
+
+val capture_goal :
+  config:Workspace.config -> request_id:string -> references:string list ->
+  (Workspace_verification_store.submitted_evidence_item list, capture_error) result
+(** Capture shared Board and Task records and explicitly selected Board images.
+    Image bodies are filed under [request_id] after checking their Board membership
+    and attachment access. *)
+
 val read_board : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 val read_task : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->

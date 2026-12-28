@@ -701,7 +701,7 @@ let reopen_goal config ~goal_id ~actor ~note =
 ;;
 
 (* A repeated request for the same criterion keeps its exact durable identity. *)
-let mark_proof_pending ?submitted_evidence config ~goal_id ~criterion =
+let mark_proof_pending ?request_id ?submitted_evidence config ~goal_id ~criterion =
   update_record config ~goal_id (fun current ->
     let same_criterion = match current.completion with
       | Completion_idle -> false
@@ -711,10 +711,14 @@ let mark_proof_pending ?submitted_evidence config ~goal_id ~criterion =
     let fresh () =
       let submitted_evidence = match submitted_evidence with
         | Some items -> items
-        | None when same_criterion -> current.submitted_evidence
+        | None when same_criterion ->
+          List.filter (function
+            | Workspace_verification_store.Evidence_artifact_binary _ -> false
+            | _ -> true) current.submitted_evidence
         | None -> [] in
+      let request_id = match request_id with Some id -> id | None -> Random_id.hex ~bytes:16 in
       Ok { current with submitted_evidence; completion = Proof_pending
-        { requested_at = Masc_domain.now_iso (); request_id = Random_id.hex ~bytes:16; criterion } }
+        { requested_at = Masc_domain.now_iso (); request_id; criterion } }
     in
     match current.completion with
     | Proof_pending pending when Goal_store.criterion_equal pending.criterion criterion

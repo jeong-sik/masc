@@ -33,6 +33,19 @@
   overflow-wrap: anywhere;
 }
 
+.kn-board-pending-post {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kn-board-pending-post summary {
+  cursor: pointer;
+}
+
+.kn-board-pending-post p {
+  white-space: pre-wrap;
+}
+
 /* The list has one line for metadata. Split the space left after the counts
    and time, and let a short name give the other badge its unused space. */
 .kn-board-row .kn-row-meta:has(> .kn-board-reader-compact) > :is(.kb-chip, .kn-board-reader-compact) {

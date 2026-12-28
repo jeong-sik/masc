@@ -9,7 +9,7 @@ import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import { useBoardDraft } from './board-draft'
-import { DirectRecovery, firstSend, useDirectPost } from './board-direct'
+import { DirectRecovery, firstSend, PreviousDirectPosts, type Recovery, useDirectPost } from './board-direct'
 import { addressedBody, BoardPersonalReaders, readerLabel, type PersonalReader } from './board-personal-readers'
 
 const createMutation = graphql`
@@ -86,19 +86,23 @@ export function BoardPostComposer(props: {
   const choose = (value: string) => change({ destination: { source: 'author', hearth: value } })
   const empty = title.trim() === '' || body.trim() === ''
 
-  const send = (action: 'submit' | 'confirm' | 'recover') => {
+  const send = (action: 'submit' | 'confirm' | Recovery) => {
     const submittedForm = form.current
-    if (sending || pending.current || !submittedForm || files.blocked) return
-    if (restricted && files.items.length > 0) return
-    // Neither Enter nor a stale confirmation can resend an uncertain post.
-    if (action !== (recovery ? 'recover' : targets ? 'confirm' : 'submit')) return
-    setFailure(empty ? '제목과 본문을 입력하세요.' : null)
-    if (empty) return
+    if (sending || pending.current || !submittedForm) return
+    const check = typeof action === 'object' ? action : null
+    // Checking another send owns only that receipt, never the open draft.
+    const previous = check && check !== recovery ? check.input : null
+    if (!check) {
+      if (files.blocked || (restricted && files.items.length > 0)) return
+      if (recovery || action !== (targets ? 'confirm' : 'submit')) return
+      setFailure(empty ? '제목과 본문을 입력하세요.' : null)
+      if (empty) return
+    } else if (!previous) setFailure(null)
     pending.current = true
     const epoch = currentSessionEpoch()
     const submitted = revision.current
     const current = () => isEpochCurrent(epoch) && revision.current === submitted && form.current === submittedForm
-    if (restricted && targets === null && !recovery) {
+    if (restricted && targets === null && !check) {
       void direct.preview(text).then(answer => {
         pending.current = false
         if (!current()) return
@@ -118,9 +122,13 @@ export function BoardPostComposer(props: {
       })
       return
     }
-    const attempt = recovery ? recovery.input : targets ? firstSend(fields, targets) : null
+    const attempt = check ? check.input : targets ? firstSend(fields, targets) : null
     const tell = (what: string) => {
       if (!isEpochCurrent(epoch)) return
+      if (previous) {
+        pushShellToast(`「${previous.title}」 ${what}`, 'error')
+        return
+      }
       if (restricted && revision.current === submitted) change({ readers: unchecked(chosen) })
       const told = revision.current === submitted ? what : `「${title.trim()}」 ${what}`
       if (form.current === submittedForm) setFailure(told)
@@ -140,9 +148,9 @@ export function BoardPostComposer(props: {
       if (error !== undefined) return uncertain(error)
       switch (answer.__typename) {
         case 'BoardPostCreated':
-          if (recovery) direct.forget(recovery.input.submission.id)
-          pushShellToast(recovery ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
-          if (revision.current === submitted) {
+          if (check) direct.forget(check.input.submission.id)
+          pushShellToast(check ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
+          if (!previous && revision.current === submitted) {
             setDraft(null)
             files.clear()
             props.onClose()
@@ -151,8 +159,8 @@ export function BoardPostComposer(props: {
           return
         case 'BoardPostCreationUnconfirmed': return uncertain(answer.detail)
         case 'BoardWriteFailed':
-          if (recovery) {
-            direct.remember(recovery.input, true)
+          if (check) {
+            direct.remember(check.input, true)
             return tell(`전송 결과를 확인할 수 없습니다. ${answer.detail}`)
           }
           return tell(`게시글 작성 실패: ${answer.detail}`)
@@ -256,7 +264,7 @@ export function BoardPostComposer(props: {
       <//>
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       ${recovery && html`
-        <${DirectRecovery} recovery=${recovery} busy=${sending} check=${() => send('recover')}
+        <${DirectRecovery} recovery=${recovery} busy=${sending} check=${() => send(recovery)}
           startOver=${() => {
             direct.forget(recovery.input.submission.id)
             change({ readers: unchecked(chosen) })
@@ -283,6 +291,7 @@ export function BoardPostComposer(props: {
           props.onClose()
         }}>취소</button>
       </div>
+      <${PreviousDirectPosts} entries=${direct.recoveries} current=${recovery} busy=${sending} check=${send} />
     </form>
   `
 }

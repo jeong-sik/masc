@@ -107,6 +107,57 @@ let a_profile_for_another_person_does_not_supply_a_workspace () =
   check int "an unverified writer cannot start a turn" 0 !(rig.turns)
 ;;
 
+let receive (rig : Rig.t) event =
+  Server_slack_names.with_sender_team ~clock:rig.clock ~user_directory:rig.user_directory event
+    rig.submit
+  |> Rig.receipt_label
+;;
+
+let pause_once pending () =
+  if !pending then (
+    pending := false;
+    Eio.Fiber.await_cancel ())
+;;
+
+let a_missing_workspace_still_needs_an_answer () =
+  let pending = ref true in
+  Rig.with_rig ~on_lookup:(pause_once pending) @@ fun rig ->
+  let event = no_workspace ~user_id:linked ~ts:"1710000000.000410" in
+  check string "the writer was not identified by the deadline" "retryable" (receive rig event);
+  check (pair int int) "no attention or wake" (0, 0) (rig.kept ());
+  check string "a redelivery has its own deadline" "durable" (receive rig event);
+  rig.drain ();
+  check int "delivered once" 1 !(rig.turns)
+;;
+
+let display_names_share_the_time_left_for_a_message () =
+  let pending = ref false in
+  Rig.with_rig ~on_lookup:(pause_once pending) @@ fun rig ->
+  let known = "U0KNOWN" and missed = "U0NEW" in
+  let local = Slack_user_directory.display_label rig.user_directory ~user_id:known in
+  check (option string) "a cached mention" (Some (Rig.display_name known)) local;
+  pending := true;
+  let send ts =
+    let text = Printf.sprintf "<@%s> <@%s>" known missed in
+    let event = Rig.message ~user_id:linked ~text ~ts () in
+    check string "display names cannot withhold the receipt" "durable" (receive rig event);
+    rig.drain ();
+    match !(rig.asked) with
+    | { Rig.content; _ } :: _ -> content
+    | [] -> fail "missing Slack turn"
+  in
+  let first = send "1710000000.000411" in
+  check (list string) "no new request per mention after the writer's name ran late"
+    [ known; linked ] (List.rev !(rig.looked_up));
+  check string "the cached name and the unresolved ID reach the Keeper"
+    ("@" ^ Rig.display_name known ^ " <@" ^ missed ^ ">") first;
+  let next = send "1710000000.000412" in
+  check string "a skipped name is eligible on the next message"
+    ("@" ^ Rig.display_name known ^ " @" ^ Rig.display_name missed) next;
+  check (option string) "the late writer was not cached as a failed account"
+    (Some (Rig.display_name linked)) (rig.remembered linked)
+;;
+
 let cases =
   [ test_case "a linked writer whose message names no workspace reaches a turn" `Quick
       a_linked_writer_whose_message_names_no_workspace_reaches_a_turn
@@ -121,5 +172,9 @@ let cases =
   ; test_case "a failed lookup is a retryable refusal" `Quick a_failed_lookup_is_a_retryable_refusal
   ; test_case "a workspace lookup must identify the writer" `Quick
       a_profile_for_another_person_does_not_supply_a_workspace
+  ; test_case "a required workspace lookup can be retried" `Quick
+      a_missing_workspace_still_needs_an_answer
+  ; test_case "a message shares one deadline across author and mentions" `Quick
+      display_names_share_the_time_left_for_a_message
   ]
 ;;

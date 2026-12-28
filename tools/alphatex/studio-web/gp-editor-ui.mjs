@@ -18,6 +18,7 @@ export function shell(host) {
         <option value="musicxml">MusicXML</option><option value="mxl">압축 MusicXML</option>
         <option value="txt">텍스트 TAB</option></select>
       <button data-gp="download">내려받기</button>
+      <button data-gp="midiOut" aria-haspopup="dialog">외부 MIDI</button>
       </div>
       <button data-gp="save" class="ms-primary">사본 저장</button>
       <button data-gp="close">닫기</button>

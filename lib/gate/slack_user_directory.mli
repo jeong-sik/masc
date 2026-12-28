@@ -21,13 +21,14 @@ type config =
   ; capacity : cache_capacity
   }
 
+type profile_result = (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+
 val create :
   success_ttl_sec:float ->
   failure_ttl_sec:float ->
   ?capacity:cache_capacity ->
-  fetch:
-    (user_id:string ->
-     (Slack_rest_client.user_info_ok, Slack_rest_client.error) result) ->
+  ?on_display_miss:((unit -> profile_result) -> profile_result option) ->
+  fetch:(user_id:string -> profile_result) ->
   now:(unit -> float) ->
   unit ->
   t
@@ -37,13 +38,14 @@ val create :
     [users:read] scope) on every inbound message. {!user_info} asks again at
     once. The server passes both from [slack_caches] in runtime.toml. [fetch] and [now] are injected so cache behavior is
     deterministic under test; production passes
-    {!Slack_rest_client.users_info} and [Unix.gettimeofday]. *)
+    {!Slack_rest_client.users_info} and [Unix.gettimeofday].
+    [on_display_miss] may skip or interrupt a lookup needed only for a
+    label. Cached names and mandatory {!user_info} reads bypass it. *)
 
 val create_with_config :
   config:config ->
-  fetch:
-    (user_id:string ->
-     (Slack_rest_client.user_info_ok, Slack_rest_client.error) result) ->
+  ?on_display_miss:((unit -> profile_result) -> profile_result option) ->
+  fetch:(user_id:string -> profile_result) ->
   now:(unit -> float) ->
   unit ->
   t
@@ -57,16 +59,16 @@ type lookup_error =
   | Lookup_failed of Slack_rest_client.error
 
 val checked_profile :
-  user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result ->
+  user_id:string -> profile_result ->
   (Slack_rest_client.user_info_ok, lookup_error) result
 (** Bind a [users.info] reply to the requested user before keeping it for
     display, a writer's workspace or a bot classification. *)
 
 val user_info_for_display :
-  t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result option
+  t -> user_id:string -> profile_result option
 (** Like {!display_label}, but keeps the profile so a caller can check the
     account and workspace before using a name. [Some (Error _)] reports a
-    fresh lookup failure once. An empty ID, a different account and a
+    fresh lookup failure once. A skipped read, an empty ID, a different account and a
     failure still inside the display failure TTL return [None]. *)
 
 type display = { workspace : string option; label : string option }

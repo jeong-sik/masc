@@ -123,12 +123,23 @@ let original_credits db =
   change db "UPDATE segments SET channel='other' WHERE id='apple:7'" [];
   change db "UPDATE segments SET status='skipped' WHERE id='apple:8'" [];
   let read () = require "a retained start" (page db "apple:9" ~now:1000.) in
+  let latest () =
+    match ok (Radio_store.History.playlist db ~channel:"main" ~now:1000. ~before:None ~most:1) with
+    | [song] -> song
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected the latest broadcast in the playlist" in
+  let check_link label expected =
+    Alcotest.(check bool) label expected (Option.is_some (latest ()).recording) in
   Alcotest.(check bool) "the original recording is available" true
     (Option.is_some (read ()).broadcast.current);
-  change db "UPDATE tracks SET title='New title',artist='Other' WHERE id='apple:9'" [];
+  check_link "the music link matches the broadcast" true;
+  change db "UPDATE tracks SET artist='Other' WHERE id='apple:9'" [];
+  check_link "same title, different artist" false;
+  change db "UPDATE tracks SET title='New title',artist='Guest' WHERE id='apple:9'" [];
+  check_link "same artist, different title" false;
   Alcotest.(check bool) "no artwork from another recording" true
     (Option.is_none (read ()).broadcast.current);
   change db "DELETE FROM tracks WHERE id='apple:9'" [];
+  check_link "a deleted recording leaves the start without a link" false;
   change db "DELETE FROM tracks WHERE id='apple:6'" [];
   let heard = read () in
   Alcotest.(check (pair string string)) "original credits" ("Guest", "Example 9")

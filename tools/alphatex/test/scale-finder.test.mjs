@@ -37,6 +37,18 @@ test('offers roots that were not played, and distinguishes a silent bar from a p
   assert.deepEqual(scaleSteps(row.scale).gaps, [2, 2, 3, 2, 3])
 })
 
+test('preserves the section spelling in a twelve-root search without duplicating an enharmonic match', () => {
+  const silent = scaleCounts([], range)
+  for (const tonic of ['C#', 'Gb', 'G#', 'B#', 'Cb']) {
+    const root = scaleOf({ tonic, scale: 'minor' }).notes[0]
+    const choices = findScales(silent, '', 'minor pentatonic', root)
+    assert.equal(choices.length, 12)
+    const matching = choices.filter(({ scale }) => scale.notes[0].pc === root.pc)
+    assert.deepEqual(matching.map(({ scale }) => scale.tonic), [tonic])
+    assert.equal(findScales(silent, 'F', 'minor pentatonic', root)[0].scale.tonic, 'F')
+  }
+})
+
 test('keeps minor mode letters and only plays a complete ascending octave inside the current tuning', () => {
   const mode = scaleOf({ tonic: 'E', scale: 'harmonic minor · 5' })
   assert.deepEqual(mode.notes.map(n => n.name), ['E', 'F', 'G#', 'A', 'B', 'C', 'D'])

@@ -54,8 +54,9 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
       const active = new Set(selected ? scaleSteps(selected).offsets : [0])
       if (!active.delete(index)) active.add(index)
       const tonic = ui.tonic.value || selected?.tonic || initial?.tonic || 'C'
-      if (!ui.tonic.value) {
+      if (!ui.tonic.value || ui.search.value) {
         ui.tonic.value = tonic
+        ui.search.value = ''
         list()
       }
       const scale = steps.filter((_, offset) => active.has(offset)).join(' ')
@@ -116,7 +117,7 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
   }
 
   function list() {
-    rows = findScales(pool, ui.tonic.value, ui.search.value)
+    rows = findScales(pool, ui.tonic.value, ui.search.value, initial?.notes[0])
     ui.matches.replaceChildren(...rows.map(({ scale, hits, total }, index) =>
       makeOption((total ? hits + '/' + total + ' · ' : '') + scale.tonic + ' ' + scale.scale, index)))
     ui.matches.disabled = !rows.length
@@ -125,7 +126,7 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
   function rank(preferred, recount) {
     if (recount) pool = scaleCounts(ui.part.value === 'track' ? [state.track] : state.tracks, state.range)
     list()
-    const direct = preferred && customScale(preferred.scale) && !ui.search.value
+    const direct = preferred && customScale(preferred.scale)
     const choice = direct ? preferred : rows.find(row => same(row.scale, preferred))?.scale
     display(choice ?? rows[0]?.scale ?? null)
   }

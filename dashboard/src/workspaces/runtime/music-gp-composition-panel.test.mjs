@@ -8,7 +8,7 @@ import { compositionTools } from '../../../../tools/alphatex/studio-web/gp-compo
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { setChord } from '../../../../tools/alphatex/studio-web/gp-chord.mjs'
-import { tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = { bar: 0, beat: 0, staff: 0, track: 0, voice: 0, note: 0 }
@@ -184,6 +184,36 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   await expect(audition()).rejects.toThrow(/악보가 바뀌/)
   expect(field('scale').querySelector('[data-formula]')).toBeNull()
   expect(archive.current).toBe(original)
+  expect(fail).not.toHaveBeenCalled()
+})
+
+it('keeps the written tonic and recounts against the hand-built scale after a note changes', async () => {
+  const archive = open(':4 0.1 2.1 r r')
+  archive.setHarmony({ first: 0, last: 0 }, { tonic: 'C#', scale: 'minor', chord: null })
+  const { host, field, update, fail, setHarmony } = mount(archive)
+  update(pair)
+  field('find').open = true
+  const find = name => host.querySelector('[data-find="' + name + '"]')
+  const label = () => find('summary').textContent
+  await vi.waitFor(() => expect(label()).toContain('C# minor · 2/2'))
+  const search = find('search')
+  search.value = 'minor'
+  search.dispatchEvent(new Event('input'))
+  const minor = [...find('matches').options].find(row => row.textContent.endsWith(' · C# minor'))
+  find('matches').value = minor.value
+  find('matches').dispatchEvent(new Event('change'))
+  host.querySelector('[data-degree="#4"]').click()
+  expect(search.value).toBe('')
+  expect(label()).toContain('C# 1 2 b3 4 #4 5 b6 b7 · 2/2')
+  archive.edit(editPitch(at, 'move', { string: 1, fret: 1 }))
+  update(pair)
+  expect(label()).toContain('C# 1 2 b3 4 #4 5 b6 b7 · 1/2')
+  expect(find('outside').textContent).toContain('F 1회')
+  find('close').click()
+  await vi.waitFor(() => expect(field('apply').disabled).toBe(false))
+  expect(field('tonic').value).toBe('C#')
+  expect(field('scale').value).toBe('minor')
+  expect(setHarmony).not.toHaveBeenCalled()
   expect(fail).not.toHaveBeenCalled()
 })
 

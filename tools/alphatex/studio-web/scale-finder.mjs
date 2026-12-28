@@ -39,12 +39,15 @@ export function fitScale({ counts, total }, scale) {
   return { scale, hits, used, unused: scale.notes.length - used, total }
 }
 
-export function findScales(pool, tonic, query) {
+export function findScales(pool, tonic, query, spelling) {
   const terms = query.toLowerCase().trim().split(/\s+/u)
+  // Show each sounding root once. In an existing section use its written
+  // tonic for that pitch class, including accidentals that cross an octave.
+  const choices = tonic ? [tonic] : roots.map((name, pc) => pc === spelling?.pc ? spelling.name : name)
   const found = []
   for (const { name, words } of search) {
     if (!terms.every(part => words.includes(part))) continue
-    for (const root of tonic ? [tonic] : roots)
+    for (const root of choices)
       found.push(fitScale(pool, scaleOf({ tonic: root, scale: name })))
   }
   if (!pool.total) return found

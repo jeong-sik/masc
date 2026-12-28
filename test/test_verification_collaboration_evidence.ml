@@ -764,7 +764,31 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
     | result -> fail (Tool_result.message result) in
   let goal_id = make_goal "Selected image proof" in
   let refs = [board_ref image_post; image_ref image_post] in
-  complete (submit goal_id refs);
+  let block_write path f =
+    let stage = Masc_test_deps.write_stage path in
+    Unix.mkdir stage 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir stage) f in
+  let ledger = Goal_verification.verifications_path config in
+  (* A failed mirror follows the primary commit. Its image must remain readable. *)
+  block_write (ledger ^ Common.recovery_mirror_suffix)
+    (fun () -> complete (submit goal_id refs));
+  let retry = make_goal "Retry after the proof record could not be written" in
+  let filed () =
+    let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path:config.base_path)
+        Store.evidence_body_directory in
+    Array.to_list (Sys.readdir dir) |> List.sort String.compare in
+  let original_files = filed () in
+  let prior = Goal_verification.get_record_authoritative config ~goal_id:retry
+    |> require "before failed submission" in
+  let refused = block_write ledger (fun () -> submit retry refs) in
+  check bool "a failed primary write refuses the submission" false (Tool_result.is_success refused);
+  check bool "no new proof was recorded" true
+    (prior = (Goal_verification.get_record_authoritative config ~goal_id:retry
+              |> require "after failed submission"));
+  check (option string) "the original Board image is intact" (Some png)
+    (Attachment_store.get_bytes_by_sha256 store ~sha256:image.sha256 |> require "Board image");
+  check (list string) "only the committed request keeps an image directory" original_files (filed ());
+  complete (submit retry refs);
   let captured = record goal_id in
   let request_id = match captured.completion with
     | Goal_verification.Proof_pending {request_id; _} -> request_id

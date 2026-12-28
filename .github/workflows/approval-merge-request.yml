@@ -29,8 +29,16 @@ permissions: {}
 
 # One request per PR is enough: the consumer (Approval auto-merge) re-reads the
 # PR's current state and ignores which event woke it, so only the newest
-# request of a PR matters. Cancelling an older request makes its workflow_run
-# "cancelled", which the consumer skips -- no artifact download, no API calls.
+# request of a PR matters. One runs at a time, for a few seconds. Of the runs
+# that wait behind it GitHub keeps the newest and cancels the others, and the
+# consumer skips those -- no artifact download, no API calls.
+#
+# A request that already runs is not cancelled: its job would stay on the PR's
+# head as a cancelled check, and GitHub calls a head with one FAILURE. On
+# 2026-12-28, 26 of 42 open PRs were red for this job or the review wake's
+# although no check had failed. A run cancelled while it waits has no job yet
+# and leaves no check.
+#
 # The group is per PR (never repository-wide), so another PR's final approval
 # is never replaced. "closed" keeps its own per-PR group: it is the only path
 # that starts the main build for a merged PR and must not be cancelled by a
@@ -68,7 +76,7 @@ concurrency:
     || github.event.pull_request.number)
     || format('{0}-noop', github.event.pull_request.number)
     }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   request:

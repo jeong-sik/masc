@@ -247,10 +247,10 @@ def clean_branches(repo, started, dry_run):
 
 
 # A check run speaks about the code by failing, timing out, not starting, or
-# needing a human. CANCELLED says nothing: Approval merge request cancels its
-# own older runs (cancel-in-progress), and GitHub keeps the cancelled run in
-# the rollup, whose aggregate state then reads FAILURE on a pull request with
-# nothing wrong. A commit status speaks through its state.
+# needing a human. CANCELLED says nothing: a newer run or a person stopped it,
+# and GitHub keeps the cancelled run in the rollup, whose aggregate state then
+# reads FAILURE on a pull request with nothing wrong. A commit status speaks
+# through its state.
 DECISIVE_CHECK_RUN_CONCLUSIONS = frozenset(
     {'FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'})
 DECISIVE_STATUS_STATES = frozenset({'FAILURE', 'ERROR'})

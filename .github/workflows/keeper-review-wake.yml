@@ -1,10 +1,10 @@
 name: Keeper review wake
 
-# Second half of the review wake. After "Keeper review wake request" settles a
-# burst of pull request events, this sends one signed Patchbay webhook
-# (masc_v1) to the MASC installation that reviews this repository. Its review
-# Keeper then reviews that pull request at the reported head instead of
-# scanning every open pull request on a timer.
+# Second half of the review wake. "Keeper review wake request" starts it for
+# each event of a pull request. It waits for the burst to settle and sends one
+# signed Patchbay webhook (masc_v1) to the MASC installation that reviews this
+# repository. Its review Keeper then reviews that pull request at the reported
+# head instead of scanning every open pull request on a timer.
 #
 # workflow_run always runs the main branch's copy of this file, so a pull
 # request cannot change what runs here. The receiver address and signing key
@@ -19,6 +19,26 @@ on:
 
 permissions: {}
 
+# One wake per burst. Opening a pull request, requesting its reviewers and the
+# first pushes arrive within seconds of each other. Each request cancels the
+# wake that still waits for the same branch, so only the newest one is sent. A
+# skipped request (the pull request became a draft or was closed) cancels it too
+# and sends nothing. A cancelled request was replaced by a newer one, which
+# brings its own wake, so its run stays out of the group.
+#
+# These runs belong to a commit of main, and GitHub leaves workflow_run checks
+# out of a commit's result, so a cancelled wake turns nothing red.
+concurrency:
+  group: >-
+    keeper-review-wake-${{
+    (github.event.workflow_run.conclusion == 'success'
+    || github.event.workflow_run.conclusion == 'skipped')
+    && format('{0}-{1}', github.event.workflow_run.head_repository.full_name,
+    github.event.workflow_run.head_branch)
+    || github.run_id
+    }}
+  cancel-in-progress: true
+
 jobs:
   wake:
     # An empty list has no recipient. The sender still wakes every listed PR.
@@ -26,14 +46,16 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.pull_requests[0].number
-    # The sender needs only Python. Running it on Ubuntu like the settle
-    # job avoids the additional macOS concurrency limit during Swift probes.
+    # The sender needs only Python. Running it on Ubuntu avoids the additional
+    # macOS concurrency limit during Swift probes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     environment:
       name: keeper-review-wake
       deployment: false
     steps:
+      - name: Let the burst settle
+        run: sleep 60
       - name: Send the signed wake
         env:
           WAKE_URL: ${{ secrets.MASC_REVIEW_WEBHOOK_URL }}

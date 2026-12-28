@@ -80,7 +80,7 @@ let skill_editor_error_status = function
   | Snapshot_not_registered | Snapshot_uninitialized | Reference_not_current
   | Source_not_ready _ | Source_file_missing ->
     `Not_found
-  | Invalid_workspace | Source_read_failed | Previous_body_not_saved
+  | Invalid_workspace | Source_read_failed | Previous_body_not_saved _
   | Replacement_failed _ | Write_failed _ | Quarantine_failed _ ->
     `Internal_server_error
   | Source_too_large _ -> `Payload_too_large

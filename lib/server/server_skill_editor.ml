@@ -139,7 +139,7 @@ type error =
       }
   | Source_too_large of { bytes : int; max_bytes : int }
   | Validation_failed of string
-  | Previous_body_not_saved
+  | Previous_body_not_saved of Server_skill_history.problem
   | Replacement_failed of
       { previous : Workspace_skill_update.previous_body
       ; detail : string
@@ -334,7 +334,7 @@ let error_refusal_code = function
     Server_refusal.Code.Revision_conflict
   | Source_too_large _ -> Server_refusal.Code.(Skill_editor Source_too_large)
   | Validation_failed _ -> Server_refusal.Code.(Skill_editor Validation_failed)
-  | Previous_body_not_saved -> Server_refusal.Code.(Skill_editor Previous_body_not_saved)
+  | Previous_body_not_saved _ -> Server_refusal.Code.(Skill_editor Previous_body_not_saved)
   | Replacement_failed _ | Write_failed _ -> Server_refusal.Code.(Skill_editor Write_failed)
   | Quarantine_failed _ -> Server_refusal.Code.(Skill_editor Quarantine_failed)
   | Recovery_required _ -> Server_refusal.Code.(Skill_editor Recovery_required)
@@ -370,8 +370,9 @@ let error_to_string = function
   | Source_too_large { bytes; max_bytes } ->
     Printf.sprintf "SKILL.md is too large: %d bytes (maximum %d)" bytes max_bytes
   | Validation_failed detail -> "Skill validation failed: " ^ detail
-  | Previous_body_not_saved ->
-    "The previous Skill text could not be kept. SKILL.md was not changed."
+  | Previous_body_not_saved problem ->
+    "The previous Skill text could not be kept. SKILL.md was not changed. "
+    ^ Server_skill_history.guidance problem
   | Replacement_failed { detail; _ } | Write_failed detail ->
     "Skill durable write failed: " ^ detail
   | Quarantine_failed { candidate_moved; recovery_id; disposition = _; cause } ->
@@ -407,7 +408,7 @@ let error_recovery = function
   | Source_read_failed | Source_path_rejected _ | Source_read_only
   | Confirmation_required | Package_already_exists | Invalid_package_id _
   | Revision_conflict _ | Source_too_large _ | Validation_failed _
-  | Previous_body_not_saved | Replacement_failed _
+  | Previous_body_not_saved _ | Replacement_failed _
   | Write_failed _ | Quarantine_failed _ ->
     None
 ;;
@@ -419,7 +420,7 @@ let error_previous = function
   | Source_read_failed | Source_path_rejected _ | Source_read_only
   | Confirmation_required | Package_already_exists | Invalid_package_id _
   | Revision_conflict _ | Delete_revision_conflict _ | Source_too_large _
-  | Validation_failed _ | Previous_body_not_saved | Write_failed _
+  | Validation_failed _ | Previous_body_not_saved _ | Write_failed _
   | Quarantine_failed _ | Recovery_required _ -> None
 ;;
 
@@ -592,9 +593,7 @@ let save ~base_path ~reference ~source_text ~refresh =
           Server_skill_history.keep
             ~base_path ~source_root:target.source_root ~anchor:target.anchor
             ~revision:actual current
-          |> Result.map_error (fun detail ->
-            Log.Server.warn "Skill history could not be written: %s" detail;
-            Previous_body_not_saved)
+          |> Result.map_error (fun problem -> Previous_body_not_saved problem)
         in
         (* An external editor can change the file while the archive is being
            synced. Check the same locked target again before replacing it. *)
@@ -1427,6 +1426,8 @@ let error_to_yojson error =
      ; "error", `String (error_to_string error)
      ]
      @ match error with
+       | Previous_body_not_saved problem ->
+         [ "reason", `String (Server_skill_history.reason problem) ]
        | Replacement_failed { previous; _ } -> Workspace_skill_update.previous_fields previous
        | Revision_conflict { actual } ->
          [ ( "actual_revision"
@@ -1471,6 +1472,6 @@ let error_to_yojson error =
        | Reference_not_current | Source_file_missing
        | Source_read_failed | Source_read_only
        | Confirmation_required | Package_already_exists | Invalid_package_id _
-       | Source_too_large _ | Validation_failed _ | Previous_body_not_saved | Write_failed _ ->
+       | Source_too_large _ | Validation_failed _ | Write_failed _ ->
          [])
 ;;

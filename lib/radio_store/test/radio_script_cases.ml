@@ -11,20 +11,23 @@ let installation = "station"
 let draft = String.make 64 'd'
 let presenter () = ok (Copy.of_string {|{"text":"Back to the studio"}|})
 
-let latest db =
-  match ok (Script.last_message db draft) with
+let latest_for db id =
+  match ok (Script.last_message db id) with
   | None -> Alcotest.fail "missing script notice"
   | Some sent -> sent.signal
+
+let latest db = latest_for db draft
 
 let event (notice : Signal.kept) =
   ok (Signal.event ~installation ~output:notice.binding notice.id)
 
-let submit db ~author copy =
+let submit ?recover ?(id = draft) ?(programme = "show") db ~author copy =
   let script = write db (fun writing ->
-    Script.add writing ~id:draft ~channel:"main" ~author ~programme:"show" ~context:[] copy ~at:100.) in
-  let id = write db (fun writing -> Script.invite_the_editor writing ~installation script ~at:101. ()) in
-  let invitation = latest db in
-  Alcotest.(check string) "the editor's invitation" id invitation.id;
+    Script.add writing ~id ~channel:"main" ~author ~programme ~context:[] copy ~at:100.) in
+  let message = write db (fun writing ->
+    Script.invite_the_editor writing ~installation script ?recover ~at:101. ()) in
+  let invitation = latest_for db id in
+  Alcotest.(check string) "the editor's invitation" message invitation.id;
   invitation
 
 (* The sender reads inside the reservation transaction. A valid notice must
@@ -89,26 +92,30 @@ let send_back db invitation =
   write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
   latest db
 
-let check_author db notice revision =
+let read_notice db notice ~more =
   let module Desk = Radio_desk_fixture in
-  let module Field = Radio_store.Fields in
   let module Pages = Radio_store.Script_pages in
   let grant = event notice in
   let request = Desk.accepted (Pages.request ~grant:(Some grant)
       (`Assoc [ "webhook_event_id", `String grant ])) in
-  (* Keep the delivery and the script eligible in both snapshots. The only
-     difference that should decide this read is the current roster. *)
   let context : Pages.context =
     { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
                  usable = (fun kept -> Ok (String.equal kept.script.sc_programme "show"));
                  refusal = Fun.const None };
       previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
-      more = (fun detail ->
-        Alcotest.(check bool) "returning a decision is not an invitation" false detail.invited;
-        Ok []) } in
-  let read station author =
-    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor:(Some author)
-      ~fits:(Fun.const true) request in
+      more } in
+  fun station actor ->
+    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor:(Some actor)
+      ~fits:(Fun.const true) request
+
+let check_author db notice revision =
+  let module Desk = Radio_desk_fixture in
+  let module Field = Radio_store.Fields in
+  (* Keep the delivery and the script eligible in both snapshots. The only
+     difference that should decide this read is the current roster. *)
+  let read = read_notice db notice ~more:(fun detail ->
+    Alcotest.(check bool) "returning a decision is not an invitation" false detail.invited;
+    Ok []) in
   let included = Radio_assignment_cases.settings "Second" in
   let page = Desk.accepted (read included "rin") in
   let actual = ok (Field.as_object (Field.need Field.as_whole "revision") "script" page) in

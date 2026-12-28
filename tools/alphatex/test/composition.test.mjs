@@ -53,6 +53,42 @@ test('automatic analysis reads both tracks, ignores percussion and respects sust
   assert.deepEqual(composition(state).ideas, [])
 })
 
+test('seeking back through out-of-order edits preserves sustained pitches, attacks and step boundaries', () => {
+  const sustain = note(55, 0, 2160)
+  const before = Array.from({ length: 128 }, (_, i) => note(60, i * 12, 6))
+  const after = Array.from({ length: 128 }, (_, i) => note(69, 4200 + i * 240))
+  const notes = [sustain, ...before, ...after, note(62, 1920), note(66, 2160, 0)]
+  const lead = part('lead', notes)
+  const state = selection(lead)
+  const second = () => composition({ ...state, range: nextBar, nextBar: null, tick: 1920 })
+  const result = second()
+  assert.deepEqual(result.current.classes, new Set([7, 2]))
+  assert.deepEqual(result.attacks.map(n => n.pitch), [62])
+  assert.deepEqual(composition(state).current.classes, new Set([7, 0]))
+  const enter = pitch => stepOccupancy(state.draft, lead, note(pitch, 1920))
+  assert.deepEqual(enter(55), { kind: 'occupied', end: 2160 })
+  assert.equal(enter(66).kind, 'overlap')
+  lead.notes = [{ ...sustain, duration: 1920 }, ...notes.slice(1)]
+  assert.deepEqual(second().current.classes, new Set([2]))
+  assert.equal(enter(55).kind, 'free')
+  lead.notes = notes
+  assert.deepEqual(second().current.classes, new Set([7, 2]))
+})
+
+test('seeking a long part examines nearby notes after the first pass', () => {
+  let touched = 0
+  const notes = Array.from({ length: 4096 }, (_, i) => ({
+    ...note(60, i * 240), get tick() { touched++; return i * 240 },
+  }))
+  const track = part('lead', notes)
+  const { draft } = selection(track)
+  const enter = i => stepOccupancy(draft, track, note(60, i * 240))
+  assert.deepEqual(enter(0), { kind: 'occupied', end: 240 })
+  touched = 0
+  for (const i of [4095, 120, 2048, 0]) assert.deepEqual(enter(i), { kind: 'occupied', end: (i + 1) * 240 })
+  assert.ok(touched < notes.length, 'Four distant seeks must read fewer notes than one full scan')
+})
+
 test('a broken chord is labelled as a collection and an empty destination borrows only the scale', () => {
   const state = selection(part('lead', [note(60, 0), note(64, 480), note(67, 960)]))
   const result = composition(state)

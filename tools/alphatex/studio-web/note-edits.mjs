@@ -2,6 +2,7 @@
 // never changed in place: an edit pairs each note with the one it becomes, a new
 // note with undefined, and a removed one the other way round.
 import { partLane, sourceLane } from '../studio-performance.mjs'
+import { noteCandidates } from './note-index.mjs'
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const endOf = note => note.tick + note.duration
@@ -113,7 +114,7 @@ function* stepConflicts(song, track, step) {
   const lane = laneIn(song, track)(step), end = endOf(step)
   for (const other of [...song.tracks, ...song.parts]) {
     const laneOf = laneIn(song, other)
-    for (const note of other.notes) {
+    for (const note of noteCandidates(other.notes, step.tick, end)) {
       if (step.pitch !== undefined && note.pitch !== step.pitch) continue
       // An inserted attack follows a zero-length event on its own track.
       const busy = note.duration > 0
@@ -144,28 +145,17 @@ export function stepOccupancy(song, track, note) {
 }
 
 // Ties are checked on every single-note selection. Look for a candidate
-// on the selected track first. Lane membership can change independently
-// of the notes, so check the current routes only for the matching pitch.
-const pitches = new WeakMap()
-function atPitch(notes, pitch) {
-  let groups = pitches.get(notes)
-  if (!groups) {
-    groups = Map.groupBy(notes, note => note.pitch)
-    pitches.set(notes, groups)
-  }
-  return groups.get(pitch) ?? []
-}
-
+// on the selected track first, then check for conflicts on its current lane.
 export function tieTarget(song, track, first) {
   if (!first || first.duration <= 0) return null
   const end = endOf(first), key = keyIn(song, track), lane = key(first)
-  const second = atPitch(track.notes, first.pitch).find(n => n.tick === end && n.duration > 0 && key(n) === lane)
+  const second = noteCandidates(track.notes, end, end).find(n => n.tick === end && n.duration > 0 && key(n) === lane)
   if (!second || !Number.isSafeInteger(endOf(second))) return null
   // An overlapping attack on this key would leave the intended release ambiguous.
   const overlaps = n => n !== first && n !== second && n.tick < endOf(second) && (endOf(n) > first.tick || n.tick === first.tick)
   for (const other of [...song.tracks, ...song.parts]) {
     const route = keyIn(song, other)
-    if (atPitch(other.notes, first.pitch).some(n => overlaps(n) && route(n) === lane)) return null
+    if (noteCandidates(other.notes, first.tick, endOf(second)).some(n => overlaps(n) && route(n) === lane)) return null
   }
   return second
 }

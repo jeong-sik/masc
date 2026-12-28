@@ -106,6 +106,18 @@ test('a short bar with exact endpoints survives a fractional signature without s
   }
 })
 
+test('the last visible bar follows an end attack, an edit that shortens a part, and undo', () => {
+  const song = { ppq: 480, ticks: 1920, meters: [meter(0, 4, 4)] }
+  const track = guitar([note('end', 3840, 0, 67), note('start', 0, 480, 64)])
+  const draft = { tracks: [], parts: [track] }
+  const end = () => writtenEnd(song, draft)
+  assert.equal(end(), 5760)
+  draft.parts[0] = guitar([note('start', 0, 480, 64)])
+  assert.equal(end(), 1920)
+  draft.parts[0] = track
+  assert.equal(end(), 5760)
+})
+
 test('a ringing GP note after a pickup starts its printable tail at the final performed boundary', () => {
   const song = { ppq: 480, meters: [meter(0, 4, 4)], ticks: 2040, bars: [
     { index: 0, tick: 0, end: 120 }, { index: 1, tick: 120, end: 2040 },

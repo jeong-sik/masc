@@ -95,7 +95,7 @@ function trackId(kind, index, channel) {
 
 export function describePerformance(doc, source, sounds = {}) {
   const info = midiSourceInfo(source), performance = scoredPerformance(source, doc.sheet)
-  const releases = new Map()
+  const releases = new Map(), channelSettings = {}
   const tracks = new Map(), tempos = [], meters = [], ports = new Map(), programs = new Map(), started = new Set()
   const addTrack = (index, channel) => {
     const id = trackId(doc.kind, index, channel)
@@ -117,6 +117,7 @@ export function describePerformance(doc, source, sounds = {}) {
     }
     if (event.kind === 'channel') {
       const [status, value, velocity] = event.bytes, type = status & 0xf0, track = addTrack(event.track, status & 15)
+      rememberSetting(channelSettings, event)
       // An inserted fragment defaults to note-off at velocity zero. Keep
       // other releases with the note when a bar creates a second attack.
       if (type === 0x80 && velocity) releases.set(event.id, { kind: 'note-off', velocity })
@@ -144,7 +145,8 @@ export function describePerformance(doc, source, sounds = {}) {
   if (!tempos.length || tempos[0].tick > 0) tempos.unshift({ tick: 0, bpm: 120 })
   if (!meters.length || meters[0].tick > 0) meters.unshift({ tick: 0, numerator: 4, denominator: 4 })
   const ticks = Math.max(performance.ticks, doc.sheet?.endTick ?? 0)
-  return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
+  return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks, tempos, meters,
+    tracks: [...tracks.values()], bars: doc.bars ?? [], channelSettings }
 }
 
 // Notes of one pitch that share a lane sound on one key, where a release ends
@@ -277,26 +279,50 @@ function withSound(bytes, { program, level, pan }) {
 const settingOf = ([status, controller]) => (status & 0xf0) === 0xc0 ? 'program'
   : (status & 0xf0) !== 0xb0 ? undefined : controller === volumeController ? 'level' : controller === panController ? 'pan' : undefined
 
-// What a file sets for each of its channels, in the order it plays.
-export function fileSounds(source, sheet) {
-  const settings = new Map()
-  for (const event of scoredPerformance(source, sheet).events) {
-    const field = event.kind === 'channel' ? settingOf(event.bytes) : undefined
-    if (!field) continue
-    if (!settings.has(routeOf(event))) settings.set(routeOf(event), [])
-    settings.get(routeOf(event)).push({ tick: event.tick, field, value: event.bytes.at(-1) })
-  }
+// Collect the three controls used for previews while the worker already
+// has the ordered performance. Only the last value at a tick is audible.
+function rememberSetting(settings, event) {
+  const field = settingOf(event.bytes)
+  if (!field) return
+  const channel = settings[routeOf(event)] ??= {}
+  const changes = channel[field] ??= []
+  const last = changes.at(-1), value = event.bytes.at(-1)
+  if (last?.[0] === event.tick) last[1] = value
+  else if (last?.[1] !== value) changes.push([event.tick, value])
+}
+
+// Only a local timing edit can move these controls away from their saved
+// ticks. In particular, undo can remove a clock that is in the saved song.
+const retimedSounds = new WeakMap()
+export function fileSounds(song, sheet) {
+  const clock = sheet?.clock ?? null
+  if (song.channelSettings && (song.sheet?.clock ?? null) === clock) return song.channelSettings
+  if (!song.midi) return {}
+  const cached = retimedSounds.get(song)
+  if (cached?.clock === clock) return cached.settings
+  const settings = {}
+  for (const event of scoredPerformance(song.midi, sheet).events)
+    if (event.kind === 'channel') rememberSetting(settings, event)
+  retimedSounds.set(song, { clock, settings })
   return settings
+}
+
+function valueAt(changes, tick, initial) {
+  if (!changes) return initial
+  let low = 0, high = changes.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (changes[mid][0] <= tick) low = mid + 1
+    else high = mid
+  }
+  return low ? changes[low - 1][1] : initial
 }
 
 // How a track of the file sounds at a tick, and how a part does.
 function fileSoundAt(settings, { port = 0, channel }, tick) {
-  const sound = { program: 0, ...neutralSound }
-  for (const change of settings.get(port * 16 + channel) ?? []) {
-    if (change.tick > tick) break
-    sound[change.field] = change.value
-  }
-  return sound
+  const changes = settings[port * 16 + channel]
+  return { program: valueAt(changes?.program, tick, 0),
+    level: valueAt(changes?.level, tick, neutralSound.level), pan: valueAt(changes?.pan, tick, neutralSound.pan) }
 }
 export function trackSoundAt(settings, route, tick, { program, level = neutralSound.level, pan = neutralSound.pan } = {}) {
   const file = fileSoundAt(settings, route, tick)

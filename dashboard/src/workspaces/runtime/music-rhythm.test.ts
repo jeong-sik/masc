@@ -441,9 +441,20 @@ it('paints the latest drag position in a frame and commits the drop even before 
   frames.clear()
   preview!(0)
   expect(strokes[0]).toBe(before - 20)
+  pointer(roll, 'pointermove', 68, 131)
+  expect(frames.size).toBe(0)
   pointer(roll, 'pointermove', 68, 120)
   pointer(roll, 'pointercancel', 68, 120)
   expect(frames.size).toBe(0)
+  expect(strokes[0]).toBe(before)
+  expect(field('save').disabled).toBe(true)
+  clickNote(68)
+  pointer(roll, 'pointermove', 68, 130)
+  const [returned] = frames.values()
+  frames.clear()
+  returned!(0)
+  expect(strokes[0]).toBe(before - 20)
+  pointer(roll, 'pointerup', 68, 150)
   expect(strokes[0]).toBe(before)
   expect(field('save').disabled).toBe(true)
   clickNote(68)
@@ -557,6 +568,36 @@ it('leaves a note alone whose velocity bar is on the page before', async () => {
   drag(roll, [63, barAt(64)], [63, barAt(84)])
   field('save').click()
   expect(velocities(command)).toEqual({ 'note-1': 84 })
+})
+
+it('switches tracks without rewriting other controls and keeps solo separate from explicit mute', async () => {
+  const { field } = await editor({ ...source, parts: [
+    { id: 'lead', name: 'Lead', channel: 3, notes: [] },
+    { id: 'keys', name: 'Keys', channel: 4, notes: [] },
+  ] })
+  const rows = field('tracks').querySelectorAll<HTMLElement>('.ms-track-row')
+  const buttons = (i: number) => rows[i]!.querySelectorAll('button')
+  const other = new MutationObserver(() => {})
+  other.observe(rows[2]!, { subtree: true, attributes: true, childList: true, characterData: true })
+  try {
+    buttons(1)[0]!.click()
+    expect(field('trackName').textContent).toBe('Lead')
+    expect(buttons(1)[0]!.getAttribute('aria-current')).toBe('true')
+    expect(buttons(0)[0]!.getAttribute('aria-current')).toBe('false')
+    expect(other.takeRecords()).toEqual([])
+  } finally {
+    other.disconnect()
+  }
+  const solo = buttons(1)[2]!
+  solo.click()
+  expect(solo.getAttribute('aria-pressed')).toBe('true')
+  expect(rows[2]!.classList.contains('is-muted')).toBe(true)
+  expect(buttons(2)[1]!.getAttribute('aria-pressed')).toBe('false')
+  solo.click()
+  expect(rows[2]!.classList.contains('is-muted')).toBe(false)
+  expect(rows[0]!.classList.contains('is-muted')).toBe(true)
+  buttons(0)[1]!.click()
+  expect(rows[0]!.classList.contains('is-muted')).toBe(false)
 })
 
 it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {

@@ -198,6 +198,11 @@ export async function checkInteraction(page, app, directory) {
     assert(Math.abs(playing - width * fraction) < 2, 'The playhead must cross the clicked point on the scrolled lane')
   }
   assert.equal(new Set(meter.map(row => row.scope)).size, meter.length)
+  const marker = await app.locator('.ms-arr-head').evaluate(head => {
+    const arrow = getComputedStyle(head, '::before')
+    return { width: parseFloat(arrow.width), height: parseFloat(arrow.borderTopWidth) }
+  })
+  assert(marker.width < 12 && marker.height > 0, 'The ruler arrow must mark one position without covering later bars')
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)

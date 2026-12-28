@@ -2,6 +2,7 @@ import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-per
 import { scoredPerformance } from '../studio-clock.mjs'
 import { dynamicChanges } from '../studio-dynamics.mjs'
 import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
+import { noteCandidates } from './note-index.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
 function noteValues(note) {
@@ -80,7 +81,8 @@ export function keptNotation(draft) {
 }
 
 export const notesIn = (track, range) =>
-  range ? track.notes.filter(n => n.tick >= range.startTick && n.tick < range.endTick) : []
+  range ? noteCandidates(track.notes, range.startTick, range.endTick)
+    .filter(n => n.tick >= range.startTick && n.tick < range.endTick) : []
 
 export function transformed(notes, kind, amount) {
   if (!notes.length) throw new Error('이 구간에 시작하는 음표가 없습니다.')

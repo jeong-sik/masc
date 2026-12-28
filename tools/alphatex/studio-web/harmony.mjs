@@ -1,4 +1,5 @@
 import { busyPitches, stepPortProblem } from './note-edits.mjs'
+import { noteCandidates } from './note-index.mjs'
 import { customScale, minorModes } from './scale-formula.mjs'
 import { chordFormula, chordSuffixes } from './chord-formula.mjs'
 
@@ -151,13 +152,14 @@ function scaleCandidates(classes, chord) {
 
 const contains = (range, tick) => range.startTick <= tick && tick < range.endTick
 const overlaps = (range, note) => note.duration > 0 && note.tick < range.endTick && note.tick + note.duration > range.startTick
+const inRange = (track, range) => noteCandidates(track.notes, range.startTick, range.endTick)
 const byPitch = (a, b) => a.pitch - b.pitch
 const pitchClasses = notes => new Set(notes.map(note => pc(note.pitch)))
 
 export function harmonyAt({ tracks, sections, writtenHarmony }, range, at) {
   const selected = sections.find(section => contains(section, at))
   const notes = tracks.filter(track => track.channel !== drumChannel).flatMap(track =>
-    track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))).sort(byPitch)
+    inRange(track, range).filter(note => note.channel !== drumChannel && overlaps(range, note))).sort(byPitch)
   const classes = pitchClasses(notes)
   // A seek or a loop can move in either direction. Within this interval
   // neither the held pitches nor the assigned harmony can change.
@@ -230,7 +232,7 @@ export function fretsOf({ tuning, capo, frets }) {
 export function topLine(track, range) {
   if (track.channel === drumChannel) return []
   const tops = new Map()
-  for (const note of track.notes) {
+  for (const note of range ? inRange(track, range) : track.notes) {
     if (note.channel === drumChannel || !note.duration) continue
     if (range && (note.tick < range.startTick || note.tick >= range.endTick)) continue
     const previous = tops.get(note.tick)
@@ -304,7 +306,7 @@ function suggestions(target, current, instrument, anchor, style, occupied, evide
 
 export function composition(state, style = 'jazz', evidence = null) {
   const { entry, tick, track, picked, range, nextBar, instrument } = state
-  const melody = track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))
+  const melody = inRange(track, range).filter(note => note.channel !== drumChannel && overlaps(range, note))
   const lastPicked = [...picked].at(-1)
   const lead = melody.find(note => note.id === lastPicked)
   const last = melody.reduce((end, n) => !end || n.tick > end.tick || n.tick === end.tick && n.pitch > end.pitch ? n : end, null)
@@ -320,7 +322,7 @@ export function composition(state, style = 'jazz', evidence = null) {
   if (!genre) throw new Error('장르를 다시 고르세요.')
   const anchor = lead?.pitch ?? last?.pitch ?? entry?.pitch
   const firstStep = { startTick: destination, endTick: destination + state.step }
-  const held = track.notes.filter(note => overlaps(firstStep, note))
+  const held = inRange(track, firstStep).filter(note => overlaps(firstStep, note))
   const strings = new Set()
   for (const n of held) if (state.fingers?.has(n.id)) strings.add(state.fingers.get(n.id).string)
   const pitches = busyPitches(state.draft, track, destination, state.step)

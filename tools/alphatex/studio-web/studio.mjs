@@ -322,13 +322,10 @@ export function mountStudio(host, bridge) {
   const dirty = () => draft !== baseline
   // A part keeps its sound in its own fields, a track of the source what was changed about it.
   const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
-  let fileSettings
-  // The sound of a track at a tick of the song. The settings of the file are read once.
   function soundAt(t, { channel = t.channel, port }, tick) {
-    if (fileSettings?.midi !== song.midi || fileSettings?.clock !== draft.sheet?.clock)
-      fileSettings = { midi: song.midi, clock: draft.sheet?.clock, sounds: fileSounds(song.midi, draft.sheet) }
-    if (draft.parts.includes(t)) return partSoundAt(fileSettings.sounds, t, tick)
-    return trackSoundAt(fileSettings.sounds, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
+    const settings = fileSounds(song, draft.sheet)
+    if (draft.parts.includes(t)) return partSoundAt(settings, t, tick)
+    return trackSoundAt(settings, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
   }
   const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
   function configureRhythm() {

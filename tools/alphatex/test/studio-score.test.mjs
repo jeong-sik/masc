@@ -6,7 +6,7 @@ import test from 'node:test'
 import { exportMidiSource, importMidiSource, meterEvent, midiSourceFromTracks, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
-import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
+import { applySourceEdits, fileSounds, performanceMidi, trackSoundAt } from '../studio-performance.mjs'
 import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
 import { checkedDraft, fingering, keptNotation, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
 import { phraseOf, placed } from '../studio-web/note-edits.mjs'
@@ -240,7 +240,13 @@ test('a bar splice preserves program, controller and attack order, and a copied 
     const song = await run({ op: 'import', name: 'order.mid', data: dataOf(raw) })
     const first = measure(0, 480)
     const removed = editBars(song, draftOf(song), first, { kind: 'delete' })
+    const preview = (file, sheet) => trackSoundAt(fileSounds(file, sheet), { channel: 0 }, 0)
+    const piano = { program: 0, level: 100, pan: 64 }, guitar = { program: 27, level: 42, pan: 64 }
+    assert.deepEqual(preview(song, song.sheet), piano)
+    assert.deepEqual(preview(song, removed.draft.sheet), guitar)
     const saved = await save(run, song, removed.draft)
+    assert.deepEqual(preview(saved, saved.sheet), guitar)
+    assert.deepEqual(preview(saved, song.sheet), piano)
     const at = (sound, tick) => sound.events.filter(e => e.kind === 'channel' && e.tick === tick).map(e => e.bytes)
     const played = await read(run, saved.id)
     assert.deepEqual(at(played, 0), messages)

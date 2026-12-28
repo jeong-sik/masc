@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -35,6 +35,17 @@ def tool(name, description, arguments, *, read_only=False):
 
 
 JOB_ID = {"job_id": TEXT}
+OPERATOR_OPERATIONS = frozenset({"jobs", "status", "file", "settings", "cancel", "save_settings"})
+OPERATOR_TOOL = tool("lane_operator", "Manage the attached compute worker as an operator.",
+                     schema({"tool": {"type": "string", "enum": sorted(OPERATOR_OPERATIONS)},
+                             "arguments": {"type": "object", "properties": {}, "additionalProperties": True}},
+                            ("tool", "arguments")))
+
+
+class UncertainReply(InvalidInput):
+    """The compute worker may have accepted a request without returning a receipt."""
+
+
 TOOLS = [
     tool("compute_profiles", "List approved compute profiles. Does not boot a VM.",
          schema({}), read_only=True),
@@ -58,8 +69,8 @@ to bring retained files into your workspace. The worker releases the VM when the
          schema(JOB_ID, JOB_ID), read_only=True),
     tool("compute_cancel", "Cancel your compute job and release its VM. Check compute_status for confirmed release.",
          schema(JOB_ID, JOB_ID)),
-    tool("compute_result_file", """Bring one retained output into MASC's artifact store. Pass the exact name from
-compute_status, such as stdout or files/report.txt. The VM can already be off.""",
+    tool("compute_result_file", """Bring one retained output into MASC's artifact store. Use stdout, stderr,
+or an output path such as report.txt or files/report.txt. The VM can already be off.""",
          schema({**JOB_ID, "name": TEXT}, ("job_id", "name"))),
     tool("lane_call", "Invoke a compute tool with MASC's authenticated Keeper context.",
          schema({
@@ -89,43 +100,72 @@ def summary(value: dict, resources=()):
 
 class Forward:
     def __init__(self, *, host: str, user: str, port: int, identity: Path,
-                 known_hosts: Path, worker_id: str):
+                 known_hosts: Path, worker_id: str, operator: bool = False):
         if not HOST.fullmatch(host) or not USERNAME.fullmatch(user) or not 0 < port < 65536:
             raise InvalidInput("Invalid compute SSH host, port, or user")
         for path in (identity, known_hosts):
             if not path.is_absolute() or not path.is_file() or any(char in str(path) for char in '\n\r"\\'):
                 raise InvalidInput("SSH key and pinned known hosts must be absolute files")
         self.worker_id = worker_id
+        self.operator = operator
         self.argv = [
             "/usr/bin/ssh", "-F", "/dev/null", "-T", "-l", user, "-p", str(port), "-i", str(identity),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
             "-o", "PreferredAuthentications=publickey", "-o", "ClearAllForwardings=yes",
             "-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null",
             "-o", 'UserKnownHostsFile="' + str(known_hosts) + '"', "-o", "ConnectTimeout=5",
-            "--", host, "masc-compute-v1",
+            "--", host, "masc-compute-operator-v1" if operator else "masc-compute-v1",
         ]
 
     def call(self, keeper: str, operation: str, arguments: dict) -> dict:
         wire = json.dumps({
-            "worker": self.worker_id, "keeper": keeper, "operation": operation, "arguments": arguments,
+            "worker": self.worker_id, "operation": operation, "arguments": arguments,
+            **({} if self.operator else {"keeper": keeper}),
         }, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode() + b"\n"
         if len(wire) > MAX_WIRE_BYTES:
             raise InvalidInput("Compute request exceeds the file transfer limit")
-        uncertain = "Compute response unavailable. Check the job or repeat the identical request ID."
+        uncertain = ("Compute response unavailable. Refresh the operator panel before retrying." if self.operator
+                     else "Compute response unavailable. Check the job or repeat the identical request ID.")
         try:
             completed = subprocess.run(self.argv, input=wire, capture_output=True, check=False, timeout=20)
             if completed.returncode or len(completed.stdout) > MAX_WIRE_BYTES:
-                raise InvalidInput(uncertain)
+                raise UncertainReply(uncertain)
             reply = decode_json(completed.stdout.decode("utf-8"))
         except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-            raise InvalidInput(uncertain) from error
+            raise UncertainReply(uncertain) from error
         if not isinstance(reply, dict):
-            raise InvalidInput(uncertain)
+            raise UncertainReply(uncertain)
         if reply.get("ok") is False:
+            if reply.get("uncertain") is True:
+                raise UncertainReply(reply.get("error", uncertain))
             raise InvalidInput(reply.get("error", uncertain))
         if reply.get("ok") is not True or not isinstance(reply.get("result"), dict):
-            raise InvalidInput(uncertain)
+            raise UncertainReply(uncertain)
         return reply["result"]
+
+
+def operator_reply(forward: Forward | None, arguments):
+    reads_only = True
+    try:
+        if forward is None:
+            raise InvalidInput("Compute operator SSH key is not configured")
+        call = object_fields(arguments, ("tool", "arguments"))
+        operation = call["tool"]
+        if not isinstance(operation, str) or operation not in OPERATOR_OPERATIONS:
+            raise InvalidInput("Unknown compute operator operation")
+        if not isinstance(call["arguments"], dict):
+            raise InvalidInput("Invalid compute operator arguments")
+        reads_only = operation not in {"cancel", "save_settings"}
+        result = forward.call("", operation, call["arguments"])
+        payload = {"status": "confirmed", "result": result}
+    except UncertainReply as error:
+        payload = {"status": "outcome_unknown", "result": {"message": str(error)}}
+    except InvalidInput as error:
+        payload = {"status": "failed_before_effect", "result": {"message": str(error)}}
+    if reads_only:
+        payload["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
+    return {"isError": False, "structuredContent": payload, "content": []}
+
 
 
 def answer(forward, params):
@@ -176,6 +216,7 @@ def main():
     parser.add_argument("--user", required=True)
     parser.add_argument("--port", type=int, default=22)
     parser.add_argument("--identity", required=True, type=Path)
+    parser.add_argument("--operator-identity", type=Path)
     parser.add_argument("--known-hosts", required=True, type=Path)
     parser.add_argument("--worker-id", required=True)
     parser.add_argument("--completion-routes", type=Path)
@@ -183,8 +224,16 @@ def main():
     args = parser.parse_args()
     forward = Forward(host=args.host, user=args.user, port=args.port, identity=args.identity,
                       known_hosts=args.known_hosts, worker_id=args.worker_id)
+    operator = None
+    if args.operator_identity is not None:
+        if args.operator_identity.samefile(args.identity):
+            parser.error("keeper and operator SSH keys must be separate")
+        operator = Forward(host=args.host, user=args.user, port=args.port, identity=args.operator_identity,
+                           known_hosts=args.known_hosts, worker_id=args.worker_id, operator=True)
 
     def dispatch(params, _frame):
+        if params.get("name") == "lane_operator":
+            return operator_reply(operator, params.get("arguments"))
         try:
             return answer(forward, params)
         except InvalidInput as error:
@@ -195,7 +244,8 @@ def main():
         routes = routes_from(args.completion_routes)
         Thread(target=watch, args=(forward, routes, stopped), daemon=True, name="compute-completion").start()
     try:
-        serve_tools("masc-compute", VERSION, TOOLS, dispatch, max_reply_bytes=args.max_reply_bytes)
+        tools = [*TOOLS, OPERATOR_TOOL] if operator is not None else TOOLS
+        serve_tools("masc-compute", VERSION, tools, dispatch, max_reply_bytes=args.max_reply_bytes)
     finally:
         stopped.set()
 

@@ -97,7 +97,8 @@ timeout_sec = 20
 
         host_key = temp / "host_key"
         key = temp / "keeper_key"
-        for path in (host_key, key):
+        operator_key = temp / "operator_key"
+        for path in (host_key, key, operator_key):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
         with socket.socket() as candidate:
             candidate.bind(("127.0.0.1", 0))
@@ -105,8 +106,10 @@ timeout_sec = 20
         known_hosts = temp / "known_hosts"
         known_hosts.write_text(f"[127.0.0.1]:{port} " + host_key.with_suffix(".pub").read_text())
         forced = shlex.join([launcher, "compute-request", str(state)])
+        forced_operator = shlex.join([launcher, "compute-operator", str(state)])
         authorized = temp / "authorized_keys"
-        authorized.write_text(f'restrict,command="{forced}" ' + key.with_suffix(".pub").read_text())
+        authorized.write_text(f'restrict,command="{forced}" ' + key.with_suffix(".pub").read_text()
+                              + f'restrict,command="{forced_operator}" ' + operator_key.with_suffix(".pub").read_text())
         authorized.chmod(0o600)
         daemon = temp / "sshd_config"
         daemon.write_text(f"""
@@ -132,7 +135,8 @@ UsePAM yes
         worker = stack.enter_context(process([
             sys.executable, str(root / "addons/compute/worker.py"), "--host", "127.0.0.1",
             "--user", name, "--port", str(port), "--identity", str(key),
-            "--known-hosts", str(known_hosts), "--worker-id", "smoke", "--max-reply-bytes", "4194304",
+            "--known-hosts", str(known_hosts), "--operator-identity", str(operator_key),
+            "--worker-id", "smoke", "--max-reply-bytes", "4194304",
         ], pipes=True))
         seq = 0
 
@@ -156,6 +160,13 @@ UsePAM yes
 
         def inventory():
             return json.loads(subprocess.check_output([launcher, "list", "--workspace", workspace]))
+
+        def operator_call(tool, args):
+            reply = mcp("tools/call", {"name": "lane_operator", "arguments": {
+                "tool": tool, "arguments": args,
+            }})["structuredContent"]
+            assert reply["status"] == "confirmed", reply
+            return reply["result"]
 
         mcp("initialize", {})
         tools = mcp("tools/list", {})["tools"]
@@ -186,7 +197,17 @@ UsePAM yes
             result = call("compute_result_file", {"job_id": job, "name": "files/report"})
             assert base64.b64decode(result["content"][1]["resource"]["blob"]) == letter.encode(), result
         assert not inventory(), "compute VMs are still allocated"
+        listed = operator_call("jobs", {})["jobs"]
+        assert {row["job_id"] for row in listed if row["owner"] == "smoke-keeper"} == set(jobs), listed
+        report = operator_call("file", {"job_id": jobs[0], "name": "files/report"})
+        assert base64.b64decode(report["data"]) == b"a", report
+        configured = operator_call("settings", {})
+        updated = operator_call("save_settings", {"revision": configured["revision"],
+                                                  "settings": {**configured["settings"], "max_queued": 4}})
+        assert updated["settings"]["max_queued"] == 4
+        assert operator_call("settings", {})["settings"] == updated["settings"]
         print("Compute PASS: one Keeper, two isolated Firecracker jobs, forced SSH, retained output and release.")
+        print("Compute operator PASS: separate forced SSH identity listed jobs, retrieved output and saved limits.")
 
 
 def ssh_ready(port: int) -> bool:

@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "addons"))
 from boot_plan import Refusal  # noqa: E402
 from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
-from compute_rpc import Server, dispatch, frame, packet  # noqa: E402
+from compute_rpc import Server, dispatch, frame, operator_dispatch, packet  # noqa: E402
 from completion import Route, deliver_one  # noqa: E402
 from protocol import webhook_event_id  # noqa: E402
 
@@ -218,6 +218,75 @@ class ComputeJobsTest(unittest.TestCase):
                    "arguments": {"job_id": job, "name": "files/report"}}
         result = LANE.answer(client, {"name": "lane_call", "arguments": context})
         self.assertEqual(base64.b64decode(result["content"][1]["resource"]["blob"]), b"hello")
+        context["arguments"]["name"] = "report"
+        result = LANE.answer(client, {"name": "lane_call", "arguments": context})
+        self.assertEqual(result["structuredContent"]["name"], "files/report")
+
+    def test_operator_can_inspect_cancel_and_configure_with_its_own_forced_command(self):
+        job = self.submit("owner-b", owner="keeper-b")
+        self.phase(job, "running", owner="keeper-b")
+
+        def send(action, operation, arguments, *, marker):
+            request = {"worker": "test-worker", "operation": operation, "arguments": arguments}
+            if action == "compute-request":
+                request["keeper"] = "keeper-a"
+            return subprocess.run(
+                [sys.executable, str(ROOT / "tools/firecracker"), action, str(self.state)],
+                env={**os.environ, "SSH_ORIGINAL_COMMAND": marker}, input=packet(request),
+                capture_output=True, timeout=10, check=False,
+            )
+
+        with (Server(self.state / "compute.sock", self.jobs, "test-worker", OWNERS) as keeper,
+              Server(self.state / "operator.sock", self.jobs, "test-worker", None) as operator,
+              ThreadPoolExecutor() as pool):
+            futures = [pool.submit(server.serve_forever) for server in (keeper, operator)]
+            try:
+                denied = send("compute-request", "jobs", {}, marker="masc-compute-v1")
+                self.assertFalse(json.loads(denied.stdout)["ok"])
+                wrong_key = send("compute-request", "jobs", {}, marker="masc-compute-operator-v1")
+                self.assertNotEqual(wrong_key.returncode, 0)
+
+                def admin(operation, args=None):
+                    return json.loads(send("compute-operator", operation, args or {},
+                                           marker="masc-compute-operator-v1").stdout)
+
+                listed = admin("jobs")["result"]["jobs"]
+                self.assertEqual([(item["owner"], item["job_id"]) for item in listed], [("keeper-b", job)])
+                self.assertTrue(admin("cancel", {"job_id": job})["result"]["cancel_requested"])
+                self.assertEqual(self.phase(job, "finished", owner="keeper-b")["outcome"], "cancelled")
+                config = admin("settings")["result"]
+                patch = {**config["settings"], "max_cpus": 1, "max_queued": 4}
+                saved = admin("save_settings", {"revision": config["revision"], "settings": patch})
+                self.assertEqual(saved["result"]["settings"], patch)
+                self.assertFalse(admin("save_settings", {
+                    "revision": config["revision"], "settings": config["settings"],
+                })["ok"])
+                self.assertFalse(admin("save_settings", {
+                    "revision": saved["result"]["revision"], "settings": {**patch, "max_cpus": 9},
+                })["ok"])
+            finally:
+                for server in (keeper, operator):
+                    server.shutdown()
+                for future in futures:
+                    future.result(timeout=5)
+
+        self.jobs.close()
+        self.jobs = Jobs(self.state, self.backend, {"small": PROFILE}, 2, 1024, 16)
+        self.assertEqual(self.jobs.settings()["settings"], patch)
+        self.assertEqual(self.jobs.max_cpus, 1)
+
+        class OperatorConnection:
+            def call(_self, _keeper, operation, arguments):
+                return operator_dispatch(self.jobs, "test-worker", {
+                    "worker": "test-worker", "operation": operation, "arguments": arguments,
+                })
+
+        a = self.submit("operator-download")
+        self.backend.completed[a] = True
+        self.phase(a, "finished")
+        reply = LANE.operator_reply(OperatorConnection(), {"tool": "file", "arguments": {"job_id": a, "name": "files/report"}})
+        self.assertEqual(base64.b64decode(reply["structuredContent"]["result"]["data"]), b"operator-download")
+        self.assertFalse(reply["content"], "do not duplicate a binary result on the MCP wire")
 
     def test_linux_forced_command_only_accepts_its_protocol(self):
         path = self.state / "compute.sock"

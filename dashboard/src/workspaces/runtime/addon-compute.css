@@ -1,0 +1,67 @@
+.compute-panel,
+.compute-detail,
+.compute-profile-settings,
+.compute-settings {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.compute-panel-heading,
+.compute-files li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.compute-panel-heading {
+  justify-content: space-between;
+}
+
+.compute-scroll,
+.compute-detail pre {
+  overflow: auto;
+}
+
+.compute-scroll table {
+  width: 100%;
+  text-align: start;
+  border-collapse: collapse;
+}
+
+.compute-scroll :is(th, td) {
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.compute-detail,
+.compute-settings fieldset {
+  min-width: 0;
+  border: 1px solid var(--line-1);
+  padding: var(--sp-2);
+}
+
+.compute-detail dd {
+  overflow-wrap: anywhere;
+}
+
+.compute-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--sp-2);
+}
+
+.compute-fields label {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.compute-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+}
+
+.compute-files {
+  padding-inline-start: 0;
+  list-style: none;
+}

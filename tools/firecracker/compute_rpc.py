@@ -31,8 +31,9 @@ def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mappi
     match call["operation"]:
         case "profiles":
             fields(args, set())
-            return {"profiles": [{"name": name, **vars(profile)}
-                                 for name, profile in sorted(jobs.profiles.items())]}
+            with jobs.changed:
+                return {"profiles": [{"name": name, **vars(profile)}
+                                     for name, profile in sorted(jobs.profiles.items())]}
         case "submit":
             return jobs.submit(owner, args)
         case "status":
@@ -56,6 +57,30 @@ def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mappi
             raise Refusal("unknown compute operation")
 
 
+def operator_dispatch(jobs: Jobs, worker_id: str, request: Mapping) -> dict:
+    call = fields(dict(request), {"worker", "operation", "arguments"})
+    if call["worker"] != worker_id:
+        raise Refusal("compute operator requested a different worker")
+    args = call["arguments"]
+    match call["operation"]:
+        case "jobs":
+            fields(args, set(), {"before"})
+            return jobs.list_jobs(positive(args, "before") if "before" in args else None)
+        case "settings":
+            fields(args, set())
+            return jobs.settings()
+        case "save_settings":
+            fields(args, {"revision", "settings"})
+            return jobs.save_settings(positive(args, "revision"), args["settings"])
+        case "status" | "cancel" | "file":
+            if not isinstance(args, dict):
+                raise Refusal("invalid compute job request")
+            owner = jobs.owner_of(label(args.get("job_id"), "job ID"))
+            return dispatch(jobs, worker_id, frozenset({owner}), {**call, "keeper": owner})
+        case _:
+            raise Refusal("unknown compute operator operation")
+
+
 def frame(stream) -> bytes:
     line = stream.readline(MAX_WIRE_BYTES + 1)
     if len(line) > MAX_WIRE_BYTES or not line.endswith(b"\n"):
@@ -71,7 +96,7 @@ def packet(value) -> bytes:
 
 
 class Server(socketserver.UnixStreamServer):
-    def __init__(self, path: Path, jobs: Jobs, worker_id: str, keepers: frozenset[str]):
+    def __init__(self, path: Path, jobs: Jobs, worker_id: str, keepers: frozenset[str] | None):
         self.jobs = jobs
         self.worker_id = worker_id
         self.keepers = keepers
@@ -85,7 +110,10 @@ class Request(socketserver.StreamRequestHandler):
         try:
             server = cast(Server, self.server)
             request = decode(frame(self.rfile).decode("utf-8"))
-            result = dispatch(server.jobs, server.worker_id, server.keepers, request)
+            if server.keepers is None:
+                result = operator_dispatch(server.jobs, server.worker_id, request)
+            else:
+                result = dispatch(server.jobs, server.worker_id, server.keepers, request)
             response = packet({"ok": True, "result": result})
         except Refusal as error:
             response = packet({"ok": False, "error": str(error)})
@@ -106,6 +134,13 @@ def state_path(path: Path) -> Path:
     if not path.is_absolute():
         raise Refusal("compute state path must be absolute")
     return private(path)
+
+
+def clear_socket(path: Path):
+    if os.path.lexists(path):
+        if not stat.S_ISSOCK(path.lstat().st_mode):
+            raise Refusal("compute socket path contains another file")
+        path.unlink()
 
 
 def serve(config: Path) -> None:
@@ -146,32 +181,39 @@ def serve(config: Path) -> None:
         )
     with locked(state):
         path = state / "compute.sock"
-        if os.path.lexists(path):
-            if not stat.S_ISSOCK(path.lstat().st_mode):
-                raise Refusal("compute socket path contains another file")
-            path.unlink()
+        operator_path = state / "operator.sock"
+        clear_socket(path)
+        clear_socket(operator_path)
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
                     profiles, max_cpus, max_memory, max_queued)
         try:
-            with Server(path, jobs, worker_id, keepers) as server:
+            with Server(path, jobs, worker_id, keepers) as server, Server(operator_path, jobs, worker_id, None) as operator:
                 def shutdown(_signal, _frame):
                     Thread(target=server.shutdown, daemon=True).start()
 
                 signal.signal(signal.SIGTERM, shutdown)
                 signal.signal(signal.SIGINT, shutdown)
-                server.serve_forever()
+                thread = Thread(target=operator.serve_forever, name="compute-operator")
+                thread.start()
+                try:
+                    server.serve_forever()
+                finally:
+                    operator.shutdown()
+                    thread.join()
         finally:
             path.unlink(missing_ok=True)
+            operator_path.unlink(missing_ok=True)
             jobs.close()
 
 
-def forward(state: Path):
+def forward(state: Path, *, operator: bool = False):
     # This process is the SSH key's forced command. It has no shell,
     # profile switching or filesystem input selected by the SSH caller.
+    command = "masc-compute-operator-v1" if operator else "masc-compute-v1"
     original = os.environ.get("SSH_ORIGINAL_COMMAND")
-    if original is not None and original != "masc-compute-v1":
-        raise Refusal("this SSH key only accepts masc-compute-v1")
-    path = state_path(state) / "compute.sock"
+    if original is not None and original != command:
+        raise Refusal("this SSH key only accepts " + command)
+    path = state_path(state) / ("operator.sock" if operator else "compute.sock")
     request = frame(sys.stdin.buffer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(15)

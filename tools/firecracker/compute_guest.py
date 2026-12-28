@@ -225,7 +225,7 @@ def receive(stream: BinaryIO) -> Run:
 # outside it and devices or pipes before opening the file.
 _IMPORT = 'case "$1" in */*) mkdir -p -- "${1%/*}" || exit 1;; esac; exec cat >"$1"'
 _EXPORT = (
-    'p=$(realpath -e -- "$1") || exit 1; '
+    'p=$(readlink -f -- "$1") || exit 1; '
     'case "$p" in "$PWD"/*) ;; *) exit 1;; esac; '
     'test -f "$p" && exec head -c "$2" -- "$p"'
 )

@@ -18,7 +18,7 @@ from threading import Condition, Thread
 from typing import Protocol
 from uuid import uuid4
 
-from boot_plan import Refusal
+from boot_plan import Refusal, positive, volume_bytes
 from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
@@ -60,6 +60,34 @@ def label(value, field: str) -> str:
 
 def canonical(value) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def scheduling(profiles: dict[str, Profile], cpus: int, memory: int, queued: int) -> dict:
+    return {"profiles": {name: vars(profile) for name, profile in profiles.items()},
+            "max_cpus": cpus, "max_memory_mib": memory, "max_queued": queued}
+
+
+def bounded_settings(value, ceilings: dict):
+    settings = fields(value, ceilings.keys())
+    limits = {key: positive(settings, key) for key in ("max_cpus", "max_memory_mib", "max_queued")}
+    if any(amount > ceilings[key] for key, amount in limits.items()):
+        raise Refusal("worker limits exceed the Linux configuration")
+    available = ceilings["profiles"]
+    configured = fields(settings["profiles"], available.keys())
+    images = {profile["image"] for profile in available.values()}
+    profiles = {}
+    for name, value in configured.items():
+        profile = fields(value, available[name].keys())
+        cpus, memory, seconds = (positive(profile, key) for key in ("cpus", "memory_mib", "timeout_sec"))
+        size, image = profile["work_size"], profile["image"]
+        if not isinstance(image, str) or image not in images:
+            raise Refusal("profile image is outside the Linux configuration")
+        if (cpus > limits["max_cpus"] or memory > limits["max_memory_mib"]
+                or seconds > available[name]["timeout_sec"] or not isinstance(size, str)
+                or volume_bytes(size) > volume_bytes(available[name]["work_size"])):
+            raise Refusal("profile resources exceed configured limits")
+        profiles[name] = Profile(image, cpus, memory, size, seconds)
+    return profiles, limits
 
 
 def job_request(value) -> dict:
@@ -114,6 +142,7 @@ class Jobs:
         self.max_cpus = max_cpus
         self.max_memory_mib = max_memory_mib
         self.max_queued = max_queued
+        self.ceilings = scheduling(profiles, max_cpus, max_memory_mib, max_queued)
         self.changed = Condition()
         self.active: dict[str, Cancellation] = {}
         self.stopping = False
@@ -148,8 +177,22 @@ class Jobs:
                 data BLOB NOT NULL,
                 PRIMARY KEY (job, name)
             );
+            CREATE TABLE IF NOT EXISTS settings (
+                singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                revision INTEGER NOT NULL,
+                ceilings TEXT NOT NULL,
+                value TEXT NOT NULL
+            );
         """)
         with self.db:
+            base = canonical(self.ceilings)
+            self.db.execute("""
+                INSERT INTO settings VALUES(1,1,?,?)
+                ON CONFLICT(singleton) DO UPDATE SET
+                    revision=revision+1, ceilings=excluded.ceilings, value=excluded.value
+                WHERE settings.ceilings != excluded.ceilings
+            """, (base, base))
+            self.apply_settings(json.loads(self.settings_row()["value"]))
             # A process could have stopped between submitting a command and
             # saving its receipt. Observe the scoped VM and reclaim capacity.
             self.db.execute("""
@@ -182,6 +225,63 @@ class Jobs:
             raise Refusal("no such job for this Keeper")
         return row
 
+    def owner_of(self, job: str) -> str:
+        with self.changed:
+            row = self.db.execute("SELECT owner FROM jobs WHERE id=?", (job,)).fetchone()
+            if row is None:
+                raise Refusal("no such compute job")
+            return row["owner"]
+
+    def list_jobs(self, before: int | None) -> dict:
+        with self.changed:
+            rows = self.db.execute("""
+                SELECT rowid AS cursor,id,owner,request_id,profile,phase,outcome,cancel_requested
+                FROM jobs WHERE (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT 51
+            """, (before, before)).fetchall()
+            items = []
+            for row in rows[:50]:
+                item = dict(row)
+                item.pop("cursor")
+                item["job_id"] = item.pop("id")
+                item["cancel_requested"] = bool(item["cancel_requested"])
+                items.append(item)
+            return {"jobs": items, "next_before": rows[49]["cursor"] if len(rows) > 50 else None}
+
+    def settings_row(self):
+        return self.db.execute("SELECT * FROM settings WHERE singleton=1").fetchone()
+
+    def settings(self) -> dict:
+        with self.changed:
+            row = self.settings_row()
+            return {"revision": row["revision"], "settings": json.loads(row["value"]),
+                    "ceilings": self.ceilings}
+
+    def apply_settings(self, value: dict):
+        profiles, limits = bounded_settings(value, self.ceilings)
+        self.profiles = profiles
+        self.max_cpus = limits["max_cpus"]
+        self.max_memory_mib = limits["max_memory_mib"]
+        self.max_queued = limits["max_queued"]
+
+    def save_settings(self, revision: int, value: dict) -> dict:
+        with self.changed:
+            _, limits = bounded_settings(value, self.ceilings)
+            with self.db:
+                row = self.settings_row()
+                if revision != row["revision"]:
+                    raise Refusal("compute settings changed; reload before saving")
+                pending = self.db.execute("""
+                    SELECT count(*) FROM jobs WHERE phase=? AND (cpus > ? OR memory_mib > ?)
+                """, (Phase.QUEUED, limits["max_cpus"], limits["max_memory_mib"])).fetchone()[0]
+                if pending:
+                    raise Refusal("new limits would leave queued jobs unable to start")
+                body = canonical(value)
+                if body != row["value"]:
+                    self.db.execute("UPDATE settings SET value=?,revision=revision+1 WHERE singleton=1", (body,))
+            self.apply_settings(value)
+            self.changed.notify_all()
+            return self.settings()
+
     def view(self, row: sqlite3.Row) -> dict:
         return {
             "job_id": row["id"], "request_id": row["request_id"], "profile": row["profile"],
@@ -191,6 +291,7 @@ class Jobs:
             "result": json.loads(row["result"]) if row["result"] is not None else None,
             "cleanup_error": row["cleanup_error"],
             "work_retained": bool(row["preserve_work"]),
+            "completion_retained": bool(row["notify_retained"]),
             "files": [dict(file) for file in self.db.execute(
                 "SELECT name, length(data) AS bytes FROM files WHERE job=? ORDER BY name", (row["id"],)
             )],
@@ -251,6 +352,9 @@ class Jobs:
         with self.changed:
             self.find(owner, job)
             row = self.db.execute("SELECT data FROM files WHERE job=? AND name=?", (job, name)).fetchone()
+            if row is None and name not in ("stdout", "stderr"):
+                name = "files/" + guest_path(name)
+                row = self.db.execute("SELECT data FROM files WHERE job=? AND name=?", (job, name)).fetchone()
             if row is None:
                 raise Refusal("no such retained file for this job")
             return {"name": name, "data": encode(row["data"])}

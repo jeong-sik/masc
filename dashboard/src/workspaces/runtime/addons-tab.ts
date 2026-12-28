@@ -63,6 +63,7 @@ import {
 import { mediaCandidate } from './addon-media'
 import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
+import { AddonCompute } from './addon-compute'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { designStudioAt } from '../design-board/design-studio'
@@ -2200,6 +2201,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
         <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
           instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
+      `}
+      ${canAdminAddons && detailVisible && !rackError && selectedInstance?.addon_id === 'compute'
+        && isServingWorker(selectedInstance) && html`
+        <${AddonCompute} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} />
       `}
 
       ${!rackError && selectedInstance && routesThroughHost && html`

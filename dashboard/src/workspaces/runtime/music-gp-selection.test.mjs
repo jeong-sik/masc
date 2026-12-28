@@ -7,6 +7,7 @@ import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { setChord } from '../../../../tools/alphatex/studio-web/gp-chord.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 import { embedBacking } from '../../../../tools/alphatex/studio-web/backing-gp.mjs'
 
@@ -500,6 +501,48 @@ it('keeps the command dialog usable with unreadable preferences and ignores repe
   expect(current().masterBars).toHaveLength(4)
   expect(pick('bar').value).toBe('2')
   expect(document.activeElement).toBe(pick('paper'))
+})
+
+it('compares a written beat range and jumps to the next chord without playing, typing or saving', async () => {
+  const archive = openGpArchive(threeBars, { engine, zip })
+  const at = { track: 0, staff: 0, voice: 0, bar: 0, beat: 0, note: 0 }
+  archive.edit(setMeasure(at, { key: -1 }))
+  archive.edit(setChord(at, { name: 'Dm7' }))
+  archive.edit(setChord({ ...at, beat: 1 }, { name: 'G7' }))
+  archive.edit(setChord({ ...at, bar: 1 }, { name: 'F/A' }))
+  const bytes = archive.current.bytes, before = bytes.slice(), command = vi.fn()
+  const { host, panel, key, plays, pick } = editor({ bytes, command })
+  const field = id => host.querySelector('[data-compose=' + id + ']')
+  pick('unit').value = 'beats'
+  pick('unit').dispatchEvent(new Event('change'))
+  key('ArrowRight', { shiftKey: true })
+  host.querySelector('[data-panel=compose]').click()
+  const map = field('measures')
+  const rows = () => [...map.querySelectorAll('[data-measure-tick]')]
+  expect(rows()).toHaveLength(0)
+  field('write').click()
+  map.open = true
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  const [first, next] = rows()
+  expect(first.textContent).toMatch(/1마디.*일부.*Dm7.*마디 안에서 바뀜/)
+  expect(first.textContent).toContain('다음과 공통 A · F · C')
+  expect(next.textContent).toMatch(/다음 2마디.*F\/A.*GP 코드/)
+  expect(pick('bar').value).toBe('1')
+  next.click()
+  expect(pick('bar').value).toBe('2')
+  expect(pick('unit').value).toBe('bars')
+  expect(pick('beat').value).toBe('0')
+  expect(field('scope').textContent).toBe('2마디')
+  expect(field('detected').textContent).toContain('F/A (GP 코드)')
+  expect(field('write').getAttribute('aria-pressed')).toBe('false')
+  expect(map.open).toBe(false)
+  expect(rows()).toHaveLength(0)
+  first.click()
+  expect(pick('bar').value).toBe('2')
+  expect(panel.dirty()).toBe(false)
+  expect(plays).toHaveLength(0)
+  expect(command).not.toHaveBeenCalled()
+  expect(bytes).toEqual(before)
 })
 
 it('keeps harmony attached to the written range, auditions without an edit and saves only explicit changes', async () => {

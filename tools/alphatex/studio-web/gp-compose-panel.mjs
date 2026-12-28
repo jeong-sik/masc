@@ -9,7 +9,7 @@ import { selectedBars } from './gp-selection.mjs'
 import { harmonySpans, mixedBars } from './gp-harmony.mjs'
 import { harmonyOf } from './gp-harmony-edit.mjs'
 
-export function compositionTools(host, { bridge, zip, archive, active, apply, setHarmony, pause, report, fail }) {
+export function compositionTools(host, { bridge, zip, archive, active, apply, select, setHarmony, pause, report, fail }) {
   const heading = document.createElement('p')
   heading.dataset.gp = 'harmonyInfo'
   const holder = document.createElement('div')
@@ -36,6 +36,13 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
     }, label)
   }
   const panel = compositionPanel(holder, {
+    selectMeasure({ bar }) {
+      const index = bar - 1
+      const staff = current.score.tracks[pos.track].staves[pos.staff]
+      const voice = staff.bars[index].voices[pos.voice]
+      const beat = voice?.beats.find(item => !item.graceType)?.index ?? 0
+      select({ unit: 'bars', bar: index, anchor: index, beat, note: 0 })
+    },
     listenScale(pitches) {
       const snapshot = state
       listen(() => writtenScale(current, pos, pitches, snapshot, archive), '음계 듣는 중')
@@ -116,7 +123,7 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
     }
   }
   return {
-    update, stop: samples.stop,
+    update, stop() { panel.closeMeasures(); samples.stop() },
     destroy() { open = false; panel.destroy(); coach?.destroy(); samples.close() },
   }
 }

@@ -178,8 +178,63 @@ async function scrollHistory({ page, board, installation, designs, cards }) {
     assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
     const pin = oldest.locator('.db-remark')
     assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
+    await compareHistoryCosts(table)
   } finally {
     designs.pop()
+  }
+}
+
+// Diagnostic branch only. Interleave layout, paint and scroll controls on the very same DOM.
+async function compareHistoryCosts(table) {
+  const rules = {
+    control:'',
+    invisible:'.db-story { visibility:hidden }',
+    flat:'.db-table * { box-shadow:none!important; filter:none!important; animation:none!important; transition:none!important }',
+    shadows:'.db-leaf {box-shadow:none}',
+    plain:'.db-room {background:var(--db-mat)}',
+    noImages:'.db-story img {visibility:hidden}',
+    noIsolation:'.db-story .db-loose {isolation:auto;transition:none}',
+    layout:'.db-drawn {contain:layout style}',
+    paint:'.db-drawn {contain:content; overflow-clip-margin:32px}',
+    skip:'.db-drawn {content-visibility:auto;contain-intrinsic-block-size:auto 176px}',
+    lines:'.db-drawn {text-wrap:wrap}',
+    scroller:'.db-table {transform:translateZ(0)}',
+    surface:'.db-story {transform:translateZ(0)}',
+    tiles:'.db-drawn {transform:translateZ(0)}',
+    opaque:'.db-table {background:var(--db-mat)}',
+    idle:'',
+  }
+  for (const [round, names] of [Object.keys(rules), Object.keys(rules).reverse()].entries()) {
+    for (const name of names) {
+      const sample = await table.evaluate(async (root,{css,idle}) => {
+        const style = document.createElement('style')
+        document.head.append(style)
+        style.textContent = css
+        const frame = () => new Promise(requestAnimationFrame)
+        try {
+          root.scrollTop=0
+          for(let i=0;i<5;i++) await frame()
+          const height = root.clientHeight, length = root.scrollHeight
+          const profile=async step=>{
+            root.scrollTop=0
+            for(let i=0;i<3;i++) await frame()
+            let before=await frame()
+            const times=[], writes=[]
+            for(let i=1;i<=24;i++){
+              const start=performance.now()
+              if (!idle) root.scrollTop=i*step
+              writes.push(performance.now()-start)
+              const now=await frame()
+              times.push(now-before)
+              before=now
+            }
+            return {times,writes}
+          }
+          return {height,length,small:await profile(36),full:await profile(height)}
+        }finally{style.remove()}
+      },{css:rules[name],idle:name==='idle'})
+      console.info('HISTORY_COST',JSON.stringify({round,name,...sample}))
+    }
   }
 }
 

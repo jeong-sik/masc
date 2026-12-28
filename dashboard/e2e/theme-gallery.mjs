@@ -393,6 +393,7 @@ try {
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
+  console.info('Studio-only diagnostic branch. This run covers the desktop design and music scenarios, not the full gallery.')
   if (testPush) {
     try {
       await checkClosedWaitPush(browser, origin)
@@ -422,6 +423,7 @@ try {
     'editor',
     'routes',
   ]) {
+    if (journey !== 'studio' && journey !== 'design') continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {
@@ -432,7 +434,7 @@ try {
         continue
       }
     }
-    for (const mobile of journey === 'flows' || journey === 'design-example' ? [false] : [false, true]) {
+    for (const mobile of [false]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

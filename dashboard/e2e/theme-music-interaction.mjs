@@ -240,6 +240,7 @@ export async function checkInteraction(page, app, directory) {
     const note = notes.nth(index)
     const id = await note.getAttribute('data-note-id')
     clicks.push(await sample(app, () => note.click()))
+    if (clicks.length <= 2) console.info('FIRST_SOUND',JSON.stringify(await page.evaluate(() => window.studioSamples.splice(0))))
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
   assert.equal(await el('copyNotes').isEnabled(), true)

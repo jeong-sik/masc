@@ -65,6 +65,34 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  if (exercise) await page.addInitScript(() => {
+    const times = window.studioSamples = []
+    const timed = (name, fn) => {
+      const start = performance.now()
+      try { return fn() }
+      finally { times.push({ name, start, duration: performance.now() - start }) }
+    }
+    const Original = window.AudioContext
+    window.AudioContext = new Proxy(Original, { construct(Type, args) {
+      const ctx = timed('context', () => new Type(...args))
+      const wrap = (object, name) => {
+        const original = object[name].bind(object)
+        object[name] = (...args) => timed(name, () => original(...args))
+      }
+      for (const key of ['resume','suspend','createGain']) wrap(ctx, key)
+      wrap(ctx.audioWorklet, 'addModule')
+      return ctx
+    } })
+    for (const kind of ['pointerdown','pointerup','click']) {
+      let start
+      window.addEventListener(kind, e => {
+        start = e.target.closest?.('[data-note-id]') ? performance.now() : undefined
+      },true)
+      window.addEventListener(kind, () => {
+        if (start != null) times.push({name:kind,start,duration:performance.now()-start})
+      })
+    }
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {

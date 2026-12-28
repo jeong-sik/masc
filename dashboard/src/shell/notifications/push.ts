@@ -15,7 +15,7 @@
  * `Notification` and show only while the dashboard is open.
  */
 
-import { signal } from '@preact/signals-react'
+import { computed, signal } from '@preact/signals-react'
 import {
   activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace,
   currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl,
@@ -78,11 +78,11 @@ export async function requestPushPermission(): Promise<PushPermission> {
 let openRoute: (href: string) => void = () => {}
 
 /** A credential refresh for the same account and workspace keeps the rows. */
-export function notificationScopeIdentity(): string {
-  const session = authSession.peek()
-  const account = 'accountId' in session ? session.accountId : session.kind
-  return `${activeWorkspaceId.peek()}\u0000${account}`
-}
+export const notificationScope = computed(() => {
+  const session = authSession.value
+  return session.kind === 'signed_in' && canAccessMemberWorkspace(session)
+    ? JSON.stringify([activeWorkspaceId.value, session.accountId]) : null
+})
 
 /** Where a click on a push lands. Set once by the shell installer. */
 export function setPushOpener(open: (href: string) => void): void {
@@ -95,7 +95,7 @@ export function showPushNotification(item: Pick<ShellNotification, 'id' | 'kind'
   const api = notificationApi()
   if (api === null) return false
   try {
-    const owner = notificationScopeIdentity()
+    const owner = notificationScope.peek()
     const open = openRoute
     const shown = new api(item.title, {
       body: item.body,
@@ -105,7 +105,7 @@ export function showPushNotification(item: Pick<ShellNotification, 'id' | 'kind'
     shown.onclick = () => {
       try {
         const session = authSession.peek()
-        if (open !== openRoute || owner !== notificationScopeIdentity() || !canAccessMemberWorkspace(session)) return
+        if (open !== openRoute || owner === null || owner !== notificationScope.peek()) return
         if (item.kind === 'runtime' && !canAccessAdmin(session)) return
         globalThis.focus()
         markShellNotificationRead(item.id)

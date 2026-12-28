@@ -70,6 +70,21 @@ describe('shell notification store', () => {
     expect(shellNotifications.value.at(-1)?.id).toBe('n10')
   })
 
+  it('still offers earlier events for delivery when the open list has no room for them', () => {
+    const leave = observeNotificationPanel(() => true)
+    try {
+      const batch = Array.from({ length: MAX_SHELL_NOTIFICATIONS + 1 }, (_, i) => seed(`in-${i}`, i + 1))
+      const arriving = addShellNotifications(batch)
+      expect(arriving.filter(row => !row.read).map(row => row.id)).toEqual(['in-0'])
+      const late = addShellNotifications([seed('earlier', 0)])
+      expect(late[0]).toMatchObject({ id: 'earlier', read: false })
+      expect(shellNotifications.value.some(row => row.id === 'earlier')).toBe(false)
+      expect(shellNotifications.value.every(row => row.read)).toBe(true)
+    } finally {
+      leave()
+    }
+  })
+
   it('reads at once what arrives while the panel is on screen, and only that', () => {
     const leave = observeNotificationPanel(() => activeOverlay.peek()?.kind === 'notifications')
     addShellNotifications([seed('closed', 1_000)])

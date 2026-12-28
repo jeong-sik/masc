@@ -13,7 +13,7 @@ import { extractObserverTopics, subscribeObserverFrames } from '../../core/obser
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
 import { activeOverlay, closeActiveOverlay } from '../shell-state'
-import { listenForWorkerOpens, notificationScopeIdentity, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
+import { listenForWorkerOpens, notificationScope, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
 import { clearShellNotifications } from './store'
 import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
@@ -83,10 +83,6 @@ export function refreshShellNotifications(
 }
 
 export function installShellNotifications(): () => void {
-  setPushOpener((href) => {
-    navigate(href)
-    if (activeOverlay.peek()?.kind === 'notifications') closeActiveOverlay()
-  })
   const stopWorkerOpens = listenForWorkerOpens()
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
@@ -114,7 +110,20 @@ export function installShellNotifications(): () => void {
   // read primes again. Rows already listed, and what was seen waiting, go only
   // with the account or workspace they belong to: a credential refresh on the
   // same one keeps the panel and still tells what began to wait meanwhile.
-  let previousIdentity = notificationScopeIdentity()
+  // Probing can finish without changing the epoch on the default workspace.
+  let owner = notificationScope.peek()
+  const unsubscribeScope = notificationScope.subscribe(next => {
+    // A click belongs to this visit. Returning to the same workspace later
+    // must not attach an old browser notification to its new rows.
+    setPushOpener(href => {
+      navigate(href)
+      if (activeOverlay.peek()?.kind === 'notifications') closeActiveOverlay()
+    })
+    if (owner === next) return
+    owner = next
+    waiting.reset()
+    clearShellNotifications()
+  })
   const unsubscribeEpoch = sessionEpoch.subscribe(() => {
     if (debounce !== null) {
       clearTimeout(debounce)
@@ -124,15 +133,8 @@ export function installShellNotifications(): () => void {
     void engineLoading
       ?.then((engine) => engine.resetNotificationEngine({ preserveCurrentEpochQueue: true }))
       .catch(() => undefined)
-    const identity = notificationScopeIdentity()
-    if (identity === previousIdentity) {
-      // A role change can leave the account and workspace unchanged.
-      if (!canAccessAdmin(authSession.peek())) clearShellNotifications('runtime')
-      return
-    }
-    previousIdentity = identity
-    waiting.reset()
-    clearShellNotifications()
+    // A role change can leave the account and workspace unchanged.
+    if (!canAccessAdmin(authSession.peek())) clearShellNotifications('runtime')
   })
 
   const unsubscribeFrames = subscribeObserverFrames((frame) => {
@@ -172,6 +174,7 @@ export function installShellNotifications(): () => void {
     stopLead()
     unsubscribeDevices()
     waiting.stop()
+    unsubscribeScope()
     unsubscribeEpoch()
     unsubscribeFrames()
     document.removeEventListener('visibilitychange', onVisibility)

@@ -404,12 +404,22 @@ async function checkMixer(page, app, dialog, pick, directory, size) {
   assert.equal(await curve('point').locator('option').count(), 3)
   if (size === 'desktop') {
     await dot.scrollIntoViewIfNeeded()
+    await dot.evaluate(dot => {
+      const svg = dot.ownerSVGElement
+      window.mixEvents = []
+      for (const name of ['pointermove','pointerdown','pointerup','pointercancel','lostpointercapture']) {
+        document.addEventListener(name, e => {
+          if (window.mixEvents?.length < 18) window.mixEvents.push([name,e.clientX,e.clientY,e.target.tagName,e.target.dataset.mixPoint ?? '',svg.getBoundingClientRect().top,svg.hasPointerCapture(e.pointerId)])
+        }, { capture:true })
+      }
+    })
     const geometry = await dot.boundingBox()
     const chart = await curve('graph').boundingBox()
     await page.mouse.move(geometry.x + geometry.width / 2, geometry.y + geometry.height / 2)
     await page.mouse.down()
     await page.mouse.move(chart.x + chart.width / 2, chart.y + chart.height / 2, { steps: 6 })
     await page.mouse.up()
+    console.info('MUSIC_MIX_MOUSE',JSON.stringify({geometry, chart, result:await curve('position').inputValue(), value:await curve('value').inputValue(),events:await page.evaluate(()=>window.mixEvents)}))
     assert(Math.abs(Number(await curve('position').inputValue()) - 50) < 1)
     assert(Math.abs(Number(await curve('value').inputValue()) - 64) < 2)
   }

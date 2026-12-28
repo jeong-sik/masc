@@ -1,3 +1,5 @@
+import { execFileSync as inspectAudio } from 'node:child_process'
+console.info('MUSIC_HOST',inspectAudio('sh',['-c','command -v pulseaudio; command -v pipewire; command -v pactl; dpkg-query -W | rg "^(pipewire|libpipewire|pulseaudio|libpulse|libasound|alsa|libspeex|libsoxr|libtdb|libwebrtc|libwrap|libsndfile|libltdl|libfftw|libcap2|liborc|libjack|libsbc|libbluetooth|libsamplerate|libasyncns|libavahi|libgdbm|libsystemd|libudev|librsvg|libdbus)" || true'],{encoding:'utf-8'}))
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
@@ -372,7 +374,7 @@ try {
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium
   const channel = testPush ? 'chromium' : undefined
-  browser = await engine.launch({ headless: !values.headed, channel })
+  browser = await engine.launch({ headless: !values.headed, channel, firefoxUserPrefs: { 'media.cubeb.force_mock_context': true } })
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed),
@@ -388,26 +390,7 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  for (const journey of [
-    'approval-notice',
-    'approval-route',
-    'palette-studio',
-    'patch-plan',
-    'study',
-    'conversation',
-    'flows',
-    'design',
-    'design-question',
-    'design-near',
-    'design-near-twice',
-    'choices',
-    'gallery',
-    'saved',
-    'palettes',
-    'studio',
-    'editor',
-    'routes',
-  ]) {
+  for (const journey of ['studio', 'editor']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

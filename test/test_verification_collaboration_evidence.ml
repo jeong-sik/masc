@@ -828,6 +828,10 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
   test_case "submission freezes author and comments" `Quick test_submission_freezes_sources;
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
+  test_case "ten full-size Board images reach the Goal reader and eleven are refused" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.at_capacity);
+  test_case "an oversized or ephemeral image cannot enter a Goal proof" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.refused_images);
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;

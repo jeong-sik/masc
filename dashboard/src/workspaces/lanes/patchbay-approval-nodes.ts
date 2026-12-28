@@ -1,7 +1,17 @@
 import type { MouseEventHandler, ReactNode } from 'react'
 import { html } from '../../lib/html'
+import { ROUTE } from '../../routes/paths'
 import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import './patchbay-approval-route.css'
+
+function template(key: string) {
+  return { key, href: `#${ROUTE.settingsPrompts}?prompt=${encodeURIComponent(key)}` }
+}
+
+// Hitl_judge_original.system_prompt and Patchbay_judgment.question use
+// different registry keys. Neither one is a lane ID or a patch judge ID.
+export const gateTemplate = template('judge.effect')
+export const patchJudgeTemplate = template('judge.tool_call')
 
 interface NodeProps {
   readonly title: string

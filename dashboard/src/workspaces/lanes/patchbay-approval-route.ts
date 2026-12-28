@@ -21,7 +21,7 @@ import { ShellPart } from '../../shell/shell-part'
 import type { GateJudgeLane } from '../../types/gate'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, SETTINGS_READS } from '../settings/runtime-settings'
-import { ApprovalEdge, ApprovalNode } from './patchbay-approval-nodes'
+import { ApprovalEdge, ApprovalNode, gateTemplate } from './patchbay-approval-nodes'
 import { approvalSummary } from './patchbay-approval-rules'
 import { rackScopeOf } from './patchbay-rack-scope'
 
@@ -136,11 +136,10 @@ function gateLabel(route: Route, available: boolean) {
 // This is a workspace setting. Read it only when an administrator inspects
 // the Judge and share the Settings screen's refresh and session boundaries.
 const READING_KEY = 'approval.judge_reads_instructions_and_results'
-const EFFECT_PROMPT = 'judge.effect'
 const preview = createPreloadableLazy(async () => (await import('../runtime/prompts-tab')).SavedPromptPreview)
 
 // Opening the rack or looking at a verdict must not fetch the prompt catalog.
-function JudgeTemplate({ href }: { readonly href: string }) {
+function JudgeTemplate() {
   const [shown, show] = useState(false)
   const id = useId()
   return html`
@@ -150,14 +149,14 @@ function JudgeTemplate({ href }: { readonly href: string }) {
       <div className="pb-route-links">
         <button type="button" className="pb-btn" aria-expanded=${shown} aria-controls=${id}
           onClick=${() => show(!shown)}>${shown ? '본문 닫기' : '본문 보기'}</button>
-        <a href=${href}>${EFFECT_PROMPT} 열기</a>
+        <a href=${gateTemplate.href}>${gateTemplate.key} 열기</a>
       </div>
     </div>
     <div id=${id} className="pb-route-template" hidden=${!shown}>
       ${shown && html`
-        <p>저장된 템플릿입니다. 서버가 호출마다 요청자와 목적지 등으로 빈칸을 채웁니다.</p>
+        <p>서버는 요청자와 목적지 등을 해석하는 지침을 템플릿에 넣습니다. 도구 호출과 대화는 따로 보냅니다.</p>
         <${ShellPart} name="판정 프롬프트" onFail=${() => show(false)}>
-          <${preview.Component} promptKey=${EFFECT_PROMPT} />
+          <${preview.Component} promptKey=${gateTemplate.key} />
         <//>
       `}
     </div>
@@ -249,7 +248,6 @@ export function PatchbayApprovalRoute(props: Props) {
     select(null)
     trigger.current?.focus()
   }
-  const promptLink = `#${ROUTE.settingsPrompts}?prompt=${encodeURIComponent(EFFECT_PROMPT)}`
   const replies = props.patch.enabled && keepers.length ? props.patch.cables.flatMap(cable => {
     const from = parseOutJack(cable.fromJack)
     if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
@@ -281,8 +279,8 @@ export function PatchbayApprovalRoute(props: Props) {
           <${ApprovalNode} title="공용 Judge" icon="models" action=${inspect('judge')}
             value=${available ? html`<code>${lane.lane_id}</code>` : '판정 모델 확인 불가'} />
           <${ApprovalEdge} input=${true} />
-          <${ApprovalNode} title="판정 프롬프트" icon="knowledge" action=${{ href: promptLink }}
-            value=${html`<code>${EFFECT_PROMPT}</code>`} />
+          <${ApprovalNode} title="판정 프롬프트" icon="knowledge" action=${gateTemplate}
+            value=${html`<code>${gateTemplate.key}</code>`} />
         `}
         ${route.kind === 'manual' && html`
           <${ApprovalEdge} />
@@ -336,7 +334,7 @@ export function PatchbayApprovalRoute(props: Props) {
                 </div>
                 <${JudgeInputs} />
               `}
-              <${JudgeTemplate} href=${promptLink} />
+              <${JudgeTemplate} />
             </div>
           `}
           ${viewing !== 'rules' && (judge || route.kind === 'manual') && lastReview(route.recent, keepers, props.isAdmin, refreshing)}

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
+import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
@@ -12,15 +13,16 @@ const channel = { mappingId: 'C0123456789', name: 'sandbox' }
 const address = moduleAddrKey({ kind: 'keeper', name: keeper })
 const laneId = 'hitl_auto_judge'
 const slots = ['example.first-high', 'example.second', 'example.final-review-model-high']
-const instruction = '이 요청의 근거를 확인하고 판정합니다.'
+const instruction = '이 요청의 근거를 확인하고 판정합니다.\n\n{{input_speaker}}'
+const toolTemplate = '이 패치에서 지정한 기준에 따라 판정합니다.\n\n{{instructions}}'
 const own = { id: 'channel-check', instructions: '받는 채널을 확인합니다.', order: null }
 const reason = '요청자가 지정한 스레드에 답합니다.'
 
-function prompt(key, effective) {
+function prompt(key, effective, templateVariables = []) {
   return {
     id: 'prompt:' + key, key, category: key.split('.')[0], operatorSurface: 'PRIMARY',
     authoringIssues: [], description: key, effective, source: 'FILE', fileValue: effective,
-    filePath: 'prompts/example.md', override: null, revision: 'original', templateVariables: [],
+    filePath: 'prompts/example.md', override: null, revision: 'original', templateVariables,
   }
 }
 
@@ -106,7 +108,11 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     }))
     if (op === 'PromptsTabCatalogQuery') {
       readCatalog = true
-      return answer({ prompts: { heldBack: [], prompts: [prompt('keeper', 'Keeper'), prompt('judge.effect', instruction)] } })
+      return answer({ prompts: { heldBack: [], prompts: [
+        prompt('keeper', 'Keeper'),
+        prompt('judge.effect', instruction, ['input_speaker']),
+        prompt('judge.tool_call', toolTemplate, ['instructions']),
+      ] } })
     }
     return route.fallback()
   })
@@ -156,6 +162,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   else await peek.press('Enter')
   const template = surface.getByTestId('saved-prompt-preview')
   assert.equal(await template.innerText(), instruction)
+  assert.ok(await template.evaluate(el => el.scrollWidth <= el.clientWidth), 'The saved template must wrap on a narrow screen')
   await reveal(phone ? surface.locator('.pb-template-control') : surface)
   await capture(page, size + '-approval-route-template')
   await surface.getByRole('button', { name: '본문 닫기' }).click()
@@ -173,4 +180,14 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await editor.waitFor()
   assert.equal(await editor.inputValue(), instruction, 'The judge link must open its own prompt')
   await capture(page, size + '-approval-prompt')
+  await page.evaluate(path => { location.hash = path }, patchbayPath(patch.id))
+  await local.getByRole('button', { name: /전용 지시문/ }).click()
+  const localTemplate = page.getByTestId('pb-judges').getByRole('link', { name: /judge\.tool_call/ })
+  await localTemplate.scrollIntoViewIfNeeded()
+  await capture(page, size + '-approval-route-local')
+  if (phone) await localTemplate.tap()
+  else await localTemplate.press('Enter')
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(), toolTemplate, 'The patch judge has its own template around its instructions')
+  await capture(page, size + '-approval-prompt-tool')
 }

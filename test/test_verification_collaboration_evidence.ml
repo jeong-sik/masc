@@ -765,6 +765,59 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
   check string "a carried artifact is served from the record" "SMALL_BODY_9a0f"
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
+let test_goal_selection_after_comment_expiry () = with_fixture (fun config ->
+  let thread = post ~author:"producer" ~visibility:Board.Internal "Illustrated reply" in
+  let post_id = Board.Post_id.to_string thread.id in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let comment ?(attachment_ids = []) content =
+    Board_dispatch.add_comment ~reader ~post_id ~author:"peer" ~content ~attachment_ids
+      ~ttl_hours:0 () |> require "reply to the post" in
+  let bytes = Goal_image_limit_cases.one_pixel 'v' in
+  let store = Attachment_store.create ~base_path:config.base_path in
+  let image = Attachment_store.put ~origin:Attachment_store.User_upload ~created_by:"peer"
+      ~retention:Attachment_store.Durable store ~bytes |> require "comment image" in
+  let selected = "board-image:" ^ post_id ^ ":" ^ image.id in
+  let capture () = Evidence.capture_goal ~config ~request_id:(Random_id.hex ~bytes:16)
+      ~references:[board_ref thread; selected] in
+  let denied label = match capture () with
+    | Error { cause = Access_denied _; source_reference } ->
+      check (option string) label (Some selected) source_reference
+    | Error failure -> fail (Evidence.capture_error_to_string failure)
+    | Ok _ -> fail label in
+  let attach = comment ~attachment_ids:[image.id] in
+  let oldest = attach "Thread participants only" in
+  denied "a participant reply alone does not make its image public";
+  let target = attach "@@all The exact evidence" in
+  let items = match capture () with
+    | Ok items -> restored items
+    | Error failure -> fail (Evidence.capture_error_to_string failure) in
+  let later = attach "After submission" in
+  let board = Board_dispatch.backend () in
+  let key (c : Board.comment) = Board.Comment_id.to_string c.id in
+  let expire c =
+    Hashtbl.replace board.Board.comments (key c) { c with Board.expires_at = 1.0 };
+    board.next_expiry <- Board.Expiry_unscanned;
+    check (pair int int) "sweep just this reply" (0, 1) (Board.sweep board) in
+  expire oldest;
+  let live () = Board_dispatch.get_comments ~reader ~post_id |> require "live replies" in
+  check (list string) "the earlier reply alone is gone"
+    (List.sort String.compare [key target; key later]) (List.map key (live ()) |> List.sort String.compare);
+  expire target;
+  check (list string) "only the later reply is still live" [key later] (List.map key (live ()));
+  denied "the remaining participant reply cannot grant the image again";
+  let review = VAT.create_goal_proof ~config ~submitted_evidence:items |> require "filed proof" in
+  let exact c = `Assoc ["post_id", `String post_id; "comment_id", `String (key c)] in
+  let reply = read review "masc_board_post_get" (exact target) in
+  check bool "the submitted id still selects its original comment" true
+    (Yojson.Safe.Util.member "comments" reply = `List [ Board.comment_to_yojson target ]);
+  invalid_input review "masc_board_post_get" (exact later);
+  match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false) items with
+  | None -> fail "the private proof copy was lost"
+  | Some item ->
+    check string "the selected original is still readable" bytes
+      (Store.read_binary_body_base64 ~base_path:config.base_path item
+       |> require "retained image" |> Base64.decode_exn))
+
 let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
   let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> require "valid PNG" in
   let store = Attachment_store.create ~base_path:config.base_path in
@@ -805,8 +858,9 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
   let request_id = match captured.completion with
     | Goal_verification.Proof_pending {request_id; _} -> request_id
     | _ -> fail "proof did not enter pending state" in
-  (match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
-       (restored captured.submitted_evidence) with
+  let check_image items =
+    match List.filter (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+       (restored items) with
    | [Store.Evidence_artifact_binary {reference; bytes; body; _} as item] ->
      check string "exact image locator" (image_ref image_post) reference;
      check int "exact byte count" (String.length png) bytes;
@@ -815,17 +869,52 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
      check string "stored original bytes" png
        (Store.read_binary_body_base64 ~base_path:config.base_path item
         |> require "filed image" |> Base64.decode_exn)
-   | _ -> fail "expected exactly one filed image");
+   | _ -> fail "expected exactly one filed image" in
+  check_image captured.submitted_evidence;
+  let question () =
+    VAT.create_goal_review ~config ~goal_id |> require "pending Goal review"
+    |> VAT.goal_review_question_binding in
+  let read_thread items =
+    let surface = VAT.create_goal_proof ~config ~submitted_evidence:items
+      |> require "Goal proof surface" in
+    read surface "masc_board_post_get" (post_args image_post) in
+  let first_question = question () in
+  let original = read_thread captured.submitted_evidence in
+  let post_id = Board.Post_id.to_string image_post.id in
+  ignore (Board_dispatch.update_post ~post_id ~editor:"producer" ~content:"Later text" ()
+    |> require "edit the submitted post");
+  ignore (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+    ~post_id ~author:"peer" ~content:"Later comment" ~ttl_hours:0 ()
+    |> require "reply after submission");
+  let live = capture config Evidence.Goal_workspace [board_ref image_post] in
+  check bool "a fresh read sees the edited thread" false (read_thread live = original);
   complete (submit goal_id (List.rev refs));
-  check bool "repeat retains the original capture" true (captured = record goal_id);
+  let retried = record goal_id in
+  check bool "repeat retains the original capture" true (captured = retried);
+  check string "repeat keeps the original proof question" first_question (question ());
+  check bool "the reviewer still reads the submitted thread" true
+    (read_thread retried.submitted_evidence = original);
+  let changed = submit goal_id [board_ref image_post] in
+  check bool "a retry cannot drop its selected image" false (Tool_result.is_success changed);
+  check string "changing the selection conflicts with the pending proof" "conflict"
+    Yojson.Safe.Util.(Tool_result.message changed |> Yojson.Safe.from_string
+      |> member "error_code" |> to_string);
+  let after_refusal = record goal_id in
+  check bool "a refused change keeps the pending request" true (after_refusal = captured);
+  check_image after_refusal.submitted_evidence;
+  check string "a refused change leaves the original question" first_question (question ());
   let other = make_goal "Unselected image proof" in
   (match submit other [board_ref empty_post; image_ref empty_post] with
    | Tool_result.Failed _ -> ()
    | _ -> fail "an image outside the submitted thread was accepted");
   let primary = Goal_verification.verifications_path config in
   let evidence_dir = Filename.concat (Common.masc_dir_from_base_path
-      ~base_path:config.base_path) "evidence" in
+      ~base_path:config.base_path) Store.evidence_body_directory in
   let filed_requests () = Sys.readdir evidence_dir |> Array.to_list |> List.sort String.compare in
+  let other_record () =
+    Goal_verification.get_record_authoritative config ~goal_id:other
+    |> require "read the Goal whose write was refused" in
+  let other_before = other_record () in
   let before = filed_requests () in
   let truncated_ref = "board-image:" ^ Board.Post_id.to_string image_post.id ^ ":" ^ truncated.id in
   (match submit other (truncated_ref :: refs) with
@@ -838,8 +927,7 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
     (Goal_verification.get_record_authoritative config ~goal_id:other
      |> require "uncommitted proof record" |> Option.is_none);
   let block_write path f =
-    let stage = Filename.concat (Filename.dirname path)
-        (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0) in
+    let stage = Masc_test_deps.write_stage path in
     Unix.mkdir stage 0o700;
     Fun.protect ~finally:(fun () -> Unix.rmdir stage) f in
   block_write primary (fun () ->
@@ -849,11 +937,14 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
         (Astring.String.is_infix ~affix:"backend_set failed" (Tool_result.message result))
     | _ -> fail "a failed primary write recorded a new request");
   check (list string) "uncommitted snapshot removed" before (filed_requests ());
+  check bool "the failed request is absent from the primary" true
+    (other_before = other_record ());
   check bool "prior proof unchanged" true (captured = record goal_id);
+  check_image (record goal_id).submitted_evidence;
   check (option string) "Board original unchanged" (Some png)
     (Attachment_store.get_bytes_by_sha256 store ~sha256:(Agent_core_sha256.digest_string png)
      |> require "Board original");
-  let mirror = primary ^ ".last-good" in
+  let mirror = primary ^ Common.recovery_mirror_suffix in
   let with_mirror_failure = make_goal "Image proof with unavailable recovery mirror" in
   block_write mirror (fun () -> complete (submit with_mirror_failure refs));
   (match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false)
@@ -872,9 +963,21 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
   test_case "submission freezes author and comments" `Quick test_submission_freezes_sources;
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
+  test_case "ten full-size Board images reach the Goal reader and eleven are refused" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.at_capacity);
+  test_case "an oversized or ephemeral image cannot enter a Goal proof" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.refused_images);
+  test_case "a truncated image refuses the whole selection before filing" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.incomplete_images);
+  test_case "a changed attachment byte count refuses capture" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.wrong_byte_count);
+  test_case "a failed second write removes only the new copies" `Quick
+    (fun () -> with_fixture Goal_image_limit_cases.interrupted_filing);
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;
+  test_case "the selected comment and image survive expiry only in the filed proof" `Quick
+    test_goal_selection_after_comment_expiry;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;

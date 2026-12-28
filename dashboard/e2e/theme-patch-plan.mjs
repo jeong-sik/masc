@@ -5,6 +5,7 @@ import { parse as parseToml } from 'smol-toml'
 import { inJack, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 const runtime = 'a'.repeat(64) + '.example'
 const id = 'review'
@@ -190,7 +191,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const open = page.getByTestId('pb-plan-open')
   await page.getByTestId('lanes-view-patchbay').click()
   await measure(page, open, name + 'entry', capture)
-  if (mobile) await page.setViewportSize({ width: 320, height: 720 })
+  if (mobile) await resizeDashboard(page, { width: 320, height: 720 })
   await open.click()
   const sheet = page.getByRole('dialog', { name: 'AI로 연결' })
   const button = label => sheet.getByRole('button', { name: label, exact: true })
@@ -292,10 +293,10 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('retry', retry)
   if (mobile) {
     const normal = page.viewportSize()
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await answer.click()
     await shot('short', retry)
-    await page.setViewportSize(normal)
+    await resizeDashboard(page, normal)
   }
   assert.equal(requests.length, 4)
   await retry.click()
@@ -347,9 +348,9 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('event', trial)
   if (mobile) {
     const normal = page.viewportSize()
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await shot('event-short', trial)
-    await page.setViewportSize(normal)
+    await resizeDashboard(page, normal)
   }
   assert.equal(reviews.length, 0)
   await trial.click()

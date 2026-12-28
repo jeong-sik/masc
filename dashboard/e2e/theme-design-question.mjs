@@ -5,6 +5,7 @@ import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -191,10 +192,10 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     if (size === 'phone') {
       // The browser of a phone keeps a part of the screen for its own bars.
       const screen = page.viewportSize()
-      await page.setViewportSize(devices['iPhone 14'].viewport)
+      await resizeDashboard(page, devices['iPhone 14'].viewport)
       assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
       await keep('short')
-      await page.setViewportSize(screen)
+      await resizeDashboard(page, screen)
     }
     console.info(size, 'design question', what, { room: Math.round(room), ready: ready[what],
       hand: await hand.evaluate(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight })) })

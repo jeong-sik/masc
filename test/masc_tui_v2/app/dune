@@ -13,6 +13,7 @@
    test_app_process
    test_app_reads
    test_app_scheduler
+   test_app_skill_editor
    test_app_streams)
  (libraries
   tui_sandbox_fixture

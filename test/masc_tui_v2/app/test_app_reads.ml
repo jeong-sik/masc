@@ -5,40 +5,8 @@ open Masc_tui_app
 open Test_app_fixture
 
 let with_loopback_executor ?stream_capacity ~respond run =
-  Eio_main.run @@ fun env ->
-  Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
-  Eio.Switch.run @@ fun sw ->
-  let listener = Eio.Net.listen ~sw ~backlog:4 env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
-  let port = match Eio.Net.listening_addr listener with
-    | `Tcp (_, port) -> port | `Unix _ -> Alcotest.fail "expected TCP listener" in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec accept () =
-      Eio.Net.accept_fork ~sw listener
-        ~on_error:(function End_of_file -> () | exn -> raise exn) (fun flow _ ->
-        let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
-        let request = Eio.Buf_read.line reader in
-        let headers = Eio.Buf_read.lines reader |> Seq.take_while (fun s -> s <> "") |> List.of_seq in
-        let length = headers |> List.find_map (fun header ->
-          match String.split_on_char ':' (String.lowercase_ascii header) with
-          | ["content-length"; n] -> int_of_string_opt (String.trim n) | _ -> None) in
-        Option.iter (fun n -> ignore (Eio.Buf_read.take n reader : string)) length;
-        let status, body = match String.split_on_char ' ' request with
-          | [meth; path; _] -> respond ~meth ~path
-          | _ -> Alcotest.failf "unexpected HTTP request %s" request in
-        let raw = Yojson.Safe.to_string body in
-        Eio.Flow.copy_string (Printf.sprintf
-          "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
-          status (if status = 200 then "OK" else "Unavailable") (String.length raw) raw) flow);
-      accept () in
-    accept ());
-  let cli = match Cli_args.parse ~env:empty_env ~cwd:"/tmp" ["--port"; string_of_int port; "--no-auto-start"] with
-    | Cli_args.Run cli -> cli | _ -> Alcotest.fail "expected fixture endpoint" in
-  let io = Io_domain.start ~sw ~env in
-  let worker = Worker_pool.create ~sw env#domain_mgr in
-  let bus = Executor_bus.create_bus ?stream_capacity () in
-  let exec = Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus ~bearer_token:None
-    ~on_quit:ignore ~on_restart:ignore () in
-  Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) (fun () -> run env#clock bus exec)
+  let exchange ~meth ~path ~request_body:_ = Some (respond ~meth ~path) in
+  with_loopback_exchange ?stream_capacity ~exchange run
 
 (* The editor is a script. Given the form alone, it also rewrites the Keeper
    file, as the server may while an editor is open. Given a draft beside the

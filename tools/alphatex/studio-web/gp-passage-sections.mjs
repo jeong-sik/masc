@@ -18,6 +18,16 @@ export function copySections(tree, first, last) {
   return tree.masters.slice(first, last + 1).map(symbol)
 }
 
+export function sectionBytes(tree, sections, size) {
+  let bytes = 0
+  for (const point of sections) if (point) {
+    const master = tree.doc.createElement('MasterBar')
+    writeSection(master, point)
+    bytes += size(one(master, 'Section'))
+  }
+  return bytes
+}
+
 export function planSections({ tree }, sections, first, end) {
   const expected = []
   let added = 0, removed = 0

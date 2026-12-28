@@ -7,8 +7,8 @@ import { integer } from './gp-tree.mjs'
 import { partsFormat, partsVersion, passageData, passageText } from './gp-voice-data.mjs'
 import { localCopy, replacements, values } from './gp-voice-material.mjs'
 import { maxCopies } from './gp-paste-options.mjs'
-import { copySections, planSections } from './gp-passage-sections.mjs'
-import { copyTempo, planTempo } from './gp-passage-tempo.mjs'
+import { copySections, planSections, sectionBytes } from './gp-passage-sections.mjs'
+import { copyTempo, planTempo, tempoBytes } from './gp-passage-tempo.mjs'
 
 function address(current, pos, unit) {
   if (pos?.selected === false || !pos) throw new Error('보낼 박이나 마디를 먼저 선택하세요.')
@@ -94,6 +94,14 @@ function receiveParts(data, current, pos, deps, choose) {
   const end = first + times * data.length
   const move = { unit: 'bars', anchor: first, bar: end - 1, beat: 0, note: 0,
     track: targets[0], staff: data.tracks[0].runs[0].staff, voice: data.tracks[0].runs[0].voice }
+  if (times > 1 && (sections || tempo)) {
+    const encoder = new TextEncoder(), xml = new XMLSerializer()
+    const size = node => encoder.encode(xml.serializeToString(node)).length
+    const bytes = (sections ? sectionBytes(current.tree, data.sections, size) : 0) +
+      (tempo ? tempoBytes(current.tree, data.tempo, size) : 0)
+    if (bytes * times > new deps.engine.Settings().importer.maxDecodingBufferSize)
+      throw new Error('구간과 빠르기가 악보 크기 한도를 넘습니다. 붙이는 횟수를 줄이세요.')
+  }
   const master = []
   if (sections) master.push(planSections(current, data.sections, first, end))
   if (tempo) master.push(planTempo(current, data.tempo, first, end))

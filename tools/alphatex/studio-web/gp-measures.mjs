@@ -199,7 +199,8 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
     }
     const original = tempoAt(tree, pos.bar, ratio)
     const node = prior ?? insertAutomation(parent, type, pos.bar, ratio)
-    writeAutomation(node, type, pos.bar, ratio, prior ? linear : linear ?? false, prior ? undefined : true)
+    const ramp = prior && linear === undefined ? undefined : linear ?? false
+    writeAutomation(node, type, pos.bar, ratio, ramp, prior ? undefined : true)
     if (type === 'Tempo') {
       const reference = unit ?? original.unit
       if (!Object.hasOwn(tempoUnits, reference) && reference !== original.unit)

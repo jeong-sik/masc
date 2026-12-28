@@ -107,6 +107,20 @@ it('refuses a ramp cut at either edge and refuses a destination that would chang
   expect(short.canUndo).toBe(false)
 })
 
+it('checks expanded master text against the reader limit before allocating copies', () => {
+  const source = guitar(':1 0.1'), target = guitar(':1 r | r')
+  source.edit(setMeasure(at(0), { label: 'A', section: '가'.repeat(80) }))
+  const text = send(source)
+  class SmallSettings extends engine.Settings {
+    constructor() { super(); this.importer.maxDecodingBufferSize = 400 }
+  }
+  const limited = { ...deps, engine: { ...engine, Settings: SmallSettings } }
+  const before = target.current
+  expect(() => readPassage(text, target.current, at(0), limited,
+    () => ({ targets: [0], times: 2, sections: true }))).toThrow(/크기 한도/)
+  expect(target.current).toBe(before)
+})
+
 it('checks embedded master data even if the destination will only take the notes', () => {
   const editor = guitar(':1 0.1')
   editor.edit(setMeasure(at(0), { label: 'A', section: 'Intro' }))

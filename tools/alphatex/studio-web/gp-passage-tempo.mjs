@@ -54,6 +54,21 @@ function sameTempo(a, b) {
   return a.bpm === b.bpm && a.unit === b.unit && a.linear === b.linear
 }
 
+function pointNode(doc, event) {
+  const node = doc.createElement('Automation')
+  writeAutomation(node, 'Tempo', event.bar, event.position, event.linear, true)
+  writeTempo(node, event.bpm, event.unit)
+  return node
+}
+
+export function tempoBytes(tree, rows, size) {
+  // Bar zero uses one digit. Even that minimum representation must fit.
+  let bytes = 0
+  for (const row of rows) for (const point of row.points)
+    bytes += size(pointNode(tree.doc, { ...point, bar: 0 }))
+  return bytes
+}
+
 function replaceTempo(tree, first, end, incoming) {
   const group = child(one(tree.root, 'MasterTrack'), 'Automations')
   let next
@@ -63,12 +78,7 @@ function replaceTempo(tree, first, end, incoming) {
     if (bar >= first) node.remove()
   }
   const fragment = tree.doc.createDocumentFragment()
-  for (const event of incoming) {
-    const node = tree.doc.createElement('Automation')
-    writeAutomation(node, 'Tempo', event.bar, event.position, event.linear, true)
-    writeTempo(node, event.bpm, event.unit)
-    fragment.appendChild(node)
-  }
+  for (const event of incoming) fragment.appendChild(pointNode(tree.doc, event))
   group.insertBefore(fragment, next ?? null)
 }
 
@@ -103,11 +113,16 @@ export function planTempo({ tree, score }, rows, first, end) {
       if (actual.length !== expected.length || actual.some((p, i) => byTime(p, expected[i]) || !sameTempo(p, expected[i])) ||
           first && next.score.tempo !== score.tempo)
         throw new Error('다시 연 악보의 빠르기 지점이나 시작 빠르기가 달라졌습니다.')
+      let master, positions
       for (const event of incoming) {
         const { bar, position, linear, bpm, unit } = event
+        if (bar !== master) {
+          master = bar
+          positions = new Map(next.score.masterBars[bar].tempoAutomations.map(point => [point.ratioPosition, point]))
+        }
         const wanted = engine.model.Automation.buildTempoAutomation(linear, position, bpm, Number(unit))
-        if (!next.score.masterBars[bar].tempoAutomations.some(point => point.ratioPosition === position &&
-            point.value === wanted.value && point.isLinear === linear))
+        const point = positions.get(position)
+        if (!point || point.value !== wanted.value || point.isLinear !== linear)
           throw new Error((bar + 1) + '마디의 빠르기 변화를 다시 읽지 못했습니다.')
       }
     },

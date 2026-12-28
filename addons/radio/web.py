@@ -1510,9 +1510,15 @@ def build_app(
     async def handle_notes(request: web.Request) -> web.Response:
         if not notes_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
+        segment = request.match_info["segment"]
+        now = float(air.clock())
+        since = store.queue_cutoff(now)
+        material = None
+        if notes is not None:
+            material = await asyncio.to_thread(
+                song_notes.artwork, store.db_path, notes, segment, since=since, now=now)
         found = await asyncio.to_thread(
-            song_notes.read, store.db_path, notes, request.match_info["segment"],
-            since=replay_since(), now=float(air.clock()),
+            song_notes.read, store.db_path, segment, since=max(since, replay_since()), material=material,
         )
         if found is None:
             raise web.HTTPNotFound()
@@ -1860,12 +1866,18 @@ def build_app(
         if not replay_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        programme = request.match_info["programme"]
+        now = float(air.clock())
+        since = store.queue_cutoff(now)
+        covers: dict[str, str] = {}
+        if notes is not None:
+            covers = await asyncio.to_thread(
+                song_notes.replay_covers, store.db_path, notes, cid, programme, since=since, now=now)
         items = await asyncio.to_thread(
-            replay.lines, store.db_path, cid, request.match_info["programme"], replay_since(),
-        )
+            replay.lines, store.db_path, cid, programme, max(since, replay_since()), covers)
         if not items:
             raise web.HTTPNotFound()
-        await add_covers(items)
+        resolve_channel_id(cid, require_enabled=True)
         return web.json_response({"channel": cid, "items": items})
 
     async def handle_replay_voice(request: web.Request) -> web.StreamResponse:

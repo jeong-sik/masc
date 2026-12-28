@@ -19,7 +19,7 @@ import re
 import sqlite3
 
 from models import normalize_isrc
-from replay import MATCHING_TRACK, PLAYED_TRACK, SPOKEN, archive
+from replay import LINKED_VIDEO, LINKS, MATCHING_TRACK, PLAYED_TRACK, SPOKEN, archive
 from song_sources import (MAX_PICTURE_BYTES, Fetch, FetchPicture, Picture, artist_notes, cover_url,
                           picture_from_bytes, recording, song_story)
 
@@ -30,12 +30,7 @@ KEEP_SECONDS = 30 * 86400
 RECENT_PLAYS = 5
 # A song's number and its video. A song picked on another service borrows the video that
 # the station keeps for the same recording.
-SONG = """COALESCE(l.isrc, t.isrc) AS isrc,
-    CASE WHEN t.source='youtube' THEN t.id ELSE
-        (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
-         WHERE o.recording_key=l.recording_key AND y.source='youtube')
-    END AS video"""
-LINKS = "LEFT JOIN recording_links l ON l.track_id=t.id"
+SONG = f"COALESCE(l.isrc, t.isrc) AS isrc, {LINKED_VIDEO} AS video"
 SONG_TABLES = f"segments s JOIN tracks t ON t.id=s.track_id {LINKS}"
 AIRED_SONGS = f"segments s JOIN track_air_credits c ON c.segment_id=s.id {MATCHING_TRACK} {LINKS}"
 
@@ -230,12 +225,48 @@ def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> di
     return {segment: images[video] for segment, video in asked.items() if video in images}
 
 
-def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, now: float) -> tuple[str, dict] | None:
+def replay_covers(path: Path, shelf: NotesShelf, channel: str, programme: str, *,
+                  since: float, now: float) -> dict[str, str]:
+    """Only collect pictures here. The archive supplies speech after this I/O."""
+    with archive(path) as db:
+        rows = db.execute(
+            f"""SELECT {LINKED_VIDEO} AS video FROM {AIRED_SONGS}
+                WHERE s.channel=? AND s.programme_key=? AND s.started_at>=? AND {PLAYED_TRACK}""",
+            (channel, programme, since))
+        videos = {video for (video,) in rows if video and VIDEO_ID.fullmatch(video)}
+    if not videos:
+        return {}
+    images, _ = shelf.artwork(videos, None, now)
+    return images
+
+
+@dataclass(frozen=True, slots=True)
+class Artwork:
+    song: Song
+    cover: str | None
+    artist: dict | None
+
+
+def _airing(db: sqlite3.Connection, segment: str, since: float) -> sqlite3.Row | None:
+    return db.execute(
+        f"""SELECT s.channel, s.start_seq, c.artist, c.title, {SONG} FROM {AIRED_SONGS}
+            WHERE s.id=? AND {PLAYED_TRACK} AND s.started_at >= ?""", (segment, since)).fetchone()
+
+
+def artwork(path: Path, shelf: NotesShelf, segment: str, *, since: float, now: float) -> Artwork | None:
+    with archive(path) as db:
+        row = _airing(db, segment, since)
+    if row is None:
+        return None
+    song = Song.of(row)
+    images, artist = shelf.artwork({song.video} if song.video else set(), song.isrc, now)
+    return Artwork(song, images.get(song.video) if song.video else None, artist)
+
+
+def read(path: Path, segment: str, *, since: float, material: Artwork | None) -> tuple[str, dict] | None:
     """The channel a song aired on, and what there is to read about it."""
     with archive(path) as db:
-        row = db.execute(
-            f"""SELECT s.channel, s.start_seq, c.artist, c.title, {SONG} FROM {AIRED_SONGS}
-                WHERE s.id=? AND {PLAYED_TRACK} AND s.started_at >= ?""", (segment, since)).fetchone()
+        row = _airing(db, segment, since)
         if row is None:
             return None
         # The sequence orders actual starts even when the station clock went back.
@@ -251,13 +282,11 @@ def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, no
                   AND s.start_seq>0 AND s.start_seq<? AND s.started_at IS NOT NULL
                 ORDER BY s.start_seq DESC LIMIT ?""",
             (row["channel"], row["artist"], row["start_seq"], RECENT_PLAYS)).fetchall()
-    song = Song.of(row)
-    videos = {song.video} if song.video else set()
-    images, artist = shelf.artwork(videos, song.isrc, now) if shelf else ({}, None)
+    current = material if material and material.song == Song.of(row) else None
     return row["channel"], {
         "segment": segment, "title": row["title"], "performer": row["artist"],
-        "cover": images.get(song.video) if song.video else None,
-        "story": dict(said) if said else None, "artist": artist,
+        "cover": current.cover if current else None,
+        "story": dict(said) if said else None, "artist": current.artist if current else None,
         "plays": {"count": plays[0]["total"] if plays else 0,
                   "recent": [{"title": one["title"], "started_at": one["started_at"]} for one in plays]},
     }

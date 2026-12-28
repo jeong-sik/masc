@@ -116,6 +116,7 @@ masc dashboard --base-path /path/to/your/workspace
 | 승인·질문 응답, Task 관리, Goal 추적하기 | **Work → 승인 · 질문 / Task / Goal** |
 | Keeper와 대화, 기억 조회, 설정 변경하기 | **Keepers → 대화 / 기억 / 설정** |
 | 토론, Wiki 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 보기 | **Knowledge → Board / Wiki / 산출물** |
+| [공동 편집한 초안을 한글 문서로 내려받기](docs/guides/draft-hwpx-export.ko.md) | **Knowledge → 산출물 → 공동 편집 (Draft) → 내보내기 → HWPX** |
 | 플릿 상태, 사용량·한도, 도구, 샌드박스·로그 확인하기 | **관측 → Pulse / 사용량 · 한도 / 도구 / 인프라** |
 | 모델 계정 연결 및 호출 순서 정하기 | **모델** |
 | 작업 공간 기본값과 추적 저장소 관리하기 | **설정 → Git 저장소** |

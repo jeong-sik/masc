@@ -94,9 +94,9 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const include = reference === state.include ? reference : null
     const ready = recipient !== undefined && (selected.length > 0 || state.text.trim() !== '')
     return html`
-      <label className="db-revision-recipient">
-        <span>시안 ${draft} · 받는 Keeper</span>
-        <select aria-label="받는 Keeper" required value=${recipient?.name ?? ''}
+      <label className="db-revision-recipient" title="원본을 유지하고 새 시안을 요청합니다.">
+        <strong>시안 ${draft} → 새 시안</strong>
+        <select aria-label="받는 Keeper" title=${recipient?.name} required value=${recipient?.name ?? ''}
           onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
             if (request.peek() !== state || !reachable.some(one => one.name === currentTarget.value)) return
             request.value = {
@@ -107,14 +107,13 @@ export function RevisionRequest({ board, design, draft, reference }: {
               recipient: currentTarget.value,
             }
           }}>
-          <option value="" disabled>Keeper 선택</option>
+          <option value="" disabled>받는 Keeper 선택</option>
           ${candidates.map(name => html`
             <option key=${name} value=${name} disabled=${!reachable.some(one => one.name === name)}>
-              ${name === owner ? `${name} (만든 Keeper)` : name}
+              ${name === owner ? `${name} (작성자)` : name}
             </option>`)}
         </select>
       </label>
-      <p>원본을 유지하고 새 시안을 요청합니다.</p>
       ${pins.map(pin => html`
         <label key=${pin.id}>
           <input type="checkbox" checked=${!state.omitted.includes(pin.id)}

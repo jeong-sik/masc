@@ -212,7 +212,7 @@ it('opens the existing revision on an explicit version and sends only its select
   expect(share().disabled).toBe(true)
   fireEvent.click(share())
   expect(messages).toEqual([])
-  await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /만든 Keeper/ }).disabled).toBe(false))
+  await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /artist/ }).disabled).toBe(false))
   choose(keeper(), 'artist')
   expect(share().disabled).toBe(false)
   choose(select(), '3')

@@ -44,7 +44,10 @@ Ready or added or removed a review request. Use the links and edit times to
 check the original conversation. A shared account alone cannot identify the
 person who gave an instruction.
 
-If the head or base changes between discussion pages, read the PR again.
+The diff uses the initially observed base and head commit IDs. If either ID
+or the comment or review count changes during collection, read the PR again.
+`reviewEvents.observedCount` counts returned filtered events. `paginationExhausted`
+means the cursor reached its end. GitHub does not supply a count for the filter.
 For partial lists such as inline comments, compare `totalCount` with the
 returned `nodes` and read the remaining pages separately. A large answer is
 stored, and `keeper_artifact_read` with `filter` reads the parts you need.

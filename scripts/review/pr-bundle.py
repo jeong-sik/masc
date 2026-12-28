@@ -5,7 +5,6 @@ usage: pr-bundle.py OWNER/REPO NUMBER   (needs a signed-in gh)"""
 import json
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 DETAILS = """
 number url title state isDraft body createdAt lastEditedAt author{login} editor{login}
@@ -66,6 +65,7 @@ def read_pull(repo, number, fields, before=None):
 
 def read_discussion(repo, number, pull, key, fields):
     page = pull[key]
+    total = page["totalCount"] if key != "reviewEvents" else None
     segments = [page["nodes"]]
     seen = set()
     while page["pageInfo"]["hasPreviousPage"]:
@@ -77,18 +77,30 @@ def read_discussion(repo, number, pull, key, fields):
         if any(pull[ref] != older[ref] for ref in ("headRefOid", "baseRefOid")):
             raise SystemExit("PR head or base changed while reading the discussion")
         page = older[key]
+        if total is not None and page["totalCount"] != total:
+            raise SystemExit(f"PR {key} count changed while reading the discussion")
         segments.append(page["nodes"])
     nodes = [row for segment in reversed(segments) for row in segment]
-    return {"totalCount": pull[key].get("totalCount", len(nodes)), "nodes": nodes}
+    if total is None:
+        return {"observedCount": len(nodes), "paginationExhausted": True, "nodes": nodes}
+    if len(nodes) != total:
+        raise SystemExit(f"PR {key} count does not match the number of collected nodes")
+    return {"totalCount": total, "nodes": nodes}
 
 
 def bundle(repo, number):
-    with ThreadPoolExecutor(1) as pool:
-        diff = pool.submit(gh, "pr", "diff", number, "--repo", repo)
-        pull = read_pull(repo, number, DETAILS + "\n".join(DISCUSSION.values()))
-        for key, fields in DISCUSSION.items():
-            pull[key] = read_discussion(repo, number, pull, key, fields)
-        pull["diff"] = diff.result()
+    pull = read_pull(repo, number, DETAILS + "\n".join(DISCUSSION.values()))
+    base, head = pull["baseRefOid"], pull["headRefOid"]
+    pull["diff"] = gh("api", f"repos/{repo}/compare/{base}...{head}",
+                      "-H", "Accept: application/vnd.github.diff")
+    for key, fields in DISCUSSION.items():
+        pull[key] = read_discussion(repo, number, pull, key, fields)
+    latest = read_pull(repo, number, "comments(last:1){totalCount} reviews(last:1){totalCount}")
+    if (latest["baseRefOid"], latest["headRefOid"]) != (base, head):
+        raise SystemExit("PR head or base changed while collecting the bundle")
+    for key in ("comments", "reviews"):
+        if latest[key]["totalCount"] != pull[key]["totalCount"]:
+            raise SystemExit(f"PR {key} count changed while collecting the bundle")
     return pull
 
 

@@ -136,14 +136,18 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       node.addEventListener('wheel', record, { passive: true })
       return { turns, stop: () => node.removeEventListener('wheel', record) }
     })
+    let turns
     try {
       while (now.scale < 4 && off.length < 40) {
-        // Each wheel turn is a complete chord at the same point, using
-        // Command on macOS and Control elsewhere, even after a frame mounts.
+        // mouse.wheel returns before the browser has delivered the event.
+        // Keep the modifier down until the stage has received this turn.
         await page.keyboard.down('ControlOrMeta')
         try {
           await page.mouse.move(pointer.x, pointer.y)
           await page.mouse.wheel(0, -20)
+          const delivered = await page.waitForFunction(
+            ({ wheel, before }) => wheel.turns.length > before, { wheel, before: off.length })
+          await delivered.dispose()
           await settled()
         } finally {
           await page.keyboard.up('ControlOrMeta')
@@ -152,12 +156,14 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
         const grown = now.scale / at.scale
         off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
       }
-      const turns = await wheel.evaluate(({ turns }) => turns)
-      console.info(label, 'wheel delta, Control, Meta, consumed', JSON.stringify(turns), 'scale', now.scale)
     } finally {
-      await wheel.evaluate(({ stop }) => stop())
+      turns = await wheel.evaluate(({ stop, turns }) => { stop(); return turns })
+      console.info(label, 'wheel delta, Control, Meta, consumed', JSON.stringify(turns), 'scale', now.scale)
       await wheel.dispose()
     }
+    assert.equal(turns.length, off.length)
+    assert(turns.every(([, control, meta, consumed]) => (control || meta) && consumed),
+      'Each modified wheel turn must zoom the stage')
     console.info(label, 'a letter under the pointer is off by', off.map(by => by.toFixed(1)).join(', '), 'pixels, turn by turn')
     assert(now.scale >= 4, 'The wheel must bring the draft near')
     assert(Math.max(...off) < 2, `The letter must stay under the pointer, and was ${Math.max(...off)} pixels off`)

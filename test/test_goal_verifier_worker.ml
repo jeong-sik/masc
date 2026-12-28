@@ -127,6 +127,76 @@ let with_reviewer reviewer f =
     Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
       (fun () -> Ok ["goal-reviewer",Types_core.Catalog_slot]); f ())
 
+let test_retained_review_delivers_only_its_filed_image () =
+  with_workspace (fun config store _ ->
+    let module Evidence = Workspace_verification_store in
+    let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> get in
+    let prepare ~title ~body_request ~format ~data =
+      let goal, _, _ = stored (Goal_store.upsert_goal_with_events
+          ~actor:(Goal_event_row.Person "test") config ~title
+          ~measure:(Goal_measure_fixture.done_when "image") ~procedure:"Inspect the PNG" ()) in
+      let request_id = Random_id.hex ~bytes:16 in
+      let body = match body_request with
+        | Some other -> Some ("evidence/" ^ other ^ "/0.bin")
+        | None -> Evidence.persist_binary_body ~base_path:config.base_path
+            ~request_id ~index:0 data in
+      let format = match Evidence.binary_format_of_string format with
+        | Some format -> format
+        | None -> Alcotest.fail "expected a supported image format" in
+      let item = Evidence.Evidence_artifact_binary {
+        reference="board-image:fixture:attachment"; bytes=String.length png;
+        sha256=Agent_core_sha256.digest_string png;
+        format; body } in
+      ignore (stored (Goal_store.transact_goal config ~goal_id:goal.id (fun goal ->
+        Result.map (fun record -> goal, record) (Goal_verification.mark_proof_pending
+          ~request_id ~submitted_evidence:[item] config ~goal_id:goal.id
+          ~criterion:(Goal_store.criterion_of_goal goal)))));
+      request_complete config goal.id;
+      let authority = get (A.create_goal_review ~config ~goal_id:goal.id) in
+      let original = get (V.prepare ~attempt:0 ~authority) in
+      let run : W.run_identity = {run_id="goal-review/" ^ request_id; started_at=Time_compat.now ()} in
+      authority, checked (W.retain ~store ~installation_id ~package_id ~run original) in
+    let valid_authority, valid = prepare ~title:"Own image" ~body_request:None ~format:"png" ~data:png in
+    let other_authority, other = prepare ~title:"Other request body" ~format:"png"
+        ~body_request:(Some (V.subject (W.original valid)).request_id) ~data:png in
+    let corrupt_authority, corrupt = prepare ~title:"Changed image body" ~format:"png"
+        ~body_request:None ~data:(String.make (String.length png) 'x') in
+    (* The digest and byte count still identify the complete PNG. *)
+    let mislabeled_authority, mislabeled = prepare ~title:"PNG filed as JPEG"
+        ~body_request:None ~format:"jpeg" ~data:png in
+    let calls = ref [] in
+    with_reviewer
+      (fun ~base_path ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+        ?system_prompt:_ ?goal_blocks ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+        ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+        let blocks = Agent_core.History.to_wire_blocks
+            (Tool_blob_media_store.of_base_path ~base_path)
+            (Option.value goal_blocks ~default:[]) in
+        calls := blocks :: !calls;
+        Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution=None;
+          verdict=Some (AR.Approve "Received the request image.")})
+      (fun () ->
+        ignore (checked (run store valid valid_authority));
+        let refused authority retained =
+          match run store retained authority with
+          | Error (W.Authority_unavailable _) -> ()
+          | Error error -> Alcotest.fail (W.error_to_string error)
+          | Ok _ -> Alcotest.fail "invalid image reached review" in
+        refused other_authority other;
+        refused corrupt_authority corrupt;
+        (match run store mislabeled mislabeled_authority with
+         | Error (W.Authority_unavailable _) -> ()
+         | Error error -> Alcotest.fail (W.error_to_string error)
+         | Ok _ -> Alcotest.fail "the reviewer received a PNG labeled as JPEG");
+        match !calls with
+        | [Ok blocks] ->
+          let images = List.filter_map (function
+            | Llm_provider.Types.Image { media_type="image/png"; source=Llm_provider.Types.Base64 data } ->
+              Some (Base64.decode_exn data)
+            | _ -> None) blocks in
+          Alcotest.(check (list string)) "one original PNG at the reviewer boundary" [png] images
+        | _ -> Alcotest.fail "only the valid request should dispatch"))
+
 let test_actual_retained_lookup_and_restored_receipt () = with_workspace (fun config store root ->
   let image = Filename.concat (Masc_test_deps.find_project_root ()) "test/fixtures/verifier-image-lookup.png" in
   let bytes = In_channel.with_open_bin image In_channel.input_all in
@@ -2007,6 +2077,8 @@ let test_subdivided_receiptless_refusals_do_not_block_recovery () =
 let () = match restart_probe with
 | Some probe -> recover_body_fixture probe
 | None -> Alcotest.run "retained Goal worker" ["execution", [
+  Alcotest.test_case "retained Goal review sends only its own intact image" `Quick
+    test_retained_review_delivers_only_its_filed_image;
   Alcotest.test_case "actual retained visual lookup and restart receipt" `Quick test_actual_retained_lookup_and_restored_receipt;
   Alcotest.test_case "reported measurement reaches retained worker without changing recovery authority" `Quick test_reported_measurement_snapshot_reaches_retained_worker;
   Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancellation_never_redispatch;

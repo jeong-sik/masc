@@ -283,6 +283,15 @@ type read_binary_error =
 (** Why {!read_binary_body_base64} did not deliver a body. Closed so a
     caller decides per case rather than reading a sentence. *)
 
+val read_request_binary_body :
+  base_path:string ->
+  request_id:string ->
+  submitted_evidence_item ->
+  (string, read_binary_error) result
+(** Read the original bytes only from this request's evidence directory.
+    Apply the reviewer delivery limit and verify length and digest before
+    returning the bytes for media inspection. *)
+
 val read_binary_body_base64 :
   base_path:string ->
   submitted_evidence_item ->

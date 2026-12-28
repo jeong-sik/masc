@@ -741,6 +741,31 @@ let request_retry ~authority ~store ~installation_id ~package_id ~goal_id ~reque
     | View.Finished _ | View.Conflicted _ | View.Rejected (View.Authority_moved _)
     | View.Subdividing _ | View.Subdivided _ -> Ok ())
 
+let captured_image_blocks original =
+  let module Store = Workspace_verification_store in
+  let subject = V.subject original in
+  let base_path = V.base_path original in
+  let media_store = lazy (Tool_blob_media_store.of_base_path ~base_path) in
+  let image reference format item =
+    let unavailable =
+      Authority_unavailable ("Could not read submitted Goal image " ^ reference) in
+    let* raw = Store.read_request_binary_body ~base_path ~request_id:subject.request_id item
+      |> Result.map_error (fun _ -> unavailable) in
+    let* media_type = Verification_collaboration_evidence.goal_image_media_type ~format raw
+      |> Option.to_result ~none:unavailable in
+    let* stored = (Lazy.force media_store).put ~media_type ~raw
+      |> Result.map_error (fun _ -> unavailable) in
+    Ok (Llm_provider.Types.image_block ~media_type ~source:(Agent_core.History.Stored stored)) in
+  let rec collect blocks = function
+    | [] -> Ok (match blocks with [] -> None | _ :: _ -> Some (List.rev blocks))
+    | (Store.Evidence_artifact_binary { reference; format; _ } as item) :: rest ->
+      let* block = image reference format item in
+      collect (block :: blocks) rest
+    | (Store.Evidence_invalid_reference | Evidence_note _ | Evidence_collaboration _
+      | Evidence_check _ | Evidence_artifact _ | Evidence_artifact_body _
+      | Evidence_artifact_unreadable _) :: rest -> collect blocks rest in
+  collect [] (V.submitted_evidence original)
+
 let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
   let* retained = reload ~store retained in
   let* restored = restored_receipt retained in
@@ -802,6 +827,7 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
         if V.lookup_schemas retained.original = List.map (fun (tool : Types_core.tool_schema) -> tool.name)
             (A.goal_review_lookup authority).schemas then Ok ()
         else invalid "Goal retained lookup tools differ from their authority digest" in
+    let* goal_blocks = captured_image_blocks retained.original in
     let* dispatching = advance ~store retained Progress.Dispatch_intended in
     let current = ref dispatching in
     let reached = ref false in
@@ -851,7 +877,7 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
     try
       let subject = V.subject retained.original in
       ignore (AR.run_retained ~system_prompt:(V.system_instructions retained.original)
-        ~prompt:(V.prompt retained.original) ~on_execution ~on_verdict:retain_reply
+        ~prompt:(V.prompt retained.original) ?goal_blocks ~on_execution ~on_verdict:retain_reply
         ~on_tool_result:observed_tool ?sw
         ~log_info:(fun message -> Log.Misc.info "[goal-proof-review] goal_id=%s %s" subject.goal_id message)
         ~log_warn:(fun message -> Log.Misc.warn "[goal-proof-review] goal_id=%s %s" subject.goal_id message)

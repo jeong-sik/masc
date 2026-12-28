@@ -903,7 +903,10 @@ let parse_goal_evidence_refs args =
         | `String reference :: rest ->
             (match Workspace_verification_store.collaboration_reference reference with
              | Some _ -> collect (reference :: acc) rest
-             | None -> Error "evidence_refs accepts explicit board: or task: references")
+             | None when Option.is_some
+                 (Verification_collaboration_evidence.board_image_reference reference) ->
+                 collect (reference :: acc) rest
+             | None -> Error "evidence_refs accepts board:, task:, or board-image: references")
         | _ -> Error "evidence_refs must contain strings" in
       collect [] rows
   | _ -> Error "evidence_refs must be a list"
@@ -935,21 +938,59 @@ let capture_goal_evidence config = function
       |> Result.map Option.some
       |> Result.map_error refusal_of_evidence_error
 
-let mark_proof_pending ?submitted_evidence config ~goal_id goal =
-  Goal_verification.mark_proof_pending ?submitted_evidence config ~goal_id
+let mark_proof_pending ?request_id ?submitted_evidence config ~goal_id goal =
+  Goal_verification.mark_proof_pending ?request_id ?submitted_evidence config ~goal_id
     ~criterion:(Goal_store.criterion_of_goal goal)
   |> Result.map_error (refuse Internal_error)
+;;
+
+let remove_uncommitted_goal_images config ~goal_id ~request_id =
+  (* Re-read the primary after a write error. A committed request can still
+     need its files, and an unavailable ledger cannot prove it is absent. *)
+  let absent = match Goal_verification.get_record_authoritative config ~goal_id with
+    | Error _ -> false
+    | Ok None -> true
+    | Ok (Some record) ->
+      match record.completion with
+      | Completion_idle -> true
+      | Proof_pending pending -> pending.request_id <> request_id
+      | Proof_proven verdict | Proof_refuted verdict | Human_confirmed (verdict, _) ->
+        verdict.request_id <> request_id in
+  if absent then
+    match Workspace_verification_store.delete_filed_bodies
+        ~base_path:config.Workspace.base_path ~request_id with
+    | Ok () -> ()
+    | Error msg -> Log.Misc.warn "could not remove uncommitted Goal proof images: %s" msg
 ;;
 
 (* A Verifying retry can wake the existing request, but replacing its source
    snapshot would create a new identity while the old review may still run. *)
 let preserve_pending_evidence config evidence_refs (record : Goal_verification.record) =
-  Result.bind (capture_goal_evidence config evidence_refs) (function
-    | None -> Ok ()
-    | Some submitted when submitted = record.submitted_evidence -> Ok ()
-    | Some _ ->
-      Error (refuse Conflict
-        "the active proof request has different evidence; its earlier review may still be active"))
+  let different () = Error (refuse Conflict
+    "the active proof request has different evidence; its earlier review may still be active") in
+  let has_image = List.exists (function
+    | Workspace_verification_store.Evidence_artifact_binary _ -> true
+    | Evidence_invalid_reference | Evidence_note _ | Evidence_artifact _
+    | Evidence_artifact_body _ | Evidence_artifact_unreadable _
+    | Evidence_check _ | Evidence_collaboration _ -> false) record.submitted_evidence in
+  match evidence_refs with
+  | None -> Ok ()
+  | Some refs when has_image ->
+    let recorded_refs = List.filter_map (function
+      | Workspace_verification_store.Evidence_collaboration { reference; _ }
+      | Evidence_artifact_binary { reference; _ } -> Some reference
+      | Evidence_invalid_reference | Evidence_note _ | Evidence_artifact _
+      | Evidence_artifact_body _ | Evidence_artifact_unreadable _
+      | Evidence_check _ -> None) record.submitted_evidence in
+    if List.sort_uniq String.compare refs = List.sort String.compare recorded_refs
+    then Ok () else different ()
+  | Some refs when List.exists (fun reference -> Option.is_some
+      (Verification_collaboration_evidence.board_image_reference reference)) refs -> different ()
+  | Some _ ->
+    Result.bind (capture_goal_evidence config evidence_refs) (function
+      | None -> Ok ()
+      | Some submitted when submitted = record.submitted_evidence -> Ok ()
+      | Some _ -> different ())
 ;;
 
 (* A refusal travels in the transaction's result with the goal unchanged, so
@@ -1004,9 +1045,24 @@ let request_current_proof_bound ?evidence_refs ?expected_verification config ~go
       let* () = Goal_verification.check_authority_backend config
         |> Result.map_error (fun error ->
              refuse Internal_error (Goal_verification.authority_backend_error_to_string error)) in
-      let* submitted_evidence = capture_goal_evidence config evidence_refs in
-      let* record = mark_proof_pending ?submitted_evidence config ~goal_id goal in
-      Ok ({ goal with phase }, record)
+      let* request_id, submitted_evidence =
+        match evidence_refs with
+        | Some refs when List.exists (fun reference -> Option.is_some
+            (Verification_collaboration_evidence.board_image_reference reference)) refs ->
+          let request_id = Random_id.hex ~bytes:16 in
+          let+ items = Verification_collaboration_evidence.capture_goal ~config
+              ~request_id ~references:refs
+            |> Result.map_error refusal_of_evidence_error in
+          Some request_id, Some items
+        | _ ->
+          let+ items = capture_goal_evidence config evidence_refs in
+          None, items in
+      (match mark_proof_pending ?request_id ?submitted_evidence config ~goal_id goal with
+       | Ok record -> Ok ({ goal with phase }, record)
+       | Error _ as error ->
+         Option.iter (fun request_id -> remove_uncommitted_goal_images config ~goal_id ~request_id)
+           request_id;
+         error)
     | Ok (Goal_phase.Already Goal_phase.Verifying) ->
       Error (refuse Conflict "The Goal changed before this completion request; refresh before retrying")
     | Ok (Goal_phase.Move_to

@@ -2,7 +2,9 @@
 .dl-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  /* The picker is portaled after the shell. On the same layer a receipt
+     in the workspace stays behind the open picker, including its buttons. */
+  z-index: var(--z-toast);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);

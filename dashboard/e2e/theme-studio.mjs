@@ -56,10 +56,22 @@ async function inspectShelf(page, shelf, button, capture, name) {
       const r = control.getBoundingClientRect()
       return r.left >= 0 && r.right <= innerWidth && r.width > 0 && r.height > 0
     })
-    return { width: innerWidth, overflow: body.scrollWidth - body.clientWidth, buttons }
+    const panel = body.closest('[role=dialog]')
+    const view = body.getBoundingClientRect()
+    const hits = []
+    for (const sample of shelf.querySelectorAll('[data-palette-sample], button')) {
+      const r = sample.getBoundingClientRect()
+      const top = Math.max(r.top, view.top), bottom = Math.min(r.bottom, view.bottom)
+      if (bottom <= top) continue
+      for (const part of [0.25, 0.5, 0.75]) {
+        hits.push(panel.contains(document.elementFromPoint(r.left + r.width * part, (top + bottom) / 2)))
+      }
+    }
+    return { width: innerWidth, overflow: body.scrollWidth - body.clientWidth, buttons, hits }
   })
   assert.equal(layout.overflow, 0)
   assert(layout.buttons.length > 0 && layout.buttons.every(Boolean))
+  assert(layout.hits.length && layout.hits.every(Boolean), 'Keep the visible samples and controls above the workspace')
   assert(await button.evaluate(control => {
     const r = control.getBoundingClientRect()
     return control.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
@@ -79,7 +91,23 @@ export async function checkStudioPalettes({ page, size, capture, origin, notify 
   const original = await appearance(page)
   assert.equal(original.id, null)
   assert.deepEqual(await library(page), [])
+  // Keep the save receipt alive until the picker opens. An expired notice
+  // would make a check for a covered sample pass even with the wrong stacking.
+  const receipt = page.locator('.ap-toast--success').last()
+  await receipt.locator('.ap-toast-close').focus()
   await trigger.click()
+  if (phone) {
+    await picker.waitFor()
+    const point = await receipt.evaluate(notice => {
+      const rect = notice.getBoundingClientRect()
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+      const layers = document.elementsFromPoint(x, y)
+      return { x, y, stillThere: layers.some(el => notice.contains(el)),
+        pickerFirst: Boolean(layers[0]?.closest('[role=dialog].dl-gallery')) }
+    })
+    console.info('Theme picker over save receipt', point)
+    assert(point.stillThere && point.pickerFirst, 'The open picker must take taps over a live receipt')
+  }
   await shelf.locator('summary').click()
   await shelf.getByText(/생성이 끝나면/).waitFor()
   await publish([dawn])
@@ -115,6 +143,7 @@ export async function checkStudioPalettes({ page, size, capture, origin, notify 
   assert.equal(selected.surface, dawn.background)
   assert.equal(selected.action, dawn.action)
   assert.deepEqual(await library(page), [dawn])
+  await page.locator('.ap-toast--success').first().waitFor({ state: 'hidden' })
   await capture(page, size + '-palette-applied')
   await trigger.click()
   await shelf.waitFor()

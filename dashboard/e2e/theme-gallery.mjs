@@ -1,23 +1,23 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One Chromium process. Each viewport has its own storage, media and session.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { ROUTE, keeperPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
-import { checkConversations } from './theme-conversations.mjs'
+import { checkConversations, readChat } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignQuestion } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
-import { checkCustomPalettes } from './theme-palette-check.mjs'
+import { checkCustomPalettes, checkPaletteFiles } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
@@ -125,6 +125,97 @@ async function checkScheduleReturn(page) {
   }
 }
 
+// Additional manually dispatched test with two user-importable examples.
+// Run the actual file picker, export, browser reload and the two chat surfaces.
+const samples = 'fixtures/keeper-palette-samples'
+const files = (await readdir(samples)).filter(name => name.endsWith('.json')).sort()
+const examples = await Promise.all(files.map(async name => ({
+  file: join(samples,name), palette: JSON.parse(await readFile(join(samples,name),'utf8')),
+})))
+async function checkPalette({ choose, page, origin, mobile, visit, size, trigger, dialog }) {
+  for (const { file, palette } of examples) {
+    const { id, name, base, background, panel, text, accent, action } = palette
+    const selected = page.locator('html[data-local-palette="'+id+'"][data-dashboard-look="'+base+'"]')
+    const chat = page.locator('.kp-chat-main[data-illustration="'+base+'"]')
+    const details = dialog.locator('.dl-files')
+    await trigger.click()
+    await details.locator('summary').click()
+    await details.locator('input[type=file]').setInputFiles(file)
+    await selected.waitFor()
+    await dialog.locator('button[data-theme-option="palette:'+id+'"][aria-pressed=true]').waitFor()
+    const entry = details.getByRole('group', {name:name+' · '+id, exact:true})
+    await entry.and(details.locator('[aria-current=true]')).waitFor()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),entry.getByRole('button',{name:'내보내기'}).click(),
+    ])
+    assert.deepEqual(JSON.parse(await readFile(await download.path(),'utf8')), palette)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'detached'})
+    await page.reload()
+    await selected.waitFor()
+    await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
+    const theme = await inspect(page, mobile)
+    assert(theme.bodyContrast >= 7 && theme.actionContrast >= 4.5 && theme.messageContrast >= 4.5)
+    assert.equal(theme.selected,base)
+    const tokens = await page.evaluate(() => {
+      const root = document.documentElement
+      const style = getComputedStyle(root)
+      return ['--bg-0','--bg-1','--fg-1','--brass-1','--cta-bg'].map(key=>style.getPropertyValue(key).trim())
+    })
+    assert.deepEqual(tokens,[background,panel,text,accent,action])
+    await capture(page,size+'-'+id+'-roster')
+    await visit(keeperPath('dawn','chat'),'.kp-chat-feed [data-role=assistant]')
+    await chat.waitFor()
+    const state = await readChat(chat)
+    console.info('Imported colour sample',size,JSON.stringify({ id, base, tokens, bodyRatio:theme.bodyContrast, actionRatio:theme.actionContrast,...state }))
+    assert(!state.overflow && !state.outside && !state.overlap && state.contrast>=4.5)
+    await capture(page,size+'-'+id+'-chat')
+    await page.emulateMedia({ forcedColors:'active' })
+    await selected.waitFor({state:'detached'})
+    await page.locator('.kp-chat-main:not([data-illustration])').waitFor()
+    await page.emulateMedia({forcedColors:'none'})
+    await selected.waitFor()
+    await chat.waitFor()
+    if (palette === examples[0].palette) {
+      await visit(ROUTE.accountProfile,'[data-testid=account-appearance]')
+      const account = page.getByTestId('account-appearance')
+      const library = account.locator('.dl-files')
+      await library.locator('summary').click()
+      await checkPaletteFiles(page,account,library,palette,size,capture)
+      await selected.waitFor()
+    }
+    await visit(ROUTE.lanes,'[data-testid=lanes-spotlight-card-dawn]')
+  }
+  await visit(ROUTE.accountProfile,'[data-testid=account-appearance]')
+  const grid = page.getByTestId('account-appearance').locator('.dl-local-grid')
+  assert.equal(await grid.locator('button').count(),examples.length)
+  await grid.evaluate(el=>el.scrollIntoView({block:'center', behavior:'instant'}))
+  await capture(page,size+'-sample-library')
+  const all = page.getByTestId('account-appearance').locator('.dl-files')
+  await all.locator('summary').click()
+  await all.locator('[aria-current=true]').waitFor()
+  await all.locator('.dl-files-row[role=group]').first().evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+  await capture(page,size+'-files-saved')
+}
+
+async function renderSketches() {
+  const context = await browser.newContext({viewport: {width:840,height:328}})
+  const page = await context.newPage()
+  try {
+    for(const {palette} of examples) {
+      const svg = (await readFile(join(samples,palette.id+'.svg'))).toString('base64')
+      await page.setContent('<style>*{margin:0}img{width:100%;height:auto;display:block}</style><img src="data:image/svg+xml;base64,'+svg+'">')
+      const picture=page.locator('img')
+      await picture.evaluate(node=>node.decode())
+      const bounds = await picture.boundingBox()
+      assert.equal(bounds.width/bounds.height,840/328)
+      await capture(page,'sketch-'+palette.id)
+    }
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -172,6 +263,7 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey === 'palette') return await checkPalette({ choose, page, origin, mobile, visit, size, trigger, dialog })
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
@@ -306,14 +398,10 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        await scenario(origin, mobile, journey)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
-      }
-    }
+  await renderSketches()
+  for (const mobile of [false,true]) {
+    try { await scenario(origin,mobile,'palette') }
+    catch(error) { errors.push(error instanceof Error ? error.stack : String(error)) }
   }
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')

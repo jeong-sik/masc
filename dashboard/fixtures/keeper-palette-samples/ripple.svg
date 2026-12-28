@@ -1,0 +1,62 @@
+<svg viewBox="0 0 840 328" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="여린 청록색 수면에서 살구와 옥빛 물방울의 파문이 겹치는 모습">
+<defs>
+ <linearGradient id="porcelain" x1=".18" y1=".05" x2=".8" y2=".96">
+  <stop stop-color="#e4eadb"/><stop offset=".42" stop-color="#cee9e2"/><stop offset="1" stop-color="#84c9cd"/>
+ </linearGradient>
+ <radialGradient id="sunfleck"><stop stop-color="#fffaf3" stop-opacity=".97"/><stop offset="1" stop-color="#fff9df" stop-opacity="0"/></radialGradient>
+ <linearGradient id="capillary"><stop stop-color="#fff" stop-opacity=".18"/><stop offset=".24" stop-color="#f3fff5"/><stop offset=".53" stop-color="#a7d9d8" stop-opacity=".25"/><stop offset=".9" stop-color="#fffce2" stop-opacity=".8"/></linearGradient>
+ <radialGradient id="pool" cx=".29" cy=".19" r=".86">
+  <stop stop-color="#ffffff"/><stop offset=".2" stop-color="#eefef6"/><stop offset=".44" stop-color="#9de0d3"/><stop offset=".84" stop-color="#428e9b"/><stop offset=".96" stop-color="#89d2cc"/><stop offset="1" stop-color="#f6ffed"/>
+ </radialGradient>
+ <radialGradient id="peach" cx=".34" cy=".14" r=".91">
+  <stop stop-color="#fffdf3"/><stop offset=".28" stop-color="#ffddad"/><stop offset=".66" stop-color="#ecac98"/><stop offset=".85" stop-color="#c77985"/><stop offset="1" stop-color="#ffe2ba"/>
+ </radialGradient>
+ <radialGradient id="shadow"><stop stop-color="#1c666a" stop-opacity=".65"/><stop offset="1" stop-color="#35898d" stop-opacity="0"/></radialGradient>
+ <radialGradient id="petal" cx=".37" cy=".2" r=".8">
+  <stop stop-color="#fff2eb"/><stop offset=".62" stop-color="#e2c8da"/><stop offset=".95" stop-color="#9886b1"/><stop offset="1" stop-color="#f6e5eb"/>
+ </radialGradient>
+ <linearGradient id="edge" x2=".6" y2="1"><stop stop-color="#fff" stop-opacity=".96"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>
+ <g id="rings">
+  <g stroke="#497f87" stroke-opacity=".19" stroke-width="4" fill="none"><ellipse rx="224" ry="73" cy="2"/><ellipse rx="142" ry="50" cy="1"/><ellipse rx="85" ry="33" cy="1"/></g>
+  <g fill="none" stroke="url(#capillary)" stroke-width="2"><ellipse rx="298" ry="99" opacity=".72"/><ellipse rx="224" ry="73"/><ellipse rx="142" ry="50"/><ellipse rx="85" ry="33"/></g>
+  <g stroke="#fff" stroke-linecap="round" fill="none"><path d="M-145 -54 Q-60 -86 70 -69M-48 49Q33 55 98 36" opacity=".8"/><path d="M-190 39Q-151 65 -38 72M55 24Q49 28 35 30" stroke-width="3" opacity=".72"/></g>
+ </g>
+ <g id="sphere">
+  <circle r="25" fill="url(#pool)" stroke="url(#edge)"/><ellipse cx="-9" cy="-13" rx="7" ry="4" fill="#fff" opacity=".76" transform="rotate(-24 -9 -13)"/>
+  <path d="M-9 19Q11 22 17 5" stroke="#dcfff0" stroke-width="2.3" fill="none" stroke-linecap="round" opacity=".68"/>
+ </g>
+ <g id="spec"><path d="M0 -9Q1 -1 8 0Q1 1 0 8Q-1 1 -8 0Q-1 -1 0 -9" fill="#fffef5"/></g>
+</defs>
+<rect width="840" height="328" fill="url(#porcelain)"/>
+<path d="M0 0H840V56Q682 137 514 81T113 64T0 73" fill="#f6ebdc" opacity=".56"/>
+<path d="M0 98C231 -24 301 133 570 93Q772 55 840 0" fill="none" stroke="#fff" stroke-width="2.7" opacity=".27"/>
+<path d="M0 238C171 276 355 302 562 237Q761 168 840 231V328H0Z" fill="#69a7b0" opacity=".18"/>
+<ellipse cx="303" cy="128" rx="387" ry="227" fill="url(#sunfleck)"/>
+<ellipse cx="761" cy="12" rx="241" ry="160" fill="url(#sunfleck)" opacity=".62"/>
+<use href="#rings" transform="translate(245 195) scale(1.08)"/>
+<use href="#rings" transform="translate(597 159) scale(.88)"/>
+<ellipse cx="247" cy="199" rx="78" ry="23" fill="url(#shadow)"/>
+<ellipse cx="598" cy="162" rx="48" ry="14" fill="url(#shadow)"/>
+<path d="M243 53C259 91 319 110 304 153C296 184 255 194 219 182C178 169 182 130 201 109Q230 79 243 53Z" fill="url(#peach)" stroke="url(#edge)" stroke-width="2"/>
+<path d="M206 135Q210 117 232 98" fill="none" stroke="#fff9e4" stroke-width="8" stroke-linecap="round" opacity=".91"/>
+<ellipse cx="206" cy="148" rx="3.5" ry="5" fill="#fff3da" opacity=".72"/>
+<path d="M220 172C251 184 285 165 292 145" fill="none" stroke="#fff4bd" stroke-width="4" stroke-linecap="round" opacity=".57"/>
+<use href="#sphere" transform="translate(309 81) scale(.55)"/>
+<use href="#sphere" transform="translate(182 173) scale(.32)"/>
+<path d="M616 31C611 65 643 82 638 108Q634 144 596 145C563 146 545 121 554 94C563 64 601 61 616 31Z" fill="url(#pool)" stroke="url(#edge)" stroke-width="2"/>
+<path d="M568 98Q571 87 585 79" stroke="white" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path d="M575 131Q605 144 625 116" stroke="#c6fff0" stroke-width="3" stroke-linecap="round" fill="none" opacity=".72"/>
+<circle cx="552" cy="52" r="11" fill="url(#peach)"/><circle cx="648" cy="126" r="8" fill="url(#pool)"/>
+<use href="#rings" transform="translate(435 235) scale(.43)"/>
+<ellipse cx="439" cy="234" rx="41" ry="10" fill="url(#shadow)"/>
+<path d="M404 205C403 185 425 169 444 180C471 195 465 226 435 226C416 226 404 217 404 205Z" fill="url(#petal)" stroke="url(#edge)"/>
+<ellipse cx="422" cy="189" rx="8" ry="4" transform="rotate(-25 422 189)" fill="white" opacity=".79"/>
+<use href="#sphere" transform="translate(481 188) scale(.45)"/>
+<path d="M331 138Q408 81 532 108" stroke="#397786" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="1 8" fill="none" opacity=".55"/>
+<circle cx="369" cy="116" r="3" fill="#c78067"/><circle cx="479" cy="100" r="3" fill="#398a95"/>
+<use href="#spec" x="442" y="101"/><use href="#spec" x="95" y="170"/><use href="#spec" x="247" y="260"/><use href="#spec" x="688" y="203"/><use href="#spec" x="796" y="100"/><use href="#spec" x="140" y="55"/>
+<use href="#sphere" transform="translate(68 286) scale(.72)"/>
+<circle cx="722" cy="255" r="19" fill="url(#peach)" stroke="url(#edge)"/>
+<circle cx="748" cy="234" r="6" fill="url(#petal)"/>
+<ellipse cx="733" cy="283" rx="62" ry="10.5" fill="none" stroke="url(#capillary)" stroke-width="1.8"/>
+</svg>

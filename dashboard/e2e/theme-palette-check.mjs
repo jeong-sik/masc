@@ -65,7 +65,7 @@ async function checkRecovery(page, details, file, capture) {
 
 // Two files share a title. Switch between them, export the inactive one
 // and confirm its removal in another language without changing selection.
-async function checkPaletteFiles(page, profile, details, first, size, capture) {
+export async function checkPaletteFiles(page, profile, details, first, size, capture) {
   const other = { ...first, id: 'tide-after-midnight', accent: first.action }
   const title = file => file.name + ' · ' + file.id
   const row = file => details.getByRole('group', { name: title(file), exact: true })

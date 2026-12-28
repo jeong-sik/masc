@@ -738,6 +738,8 @@ let () =
         case "artist and work must agree independently" Radio_credit_cases.credits;
         case "publish only a complete, distinct set of album pages" Radio_credit_cases.albums ];
       "note pictures", [
+        case "the listener keeps the aired title with and without a notes shelf" (fun ~state ~file:_ ->
+          using state (Radio_picture_cases.playlist ~directory:state));
         case "a failed answer write rolls back its picture" (Radio_picture_cases.rollback ~change_file);
         case "match the answer and the cover URL before writing" Radio_picture_cases.associations;
         case "serve only matching bytes within the retention period" (Radio_picture_cases.page ~change_file) ];

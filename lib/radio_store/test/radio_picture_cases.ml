@@ -13,6 +13,61 @@ let url = ok (Notes.cover_url video)
 let png = "\x89PNG\r\n\x1a\n"
 let image url bytes = require "recognised signature" (ok (Notes.image ~url bytes))
 
+let playlist ~directory db = with_notes directory (fun shelf ->
+  let module Listener = Radio_web.Listener in
+  let module Json = Yojson.Safe.Util in
+  let now () = 1000. in
+  let services = Radio_search.Services.create
+      ~send:(fun _ -> Alcotest.fail "unexpected catalogue request") ~yt_dlp:None ~now
+      ~apple:(fun () -> None) ~spotify:(fun () -> None) in
+  let station : Listener.station =
+    { records = db; services; config = (fun () -> Radio_aircheck_cases.station);
+      outputs = (fun () -> []); wake = (fun () -> Alcotest.fail "playlist wrote to the station");
+      now; warn = (fun reason -> Alcotest.fail reason) } in
+  let id, _ = Radio_card_cases.add db 1 in
+  Radio_card_cases.broadcast db id ~sequence:1 ~at:100.;
+  Eio_mock.Backend.run_full (fun env -> Eio.Switch.run (fun connection ->
+    let path = ["playlist"] in
+    let request notes =
+      let listener = Listener.create ?notes ~mono:env#mono_clock station (Radio_web.Live.create ()) in
+      match Listener.page listener path with
+      | Server.Shown get ->
+        let reply = get { Server.path; query = (fun _ -> None); client = "listener"; range = None; connection } in
+        Alcotest.(check int) "playlist available" 200 reply.status;
+        (match reply.body with
+         | Reply.Whole bytes -> Yojson.Safe.from_string bytes |> Json.member "items" |> Json.to_list
+         | Pieces _ | Stream _ -> Alcotest.fail "expected a JSON page")
+      | Nothing | Followed _ | Changed _ -> Alcotest.fail "expected a playlist" in
+    let read () =
+      let items = request None in
+      Alcotest.(check bool) "an empty shelf cannot change the broadcast" true
+        (List.equal Yojson.Safe.equal items (request (Some shelf)));
+      items in
+    let check_link expected =
+      let row = match read () with
+        | [row] -> row
+        | [] | _ :: _ :: _ -> Alcotest.fail "expected one aired song" in
+      Alcotest.(check string) "original artist" "Guest" (Json.member "performer" row |> Json.to_string);
+      Alcotest.(check string) "original title" "Example 1" (Json.member "title" row |> Json.to_string);
+      Alcotest.(check bool) "can follow the catalogue link" expected (Json.member "track" row <> `Null) in
+    check_link true;
+    let change sql = Radio_card_cases.change db sql [] in
+    change "UPDATE tracks SET title='Another recording' WHERE id='apple:1'";
+    check_link false;
+    change "UPDATE tracks SET title='Example 1',artist='Other' WHERE id='apple:1'";
+    check_link false;
+    change "DELETE FROM tracks WHERE id='apple:1'";
+    check_link false;
+    change "INSERT INTO segments(id,kind,status,title,duration,created_at,started_at,ends_at,start_seq) \
+            VALUES ('intro','voice','finished','Station title',30,0,950,980,2)";
+    change "INSERT INTO interludes(segment_id,music_at) VALUES ('intro',957)";
+    match read () with
+    | [first; _] ->
+      Alcotest.(check bool) "station original" true (Json.member "station_original" first |> Json.to_bool);
+      Alcotest.(check string) "station title" "Station title" (Json.member "title" first |> Json.to_string);
+      Alcotest.(check bool) "no borrowed performer" true (Json.member "performer" first = `Null)
+    | [] | [_] | _ :: _ :: _ :: _ -> Alcotest.fail "expected both broadcasts")))
+
 let answer notes key ~now =
   let entry = ok (Notes.read notes ~now (fun read -> read key)) in
   Option.map (fun (row : Notes.entry) -> row.body) entry

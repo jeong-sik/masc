@@ -66,17 +66,12 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
        | Some true -> Ok (Some Gw.Direct_message)
        | Some false | None -> Ok None)
   in
-  match user_directory with
-  | None ->
-    (* No directory: nothing can say who reacted. *)
-    ignored Gw.Sender_unjudged
-  | Some directory ->
+  match Option.map (fun directory -> Slack_user_directory.user_info directory ~user_id) user_directory with
+  | None | Some (Error Slack_user_directory.Different_user) -> ignored Gw.Sender_unjudged
+  | Some (Error (Slack_user_directory.Lookup_failed error)) ->
+    from_slack "users.info" (Error (Format.asprintf "%a" Slack_rest_client.pp_error error))
+  | Some (Ok info) ->
     let keeper_name = app.Server_slack_gateway_app.keeper_name in
-    let* info =
-      from_slack "users.info"
-        (Slack_user_directory.user_info directory ~user_id
-         |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error))
-    in
     (match Slack_user_kind.of_user_info info with
      | Slack_user_kind.Bot -> ignored Gw.Bot_echo
      | Slack_user_kind.Unknown ->

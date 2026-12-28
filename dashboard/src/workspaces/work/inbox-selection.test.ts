@@ -8,7 +8,8 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { inboxItemPath, ROUTE } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
-import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { FastApprovalStrip } from '../../shell/fast-approval-strip'
+import { pendingApprovals, refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   gqlDashboardGateData,
@@ -31,11 +32,16 @@ const gateReceipt = (
 ) => json({ ok: true, id, decision, rule_id: null, rule_expires_at: null, audit_receipts: auditReceipts })
 
 /** The server: the tools and the gates that wait, longest first, how it answers a read and a decision, and what was decided. */
-let tools: string[]
+// A wait keeps the time the server gave it when another row leaves the queue.
+const issuedAt = { older: 1_699_999_999, build: 1_700_000_000, test: 1_700_000_002, deploy: 1_700_000_003 }
+type ToolName = keyof typeof issuedAt
+let tools: ToolName[]
+let toolTimes: typeof issuedAt
 let gates: string[]
 let decisionRoutes: Map<string, string | null>
 let gateReads: number
 let answerRead: (rows: unknown) => Response | Promise<Response>
+let answerGateRead: typeof answerRead
 let answerDecision: (url: string, body: Record<string, unknown>) => Response | Promise<Response>
 let decided: unknown[]
 let clock: ReturnType<typeof stillClock>
@@ -107,10 +113,12 @@ beforeEach(() => {
   }
   clock = stillClock()
   tools = ['build', 'test', 'deploy']
+  toolTimes = { ...issuedAt }
   gates = []
   decisionRoutes = new Map()
   gateReads = 0
   answerRead = json
+  answerGateRead = json
   answerDecision = (url, body) => url === '/api/v1/dashboard/gate/resolve'
     ? gateReceipt(body.id, body.decision)
     : json({ settled: true })
@@ -124,14 +132,14 @@ beforeEach(() => {
     }
     if (isKeeperToolApprovalsRead(url)) {
       return answerRead({
-        data: keeperToolApprovalsData(tools.map((tool, place) => ({
-          approvalId: tool, toolCallId: `call-${tool}`, keeperName: 'sangsu', tool, askedAt: 1_700_000_000 + place,
+        data: keeperToolApprovalsData(tools.map(tool => ({
+          approvalId: tool, toolCallId: `call-${tool}`, keeperName: 'sangsu', tool, askedAt: toolTimes[tool],
         }))),
       })
     }
     if (isDashboardGateRead(url)) {
       gateReads += 1
-      return json({
+      return answerGateRead({
         data: gqlDashboardGateData({
           approvalQueue: {
             __typename: 'DashboardGateApprovalQueueReady',
@@ -343,6 +351,246 @@ describe('what the Inbox says of a decision', () => {
     await answer({ error: 'not now' }, 503)
     expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('not now')])).toEqual([['error', true]])
     expect(document.querySelector('.md-detail [role="alert"]')).toBeNull()
+  })
+})
+
+describe.each(['tool', 'gate'] as const)('a %s decision across Inbox visits', kind => {
+  function queue(...names: ToolName[]) {
+    tools = kind === 'tool' ? names : []
+    gates = kind === 'gate' ? names : []
+  }
+  const receipt = () => kind === 'tool' ? { settled: true } : gateReceipt('build', 'approve').json()
+  const decision = () => kind === 'tool' ? 'build' : expect.objectContaining({ id: 'build', decision: 'approve' })
+
+  async function leaveWhileSending() {
+    queue('build', 'test')
+    const view = await openInbox()
+    const answer = holdDecision()
+    await press(approve())
+    expect(decided).toEqual([decision()])
+    view.unmount()
+    return answer
+  }
+
+  it('does not take a missing row for a receipt', async () => {
+    const answer = await leaveWhileSending()
+    queue('test')
+    await openInbox()
+    await reread()
+    expect(rows()).toEqual(['test'])
+    expect(heading()).toBe('build')
+    expect(approve()).toMatchObject({ disabled: true })
+    expect(over()).toBeNull()
+    await answer(await receipt())
+    expect(heading()).toBe('test')
+    expect(decided).toEqual([decision()])
+  })
+
+  it('does not pick a stale first row after its receipt arrived while the Inbox was closed', async () => {
+    const answer = await leaveWhileSending()
+    queue('test')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const read = vi.fn(async (payload: unknown) => {
+      await held
+      return json(payload)
+    })
+    if (kind === 'tool') answerRead = read
+    else answerGateRead = read
+    await answer(await receipt())
+    expect(read).toHaveBeenCalled()
+    await openInbox()
+    try {
+      expect(heading()).not.toBe('build')
+    } finally {
+      await act(async () => { release() })
+    }
+    await vi.waitFor(() => expect(rows()).toEqual(['test']))
+    expect(heading()).toBe('test')
+    expect(approve()).toMatchObject({ disabled: false })
+    expect(over()).toBeNull()
+    expect(decided).toEqual([decision()])
+  })
+
+  it('allows a new attempt on the same request after the server refuses the first', async () => {
+    const answer = await leaveWhileSending()
+    await openInbox()
+    expect(approve()).toMatchObject({ disabled: true })
+    await answer({ error: 'decision rejected' }, 400)
+    expect(heading()).toBe('build')
+    expect(approve()).toMatchObject({ disabled: false })
+    const retry = holdDecision()
+    await press(approve())
+    expect(decided).toEqual([decision(), decision()])
+    queue('test')
+    await retry(await receipt())
+    expect(heading()).toBe('test')
+    expect(over()).toBeNull()
+  })
+})
+
+describe('the same tool approval in the Inbox and the quick strip', () => {
+  const quick = () => within(document.querySelector<HTMLElement>('[data-testid="fast-approval-strip"]')!)
+  const stripButton = () => quick().getByRole<HTMLButtonElement>('button', { name: /^승인 Y/ })
+
+  async function both() {
+    tools = ['build', 'test']
+    await refreshPendingHitl(undefined, { sources: ['approvals'] })
+    const strip = render(html`<${FastApprovalStrip} />`)
+    await openInbox()
+    expect(heading()).toBe('build')
+    expect(stripButton().disabled).toBe(false)
+    return strip
+  }
+
+  it.each(['Inbox', 'strip'] as const)('sends just once when the %s sends first', async first => {
+    const strip = await both()
+    let finish!: () => void
+    const held = new Promise<void>(resolve => { finish = resolve })
+    answerDecision = async () => { await held; return json({ settled: true }) }
+    try {
+      await press(first === 'Inbox' ? approve() : stripButton())
+      expect(decided).toEqual(['build'])
+      // Remount the strip. A local ref on the original buttons is gone.
+      strip.unmount()
+      render(html`<${FastApprovalStrip} />`)
+      clock.pass(500)
+      fireEvent.keyDown(window, { key: 'n', code: 'KeyN' })
+      fireEvent.click(approve()!)
+      fireEvent.click(stripButton())
+      expect(decided).toEqual(['build'])
+      expect(approve()).toMatchObject({ disabled: true })
+      expect(stripButton().disabled).toBe(true)
+    } finally {
+      tools = ['test']
+      await act(async () => { finish() })
+    }
+    await vi.waitFor(() => expect(heading()).toBe('test'))
+    expect(pendingApprovals.value.map(row => row.approvalId)).toEqual(['test'])
+    expect(over()).toBeNull()
+    expect(decided).toEqual(['build'])
+
+    expect(quick().getByText('test', { selector: 'code.ap-fast-tool' })).toBeTruthy()
+    // The same next request must be answerable without unlocking a changed revision.
+    expect(stripButton().disabled).toBe(false)
+    answerDecision = () => {
+      tools = []
+      return json({ settled: true })
+    }
+    await press(stripButton())
+    expect(decided).toEqual(['build', 'test'])
+  })
+
+  it('will not send an unconfirmed Inbox decision again while the first Shell read is still out', async () => {
+    tools = ['build', 'test']
+    await openInbox()
+    expect(pendingApprovals.value).toEqual([])
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const reading = vi.fn(async (payload: unknown) => {
+      await held
+      return json(payload)
+    })
+    answerRead = reading
+    answerDecision = () => json({ error: 'delivery failed' }, 503)
+    try {
+      await press(approve())
+      expect(reading).toHaveBeenCalledOnce()
+      expect(decided).toEqual(['build'])
+      const again = detail().querySelector<HTMLButtonElement>('.wk-btn-ok')
+      if (again) await press(again)
+      expect(decided).toEqual(['build'])
+    } finally {
+      await act(async () => { release() })
+    }
+    await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+    answerDecision = () => json({ settled: true })
+    await press(approve())
+    expect(decided).toEqual(['build', 'build'])
+  })
+
+  it('retires a stale Inbox action if a lost strip receipt is followed by an empty queue', async () => {
+    await both()
+    answerDecision = () => {
+      tools = []
+      return json({ error: 'delivery failed' }, 503)
+    }
+    await press(stripButton())
+    await vi.waitFor(() => expect(pendingApprovals.value).toEqual([]))
+    expect(heading()).toBe('build')
+    expect(over()).not.toBeNull()
+    expect(approve()).toBeNull()
+    expect(decided).toEqual(['build'])
+  })
+
+  it('uses one fresh queue read after a lost reply and keeps a different POST in flight', async () => {
+    await both()
+    const finishBuild = holdDecision()
+    await press(approve())
+    try {
+      await press(row('test'))
+      const read = vi.fn((payload: unknown) => json(payload))
+      answerRead = read
+      answerDecision = () => json({ error: 'delivery failed' }, 503)
+      await press(approve())
+      await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+      expect(read).toHaveBeenCalledOnce()
+      expect(heading()).toBe('test')
+      await press(row('build'))
+      expect(approve()?.disabled).toBe(true)
+      expect(stripButton().disabled).toBe(true)
+      expect(decided).toEqual(['build', 'test'])
+    } finally {
+      tools = ['test']
+      await finishBuild({ settled: true })
+    }
+    expect(heading()).toBe('test')
+    expect(approve()?.disabled).toBe(false)
+  })
+
+  it('offers only a read in the Inbox after the strip lost its receipt and the recheck failed', async () => {
+    await both()
+    answerDecision = () => json({ error: 'delivery failed' }, 503)
+    answerRead = () => json({ data: {} })
+    await press(stripButton())
+    const retry = await within(detail()).findByRole('button', { name: '승인 목록 다시 읽기' })
+    expect(detail().querySelector('.wk-btn-ok')).toBeNull()
+    expect(detail().querySelector('.wk-btn-danger')).toBeNull()
+    expect(heading()).toBe('build')
+    expect(decided).toEqual(['build'])
+
+    answerRead = json
+    await press(retry)
+    await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
+    expect(decided).toEqual(['build'])
+    answerDecision = () => {
+      tools = ['test']
+      return json({ settled: true })
+    }
+    await press(approve())
+    await vi.waitFor(() => expect(heading()).toBe('test'))
+    expect(decided).toEqual(['build', 'build'])
+  })
+
+  it('keeps a replacement with the same ID when an earlier revision is accepted', async () => {
+    await both()
+    const answer = holdDecision()
+    await press(approve())
+    // Same id and position, new request. The previous receipt must not consume it.
+    toolTimes.build = issuedAt.build + 1
+    await reread()
+    await act(async () => { await refreshPendingHitl(undefined, { sources: ['approvals'] }) })
+    const replacement = pendingApprovals.value.find(row => row.approvalId === 'build')
+    expect(replacement?.askedAt).toBe(toolTimes.build)
+    await answer({ settled: true })
+    expect(heading()).toBe('build')
+    expect(over()).toBeNull()
+    expect(rows()).toContain('build')
+    expect(pendingApprovals.value).toContainEqual(replacement)
+    expect(stripButton().disabled).toBe(true)
+    clock.pass(500)
+    fireEvent.keyDown(window, { key: 'n', code: 'KeyN' })
+    expect(decided).toEqual(['build'])
   })
 })
 

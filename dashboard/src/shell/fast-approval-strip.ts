@@ -16,7 +16,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   useEffect,
-  useRef,
   useState,
 } from 'react'
 import { KeeperBadge } from '../components/keeper-badge'
@@ -30,6 +29,7 @@ import {
 import { TargetLockedAction, type TargetLockState } from '../components/primitives/target-locked-action'
 import { navigate } from '../routes/router'
 import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
+import { toolDecisionPhase } from './inbox-decisions'
 import { ApprovalRecheck } from './approval-recheck'
 import {
   asksOnStage,
@@ -59,8 +59,6 @@ function firstToAnswer<T extends { readonly viewerCanAnswer: boolean }>(rows: re
 export function FastApprovalStrip(): ReactElement | null {
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
-  const [submittingId, setSubmittingId] = useState<string | null>(null)
-  const submittingRef = useRef<string | null>(null)
   const [capturedEpoch, setCapturedEpoch] = useState<number>(() => sessionEpoch.peek())
   const [capturedApprovalId, setCapturedApprovalId] = useState<string | null>(null)
   const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
@@ -104,20 +102,9 @@ export function FastApprovalStrip(): ReactElement | null {
     : null
 
   const submitDecision = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
-    const approvalId = approval.approvalId
-    if (submittingRef.current === approvalId) return
-    submittingRef.current = approvalId
-    setSubmittingId(approvalId)
-    void submitFastToolApproval(approval, decision)
-      .then((res) => {
-        if (!res.ok) pushShellToast(res.message, res.tone)
-      })
-      .finally(() => {
-        if (submittingRef.current === approvalId) {
-          submittingRef.current = null
-        }
-        setSubmittingId((cur) => (cur === approvalId ? null : cur))
-      })
+    void submitFastToolApproval(approval, decision).then(res => {
+      if (!res.ok) pushShellToast(res.message, res.tone)
+    })
   }
 
   // The next request takes the place of an answered one at once, and the first one comes under a resting hand.
@@ -169,7 +156,7 @@ export function FastApprovalStrip(): ReactElement | null {
       if (!answering && event.altKey && key !== 'y' && key !== 'n') return
 
       // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
-      if (!headApproval.viewerCanAnswer || headApproval.awaitingDecisionRead) return
+      if (!headApproval.viewerCanAnswer) return
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -177,8 +164,7 @@ export function FastApprovalStrip(): ReactElement | null {
         epochLocked
         || wsLocked
         || revisionLocked
-        || submittingId === headApproval.approvalId
-        || submittingRef.current === headApproval.approvalId
+        || toolDecisionPhase(headApproval) !== undefined
       ) return
 
       if (key !== 'y' && key !== 'n') return
@@ -213,7 +199,8 @@ export function FastApprovalStrip(): ReactElement | null {
   `
 
   const approvalLine = (approval: PendingApprovalItem) => {
-    const busy = submittingId === approval.approvalId
+    const phase = toolDecisionPhase(approval)
+    const busy = phase === 'sending'
     return html`
       <${TargetLockedAction}
         className="ap-fast-tla"
@@ -242,7 +229,7 @@ export function FastApprovalStrip(): ReactElement | null {
               `}
             </div>
             <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
-              ${approval.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : approval.viewerCanAnswer
+              ${phase === 'rechecking' ? html`<${ApprovalRecheck} />` : approval.viewerCanAnswer
                 ? html`
                     <button
                       type="button"

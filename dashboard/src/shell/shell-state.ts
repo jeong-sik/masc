@@ -35,7 +35,12 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { addonAsks, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../workspaces/runtime/types'
 import { awaitingGoals, inboxGoalsRead, type AwaitingGoal } from '../workspaces/work/inbox-goals'
-import type { OpenInboxRequest } from '../workspaces/work/types'
+import type { ToolApprovalWait } from '../workspaces/work/types'
+import {
+  awaitToolRead, beginInboxDecision, checkingToolDecisions, deliverInboxReceipt, endInboxDecision,
+  finishToolReads, INBOX_TOOL_APPROVALS_KEY, inboxDecisions, inboxToolWaits, lastInboxRequest,
+  matchesToolDecision, toolDecisionPhase, toolDecisionTarget,
+} from './inbox-decisions'
 import type {
   ShellStateHostDiskQuery,
   ShellStateHostDiskQuery$data,
@@ -1000,8 +1005,6 @@ export function openConnectionPanel(): void {
 
 export interface PendingApprovalItem {
   readonly approvalId: string
-  /** Only on the last displayed copy. A fresh queue reply replaces the whole row. */
-  readonly awaitingDecisionRead?: true
   readonly keeper: string
   readonly toolCallId: string
   readonly tool: string
@@ -1094,11 +1097,7 @@ export const pendingAddonAsks = computed<readonly LaneAddonAskRow[]>(() => {
 })
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
-/** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
-export const lastInboxRequest = signal<OpenInboxRequest | null>(null)
-/** Decisions belong to the signed-in session, including while the Inbox is closed.
- * Null is the mode or rule change, which holds no individual request. */
-export const sendingInboxDecisions = signal<{ readonly epoch: number; readonly keys: ReadonlySet<string | null> } | null>(null)
+export { lastInboxRequest }
 /** Set while a look on the Lanes screen shows every open question in this session. */
 export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
 /** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
@@ -1369,8 +1368,17 @@ function fetchSingleHitlSource(
           acceptHitlAnswer('approvals')
           clearHitlIncident('approvals')
           pendingApprovals.value = pendingApprovalsOf(approvalsRes.value, workspaceId)
+          if (checkingToolDecisions(startEpoch)) {
+            // Recheck superseded any older Shell read. The same result retires
+            // stale Inbox actions without treating a missing row as a receipt.
+            resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
+            finishToolReads(startEpoch)
+          }
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
+          if (checkingToolDecisions(startEpoch)) {
+            resourceCache.rejectFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, approvalsRes.error)
+          }
           recordHitlReadFailure('approvals', 'Tool approval queue', approvalsRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
@@ -1574,7 +1582,7 @@ function runHitlSource(
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
 
-  const checkingDecision = key === 'approvals' && pendingApprovals.peek().some(row => row.awaitingDecisionRead)
+  const checkingDecision = key === 'approvals' && checkingToolDecisions(startEpoch)
   if (checkingDecision) setHitlSourceState('approvals', { kind: 'unread' })
 
   const isCurrent = (): boolean =>
@@ -1687,71 +1695,94 @@ export function recheckToolApprovals(fetchImpl?: typeof fetch): void {
   void runHitlSource('approvals', currentSessionEpoch(), activeWorkspaceId.peek(), fetchImpl, undefined, 'recheck')
 }
 
-export async function submitFastToolApproval(
-  item: PendingApprovalItem,
+type ToolDecisionResult =
+  | { readonly ok: true; readonly message: string; readonly settled: boolean }
+  | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error'; readonly rechecking?: boolean }
+
+export function submitFastToolApproval(item: PendingApprovalItem, decision: 'approve' | 'deny', fetchImpl?: typeof fetch) {
+  return submitToolDecision(item, decision, 'shell', fetchImpl)
+}
+
+export function submitInboxToolApproval(item: ToolApprovalWait, decision: 'approve' | 'deny') {
+  return submitToolDecision({ ...item, workspaceId: activeWorkspaceId.peek() }, decision, 'inbox')
+}
+
+type ToolRequest = Pick<PendingApprovalItem,
+  'keeper' | 'workspaceId' | 'approvalId' | 'toolCallId' | 'revision' | 'tool' | 'viewerCanAnswer'>
+
+async function submitToolDecision(
+  item: ToolRequest,
   decision: 'approve' | 'deny',
+  source: 'inbox' | 'shell',
   fetchImpl?: typeof fetch,
-): Promise<
-  | { readonly ok: true; readonly message: string }
-  | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error' }
-> {
+): Promise<ToolDecisionResult> {
   if (!item.viewerCanAnswer) return { ok: false, message: KEEPER_ANSWER_LOCKED, tone: 'error' }
-  const sameRequest = (row: PendingApprovalItem) => row.workspaceId === item.workspaceId
-    && row.keeper === item.keeper && row.approvalId === item.approvalId
-    && row.toolCallId === item.toolCallId && row.revision === item.revision
+  const target = toolDecisionTarget(item)
+  const sameRequest = matchesToolDecision(item.workspaceId, target)
   const current = pendingApprovals.peek().find(sameRequest)
-  if (!current || current.awaitingDecisionRead || !current.viewerCanAnswer) {
+  // The Inbox reads its own queue. The strip and chat must still be showing an answerable Shell row.
+  if (item.workspaceId !== activeWorkspaceId.peek() || (source === 'shell' && !current)
+      || toolDecisionPhase(item) === 'rechecking' || current?.viewerCanAnswer === false) {
     return { ok: false, message: '목록에서 승인 요청을 다시 확인하세요.', tone: 'warning' }
   }
   const startEpoch = currentSessionEpoch()
-  const res = await apiMutate<Record<string, unknown>>(
-    'POST',
-    '/api/v1/keepers/tool-approval',
-    {
-      name: item.keeper,
-      tool_call_id: item.toolCallId,
-      approval_id: item.approvalId,
-      decision,
-    },
-    { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
-  )
-  if (!isEpochCurrent(startEpoch)) {
-    return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.', tone: 'error' }
+  if (!beginInboxDecision(startEpoch, target)) {
+    return { ok: false, message: '결정 응답을 기다리는 중입니다.', tone: 'warning' }
   }
-  const receipt = res.ok && isRecord(res.value) ? res.value : null
-  const settled = receipt?.settled === true
-  const remembered = receipt?.remembered === true
-  if (!settled && !remembered) {
-    const label = decision === 'approve' ? '승인' : '거절'
-    const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
-    const unconfirmed = mayBeDecided(error)
-    const message = decisionFailureText(label, error)
-    recordIncident({
-      severity: unconfirmed ? 'warn' : 'error',
-      source: 'approvals',
-      summary: `${label} ${unconfirmed ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
-      detail: message,
-    })
-    if (unconfirmed) batch(() => {
-      pendingApprovals.value = pendingApprovals.peek().map(row =>
-        sameRequest(row) ? { ...row, awaitingDecisionRead: true } : row,
-      )
-      recheckToolApprovals(fetchImpl)
-    })
-    return { ok: false, message, tone: unconfirmed ? 'warning' : 'error' }
-  }
-  batch(() => {
-    pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
-    rereadHitlAfterDecision(['approvals'], fetchImpl)
-    resourceCache.invalidateTopic('tool_approval')
-    pushShellToast(
-      settled
-        ? `${item.keeper} · ${item.tool || item.approvalId} ${decision === 'approve' ? '승인 완료' : '거절 완료'}`
-        : `${item.keeper} · ${item.tool || item.approvalId} · 같은 호출 재시도 시 적용할 결정으로 저장했습니다.`,
-      decision === 'approve' ? 'success' : 'warning',
+  try {
+    const res = await apiMutate<Record<string, unknown>>(
+      'POST',
+      '/api/v1/keepers/tool-approval',
+      {
+        name: item.keeper,
+        tool_call_id: item.toolCallId,
+        approval_id: item.approvalId,
+        decision,
+      },
+      { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
     )
-  })
-  return { ok: true, message: 'ok' }
+    if (!isEpochCurrent(startEpoch)) {
+      return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.', tone: 'error' }
+    }
+    const receipt = res.ok && isRecord(res.value) ? res.value : null
+    const settled = receipt?.settled === true
+    const remembered = receipt?.remembered === true
+    if (!settled && !remembered) {
+      const label = decision === 'approve' ? '승인' : '거절'
+      const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
+      const unconfirmed = mayBeDecided(error)
+      const message = res.ok && source === 'inbox'
+        ? item.keeper + ' / ' + item.tool + ' · 결정 접수를 확인하지 못했습니다.'
+        : decisionFailureText(label, error)
+      recordIncident({
+        severity: unconfirmed ? 'warn' : 'error',
+        source: 'approvals',
+        summary: `${label} ${unconfirmed ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
+        detail: message,
+      })
+      if (unconfirmed) batch(() => {
+        awaitToolRead(startEpoch, target)
+        recheckToolApprovals(fetchImpl)
+      })
+      return { ok: false, message, tone: unconfirmed ? 'warning' : 'error', rechecking: unconfirmed }
+    }
+    batch(() => {
+      pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
+      rereadHitlAfterDecision(['approvals'], fetchImpl)
+      resourceCache.invalidateTopic('tool_approval')
+      resourceCache.invalidateKey(INBOX_TOOL_APPROVALS_KEY)
+      deliverInboxReceipt(startEpoch, target, source)
+      if (source === 'shell') pushShellToast(
+        settled
+          ? `${item.keeper} · ${item.tool || item.approvalId} ${decision === 'approve' ? '승인 완료' : '거절 완료'}`
+          : `${item.keeper} · ${item.tool || item.approvalId} · 같은 호출 재시도 시 적용할 결정으로 저장했습니다.`,
+        decision === 'approve' ? 'success' : 'warning',
+      )
+    })
+    return { ok: true, message: 'ok', settled }
+  } finally {
+    endInboxDecision(startEpoch, target)
+  }
 }
 
 // ── Shell Toast Notifications ───────────────────────────────────────────
@@ -1922,7 +1953,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     batch(() => {
       const overlay = activeOverlay.peek()
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
-      sendingInboxDecisions.value = null
+      inboxDecisions.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
@@ -2019,7 +2050,7 @@ export function resetShellStateForTests(): void {
     resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
-    sendingInboxDecisions.value = null
+    inboxDecisions.value = null
     asksOnStage.value = null
     askProgress.value = null
     recordedAsks.value = new Set()

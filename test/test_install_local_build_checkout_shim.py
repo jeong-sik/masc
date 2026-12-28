@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""A local install rebuilds a workspace guest shim of another source from its checkout (#53164, #53296)."""
+"""A local install pairs the server with a shim from its checkout or a CI artifact."""
 import hashlib
 import os
 from pathlib import Path
+import platform
 import shutil
 import signal
 import stat
@@ -108,6 +109,15 @@ def sidecar_line(content, asset=ARM64):
     return f"{sha256(content)}  {asset}\n"
 
 
+def shim_artifact(root, content, asset=ARM64):
+    directory = root / "CI shim bundle"
+    directory.mkdir()
+    (directory / asset).write_bytes(content)
+    (directory / "SHA256SUMS").write_text(
+        sidecar_line(content, asset) + sidecar_line(b'{}', "build-receipt.json"))
+    return directory
+
+
 # The workspace's shim directory as the release installer leaves it: the
 # binary, and beside it the sidecar. Without [sidecar] it is what
 # scripts/remote-ssh/build-shim.sh leaves: a source build.
@@ -198,6 +208,18 @@ exec {shutil.which("mv")} "$@"
     mv.chmod(0o755)
 
 
+def refusing_publish(repo, source, target):
+    helper = repo / "scripts/lib/install-dashboard-beside-binary.sh"
+    helper.chmod(helper.stat().st_mode | stat.S_IWUSR)
+    with helper.open("a") as script:
+        script.write(f"""
+dashboard_install_replace() {{
+  case "$1 -> $2" in {source}" -> "{target}) return 1 ;; esac
+  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+}}
+""")
+
+
 # An mv that sends [signal] to the shell that called it, the subshell of the
 # step, before each rename whose source and target match one of the shell
 # pattern pairs in [renames]. It then waits, so a shell that runs its cleanup
@@ -277,16 +299,7 @@ class CheckoutGuestShim(unittest.TestCase):
             server = local_build.executable(prefix / "masc", "original server")
             before = {path: path.read_bytes() for path in (server, shim, sidecar, previous)}
 
-            helper = repo / "scripts/lib/install-dashboard-beside-binary.sh"
-            # Dune may stage the source helper as read-only.
-            helper.chmod(helper.stat().st_mode | stat.S_IWUSR)
-            with helper.open("a") as script:
-                script.write("""
-dashboard_install_replace() {
-  case "$2" in */prefix/masc) return 1 ;; esac
-  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
-}
-""")
+            refusing_publish(repo, "*", "*/prefix/masc")
             result = install(root, repo, build_naming(root), base)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("could not publish the server", result.stderr)
@@ -361,6 +374,81 @@ dashboard_install_replace() {
             self.assertEqual(build_calls(repo), [])
             self.assertFalse((base / ".masc/microvm").exists())
             self.assertNotIn("guest exec shim", result.stdout + result.stderr)
+
+    def test_a_ci_artifact_replaces_the_shim_without_a_builder_or_matching_checkout(self):
+        for machine, arch in GUEST_ARCHES:
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                repo = checkout(root, build_fails=True, source=OTHER_SOURCE)
+                old = elf(machine, OTHER_SOURCE)
+                asset = f"masc-exec-shim-linux-{arch}"
+                base, shim, sidecar = workspace_with_shim(root, old, sidecar_line(old, asset))
+                current = elf(machine, BUILD_SOURCE)
+                bundle = shim_artifact(root, current, asset)
+                result = install(root, repo, build_naming(root), base,
+                                 "--guest-shim-artifact", bundle.name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(build_calls(repo), [])
+                self.assertEqual(shim.read_bytes(), current)
+                self.assertTrue(os.access(shim, os.X_OK))
+                self.assertEqual(sidecar.read_text(), sidecar_line(current, asset))
+                self.assertEqual((shim.parent / PREVIOUS).read_bytes(), old)
+                self.assertTrue((root / "prefix/masc").is_file())
+                again = install(root, repo, root / "build", base,
+                                "--guest-shim-artifact", bundle.name)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertEqual(build_calls(repo), [])
+                self.assertEqual((shim.parent / PREVIOUS).read_bytes(), old)
+
+    def test_a_ci_artifact_provisions_the_first_shim(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            repo = checkout(root, build_fails=True)
+            base = local_build.workspace(root)
+            machine, arch = (GUEST_ARCHES[0] if platform.system() == "Darwin"
+                             or platform.machine() in ("arm64", "aarch64") else GUEST_ARCHES[1])
+            asset = f"masc-exec-shim-linux-{arch}"
+            current = elf(machine, BUILD_SOURCE)
+            bundle = shim_artifact(root, current, asset)
+            result = install(root, repo, build_naming(root), base,
+                             "--guest-shim-artifact", str(bundle))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(build_calls(repo), [])
+            shim = base / ".masc/microvm/shim/masc-exec-shim"
+            self.assertEqual(shim.read_bytes(), current)
+            self.assertEqual(shim_directory(shim), PAIR)
+            self.assertEqual(shim.with_suffix(".sha256").read_text(), sidecar_line(current, asset))
+
+    def test_invalid_or_unpublishable_ci_artifacts_leave_the_installed_pair(self):
+        for problem in ("source", "architecture", "checksum", "no_checksum", "publish_checksum"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                repo = checkout(root, build_fails=True)
+                old = elf(EM_AARCH64, OTHER_SOURCE)
+                base, shim, sidecar = workspace_with_shim(root, old, sidecar_line(old))
+                previous = shim.parent / PREVIOUS
+                previous.write_bytes(b"previous shim")
+                prefix = root / "prefix"
+                prefix.mkdir()
+                server = local_build.executable(prefix / "masc", "original server")
+                before = {path: path.read_bytes() for path in (server, shim, sidecar, previous)}
+                machine = EM_X86_64 if problem == "architecture" else EM_AARCH64
+                source = OTHER_SOURCE if problem == "source" else BUILD_SOURCE
+                bundle = shim_artifact(root, elf(machine, source))
+                if problem == "checksum":
+                    with (bundle / ARM64).open("ab") as binary:
+                        binary.write(b"tampered")
+                elif problem == "no_checksum":
+                    (bundle / "SHA256SUMS").write_text(sidecar_line(b'{}', "build-receipt.json"))
+                elif problem == "publish_checksum":
+                    refusing_publish(repo, "*/masc-exec-shim.sha256.partial.*", "*/masc-exec-shim.sha256")
+                result = install(root, repo, build_naming(root), base,
+                                 "--guest-shim-artifact", str(bundle))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(build_calls(repo), [])
+                for path, content in before.items():
+                    self.assertEqual(path.read_bytes(), content, str(path))
+                self.assertEqual(shim_directory(shim), sorted([*PAIR, PREVIOUS]))
 
     # The browser Add-on programs are checked before the shim step, so a
     # refused install leaves the shim, its sidecar and the prefix as they were.

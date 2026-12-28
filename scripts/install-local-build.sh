@@ -17,7 +17,9 @@
 #
 # The server runs only a guest exec shim built from its own source (#52968,
 # RFC host-and-shim-share-one-build-identity), so the shim goes with the
-# server (#53164). When the workspace shim declares another source identity
+# server (#53164). --guest-shim-artifact installs a trusted CI bundle after
+# checking the staged binary's source identity, architecture and SHA-256.
+# Without that option, when the workspace shim declares another source identity
 # than this build's main_eio.exe, or none, scripts/remote-ssh/build-shim.sh
 # builds a new one from this checkout for the guest architecture the old
 # shim's ELF header names. That holds for a release shim too (one with a
@@ -92,6 +94,7 @@
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
+#                                       [--guest-shim-artifact DIR]
 #                                       [--no-browser-addon]
 #                                       [--machine-workers]
 #                                       [--print-build-targets]
@@ -122,6 +125,9 @@
 #                   it declares
 #                   (default: the one masc would use -- a current directory
 #                   holding .masc/config, then the recorded default)
+#   --guest-shim-artifact use a downloaded exec-shim CI bundle with SHA256SUMS.
+#                   The shim must match the server's source and guest CPU.
+#                   This can also provision a workspace's first shim.
 #   --no-browser-addon do not build or install the browser Add-on programs, and
 #                   leave the workspace's browser Add-on package and declaration
 #                   as they are. Without the Add-on no browser route works.
@@ -140,9 +146,9 @@
 #                   without locking, building, checking or changing a workspace
 #
 #   A workspace guest exec shim is rebuilt from this checkout
-#   (scripts/remote-ssh/build-shim.sh, which needs Docker) when it declares
-#   another source than this build, and the sha256 sidecar of a release shim
-#   replaced this way is removed. A failed rebuild installs nothing.
+#   (scripts/remote-ssh/build-shim.sh, which needs Docker) when no CI artifact
+#   is supplied and the workspace shim declares another source. The sha256
+#   sidecar of a release shim replaced by a local build is removed.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -164,6 +170,7 @@ build_dir_given=false
 base_path=""
 workspace_root=""
 workspace_kind=""
+guest_shim_artifact=""
 install_args=("$@")
 case "$(uname -s)" in
   Darwin)
@@ -195,10 +202,20 @@ while [ $# -gt 0 ]; do
     --skip-build) skip_build=true; shift ;;
     --print-build-targets) print_build_targets=true; shift ;;
     --base-path) base_path=${2:?--base-path needs a directory}; shift 2 ;;
+    --guest-shim-artifact) guest_shim_artifact=${2:?--guest-shim-artifact needs a directory}; shift 2 ;;
     -h|--help) sed -n '/^# Usage:/,/^set -euo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "install-local-build: unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if [ -n "$guest_shim_artifact" ]; then
+  if ! artifact_dir=$(cd -- "$guest_shim_artifact" >/dev/null && pwd -P) ||
+     [ ! -f "$artifact_dir/SHA256SUMS" ] || [ ! -r "$artifact_dir/SHA256SUMS" ]; then
+    echo "install-local-build: no readable SHA256SUMS in guest shim artifact $guest_shim_artifact; nothing installed" >&2
+    exit 2
+  fi
+  guest_shim_artifact=$artifact_dir
+fi
 
 if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
   echo "install-local-build: --machine-workers needs masc-native-addon-launcher, which --no-browser-addon leaves out" >&2
@@ -880,7 +897,7 @@ require_guest_shim_buildable() {
   fi
 }
 
-# The source-built shim this build's server accepts, built from this checkout
+# The shim this build's server accepts, supplied by CI or built from this checkout
 # (#53164). Before this step, every checkout install followed by masc restart
 # failed each microVM Keeper's Execute with microvm_shim_other_source until
 # somebody rebuilt the shim by hand. It runs before any binary is replaced
@@ -893,7 +910,7 @@ checkout_guest_shim() (
   shim_dir="$workspace_root/.masc/microvm/shim"
   shim="$shim_dir/masc-exec-shim"
   sidecar="$shim.sha256"
-  [ -e "$shim" ] || exit 0
+  [ -n "$guest_shim_artifact" ] || [ -e "$shim" ] || exit 0
   # A release shim (one with a sidecar) is judged like any other: the sidecar
   # says where the bytes came from, and whether this build's server runs them
   # is the identity they declare, read below.
@@ -901,7 +918,11 @@ checkout_guest_shim() (
     echo "install-local-build: $build_dir/$primary_exe does not declare exactly one source identity (found: $required_source), so its server refuses every guest exec shim, $shim too; nothing installed" >&2
     exit 1
   fi
-  if installed_source=$(source_identity_of "$shim") && [ "$installed_source" = "$required_source" ]; then
+  installed_source="none"
+  if [ -e "$shim" ]; then
+    installed_source=$(source_identity_of "$shim") || :
+  fi
+  if [ -z "$guest_shim_artifact" ] && [ "$installed_source" = "$required_source" ]; then
     # The server also refuses a shim whose sidecar does not begin with the
     # sha256 of its bytes (microvm_shim_hash_mismatch, _sidecar_invalid),
     # whatever left the two together: a shim copied over a release shim by
@@ -925,9 +946,19 @@ checkout_guest_shim() (
     echo "guest exec shim in $shim_dir already declares this build's source identity $required_source"
     exit 0
   fi
-  require_guest_shim_buildable "$shim" "$installed_source" "$required_source"
+  if [ -z "$guest_shim_artifact" ]; then
+    require_guest_shim_buildable "$shim" "$installed_source" "$required_source"
+  fi
   guest_arch_status=0
-  guest_arch=$(guest_arch_of "$shim") || guest_arch_status=$?
+  if [ -e "$shim" ]; then
+    guest_arch=$(guest_arch_of "$shim") || guest_arch_status=$?
+  else
+    case "$(uname -s):$(uname -m)" in
+      Darwin:*|Linux:aarch64|Linux:arm64) guest_arch=arm64 ;;
+      Linux:x86_64|Linux:amd64) guest_arch=amd64 ;;
+      *) guest_arch=$(uname -m); guest_arch_status=1 ;;
+    esac
+  fi
   if [ "$guest_arch_status" -eq 0 ]; then
     arch_arg=$guest_arch
   else
@@ -944,7 +975,11 @@ checkout_guest_shim() (
   fi
   by_hand+=$(printf ' && mv %q %q' "$shim.partial" "$shim")
   refuse() {
-    echo "install-local-build: guest exec shim $shim declares source identity $installed_source, but this build is $required_source and its server refuses that shim. $1; nothing installed. A workspace that runs no microVM Keeper needs no shim: remove $shim and install again. Otherwise build the shim by hand, then install again: $by_hand" >&2
+    if [ -n "$guest_shim_artifact" ]; then
+      echo "install-local-build: guest shim artifact $guest_shim_artifact for server source $required_source: $1; nothing installed" >&2
+    else
+      echo "install-local-build: guest exec shim $shim declares source identity $installed_source, but this build is $required_source and its server refuses that shim. $1; nothing installed. A workspace that runs no microVM Keeper needs no shim: remove $shim and install again. Otherwise build the shim by hand, then install again: $by_hand" >&2
+    fi
     exit 1
   }
   [ "$guest_arch_status" -eq 0 ] ||
@@ -953,6 +988,7 @@ checkout_guest_shim() (
   out=""
   staged=""
   staged_previous=""
+  staged_sidecar=""
   set_aside=""
   # Cleanup that fails says so and does not change how the step ended: under
   # errexit a failing last command here would turn a finished swap into a
@@ -977,6 +1013,9 @@ checkout_guest_shim() (
     if [ -n "$staged_previous" ]; then
       rm -f "$staged_previous" || echo "install-local-build: could not remove $staged_previous" >&2
     fi
+    if [ -n "$staged_sidecar" ]; then
+      rm -f "$staged_sidecar" || echo "install-local-build: could not remove $staged_sidecar" >&2
+    fi
   }
   # Each signal trap exits itself (128+n), and that exit runs remove_staged.
   # bash runs a signal trap when the command in the foreground has returned,
@@ -988,20 +1027,25 @@ checkout_guest_shim() (
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  # build-shim.sh takes --out relative to the top of the checkout it runs in.
-  # Git ignores dist/, so the build directory does not change the source
-  # identity the shim is built with.
-  if ! mkdir -p "$repo/dist/remote-ssh" ||
-     ! out=$(mktemp -d "$repo/dist/remote-ssh/install-local-build.XXXXXX"); then
-    out=""
-    refuse "No build directory could be made in $repo/dist/remote-ssh"
+  asset="masc-exec-shim-linux-$guest_arch"
+  if [ -n "$guest_shim_artifact" ]; then
+    built="$guest_shim_artifact/$asset"
+    origin="from artifact $guest_shim_artifact"
+  else
+    # An ignored path relative to the checkout keeps its source identity stable.
+    if ! mkdir -p "$repo/dist/remote-ssh" ||
+       ! out=$(mktemp -d "$repo/dist/remote-ssh/install-local-build.XXXXXX"); then
+      out=""
+      refuse "No build directory could be made in $repo/dist/remote-ssh"
+    fi
+    echo "install-local-build: building the $guest_arch guest exec shim from $repo, because the one in $shim_dir declares $installed_source"
+    if ! (cd "$repo" && scripts/remote-ssh/build-shim.sh --arch "$guest_arch" --out "${out#"$repo"/}"); then
+      refuse "scripts/remote-ssh/build-shim.sh --arch $guest_arch failed (the lines above say why; it needs Docker), so no shim was built for $shim"
+    fi
+    built="$out/$asset"
+    origin="built from $repo"
   fi
-  echo "install-local-build: building the $guest_arch guest exec shim from $repo, because the one in $shim_dir declares $installed_source"
-  if ! (cd "$repo" && scripts/remote-ssh/build-shim.sh --arch "$guest_arch" --out "${out#"$repo"/}"); then
-    refuse "scripts/remote-ssh/build-shim.sh --arch $guest_arch failed (the lines above say why; it needs Docker), so no shim was built for $shim"
-  fi
-  built="$out/masc-exec-shim-linux-$guest_arch"
-  [ -f "$built" ] || refuse "scripts/remote-ssh/build-shim.sh left no $built"
+  [ -f "$built" ] || refuse "No $built was supplied"
   if ! staged=$(mktemp "$shim_dir/masc-exec-shim.partial.XXXXXX") ||
      ! cp "$built" "$staged" || ! chmod 755 "$staged"; then
     refuse "The built shim could not be staged in $shim_dir"
@@ -1010,15 +1054,45 @@ checkout_guest_shim() (
   # into place, not from the build directory, which build-shim.sh leaves
   # writable by everyone.
   if ! built_source=$(source_identity_of "$staged") || [ "$built_source" != "$required_source" ]; then
+    if [ -n "$guest_shim_artifact" ]; then
+      refuse "The supplied shim declares $built_source"
+    fi
     refuse "The shim built from $repo declares $built_source instead: the checkout changed after $build_dir/$primary_exe was built, or that build comes from another checkout. Install again with --from origin/main, which builds in the deploy worktree that only --from moves"
+  fi
+  if [ -n "$guest_shim_artifact" ]; then
+    if ! staged_arch=$(guest_arch_of "$staged") || [ "$staged_arch" != "$guest_arch" ]; then
+      refuse "$asset has architecture $staged_arch, expected $guest_arch"
+    fi
+    if ! expected=$(awk -v asset="$asset" '$2 == asset {hash=$1; count++} END {if (count != 1) exit 1; print hash}' "$guest_shim_artifact/SHA256SUMS"); then
+      refuse "Expected exactly one checksum for $asset in SHA256SUMS"
+    fi
+    if ! actual=$(sha256_of "$staged") || [ "$actual" != "$expected" ]; then
+      refuse "SHA-256 mismatch for $asset"
+    fi
+    if ! staged_sidecar=$(mktemp "$sidecar.partial.XXXXXX") ||
+       ! printf '%s  %s\n' "$actual" "$asset" >"$staged_sidecar" ||
+       ! chmod 644 "$staged_sidecar"; then
+      refuse "Could not stage the checksum for $asset"
+    fi
+    if [ "$installed_source" = "$required_source" ] && [ -x "$shim" ] &&
+       [ "$(sha256_of "$shim")" = "$actual" ]; then
+      dashboard_install_replace "$staged_sidecar" "$sidecar" || refuse "Could not publish the checksum for $asset"
+      staged_sidecar=""
+      echo "verified the existing $guest_arch guest exec shim against artifact $guest_shim_artifact"
+      exit 0
+    fi
   fi
   # One copy of the shim being replaced, so installs do not pile up copies.
   # Files that other hands left here are not this step's to remove.
-  if ! staged_previous=$(mktemp "$shim_dir/masc-exec-shim.previous.partial.XXXXXX") ||
-     ! cp -p "$shim" "$staged_previous" || ! mv "$staged_previous" "$previous"; then
-    refuse "The shim in place could not be kept as $previous"
+  previous_note=""
+  if [ -e "$shim" ]; then
+    if ! staged_previous=$(mktemp "$shim_dir/masc-exec-shim.previous.partial.XXXXXX") ||
+       ! cp -p "$shim" "$staged_previous" || ! mv "$staged_previous" "$previous"; then
+      refuse "The shim in place could not be kept as $previous"
+    fi
+    staged_previous=""
+    previous_note=" The previous shim is kept as $previous."
   fi
-  staged_previous=""
   # The sidecar is the sha256 of the shim being replaced, and the server
   # refuses a shim whose sidecar names other bytes. It is renamed aside before
   # the swap and removed after it, and remove_staged puts it back when the
@@ -1035,16 +1109,22 @@ checkout_guest_shim() (
     refuse "The built shim could not be renamed to $shim"
   fi
   staged=""
+  if [ -n "$staged_sidecar" ]; then
+    dashboard_install_replace "$staged_sidecar" "$sidecar" || refuse "Could not publish the checksum for $asset"
+    staged_sidecar=""
+  fi
   sidecar_note=""
   if [ -n "$set_aside" ]; then
     if rm -f "$set_aside"; then
-      sidecar_note=" $sidecar described the replaced shim and was removed."
+      if [ -z "$guest_shim_artifact" ]; then
+        sidecar_note=" $sidecar described the replaced shim and was removed."
+      fi
     else
       sidecar_note=" $sidecar described the replaced shim and is now $set_aside, which could not be removed."
     fi
     set_aside=""
   fi
-  echo "installed the $guest_arch guest exec shim built from $repo into $shim_dir (source identity $required_source; the previous one is kept as $previous).$sidecar_note The running server refuses it until masc restart."
+  echo "installed the $guest_arch guest exec shim $origin into $shim_dir (source identity $required_source).$previous_note$sidecar_note Restart masc to use this install."
 )
 
 # Preparing the workspace can replace the live shim and invalidate its hash
@@ -1059,7 +1139,11 @@ prepare_server_workspace() {
   local member saved live restore_failed=false
   case "$1" in
     prepare)
-      [ -e "$workspace_shim_dir/masc-exec-shim" ] || return 0
+      if [ -n "$guest_shim_artifact" ]; then
+        mkdir -p "$workspace_shim_dir" || return 1
+      else
+        [ -e "$workspace_shim_dir/masc-exec-shim" ] || return 0
+      fi
       if [ ! "$workspace_shim_dir" -ef "$local_install_lock_dir" ]; then
         exec 8<"$workspace_shim_dir" || return 1
         workspace_shim_locked=true
@@ -1110,6 +1194,7 @@ fi
 # the server's source stops the install in the transaction below. Stop here
 # instead, before a Dashboard is built for an install that cannot finish.
 require_guest_shim_buildable_early() (
+  [ -z "$guest_shim_artifact" ] || exit 0
   shim="$workspace_root/.masc/microvm/shim/masc-exec-shim"
   [ -e "$shim" ] || exit 0
   required_source=$(source_identity_of "$1") || exit 0

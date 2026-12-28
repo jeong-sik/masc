@@ -178,7 +178,7 @@ keeper 를 돌리지 않는 호스트는 `--no-guest-shim` 으로 건너뛴다.
 `scripts/install.sh --version vX.Y.Z --force --base-path <workspace>` 로 돌린다.
 
 로컬 빌드 설치는 작업 공간 shim 의 소스 신원이 새
-서버와 다르면(신원을 안 적은 shim 포함) 설치가 서버를 바꾸기 전에 같은 checkout 에서
+서버와 다르고 CI 산출물을 지정하지 않았으면 설치가 서버를 바꾸기 전에 같은 checkout 에서
 shim 을 다시 빌드한다(아래 「직접 빌드」). 릴리즈 shim(sidecar 가 있는 shim)도 같다.
 이때 옛 sidecar 는 지운다. 옛 바이트의 sha256 이라서, 남기면 서버가 새 shim 을
 `microvm_shim_hash_mismatch` 로 거절한다. 신원이 이미 같은 shim 은 sidecar 와 함께 그대로 둔다.
@@ -190,6 +190,28 @@ checkout 에서 고친 서버·shim 을 microVM 에 배포할 때는
 빌드가 끝났으면 `--skip-build` 를 붙인다. shim 이 없는 workspace 에 새로 놓지는 않는다.
 workspace 에 shim 이 있는데 빌드한 서버(`main_eio.exe`)에서 소스 신원을 하나로 읽지 못하면
 아무것도 설치하지 않고 멈춘다.
+
+### CI에서 만든 shim으로 소스 설치
+
+GitHub Actions의 **Manual probe artifacts**에서 `exec-shim-linux-arm64` 또는
+`exec-shim-linux-amd64`를 고르고 서버를 빌드할 커밋 전체를 `candidate_sha`로
+지정한다. 성공한 실행의 산출물을 받는다. Mac에서 Docker를 시작할 필요가 없다.
+
+```bash
+# run_id는 위에서 확인한 Actions 실행 번호다.
+attempt=$(gh run view "$run_id" -R jeong-sik/masc --json attempt --jq .attempt)
+gh run download "$run_id" -R jeong-sik/masc -n "exec-shim-linux-arm64-$commit-attempt-$attempt" -D "$bundle"
+scripts/install-local-build.sh --from "$commit" --base-path "$base_path" --guest-shim-artifact "$bundle"
+```
+
+`bundle`에는 `SHA256SUMS`와 바이너리가 들어 있는 디렉터리를 전달한다.
+`--from`에 지정한 커밋에 이 옵션을 지원하는 설치기가 포함되어 있어야 한다.
+설치기는 기존 shim의 게스트 아키텍처를 쓰고, 첫 설치에는 호스트 아키텍처를 쓴다.
+복사한 shim의 SHA-256, ELF 아키텍처와 서버 소스 신원이 일치하면 바이너리와 체크섬을
+설치한다. 파일이나 체크섬이 없거나 검증이 실패하면 서버를 교체하지 않는다.
+
+### 수동 설치와 롤백
+
 릴리즈 shim 을 그 릴리즈의 자산으로 되돌리는 일은 릴리즈 설치기가 한다
 (`scripts/install.sh --version vX.Y.Z --force --base-path <workspace>`).
 릴리즈 설치기는 shim 만 바꾸지 않는다. prefix 에 깔린 서버도 그 릴리즈로 바꾼다.

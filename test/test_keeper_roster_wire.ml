@@ -422,6 +422,10 @@ let check_error_rows surface rows =
     check string (label ^ " message") (expected_message names)
       (row |> member "effective_meta_error" |> member "message" |> to_string);
     check bool (label ^ " keepalive") false (row |> member "keepalive_running" |> to_bool);
+    check bool (label ^ " no activation borrowed from a mismatched snapshot") true
+      (row |> member "activation_mode" = `Null);
+    check bool (label ^ " no sandbox borrowed from a mismatched snapshot") true
+      (row |> member "meta" |> member "sandbox_profile" = `Null);
     check string (label ^ " stored meta") stored
       (row |> member "meta" |> member "name" |> to_string))
     differing_names

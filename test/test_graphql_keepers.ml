@@ -418,11 +418,11 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   seed_persisted_keeper ~base_path ~config ~group:"ops" "alpha";
   seed_persisted_keeper ~base_path ~config "beta";
   seed_declaration ~base_path ~group:"lab" "gamma";
-  (* Persisted snapshot with TOML missing sandbox_profile surfaces
-     KeeperRosterUnreadable with effectiveMetaError and persistedMeta. *)
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
-    "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
+  (* The snapshot cannot answer either configuration question. The TOML
+     answers one even though the missing sandbox prevents admission. *)
+  let delta_path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta" in
+  write_file delta_path
+    "[keeper]\nactivation_mode = \"manual\"\ninstructions = \"Missing sandbox profile\"\n";
   seed_persisted_snapshot ~config "delta";
   let open Yojson.Safe.Util in
   let query =
@@ -492,6 +492,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               ownership { kind ownerAccountId }
               effectiveMetaError { message }
               persistedMeta { sandboxProfile }
+              persistedActivationMode
               portrait { __typename }
               candleBalanceMilli
               candleAccountRevision
@@ -579,8 +580,10 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     (delta |> member "__typename" |> to_string);
   Alcotest.(check bool) "delta says why it cannot be read" true
     (delta |> member "effectiveMetaError" |> member "message" |> to_string <> "");
-  Alcotest.(check string) "delta persistedMeta.sandboxProfile" "docker"
-    (delta |> member "persistedMeta" |> member "sandboxProfile" |> to_string);
+  Alcotest.(check bool) "a missing profile is not a Docker declaration" true
+    (delta |> member "persistedMeta" = `Null);
+  Alcotest.(check string) "the explicit activation is still known" "manual"
+    (delta |> member "persistedActivationMode" |> to_string);
   (* One Keeper read by its name or its id gives the row the roster gives,
      whether it has started ([alpha]) or is only declared ([gamma]). *)
   List.iter
@@ -737,7 +740,37 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
           (exec_ok ~config ~authz_state
              ~variables_json:(`Assoc [ ("name", `String "bad name!") ])
              query))
-     >= 1)
+     >= 1);
+  let read_delta () =
+    let response =
+      exec_ok ~config ~authz_state
+        ~variables_json:(`Assoc [ "fresh", `Bool true ]) query
+    in
+    Alcotest.(check (list string)) "fresh roster has no query errors" []
+      (error_messages response);
+    response |> member "data" |> member "keepers" |> find_member "delta"
+    |> member "observation"
+  in
+  write_file delta_path
+    "[keeper]\n\
+     activation_mode = \"invalid\"\n\
+     sandbox_profile = \"docker\"\n\
+     sandbox_image = \"base\"\n\
+     instructions = \"Test keeper.\"\n";
+  let invalid = read_delta () in
+  Alcotest.(check string) "an invalid declaration still has an error row" "KeeperRosterUnreadable"
+    (invalid |> member "__typename" |> to_string);
+  Alcotest.(check bool) "unreadable TOML has no saved activation or sandbox" true
+    (invalid |> member "persistedActivationMode" = `Null
+     && invalid |> member "persistedMeta" = `Null);
+  seed_declaration ~base_path "delta";
+  let repaired = read_delta () in
+  Alcotest.(check string) "the same snapshot is ready after a TOML repair" "KeeperRosterReady"
+    (repaired |> member "__typename" |> to_string);
+  Alcotest.(check string) "repaired activation" "manual"
+    (repaired |> member "activationMode" |> to_string);
+  Alcotest.(check string) "repaired sandbox" "docker"
+    (repaired |> member "meta" |> member "sandboxProfile" |> to_string)
 
 let test_keeper_turns_filtering_and_owner_states () =
   with_workspace @@ fun ~base_path ~config ->

@@ -216,14 +216,14 @@ let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config n
     | Some meta -> meta
     | None ->
         (match read_meta config (Keeper_id.Keeper_name.to_string name) with
-         | Ok (Some meta) -> Some meta
+         | Ok (Some meta) -> Some (Keeper_roster_row.persisted_of_snapshot meta)
          | Ok None | Error _ -> None)
   in
   (* The listed name's registry phase: stored metadata naming another Keeper
      must not lend this row that Keeper's keepalive. *)
   let keepalive_running =
     match persisted with
-    | Some (_ : keeper_meta) ->
+    | Some (_ : Keeper_roster_row.persisted) ->
         Keeper_status_runtime.keepalive_running_of_phase
           (Keeper_registry.get_phase ~base_path:config.Workspace.base_path (Keeper_id.Keeper_name.to_string name))
     | None -> false
@@ -279,7 +279,7 @@ type effective_reading =
   | Effective_absent
   | Effective_unreadable of
       { cause : Keeper_roster_row.unreadable_cause
-      ; persisted : keeper_meta option
+      ; persisted : Keeper_roster_row.persisted option
       ; group : string option option
       }
   | Effective_ready of { meta : keeper_meta; group : string option option }
@@ -308,7 +308,10 @@ let read_effective config name =
         Result.to_option (load_declaration name) |> Option.map group_of_declaration
       in
       Effective_unreadable
-        { cause = Keeper_roster_row.Stored_name_differs persisted.name; persisted = Some persisted; group }
+        { cause = Keeper_roster_row.Stored_name_differs persisted.name
+        ; persisted = Some (Keeper_roster_row.persisted_of_snapshot persisted)
+        ; group
+        }
   | Ok (Some persisted) ->
       let declaration = load_declaration persisted.name in
       let group = Result.to_option declaration |> Option.map group_of_declaration in
@@ -321,7 +324,7 @@ let read_effective config name =
                       "invalid keeper profile for keeper %s: %s"
                       persisted.name
                       (Keeper_types_profile.keeper_toml_load_error_to_string error))
-             ; persisted = Some persisted
+             ; persisted = Some (Keeper_roster_row.persisted_of_snapshot persisted)
              ; group
              }
        | Ok defaults ->
@@ -329,7 +332,11 @@ let read_effective config name =
             | Ok meta -> Effective_ready { meta; group }
             | Error error ->
                 Effective_unreadable
-                  { cause = Keeper_roster_row.Meta_unreadable error; persisted = Some persisted; group }))
+                  { cause = Keeper_roster_row.Meta_unreadable error
+                  ; persisted =
+                      Some (Keeper_roster_row.persisted_of_snapshot ~declaration:defaults persisted)
+                  ; group
+                  }))
 
 (* Phase, health, liveness and the current failure share one registry
    reading. The last recorded error is a different observation. *)

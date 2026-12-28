@@ -253,11 +253,11 @@
         "trace_id": "trace-wire-broken",
         "created_at": "1970-01-01T00:00:00Z",
         "updated_at": "1970-01-01T00:00:00Z",
-        "sandbox_profile": "docker"
+        "sandbox_profile": null
       },
       "created_at": "1970-01-01T00:00:00Z",
       "updated_at": "1970-01-01T00:00:00Z",
-      "activation_mode": "autonomous"
+      "activation_mode": null
     },
     {
       "name": "wire-fixture",

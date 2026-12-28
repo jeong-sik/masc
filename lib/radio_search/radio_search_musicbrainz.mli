@@ -15,7 +15,7 @@ type work = {
   article : wikidata option;
 }
 
-type album = { title : string; year : int }
+type album = Radio_store.Credits.album = { title : string; year : int }
 
 type artist = {
   name : string;

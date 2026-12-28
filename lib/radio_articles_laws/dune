@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Quoted sections, language order and permission to illustrate. Extracted from proofs/radio_articles.
+(library
+ (name masc_radio_articles_laws)
+ (public_name masc.radio_articles_laws)
+ (wrapped false))

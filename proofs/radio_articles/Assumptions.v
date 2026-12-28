@@ -1,0 +1,9 @@
+From MascRadioArticles Require Import RadioArticlesLaws.
+
+Print Assumptions earlier_language_wins_ties.
+Print Assumptions whole_means_unabridged.
+Print Assumptions complete_sentence_precedes_ellipsis.
+Print Assumptions the_ellipsis_fits_too.
+Print Assumptions included_sections_spend_exactly_their_length.
+Print Assumptions only_omitted_sections_exceed_the_space_left.
+Print Assumptions a_picture_requires_permission_and_credit.

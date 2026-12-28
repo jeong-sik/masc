@@ -72,6 +72,7 @@ proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_l
 proofs/radio_credits	MascRadioCredits	RadioCreditsLaws.v	radio_credits_laws	lib/radio_credits_laws	7
 proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	36
 proofs/radio_asks	MascRadioAsks	RadioAsksLaws.v	radio_asks_laws	lib/radio_asks_laws	11
+proofs/radio_articles	MascRadioArticles	RadioArticlesLaws.v	radio_articles_laws	lib/radio_articles_laws	7
 proofs/radio_briefs	MascRadioBriefs	RadioBriefsLaws.v	radio_briefs_laws	lib/radio_briefs_laws	39
 proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	56
 proofs/radio_aircheck	MascRadioAircheck	RadioAircheckLaws.v	radio_aircheck_laws	lib/radio_aircheck_laws	35

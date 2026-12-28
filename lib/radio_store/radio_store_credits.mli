@@ -2,6 +2,21 @@
 
 val catalogue : string
 
+type section = { heading : string; body : string; whole : bool }
+type article = {
+  title : string;
+  language : string;
+  source : string;
+  licence : string;
+  sections : section list;
+  omitted : string list;
+}
+
+type album = { title : string; year : int }
+
+val article_json : article -> Yojson.Safe.t
+val album_json : album -> Yojson.Safe.t
+
 type recording = private {
   artist : Radio_store_notes.entity option;
   work : Radio_store_notes.entity option;

@@ -302,17 +302,18 @@ let presenter_of fields =
         { words; reflection;
           about = { song; follows; request; thread; invites; report; excerpt; continues; repeats } })
 
+let aside_of fields =
+  let* says = need as_text "text" fields in
+  let+ at_ms = need as_whole "at_ms" fields in
+  { says; at_ms }
+
 let answer_of fields reply =
-  let aside fields =
-    let* says = need as_text "text" fields in
-    let* at_ms = need as_whole "at_ms" fields in
-    Ok { says; at_ms } in
   let* words = may as_text "text" fields in
   let* reflection = may (as_object reflection_of) "self_review" fields in
   let* in_thread = need as_text "thread_id" fields in
   let* ask = need as_text "ask_id" reply in
   let* callout = may as_text "callout_guest" reply in
-  let* aside = may (as_object aside) "backchannel" reply in
+  let* aside = may (as_object aside_of) "backchannel" reply in
   let* shared = need as_choice "share_for_review" reply in
   let* sources = need (as_list as_text) "sources" reply in
   Ok (Answers { words; reflection; about = { ask; in_thread; callout; aside; shared; sources } })

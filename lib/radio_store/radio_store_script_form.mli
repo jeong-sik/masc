@@ -9,6 +9,10 @@ val optional :
 val input_length : string -> (unit, string) result
 (** The submitted text before expanding titles or folding whitespace. *)
 
+val guest_words : string -> (string, string) result
+val aside : words:string -> Radio_store_copy.aside -> (Radio_store_copy.aside, string) result
+(** A reply and its aside share the same allowance, including on revision. *)
+
 val spoken : Radio_store_copy.t -> string -> (string, string) result
 (** Limit the input before folding lines, then check the spoken words
     against the role of the original script. *)

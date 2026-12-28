@@ -31,3 +31,7 @@ Print Assumptions a_news_voice_only_counts_when_the_host_reads.
 Print Assumptions only_the_invited_substitute_gets_the_lines.
 Print Assumptions a_withdrawn_offer_gives_no_history.
 Print Assumptions the_presenter_spoke_after_the_cover.
+Print Assumptions an_introduction_does_not_start_the_music.
+Print Assumptions an_observed_onset_survives_a_clock_correction.
+Print Assumptions only_a_reviewed_and_removed_choice_can_return.
+Print Assumptions a_new_song_closes_the_previous_choice.

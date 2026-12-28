@@ -335,3 +335,37 @@ Proof.
     + intros [n [E H]]. injection E as E. now subst n.
   - split; [discriminate |]. intros [n [E _]]. discriminate.
 Qed.
+
+(** A recording can start with speech. A first note already heard
+    stays heard across a clock correction. A cut before it does not. *)
+Definition sounded (track inside due playing observed : bool) :=
+  track || (inside && (due || negb playing || observed)).
+
+Theorem an_introduction_does_not_start_the_music :
+  forall inside, sounded false inside false true false = false.
+Proof. intros []; reflexivity. Qed.
+
+Theorem an_observed_onset_survives_a_clock_correction :
+  forall due playing, sounded false true due playing true = true.
+Proof. intros [] []; reflexivity. Qed.
+
+(** A choice removed in the next revision can be recalled from a
+    completed link only until the next music start. *)
+Definition set_aside (queued approved revised removed alone : bool)
+    (line song : nat) :=
+  queued && approved && revised && removed && alone && (song <=? line).
+
+Theorem only_a_reviewed_and_removed_choice_can_return :
+  forall queued approved revised removed alone line song,
+    set_aside queued approved revised removed alone line song = true <->
+    queued = true /\ approved = true /\ revised = true /\
+    removed = true /\ alone = true /\ song <= line.
+Proof. intros. unfold set_aside. rewrite !andb_true_iff, Nat.leb_le. tauto. Qed.
+
+Theorem a_new_song_closes_the_previous_choice :
+  forall queued approved revised removed alone line song, line < song ->
+    set_aside queued approved revised removed alone line song = false.
+Proof.
+  intros queued approved revised removed alone line song H.
+  apply Nat.leb_gt in H. unfold set_aside. rewrite H, andb_false_r. reflexivity.
+Qed.

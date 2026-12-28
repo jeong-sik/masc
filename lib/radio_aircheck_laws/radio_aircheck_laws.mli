@@ -74,3 +74,8 @@ type offering =
 val cover_page : bool -> bool -> bool -> bool -> bool -> offering
 
 val came_back : int -> int option -> bool
+
+val sounded : bool -> bool -> bool -> bool -> bool -> bool
+
+val set_aside :
+  bool -> bool -> bool -> bool -> bool -> int -> int -> bool

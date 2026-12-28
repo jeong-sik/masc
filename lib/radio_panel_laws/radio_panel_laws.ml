@@ -940,11 +940,23 @@ let heard_now programme now wanted e =
      | Some q -> (&&) (reached now q.pc_started) (reached now q.pc_ends)
      | None -> false)
 
+(** val last_question :
+    string -> int -> int -> int -> string option -> exchange list -> exchange
+    option **)
+
+let last_question programme first past closed topic newest =
+  match topic with
+  | Some thread ->
+    find (fun e ->
+      (&&) ((=) e.ex_ask.ak_thread thread)
+        (asked_here programme first past closed e)) newest
+  | None -> find (asked_here programme first past closed) newest
+
 (** val latest_answer :
     string -> int -> int -> int -> int -> ask -> exchange list -> bool **)
 
 let latest_answer programme first past closed now wanted newest =
-  match find (asked_here programme first past closed) newest with
+  match last_question programme first past closed None newest with
   | Some e -> heard_now programme now wanted e
   | None -> false
 
@@ -1020,3 +1032,19 @@ let prepared_lines current programme e question_ready answer_ready =
            | None -> Omit)
         | None -> Omit)
   else Omit
+
+(** val heard_by :
+    string -> string -> int -> exchange -> (piece * piece) option **)
+
+let heard_by programme host now e =
+  if (&&) ((=) e.ex_ask.ak_host host) (heard_now programme now e.ex_ask e)
+  then quoted [] e
+  else None
+
+(** val opens_for : ask -> exchange -> bool **)
+
+let opens_for latest e =
+  (&&)
+    ((&&) ((<) (Stdlib.Int.succ 0) latest.ak_turn)
+      ((=) e.ex_ask.ak_turn (Stdlib.Int.succ 0)))
+    ((=) e.ex_ask.ak_thread latest.ak_thread)

@@ -1205,9 +1205,30 @@ Definition heard_now (programme : string) (now : nat) (wanted : ask)
   | None => false
   end.
 
+(** Newest first by question start, before consulting the guest's
+    reply or the identity of the host asking to read it. *)
+Definition last_question (programme : string) (first past closed : nat)
+    (topic : option string) (newest : list exchange) : option exchange :=
+  match topic with
+  | None => find (asked_here programme first past closed) newest
+  | Some thread =>
+      find (fun e => String.eqb (ak_thread (ex_ask e)) thread &&
+                     asked_here programme first past closed e) newest
+  end.
+
+Theorem asking_about_one_thread_cannot_reveal_another :
+  forall p first past closed thread turns e,
+    last_question p first past closed (Some thread) turns = Some e ->
+    ak_thread (ex_ask e) = thread /\ asked_here p first past closed e = true.
+Proof.
+  intros p first past closed thread turns e H.
+  unfold last_question in H. apply find_some in H as [_ H].
+  rewrite andb_true_iff, String.eqb_eq in H. exact H.
+Qed.
+
 Definition latest_answer (programme : string) (first past closed now : nat)
     (wanted : ask) (newest : list exchange) :=
-  match find (asked_here programme first past closed) newest with
+  match last_question programme first past closed None newest with
   | Some e => heard_now programme now wanted e
   | None => false
   end.
@@ -1219,7 +1240,7 @@ Theorem a_newer_question_blocks_a_previous_answer :
     latest_answer p first past closed now wanted (e :: rest) = false.
 Proof.
   intros p first past closed now wanted e rest Q Other.
-  unfold latest_answer. cbn [find]. rewrite Q. unfold heard_now.
+  unfold latest_answer. cbn [last_question find]. rewrite Q. unfold heard_now.
   apply String.eqb_neq in Other. rewrite Other. reflexivity.
 Qed.
 
@@ -1231,7 +1252,7 @@ Theorem an_answer_must_be_the_one_the_presenter_heard :
       both_named (ak_reply (ex_ask e)) (ak_reply wanted) = true /\
       ended_by now (ak_turn wanted) (ak_host wanted) p e = true.
 Proof.
-  intros p first past closed now wanted newest H. unfold latest_answer in H.
+  intros p first past closed now wanted newest H. unfold latest_answer in H. cbn [last_question] in H.
   destruct (find (asked_here p first past closed) newest) as [e |] eqn:E; [| discriminate].
   exists e. split; [first [reflexivity | exact E]|]. unfold heard_now in H.
   rewrite !andb_true_iff, String.eqb_eq in H. tauto.
@@ -1347,4 +1368,36 @@ Theorem a_different_guests_answer_stays_private : forall a key e q r,
 Proof.
   intros a key e q r H. apply String.eqb_neq in H.
   unfold prepared_lines, own_turn. rewrite H, andb_false_r. reflexivity.
+Qed.
+
+(** A presenter may quote a completed exchange and, on a later turn,
+    the opening of the same discussion. *)
+Definition heard_by (programme host : string) (now : nat) (e : exchange) :=
+  if String.eqb (ak_host (ex_ask e)) host &&
+     heard_now programme now (ex_ask e) e
+  then quoted [] e else None.
+
+Definition opens_for (latest : ask) (e : exchange) :=
+  (1 <? ak_turn latest) && (ak_turn (ex_ask e) =? 1) &&
+  String.eqb (ak_thread (ex_ask e)) (ak_thread latest).
+
+Theorem a_presenter_quotes_only_their_own_completed_exchange :
+  forall p host now e pair,
+    heard_by p host now e = Some pair ->
+    ak_host (ex_ask e) = host /\ heard_now p now (ex_ask e) e = true /\
+    quoted [] e = Some pair.
+Proof.
+  intros p host now e pair H. unfold heard_by in H.
+  destruct (String.eqb (ak_host (ex_ask e)) host &&
+            heard_now p now (ex_ask e) e) eqn:E; [| discriminate].
+  rewrite andb_true_iff, String.eqb_eq in E. tauto.
+Qed.
+
+Theorem an_opening_belongs_to_the_same_discussion :
+  forall latest e, opens_for latest e = true ->
+    1 < ak_turn latest /\ ak_turn (ex_ask e) = 1 /\
+    ak_thread (ex_ask e) = ak_thread latest.
+Proof.
+  intros latest e H. unfold opens_for in H.
+  rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq, String.eqb_eq in H. tauto.
 Qed.

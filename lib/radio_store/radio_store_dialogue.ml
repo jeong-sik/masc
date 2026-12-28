@@ -28,7 +28,7 @@ type interval = {
 }
 
 (* A recording that starts with an introduction only becomes music
-   at its first note. An opening has its own start in the spot ledger. *)
+   at its first note. Openings and signals have their own starts in the spot ledger. *)
 let music db span =
   let+ rows = Database.rows db
       "SELECT 1 FROM segments \
@@ -39,7 +39,7 @@ let music db span =
          AND (s.start_seq,i.music_at)>=(?4,?5) AND i.music_at<s.ends_at \
        UNION ALL SELECT 1 FROM segments s JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel \
        WHERE s.channel=?1 AND s.kind='spot' AND s.started_at BETWEEN ?2 AND ?3 AND s.started_at<s.ends_at \
-         AND (s.start_seq,s.started_at)>=(?4,?5) AND p.category='opening' LIMIT 1"
+         AND (s.start_seq,s.started_at)>=(?4,?5) AND p.category IN ('opening','signal') LIMIT 1"
       [ Db.text span.channel; Db.number span.first; Db.real span.now;
         Db.number span.seq; Db.real span.ended ] (fun _ -> Ok ()) in
   not (List.is_empty rows)
@@ -84,25 +84,66 @@ let comment db span (ask : Laws.ask) =
     [ "host_comment", `Assoc [ "text", text words; "ended_at", `Float ended ] ]
   | _ :: _ | [] -> []
 
-let after_reply db (ctx : Clock.context) ~programme (pair : Recap.pair) ended =
-  let channel = ctx.place.channel.id and now = ctx.at and ask = pair.item.ask in
+(* Both views start with the last question, even if a different
+   conversation has a later answer. Read the interruption and the
+   closure in the same snapshot as the ordered questions. *)
+let questions db (ctx : Clock.context) ~programme =
+  let channel = ctx.place.channel.id and now = ctx.at in
   let first = ctx.place.on_air.starts and past = ctx.place.on_air.ends in
   let* barrier = Talk.closure db ~channel ~now in
   let* after = Cut.live_interruption db ~channel ~programme ~now in
-  let* rows = Ask.in_slot db ~channel ~first ~past ~programme:(Some programme) ~range:None
+  let+ rows = Ask.in_slot db ~channel ~first ~past ~programme:(Some programme) ~range:None
       ~after ~restart:true ~previous:(None, None) ~order:Latest_question in
   let units t = Instant.parts (float_of_int t) in
-  if not (Laws.latest_answer programme (units first) (units past) barrier.stopped
-            (Instant.parts now) ask (List.map Ask.exchange rows))
-  then Ok []
-  else
-    let span = { channel; programme; first; now; seq = pair.answer.pc_order; ended = Instant.instant ended } in
-    let* playing = music db span in
-    let* elapsed = interval db span in
-    let+ words = comment db span ask in
-    let fields = [ "thread_id", text ask.ak_thread; "turn_index", `Int ask.ak_turn;
-                   "music_since_reply", `Bool playing ] in
-    [ "after_reply", `Assoc (fields @ elapsed @ words) ]
+  barrier, units first, units past, List.map Ask.exchange rows
+
+let following db (ctx : Clock.context) ~programme ask (answer : Laws.piece) ended =
+  let span = { channel = ctx.place.channel.id; programme; first = ctx.place.on_air.starts;
+               now = ctx.at; seq = answer.pc_order; ended = Instant.instant ended } in
+  let* playing = music db span in
+  let* elapsed = interval db span in
+  let+ words = comment db span ask in
+  [ "thread_id", text ask.ak_thread; "music_since_reply", `Bool playing ] @ elapsed @ words
+
+let after_reply db (ctx : Clock.context) ~programme (pair : Recap.pair) ended =
+  let ask = pair.item.ask in
+  let* barrier, first, past, rows = questions db ctx ~programme in
+  if Laws.latest_answer programme first past barrier.stopped (Instant.parts ctx.at) ask rows then
+    let+ details = following db ctx ~programme ask pair.answer ended in
+    [ "after_reply", `Assoc (("turn_index", `Int ask.ak_turn) :: details) ]
+  else Ok []
+
+let spoken (ask : Laws.ask) (question : Laws.piece) (answer : Laws.piece) =
+  let words = Option.fold ~none:`Null ~some:text in
+  `Assoc [ "turn_index", `Int ask.ak_turn; "host", text ask.ak_host; "guest", text ask.ak_guest;
+           "question", words question.pc_words; "answer", words answer.pc_words ]
+
+let in_programme db (ctx : Clock.context) ~programme ~host ~thread =
+  let* barrier, first, past, rows = questions db ctx ~programme in
+  let heard = Laws.heard_by programme host (Instant.parts ctx.at) in
+  match Laws.last_question programme first past barrier.stopped thread rows with
+  | None -> Ok `Null
+  | Some latest ->
+    let ask = latest.ex_ask in
+    let* open_ = Talk.since_close db barrier ~thread:ask.ak_thread in
+    match open_, heard latest with
+    | true, Some (question, ({ pc_ends = Some ended; _ } as answer)) ->
+      let opens e =
+        Laws.opens_for ask e && Laws.asked_here programme first past barrier.stopped e in
+      let opening = match Laws.find opens rows with
+        | None -> []
+        | Some e ->
+          match heard e with
+          | None -> []
+          | Some (q, r) -> [ "opening", spoken e.ex_ask q r ] in
+      let+ details = following db ctx ~programme ask answer ended in
+      `Assoc (("latest", spoken ask question answer) :: (details @ opening))
+    | true, (None | Some (_, { pc_ends = None; _ })) | false, _ -> Ok `Null
+
+let aired db (ctx : Clock.context) ~host ~thread =
+  match ctx.programme with
+  | None -> Ok `Null
+  | Some programme -> in_programme db ctx ~programme ~host ~thread
 
 let for_presenter db (ctx : Clock.context) ~current ~actor ~matches (pair : Recap.pair) =
   let a = pair.item.ask and place = ctx.place in

@@ -3,3 +3,6 @@ val last_started : string -> string
 
 val closed_lines : string -> string
 (** Last start of a previous programme or closed channel. *)
+
+val heard_song : string -> string
+(** A song, and an instant at which it had begun. *)

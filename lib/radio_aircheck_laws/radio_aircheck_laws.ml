@@ -177,3 +177,15 @@ let cover_page current available operator invited requested =
 let came_back cover = function
 | Some seq -> (<) cover seq
 | None -> false
+
+(** val sounded : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let sounded track inside due playing observed =
+  (||) track ((&&) inside ((||) ((||) due (negb playing)) observed))
+
+(** val set_aside :
+    bool -> bool -> bool -> bool -> bool -> int -> int -> bool **)
+
+let set_aside queued approved revised removed alone line song =
+  (&&) ((&&) ((&&) ((&&) ((&&) queued approved) revised) removed) alone)
+    ((<=) song line)

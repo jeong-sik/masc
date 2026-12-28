@@ -30,6 +30,7 @@ module Talk = Radio_store_talk
 module Recap = Radio_store_recap
 module Transcript = Radio_store_transcript
 module Dialogue = Radio_store_dialogue
+module Music_context = Radio_store_music_context
 module Panel = Radio_store_panel
 module Requests = Radio_store_requests
 module Reactions = Radio_store_reactions

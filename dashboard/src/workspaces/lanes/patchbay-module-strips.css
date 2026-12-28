@@ -31,7 +31,7 @@
 .pb-install-links {
   display: flex;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--sp-1) var(--sp-3);
   flex-wrap: wrap;
   color: var(--pb-muted);
   font-size: var(--fs-12);
@@ -42,7 +42,7 @@
   color: var(--pb-ink);
   text-decoration: underline;
   text-underline-offset: .22em;
-  padding: 5px 0;
+  padding: var(--sp-1) 0;
   white-space: nowrap;
 }
 
@@ -68,7 +68,7 @@
 /* An empty card's button (walk, 개인 Keeper) keeps its own width under the lines above it; the column would stretch it. */
 .pb-strip-card--empty .pb-btn {
   align-self: flex-start;
-  margin-top: 6px;
+  margin-top: var(--sp-2);
 }
 
 .pb-strip-card--fault {
@@ -85,8 +85,8 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 9px 12px;
+  gap: var(--sp-0);
+  padding: var(--sp-2) var(--sp-3);
   min-width: 0;
 }
 
@@ -95,7 +95,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--sp-2);
   min-height: 20px;
 }
 
@@ -106,7 +106,7 @@
 }
 
 .pb-kicker {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   color: var(--pb-muted);
   white-space: nowrap;
@@ -118,14 +118,14 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: var(--sp-1);
   flex: 0 1 auto;
   min-width: 0;
 }
 
 .pb-strip-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
   line-height: 1.3;
   color: var(--pb-ink);
@@ -136,7 +136,7 @@
 
 .pb-strip-sub {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   font-weight: 500;
   line-height: 1.35;
   color: var(--pb-muted);
@@ -185,13 +185,13 @@
 
 .pb-more-btn {
   height: 22px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--pb-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -204,8 +204,9 @@
 
 .pb-subtle-note,
 .pb-empty-note {
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   color: var(--pb-muted);
+  overflow-wrap: anywhere;
 }
 
 /* ── Utility Focal Readouts ─────────────────────────────────────────── */
@@ -213,9 +214,9 @@
 .pb-gate-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  font-size: 11.5px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--pb-ink-soft);
 }
@@ -227,27 +228,28 @@
 .pb-branch-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
 }
 
 .pb-branch-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-12);
 }
 
 .pb-branch-name { font-weight: 600; color: var(--pb-ink); }
-.pb-branch-cond { color: var(--pb-muted); }
+.pb-branch-cond { color: var(--pb-muted); overflow-wrap: anywhere; }
 
 .pb-fault-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-  font-size: 11px;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+  font-size: var(--fs-11);
   color: var(--pb-ink-soft);
 }
 
@@ -264,7 +266,7 @@
 .pb-member-move {
   min-width: 0;
   max-width: 144px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   color: var(--pb-muted);
 }
@@ -277,42 +279,40 @@
 .pb-member-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 5px;
+  gap: var(--sp-1) var(--sp-3);
+  margin-top: var(--sp-1);
 }
 
 /* A member and the note on what it lacks for the group, kept on one line together. */
 .pb-member-with-note {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
+  min-width: 0;
 }
 
 .pb-member-qualification {
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   color: var(--pb-ink);
 }
 
 .pb-member {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 4px;
-  margin: -1px -4px;
+  gap: var(--sp-1);
+  padding: var(--sp-0) var(--sp-1);
+  margin: calc(-1 * var(--sp-0)) calc(-1 * var(--sp-1));
+  max-width: 100%;
+  min-width: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--pb-ink-soft);
   white-space: nowrap;
   cursor: pointer;
-}
-
-.pb-member {
-  max-width: 100%;
-  min-width: 0;
 }
 
 .pb-member .pb-member-name {

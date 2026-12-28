@@ -12,14 +12,14 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
   font-size: var(--fs-14);
-  padding: var(--sp-1) clamp(4px, 2cqi, 16px) var(--sp-3);
+  padding: var(--sp-1) clamp(var(--sp-1), 2cqi, var(--sp-4)) var(--sp-3);
 }
 .lw-hero, .lw-recent { display: grid; min-width: 0; gap: var(--sp-3); }
 .lw-recent { padding-top: var(--sp-4); border-top: 1px solid var(--line-1); }
 .lw-hero .lw-name, .lw-shell h2, .lw-action h3 { font-family: var(--look-heading, inherit); }
 .lw-shell :is(h2, h3, p, ol, ul) { margin: 0; }
 .lw-shell h2 { font-size: clamp(20px, 5cqi, 28px); line-height: 1.35; letter-spacing: -.04em; }
-.lw-shell h3 { font-size: var(--fs-15, 15px); }
+.lw-shell h3 { font-size: var(--font-size-md); }
 .lw-shell p { color: var(--fg-2); }
 .lw-shell small { color: var(--fg-3); font-size: var(--fs-12); }
 .lw-shell .lw-warning, .lw-shell [aria-invalid="true"] + div small { color: var(--warn-fg); }
@@ -39,7 +39,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--sp-1);
   flex: 1 1 auto;
   font: inherit;
   font-size: var(--fs-13);
@@ -47,7 +47,7 @@
   color: var(--fg-2);
   background: transparent;
   border: 0;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
 }
 .lw-switch button:hover { color: var(--fg-1); background: var(--bg-3); }
 .lw-switch button[aria-pressed="true"] {
@@ -66,12 +66,12 @@
 }
 .lw-brief .lw-switch button[aria-pressed="true"]::before { content: "✓" / ""; }
 .lw-count {
-  border-radius: 1em;
+  border-radius: var(--radius-pill);
   color: var(--ok-fg);
   background: color-mix(in oklch, var(--ok-fg) 12%, transparent);
   text-align: center;
   font-size: var(--fs-11);
-  padding-inline: 6px;
+  padding-inline: var(--sp-2);
 }
 .lw-library { display: grid; gap: var(--sp-3); grid-template-columns: minmax(0,1fr); }
 .lw-library input[type="search"] { min-width: 0; width: 100%; min-height: 44px; font-size: var(--fs-14); }
@@ -90,11 +90,11 @@
   padding: var(--sp-2) var(--sp-3);
   grid-template-columns: minmax(0,1fr) auto;
   align-items: center;
-  gap: 1px var(--sp-2);
+  gap: var(--sp-0) var(--sp-2);
 }
 .lw-library-list li + li { border-top: 1px solid var(--line-1); }
 .lw-library-list li:hover { background: var(--bg-2); }
-.lw-library-list a { display: flex; align-items: baseline; gap: 6px; text-decoration: none; }
+.lw-library-list a { display: flex; align-items: baseline; gap: var(--sp-2); text-decoration: none; }
 .lw-library-list li > small { grid-column: 1; }
 .lw-library-list button { grid-area: 1 / 2 / 3 / 3; }
 .lw-library-list a, .lw-related a { color: var(--ok-fg); text-underline-offset: 3px; }
@@ -102,8 +102,8 @@
 .lw-library-list a:focus-visible { outline-offset: 1px; }
 .lw-related { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-13); }
 @container (max-width: 430px) {
-  .lw-switch button { min-height: 42px; padding: 5px; font-size: var(--fs-12); }
-  .lw-count { padding-inline: 4px; }
+  .lw-switch button { min-height: 42px; padding: var(--sp-1); font-size: var(--fs-12); }
+  .lw-count { padding-inline: var(--sp-1); }
 }
 .lw-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
 .lw-row > *, .lw-hero > * { min-width: 0; }
@@ -114,7 +114,7 @@
   display: block;
   background: var(--bg-0);
   font: inherit;
-  font-size: max(var(--fs-15, 15px), 16px);
+  font-size: max(var(--font-size-md), 16px);
   color: var(--fg-1);
   width: 100%;
   border: 1px solid var(--line-3);
@@ -140,8 +140,8 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
 .lw-status {
   color: var(--info-fg);
   background: color-mix(in oklch, currentColor 11%, transparent);
-  border-radius: 99px;
-  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-12);
 }
 .lw-progress:is([data-state="repair"],[data-state="blocked"],[data-state="failed"]) .lw-status { color: var(--warn-fg); }
@@ -225,7 +225,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   background: var(--bg-2);
   overflow: hidden;
 }
-.lw-preview::backdrop { background: #0d111bcc; }
+.lw-preview::backdrop { background: var(--dialog-overlay-bg); }
 .lw-preview[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .lw-preview-head {
   display: flex;

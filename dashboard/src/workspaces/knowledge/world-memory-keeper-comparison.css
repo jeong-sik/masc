@@ -4,7 +4,7 @@
   padding: clamp(0.65rem, 2cqi, 1.35rem);
   margin-top: 0.65rem;
   border: 1px solid color-mix(in oklch, var(--info-fg) 38%, var(--line-1));
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--radius-lg);
   background:
     linear-gradient(118deg, color-mix(in oklch, var(--info-fg) 8%, var(--bg-1)), var(--bg-1) 53%),
     var(--bg-1);
@@ -53,7 +53,7 @@
   color: var(--fg-1);
   background: var(--bg-2);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   font: inherit;
 }
 
@@ -88,7 +88,7 @@
   --wk-link: var(--info-fg);
   min-width: 0;
   border: 1px solid var(--line-1);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   padding: 0.48rem;
   background: var(--bg-2);
 }
@@ -139,7 +139,7 @@
   min-width: 0;
   padding: 0.62rem 0.72rem;
   border: 1px solid color-mix(in oklch, var(--wk-link) 29%, var(--line-1));
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--fg-1);
   cursor: pointer;
@@ -183,7 +183,7 @@
   max-width: 100%;
   gap: 0.3rem;
   padding: 0.25rem;
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
 }
 
@@ -196,7 +196,7 @@
   min-height: 2.75rem;
   padding: 0.45rem 0.65rem;
   border: 0;
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-2);
   font: 600 0.8rem/1.3 var(--font-sans);

@@ -348,7 +348,7 @@
 .up-preview-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   min-width: 0;
   flex: 1 1 auto;
 }

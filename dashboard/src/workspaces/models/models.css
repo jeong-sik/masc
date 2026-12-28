@@ -100,7 +100,7 @@
 .mdl-card-head h2 { font-size: var(--fs-16); font-weight: 650; }
 
 .mdl-mark {
-  padding: 2px var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-md);
   background: var(--chip-bg);
   color: var(--fg-2);
@@ -152,7 +152,7 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
   align-self: stretch;
-  gap: 3px var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
   min-inline-size: 148px;
   max-inline-size: 100%;
   padding: var(--sp-2) var(--sp-3);
@@ -224,7 +224,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 }
 .mdl-dot[data-tone="ok"] { border-color: var(--ok); background: var(--ok); }
 .mdl-dot[data-tone="rest"] { border-color: var(--warn); }
-.mdl-dot[data-tone="bad"] { border-color: var(--err); border-radius: 2px; background: var(--err); }
+.mdl-dot[data-tone="bad"] { border-color: var(--err); border-radius: var(--radius-xs); background: var(--err); }
 
 .mdl-add {
   display: inline-flex;
@@ -255,7 +255,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   align-items: center;
   gap: var(--sp-1);
   min-block-size: var(--mdl-keeper-h);
-  padding: 2px var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border: 0;
   border-radius: var(--radius-md);
   background: var(--button-ghost-bg);
@@ -285,7 +285,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 .mdl-why-now[data-tone="rest"] { color: var(--warn-fg); }
 .mdl-why-after { color: var(--fg-3); font-size: var(--fs-12); }
 .mdl-why-skip { color: var(--fg-2); font-size: var(--fs-12); }
-.mdl-why-skip ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); padding-block-start: 2px; }
+.mdl-why-skip ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); padding-block-start: var(--sp-0); }
 .mdl-why-skip li { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .mdl-why-when { color: var(--fg-3); }
 .mdl-why-move { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-block-start: var(--sp-1); color: var(--fg-3); font-size: var(--fs-12); }

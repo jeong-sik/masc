@@ -46,7 +46,7 @@
   line-height: 1.25;
 }
 .radio-voices svg { flex: none; }
-.radio-voices :is(select, input, textarea, button):focus-visible { outline: 2px solid var(--brass-1); outline-offset: 2px; }
+.radio-voices :is(select, input, textarea, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .radio-voices :is(select, button):disabled { cursor: default; opacity: .55; }
 .radio-voices button:not(:disabled):hover { border-color: var(--brass-1); background: var(--brass-soft); }
 .radio-voices .rv-toggle {

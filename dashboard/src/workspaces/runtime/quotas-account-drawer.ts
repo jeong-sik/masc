@@ -302,7 +302,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
             </div>
           `}
           ${item.accountLines.length > 0 && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)' }}>
               ${item.accountLines.map((line, index) => html`
                 <div key=${index} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
               `)}
@@ -413,7 +413,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                           border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-1)'}`,
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '4px',
+                          gap: 'var(--sp-1)',
                         }}
                       >
                         <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>

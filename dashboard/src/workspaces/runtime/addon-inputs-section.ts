@@ -602,7 +602,7 @@ export function AddonRecordsSection({ rows, locked, onChange, study = false }: A
           ${recordKind === 'board' && html`
             <span role="group" aria-label="Board 공개 범위" style=${{ display: 'inline-flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
               ${BOARD_VISIBILITIES.map((vis) => html`
-                <label key=${vis} style=${{ display: 'inline-flex', gap: '4px', alignItems: 'center', fontSize: 'var(--fs-11)' }}>
+                <label key=${vis} style=${{ display: 'inline-flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-11)' }}>
                   <input type="checkbox" aria-label=${`visibility ${vis}`} checked=${draft.visibilities.includes(vis)}
                     disabled=${locked !== null}
                     onChange=${(event: SyntheticEvent) => toggleVisibility(vis, (event.currentTarget as HTMLInputElement).checked)} />

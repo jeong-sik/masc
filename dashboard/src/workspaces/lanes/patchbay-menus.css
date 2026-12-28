@@ -12,7 +12,7 @@
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-0);
   background: var(--pb-surface);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 7px;
@@ -29,8 +29,9 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--sp-0);
   width: 100%;
+  min-width: 0;
   padding: var(--sp-2);
   border: 0;
   border-radius: 5px;
@@ -57,14 +58,14 @@
 /* 보기's module list: a patch can name dozens of Keepers, so the list scrolls inside the menu. */
 .pb-popover.pb-popover--modules {
   --pm-preferred-height: 440px;
-  gap: 2px;
+  gap: var(--sp-0);
 }
 
 .pb-pop-item.pb-pop-item--check {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
 }
 
 .pb-pop-item--check .pb-pop-title {
@@ -90,14 +91,14 @@
 .pb-preset-cat {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
 }
 
 .pb-preset-cat-head {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 700;
   color: var(--pb-muted);
-  padding: 2px 6px 1px;
+  padding: var(--sp-0) var(--sp-2);
   letter-spacing: 0.01em;
 }
 
@@ -109,43 +110,45 @@
 .pb-pop-item.pb-pop-item--preset {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
 }
 
 .pb-pop-title {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--pb-ink);
+  overflow-wrap: anywhere;
 }
 
 .pb-pop-desc {
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--pb-muted);
+  overflow-wrap: anywhere;
 }
 
 .pb-pop-sep {
   height: 1px;
-  margin: 3px 4px;
+  margin: var(--sp-1);
   background: var(--pb-hairline);
 }
 
 .pb-pop-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 
 .pb-pop-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 /* ── Quiet Flat Buttons & Segmented Controls ────────────────────────── */
 
 .pb-bar-label {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   color: var(--pb-muted);
   white-space: nowrap;
@@ -156,15 +159,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--sp-1);
   height: 29px;
-  padding: 0 9px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--pb-hairline);
   border-radius: 5px;
   background: var(--pb-surface);
   color: var(--pb-ink-soft);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -173,7 +176,7 @@
 
 .pb-btn--sm {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
 }
 
 .pb-btn--quiet {
@@ -213,7 +216,7 @@
 }
 
 .pb-btn--primary:hover:not(:disabled) {
-  --pb-hover-fill: var(--pb-primary-hover, color-mix(in srgb, var(--pb-orange) 88%, #000000));
+  --pb-hover-fill: var(--pb-primary-hover, color-mix(in srgb, var(--pb-orange) 88%, oklch(0 0 0)));
   background: var(--pb-hover-fill);
   border-color: var(--pb-hover-fill);
   color: var(--pb-primary-ink, var(--pb-chassis-bg));
@@ -244,18 +247,18 @@
 .pb-btn--danger-solid {
   background: var(--pb-orange);
   border-color: var(--pb-orange);
-  color: var(--pb-danger-ink, #ffffff);
+  color: var(--pb-danger-ink, oklch(1 0 0));
   font-weight: 600;
 }
 
 .pb-seg-group {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  padding: var(--sp-0);
   background: var(--pb-chassis-bg);
   border: 1px solid var(--pb-hairline);
   border-radius: 5px;
-  gap: 1px;
+  gap: var(--sp-0);
 }
 
 .pb-seg-item {
@@ -266,7 +269,7 @@
   background: transparent;
   color: var(--pb-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -340,7 +343,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--pb-muted);
-  font-size: 15px;
+  font-size: var(--font-size-md);
   line-height: 1;
   cursor: pointer;
   flex: none;
@@ -364,6 +367,6 @@
 .pb-neg-btn:focus-visible,
 .pb-step-btn:focus-visible,
 .pb-icon-x:focus-visible {
-  outline: 2px solid var(--pb-blue);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

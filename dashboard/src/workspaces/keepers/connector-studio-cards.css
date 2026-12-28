@@ -16,16 +16,16 @@
 .cs-track strong { color: var(--fg-1); font-size: var(--fs-14); font-weight: 640; }
 .cs-track small { font-size: var(--fs-12); }
 .cs-track .cs-number { text-align: center; }
-.cs-extra, .cs-info, .cs-album { display: grid; min-width: 0; gap: 3px; }
+.cs-extra, .cs-info, .cs-album { display: grid; min-width: 0; gap: var(--sp-1); }
 .cs-extra, .cs-length { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cs-length button, .cs-extra > span, .cs-info abbr, .cs-info small {
-  padding: 2px 6px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-sm);
   background: var(--bg-1);
   border: 1px solid var(--line-1);
   color: var(--fg-2);
 }
-.cs-info :is(abbr,small) { margin-right: 5px; font-size: var(--fs-11); text-decoration: none; }
+.cs-info :is(abbr,small) { margin-right: var(--sp-1); font-size: var(--fs-11); text-decoration: none; }
 .cs-info abbr { font-weight: 700; }
 .cs-extra { grid-column: 3 / -1; }
 .cs-length button { min-height: 1.9rem; }
@@ -37,7 +37,7 @@
   padding: 0;
   place-items: center;
   align-content: center;
-  gap: 2px;
+  gap: var(--sp-0);
   color: var(--source-color);
   background: var(--bg-1);
   border: 1px solid var(--line-1);
@@ -55,8 +55,8 @@
   display: inline-flex;
   align-items: center;
   width: fit-content;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
 }
 .cs-cover[data-poster="true"][aria-expanded="true"] { width: 100%; }
@@ -78,7 +78,7 @@
   background: radial-gradient(var(--line-1) 1px, transparent 1px) 0 0 / 14px 14px;
 }
 .cs-board svg { border: 1px solid var(--line-1); }
-.cs-frame figcaption { display: grid; width: 100%; gap: 6px; min-width: 0; }
+.cs-frame figcaption { display: grid; width: 100%; gap: var(--sp-2); min-width: 0; }
 .cs-frame figcaption > strong { font-size: var(--fs-13); font-weight: 600; }
 .cs-frame [role="group"] { max-height: 15rem; overflow-y: auto; }
 .cs-frame button {
@@ -87,9 +87,9 @@
   grid-template-columns: auto minmax(0,1fr) auto;
   align-items: center;
   text-align: start;
-  gap: 8px;
+  gap: var(--sp-2);
   color: var(--fg-1);
-  padding: 8px;
+  padding: var(--sp-2);
   overflow-wrap: anywhere;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -98,14 +98,14 @@
 .cs-frame button[aria-pressed="true"] { background: var(--info-soft); border-color: var(--info-fg); }
 .cs-frame i { width: 1rem; height: 1rem; border-radius: 3px; border: 1px solid var(--line-1); }
 .cs-frame small { font-size: var(--fs-12); }
-.cs-coordinates { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--fg-1); }
+.cs-coordinates { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); color: var(--fg-1); }
 @container connector-list (max-width: 36rem) {
-  .cs-track { grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; }
+  .cs-track { grid-template-columns: auto minmax(0,1fr) auto; gap: var(--sp-1) var(--sp-2); }
   .cs-number { display: none; }
   .cs-track .cs-cover { grid-row: 1 / 3; }
   .cs-track .cs-cover[aria-expanded="true"] { grid-column: 1 / -1; grid-row: 1; }
   .cs-track:has([aria-expanded="true"].cs-cover) .cs-info { grid-column: 1 / 3; }
-  .cs-album { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 8px; }
+  .cs-album { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
   .cs-track:has([aria-expanded="true"].cs-cover) .cs-album { grid-column: 1 / -1; }
   .cs-length { grid-row: 1; grid-column: 3; flex-direction: column; align-items: end; }
   .cs-track:has([aria-expanded="true"].cs-cover) .cs-length { grid-row: 2; }

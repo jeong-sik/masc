@@ -1691,7 +1691,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </p>
           `}
           <div className="la-creation">
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>패키지 지정</span>
               <select
                 className="ap-select"
@@ -1729,7 +1729,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
             ${createDraft.source.kind === 'package'
               ? html`
-                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                     <span>내장 패키지</span>
                     <select
                       aria-label="내장 패키지"
@@ -1756,7 +1756,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   </label>
                 `
               : html`
-                  <label className="la-manifest" style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <label className="la-manifest" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                     <span>설명 파일 경로 (lane.toml)</span>
                     <input
                       type="text"
@@ -1802,7 +1802,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <p id=${createRunsOnHostHintId} className="la-instructions">컨테이너 없이 실행하는 패키지(host_process)는 이 칸을 켜야 시작합니다. 켜면 이 설명 파일이 가리키는 프로그램이 서버를 켠 사람의 권한으로 실행됩니다. Keeper가 고칠 수 없는 파일일 때만 켜세요.</p>
                   </div>
                 `}
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>설치 ID</span>
               <input
                 type="text"
@@ -1823,7 +1823,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
             </label>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>파일 이름 (.toml)</span>
               <input
                 type="text"
@@ -1840,7 +1840,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
             </label>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>실행 그룹</span>
               <input
                 type="text"
@@ -1868,7 +1868,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <details className="la-source">
           <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
-          <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+          <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
             <span>등록할 설정 (TOML)</span>
             <textarea
               rows=${8}
@@ -2108,12 +2108,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${!rackError && selectedInstance && html`
           ${restartRequest !== null && html`
-            <p role="status" data-testid="addon-restart-waiting" style=${{ margin: 0, fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
+            <p role="status" data-testid="addon-restart-waiting" style=${{ margin: 0, fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>
               ${restartWaitingText(restartRequest)}
             </p>
           `}
           ${musicDiagnostic && html`
-            <p role="status" data-testid="music-lane-diagnostic" style=${{ margin: 0, color: 'var(--warn-fg, var(--err-fg))', fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
+            <p role="status" data-testid="music-lane-diagnostic" style=${{ margin: 0, color: 'var(--warn-fg, var(--err-fg))', fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>
               ${musicDiagnostic}
             </p>
           `}

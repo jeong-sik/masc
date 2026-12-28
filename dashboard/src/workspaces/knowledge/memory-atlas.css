@@ -10,7 +10,7 @@
   --atlas-pink: color-mix(in oklch, var(--err-fg) 84%, var(--fg-1));
   --atlas-lilac: color-mix(in oklch, var(--stalled-fg) 74%, var(--fg-1));
   padding: clamp(0.68rem, 2.2vw, 1.65rem);
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
 }
 
@@ -51,6 +51,8 @@
 
 .mg-replacement-route:focus { outline: none; }
 .mg-replacement-route:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
   border-block-start-color: var(--atlas-lilac);
   box-shadow: inset 0 1px var(--atlas-lilac);
 }
@@ -341,7 +343,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 
 .mg-shell--atlas .mg-stage-wrap {
   border-color: var(--atlas-rule);
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--radius-lg);
   height: var(--atlas-stage-height);
   background: var(--atlas-surface);
 }
@@ -545,8 +547,8 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 
 .mg-atlas-offscreen-item:is(:hover, :focus-visible) { background: var(--atlas-elevated); }
 .mg-atlas-offscreen :is(.mg-atlas-offscreen-trigger, .mg-atlas-offscreen-item):focus-visible {
-  outline: 1px solid var(--atlas-ink);
-  outline-offset: -1px;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .mg-atlas-offscreen-list .mg-tree-pages {
@@ -649,7 +651,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 
 .mg-atlas-index-search, .mg-atlas-index-show-map, .mg-atlas-index-page {
   border: 1px solid var(--atlas-rule);
-  border-radius: var(--r-sm, 8px);
+  border-radius: var(--radius-md);
   color: var(--fg-1);
   background: var(--atlas-surface);
   min-height: 2.38rem;

@@ -45,7 +45,7 @@
 .lw-answer .wk-ask-choice-card > .wk-chip[aria-pressed="true"]::before { content: '✓ '; }
 .lw-answer .wk-ask-choice-card > .wk-chip::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .lw-answer .wk-ask-choice-card a { position: relative; }
-.lw-answer .wk-ask-choice-card:has(> .wk-chip:focus-visible) { outline: 2px solid var(--info-fg); outline-offset: 2px; }
+.lw-answer .wk-ask-choice-card:has(> .wk-chip:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .lw-answer .wk-ask-choice-card .wk-prose { color: var(--fg-2); font-size: var(--fs-13); line-height: 1.55; }
 .lw-answer .wk-ask-choice-card .wk-prose p { margin: 0; }
 .lw-answer .btn-primary { height: auto; min-height: var(--btn-h); white-space: normal; max-width: 100%; }
@@ -135,7 +135,7 @@
 }
 .lw-editor-head small { font-size: var(--fs-12); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .lw-editor-head small[data-over], .lw-action .lw-warning { color: var(--warn-fg); }
-:is(.lw-shell, .lw-decision) .lw-action h3 { margin: 0; font-size: var(--fs-18, 18px); line-height: 1.35; }
+:is(.lw-shell, .lw-decision) .lw-action h3 { margin: 0; font-size: calc(18px * var(--ui-scale, 1)); line-height: 1.35; }
 .lw-action textarea {
   resize: vertical;
   padding: var(--sp-3);

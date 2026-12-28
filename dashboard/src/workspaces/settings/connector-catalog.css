@@ -54,11 +54,11 @@
   position: fixed;
   z-index: var(--z-modal);
   inset: 0;
-  background: rgb(10 17 28 / 45%);
+  background: var(--dialog-overlay-bg);
 }
 
 .catalog-panel {
-  --catalog-pad: clamp(14px, 3vw, 24px);
+  --catalog-pad: clamp(var(--sp-4), 3vw, var(--sp-5));
   --identity-mark-size: 24px;
   display: flex;
   flex-direction: column;
@@ -84,8 +84,8 @@
 .catalog-panel h2 { font-size: var(--fs-20); }
 .catalog-panel h2 .identity-mark { color: var(--fg-1); }
 .catalog-panel h3 { font-size: var(--fs-16); }
-.catalog-panel p { font-size: var(--fs-13); color: var(--fg-2); margin-top: 4px; }
-.catalog-panel small { display: block; font-size: var(--fs-12); color: var(--fg-2); margin-top: 2px; }
+.catalog-panel p { font-size: var(--fs-13); color: var(--fg-2); margin-top: var(--sp-1); }
+.catalog-panel small { display: block; font-size: var(--fs-12); color: var(--fg-2); margin-top: var(--sp-0); }
 .catalog-panel svg { flex: none; }
 .catalog-panel time { font-variant-numeric: tabular-nums; }
 .catalog-panel [data-tone="ok"] { color: var(--ok-fg); }
@@ -94,7 +94,7 @@
 .catalog-panel a:hover { text-decoration: underline; }
 .catalog-panel :is(button, a, select):focus-visible,
 .conn-oauth-search:focus-within {
-  outline: 2px solid var(--info-fg);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 
@@ -115,7 +115,7 @@
   gap: var(--sp-2);
 }
 .catalog-row { justify-content: space-between; }
-.catalog-panel a { gap: 3px; }
+.catalog-panel a { gap: var(--sp-1); }
 .catalog-panel label { flex: 1; color: var(--fg-2); font-size: var(--fs-13); }
 .catalog-panel select {
   min-width: 0;
@@ -186,10 +186,10 @@
   border-radius: var(--radius-sm);
   font-size: var(--fs-13);
 }
-.catalog-result svg { margin-top: 2px; }
+.catalog-result svg { margin-top: var(--sp-0); }
 .catalog-history { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--bg-2); }
 .catalog-history > div + div { border-inline-start: 1px solid var(--line-1); }
-.catalog-label { color: var(--fg-2); font-size: var(--fs-12); margin-bottom: 4px; }
+.catalog-label { color: var(--fg-2); font-size: var(--fs-12); margin-bottom: var(--sp-1); }
 
 @media (max-width: 460px) {
   .conn-oauth-filters select { flex: 1 1 100%; }

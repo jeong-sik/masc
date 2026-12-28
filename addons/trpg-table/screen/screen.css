@@ -9,6 +9,8 @@ body {
   background: var(--paper);
   color: var(--ink);
   font: 14px/1.4 "Apple SD Gothic Neo", "Noto Sans KR", ui-sans-serif, system-ui, sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 main {
   box-sizing: border-box;
@@ -40,7 +42,7 @@ nav {
 button, select {
   min-width: 40px;
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--dim);
   border-radius: 4px;
   background: transparent;
@@ -56,7 +58,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 body[data-mode="live"] #live { border-color: var(--accent); }
 #status { margin: 8px 0 0; color: var(--dim); }
 /* The proposal the campaign opened from, and the proposals and notes for the next one. */
-.design { margin: 8px 0 0; white-space: pre-wrap; font: 13px/1.5 Menlo, "DejaVu Sans Mono", Consolas, monospace; }
+.design { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Menlo, "DejaVu Sans Mono", Consolas, monospace; }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
 }

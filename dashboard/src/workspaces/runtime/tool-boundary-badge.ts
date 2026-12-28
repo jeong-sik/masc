@@ -48,7 +48,7 @@ export function ToolBoundaryBadge({ boundary }: { boundary: ToolBoundary }) {
       data-boundary=${boundary}
       style=${{
         display: 'inline-block',
-        padding: '1px var(--sp-2)',
+        padding: 'var(--sp-0) var(--sp-2)',
         borderRadius: 'var(--radius-sm)',
         fontSize: 'var(--fs-11)',
         fontWeight: 500,

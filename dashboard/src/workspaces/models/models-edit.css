@@ -77,7 +77,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 /* The list has a surface of its own: the shared scroll shadow is covered at the ends with one solid colour. */
 /* Its rows hold words for screen readers. Those are placed, so the list has to be what they are placed in: else they go on below it. */
 .mdl-options { --scroll-bg: var(--bg-1); position: relative; max-block-size: 264px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-1); border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background-color: var(--bg-1); }
-.mdl-options-head { padding: var(--sp-2) var(--sp-2) 2px; color: var(--fg-3); font-size: var(--fs-11); }
+.mdl-options-head { padding: var(--sp-2) var(--sp-2) var(--sp-0); color: var(--fg-3); font-size: var(--fs-11); }
 /* What the two sides of a row are. It stands over the list, in line with the words in it. */
 .mdl-options-columns { display: flex; justify-content: space-between; margin-block-end: calc(-1 * var(--sp-1)); padding-inline: calc(var(--sp-3) + 1px); color: var(--fg-3); font-size: var(--fs-11); }
 .mdl-options-none { padding: var(--sp-3) var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
@@ -122,7 +122,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   align-items: center;
   gap: var(--sp-1);
   min-block-size: 28px;
-  padding: 3px var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
   border: 0;
   border-radius: var(--radius-md);
   background: var(--button-ghost-bg);
@@ -139,9 +139,9 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 .mdl-value-drop:hover { background: var(--button-ghost-bg-hover); color: var(--fg-1); }
 
 .mdl-picked { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
-.mdl-picked li { display: inline-flex; align-items: center; padding-inline-end: 2px; border-radius: var(--radius-md); background: var(--button-ghost-bg); }
+.mdl-picked li { display: inline-flex; align-items: center; padding-inline-end: var(--sp-0); border-radius: var(--radius-md); background: var(--button-ghost-bg); }
 .mdl-picked li[data-on="true"] { background: var(--selection-bg); box-shadow: inset 0 0 0 1px var(--selection-border); }
-.mdl-picked-name { display: inline-flex; gap: var(--sp-1); min-block-size: 28px; align-items: center; padding: 3px var(--sp-1) 3px var(--sp-2); border: 0; background: none; color: var(--fg-1); font: inherit; font-size: var(--fs-12); text-align: start; cursor: pointer; }
+.mdl-picked-name { display: inline-flex; gap: var(--sp-1); min-block-size: 28px; align-items: center; padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); border: 0; background: none; color: var(--fg-1); font: inherit; font-size: var(--fs-12); text-align: start; cursor: pointer; }
 
 /* ── What is said about a change ── */
 .mdl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); }
@@ -198,7 +198,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 
 /* ── Replacing a model ── */
 /* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
-.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
+.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--dialog-overlay-bg); }
 .mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
 .mdl-dialog :is(h2, p, ul, ol) { margin: 0; }
@@ -206,7 +206,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 .mdl-replace { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
 .mdl-replace > .mdl-labelled { align-self: start; align-items: stretch; }
 .mdl-places { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
-.mdl-places li { display: inline-flex; flex-wrap: wrap; gap: 0 var(--sp-1); padding: 3px var(--sp-2); border-radius: var(--radius-md); background: var(--chip-bg); font-size: var(--fs-12); }
+.mdl-places li { display: inline-flex; flex-wrap: wrap; gap: 0 var(--sp-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); background: var(--chip-bg); font-size: var(--fs-12); }
 .mdl-places li[data-tone="refused"] { background: var(--err-soft); color: var(--err-fg); }
 
 @container editor (max-width: 560px) {

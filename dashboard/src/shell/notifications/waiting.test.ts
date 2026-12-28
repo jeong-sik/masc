@@ -236,11 +236,11 @@ describe('what began to wait for a person', () => {
       readAsks()
       readApprovals()
       readGate()
-      readGoals()
+      await readAwaitingGoals()
       readAsks(ask('question'))
       readApprovals(approval('held'))
       readGate(gate('same', 'blocked'))
-      readGoals(goal('goal', '2026-12-18T00:00:00Z'))
+      await readAwaitingGoals(goal('goal', '2026-12-18T00:00:00Z'))
       await settle()
 
       const gateTag = waitNoticeTag(inboxItemPath('channel_gate', 'same'))

@@ -14,6 +14,13 @@ val booking :
   outputs:string list -> (decision, string) result
 (** Resolve the shift at its start, before the invitation expires. *)
 
+val cover :
+  Radio_store_clock.context -> Radio_store_standby.kept ->
+  busy:(string -> (bool, string) result) -> closing:(unit -> (bool, string) result) ->
+  room:(unit -> (bool, string) result) -> (decision, string) result
+(** Check a stored offer before showing it. Delivery also checks the
+    identity of the recorded message and the route to its recipient. *)
+
 val substitute :
   Radio_store_database.t -> Radio_store_clock.context -> Radio_store_signal.kept ->
   outputs:string list -> busy:(string -> (bool, string) result) ->

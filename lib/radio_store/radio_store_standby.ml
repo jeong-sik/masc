@@ -70,12 +70,25 @@ let law kept =
 
 let find db id = Result.map (fun offers -> List.nth_opt offers 0) (found db "id = ?" [ Db.text id ])
 
+let open_at offer ~at =
+  offer.answer = Laws.Awaited && not (Laws.lapsed (Instant.parts at) (law offer))
+
+let fields (kept : kept) =
+  let text name = `String name in
+  let optional = Option.fold ~none:`Null ~some:text in
+  [ "id", text kept.id; "channel", text kept.channel; "slot_start", `Int kept.slot_start;
+    "primary_host", text kept.primary; "relief_host", text kept.relief;
+    "programme_key", optional kept.programme; "state", text (answer_to_string kept.answer);
+    "accepted_segment_id", optional kept.accepted_segment; "decline_reason", optional kept.reason;
+    "created_at", `Float kept.created_at; "expires_at", `Float kept.expires_at;
+    "updated_at", `Float kept.updated_at ]
+
 let awaited db ?channel ?relief ?now () =
   (* The index has only the offers without an answer, and there are few. *)
   let* there = found db ~from:"standby_offers INDEXED BY idx_standby_open" "state = 'open' ORDER BY created_at" [] in
   let is value = Option.fold ~none:true ~some:(String.equal value) in
   let still kept =
-    Option.fold ~none:true ~some:(fun now -> not (Laws.lapsed (Instant.parts now) (law kept))) now in
+    Option.fold ~none:true ~some:(fun at -> open_at kept ~at) now in
   Ok (List.filter (fun kept -> is kept.channel channel && is kept.relief relief && still kept) there)
 
 let asked_since db ~channel since =

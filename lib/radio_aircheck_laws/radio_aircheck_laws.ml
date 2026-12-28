@@ -157,3 +157,23 @@ let continuous since next last =
 
 let presenter_start recorded panel named news host_read =
   (&&) ((&&) ((&&) recorded (negb panel)) named) ((||) (negb news) host_read)
+
+type offering =
+| No_offer
+| Offer_only
+| With_lines
+
+(** val cover_page : bool -> bool -> bool -> bool -> bool -> offering **)
+
+let cover_page current available operator invited requested =
+  if (&&) ((&&) current available) ((||) operator invited)
+  then if (&&) ((&&) (negb operator) invited) requested
+       then With_lines
+       else Offer_only
+  else No_offer
+
+(** val came_back : int -> int option -> bool **)
+
+let came_back cover = function
+| Some seq -> (<) cover seq
+| None -> false

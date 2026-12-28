@@ -16,4 +16,5 @@ Extraction Language OCaml.
 Extraction "radio_aircheck_laws.ml"
   window complete own_voice interval inside retained linked feedback
   read_report offer_report edit_note
-  blank advance finish_at music_during restart_at_cut continuous presenter_start.
+  blank advance finish_at music_during restart_at_cut continuous presenter_start
+  cover_page came_back.

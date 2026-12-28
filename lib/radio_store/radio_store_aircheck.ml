@@ -34,6 +34,32 @@ let citation db ctx ~current ~host ~segment =
     | [] -> None
     | line :: _ -> Some (`Assoc (Aired.citation line))
 
+let preceding (host : Aired.line option) (relief : Aired.line option) =
+  let line name (turn : Aired.line) flags =
+    [ name, `Assoc ([ "text", `String turn.text; "ended_at", `Float turn.ended ] @ flags) ] in
+  let primary = Option.fold ~none:[] ~some:(fun turn -> line "last_host_line" turn []) host in
+  match relief with
+  | None -> primary
+  | Some turn ->
+    let latest = Option.map (fun (p : Aired.line) -> p.seq) host in
+    let spoke = Laws.came_back turn.seq latest in
+    primary @ line "previous_relief" turn [ "primary_spoke_since", `Bool spoke ]
+
+let for_relief db (ctx : Radio_store_clock.context) ~current ~actor ~history ~busy ~closing ~room id =
+  let* known = Radio_store_standby.find db id in
+  match known with
+  | None -> Ok None
+  | Some offer ->
+    let invited = Option.equal String.equal actor (Some offer.relief) in
+    let* authority = Radio_store_assignments.cover ctx offer ~busy ~closing ~room in
+    let available = match authority with Deliver -> true | Wait | Retire -> false in
+    match Laws.cover_page current available (Option.is_none actor) invited history with
+    | No_offer -> Ok None
+    | Offer_only -> Ok (Some (offer, []))
+    | With_lines ->
+      let+ host, relief = Aired.for_cover db ctx offer in
+      Some (offer, preceding host relief)
+
 let enabled (station : Config.t) id =
   List.exists (fun (ch : Config.channel) -> String.equal ch.id id && ch.air.ch_enabled) station.channels
 

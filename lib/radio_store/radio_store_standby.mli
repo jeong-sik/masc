@@ -44,6 +44,10 @@ val call_off :
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val open_at : kept -> at:float -> bool
+
+val fields : kept -> Radio_store_fields.fields
+
 val awaited :
   Radio_store_database.t -> ?channel:string -> ?relief:string -> ?now:float -> unit -> (kept list, string) result
 (** Those without an answer, the oldest first. With [now], without those whose

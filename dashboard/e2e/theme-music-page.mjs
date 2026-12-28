@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkInteraction } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
+import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
@@ -170,6 +171,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
+    await checkMeasureRepeats(page, app, el, gp, directory)
+    assert.deepEqual(imports.map(item => item.name), ['Single.gp', 'Repeats.gp'])
+    assert.deepEqual(errors, [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })

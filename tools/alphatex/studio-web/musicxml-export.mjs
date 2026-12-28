@@ -1,13 +1,17 @@
-import { writeMusicXml, packMusicXml } from './musicxml.mjs'
+import { musicXmlEntry, writeMusicXml, packMusicXml } from './musicxml.mjs'
 import { drumKey, quarterLength } from './musicxml-note.mjs'
-import { sourceHeadings } from './musicxml-header.mjs'
+import { sourceHeadings, xmlText } from './musicxml-header.mjs'
+import { barName, measureRepeats } from './musicxml-repeat.mjs'
 
-function attacks(bar) {
+function attacks(bar, includeRests) {
   const list = []
   for (const voice of bar.voices) {
-    for (const beat of voice.beats) for (const note of beat.notes) {
-      list.push({
-        start: beat.displayStart, voice: voice.index, length: quarterLength(beat),
+    for (const beat of voice.beats) {
+      if (!beat.notes.length && (!includeRests || beat.isEmpty)) continue
+      const where = { start: beat.displayStart, voice: voice.index, length: quarterLength(beat) }
+      if (!beat.notes.length) list.push({ ...where, pitch: null, string: null })
+      for (const note of beat.notes) list.push({
+        ...where,
         pitch: note.isPercussion ? drumKey(note) : note.realValueWithoutHarmonic,
         string: note.isStringed ? note.string : null,
         fret: note.isStringed ? note.fret : null,
@@ -24,7 +28,20 @@ function sameAttack(a, b) {
     a.string === b.string && a.fret === b.fret && a.from === b.from && a.to === b.to
 }
 
-export function compareWrittenScore(expected, actual) {
+function sameMusic(source, after, includeRests) {
+  // An empty GP bar has no written beat. MusicXML supplies a full-bar
+  // rest for it so the following staff starts on the same downbeat.
+  if (includeRests && source.isEmpty) {
+    const voices = after.voices.filter(v => !v.isEmpty)
+    const rest = voices[0]?.beats[0]
+    return voices.length === 1 && voices[0].index === 0 && rest?.isFullBarRest &&
+      rest.displayDuration === after.masterBar.calculateDuration()
+  }
+  const written = attacks(source, includeRests), reread = attacks(after, includeRests)
+  return written.length === reread.length && written.every((attack, i) => sameAttack(attack, reread[i]))
+}
+
+export function compareWrittenScore(expected, actual, expanded) {
   if (expected.tracks.length !== actual.tracks.length || expected.masterBars.length !== actual.masterBars.length)
     throw new Error('다시 읽은 악보의 파트 또는 마디 수가 달라졌습니다.')
   for (const master of expected.masterBars) {
@@ -41,22 +58,38 @@ export function compareWrittenScore(expected, actual) {
     for (const staff of track.staves) {
       const other = copy.staves[staff.index]
       for (const bar of staff.bars) {
-        const written = attacks(bar)
-        const reread = other.bars[bar.index] ? attacks(other.bars[bar.index]) : []
-        if (written.length !== reread.length || written.some((attack, i) => !sameAttack(attack, reread[i])))
-          throw new Error(track.name + ' ' + (bar.index + 1) + '마디의 음표·길이·운지가 달라졌습니다. GP 사본을 사용하세요.')
+        const repeat = expanded?.get(bar), source = repeat?.source ?? bar
+        const after = other.bars[bar.index]
+        if (!after || source.simileMark !== after.simileMark)
+          throw new Error(barName(staff, bar.index) + '의 앞 마디 반복 기호가 달라졌습니다. GP 사본을 사용하세요.')
+        // A reader that honours the symbol plays the original bar, which
+        // we check in its own position. Verify the repeated notes and rests
+        // at the destination as well when reading without the symbols.
+        if (source.simileMark) continue
+        if (!sameMusic(source, after, Boolean(repeat)))
+          throw new Error(barName(staff, bar.index) + '의 음표·길이·운지가 달라졌습니다. GP 사본을 사용하세요.')
       }
     }
   }
 }
 
+function literalMusic(xml) {
+  const doc = new DOMParser().parseFromString(xmlText(xml), 'application/xml')
+  for (const mark of Array.from(doc.getElementsByTagName('measure-repeat'))) mark.parentElement.remove()
+  return new TextEncoder().encode(new XMLSerializer().serializeToString(doc))
+}
+
 export function exportMusicXml(score, { engine, zip, compressed }) {
-  const xml = writeMusicXml(score, engine.model)
+  const repeats = measureRepeats(score, engine.model)
+  const xml = writeMusicXml(score, engine.model, repeats)
   const bytes = compressed ? packMusicXml(xml, zip) : xml
-  const result = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
-  sourceHeadings(result, bytes, compressed ? zip.unzipSync(bytes) : null)
+  const read = data => engine.importer.ScoreLoader.loadScoreFromBytes(data, new engine.Settings())
+  const result = read(bytes)
+  const files = compressed ? zip.unzipSync(bytes) : null
+  sourceHeadings(result, bytes, files)
   if (score.title && result.title !== score.title)
     throw new Error('다시 읽은 MusicXML의 제목이 달라졌습니다.')
   compareWrittenScore(score, result)
+  if (repeats.size) compareWrittenScore(score, read(literalMusic(files ? files[musicXmlEntry] : bytes)), repeats)
   return bytes
 }

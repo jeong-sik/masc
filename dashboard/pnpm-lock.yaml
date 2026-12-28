@@ -187,7 +187,7 @@ overrides:
 
 patchedDependencies:
   '@coderline/alphatab@1.9.0':
-    hash: 8264bc38ec28bb50e6a1f932a231f5ee05ae4a249dd580765daf13029697d3a0
+    hash: ec025b3a41fb2b4cb4d7b39d93b99674b1e9d91b5c293a47715846b4b8b7d9ac
     path: ../tools/alphatex/alphatab-studio.patch
 
 importers:
@@ -196,7 +196,7 @@ importers:
     dependencies:
       '@coderline/alphatab':
         specifier: 1.9.0
-        version: 1.9.0(patch_hash=8264bc38ec28bb50e6a1f932a231f5ee05ae4a249dd580765daf13029697d3a0)
+        version: 1.9.0(patch_hash=ec025b3a41fb2b4cb4d7b39d93b99674b1e9d91b5c293a47715846b4b8b7d9ac)
       '@cp949/wasm-media-encoders':
         specifier: 1.2.0
         version: 1.2.0
@@ -2058,7 +2058,7 @@ snapshots:
     dependencies:
       css-tree: 3.2.1
 
-  '@coderline/alphatab@1.9.0(patch_hash=8264bc38ec28bb50e6a1f932a231f5ee05ae4a249dd580765daf13029697d3a0)': {}
+  '@coderline/alphatab@1.9.0(patch_hash=ec025b3a41fb2b4cb4d7b39d93b99674b1e9d91b5c293a47715846b4b8b7d9ac)': {}
 
   '@cp949/wasm-media-encoders@1.2.0': {}
 

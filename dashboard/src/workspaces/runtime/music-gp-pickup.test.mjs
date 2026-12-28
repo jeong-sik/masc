@@ -27,6 +27,42 @@ function meter(archive, pos) {
   return { pickup: host.querySelector('[data-gp-field=pickup]'), apply: host.querySelector('[data-gp-action=meter]') }
 }
 
+it('returns to the first downbeat in a saved GP without changing the pickup or the selected sign', () => {
+  const editor = ensemble()
+  const opening = meter(editor, at)
+  opening.pickup.click()
+  opening.apply.click()
+  const host = document.createElement('div')
+  gpInspector(host, 'measures', editor.current, next, edit => editor.edit(edit), { engine, zip })
+  host.querySelector('[data-gp-field=jump]').value = 'DaCapo'
+  host.querySelector('[data-gp-action=repeat]').click()
+  const bytes = editor.current.bytes.slice()
+  const copy = open(bytes)
+  const order = () => copy.performance().bars.map(({ index }) => index)
+  expect(order()).toEqual([0, 1, 1])
+  expect(starts(copy)).toEqual([0, 0, 2 * quarter, 2 * quarter, 6 * quarter, 6 * quarter])
+  expect(copy.current.score.masterBars[1].directions.has(engine.model.Direction.JumpDaCapo)).toBe(true)
+  expect(copy.current.bytes).toEqual(bytes)
+  const clear = meter(copy, at)
+  clear.pickup.click()
+  clear.apply.click()
+  expect(order()).toEqual([0, 1, 0, 1])
+  copy.undo()
+  expect(order()).toEqual([0, 1, 1])
+  expect(copy.current.bytes).toEqual(bytes)
+  copy.redo()
+  expect(order()).toEqual([0, 1, 0, 1])
+})
+
+it('keeps an explicit first-bar repeat and takes da capo only on its final pass', () => {
+  const archive = open('\\track "Lead" \\instrument 25 :4 0.1 | :1 1.1 | :1 2.1')
+  archive.edit(setMeasure(at, { pickup: true, start: true }))
+  archive.edit(setMeasure(next, { times: 2, jump: 'DaCapo' }))
+  const copy = open(archive.current.bytes)
+  expect(copy.performance().bars.map(b => b.index)).toEqual([0, 1, 0, 1, 1, 2])
+  expect(starts(copy)).toEqual([0, 1, 5, 6, 10, 14].map(n => n * quarter))
+})
+
 it('uses the longest written staff, keeps the meter, and restores both tracks and the original bytes', () => {
   const archive = ensemble()
   const source = archive.current.bytes.slice()

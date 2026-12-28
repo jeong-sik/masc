@@ -152,11 +152,12 @@ val invite_again :
 
 val recover_unread :
   Radio_store_database.writing -> installation:string -> channel:string -> enabled:bool -> outputs:string list ->
-  pending:kept list -> current:(kept -> (bool, string) result) -> at:float -> (bool, string) result
+  pending:kept list -> current:(kept -> (bool, string) result) -> at:float -> (string list, string) result
 (** After pruning expired drafts on this channel, recheck invitations
     confirmed on an earlier controller. [current] checks the programme
     and resources in the same transaction. A replacement is not watched.
-    Returns whether the sender needs waking after commit. *)
+    Return only the programme keys whose invitation was replaced so a
+    caller can retire the correct presenter's outstanding calls. *)
 
 val tell_the_author :
   Radio_store_database.writing -> kept -> queued:bool -> at:float -> (unit, string) result

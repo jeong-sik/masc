@@ -659,7 +659,7 @@ let reconsider db ~installation ~outputs ~current ~at (entry : Unread.invitation
     let* first = for_the_editor reading kept in
     let* latest = last_message reading entry.script in
     (match latest with
-     | None -> Ok false
+     | None -> Ok None
      | Some { signal; delivery } ->
        let* event = Signal.event ~installation ~output:the_desk entry.message in
        let same = String.equal entry.message signal.id && String.equal event entry.event &&
@@ -668,11 +668,11 @@ let reconsider db ~installation ~outputs ~current ~at (entry : Unread.invitation
                   Option.equal String.equal (Some event) kept.version.event &&
                   Option.equal String.equal (Some event) signal.receipt in
        let* valid = current kept in
-       if not (Laws.reissue (List.mem the_desk outputs) valid first same delivery) then Ok false
+       if not (Laws.reissue (List.mem the_desk outputs) valid first same delivery) then Ok None
        else
          let+ (_ : string) = invite_the_editor db ~installation kept ~instead_of:entry.message ~at () in
-         true)
-  | None | Some _ -> Ok false
+         Some kept.script.sc_programme)
+  | None | Some _ -> Ok None
 
 let recover_unread db ~installation ~channel ~enabled ~outputs ~pending ~current ~at =
   let* live = Mode.on_air (Database.reading db) in
@@ -684,7 +684,7 @@ let recover_unread db ~installation ~channel ~enabled ~outputs ~pending ~current
   let* requests = Database.edit_invitations db
       (Unread.take ~channel ~enabled:(enabled && live) ~pending:offered) in
   let+ changed = Masc_result_list.map (reconsider db ~installation ~outputs ~current ~at) requests in
-  List.exists Fun.id changed
+  List.filter_map Fun.id changed
 
 let heard (piece : Piece.kept) = Playout.began piece.piece
 

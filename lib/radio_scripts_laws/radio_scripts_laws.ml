@@ -456,5 +456,6 @@ let reissue routed current first same status =
     bool -> bool -> script -> string -> string option -> bool -> bool **)
 
 let read_copy invited latest s editor writer passage =
-  (&&) ((&&) (editing invited latest s) (independent s.sc_author writer editor))
+  (&&)
+    ((&&) (editing invited latest s) (independent s.sc_author writer editor))
     passage

@@ -100,11 +100,24 @@ const MOVES: Readonly<Record<string, readonly [number, number]>> = {
 
 /** Where the pointer can travel before any part of the pin leaves the stage. */
 function travel({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
-  const stage = currentTarget.closest('.db-stage')?.getBoundingClientRect()
+  const stage = currentTarget.closest<HTMLElement>('.db-stage')
   if (!stage) return null
+  const bounds = stage.getBoundingClientRect()
   const handle = currentTarget.getBoundingClientRect()
-  return new DOMRect(stage.left + clientX - handle.left, stage.top + clientY - handle.top,
-    stage.width - handle.width, stage.height - handle.height)
+  return new DOMRect(bounds.left + stage.clientLeft + clientX - handle.left,
+    bounds.top + stage.clientTop + clientY - handle.top,
+    Math.max(0, stage.clientWidth - handle.width), Math.max(0, stage.clientHeight - handle.height))
+}
+
+interface Grip {
+  readonly id: number
+  readonly left: number
+  readonly top: number
+  readonly view: DOMRect | null
+  clientX: number
+  clientY: number
+  shown: { x: number; y: number }
+  frame: number | null
 }
 
 /** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
@@ -113,7 +126,7 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
 }) {
   const pin = useRef<HTMLButtonElement>(null)
   /** How far from the place the finger took it. */
-  const grip = useRef<{ id: number; left: number; top: number; view: DOMRect | null; frame: number | null } | null>(null)
+  const grip = useRef<Grip | null>(null)
   useEffect(() => () => {
     if (grip.current?.frame != null) cancelAnimationFrame(grip.current.frame)
   }, [])
@@ -126,11 +139,27 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
   }, [at.x, at.y, measured])
   // Only the drop changes the inspected point. At a zoomed edge the
   // stage may have scrolled since the last move, so read the current box.
-  const target = (event: PointerEvent<HTMLButtonElement>) => {
-    const held = grip.current
-    const box = event.currentTarget.parentElement?.getBoundingClientRect()
-    return box && held?.id === event.pointerId
-      ? placeOn(shot, box, event.clientX - held.left, event.clientY - held.top) : null
+  const target = (held: Grip, { clientX, clientY }: Pick<Grip, 'clientX' | 'clientY'> = held) => {
+    const box = pin.current?.parentElement?.getBoundingClientRect()
+    return box ? placeOn(shot, box, clientX - held.left, clientY - held.top) : null
+  }
+  const preview = (held: Grip, afterScroll = false) => {
+    const to = target(held)
+    if (!to || !pin.current) return
+    // With a still pointer, follow the sheet until it no longer moves
+    // under the pin. Each frame uses the same coordinates as a drop.
+    if (afterScroll && to.x === held.shown.x && to.y === held.shown.y) return
+    held.shown = to
+    pin.current.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
+    const { view, clientX, clientY } = held
+    if (!view || held.frame !== null) return
+    if (clientX >= view.left && clientX <= view.right && clientY >= view.top && clientY <= view.bottom) return
+    held.frame = requestAnimationFrame(() => {
+      held.frame = null
+      if (grip.current !== held || !pin.current) return
+      pin.current.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      preview(held, true)
+    })
   }
   const release = (event: PointerEvent<HTMLButtonElement>) => {
     if (grip.current?.id !== event.pointerId) return
@@ -148,6 +177,7 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
         if (!box?.width || !box.height) return
         grip.current = {
           id: event.pointerId, view: travel(event), frame: null,
+          clientX: event.clientX, clientY: event.clientY, shown: at,
           left: event.clientX - box.left - at.x * box.width / shot.width,
           top: event.clientY - box.top - at.y * box.height / shot.height,
         }
@@ -156,20 +186,13 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
       onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
         const held = grip.current
         if (held?.id !== event.pointerId) return
-        const to = target(event)
-        if (!to) return
-        event.currentTarget.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
-        const { view } = held
-        if (!view || held.frame !== null) return
-        if (event.clientX >= view.left && event.clientX <= view.right && event.clientY >= view.top && event.clientY <= view.bottom) return
-        held.frame = requestAnimationFrame(() => {
-          held.frame = null
-          if (grip.current === held) pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-        })
+        held.clientX = event.clientX
+        held.clientY = event.clientY
+        preview(held)
       }}
       onPointerUp=${(event: PointerEvent<HTMLButtonElement>) => {
         if (grip.current?.id !== event.pointerId) return
-        const to = target(event)
+        const to = target(grip.current, event)
         release(event)
         if (to && (to.x !== at.x || to.y !== at.y)) onMove(to)
       }}

@@ -178,6 +178,51 @@ async function scrollHistory({ page, board, installation, designs, cards }) {
   }
 }
 
+// Hold the pointer still as the enlarged picture scrolls underneath.
+// Calculate the pin's location from its visible box, including the offset
+// of its handle, independently of the coordinates sent to the worker.
+async function dragToEdge({ page, pin, shot, inspections }) {
+  await pin.hover()
+  const start = await pin.evaluate((button, { y, height }) => {
+    const handle = button.getBoundingClientRect()
+    const sheet = button.parentElement.getBoundingClientRect()
+    const stage = button.closest('.db-stage')
+    const size = sheet.height / height
+    return {
+      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
+      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height,
+    }
+  }, { y: inspections.at(-1).y, height: shot.height })
+  assert(Math.abs(start.size - 2) < 0.01)
+  const count = inspections.length
+  let shown
+  await page.mouse.down()
+  try {
+    await page.mouse.move(start.x, start.bottom)
+    const end = await page.waitForFunction(({ top, offset, size, height }) => {
+      const button = document.querySelector('.db-stage button[data-in-hand]')
+      const sheet = button.parentElement.getBoundingClientRect()
+      const scrolled = button.closest('.db-stage').scrollTop - top
+      const y = Math.round((button.getBoundingClientRect().top - sheet.top - offset) / size)
+      return scrolled > 0 && y === height - 1 && { y, scrolled }
+    }, start)
+    shown = await end.jsonValue()
+    await end.dispose()
+    assert.equal(inspections.length, count)
+  } catch (error) {
+    await page.mouse.up()
+    throw error
+  }
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/v1/lane-addons/operator')
+      && response.request().postDataJSON().arguments.action.kind === 'inspect'),
+    page.mouse.up(),
+  ])
+  assert.equal(inspections.length, count + 1)
+  assert.equal(inspections.at(-1).y, shown.y)
+  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop: inspections.at(-1).y }))
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -400,8 +445,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     assert.equal(inspections.length - start, 1, 'Only the drop should issue an inspection')
     assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
     console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
+    await press('확대 200%')
+    await dragToEdge({ page, pin, shot, inspections })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+    await press('확대 맞춤')
+    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
   }
   await picture.click({ position: point })
   await press('배치·부품 제안')

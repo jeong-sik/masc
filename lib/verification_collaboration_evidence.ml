@@ -256,7 +256,7 @@ let capture_goal ~config ~request_id ~references =
     let* data = Attachment_store.get_bytes_by_sha256 store ~sha256 |> storage in
     let* data = Option.to_result data ~none:(Source_unavailable "Board image is missing") in
     let* format =
-      let detected = Option.map Attachment_store.mime_to_string (Attachment_store.sniff_mime data) in
+      let detected = Option.map Attachment_store.mime_to_string (Keeper_raster_payload.detect data) in
       let extension = match detected with
         | Some "image/png" -> Some "png"
         | Some "image/jpeg" -> Some "jpeg"

@@ -739,9 +739,13 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
   let image = Attachment_store.put ~origin:Attachment_store.User_upload
       ~created_by:"producer" ~retention:Attachment_store.Durable store ~bytes:png
     |> require "stored PNG" in
+  let truncated = Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"producer" ~retention:Attachment_store.Durable store
+      ~bytes:(String.sub png 0 (String.length png - 12))
+    |> require "stored truncated PNG" in
   let image_post = Board_dispatch.create_post ~author:"producer"
       ~content:"Image proof" ~post_kind:Board.System_post ~visibility:Board.Internal
-      ~attachment_ids:[image.id] ~ttl_hours:0 ()
+      ~attachment_ids:[image.id; truncated.id] ~ttl_hours:0 ()
     |> require "post with image" in
   let empty_post = post ~author:"producer" ~visibility:Board.Internal "Other thread" in
   let image_ref (p : Board.post) =
@@ -791,6 +795,16 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
       ~base_path:config.base_path) "evidence" in
   let filed_requests () = Sys.readdir evidence_dir |> Array.to_list |> List.sort String.compare in
   let before = filed_requests () in
+  let truncated_ref = "board-image:" ^ Board.Post_id.to_string image_post.id ^ ":" ^ truncated.id in
+  (match submit other (truncated_ref :: refs) with
+   | Tool_result.Failed _ as result ->
+     check bool "refusal names the truncated image" true
+       (Astring.String.is_infix ~affix:truncated_ref (Tool_result.message result))
+   | _ -> fail "a truncated PNG was accepted");
+  check (list string) "malformed input wrote no image bodies" before (filed_requests ());
+  check bool "malformed input wrote no proof record" true
+    (Goal_verification.get_record_authoritative config ~goal_id:other
+     |> require "uncommitted proof record" |> Option.is_none);
   let block_write path f =
     let stage = Filename.concat (Filename.dirname path)
         (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0) in

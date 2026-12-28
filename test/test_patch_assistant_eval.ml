@@ -140,29 +140,54 @@ let check_edit file () =
   check "extra response" [List.length answers + 1, Extra_turn] (answers @ [Failed])
 
 let check_recording () =
-  let case = read Edits "missing-recipient.toml" in
-  let input = inputs case in
+  let owner = P.Owner.of_string "person-a" in
+  let name = "missing-recipient.toml" in
+  let case = read ~owner Edits name in
+  let run ?decision label code args =
+    let exe = Filename.concat (Filename.dirname Sys.executable_name) "score_patch_assistant.exe" in
+    let flags = match decision with None -> [] | Some _ -> ["--review"] in
+    let command = [exe; "--owner"; P.Owner.to_string owner; "edits"; name] @ args @ flags in
+    let ic, oc = Unix.open_process_args exe (Array.of_list command) in
+    Option.iter (fun line -> output_string oc (line ^ "\n")) decision;
+    close_out oc;
+    let output = In_channel.input_all ic in
+    (match Unix.close_process (ic, oc) with
+     | Unix.WEXITED status -> Alcotest.(check int) label code status
+     | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail label);
+    output
+  in
+  let input = run "print the exercise" 0 [] |> Yojson.Safe.from_string in
   let module U = Yojson.Safe.Util in
   let patch = U.member "initial" input |> U.to_string in
   Alcotest.(check bool) "operator starts with only the existing routes"
-    true (P.parse_toml ~id:case.initial.id patch = Ok case.initial);
+    true (P.parse_toml ~id:case.initial.id patch = Ok {case.initial with authority = P.Owned owner});
   let recorded_reply = "mia가 보이지 않아 수신자를 그대로 두었습니다." in
-  let row step =
+  let row ?authority step =
     let response = match step.expected with
-      | Wiring draft -> `Assoc ["kind", `String "proposed"; "toml", `String (P.to_toml_string draft)]
+      | Wiring draft ->
+          let authority = Option.value authority ~default:draft.authority in
+          `Assoc ["kind", `String "proposed"; "toml", `String (P.to_toml_string {draft with authority})]
       | Reply_only _ ->
           `Assoc ["kind", `String "reply"; "message", `String recorded_reply; "review", `String "approved"]
     in
     `Assoc ["request", `String step.request; "response", response]
   in
-  let rows = List.map row case.turns in
-  let answers = match recording case (`List rows) with
+  let rows = List.map (fun step -> row step) case.turns in
+  let score ?decision label code entries =
+    let file = Filename.temp_file "patch-recording-" ".json" in
+    Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
+      Yojson.Safe.to_file file (`List entries);
+      ignore (run ?decision label code [file]))
+  in
+  score "ignore the recorded approval" 1 rows;
+  score ~decision:"" "defer" 1 rows;
+  score ~decision:"n" "decline" 1 rows;
+  score ~decision:"y" "approve the clarification" 0 rows;
+  let decode rows = match recording case (`List rows) with
     | Ok answers -> answers
     | Error why -> Alcotest.fail why
   in
-  (match problems case answers with
-   | [2, Needs_review _] -> ()
-   | _ -> Alcotest.fail "a recorded reply must not review itself");
+  let answers = decode rows in
   let approve ~index ~request ~reply ~criterion =
     Alcotest.(check int) "turn to review" 2 index;
     Alcotest.(check string) "the actual reply" recorded_reply reply;
@@ -172,7 +197,24 @@ let check_recording () =
   in
   Alcotest.(check bool) "accept the separately reviewed clarification" true
     (problems ~review:approve case answers = []);
-  let invalid label rows = Alcotest.(check bool) label true (Result.is_error (recording case (`List rows))) in
+  let reject label authority =
+    let altered = match case.turns, rows with
+      | step :: _, _ :: rest -> decode (row ~authority step :: rest)
+      | _ -> Alcotest.fail "expected an initial edit"
+    in
+    Alcotest.(check bool) label true (problems ~review:approve case altered = [1, Wrong_answer])
+  in
+  reject "lost personal ownership" P.Shared;
+  reject "reassigned personal ownership" (P.Owned (P.Owner.of_string "person-b"));
+  let personal = single (read ~owner Single "task-done.toml") in
+  (match single (read Single "task-done.toml") with
+   | Wiring draft ->
+       Alcotest.(check bool) "the server assigns the owner of a new personal patch"
+         true (correct personal (Proposed {draft with authority = P.Owned owner}));
+       Alcotest.(check bool) "a shared proposal cannot satisfy this personal request"
+         false (correct personal (Proposed draft))
+   | Reply_only _ -> Alcotest.fail "expected a proposal");
+  let invalid label entries = score label 2 entries in
   invalid "wrong request order" (List.rev rows);
   let request = U.member "request" (U.index 0 (`List rows)) in
   let bad fields = `Assoc ["request", request; "response", `Assoc fields] in

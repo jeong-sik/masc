@@ -13,7 +13,9 @@ type case = {
 }
 
 val names : suite -> string list
-val read : suite -> string -> case
+val read : ?owner:Patchbay_toml.Owner.t -> suite -> string -> case
+(** [owner] sets up a person's fixture using the server's write policy.
+    It comes from the evaluator, independently of the recording. *)
 
 (** A person supplies the review for a clarification. Model text does not. *)
 type review = Unreviewed | Addresses of string | Misses

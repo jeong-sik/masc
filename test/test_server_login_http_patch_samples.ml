@@ -67,16 +67,17 @@ let replay (case : Cases.case) history (active : Toml.patch_doc) (step : Cases.t
   Alcotest.(check string) "the current request" step.request (Client.request_text lines);
   Alcotest.(check (list (pair string string))) "continue through clarifications"
     (List.map (fun (e : Plan.exchange) -> e.request, e.answer) history) (Client.previous_turns input);
-  let current = U.member "current_cables" input |> U.to_list in
-  let endpoints (c : Patchbay_signal.cable) =
-    c.id, F.out_jack_to_string c.from_jack, F.in_jack_to_string c.to_jack
+  let current = U.member "current_cables" input |> U.to_list |> List.map (fun row ->
+      U.member "id" row |> U.to_string, U.to_assoc row)
   in
-  let sent row =
-    let field key = U.member key row |> U.to_string in
-    field "id", field "from", field "to"
-  in
-  Alcotest.(check (slist (triple string string string) Stdlib.compare)) "offer the last checked connections"
-    (List.map endpoints active.cables) (List.map sent current);
+  Alcotest.(check (slist string String.compare)) "address the last checked connections"
+    (List.map (fun (c : Patchbay_signal.cable) -> c.id) active.cables) (List.map fst current);
+  List.iter (fun (c : Patchbay_signal.cable) ->
+    let sent = List.assoc c.id current in
+    List.iter (fun (key, value) ->
+      if List.assoc_opt key sent <> Some value then
+        Alcotest.failf "the model cannot recover %s of %s from the current draft" key c.id)
+      (U.to_assoc (add c))) active.cables;
   List.iter (fun address ->
     let module_ = F.module_addr_to_string address in
     Client.expect module_ true (Client.call tools "patchbay_catalog" (`Assoc ["module", `String module_])))

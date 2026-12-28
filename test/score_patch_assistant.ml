@@ -7,7 +7,7 @@ let invalid message =
   exit 2
 
 let usage () =
-  invalid "score_patch_assistant (single|edits) [case.toml [recording.json [--review]]]"
+  invalid "score_patch_assistant [--owner USER_ID] (single|edits) [case.toml [recording.json [--review]]]"
 
 let review ~index ~request ~reply ~criterion =
   Printf.eprintf "\n요청 %d · %s\n답변 · %s\n기준 · %s\n기준을 충족합니까? [y/n/Enter 보류] %!"
@@ -43,9 +43,15 @@ let score case file ~interactive =
       exit 1
 
 let () =
-  let suite, args = match Array.to_list Sys.argv with
-    | _ :: "single" :: args -> Single, args
-    | _ :: "edits" :: args -> Edits, args
+  let owner, args = match Array.to_list Sys.argv with
+    | _ :: "--owner" :: id :: args when String.trim id <> "" ->
+        Some (Patchbay_toml.Owner.of_string id), args
+    | _ :: args -> None, args
+    | [] -> usage ()
+  in
+  let suite, args = match args with
+    | "single" :: args -> Single, args
+    | "edits" :: args -> Edits, args
     | _ -> usage ()
   in
   let available = names suite in
@@ -53,7 +59,7 @@ let () =
   | [] -> List.iter print_endline available
   | name :: options ->
       if not (List.mem name available) then invalid "Unknown case. List the suite first.";
-      let case = read suite name in
+      let case = read ?owner suite name in
       match options with
       | [] -> print_endline (Yojson.Safe.pretty_to_string (inputs case))
       | [file] -> score case file ~interactive:false

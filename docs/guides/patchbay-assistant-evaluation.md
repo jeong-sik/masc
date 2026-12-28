@@ -26,6 +26,19 @@ dune exec test/score_patch_assistant.exe -- edits keep-review.toml
 출력, 시작 TOML과 사용자 요청 목록을 출력합니다. 평가자는 이 조건을 갖춘 격리 환경에서
 시작합니다. 설정이나 권한이 다른 운영 패치를 평가에 사용하지 마세요.
 
+공유 예제에는 소유자가 없습니다. 개인 패치로 평가할 때는 시작 전에 확인한 사용자 ID를
+입력 추출과 채점 양쪽에 똑같이 지정하세요. 예제의 소유자는 서버의 쓰기 정책으로 정하고,
+기록 속 소유자는 그대로 비교합니다. 소유자가 빠지거나 바뀌면 실패합니다.
+
+```sh
+dune exec test/score_patch_assistant.exe -- --owner person-a edits keep-review.toml
+dune exec test/score_patch_assistant.exe -- --owner person-a edits keep-review.toml artifacts/keep-review.json
+```
+
+`restore-original.toml`은 이미 켜진 패치를 수정합니다. HTTP로 기록을 수집한다면 격리 환경에
+같은 설정으로 저장된 패치와 해당 `expected_revision`을 사용하세요. 새 패치로 제출하면
+서버가 켜짐을 해제하므로 이 사례와 시작 상태가 달라집니다.
+
 1. 사례마다 원본 초안으로 새 대화를 엽니다. 매번 현재 요청 한 건만 도우미에 입력하세요.
    다음 요청과 정답 파일을 모델에 넘기지 않습니다.
 2. 같은 대화 안에서 이어서 요청합니다. 중간에 확인 질문이 오면 직전 제안을 유지합니다.

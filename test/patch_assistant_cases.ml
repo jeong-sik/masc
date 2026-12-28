@@ -91,12 +91,23 @@ let names suite =
   if List.is_empty cases then Alcotest.fail "no assistant cases";
   cases
 
-let read suite name =
+let read ?owner suite name =
   let path = Filename.concat (directory suite) name in
   let fail why = Alcotest.failf "%s: %s" path why in
-  let parse text = match P.parse_toml ~id:"example" text with
-    | Ok patch -> patch
-    | Error error -> fail (P.parse_error_to_string error)
+  let parse text =
+    let candidate = match P.parse_toml ~id:"example" text with
+      | Ok patch -> patch
+      | Error error -> fail (P.parse_error_to_string error)
+    in
+    match owner with
+    | None -> candidate
+    | Some person ->
+        (* Prepare the reference as a new personal fixture. Never apply
+           this to a submission: a dropped or changed owner must fail. *)
+        let receiver _ = fail "these cases have no connector ownership registry" in
+        match P.authorize_write ~receiver ~caller:(P.Person person) ~existing:None ~candidate with
+        | Ok patch -> patch
+        | Error error -> fail (P.auth_error_to_string error)
   in
   let doc = match Otoml_strings.parse (In_channel.with_open_bin path In_channel.input_all) with
     | Ok doc -> doc

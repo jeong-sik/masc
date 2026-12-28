@@ -28,6 +28,7 @@ import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
+import { checkClosedWaitPush } from './wait-push-language.mjs'
 
 const { values } = parseArgs({ options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
@@ -369,6 +370,15 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
+  // The built worker is a separate entry point. Keep it out of every
+  // screenshot context and use Chromium's local push event for this check.
+  if (values.built && engine === chromium) {
+    try {
+      await checkClosedWaitPush(browser, origin)
+    } catch (error) {
+      recordFailure('wait-push', 'closed dashboard', error)
+    }
+  }
   for (const journey of ['approval-notice', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets

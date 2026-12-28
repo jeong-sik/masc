@@ -1322,6 +1322,19 @@ ends, as for a decided item, when the judge calls a model again.
 |---|---|
 | The desktop of the server's host, for the operator's own Keepers | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`. No dashboard has to be open. |
 | The dashboard's notifications, and a browser notification if you allow it there | An open dashboard |
+| A browser notification while the dashboard is closed | An administrator selects **Receive on this device** in the notifications panel and grants permission. Open the dashboard over HTTPS or on localhost. On iPhone and iPad, use the dashboard added to the Home Screen. |
+
+For a registered browser, save the dashboard language on that device.
+The next push uses that language even after you close the dashboard.
+Only the language code is copied to the worker's cache for this site.
+Without a readable preference, the worker uses the browser language
+if supported, then the dashboard default. To stop pushes, select
+**Stop receiving on this device**.
+
+The worker translates labels and approval instructions. It leaves questions,
+Goal titles and tool names as written. If the label arguments would shorten
+the message, the server sends the original wording. The Mac desktop notice
+has its own wording.
 
 A click opens the item in **Work → Inbox**. Once it is answered or decided, its
 desktop notice is taken away and its dashboard notification is marked read. A

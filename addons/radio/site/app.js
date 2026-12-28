@@ -2109,7 +2109,7 @@
       }
       if (!ticket && action === "submit") {
         try {
-          ticket = await window.RadioRequestReceipts.reserve(key);
+          ticket = await window.RadioRequestReceipts.reserve(key, payload.channel);
         } catch {
           outcome = requestText("Not sent. Check site storage permissions and reload the receiver.",
             "신청 번호를 확인하지 못해 보내지 않았어요. 사이트 저장 권한을 확인하고 새로고침해 주세요.");
@@ -2123,6 +2123,8 @@
       }
       const resp = await fetch("/request", {
         method: "POST",
+        mode: "same-origin",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({ ...payload, submission_id: ticket.id, receipt_only: checking || undefined }),

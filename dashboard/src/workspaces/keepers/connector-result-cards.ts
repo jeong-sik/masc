@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews, useConnectorItemView } from './connector-item-views'
+import { isScannableList } from './connector-scan-list'
 import { ConnectorSlackBody } from './connector-slack-body'
 import { slackEmoji } from './connector-slack-text'
 import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
@@ -351,8 +352,9 @@ function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; r
   `
 }
 
-function ConnectorResultCards({ result, showLabel = true, attachments, hasGallery, inTimeline }: {
+function ConnectorResultCards({ result, showLabel = true, attachments, hasGallery, inTimeline, inChat }: {
   readonly inTimeline?: boolean
+  readonly inChat?: boolean
   readonly result: ConnectorResult
   readonly hasGallery: boolean
   readonly showLabel?: boolean
@@ -360,12 +362,14 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
 }) {
   // Empty pages unmount the list and its wide view. Keep the selection
   // with this operation so it survives the next nonempty page.
-  const selection = useConnectorItemView()
+  const scannable = result.kind === 'list' && isScannableList(result.items)
+  const selection = useConnectorItemView((inTimeline || inChat) && scannable ? 'scan' : 'cards')
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
   const view = html`
     <section className="connector-results" tabIndex=${result.kind === 'list' ? -1 : undefined}
-      data-in-timeline=${inTimeline || undefined} data-service=${service} data-view=${result.kind} aria-label=${label}>
+      data-in-timeline=${inTimeline || undefined} data-in-chat=${inChat || undefined}
+      data-service=${service} data-view=${result.kind} aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
       ${result.truncated && html`<p className="cr-page-count" role="status">${serviceName[service]}에서 결과의 일부만 반환했습니다.</p>`}
       ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
@@ -428,7 +432,7 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
     `}
     ${result && !(gallery && result.kind === 'images') && html`
       <${ConnectorResultCards} key=${result.service + ':' + result.operation} result=${result} showLabel=${!inChat && !inTimeline}
-        attachments=${attachments} hasGallery=${!!gallery} inTimeline=${inTimeline} />
+        attachments=${attachments} hasGallery=${!!gallery} inTimeline=${inTimeline} inChat=${inChat} />
     `}
     ${gallery && html`
       <${ToolResultGallery} gallery=${gallery} inTimeline=${inTimeline} label=${

@@ -1,25 +1,23 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
-import { ChartBar, LayoutList, Table2 } from 'lucide-react'
-import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { ChartBar, LayoutList, Rows3, Table2 } from 'lucide-react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
-import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { statusTone } from './connector-operation-views'
-import { bylines, CurrentPhotos, itemPortrait, useResultPhotos } from './connector-people'
+import { CurrentPhotos, useResultPhotos } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension, type Service } from './connector-model'
+import { filterByGroup, groupName, missingValue, ResultTable, type Group } from './connector-item-table'
+import { isScannableList, ScanList } from './connector-scan-list'
 
+export const scanChoice = { value: 'scan', label: '목록', icon: html`<${Rows3} size=${14} aria-hidden="true" />` }
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
 export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }
 const cardsChoice = { value: 'cards', label: '카드', icon: html`<${LayoutList} size=${14} aria-hidden="true" />` }
 const dimensions = Object.keys(columnNames) as Dimension[]
 
-type Group = { readonly field: Dimension; readonly value: string | undefined; readonly identity?: string }
-type View = { readonly kind: 'cards' | 'chart' } | { readonly kind: 'table'; readonly filter?: Group }
-
-const missingValue = '값 없음'
-function groupName(value: string | undefined): string {
-  return value === undefined ? missingValue : `“${value}”`
-}
+export type ItemViewKind = 'scan' | 'cards' | 'table' | 'chart'
+type View =
+  | { readonly kind: 'cards' | 'chart' }
+  | { readonly kind: 'scan' | 'table'; readonly filter?: Group }
 
 function counts(items: readonly ConnectorItem[], field: Dimension) {
   // Group on the named field, including missing values. An actual category
@@ -36,124 +34,8 @@ function counts(items: readonly ConnectorItem[], field: Dimension) {
   return [...totals.values()].sort((a, b) => b.count - a.count)
 }
 
-function tableText(item: ConnectorItem) {
-  return item.excerpt ?? (item.bodyFormat === 'html' ? undefined : item.bodyText)
-}
-
-// Sort absolute instants chronologically. An all-day's first boundary is
-// a date on this calendar, not UTC midnight on the previous local day.
-function calendarSort(field: Dimension, items: readonly ConnectorItem[]) {
-  if ((field !== 'start' && field !== 'end') || !items.some(item => item.agenda)) return
-  // Project known instants into a common wall clock, never guess the
-  // offset of a local time during a daylight-saving gap or overlap.
-  const zones = new Set(items.map(item => item.agenda?.wallZones?.[field]).filter(Boolean))
-  const zone = zones.size === 1 ? [...zones][0] : undefined
-  const clock = zone && new Intl.DateTimeFormat('en-GB', {
-    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
-  })
-  const header = columnNames[field] + (zone ? ` (${zone} 기준)` : zones.size ? ' (현지 시각순)' : '')
-  const sortValue = (item: ConnectorItem) => {
-    const value = item.metadata[field]
-    if (!value) return ''
-    const day = /^\d{4}-\d\d-\d\d$/.test(value)
-    const offset = /(?:Z|[+-]\d\d:\d\d)$/
-    if (zones.size) {
-      if (day || !clock || !offset.test(value)) return value.replace(offset, '')
-      const parts = Object.fromEntries(clock.formatToParts(new Date(value)).map(p => [p.type, p.value]))
-      return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.${parts.fractionalSecond}`
-    }
-    const instant = new Date(day ? value + 'T00:00:00' : value)
-    return Number.isFinite(instant.getTime()) ? instant.toISOString() : value
-  }
-  return { header, sortValue }
-}
-
-function operationSort(field: Dimension, items: readonly ConnectorItem[]) {
-  if (field !== 'start' && field !== 'end' && field !== 'updated') return
-  if (!items.every(item => item.kind === 'deployment' || item.kind === 'test'
-    || item.kind === 'log' || item.kind === 'alert')) return
-  return { sortValue: (item: ConnectorItem) => {
-    const value = item.metadata[field]
-    if (!value || !/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value ?? ''
-    const instant = new Date(value)
-    return Number.isFinite(instant.getTime()) ? instant.toISOString() : value
-  } }
-}
-
-function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
-  return [
-    {
-      id: 'title', header: '제목', width: '16rem', sortable: true, accessor: item => item.title,
-      cell: item => html`<span className="cr-table-title">
-        ${itemPortrait(item)}
-        ${item.href
-          ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
-          : html`<bdi>${item.title}</bdi>`}
-      </span>`,
-    },
-    ...(items.some(tableText) ? [{
-      id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: tableText,
-    }] : []),
-    ...(items.some(item => item.properties?.length) ? [{
-      id: 'properties', header: '속성', width: '16rem',
-      accessor: (item: ConnectorItem) => item.properties?.map(prop =>
-        prop.name + ' · ' + prop.values.map(option => option.text).join(', ')).join(' / '),
-    }] : []),
-    ...(items.some(item => item.files?.length) ? [{
-      id: 'fileNames', header: '파일 이름', width: '14rem', sortable: true,
-      accessor: (item: ConnectorItem) => item.files?.map(file => file.name).join(', '),
-      cell: (item: ConnectorItem) => item.files?.map((file, i) => html`<div key=${i}>
-        ${file.href ? html`<a href=${file.href} rel="noopener noreferrer" target="_blank"><bdi>${file.name}</bdi></a>`
-          : html`<bdi>${file.name}</bdi>`}
-      </div>`),
-    }] : []),
-    ...(items.some(item => item.timestamp) ? [{
-      id: 'timestamp', header: '시각 (UTC)', width: '12rem', sortable: true, accessor: (item: ConnectorItem) => item.timestamp,
-    }] : []),
-    ...fields.map(field => ({
-      id: field, header: columnNames[field], width: '8rem', sortable: true,
-      accessor: (item: ConnectorItem) => item.metadata[field],
-      ...calendarSort(field, items),
-      ...operationSort(field, items),
-      ...((field === 'duration' || field === 'elapsed') && items.some(item => item.durationMs !== undefined) && {
-        sortValue: (item: ConnectorItem) => item.durationMs,
-        sortUndefined: 'last' as const,
-      }),
-      cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
-        ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
-    })),
-  ]
-}
-
-function ResultTable({ items, fields, filter, clear, clearRef }: {
-  readonly items: readonly ConnectorItem[]
-  readonly fields: readonly Dimension[]
-  readonly filter?: Group
-  readonly clear: () => void
-  readonly clearRef: Ref<HTMLButtonElement>
-}) {
-  const summary = useId()
-  const data = filter ? items.filter(item => filter.identity !== undefined
-    ? item[assigneeIdentity] === filter.identity
-    : item.metadata[filter.field] === filter.value) : items
-  const label = filter?.identity && !data.length ? '목록에 없음'
-    : filter && groupName(data[0]?.metadata[filter.field] ?? filter.value)
-  const cols = useMemo(() => columns(fields, items), [fields, items])
-  return html`
-    ${filter && html`
-      <div className="connector-controls">
-        <span id=${summary}>${columnNames[filter.field]} · <bdi>${label}</bdi> · ${data.length}건</span>
-        <button type="button" className="btn-ghost" ref=${clearRef} aria-describedby=${summary} onClick=${clear}>필터 해제</button>
-      </div>
-    `}
-    <${DataTable} data=${data} columns=${cols} caption="커넥터 조회 결과"
-      className="connector-grid" maxHeight="min(45dvh, 25rem)" />
-  `
-}
-
-export function useConnectorItemView() {
-  return useState<View>({ kind: 'cards' })
+export function useConnectorItemView(initialKind: ItemViewKind = 'cards') {
+  return useState<View>({ kind: initialKind })
 }
 
 // This is a breakdown of the rows on the current page. Reuse the chart's
@@ -212,11 +94,17 @@ export function ConnectorItemViews({ items, service, children, selection, inTime
   const [picked, setPicked] = useState<Dimension | null>(null)
   const field = picked && fields.includes(picked) ? picked : fields[0]
   const photos = useResultPhotos(items)
+  const scanSummary = useId()
   const multiple = items.length > 1
+  const scannable = isScannableList(items)
   // A refresh can leave just one unrelated result. Keep an active
   // filter visible and removable even when the view picker disappears.
   const table = view.kind === 'table' && (multiple || !!view.filter)
-  const mode = !multiple || (view.kind === 'chart' && !field) ? 'cards' : view.kind
+  const mode: ItemViewKind = !multiple
+    ? 'cards'
+    : view.kind === 'chart' && !field ? 'cards'
+    : view.kind === 'scan' && !scannable ? 'cards'
+    : view.kind
   // The clicked group disappears when the table replaces it. Transfer focus
   // only on that interaction, never on a refresh restoring a saved filter.
   const toolbar = useRef<HTMLDivElement>(null)
@@ -231,32 +119,62 @@ export function ConnectorItemViews({ items, service, children, selection, inTime
     enteringTable.current = false
     clearRef.current?.focus()
   }, [view])
-  const clear = () => {
-    // The picker disappears if a refresh leaves a single item. Its named
-    // result region stays mounted when returning to that item's card.
+  const focusActiveControl = () => {
     const target = toolbar.current?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')
       ?? clearRef.current?.closest<HTMLElement>('.connector-results')
     target?.focus()
+  }
+  const clearTable = () => {
+    focusActiveControl()
     setView({ kind: 'table' })
   }
+  const clearScan = () => {
+    focusActiveControl()
+    setView({ kind: 'scan' })
+  }
+  const toggleScanStatus = (status: string) => {
+    setView(current => current.kind === 'scan'
+      && current.filter?.field === 'status' && current.filter.value === status
+      ? { kind: 'scan' }
+      : { kind: 'scan', filter: { field: 'status', value: status } })
+  }
+  const scanFilter = view.kind === 'scan' ? view.filter : undefined
+  const scanItems = scanFilter ? filterByGroup(items, scanFilter) : items
   const controls = multiple || !!photos.button
   const hasStatus = fields.includes('status') || fields.includes('level')
+  const options = [
+    ...(scannable ? [scanChoice] : []),
+    cardsChoice,
+    tableChoice,
+    ...(field ? [chartChoice] : []),
+  ]
   return html`<${CurrentPhotos.Provider} value=${photos.value}>
     ${controls && html`<div className="connector-controls" ref=${toolbar}>
       ${multiple && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
       ${photos.button}
       ${multiple && html`<${SegmentedControl} ariaLabel="결과 보기" value=${mode}
-        options=${field ? [cardsChoice, tableChoice, chartChoice] : [cardsChoice, tableChoice]}
-        onChange=${(kind: View['kind']) => setView({ kind })} />`}
+        options=${options}
+        onChange=${(kind: ItemViewKind) => setView({ kind })} />`}
     </div>`}
-    ${inTimeline && multiple && mode === 'cards' && hasStatus && html`
+    ${inTimeline && multiple && (mode === 'cards' || mode === 'scan') && hasStatus && html`
       <${StatusBreakdown} items=${items} service=${service} inspect=${inspect} />
+    `}
+    ${!table && mode === 'scan' && html`
+      ${scanFilter && html`
+        <div className="connector-controls cr-scan-filter">
+          <span id=${scanSummary}>${columnNames[scanFilter.field]} · <bdi>${groupName(scanFilter.value)}</bdi> · ${scanItems.length}건</span>
+          <button type="button" className="btn-ghost" ref=${clearRef} aria-describedby=${scanSummary} onClick=${clearScan}>필터 해제</button>
+        </div>
+      `}
+      <${ScanList} items=${scanItems} service=${service}
+        activeStatus=${scanFilter?.field === 'status' ? scanFilter.value : undefined}
+        onToggleStatus=${toggleScanStatus} />
     `}
     ${!table && mode === 'cards' && children}
     ${table && html`
-      <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${clear} clearRef=${clearRef} />
+      <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${clearTable} clearRef=${clearRef} />
     `}
-    ${mode === 'chart' && field && html`
+    ${!table && mode === 'chart' && field && html`
       <div className="connector-summary">
         <div className="connector-controls">
           <label>집계 기준

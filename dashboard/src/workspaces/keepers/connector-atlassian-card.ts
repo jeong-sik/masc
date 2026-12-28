@@ -1,24 +1,43 @@
 import { useState } from 'react'
 import {
   Flag, Bookmark, BookOpen, Bug, Calendar, CheckSquare, ChevronRight, ChevronUp,
-  ExternalLink, Eye, FileText, Link2, MessageSquare, Tag,
+  ExternalLink, Eye, FileText, Link2, MessageSquare, Sparkles, Tag,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { columnNames, type ConnectorComment, type ConnectorItem, type Dimension } from './connector-model'
 import { AtlassianBody } from './connector-atlassian-body'
-import { ConnectorByline, ConnectorFiles } from './connector-people'
+import { bylines, ConnectorByline, ConnectorFiles } from './connector-people'
+import { statusVisual } from './connector-scan-status'
 import './connector-atlassian.css'
+
+export type IssueTypeTone = 'bug' | 'story' | 'task' | 'default'
+
+export function issueTypeTone(type?: string): IssueTypeTone {
+  switch (type?.trim().toLowerCase()) {
+    case 'bug': case '버그': case 'defect': case '결함': case 'incident': case '장애':
+      return 'bug'
+    case 'story': case '스토리': case 'feature': case '기능': case 'epic': case '에픽':
+      return 'story'
+    case 'task': case '작업': case 'sub-task': case 'subtask': case '하위 작업':
+      return 'task'
+    default:
+      return 'default'
+  }
+}
+
+export function issueTypeIcon(tone: IssueTypeTone) {
+  switch (tone) {
+    case 'bug': return Bug
+    case 'story': return Bookmark
+    case 'task': return CheckSquare
+    case 'default': return Sparkles
+  }
+}
 
 function symbol(item: ConnectorItem) {
   switch (item.kind) {
     case 'page': return FileText
-    case 'issue': {
-      switch (item.metadata.type?.toLowerCase()) {
-        case 'bug': case '버그': return Bug
-        case 'story': case '스토리': return Bookmark
-        default: return CheckSquare
-      }
-    }
+    case 'issue': return issueTypeIcon(issueTypeTone(item.metadata.type))
     default: return Link2
   }
 }
@@ -45,7 +64,7 @@ function Comment({ comment, item }: { readonly comment: ConnectorComment; readon
   </div>`
 }
 
-function JiraThread({ item }: { readonly item: ConnectorItem }) {
+export function JiraThread({ item }: { readonly item: ConnectorItem }) {
   const comments = item.comments
   if (!comments?.length) return null
   const total = item.metadata.comments
@@ -57,7 +76,7 @@ function JiraThread({ item }: { readonly item: ConnectorItem }) {
   </section>`
 }
 
-function Details({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
+export function AtlassianDetails({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
   const fallback = item.excerpt && html`
     ${item.textLabel && html`<small>${item.textLabel}</small>`}
     <p dir="auto">${item.excerpt}</p>`
@@ -66,7 +85,7 @@ function Details({ item, fields }: { readonly item: ConnectorItem; readonly fiel
       label=${item.kind === 'page' ? '문서 본문' : '설명'}>${fallback}<//>` : fallback}
     <dl>
       ${fields.map(key => html`
-        <div key=${key}><dt>${columnNames[key]}</dt><dd><bdi>${item.metadata[key]}</bdi></dd></div>`)}
+        <div key=${key}><dt>${columnNames[key]}</dt><dd>${bylines(item, key) ?? html`<bdi>${item.metadata[key]}</bdi>`}</dd></div>`)}
     </dl>
     <${JiraThread} item=${item} />
   </div>`
@@ -80,6 +99,8 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
   const { project, space, type, status, priority, updated, due, comments, views, version } = item.metadata
   const app = item.kind === 'page' ? 'Confluence' : item.kind === 'issue' ? 'Jira' : 'Atlassian'
   const Symbol = symbol(item)
+  const issueTone = item.kind === 'issue' ? issueTypeTone(type) : undefined
+  const statusInfo = status ? statusVisual(item) : null
   const context = item.kind === 'page' ? space : type
   const path = [project, item.parentTitle].filter(value => value && value !== context)
   const site = item.href && new URL(item.href).hostname
@@ -92,12 +113,16 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
     <li className="ca-row" data-kind=${item.kind} data-open=${open}>
       <div className="ca-content">
         <div className="ca-head">
-          <span className="ca-symbol" aria-hidden="true">${item.titleEmoji ?? html`<${Symbol} size=${17} />`}</span>
+          <span className="ca-symbol" data-issue-type=${issueTone} aria-hidden="true">${item.titleEmoji ?? html`<${Symbol} size=${17} />`}</span>
           <div className="ca-path">
             <strong>${context ?? app}</strong>
             ${path.map((value, i) => html`<span key=${i}><${ChevronRight} size=${13} aria-hidden="true" /><bdi>${value}</bdi></span>`)}
           </div>
-          ${status && html`<span className="ca-status" data-category=${item.statusCategory}>${status}</span>`}
+          ${status && statusInfo && html`
+            <span className="ca-status" data-category=${statusInfo.category}>
+              <${statusInfo.icon} size=${13} aria-hidden="true" />
+              <span>${status}</span>
+            </span>`}
         </div>
         <div className="ca-title">
           ${item.href ? html`<a href=${item.href} aria-label=${item.title} title=${item.href}
@@ -124,7 +149,7 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
             ${comments && html`<span title="댓글"><${MessageSquare} size=${14} aria-hidden="true" />${comments}</span>`}
           `}
         </div>
-        ${open && html`<${Details} item=${item} fields=${fields} />`}
+        ${open && html`<${AtlassianDetails} item=${item} fields=${fields} />`}
       </div>
       ${count > 0 && html`<${ConnectorFiles} files=${open ? item.files : item.files!.slice(0, 3)} />`}
       ${(site || !!hasDetails || count > 3) && html`<div className="ca-foot">

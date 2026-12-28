@@ -67,7 +67,7 @@ function SubjectKind({ items, span, now, nameOf, onOpen }: {
       <ul>
         ${shown.map(({ key, subject, latest, turns }, index) => html`<li key=${key}>
           <button type="button" ref=${index === SUBJECTS_IN_KIND ? goOnFrom : undefined} onClick=${() => onOpen(key)}>
-            <span>${subject.reference}</span>
+            <span className="cf-subject-ref">${subject.reference}</span>
             <${Strip} turns=${turns} ...${span} />
             <small>${postTime(latest.closedAt, now)} · 글 ${turns.length}개 · ${keeperNames(turns, nameOf)}</small>
           </button>

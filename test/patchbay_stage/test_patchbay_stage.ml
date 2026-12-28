@@ -762,8 +762,8 @@ let test_payload_ref_kinds_and_cable_validation () =
     "addon action_completed forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
     (List.length (FC.produced_ref_kinds (FC.Out_addon_action_completed "pub")));
   Alcotest.(check (list string))
-    "task_submitted produces task + goal (#57826 parity)"
-    [ "task"; "goal" ]
+    "task_submitted produces verification + task + goal"
+    [ "verification"; "task"; "goal" ]
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_task_submitted));
   Alcotest.(check (list string))

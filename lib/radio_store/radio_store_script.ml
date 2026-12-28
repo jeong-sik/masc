@@ -438,9 +438,15 @@ let line_of_the_author kept =
     | Copy.Presents _ | Copy.Reads _ -> "script" in
   Text.port line kept.script.sc_author
 
+let review_lines ~outputs ~role who =
+  let+ returns = Text.port role who in
+  List.mem the_desk outputs && List.mem returns outputs
+
 let wired ~outputs host =
-  let+ returns = Text.port "script" host in
-  List.is_empty outputs || (List.mem the_desk outputs && List.mem returns outputs)
+  let+ present = review_lines ~outputs ~role:"script" host in
+  List.is_empty outputs || present
+
+let guest_wired ~outputs guest = review_lines ~outputs ~role:"panel" guest
 
 let tell_the_author db kept ~queued ~at =
   let kind = if queued then Radio_signals_laws.Script_queued else Radio_signals_laws.Script_changes in

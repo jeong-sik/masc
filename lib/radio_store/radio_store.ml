@@ -56,6 +56,7 @@ module Script_submission = Radio_store_script_submission
 module Speech = Radio_store_speech
 module Review_turns = Radio_store_review_turns
 module Invitation = Radio_store_invitation
+module Guest_reply = Radio_store_guest_reply
 module Absence = Radio_store_absence
 module Expiry = Radio_store_expiry
 module Reserve = Radio_store_reserve

@@ -20,7 +20,7 @@ let request args =
   let parse fields =
     let* () = Fields.only [ "ask_id"; "reason" ] fields in
     let* id = Fields.need Fields.as_token "ask_id" fields in
-    let+ reason = Fields.may reason "reason" fields in
+    let+ reason = Radio_store_script_form.optional reason fields "reason" in
     { id; reason = Option.value ~default:"withdrawn" reason } in
   match Fields.as_object parse "radio_panel_withdraw" args with
   | Ok form -> Ok form

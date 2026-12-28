@@ -280,3 +280,16 @@ val retract : bool -> bool -> bool -> state -> retraction
 val cancel_question : piece -> bool
 
 val retire_answer : status -> status option
+
+val consent_for : bool -> bool -> bool -> bool -> bool
+
+type guest_path =
+| Reject_reply
+| File_reply
+| Record_reply
+
+val guest_route : bool -> bool -> bool -> guest_path
+
+val guest_options : bool -> bool -> bool -> bool -> bool -> bool -> bool
+
+val shared_reply : bool -> bool -> bool

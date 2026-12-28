@@ -149,7 +149,7 @@ let work t id =
     let+ article = Metadata.decode (link rows) in
     Some { people; article }
 
-type album = { title : string; year : int }
+type album = Credits.album = { title : string; year : int }
 
 let studio fields =
   let* kind = Fields.may Fields.as_text "primary-type" fields in

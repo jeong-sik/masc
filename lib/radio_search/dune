@@ -15,7 +15,9 @@
   base64
   eio
   masc.addon_records
+  masc.markup_document
   masc.otoml_strings
+  masc.radio_articles_laws
   masc.radio_asks_laws
   masc.radio_catalog_laws
   masc.radio_credits_laws

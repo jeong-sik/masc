@@ -17,11 +17,32 @@ let nullable read key = function
 
 let entity key value = Result.bind (Fields.as_text key value) Notes.entity
 
+type section = { heading : string; body : string; whole : bool }
+type article = {
+  title : string;
+  language : string;
+  source : string;
+  licence : string;
+  sections : section list;
+  omitted : string list;
+}
+
+type album = { title : string; year : int }
+
+let article_json (value : article) =
+  let section (part : section) =
+    `Assoc [ "heading", text part.heading; "text", text part.body; "whole", `Bool part.whole ] in
+  `Assoc [ "title", text value.title; "language", text value.language; "source", text value.source;
+           "licence", text value.licence; "sections", `List (List.map section value.sections);
+           "left_out", `List (List.map text value.omitted) ]
+
+let album_json value = `Assoc [ "title", text value.title; "year", `Int value.year ]
+
 let section fields =
   let* heading = words "heading" fields in
   let* body = words "text" fields in
   let+ whole = Fields.need Fields.as_choice "whole" fields in
-  `Assoc [ "heading", text heading; "text", text body; "whole", `Bool whole ]
+  { heading; body; whole }
 
 let article fields =
   let* title = words "title" fields in
@@ -30,13 +51,12 @@ let article fields =
   let* licence = words "licence" fields in
   let* sections = Fields.need (Fields.as_list (Fields.as_object section)) "sections" fields in
   let+ omitted = texts "left_out" fields in
-  `Assoc [ "title", text title; "language", text language; "source", text source; "licence", text licence;
-           "sections", `List sections; "left_out", `List (List.map text omitted) ]
+  article_json { title; language; source; licence; sections; omitted }
 
 let album fields =
   let* title = words "title" fields in
   let+ year = Fields.need Fields.as_whole "year" fields in
-  `Assoc [ "title", text title; "year", `Int year ]
+  album_json { title; year }
 
 let optional_article = Fields.need (nullable (Fields.as_object article)) "article"
 

@@ -42,7 +42,7 @@ export interface SignalWave {
   readonly hops: readonly SignalHop[]
   readonly reachedJacks: readonly string[]
   readonly reachedModules: readonly string[]
-  readonly blockedUtilities: readonly string[]
+  readonly stoppedUtilities: ReadonlyMap<string, PatchbayGateState>
   readonly cycleEdgesDetected: readonly string[]
   readonly totalDurationMs: number
 }
@@ -50,6 +50,8 @@ export interface SignalWave {
 export interface TraceSignalOptions {
   readonly waveId?: number
   readonly gateContext?: GateEvalContext
+  /** Presets and lessons can show the shape of a route through unassigned inputs. */
+  readonly assumeUnknown?: boolean
   /** Continue simulated wave out of reached async modules (`group:`, `keeper:`, `addon:`). */
   readonly crossAsyncBoundaries?: boolean
   /** Out jacks the server says nothing rings: a wave does not leave a module through them. */
@@ -63,13 +65,20 @@ interface QueueNode {
   readonly hopIndex: number
 }
 
+export function previewGateState(raw: string | null, context?: GateEvalContext): PatchbayGateState {
+  return raw?.trim() && context ? evaluateGateState(raw, { ...context, approvalClear: 'dynamic' }) : 'open'
+}
+
+function gateStopsWave(state: PatchbayGateState, assumeUnknown: boolean | undefined): boolean {
+  return state === 'closed' || (state === 'dynamic' && !assumeUnknown)
+}
+
 function downstreamCablesFromTarget(
   toJack: string,
   cables: readonly PatchbayCable[],
   utilById: ReadonlyMap<string, PatchbayUtility>,
-  gateContext: GateEvalContext | undefined,
-  crossAsyncBoundaries: boolean,
-  blockedUtilities: Set<string>,
+  options: TraceSignalOptions,
+  stoppedUtilities: Map<string, PatchbayGateState>,
 ): readonly PatchbayCable[] {
   const parsed = parseInJack(toJack)
   if (parsed === null) return []
@@ -83,10 +92,10 @@ function downstreamCablesFromTarget(
     })
 
     if (util.kind === 'GATE') {
-      if (util.gate && gateContext) {
-        const state = evaluateGateState(util.gate, gateContext)
-        if (state === 'closed') blockedUtilities.add(util.id)
-        if (state !== 'open') return []
+      const state = previewGateState(util.gate, options.gateContext)
+      if (gateStopsWave(state, options.assumeUnknown)) {
+        stoppedUtilities.set(util.id, state)
+        return []
       }
       return leavingBy('utility_fire')
     }
@@ -99,7 +108,7 @@ function downstreamCablesFromTarget(
     return leavingBy('switch_branch')
   }
 
-  if (!crossAsyncBoundaries) return []
+  if (options.crossAsyncBoundaries === false) return []
   // A reply leaves the channel turn, and a tool call runs inside its turn: neither starts another one.
   if (parsed.port.kind === 'connector_reply' || parsed.port.kind === 'tool_run') return []
   // A connector turn also emits ordinary turn events. Only messages from the channel can open one, and only someone's
@@ -126,16 +135,14 @@ function runWave(
   const waveId = options.waveId ?? 1
   const staggerMs = options.staggerMs ?? PULSE_HOP_STAGGER_MS
   const durationMs = options.durationMs ?? PULSE_HOP_DURATION_MS
-  const crossAsyncBoundaries = options.crossAsyncBoundaries ?? true
   const silentJacks = options.silentJacks ?? new Set<string>()
-  const gateContext: GateEvalContext | undefined = options.gateContext && { ...options.gateContext, approvalClear: 'dynamic' }
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
   const visitedCables = new Set<string>()
   const cycleEdges = new Set<string>()
   const reachedJacks = new Set<string>([originJack])
   const reachedModules = new Set<string>()
-  const blockedUtilities = new Set<string>()
+  const stoppedUtilities = new Map<string, PatchbayGateState>()
   const originParsed = parseOutJack(originJack)
   if (originParsed !== null) {
     reachedModules.add(moduleAddrKey(originParsed.owner))
@@ -158,7 +165,7 @@ function runWave(
     const { cable, hopIndex } = current
     const parsedTo = parseInJack(cable.toJack)
     const targetModule = parsedTo !== null ? moduleAddrKey(parsedTo.target) : null
-    const gateState = cable.gate?.trim() && gateContext ? evaluateGateState(cable.gate, gateContext) : 'open'
+    const gateState = previewGateState(cable.gate, options.gateContext)
 
     const delayMs = hopIndex * staggerMs
     const kind = classifyCableSignal(cable, utilities)
@@ -177,7 +184,7 @@ function runWave(
     if (endMs > maxEndMs) maxEndMs = endMs
     reachedJacks.add(cable.fromJack)
 
-    if (gateState !== 'open') continue
+    if (gateStopsWave(gateState, options.assumeUnknown)) continue
 
     reachedJacks.add(cable.toJack)
     if (targetModule !== null) reachedModules.add(targetModule)
@@ -186,9 +193,8 @@ function runWave(
       cable.toJack,
       cables,
       utilById,
-      gateContext,
-      crossAsyncBoundaries,
-      blockedUtilities,
+      options,
+      stoppedUtilities,
     )
     for (const next of nextCables) {
       if (silentJacks.has(next.fromJack)) continue
@@ -207,7 +213,7 @@ function runWave(
     hops,
     reachedJacks: [...reachedJacks],
     reachedModules: [...reachedModules],
-    blockedUtilities: [...blockedUtilities],
+    stoppedUtilities,
     cycleEdgesDetected: [...cycleEdges],
     totalDurationMs: hops.length === 0 ? 360 : maxEndMs + 180,
   }
@@ -243,7 +249,7 @@ export function traceCablePulse(
       hops: [],
       reachedJacks: [],
       reachedModules: [],
-      blockedUtilities: [],
+      stoppedUtilities: new Map(),
       cycleEdgesDetected: [],
       totalDurationMs: 0,
     }

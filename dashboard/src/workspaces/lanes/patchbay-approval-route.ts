@@ -347,6 +347,9 @@ export function PatchbayApprovalRoute(props: Props) {
           ${viewing === 'gate' && html`
             <p>${gateExplanation(route)}</p>
             ${judge && html`<p>도구 호출이 규칙에 해당하면 요청자와 출처를 확인합니다. 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>`}
+            ${props.isAdmin && route.kind === 'failed' && html`
+              <a href=${`#${ROUTE.workInbox}`}>승인 방식 열기</a>
+            `}
           `}
           ${viewing === 'judge' && judge && html`
             <p>요청자와 출처에 따라 Gate가 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>

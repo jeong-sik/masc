@@ -319,6 +319,7 @@ export async function mountListening(
   first: PatchbaySnapshot,
   next: { current: PatchbaySnapshot },
   onShownPatchChange?: (patchId: string | null) => void,
+  extraTransport?: Partial<PatchbayTransport>,
 ) {
   const frameListeners = new Set<ObserverListener>()
   const reconnectListeners = new Set<() => void>()
@@ -343,6 +344,7 @@ export async function mountListening(
       reads += 1
       return ok(reads === 1 ? first : next.current)
     }),
+    ...extraTransport,
   }
   await act(async () => {
     render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, onShownPatchChange }), { container })

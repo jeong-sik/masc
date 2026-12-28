@@ -74,6 +74,38 @@ describe('the signals of a saved cable', () => {
     expect(within(rack.getByTestId('patchbay-cable-strip')).getByTestId('pb-cable-gate-kind')).toHaveProperty('disabled', false)
   })
 
+  it('preserves focus and a closed passage log when a background read recovers', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
+      .mockResolvedValue(ok({ kind: 'lines', total: 0, waiting: null, unreadQueues: [], newest: [] }))
+    const { transport, send } = await mountListening(snapshot, { current: snapshot }, undefined, { cablePassages: read })
+    const rack = within(container)
+    await startEditing(container)
+    const trace = rack.getByRole('button', { name: '신호 추적' })
+    await act(async () => { fireEvent.click(trace) })
+    const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
+    expect(document.activeElement).toBe(picker)
+    const id = snapshot.patches[0]!.cables[0]!.id
+    await act(async () => { fireEvent.change(picker, { target: { value: id } }) })
+    await waitFor(() => expect(rack.getByTestId('pb-cable-passages').textContent).toContain(CABLE_PASSAGES_TEXT.none))
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-cable-passages-btn')) })
+    const gate = rack.getByTestId('pb-cable-gate-kind')
+    gate.focus()
+
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(
+      err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true }))
+    await send(patchbayChanged())
+    await waitFor(() => expect(rack.getByTestId('patchbay-error').textContent).toContain('offline'))
+    await send(patchbayChanged())
+    await waitFor(() => expect(rack.queryByTestId('patchbay-error')).toBeNull())
+
+    expect(trace.getAttribute('aria-expanded')).toBe('true')
+    expect(picker).toHaveProperty('value', id)
+    expect(document.activeElement).toBe(gate)
+    expect(rack.queryByTestId('pb-cable-passages')).toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('lights a cable from the turn that took its row until a read says the turn ended', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!

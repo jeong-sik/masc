@@ -135,6 +135,9 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     await retry.waitFor()
     assert.equal(await trigger.count(), 0)
     assert.ok(await retry.evaluate(el => el.getBoundingClientRect().height >= parseFloat(getComputedStyle(el).getPropertyValue('--mobile-touch-target-min'))))
+    await surface.getByRole('button', { name: /승인 Gate/ }).tap()
+    assert.equal(await surface.getByRole('link', { name: '승인 방식 열기' }).getAttribute('href'), '#/work/inbox')
+    await surface.getByRole('button', { name: '승인 경로 상세 닫기' }).tap()
     invalidMode = false
     await retry.tap()
   }
@@ -231,4 +234,9 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await cable.locator('[data-result="blocked"]').waitFor()
   await reveal(cable)
   await capture(page, size + '-guided-cable-blocked')
+  await cable.getByTestId('pb-cable-gate-kind').selectOption('always_open')
+  await cable.getByTestId('pb-cable-pulse').click()
+  await cable.locator('[data-result="open"]').waitFor()
+  await reveal(cable)
+  await capture(page, size + '-guided-cable-open')
 }

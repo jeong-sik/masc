@@ -81,7 +81,6 @@ import {
   type PanelMemberKind,
   type PatchbayAddonPort,
   type PatchbayCable,
-  type FlowSummaryChip,
   type PatchbayGroup,
   type PatchbayJudge,
   type PatchbayPatch,
@@ -247,6 +246,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [guideAt, setGuideAt] = useState<string | null>(null)
   const [traceAt, setTraceAt] = useState<string | null>(null)
   const tracePickerRef = useRef<HTMLSelectElement>(null)
+  const focusTracePicker = useRef(false)
   const inspectorFocus = useRef<string | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
@@ -298,7 +298,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     hasPendingRule: canEditRules && ruleEntry.pending !== undefined,
   })
   const view = useShelfView()
-  const focus = useCableFocus([epoch, draft?.id, presetId, walkthroughId, rackView].join('|'))
+  // Picks from the wizard can arrive after a write. Read the current trace
+  // scope even when the picker was invoked by an older render.
+  const cablePickPolicy = useRef<(id: string) => void>(() => {})
+  const onPickCable = useCallback((id: string) => cablePickPolicy.current(id), [])
+  const focus = useCableFocus([epoch, draftId, presetId, walkthroughId, rackView].join('|'), onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
@@ -418,11 +422,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const deckScene = sceneOf(draftId)
   const offersGuide = onLivePatch && (draft === null ? canBeginCable : !rights.readOnly)
   const guiding = offersGuide && guideAt === deckScene && rackView === 'shelf' && canBeginCable
-  const offersTrace = onLivePatch && loadError === null && wiring.savedCables.length > 0 && transport.cablePassages !== undefined
+  const offersTrace = onLivePatch && wiring.savedCables.length > 0 && transport.cablePassages !== undefined
   const tracing = offersTrace && traceAt === deckScene
   if (guideAt !== null && guideAt !== deckScene) setGuideAt(null)
-  if (traceAt !== null && traceAt !== deckScene) setTraceAt(null)
-  useLayoutEffect(() => { if (tracing) tracePickerRef.current?.focus({ preventScroll: true }) }, [tracing])
+  if (traceAt !== null && (!offersTrace || traceAt !== deckScene)) setTraceAt(null)
+  useLayoutEffect(() => {
+    if (tracing && focusTracePicker.current) {
+      focusTracePicker.current = false
+      tracePickerRef.current?.focus({ preventScroll: true })
+    }
+  }, [tracing])
   const renameLocked = rights.readOnly || saving || preset !== null || inWalkthrough
   // What a walk may hold, when this caller may write one: only an operator saves a patch that declares a walk.
   // Null leaves every walk as a card that shows what it declares.
@@ -592,7 +601,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onRefused: setNotice,
     onConnected: (patchId) => {
       if (guiding) setGuideAt(sceneOf(patchId))
-      if (tracing) setTraceAt(null)
     },
   })
   const wizard = useWizardWiring({
@@ -838,7 +846,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       groupNameById,
       utilById,
       gateChoices: rights.shapeLocked ? null : gateChoices,
-      blocked: preview.blockedUtilities,
+      stopped: preview.stoppedUtilities,
       onGate: modules.setControlGate,
       onRemove: modules.removeControl,
     },
@@ -937,13 +945,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const selected = outsideTrace ? null : highlight.selectedCable
   // An explicit selection of a draft wire opens its editor. A scope change by
   // itself only closes the now-hidden record and cancels the read.
-  const leaveTraceFor = (id: string) => {
-    if (tracing && !traceChoices.some(cable => cable.id === id)) setTraceAt(null)
-  }
+  useLayoutEffect(() => {
+    cablePickPolicy.current = (id) => {
+      if (tracing && !traceChoices.some(cable => cable.id === id)) setTraceAt(null)
+    }
+  }, [tracing, traceChoices])
   const toggleRackCable = (id: string) => {
-    leaveTraceFor(id)
     menu.close()
     focus.disarm()
+    inspectorFocus.current = onLivePatch && id !== selectedCableId ? id : null
     focus.toggleCable(id)
   }
   const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
@@ -1199,10 +1209,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
         status=${statusInput}
         nowSec=${nowSec}
         focus=${focus}
-        onPinFlow=${(flow: FlowSummaryChip) => {
-          leaveTraceFor(flow.primaryCableId)
-          focus.pinFlow(flow.id, flow.primaryCableId)
-        }}
         showsAll=${showAllFlows}
         onShowAll=${setShowAllFlows}
         record=${inspectedCable !== null ? formatCableRecordKo(inspectedCable, nowSec) : null}
@@ -1339,6 +1345,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           selectCable(null)
                         } else if (!forms.keepBeforeMove({ keepsRule: true })) {
                           closeGuide()
+                          focusTracePicker.current = true
                           setTraceAt(deckScene)
                         }
                       }}>신호 추적</button>
@@ -1351,9 +1358,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
             ${guiding && html`
               <${WiringGuide}
                 source=${armedOutJack === null ? null : shortJackLabel(armedOutJack, groupNameById, utilById)}
+                receiver=${focus.hoveredInJack === null ? null : shortJackLabel(focus.hoveredInJack, groupNameById, utilById)}
                 cable=${selected}
                 onFocusJack=${focusGuideJack}
                 onInspect=${() => cableInspectorRef.current?.focus()}
+                onDrop=${dropCable}
                 onDismiss=${closeGuide}
               />
             `}
@@ -1539,12 +1548,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 wiring=${{
                   cables: visibleCables,
                   state: dirty || preset !== null ? 'draft' : draft.enabled ? 'enabled' : 'off',
-                  inspect: (id: string) => {
-                    leaveTraceFor(id)
-                    if (rackView === 'diagram') showRackView('shelf')
-                    dropCable()
-                    selectCable(id)
-                  },
+                  inspect: showCableInspector,
                 }}
                 editable=${isAdmin && !rights.shapeLocked && !owned}
                 onChange=${(judges: readonly PatchbayJudge[]) =>

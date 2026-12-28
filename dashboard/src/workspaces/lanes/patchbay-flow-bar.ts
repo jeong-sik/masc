@@ -66,7 +66,6 @@ export interface FlowBarProps {
   readonly status: PatchStatusInput | null
   readonly nowSec: number
   readonly focus: CableFocus
-  readonly onPinFlow: (flow: FlowSummaryChip) => void
   readonly showsAll: boolean
   readonly onShowAll: (all: boolean) => void
   /** The record of the cable the reader points at. */
@@ -127,7 +126,7 @@ export function FlowBar(props: FlowBarProps) {
                   onMouseLeave=${() => focus.leaveFlow(chip.id)}
                   onClick=${() => {
                     if (isPinned) focus.selectCable(null)
-                    else props.onPinFlow(chip)
+                    else focus.pinFlow(chip.id, chip.primaryCableId)
                   }}
                 >
                   <span className="pb-flow-num">${circledIndex(chip.index)}</span>

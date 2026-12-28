@@ -13,6 +13,7 @@ import {
   type GateEvalContext,
   type PatchbayAddonPort,
   type PatchbayCable,
+  type PatchbayGateState,
   type PatchbayGroup,
   type PatchbaySnapshot,
   type PatchbayUtility,
@@ -129,7 +130,7 @@ export interface ControlShelf {
   /** What the gate builder offers; null while the patch's shape cannot change. */
   readonly gateChoices: GateBuilderContext | null
   /** The controls the last preview's signal stopped at. */
-  readonly blocked: ReadonlySet<string>
+  readonly stopped: ReadonlyMap<string, PatchbayGateState>
   readonly onGate: (utilityId: string, next: string | null) => void
   readonly onRemove: (utilityId: string) => void
 }
@@ -289,7 +290,7 @@ function ControlZone(props: TopShelfProps) {
                 look=${lookOf(props, utilityKey(util.id))}
                 jacks=${jacks}
                 pulsed=${props.reached.has(utilityKey(util.id))}
-                blocked=${controls.blocked.has(util.id)}
+                stopped=${controls.stopped.get(util.id)}
                 cables=${cables}
                 gateContext=${controls.gateContext}
                 groupNameById=${controls.groupNameById}

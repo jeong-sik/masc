@@ -38,6 +38,9 @@ describe('plugging cables on the rack', () => {
     const click = async (element: Element) => { await act(async () => { fireEvent.click(element) }) }
     await click(rack.getByRole('button', { name: '한 가닥 잇기' }))
     await click(jackEl(OUT_JACK)!)
+    await click(rack.getByRole('button', { name: '케이블 내려놓기' }))
+    expect(chassisEl().dataset.patching).toBe('false')
+    await click(jackEl(OUT_JACK)!)
     await click(jackEl(IN_JACK)!)
     const guide = rack.getByRole('region', { name: '한 가닥 잇기' })
     await click(within(guide).getByRole('button', { name: '조건과 미리보기 열기' }))
@@ -65,6 +68,22 @@ describe('plugging cables on the rack', () => {
     expect(parseToml(toml)).toMatchObject({
       patch: { enabled: false }, cables: [{ from: OUT_JACK, to: IN_JACK }],
     })
+  })
+
+  it('marks where the live rack preview stops for an approval-dependent Gate', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
+    await mountRack({ ...snapshot, patches: [{ ...patch, utilities: patch.utilities.map(util =>
+      util.id === 'review-gate' ? { ...util, gate: 'approval_clear' } : util) }] })
+    const rack = within(container)
+    const gate = rack.getByTestId('pb-mod-util-review-gate')
+    await act(async () => {
+      fireEvent.click(jackEl('group:builders.out.task_submitted')!, { shiftKey: true })
+    })
+    expect(gate.dataset.blocked).toBe('true')
+    expect(gate.textContent).toContain('실제 사건에서 확인')
+    expect(rack.getByTestId('patchbay-cable-submit-to-gate').dataset.pulsing).toBe('true')
+    expect(rack.getByTestId('patchbay-cable-gate-to-review').dataset.pulsing).toBe('false')
   })
 
   it('connects two jacks when a cable is dragged out of 내보냄 and released over 받음', async () => {

@@ -7,6 +7,7 @@ import {
   cableSignature,
   type GateEvalContext,
   type PatchbayCable,
+  type PatchbayGateState,
   type PatchbayPatch,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
@@ -17,7 +18,8 @@ import type { WalkthroughProgress, WalkthroughPulseRequest } from './patchbay-wa
 export interface SignalPreview {
   /** The wave on the rack now. Null once a cable it runs along is gone. */
   readonly wave: SignalWave | null
-  readonly blockedUtilities: ReadonlySet<string>
+  readonly stoppedUtilities: ReadonlyMap<string, PatchbayGateState>
+  readonly assumeUnknown: boolean
   /** Stable while the patch and the scene stay. */
   readonly play: (wave: SignalWave, patchId?: string | null) => void
   readonly nextWaveId: () => number
@@ -28,6 +30,8 @@ export interface SignalPreview {
     readonly utilities: readonly PatchbayUtility[]
   }, gateContext: GateEvalContext) => void
 }
+
+const NO_STOPS: ReadonlyMap<string, PatchbayGateState> = new Map()
 
 export function useSignalPreview(input: {
   /** What a wave belongs to: a change of any of it ends the wave. */
@@ -40,6 +44,7 @@ export function useSignalPreview(input: {
   readonly mountedRef: RefObject<boolean>
 }): SignalPreview {
   const { epoch, practice, presetId, walkthroughId, patchId: shownPatchId, cables, mountedRef } = input
+  const assumeUnknown = practice !== null || presetId !== null || walkthroughId !== null
   const waveIdRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scope = useMemo(
@@ -63,7 +68,6 @@ export function useSignalPreview(input: {
   useLayoutEffect(() => {
     if (preview !== null && wave === null) setPreview(null)
   }, [preview, wave])
-  const blockedUtilities = useMemo(() => new Set(wave?.blockedUtilities ?? []), [wave])
 
   const play = useCallback((next: SignalWave, patchId: string | null = shownPatchId) => {
     setPreview({ scope, patchId, wave: next })
@@ -79,11 +83,12 @@ export function useSignalPreview(input: {
 
   return {
     wave,
-    blockedUtilities,
+    stoppedUtilities: wave?.stoppedUtilities ?? NO_STOPS,
+    assumeUnknown,
     play,
     nextWaveId,
     flash: (cable, patch, gateContext) =>
-      play(traceCablePulse(cable.id, patch.cables, patch.utilities, { waveId: nextWaveId(), gateContext }), patch.id),
+      play(traceCablePulse(cable.id, patch.cables, patch.utilities, { waveId: nextWaveId(), gateContext, assumeUnknown }), patch.id),
   }
 }
 
@@ -102,7 +107,7 @@ export function useRequestPreview(input: {
   readonly onPulsed: (cableIds: readonly string[]) => void
 }): RequestPreview {
   const { patchId, cables, utilities, gateContext, silentJacks, progress, onPulsed } = input
-  const { play, nextWaveId } = input.preview
+  const { play, nextWaveId, assumeUnknown } = input.preview
   // A preview counts only when the wave actually traversed a lesson cable. The flash
   // on connecting a new cable is separate and never completes the preview step.
   return useCallback((request, nextDraft) => {
@@ -114,7 +119,7 @@ export function useRequestPreview(input: {
       pushShellToast(SILENT_PULSE_NOTE, 'info')
       return null
     }
-    const options = { waveId: nextWaveId(), gateContext, silentJacks }
+    const options = { waveId: nextWaveId(), gateContext, silentJacks, assumeUnknown }
     const wave = request.kind === 'cable'
       ? traceCablePulse(request.cableId, lines, modules, options)
       : traceSignalFlow(source, lines, modules, options)
@@ -127,5 +132,5 @@ export function useRequestPreview(input: {
       }
     }
     return wave
-  }, [silentJacks, cables, utilities, gateContext, play, nextWaveId, progress, patchId, onPulsed])
+  }, [silentJacks, cables, utilities, gateContext, play, nextWaveId, progress, patchId, onPulsed, assumeUnknown])
 }

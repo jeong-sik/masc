@@ -4,11 +4,13 @@ import type { ChangeEvent, Ref } from 'react'
 import './patchbay-rack-workspace.css'
 
 /** The guide points to the same sockets used by click, keyboard and drag. */
-export function WiringGuide({ source, cable, onFocusJack, onInspect, onDismiss }: {
+export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, onDrop, onDismiss }: {
   readonly source: string | null
+  readonly receiver: string | null
   readonly cable: PatchbayCable | null
   readonly onFocusJack: (direction: 'out' | 'in') => void
   readonly onInspect: () => void
+  readonly onDrop: () => void
   readonly onDismiss: () => void
 }) {
   return html`
@@ -20,7 +22,7 @@ export function WiringGuide({ source, cable, onFocusJack, onInspect, onDismiss }
         </li>
         <li aria-current=${source !== null && cable === null ? 'step' : undefined}>
           <span>받음</span>
-          ${cable === null ? '연결할 수신 잭' : '받는 잭 연결됨'}
+          ${receiver ?? (cable === null ? '연결할 수신 잭' : '받는 잭 연결됨')}
         </li>
         <li aria-current=${cable !== null ? 'step' : undefined}>
           <span>통과 조건</span>
@@ -33,6 +35,7 @@ export function WiringGuide({ source, cable, onFocusJack, onInspect, onDismiss }
           : html`<button type="button" className="pb-btn" onClick=${() => onFocusJack(source === null ? 'out' : 'in')}>
               ${source === null ? '내보냄 잭으로 이동' : '연결 가능한 받음 잭으로 이동'}
             </button>`}
+        ${source !== null && html`<button type="button" className="pb-btn pb-btn--quiet" onClick=${onDrop}>케이블 내려놓기</button>`}
         <button type="button" className="pb-btn pb-btn--quiet" onClick=${onDismiss}>안내 닫기</button>
       </div>
     </div>

@@ -92,9 +92,11 @@ val make
 
 (** The body is [{"keeper_id": <name>, "runtime_id": <id>}]. A 200 JSON
     [{"keeper_id":...,"runtime_id":...,"record":"assigned"}], or ["existing"]
-    when the Keeper already has that Runtime; a 404 when the Keeper or the
-    Runtime is not the person's, and the 503 of {!make} for a zone that
-    cannot be trusted. *)
+    when the Keeper already has that Runtime. The creation form adds
+    ["if_unassigned":true] last. In that case a different Runtime already
+    connected returns 409 without replacing it. A 404 means that the Keeper
+    or the Runtime is not the person's. A zone that cannot be trusted gives
+    the 503 of {!make}. *)
 val assign : Authz_zone.t -> Authz_types.User_id.t -> body:string -> Login_routes.answer
 
 (** The body is [{"keeper_id": <name>, "readers": "owner_only"}] or

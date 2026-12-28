@@ -46,6 +46,20 @@ val assign
   -> runtime_id:Authz_types.Runtime_id.t
   -> (unit, error) result
 
+type first_assignment =
+  | Assigned_first
+  | Already_connected of Authz_types.Runtime_id.t
+
+(** Gives the Keeper its first Runtime. If the owner already assigned one,
+    returns that Runtime without appending a record. The writer checks the
+    current assignment just before the append. *)
+val assign_first
+  :  Authz_zone.t
+  -> user_id:Authz_types.User_id.t
+  -> keeper_id:Authz_types.Keeper_id.t
+  -> runtime_id:Authz_types.Runtime_id.t
+  -> (first_assignment, error) result
+
 (** Writes the record by which [user_id], the owner of [keeper_id], decides
     who besides them reads it (RFC keeper-events-reach-their-readers D6). *)
 val set_readers

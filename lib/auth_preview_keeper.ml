@@ -15,7 +15,9 @@ let make_shape =
   {|The body is {"keeper_id": "<name>"}, with "instructions": "<text>" and "activation_mode": "on_demand" or "autonomous" when you choose them.|}
 ;;
 
-let assign_shape = {|The body is {"keeper_id": "<name>", "runtime_id": "<id>"}.|}
+let assign_shape =
+  {|The body is {"keeper_id": "<name>", "runtime_id": "<id>"}. To connect a first model only, add "if_unassigned": true last.|}
+;;
 let readers_shape = {|The body is {"keeper_id": "<name>", "readers": "owner_only" or "shared_pool"}.|}
 let unknown_keeper = "No Keeper of yours has this name."
 let unknown_runtime = "No model of yours has this id."
@@ -290,12 +292,20 @@ let make zone user_id ~base_path ~body =
   Result.fold ~ok:Fun.id ~error:Fun.id answer
 ;;
 
+type assignment_request = Set_model | First_model
+
 let assign zone user_id ~body =
   let answer =
-    let* name, runtime =
+    let* name, runtime, request =
       match json_of body with
       | Some (`Assoc [ ("keeper_id", `String name); ("runtime_id", `String runtime) ]) ->
-        Ok (name, runtime)
+        Ok (name, runtime, Set_model)
+      | Some
+          (`Assoc
+             [ ("keeper_id", `String name)
+             ; ("runtime_id", `String runtime)
+             ; ("if_unassigned", `Bool true)
+             ]) -> Ok (name, runtime, First_model)
       | Some _ | None -> Error (error R.Bad_request_400 assign_shape)
     in
     let* keeper_id = keeper_id_answer name in
@@ -307,9 +317,25 @@ let assign zone user_id ~body =
         ; "record", `String record
         ]
     in
-    match keepers_of zone with
-    | Error uncertain -> Error (R.zone_uncertain uncertain)
-    | Ok keepers ->
+    let* keepers = Result.map_error R.zone_uncertain (keepers_of zone) in
+    match request with
+    | First_model ->
+      let* first =
+        Authz_keeper.assign_first zone ~user_id ~keeper_id ~runtime_id
+        |> Result.map_error failed
+      in
+      (match first with
+       | Authz_keeper.Assigned_first -> Ok (assigned "assigned")
+       | Authz_keeper.Already_connected current ->
+         if Authz_types.Runtime_id.equal current runtime_id
+         then Ok (assigned "existing")
+         else
+           Error
+             (R.json R.Conflict_409
+                [ "error", `String "Another model is already connected. Nothing was changed."
+                ; "code", `String "runtime_already_assigned"
+                ]))
+    | Set_model ->
       (match Ks.find keepers ~owner:user_id keeper_id with
        | Some
            { Ks.runtime = Some current

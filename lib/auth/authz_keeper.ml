@@ -48,17 +48,22 @@ let check (state : Authz_state.t) ~author event =
   |> Result.map (fun (_ : Authz_keeper_state.t) -> ())
 ;;
 
+let checked_draft zone ~author event =
+  let* () =
+    check (Authz_zone.snapshot zone).Authz_zone.state ~author event
+    |> Result.map_error (fun refusal -> Refused refusal)
+  in
+  let* body =
+    Authz_keeper_event.to_body event |> Result.map_error (fun error -> Body_not_built error)
+  in
+  Ok { Authz_zone.author; kind = Authz_keeper_event.record_kind event; body }
+;;
+
 let write_as zone ~author event =
-  match check (Authz_zone.snapshot zone).Authz_zone.state ~author event with
-  | Error refusal -> Error (Refused refusal)
-  | Ok () ->
-    (match Authz_keeper_event.to_body event with
-     | Error error -> Error (Body_not_built error)
-     | Ok body ->
-       let draft = { Authz_zone.author; kind = Authz_keeper_event.record_kind event; body } in
-       (match Authz_zone.commit zone draft with
-        | Ok (_ : Authz_zone.committed) -> Ok ()
-        | Error error -> Error (Commit_failed error)))
+  let* draft = checked_draft zone ~author event in
+  match Authz_zone.commit zone draft with
+  | Ok (_ : Authz_zone.committed) -> Ok ()
+  | Error error -> Error (Commit_failed error)
 ;;
 
 let write zone ~user_id event = write_as zone ~author:(author_of user_id) event
@@ -80,6 +85,28 @@ let make zone ~user_id ~keeper_id ~turn_scope ~draw ~draw_engine_name =
 
 let assign zone ~user_id ~keeper_id ~runtime_id =
   write zone ~user_id (Authz_keeper_event.Assigned { keeper_id; runtime_id })
+;;
+
+type first_assignment =
+  | Assigned_first
+  | Already_connected of Runtime_id.t
+
+let assign_first zone ~user_id ~keeper_id ~runtime_id =
+  let event = Authz_keeper_event.Assigned { keeper_id; runtime_id } in
+  let* draft = checked_draft zone ~author:(author_of user_id) event in
+  (* Another window can assign a Runtime between the reply to creation and
+     this write. Read the owner's current assignment under the writer locks. *)
+  let guard (state : Authz_state.t) ~at_ms:_ =
+    match Authz_keeper_state.find state.keepers ~owner:user_id keeper_id with
+    | None -> Error `Missing
+    | Some { runtime = Some current; _ } -> Error (`Connected current)
+    | Some { runtime = None; _ } -> Ok ()
+  in
+  match Authz_zone.commit_if zone ~guard draft with
+  | Ok (Ok (_ : Authz_zone.committed)) -> Ok Assigned_first
+  | Ok (Error (`Connected current)) -> Ok (Already_connected current)
+  | Ok (Error `Missing) -> Error (Refused (Authz_keeper_state.Not_made keeper_id))
+  | Error error -> Error (Commit_failed error)
 ;;
 
 let set_readers zone ~user_id ~keeper_id readers =

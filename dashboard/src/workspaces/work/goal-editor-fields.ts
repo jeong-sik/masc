@@ -12,15 +12,17 @@ export type GoalEditorTarget =
   | { kind: 'create'; id: string }
   | { kind: 'edit'; goal: EditableGoal }
 
-export type Draft = Omit<GoalFormFields, 'priority'> & { priority: string; dueDate: string }
+export type Draft = Omit<GoalFormFields, 'priority'> & {
+  priority: string
+  dueDate: string
+  // The selected measure can come from an earlier revision than the one
+  // that guards the next write, even after more than one conflict.
+  readonly measureSource: GoalMeasure | null
+}
 
-export function initialDraft(goal: EditableGoal | null): Draft {
-  const measure = goal?.measure
+function measureFields(measure: GoalMeasure | null) {
   return {
-    title: goal?.title ?? '',
-    procedure: goal?.procedure ?? '',
-    priority: String(goal?.priority ?? 2),
-    dueDate: goal?.dueDate ?? '',
+    measureSource: measure,
     measureKind: measure?.kind ?? 'done_when',
     condition: measure?.kind === 'done_when' ? measure.condition : '',
     noun: measure?.kind === 'count' ? measure.noun : '',
@@ -28,6 +30,16 @@ export function initialDraft(goal: EditableGoal | null): Draft {
     direction: measure?.kind === 'quantity' ? measure.direction : 'at_least',
     target: measure?.kind === 'quantity' ? String(measure.target) : '1',
     unit: measure?.kind === 'quantity' ? measure.unit : '',
+  } as const
+}
+
+export function initialDraft(goal: EditableGoal | null): Draft {
+  return {
+    title: goal?.title ?? '',
+    procedure: goal?.procedure ?? '',
+    priority: String(goal?.priority ?? 2),
+    dueDate: goal?.dueDate ?? '',
+    ...measureFields(goal?.measure ?? null),
   }
 }
 
@@ -86,8 +98,7 @@ export function compareEdits(opened: EditableGoal, draft: Draft, current: Editab
   if (!sameMeasure(opened.measure, current.measure)) {
     const conflict = !sameInputMeasure(before, draft) && !sameInputMeasure(latest, draft)
     changes.push({ label: '성공 조건', value: goalMeasureText(current.measure), conflict })
-    const { measureKind, condition, noun, total, target, unit, direction } = latest
-    const measure = { measureKind, condition, noun, total, target, unit, direction }
+    const measure = measureFields(current.measure)
     if (!conflict) Object.assign(mine, measure)
     Object.assign(theirs, measure)
   }

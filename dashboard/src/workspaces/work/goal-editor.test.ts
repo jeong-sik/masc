@@ -178,6 +178,55 @@ describe('Goal editor', () => {
     })
   })
 
+  it('adopts a new unit exactly when only the deadline was edited', async () => {
+    const editor = openEditor({ kind: 'edit', goal })
+    editor.input(/마감일/, '')
+    editor.receive({ ...goal, criterionRevision: 'rev-two', measure: { ...goal.measure, unit: ' s ' } })
+    fireEvent.click(editor.getByRole('button', { name: '내 입력을 두고 새 값 반영' }))
+    expect(editor.queryByRole('status')).toBeNull()
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, due_date: null,
+      expected_goal: { ...expected, criterion_revision: 'rev-two' },
+    })
+  })
+
+  it('keeps the complete original quantity when two revisions compete with a numeric edit', async () => {
+    const measure = { ...goal.measure, unit: ' ms ' }
+    const editor = openEditor({ kind: 'edit', goal: { ...goal, measure } })
+    editor.input('목표 수치', '2')
+    for (const [criterionRevision, unit] of [['rev-two', ' s '], ['rev-three', ' ms']] as const) {
+      editor.receive({ ...goal, criterionRevision, measure: { ...goal.measure, unit } })
+      editor.submit()
+      expect(callMcpToolViaCore).not.toHaveBeenCalled()
+      fireEvent.click(editor.getByRole('button', { name: '겹친 칸에 내 입력 유지' }))
+    }
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, measure: { ...measure, target: 2 },
+      expected_goal: { ...expected, criterion_revision: 'rev-three' },
+    })
+  })
+
+  it('uses the accepted count as the source of the next edit, including its original noun', async () => {
+    const editor = openEditor({ kind: 'edit', goal })
+    editor.input('목표 수치', '2')
+    const count = { kind: 'count', noun: ' 매장 ', total: 10 } as const
+    editor.receive({ ...goal, criterionRevision: 'rev-two', measure: count })
+    fireEvent.click(editor.getByRole('button', { name: '겹친 칸에 새 값 사용' }))
+    editor.input('목표 개수', '12')
+    editor.receive({ ...goal, criterionRevision: 'rev-three', measure: { ...count, noun: '지점' } })
+    fireEvent.click(editor.getByRole('button', { name: '겹친 칸에 내 입력 유지' }))
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, measure: { ...count, total: 12 },
+      expected_goal: { ...expected, criterion_revision: 'rev-three' },
+    })
+  })
+
   it('does not send the previous account’s edits after the workspace read', async () => {
     vi.mocked(readWorkspacePrecondition).mockImplementationOnce(async () => {
       bumpSessionEpoch()

@@ -47,13 +47,14 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
     setDraft(current => ({ ...current, ...change }))
     setError(null)
   }
-  const field = (key: Exclude<keyof Draft, 'measureKind' | 'direction'>) => ({
+  const field = (key: Exclude<keyof Draft, 'measureKind' | 'direction' | 'measureSource'>) => ({
     value: draft[key],
     onInput: (event: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       patch({ [key]: event.currentTarget.value }),
   })
   const valid = validateGoalInput({ ...draft, priority: Number(draft.priority) })
-  const measure = valid.ok && goal ? editedMeasure(goal.measure, draft, valid.value.measure) : null
+  const measure = valid.ok && draft.measureSource
+    ? editedMeasure(draft.measureSource, draft, valid.value.measure) : null
   const changes = valid.ok && goal ? {
     ...(draft.title !== goal.title && valid.value.title !== goal.title ? { title: valid.value.title } : {}),
     ...(draft.procedure !== goal.procedure && valid.value.procedure !== goal.procedure

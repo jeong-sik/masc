@@ -5,7 +5,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { Fragment, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { STUDY_CONTEXT } from './study-install'
 import type { Result } from '../../lib/result'
 import {
@@ -523,6 +523,18 @@ export function AddonRecordsSection({ rows, locked, onChange, study = false }: A
     })
   }
 
+  const chooseRecord = (kind: RackRecordKind) => {
+    if (editorOpen && recordKind === kind) {
+      editor.current?.focus()
+      return
+    }
+    moveToEditor.current = true
+    setRecordKind(kind)
+    setTypedId(null)
+    setDraft(EMPTY_RECORD_DRAFT)
+    setEditorOpen(true)
+  }
+
   return html`
     <div className="rack-inputs" role="group" aria-label="기록 권한" data-testid="addon-records">
       <span className="rack-inputs-title">기록 권한</span>
@@ -532,28 +544,22 @@ export function AddonRecordsSection({ rows, locked, onChange, study = false }: A
           <small>자료를 고른 뒤 권한 추가를 눌러야 저장됩니다. 본문과 풀이가 출제·채점 모델로 전송될 수 있습니다.</small>
           ${STUDY_CONTEXT.map(({ kind, label, scope }) => {
             const matches = rows.value.filter(row => row.record.kind === kind)
+            const scopeId = idListId + '-' + kind
             return html`
-              <div className="study-line" key=${kind}>
-                <b>${label}</b>
-                ${matches.length ? matches.map(({ record, standing, spec }) => html`
-                  <span key=${JSON.stringify([record.sourceId, standing])}>${record.sourceId} · ${spec === null
-                    ? '원문 확인 필요' : standing === 'applied' ? '적용됨'
-                      : standing === 'file_only' ? '저장됨 · 적용 대기' : '워커에만 남음'}</span>
-                `) : html`
-                  <button type="button" className="btn-ghost" aria-label=${`${label} 선택`} onClick=${() => {
-                    if (editorOpen && recordKind === kind) {
-                      editor.current?.focus()
-                      return
-                    }
-                    moveToEditor.current = true
-                    setRecordKind(kind)
-                    setTypedId(null)
-                    setDraft(EMPTY_RECORD_DRAFT)
-                    setEditorOpen(true)
-                  }}>선택</button>
-                `}
-              </div>
-              <small key=${kind + '-scope'}>${scope}</small>
+              <${Fragment} key=${kind}>
+                <div className="study-line">
+                  <b>${label}</b>
+                  ${matches.length ? matches.map(({ record, standing, spec }) => html`
+                    <span key=${JSON.stringify([record.sourceId, standing])}>${record.sourceId} · ${spec === null
+                      ? '원문 확인 필요' : standing === 'applied' ? '적용됨'
+                        : standing === 'file_only' ? '저장됨 · 적용 대기' : '워커에만 남음'}</span>
+                  `) : html`
+                    <button type="button" className="btn-ghost" aria-label=${`${label} 선택`} aria-describedby=${scopeId}
+                      onClick=${() => chooseRecord(kind)}>선택</button>
+                  `}
+                </div>
+                <small id=${scopeId}>${scope}</small>
+              <//>
             `
           })}
         </fieldset>

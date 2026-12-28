@@ -157,6 +157,7 @@
 .cr-scan-scope {
   min-width: 0;
   white-space: normal;
+  text-wrap: balance;
   overflow-wrap: anywhere;
   padding: 1px 6px;
   border-radius: var(--radius-sm);

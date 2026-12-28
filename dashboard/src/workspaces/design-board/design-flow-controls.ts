@@ -11,6 +11,7 @@ export interface FlowControl {
   readonly target: FlowTarget
   readonly label: string
   readonly box: DOMRect
+  readonly also: readonly DOMRect[]
   readonly action: Choice | { readonly kind: 'go' }
 }
 
@@ -44,7 +45,8 @@ function action(node: HTMLElement): FlowControl['action'] | null {
 function visible(node: HTMLElement): DOMRect | null {
   const doc = node.ownerDocument
   const style = doc.defaultView?.getComputedStyle(node)
-  if (!style || style.visibility !== 'visible' || style.pointerEvents === 'none') return null
+  if (!style || style.pointerEvents === 'none' || node.closest('[inert]')) return null
+  if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null
   const box = node.getBoundingClientRect()
   if (box.width <= 0 || box.height <= 0) return null
   const x = box.left + box.width / 2, y = box.top + box.height / 2
@@ -52,16 +54,20 @@ function visible(node: HTMLElement): DOMRect | null {
   return hit && node.contains(hit) ? box : null
 }
 
-function displayed(node: HTMLElement): { element: HTMLElement; box: DOMRect } | null {
-  // A CSS tab often leaves just its label on the screen.
-  if (node.localName === 'input') {
-    for (const label of (node as HTMLInputElement).labels ?? []) {
-      const box = visible(label)
-      if (box) return { element: label, box }
-    }
-  }
-  const box = visible(node)
-  return box ? { element: node, box } : null
+function displayed(node: HTMLElement) {
+  // A label may wrap the input, stand beside it, or be the only visible
+  // part of a CSS tab. They are different ways to press one control.
+  const labels = node.localName === 'input' ? (node as HTMLInputElement).labels : null
+  const pieces = [...(labels ?? []), node].flatMap(element => {
+    const box = visible(element)
+    return box ? [{ element, box }] : []
+  })
+  const [first, ...rest] = pieces
+  if (!first) return null
+  const { box } = first
+  const also = rest.map(part => part.box).filter(other =>
+    other.left < box.left || other.top < box.top || other.right > box.right || other.bottom > box.bottom)
+  return { ...first, also }
 }
 
 export function onPage(doc: Document, page: string): FlowControl[] {
@@ -72,11 +78,11 @@ export function onPage(doc: Document, page: string): FlowControl[] {
     if (!choice) return []
     const shown = displayed(node)
     if (!shown) return []
-    const { element, box } = shown
+    const { element, box, also } = shown
     const label = node.getAttribute('aria-label')?.trim() || element.innerText?.trim() || node.id || `요소 ${index + 1}`
     const target: FlowTarget = node.id.trim() && ids.get(node.id) === 1
       ? { kind: 'id', id: node.id } : { kind: 'control', index, page }
-    return [{ target, label, box, action: choice }]
+    return [{ target, label, box, also, action: choice }]
   })
 }
 

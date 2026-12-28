@@ -126,7 +126,7 @@ export function useFlowPlayer(start: number, steps: readonly FlowStep[], append:
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', pause)
     }
-  }, [mode, display, next, cursor, speed, pending])
+  }, [mode, display, next, cursor, speed, pending, stopAt])
 
   return {
     mode, cursor, visit, page, motion, next, link, error, speed, ended, pending,

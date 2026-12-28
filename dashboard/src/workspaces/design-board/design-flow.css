@@ -89,6 +89,7 @@
 
 .db-flow-hit {
   position: absolute;
+  overflow: visible;
   margin: 0;
   padding: 0;
   border: none;
@@ -97,7 +98,8 @@
   touch-action: manipulation;
 }
 
-.db-flow-hit:is(:hover, :focus-visible, [data-hint]) {
+.db-flow-hit:is(:hover, :focus-visible, [data-hint]),
+.db-flow-hit:is(:hover, :focus-visible, [data-hint]) > span {
   outline: 2px solid var(--db-focus);
   outline-offset: -3px;
   box-shadow: inset 0 0 0 4px var(--db-focus-gap);

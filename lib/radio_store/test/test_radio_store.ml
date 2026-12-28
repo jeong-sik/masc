@@ -867,6 +867,14 @@ let () =
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
+      "panel retraction", [
+        station "the host closes an unheard question and its preview" Radio_retraction_cases.pending;
+        station "only a working queue transition can withdraw a guest answer" Radio_retraction_cases.guarded;
+        station "only a playing answer returns a stop instruction" Radio_retraction_cases.playing;
+        station "an aired answer loses the recording but keeps its airtime" Radio_retraction_cases.aired;
+        case "a late failure restores both the recording and notice after reopening" (fun ~state ~file:_ ->
+          let original = using state Radio_retraction_cases.fail_after_writes in
+          using state (Radio_retraction_cases.retry original)) ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
       "returned scripts", [
@@ -892,6 +900,18 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "presenter turns", [
+        station "the answer changes during the recording" Radio_speech_cases.during_recording;
+        station "using the same microphone turn twice rolls the question back" Radio_speech_cases.consumed_once;
+        station "a requested track finishes exactly at handover"
+          (fun db -> Radio_speech_cases.play_request db On_time);
+        station "an intervening piece pushes the requested track past handover"
+          (fun db -> Radio_speech_cases.play_request db Displaced);
+        station "the running order omits the requested track"
+          (fun db -> Radio_speech_cases.play_request db Missing);
+        case "getting a receipt does not take another turn" (fun ~state ~file:_ ->
+          let receipt = using state Radio_speech_cases.submit in
+          using state (Radio_speech_cases.reconnect receipt)) ];
       "approved recordings", [
         station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
         station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;
@@ -908,6 +928,8 @@ let () =
             using state (Radio_release_cases.reopened request));
         station "a handled withdrawal failure still rolls back" Radio_release_cases.failed_withdrawal;
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
+        station "one extra second delays an approved selection without losing the decision"
+          Radio_studio_cases.selection_deadline;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
         case "a late handoff keeps the invitation for another attempt" (fun ~state ~file:_ ->

@@ -84,6 +84,65 @@ let attempt db ~at ~handoff ~seconds observe =
 
 let handover db = require "no handover" (Radio_store.Clock.programme_end (context db now))
 
+let selection_deadline db =
+  let open Result.Syntax in
+  let module Line = Radio_speech_cases in
+  let module Scripts = Radio_release_cases in
+  let request = Scripts.requested db in
+  Line.insert_extra db (Scripts.context db);
+  let station = Retakes.create db in
+  let offer : Copy.offer = { proposals = [{ edition = "morning"; curator = "another" }]; deadline = 500 } in
+  let desk = Retake.desk ~origin:(fun _ _ -> Ok (Some offer)) station in
+  let attempt at order =
+    let selected = Retake.only station at in
+    let song = require "missing approved song" (Copy.song selected.version.copy) in
+    let track = Radio_station.Track.to_string song.recording.track in
+    let audio : Release.recording = {
+      speaker = selected.script.sc_author;
+      words = require "missing approved words" (Copy.words selected.version.copy);
+      file = String.make 64 'b' ^ ".mp3"; seconds = 2.;
+    } in
+    let clock () = at in
+    Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds selected (fun recording ->
+      let* result = Release.with_approval recording ~now:clock (fun approval ->
+        let file = Database.reading approval.writer in
+        let ctx = Radio_assignment_cases.context file Scripts.config at in
+        (* Only the selection expires. The show still has room for both orders. *)
+        let ending = float_of_int offer.deadline -. 1. in
+        let booth, observed = Line.requested_order file ~ending ~track order in
+        let* outcome = Studio.publish approval ctx ~desk ~feeds:None booth audio in
+        observed ();
+        match outcome with
+        | Postponed why -> Ok (Retakes.Retry why)
+        | Published _ -> Ok Retakes.Settled
+        | Withdrawn -> Alcotest.fail "the same approved pair can run earlier") in
+      Option.to_result result ~none:"approval changed unexpectedly") in
+  let original = Scripts.latest db in
+  Alcotest.(check bool) "the song would miss its selection deadline" false (ok (attempt now Displaced));
+  let kept = Scripts.latest db in
+  Alcotest.(check bool) "the same script and credits remain approved" true
+    (original.script = kept.script && original.version = kept.version);
+  Alcotest.(check (list string)) "no provisional pieces" [Line.extra] (Line.queued db);
+  Alcotest.(check (list string)) "no introduction left behind" [] (Line.intros db);
+  Alcotest.(check (list string)) "no publication notice" []
+    (Scripts.ids db "SELECT id FROM signals WHERE kind='radio_script_queued'");
+  let waiting = ok (Radio_store.Requests.unanswered db ()) in
+  Alcotest.(check (list string)) "the listener can still be answered" [request]
+    (List.map (fun (item : Radio_store.Requests.kept) -> item.id) waiting);
+  Alcotest.(check bool) "the offer still fits in the original order" true (ok (attempt (now +. 5.) On_time));
+  let queued = Scripts.latest db in
+  let song = require "missing selected song" queued.song in
+  let voice = require "missing introduction" queued.voice in
+  let listener, answer = require "missing reply" (Script.promised queued) in
+  Alcotest.(check (pair string string)) "the recording answers the original listener"
+    (request, song.piece.pc_id) (listener, answer.piece.pc_id);
+  Alcotest.(check (list string)) "no duplicate pair after retry"
+    [Line.extra; voice.piece.pc_id; song.piece.pc_id]
+    (Scripts.ids db "SELECT id FROM segments WHERE status='queued' ORDER BY rowid");
+  Alcotest.(check (list string)) "one notice after retry"
+    [ok (Radio_station.Text.port "script" "rin")]
+    (Scripts.ids db "SELECT binding FROM signals WHERE kind='radio_script_queued'")
+
 let postpone db =
   let answer = approve db in
   let inspect result =

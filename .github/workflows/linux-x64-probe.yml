@@ -199,6 +199,66 @@ jobs:
             timeout 160 "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --browser "$engine" --screens "$target" 2>&1 | tee "$target/results.txt" || result=1
           done
           exit "$result"
+      - name: Reproduce the audio mutations on the previous studio with only the two new tests
+        if: ${{ !cancelled() && inputs.dashboard_browser != 'webkit' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$PWD/artifacts/views"
+          old=d2037614fc9b1270f2d9650409c5657d1c387506
+          git merge-base --is-ancestor "$old" HEAD
+          git worktree add -q --detach "$RUNNER_TEMP/old-studio" "$old"
+          cp addons/tests/test_radio_studio.py "$RUNNER_TEMP/old-studio/addons/tests/"
+          cd "$RUNNER_TEMP/old-studio/addons/tests"
+          "$RUNNER_TEMP/radio/bin/python" -B - <<'PY' 2>&1 | tee "$out/previous-studio.txt"
+          import unittest
+          from test_radio_studio import LocalStudio
+          tests = [
+              LocalStudio("test_video_reads_leave_a_missing_audio_copy_for_playout_to_restore"),
+              LocalStudio("test_a_picture_does_not_cut_an_intro_when_the_song_is_no_longer_eligible"),
+          ]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests))
+          if result.errors or result.skipped or len(result.failures) != len(tests):
+              raise SystemExit("Both regression cases must fail on the old studio without an execution error")
+          print("Both audio mutations reproduced on the previous studio.")
+          PY
+      - name: Check the original station rotation and monitor behaviours
+        if: ${{ !cancelled() && inputs.dashboard_browser != 'webkit' }}
+        working-directory: addons/tests
+        run: |
+          set -euo pipefail
+          umask 077
+          "$RUNNER_TEMP/radio/bin/python" -B -m unittest -v \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_does_not_count_the_current_intro_against_itself \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_withdraws_an_unheard_theme_during_its_introduction \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_does_not_cut_music_that_has_already_started \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_does_not_resurrect_a_withdrawn_credit_between_ticks \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_settles_a_withdrawn_credit_as_skipped_on_restart \
+            test_radio_desk_song_rotation.SongRotation.test_song_cooldown_keeps_the_original_cut_when_skip_arrives_late \
+            test_radio_timed_notices.TimedNotices.test_observing_panel_room_leaves_the_playing_notice_cache_alone \
+            test_radio_timed_notices.TimedNotices.test_observing_panel_room_preserves_the_cache_during_review \
+            test_radio_timed_notices.TimedNotices.test_observing_recoverable_material_neither_repairs_the_cache_nor_draws_a_clip \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/views/rotation.txt"
+      - name: Run the one pre-existing radio test omitted by the runner without FFmpeg
+        if: ${{ !cancelled() && inputs.dashboard_browser != 'webkit' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! command -v ffmpeg >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/codec"
+            cd "$RUNNER_TEMP/codec"
+            mapfile -t missing < <(apt-get --simulate --no-install-recommends install ffmpeg | awk '$1=="Inst" {print $2}')
+            apt-get download "${missing[@]}"
+            for file in *.deb; do dpkg-deb -x "$file" binaries; done
+            export PATH="$PWD/binaries/usr/bin:$PATH"
+            export LD_LIBRARY_PATH="$PWD/binaries/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+          fi
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
+          cd "$GITHUB_WORKSPACE/addons/tests"
+          "$RUNNER_TEMP/radio/bin/python" -B -m unittest -v \
+            test_radio_web.MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/views/ffmpeg.txt"
       - name: Compare Python diagnostics before and after the feature
         if: ${{ !cancelled() && inputs.dashboard_browser != 'webkit' }}
         run: |

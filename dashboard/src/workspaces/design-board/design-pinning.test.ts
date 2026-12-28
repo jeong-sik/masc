@@ -160,10 +160,13 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   expect(studio.answers).toHaveLength(0)
   expect(box()?.closest('figure')?.dataset.draft).toBe('4')
   for (const measured of ['system-ui', '28px', '700', '기울임', '#26384D', 'shop-title']) expect(area.textContent).toContain(measured)
+  expect(area.textContent).toContain('#FAFAFA')
+  expect(area.textContent).toContain('11.46∶1')
   const width = box()?.style.width
   await press('화면')
   expect(area.textContent).toContain('#FAFAFA')
   expect(area.textContent).not.toContain('system-ui')
+  expect(area.textContent).not.toContain('11.46∶1')
   expect(box()?.style.width).not.toBe(width)
   expect(readings).toHaveLength(1)
   expect(sentPins()).toHaveLength(0)
@@ -196,6 +199,23 @@ it('does not show a late answer for the previous spot or send superseded moves t
   expect(box()).toBeNull()
   expect(readings).toMatchObject([{ action: { x: 195 } }, { action: { x: 211 } }])
   expect(sentPins()).toHaveLength(0)
+})
+
+it.each(['gradient', 'picture', '#33445580', undefined])('does not guess contrast on %s', async fill => {
+  between = async (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    const [page, title] = answers.inspect.path
+    const path = [{ ...page, fill: '#ffffff' }, { ...title, fill }]
+    if (!fill) path.shift()
+    return Response.json({ status: 'confirmed', result: { path } })
+  }
+  openQuestion()
+  await press('그림에 말 남기기')
+  const area = await screen.findByRole('region', { name: '요소 속성' })
+  expect(area.textContent).toContain('확인 불가')
+  expect(area.textContent).not.toContain('∶1')
+  await press('더 크게')
+  await waitFor(() => expect(sentPins()).toHaveLength(1))
 })
 
 it('keeps comments usable if the exact drawing is no longer measurable', async () => {

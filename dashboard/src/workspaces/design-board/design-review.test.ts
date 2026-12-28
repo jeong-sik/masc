@@ -95,6 +95,128 @@ async function ask() {
   await waitFor(() => expect(sending().disabled).toBe(false))
 }
 
+const implementation = () => screen.queryByRole('link', { name: /구현 화면/ })
+
+function actionOf(init: RequestInit | undefined) {
+  if (typeof init?.body !== 'string') return undefined
+  const body = JSON.parse(init.body) as { arguments?: { action?: { kind?: string } } }
+  return body.arguments?.action?.kind
+}
+
+it('shares a link on just the named draft without fetching, pinning or sending it', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  for (const invalid of ['//example.org', 'https://someone@example.org/', 'javascript:void(0)', 'https://']) {
+    enter('구현 화면 주소', invalid)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+  }
+  enter('구현 화면 주소', original)
+  await press('링크 저장')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  expect(implementation()?.getAttribute('rel')).toContain('noreferrer')
+  cleanup()
+  openDraft(1)
+  await screen.findByRole('button', { name: '구현 링크 추가' })
+  expect(implementation()).toBeNull()
+  cleanup()
+  openDraft()
+  await press('링크 편집')
+  const changed = 'https://example.org/weekly'
+  enter('구현 화면 주소', changed)
+  await press('링크 저장')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(changed))
+  await press('링크 편집')
+  await press('연결 해제')
+  await waitFor(() => expect(implementation()).toBeNull())
+  expect(studio.calls.filter(one => !['design', 'picture', 'board'].includes(String(one.kind)))).toEqual([
+    { kind: 'implementation', design, draft: 2, url: original },
+    { kind: 'implementation', design, draft: 2, url: changed, previous: original },
+    { kind: 'unlink_implementation', design, draft: 2, previous: changed },
+  ])
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('https://example.org/'))).toBe(false)
+  expect([messages, uploads, studio.answers]).toEqual([[], [], []])
+})
+
+it('keeps an unsubmitted address while looking at a pin on the same draft', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  const comparison = screen.getByRole<HTMLSelectElement>('combobox', { name: '비교할 버전' })
+  expect(comparison.disabled).toBe(true)
+  await press('남긴 말: ' + pin.say)
+  expect(screen.queryByRole('form', { name: '구현 링크 편집' })).toBeNull()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '구현 화면 주소' }).value).toBe(original)
+  expect(studio.calls.some(action => action.kind === 'implementation')).toBe(false)
+  await press('닫기')
+  expect(comparison.disabled).toBe(false)
+  expect(implementation()).toBeNull()
+})
+
+it('keeps a reopened implementation draft when the first save is acknowledged', async () => {
+  let acknowledge!: () => void
+  const receipt = new Promise<void>(resolve => { acknowledge = resolve })
+  const send = studio.fetch.bind(studio)
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    const response = await send(url, init)
+    if (actionOf(init) === 'implementation') await receipt
+    return response
+  })
+
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  await press('링크 저장')
+  const writes = () => studio.calls.filter(action => action.kind === 'implementation')
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  await press('구현 링크 추가')
+  expect(screen.queryByLabelText('구현 화면 주소')).toBeNull()
+  await press('구현 링크 추가')
+  const next = 'https://example.org/next'
+  enter('구현 화면 주소', next)
+
+  await act(async () => { acknowledge() })
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  expect(screen.getByLabelText<HTMLInputElement>('구현 화면 주소').value).toBe(next)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+  expect(writes()).toHaveLength(1)
+})
+
+it('confirms a saved link after a failed read without writing it twice', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  let miss = true
+  const send = studio.fetch.bind(studio)
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    if (miss && actionOf(init) === 'design') {
+      miss = false
+      return Response.json({ status: 'failed_before_effect', result: { message: 'offline' } })
+    }
+    return send(url, init)
+  })
+  await press('링크 저장')
+  await screen.findByText(/현재 링크를 확인하지 못했습니다/)
+  expect(implementation()).toBeNull()
+  await press('다시 읽기')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  await waitFor(() => expect(screen.queryByLabelText('구현 화면 주소')).toBeNull())
+  expect(studio.calls.filter(action => action.kind === 'implementation')).toHaveLength(1)
+})
+
+it('does not overwrite a link another operator just saved', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', 'https://example.org/mine')
+  await studio.fetch('/api/v1/lane-addons/operator', { body: JSON.stringify({
+    expected_incarnation: '1', arguments: { action: { kind: 'implementation', design, draft: 2, url: original } },
+  }) })
+  await press('링크 저장')
+  await screen.findByText(/최신 주소를 확인/)
+  expect(implementation()?.getAttribute('href')).toBe(original)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+})
+
 it('compares a local image without an upload or a draft, and keeps the original link on this board', async () => {
   openDraft()
   const reference = await bringReference()

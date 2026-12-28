@@ -20,6 +20,9 @@ let tables = [
    UNIQUE (design, n), UNIQUE (design, who, call), CHECK ((parent IS NULL) = (change IS NULL))) STRICT";
   "CREATE TABLE IF NOT EXISTS imports (design TEXT NOT NULL, draft INTEGER NOT NULL, source TEXT NOT NULL, \
    bytes TEXT NOT NULL, told TEXT NOT NULL, lost TEXT NOT NULL, PRIMARY KEY (design, draft)) STRICT";
+  "CREATE TABLE IF NOT EXISTS draft_links (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, draft INTEGER NOT NULL, \
+   url TEXT, at REAL NOT NULL) STRICT";
+  "CREATE INDEX IF NOT EXISTS draft_links_of ON draft_links(design, draft, seq)";
   "CREATE TABLE IF NOT EXISTS drawings (seq INTEGER PRIMARY KEY, what TEXT NOT NULL, made_by TEXT NOT NULL, \
    drawn TEXT NOT NULL, at REAL NOT NULL, UNIQUE (what, made_by)) STRICT";
   "CREATE TABLE IF NOT EXISTS rounds (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \

@@ -124,6 +124,10 @@
   overflow-wrap: anywhere;
 }
 
+.db-reference[hidden] {
+  display: none;
+}
+
 .db-reference input[type="url"] {
   min-width: 0;
   min-height: 44px;
@@ -176,6 +180,38 @@
 }
 
 @container db-room (width < 720px) {
+  /* The reference and implementation share a row above the drawing. */
+  .db-versions {
+    column-gap: var(--sp-2);
+  }
+
+  .db-versions > .db-key {
+    padding-inline: var(--sp-2);
+  }
+
+  .db-versions:not([data-inspecting]) > :is(.db-key, a) {
+    font-size: var(--fs-14);
+  }
+
+  .db-versions:not([data-inspecting]) > a {
+    padding-block: var(--sp-3);
+  }
+
+  .db-versions:not([data-inspecting]) .db-link-host {
+    display: none;
+  }
+
+  /* Leave space for the selected element above the properties. Keep both
+     links in reach and restore the draft note when the pin closes. */
+  .db-asked:has(.db-versions[data-inspecting]) {
+    padding-block: var(--sp-2);
+  }
+
+  .db-asked:has(.db-versions[data-inspecting]) > p,
+  .db-versions[data-inspecting] > :is(button:disabled, label:has(select:disabled)) {
+    display: none;
+  }
+
   .db-bar:has(.db-revision-actions) > .db-thumbs {
     /* Both thumbnails, the gap and their focus rings. */
     flex-basis: calc(2 * 44px + var(--db-gap) + 10px);

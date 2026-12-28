@@ -8,9 +8,10 @@ import { designDraftLink, designStoryLink } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
-import { whyNoPicture } from './design-frames'
 import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
+import { whyNoPicture } from './design-frames'
+import { ImplementationEditor, ImplementationLink } from './design-implementation'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignMix } from './design-mix'
 import { Note } from './design-note'
@@ -68,7 +69,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | null>(null)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | 'implementation' | null>(null)
   const displayed = draft.shots.find(shot => shot.frame === frame)
   const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
@@ -81,11 +82,13 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   }
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
-      <div className="db-versions" data-writing=${open === 'revision' || undefined}>
+      <div className="db-versions" data-writing=${open === 'revision' || undefined}
+        data-inspecting=${pinning.pointed !== null || undefined}>
         <h1>${versionName(design, draft.n)}</h1>
         ${(alternatives.length > 0 || reference?.image) && html`
           <label>비교
-            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null} value=${image ? 'reference' : before?.n ?? ''}
+            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null || open === 'implementation'}
+              value=${image ? 'reference' : before?.n ?? ''}
               onChange=${({ currentTarget: { value } }: ChangeEvent<HTMLSelectElement>) =>
                 compare(value === 'reference' ? value : value === '' ? null : Number(value), frame)}>
               <option value="">이 시안만 보기</option>
@@ -97,9 +100,15 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           onClick=${() => setOpen(open === 'reference' ? null : 'reference')}>
           ${open === 'reference' ? '취소' : reference ? '참고 화면 변경' : '화면 가져오기'}
         </button>
-        ${reference?.link && html`<a href=${reference.link.href} target="_blank" rel="noopener noreferrer">
-          원본 열기 · ${reference.link.host}
+        ${reference?.link && html`<a href=${reference.link.href} title=${reference.link.href}
+          aria-label=${`원본 열기 · ${reference.link.host}`} target="_blank" rel="noopener noreferrer">
+          원본 열기<span className="db-link-host"> · ${reference.link.host}</span>
         </a>`}
+        ${draft.implementation && html`<${ImplementationLink} value=${draft.implementation} />`}
+        <button type="button" className="db-key db-soft" aria-expanded=${open === 'implementation'}
+          disabled=${pinning.pointed !== null} onClick=${() => setOpen(open === 'implementation' ? null : 'implementation')}>
+          ${draft.implementation ? '링크 편집' : '구현 링크 추가'}
+        </button>
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<${Note} key=${draft.n} text=${draft.note} />`}
@@ -110,6 +119,10 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
+      ${open === 'implementation' && html`
+        <${ImplementationEditor} board=${board} design=${design.design} draft=${draft}
+          hidden=${pinning.pointed !== null}
+          onClose=${() => setOpen(current => current === 'implementation' ? null : current)} />`}
       ${pinning.pointed === null && open === 'reference' && html`
         <${ReferenceEditor} reference=${reference}
           onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}

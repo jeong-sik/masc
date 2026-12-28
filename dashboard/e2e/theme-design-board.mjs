@@ -95,14 +95,25 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  await press('구현 링크 추가')
+  const built = 'https://league.example.org/games'
+  await board.getByLabel('구현 화면 주소').fill(built)
+  await press('링크 저장')
+  const implementation = board.getByRole('link', { name: '구현 화면 · league.example.org', exact: true })
+  await implementation.waitFor()
+  await page.reload()
+  await decoded(primary)
+  assert.equal(await implementation.getAttribute('href'), built)
+  await capture(page, size + '-design-implementation')
   await board.getByLabel('비교할 버전').selectOption('2')
   await decoded(board.locator('figure[data-draft="2"]'))
   await capture(page, size + '-design-versions')
-  assert(await primary.evaluate(pane => {
+  const pictureFits = pane => {
     const picture = pane.querySelector('img.db-page').getBoundingClientRect()
     const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
-  }), 'A long note must leave all of the picture in the window')
+    return picture.height > 0 && picture.top >= stage.top && picture.bottom <= stage.bottom + 1
+  }
+  assert(await primary.evaluate(pictureFits), 'A long note must leave all of the picture in the window')
   await press('더 보기')
   await board.getByText(NOTE).waitFor()
   await capture(page, size + '-design-note')
@@ -133,6 +144,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)
   if (size === 'phone') await press('참고 화면 보기')
   await capture(page, size + '-design-reference')
+  assert.equal(await implementation.getAttribute('href'), built)
+  assert(await source.evaluate(pictureFits), 'Keep the reference in view with both links and a long note')
   if (size === 'phone') await press('시안 1 보기')
   const { heading, shot } = cards[0]
   const picture = primary.locator('img.db-page')
@@ -141,6 +154,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const properties = board.getByRole('region', { name: '요소 속성' })
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   assert((await properties.innerText()).includes(heading.size + 'px'))
+  assert.equal(await properties.locator('.db-contrast dd').innerText(), '14.71∶1')
+  assert(await properties.locator('dd').evaluateAll(fields =>
+    fields.length > 0 && fields.every(value => parseFloat(getComputedStyle(value).fontSize) >= 18)))
   assert.equal(await board.locator('button.db-pin[data-way=kept]').count(), 0)
   assert.equal(await board.locator('.db-selection-box').count(), 1)
   const outline = primary.locator('.db-selection-box')
@@ -149,8 +165,22 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   for (const [actual, measured] of [[selected.x - drawn.x, heading.x], [selected.y - drawn.y, heading.y],
     [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
   assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  if (size === 'phone') {
+    assert(await implementation.evaluate(link => {
+      const rect = link.getBoundingClientRect()
+      const stage = link.closest('.db-stage').getBoundingClientRect()
+      return rect.height > 0 && rect.top >= stage.top && rect.bottom <= stage.bottom
+    }), 'The implementation link should stay in view while reading the properties')
+    assert.equal(await board.locator('.db-versions :disabled:visible').count(), 0)
+    assert(await primary.locator('.db-selection-box').evaluate(box => {
+      const selected = box.getBoundingClientRect()
+      const stage = box.closest('.db-stage').getBoundingClientRect()
+      return selected.top >= stage.top && selected.bottom <= stage.bottom
+    }), 'The measured element should stay in view above its properties')
+  }
   await capture(page, size + '-design-inspect')
   await press('본문')
+  assert.equal(await properties.locator('.db-contrast').count(), 0)
   assert((await outline.boundingBox()).height > selected.height)
   await press(heading.reads)
   assert.equal(messages.length, 0)
@@ -161,6 +191,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
   await press('그만두기')
   await properties.waitFor({ state: 'hidden' })
+  assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
   if (size === 'phone') await press('참고 화면 보기')
   await press('수정 요청')
   await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
@@ -183,7 +214,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(messages.length, 1)
   assert.equal(messages[0].name, owner)
   assert(messages[0].message.includes(design + '/1') && messages[0].message.includes('더 크게'))
-  assert(!messages[0].message.includes(url) && !messages[0].attachments)
+  assert(!messages[0].message.includes(url) && !messages[0].message.includes(built) && !messages[0].attachments)
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')
 

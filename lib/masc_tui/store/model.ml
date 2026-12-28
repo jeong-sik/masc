@@ -147,13 +147,18 @@ type modal_form_field = {
   secret : bool;
 }
 
+type board_draft =
+  | Workspace_post of Drafts.board_attachments
+  | Direct_draft
+  | Direct_review of Wire_board.Direct.checked
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
   active_field : int;
   submitting : bool;
   submission_id : int;
-  board_attachments : Drafts.board_attachments;
+  board_draft : board_draft;
   addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;

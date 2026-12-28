@@ -69,6 +69,14 @@ async function dragProposal(page, size, grip, shift) {
     try {
       await page.mouse.down()
       await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
+      if (finish) {
+        const preview = await page.waitForFunction(({ x, y }) => {
+          const box = document.querySelector('.db-move-box')?.getBoundingClientRect()
+          const at = document.querySelector('.db-selection-box')?.getBoundingClientRect()
+          return box && at && Math.abs(box.x - at.x - x) < 1 && Math.abs(box.y - at.y - y) < 1
+        }, shift, { timeout: 5000 })
+        await preview.dispose()
+      }
     } finally {
       await page.mouse.up()
       if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
@@ -139,7 +147,7 @@ export function Schedule() {
   console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
-async function scrollHistory({ page, board, installation, designs, cards }) {
+async function scrollHistory({ page, board, installation, designs, cards, capture }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
   const design = 'season', count = 160
@@ -155,19 +163,26 @@ async function scrollHistory({ page, board, installation, designs, cards }) {
     await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), page.url()).href)
     const table = board.locator('.db-table')
     await table.locator('.db-drawn .db-leaf img').first().waitFor()
-    const gaps = await table.evaluate(async table => {
+    const scroll = async (table, step) => {
       const height = table.clientHeight, end = table.scrollHeight - height
       if (!height || end <= 0) throw new Error('Expected a scrollable design history')
+      const stride = step || height
+      const last = step ? 24 : Math.ceil(end / height)
       const gaps = []
+      if (step) {
+        table.scrollTop = 0
+        await new Promise(requestAnimationFrame)
+      }
       let previous = await new Promise(requestAnimationFrame)
-      for (let y = 0; y < end + height; y += height) {
-        table.scrollTop = y
+      for (let i = step ? 1 : 0; i <= last; i++) {
+        table.scrollTop = i * stride
         const now = await new Promise(requestAnimationFrame)
         gaps.push(now - previous)
         previous = now
       }
       return gaps
-    })
+    }
+    const gaps = await table.evaluate(scroll, 0)
     console.info('DESIGN_HISTORY', JSON.stringify({ count, gaps }))
     const oldest = table.locator('.db-drawn').last()
     assert(await oldest.evaluate(node => {
@@ -178,6 +193,11 @@ async function scrollHistory({ page, board, installation, designs, cards }) {
     assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
     const pin = oldest.locator('.db-remark')
     assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
+    const step = 36
+    const short = await table.evaluate(scroll, step)
+    assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
+    console.info('DESIGN_SCROLL', JSON.stringify({ step, gaps: short }))
+    await capture(page, 'desktop-design-history')
   } finally {
     designs.pop()
   }
@@ -566,7 +586,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await capture(page, size + '-design-story')
   await checkPublishedFiles({ page, size, capture, studio, files, kept })
-  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards })
+  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards, capture })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)

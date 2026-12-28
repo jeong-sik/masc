@@ -103,10 +103,11 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
       let vx = stage.hasAttribute('data-zoomed')
         ? pastEdge(held.clientX, view.left, view.right, held.shown.x, shot.width) : 0
       let vy = pastEdge(held.clientY, view.top, view.bottom, held.shown.y, shot.height)
-      // At a corner one axis can still move after the other has stopped.
+      // Sizes are whole CSS pixels but scroll offsets can be fractional.
+      // A blocked axis must not stop slow movement along the other one.
       const beforeX = stage.scrollLeft, beforeY = stage.scrollTop
-      if (vx < 0 ? beforeX <= 0 : vx > 0 && beforeX + area.width >= stage.scrollWidth) vx = 0
-      if (vy < 0 ? beforeY <= 0 : vy > 0 && beforeY + area.height >= stage.scrollHeight) vy = 0
+      if (vx < 0 ? beforeX < 1 : vx > 0 && stage.scrollWidth - area.width - beforeX < 1) vx = 0
+      if (vy < 0 ? beforeY < 1 : vy > 0 && stage.scrollHeight - area.height - beforeY < 1) vy = 0
       if (!vx && !vy) return
       // Reach 720 CSS px/s about half a pin's width past the edge,
       // even when scrolling diagonally.

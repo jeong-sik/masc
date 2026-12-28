@@ -85,6 +85,25 @@ const properties = () => Response.json({
 })
 const box = () => document.querySelector<HTMLElement>('.db-selection-box')
 
+function animationFrames() {
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => { frames.set(++id, fn); return id })
+  const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(key => { frames.delete(key) })
+  return {
+    frames,
+    step(time: number) {
+      const pending = [...frames.values()]
+      frames.clear()
+      for (const callback of pending) callback(time)
+    },
+    restore() {
+      request.mockRestore()
+      cancel.mockRestore()
+    },
+  }
+}
+
 const openDraft = () => {
   const readings: unknown[] = []
   between = async (_, body) => {
@@ -203,6 +222,37 @@ it('keeps the unsent text but requires a new position after the same draft is re
   await press('남기기')
   await waitFor(() => expect(sentPins()).toMatchObject([{ say: '제목을 줄여 주세요', picture: shot(5)[0]!.picture }]))
   expect(readings).toMatchObject([{ action: { picture: shot(4)[0]!.picture } }, { action: { picture: shot(5)[0]!.picture } }])
+})
+
+it('previews a burst of placement moves once, rolls back cancellation and uses the release before the next frame', async () => {
+  const readings = openDraft()
+  await press('그림에 말 남기기')
+  await press('배치·부품 제안')
+  const grip = screen.getByRole('button', { name: '선택한 요소 이동' })
+  grip.setPointerCapture = vi.fn()
+  const bounds = vi.fn(() => new DOMRect(100, -100, 195, 450))
+  grip.parentElement!.getBoundingClientRect = bounds
+  const start = { pointerId: 1, button: 0, isPrimary: true, clientX: 200, clientY: 160 }
+  const { frames, step, restore } = animationFrames()
+  fireEvent.pointerDown(grip, start)
+  for (let y = 161; y <= 166; y++) fireEvent.pointerMove(grip, { ...start, clientY: y })
+  expect(frames.size).toBe(1)
+  expect(bounds).toHaveBeenCalledTimes(1)
+  act(() => step(16))
+  expect(bounds).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('group', { name: '배치와 부품 제안' }).textContent).toContain('아래 12px')
+  fireEvent.pointerMove(grip, { ...start, clientY: 167 })
+  fireEvent.pointerCancel(grip, start)
+  expect(frames.size).toBe(0)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '제안 남기기' }).disabled).toBe(true)
+  fireEvent.pointerDown(grip, start)
+  fireEvent.pointerMove(grip, { ...start, clientY: 170 })
+  fireEvent.pointerUp(grip, { ...start, clientY: 164 })
+  expect(frames.size).toBe(0)
+  restore()
+  await press('제안 남기기')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ x: 195, y: 550, say: expect.stringContaining('아래 8px') }]))
+  expect(readings).toHaveLength(1)
 })
 
 it('keeps a group move separate from the original pin and discards a cancelled child proposal', async () => {
@@ -347,22 +397,16 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   let offset = 0
   sheet.getBoundingClientRect = () => new DOMRect(100, -100 - offset, 195, 450)
   const stage = pin.closest<HTMLElement>('.db-stage')!
-  stage.getBoundingClientRect = () => new DOMRect(0, 0, 415, 225)
+  let width = 400
+  stage.getBoundingClientRect = () => new DOMRect(0, 0, width + 15, 225)
   Object.defineProperties(stage, {
-    clientWidth: { value: 400 }, clientHeight: { value: 210 },
+    clientWidth: { get: () => width }, clientHeight: { value: 210 },
+    scrollLeft: { value: 99.5 }, scrollWidth: { get: () => width + 100 },
     scrollTop: { get: () => offset }, scrollHeight: { value: 250 },
     scrollBy: { value: ({ top }: ScrollToOptions) => { offset = Math.min(40, offset + (top ?? 0)) } },
   })
   pin.getBoundingClientRect = () => new DOMRect(178, 138, 44, 44)
-  const frames = new Map<number, FrameRequestCallback>()
-  let id = 0
-  const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => { frames.set(++id, fn); return id })
-  const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(key => { frames.delete(key) })
-  const step = (time: number) => {
-    const pending = [...frames.values()]
-    frames.clear()
-    for (const callback of pending) callback(time)
-  }
+  const { frames, step, restore } = animationFrames()
   pin.setPointerCapture = vi.fn()
   const start = { pointerId: 7, button: 0, clientX: 200, clientY: 160 }
   fireEvent.pointerDown(pin, start)
@@ -386,6 +430,23 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   expect(Math.abs(offset - 36)).toBeLessThanOrEqual(1)
   fireEvent(pin, new PointerEvent('lostpointercapture', { bubbles: true, pointerId: start.pointerId }))
   expect(frames.size).toBe(0)
+  // A fractional horizontal limit mustn't prevent a slow vertical pan
+  // that takes more than one frame to accumulate a whole pixel.
+  width = 220
+  stage.dataset.zoomed = 'true'
+  offset = 0
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, { ...start, clientX: 500, clientY: 189 })
+  step(0)
+  step(20)
+  step(40)
+  expect(offset).toBe(1)
+  fireEvent.pointerMove(pin, { ...start, clientX: 180 })
+  step(60)
+  expect(frames.size).toBe(0)
+  fireEvent.pointerCancel(pin, start)
+  width = 400
+  delete stage.dataset.zoomed
   offset = 0
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientY: 180 })
@@ -398,8 +459,7 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   step(140)
   expect(offset).toBe(40)
   expect(frames.size).toBe(0)
-  request.mockRestore()
-  cancel.mockRestore()
+  restore()
   expect(readings).toHaveLength(1)
   fireEvent.pointerUp(pin, { ...start, clientX: 205, clientY: 170 })
   await waitFor(() => expect(readings).toMatchObject([

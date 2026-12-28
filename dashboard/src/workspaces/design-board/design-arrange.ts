@@ -65,9 +65,18 @@ const STEP: Readonly<Record<string, Point>> = {
 }
 const LARGE_STEP = 10
 
+interface Drag {
+  readonly id: number
+  readonly point: Point
+  readonly start: Point
+  clientX: number
+  clientY: number
+  frame: number | null
+}
+
 /** Pointer coordinates are in the visible page. The proposal is in unscaled drawing pixels. */
-function pointer(event: PointerEvent<HTMLButtonElement>, shot: Shot): Point | null {
-  const box = event.currentTarget.parentElement?.getBoundingClientRect()
+function pointer(grip: HTMLButtonElement | null, shot: Shot, event: Pick<Drag, 'clientX' | 'clientY'>): Point | null {
+  const box = grip?.parentElement?.getBoundingClientRect()
   if (!box || !box.width || !box.height) return null
   return {
     x: (event.clientX - box.left) * shot.width / box.width,
@@ -78,30 +87,52 @@ function pointer(event: PointerEvent<HTMLButtonElement>, shot: Shot): Point | nu
 export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arrangement; shot: Shot; at: Point; scale: number }) {
   const { target, edit } = arrangement
   const grip = useRef<HTMLButtonElement>(null)
-  const drag = useRef<{ id: number; point: Point; start: Point } | null>(null)
+  const drag = useRef<Drag | null>(null)
+  const release = () => {
+    if (drag.current?.frame != null) cancelAnimationFrame(drag.current.frame)
+    drag.current = null
+  }
   useEffect(() => {
     grip.current?.focus({ preventScroll: true })
     grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return release
   }, [arrangement])
   const current = edit.value
   if (!current) return null
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     if (!event.isPrimary || event.button !== 0 || drag.current) return
-    const point = pointer(event, shot)
+    const point = pointer(event.currentTarget, shot, event)
     if (!point) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { id: event.pointerId, point, start: current }
+    drag.current = { id: event.pointerId, point, start: current, clientX: event.clientX, clientY: event.clientY, frame: null }
   }
+  const place = (held: Drag, at: Pick<Drag, 'clientX' | 'clientY'> = held) => {
+    const to = pointer(grip.current, shot, at)
+    if (to) move(arrangement, shot, held.start.x + to.x - held.point.x, held.start.y + to.y - held.point.y)
+  }
+  // A burst of samples needs one measurement and one change to the live
+  // description. Never wait on a frame for the release coordinate.
   const slide = (event: PointerEvent<HTMLButtonElement>) => {
     const held = drag.current
     if (!held || event.pointerId !== held.id) return
-    const to = pointer(event, shot)
-    if (to) move(arrangement, shot, held.start.x + to.x - held.point.x, held.start.y + to.y - held.point.y)
+    held.clientX = event.clientX
+    held.clientY = event.clientY
+    if (held.frame !== null) return
+    held.frame = requestAnimationFrame(() => {
+      held.frame = null
+      if (drag.current === held) place(held)
+    })
+  }
+  const drop = (event: PointerEvent<HTMLButtonElement>) => {
+    const held = drag.current
+    if (!held || event.pointerId !== held.id) return
+    release()
+    place(held, event)
   }
   const cancel = (event: PointerEvent<HTMLButtonElement>) => {
     const held = drag.current
     if (!held || held.id !== event.pointerId) return
-    drag.current = null
+    release()
     move(arrangement, shot, held.start.x, held.start.y)
   }
   const key = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -122,12 +153,7 @@ export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arra
       <button type="button" ref=${grip} className="db-move-grip" data-in-hand="true"
         aria-label="선택한 요소 이동" title="끌어서 이동 · 방향키 1px · Shift와 방향키 10px"
         style=${{ transform, left: across(at.x), top: downPage(at.y) }}
-        onPointerDown=${down} onPointerMove=${slide}
-        onPointerUp=${(event: PointerEvent<HTMLButtonElement>) => {
-          if (drag.current?.id !== event.pointerId) return
-          slide(event)
-          drag.current = null
-        }}
+        onPointerDown=${down} onPointerMove=${slide} onPointerUp=${drop}
         onPointerCancel=${cancel} onLostPointerCapture=${cancel} onKeyDown=${key}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4" /></svg>
       </button>

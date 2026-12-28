@@ -10,6 +10,7 @@ import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
 import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
+import { DesignFlow } from './design-flow-editor'
 import { whyNoPicture } from './design-frames'
 import { ImplementationEditor, ImplementationLink } from './design-implementation'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
@@ -54,12 +55,13 @@ function versionName(design: Design, draft: number): string {
 
 type Comparison = number | 'reference' | null
 
-function Beside({ board, design, draft, before, compare, reference, image, onUse, initialFrame }: {
+function Beside({ board, design, draft, before, compare, reference, image, onUse, initialFrame, onFlow }: {
   board: Board; design: Design; draft: Draft; before: Draft | undefined
   compare: (choice: Comparison, frame: string) => void
   reference: Reference | null; image: ReferenceImage | undefined
   onUse: (value: Reference | null, frame: string) => void
   initialFrame: string | undefined
+  onFlow: (frame: string) => void
 }) {
   const { installationId, shelf } = board
   const alternatives = design.drafts.filter(one => one.n !== draft.n && (one.shots.length > 0 || one.n === before?.n))
@@ -175,6 +177,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           <${DesignHelpToggle} stand=${stand} />`}
         ${pinning.pointed === null && html`
           <div className="db-revision-actions">
+            ${displayed && draft.page && open === null && html`
+              <button type="button" className="db-key db-soft" onClick=${() => onFlow(frame)}>동작 보기</button>`}
             ${missing === null && open !== 'revision' && html`
               <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
                 onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
@@ -203,6 +207,7 @@ export function DesignDraft({ board, design: name, draft: number, initialCompare
   const stored = referenceOf(board, name)
   const reference = stored.value
   const [selection, setSelection] = useState<{ compared: Comparison; frame: string }>()
+  const [flowFrame, setFlowFrame] = useState<string>()
   const compare = (compared: Comparison, frame: string) => setSelection({ compared, frame })
   const onUse = (next: Reference | null, frame: string) => {
     stored.value = next
@@ -219,10 +224,13 @@ export function DesignDraft({ board, design: name, draft: number, initialCompare
   const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
   if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
+    if (flowFrame !== undefined) return html`<${DesignFlow} board=${board}
+      design=${known.value} draft=${number} frame=${flowFrame} onClose=${() => setFlowFrame(undefined)} />`
     // Each set of sheets has its own scroll stops, held seam and keyboard positions.
     return html`<${Beside} key=${image ? 'reference' : before?.n ?? 'alone'} board=${board} design=${known.value}
       reference=${reference} image=${image} onUse=${onUse} initialFrame=${frameForBeside}
-      draft=${draft} before=${before} compare=${compare} />`
+      draft=${draft} before=${before} compare=${compare}
+      onFlow=${(frame: string) => { compare(other ?? null, frame); setFlowFrame(frame) }} />`
   }
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)
   return html`

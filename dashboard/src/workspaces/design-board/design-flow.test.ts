@@ -1,0 +1,165 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ok } from '../../lib/result'
+import { aDraft } from '../../test-support/design-worker'
+import { FLOW_FORMAT, readFlowFile, type FlowFile, type FlowStep } from './design-flow'
+import { onPage, press } from './design-flow-controls'
+import { useFlowLibrary } from './design-flow-library'
+import { useFlowPlayer } from './design-flow-player'
+import { openLine } from './design-line'
+import type { Design } from './design-store'
+
+const page = 'a'.repeat(64)
+const target = { kind: 'id', id: 'score' } as const
+const open: FlowStep = { kind: 'open', target, label: '쿼터별 점수', comment: '4쿼터를 더 선명하게' }
+const go: FlowStep = { kind: 'go', target: { kind: 'control', index: 1, page }, label: '경기 정보 복사', to: 2, motion: 'slide' }
+const flow = { format: FLOW_FORMAT, name: '경기 결과 공유', design: 'wkbl', draft: 1, frame: '390', steps: [open, go] } as const
+const shared: FlowFile = { flow, revision: 2 }
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+/** Happy DOM has no layout. Give each element a distinct clickable box.
+ * The browser scenario uses the actual layout, iframe sandbox and input. */
+function fixture() {
+  const doc = document.implementation.createHTMLDocument()
+  doc.body.innerHTML = `<details><summary id="score" aria-label="쿼터별 점수">분기</summary>18 · 12 · 21 · 19</details>
+    <a href="https://example.org/" aria-label="경기 정보 복사">복사</a>
+    <input aria-label="홈 경기" type="checkbox"><input type="radio" name="view" checked>
+    <input type="radio" name="view" aria-label="원정"><button disabled>준비 중</button>`
+  Object.defineProperty(doc, 'defaultView', { value: window })
+  const nodes = [...doc.querySelectorAll<HTMLElement>('summary,a,input,button')]
+  nodes.forEach((node, i) => {
+    node.style.visibility = 'visible'
+    node.style.pointerEvents = 'auto'
+    node.getBoundingClientRect = () => new DOMRect(0, 40 * i, 120, 40)
+  })
+  Object.defineProperty(doc, 'elementFromPoint', { value: (_x: number, y: number) => nodes[Math.floor(y / 40)] })
+  return { doc, page }
+}
+
+it('records the effect of each press and never follows the link or clicks a form', () => {
+  const shown = fixture()
+  const { doc } = shown
+  const clicked = vi.fn()
+  doc.addEventListener('click', clicked)
+  const events: FlowStep[] = []
+  const { result } = renderHook(() => useFlowPlayer(1, events, event => events.push(event)))
+  act(() => result.current.ready(shown))
+  function select(label: string) {
+    const row = onPage(doc, page).find(control => control.label === label)
+    if (!row) throw new Error(`No ${label}`)
+    act(() => result.current.select(row))
+  }
+  expect(onPage(doc, page).map(c => c.label)).toEqual(['쿼터별 점수', '경기 정보 복사', '홈 경기', '원정'])
+  select('쿼터별 점수')
+  expect(doc.querySelector('details')?.open).toBe(true)
+  select('쿼터별 점수')
+  select('홈 경기')
+  expect(doc.querySelector<HTMLInputElement>('input')?.checked).toBe(true)
+  select('홈 경기')
+  select('원정')
+  expect(doc.querySelector<HTMLInputElement>('[aria-label="원정"]')?.checked).toBe(true)
+  select('경기 정보 복사')
+  act(() => result.current.connect(2, 'slide'))
+  expect(result.current.page).toBe(2)
+  expect(events.map(s => s.kind)).toEqual(['open', 'close', 'check', 'uncheck', 'check'])
+  act(() => result.current.fail('시안 2를 받지 못했습니다.'))
+  expect(result.current.cursor).toBe(5)
+  expect(result.current.mode).toBe('paused')
+  act(() => result.current.ready({ ...fixture(), page: 'b'.repeat(64) }))
+  expect(events.at(-1)).toEqual(go)
+  expect(result.current.cursor).toBe(6)
+  expect(clicked).not.toHaveBeenCalled()
+})
+
+it('reaches a requested step in order and resumes only after its destination is ready', () => {
+  vi.useFakeTimers()
+  const shown = fixture()
+  const { result } = renderHook(() => useFlowPlayer(1, [open, go, open], vi.fn()))
+  act(() => result.current.ready(shown))
+  act(() => result.current.setSpeed(2))
+  act(() => result.current.seek(2))
+  act(() => { vi.advanceTimersByTime(750) })
+  expect(shown.doc.querySelector('details')?.open).toBe(true)
+  act(() => result.current.play())
+  act(() => { vi.advanceTimersByTime(3000) })
+  expect(result.current.cursor).toBe(1)
+  act(() => result.current.seek(2))
+  act(() => { vi.advanceTimersByTime(750) })
+  expect(result.current.loaded).toBe(false)
+  expect(result.current.cursor).toBe(1)
+  const second = fixture()
+  act(() => result.current.ready(second))
+  expect(result.current.cursor).toBe(2)
+  expect(result.current.mode).toBe('paused')
+  expect(result.current.restoring).toEqual([])
+  act(() => result.current.forward())
+  expect(second.doc.querySelector('details')?.open).toBe(true)
+  act(() => result.current.back(1))
+  expect(result.current.page).toBe(1)
+  expect(result.current.loaded).toBe(false)
+  expect(result.current.restoring).toEqual([open])
+})
+
+it('stops at the last successful step on a mismatched state, invisible control or changed page', () => {
+  const shown = fixture()
+  const { result } = renderHook(() => useFlowPlayer(1, [open, open, go], vi.fn()))
+  act(() => result.current.ready(shown))
+  act(() => result.current.forward())
+  act(() => result.current.forward())
+  expect(result.current.error).toContain('2단계')
+  expect(result.current.cursor).toBe(1)
+  expect(shown.doc.querySelector('details')?.open).toBe(true)
+  expect(press(shown.doc, 'b'.repeat(64), go).ok).toBe(false)
+  shown.doc.querySelector('a')?.setAttribute('inert', '')
+  expect(press(shown.doc, page, go).ok).toBe(false)
+})
+
+it('rejects an unknown format, executable instructions, malformed targets and incomplete transitions', () => {
+  expect(readFlowFile(JSON.parse(JSON.stringify(shared)))).toEqual(shared)
+  for (const bad of [
+    { format: 'other' }, { draft: -1 }, { steps: [] }, { steps: [{ ...open, script: 'location.reload()' }] },
+    { steps: [{ ...go, target: { kind: 'control', index: -1, page } }] },
+    { steps: [{ ...go, target: { kind: 'control', index: 1, page: 'different' } }] },
+    { steps: [{ ...go, motion: 'redirect' }] }, { steps: [{ ...go, to: 0 }] },
+    { steps: [{ ...open, target: { kind: 'id', id: ' ' } }] },
+  ]) expect(() => readFlowFile({ revision: 0, flow: { ...flow, ...bad } })).toThrow()
+})
+
+it('imports only flows for this draft, keeps work after a refusal and sends the revision it actually opened', async () => {
+  const shots = [{ frame: '390', width: 390, height: 844, picture: page, glance: page }]
+  const design: Design = {
+    design: 'wkbl', brief: '경기 결과', owner: 'sports', readers: ['design'], rounds: [], releases: [], pins: [],
+    drafts: [aDraft(2, shots, { page }), aDraft(1, shots, { page })],
+  }
+  const posts: object[] = []
+  const entry = { name: flow.name, revision: 2 }
+  const line = openLine(async action => {
+    posts.push(action)
+    if (action.kind === 'save_flow') return ok({ status: 'failed_before_effect', result: { message: '3판이 있습니다.' } })
+    return ok({ status: 'confirmed', result: action.kind === 'flow' ? shared : { entries: [entry] } })
+  })
+  const { result } = renderHook(() => useFlowLibrary(line, design, 1))
+  await waitFor(() => expect(result.current.entries).toEqual([entry]))
+  await act(() => result.current.open(entry))
+  expect(result.current.selection.loaded).toEqual(shared)
+  const file = (value: unknown) => new File([JSON.stringify(value)], 'flow.json', { type: 'application/json' })
+  for (const bad of [{ design: 'elsewhere' }, { draft: 2 }, { frame: '960' }, { steps: [{ ...go, to: 7 }] }, { steps: [] }]) {
+    await act(() => result.current.open(file({ revision: 1, flow: { ...flow, ...bad } })))
+    expect(result.current.problem).not.toBe('')
+    expect(result.current.selection.loaded).toEqual(shared)
+  }
+  await act(() => result.current.open(file(shared)))
+  expect(result.current.selection.imported).toBe(true)
+  expect(posts.filter(p => 'flow' in p)).toHaveLength(0)
+  const saved = vi.fn()
+  await act(() => result.current.save(shared, saved))
+  expect(posts).toContainEqual({ kind: 'save_flow', previous: 2, flow })
+  expect(saved).not.toHaveBeenCalled()
+  expect(result.current.problem).toContain('3판')
+  expect(result.current.selection.loaded).toEqual(shared)
+})

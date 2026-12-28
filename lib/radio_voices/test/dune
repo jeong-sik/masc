@@ -1,3 +1,9 @@
+(library
+ (name radio_voice_fixture)
+ (modules radio_voice_fixture)
+ (libraries alcotest base64 eio_main yojson masc.radio_voices))
+
 (test
  (name test_radio_approved_voice)
- (libraries alcotest base64 eio_main yojson masc.radio_sounds masc.radio_station masc.radio_voices masc.radio_voices_laws))
+ (modules test_radio_approved_voice)
+ (libraries alcotest radio_voice_fixture masc.radio_sounds masc.radio_station masc.radio_voices masc.radio_voices_laws))

@@ -2,7 +2,7 @@ import { useId, type ReactElement } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEME_LABEL, THEMES, isPictureTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { paletteKey, type LocalPalette } from '../lib/local-palettes'
+import { paletteKey, paletteLabel, type LocalPalette } from '../lib/local-palettes'
 import { contrastHidesArtwork, resolveThemePreset, updateUserPrefs, userPrefs, type AccentId } from '../lib/user-prefs'
 import { AppearanceOptions, type PickerControls } from './appearance-picker'
 
@@ -60,7 +60,7 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
       >
         ${preview(theme, accent, palette)}
         <span className="up-swatch-label">
-          ${palette?.name ?? resolveCopy(THEMES[theme].name)}
+          ${palette ? html`<bdi>${paletteLabel(palette)}</bdi>` : resolveCopy(THEMES[theme].name)}
           ${!palette && theme === 'dark' && html`<span className="dl-default">${resolveCopy({ ko: '기본', en: 'Default' })}</span>`}
           ${selected && html`<span className="dl-check" aria-hidden="true">✓</span>`}
         </span>

@@ -29,7 +29,7 @@
   --focus: var(--brass-1);
 }
 
-.dl-local-grid .up-swatch-label, .dl-file-name {
+.dl-local-grid .up-swatch-label, .dl-file-name, .dl-file-notice {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -58,6 +58,31 @@
 .dl-files-row label, .dl-file-name {
   flex: 1 1 12rem;
   min-width: 0;
+}
+
+.dl-file-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: baseline;
+}
+
+.dl-file-name small {
+  font-family: var(--code-font-family);
+  font-size: var(--fs-12);
+}
+
+.dl-file-name strong {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.dl-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-inline-start: auto;
 }
 
 .dl-files input {

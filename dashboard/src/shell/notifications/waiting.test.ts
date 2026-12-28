@@ -227,6 +227,7 @@ describe('what began to wait for a person', () => {
   })
 
   it('changes the language of waiting rows without replaying them or exposing a tool call', async () => {
+    authSession.value = makeSignedInSession()
     const previous = userPrefs.peek().language
     const dispose = initUserPrefs()
     const worker = stubWorker([])

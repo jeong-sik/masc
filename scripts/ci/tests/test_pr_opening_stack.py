@@ -157,8 +157,11 @@ class Opening(unittest.TestCase):
                            {"pull_requests": [self.middle, self.high]}, {"pull_requests": [self.low, self.middle]}):
             self.assertIsNone(opening.coverage(self.env, STACK, lambda _: {**self.stack, **incomplete}))
         original = self.run_row
-        for change in ({"status": "completed", "conclusion": "cancelled"}, {"event": "workflow_dispatch"},
-                       {"run_attempt": 2}, {"head_sha": MAIN}, {"head_repository": {}}, {"pull_requests": []}):
+        unrelated: tuple[opening.Row, ...] = (
+            {"status": "completed", "conclusion": "cancelled"}, {"event": "workflow_dispatch"},
+            {"run_attempt": 2}, {"head_sha": MAIN}, {"head_repository": {}}, {"pull_requests": []},
+        )
+        for change in unrelated:
             self.run_row = {**original, **change}
             self.assertIsNone(opening.coverage(self.env, STACK, self.read))
         self.run_row = original

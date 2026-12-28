@@ -29,10 +29,9 @@
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치기는 받은 파일을
    설치하는 폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
    멤버에게 권한 묶음을 붙인 적이 있으면 켜기 전에 [권한 묶음을 쓴 작업 공간](#권한-묶음을-쓴-작업-공간)을 봅니다.
-5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930),
-   Keeper의 기억 상태 (#62932), 공유 기억 (#64015), 기억에서 바뀐 것 (#64013), 공유
-   프롬프트 (#64017)를 읽지 못하고, Goal의 완료를 확정하거나 (#62931) Wiki 문서를 저장하지 (#64018)
-   못합니다. TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930)와
+   Keeper의 기억 상태 (#62932)를 읽지 못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를
+   다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
 
@@ -94,11 +93,6 @@ grep -rnE \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
   -e 'paused-work([^-]|$)' \
   -e 'keeper_tool_call' \
-  -e '(memory/diff|memoryDiff([^a-zA-Z]|$))' \
-  -e 'worldMemory([^a-zA-Z]|$)' \
-  -e '[vV]erificationRuns([^a-zA-Z]|$)' \
-  -e '(api/v1/prompts|overrideValue|hasOverride)' \
-  -e '(api/v1/wiki|[wW]ikiPage([^a-zA-Z]|$))' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -189,83 +183,7 @@ grep -rnE \
 `writers`에서 봅니다. **이제 읽을 권한이 있는 Keeper만 나옵니다.** 개인 액세스 토큰으로 운영자 Keeper를
 읽으려면 범위에 `manage_operator_keeper`가 있는 관리자의 토큰을 씁니다.
 
-**`GET /api/v1/memory/diff`와 GraphQL `memoryDiff`가 없어집니다** (#64013). 공유 기억에서 바뀐
-것은 `worldMemoryDiff`로, 한 Keeper의 기억에서 바뀐 것은 `keeperMemoryDiff(keeper:)`로 읽습니다. 기간은
-`window: WINDOW_24H`처럼 보내고, 번호로 고를 때는 `fromRev`와 `toRev`를 보냅니다. 추가, 수정, 철회가
-`changes` 하나에 일어난 차례대로 나옵니다. 몇 건인지는 따로 나오지 않으니 셉니다. 서버가 기록을 읽지 못하면
-`MemoryDiffUnavailable`이 까닭을 말합니다. 많이 쓰는 이름은 이렇게 바뀝니다. 나머지는 아래처럼 두 버전의
-스키마를 비교하면 나옵니다.
-
-| 0.92 | 0.93 |
-|---|---|
-| 공유 기억의 `claimText`, `beforeText`, `authorKeeper` | `claim`, `previousClaim`, `actor` |
-| 공유 기억의 `payloadJson`, `afterJson`, `currentLifecycle` | 없습니다 |
-| 공유 기억의 `recordedAt`(날짜를 적은 글자) | `recordedAt`(1970년부터 센 초) |
-| Keeper 기억의 `text`, `firstSeenUnix` | `claim`, `firstSeen` |
-| 고치거나 철회한 Keeper 기억의 `atUnix`, `removedAtRev`, `dropReason` | `recordedAt`, `atRev`, `reason` |
-| Keeper 기억의 `retrievalCount`, `heat` | `retrieval`의 `count`, `heat` |
-| Keeper 기억의 `lastSeenUnix`, `lastRetrievedAtUnix` | 없습니다 |
-| 추가된 기억의 `addedAtRev`, `atUnix` | 없습니다. 처음 적힌 때는 `firstSeen`입니다 |
-| 근거가 없어져 빠진 기억의 목록 `invalidated` | 철회된 기억 가운데 `missingPremiseIds`가 있는 것 |
-| `coverage` | `partialHistory`. 기록을 빠짐없이 읽었으면 `null`입니다 |
-
-**GraphQL `worldMemory`에서 같은 내용을 두 번 말하던 칸이 없어집니다** (#64015). `conflicts` 대신
-`edges`에서 `kind`가 `CONTRADICTS`인 것을 읽습니다. 서로 어긋나는 두 기억은 `fromFactId`와 `toFactId`로 `claims`에서
-찾습니다. 기억을 제안한 Keeper는 `proposals` 대신 `supportingKeepers`에 있습니다. `indexCount`와 `digest`의
-`sha256`, `canonicalCount`, `artifactCount`, `resourceCount`도 없어집니다.
-
-**검증기 실행은 해당 Task에서 읽습니다** (#64016).
-`Query.verificationRuns`가 없어집니다. `Task.verificationRuns(first:, after:)`는
-그 Task의 실행만 최신순으로 돌려줍니다. `null`이면 응답의 `errors`를 확인합니다.
-목록을 읽었고 이번 페이지에 실행이 없으면 `edges`가 빈 배열입니다.
-
-관리자는 `edges[].node.verificationId`를 `laneRun(runId:)`에 넘겨 상세 기록을 읽습니다.
-`__typename`이 `LaneRunDetailNotFound`이면 찾지 못한 실행입니다.
-`LaneRunDetailAmbiguous`이면 같은 ID에 여러 실행이 있어 구분할 수 없습니다.
-`LaneRunDetailFound`이면 `run.runKind`가 `TASK_VERIFICATION`이고
-`run.subjectId`가 해당 Task의 ID인지 확인합니다. `inputJson`과 `outputJson`은 JSON 문자열입니다.
-
-| 실행 목록에서 사라지는 필드 | 상세 기록에서 읽는 위치 |
-|---|---|
-| `startedAt`, `VerificationRunCompleted.elapsedSeconds` | `run.startedAt`, `run.elapsedSeconds` |
-| `producer`, `authorityKind` | `inputJson`을 해석한 뒤 `payload.producer`, `payload.authority_kind` |
-| `VerificationRunCompleted.tools` | 완료된 실행의 `outputJson`을 해석한 뒤 `tools` |
-| `VerificationOutcomeInfrastructureUnavailable.stage` | 인프라 문제로 검증하지 못한 경우에만 `outputJson`을 해석한 뒤 `stage` |
-
-실행 중에는 `run.elapsedSeconds`와 `outputJson`이 `null`입니다.
-도구별로 `tool_name`, `output_excerpt`, `output_truncated`, `duration_ms`, `finished_at`을 읽습니다.
-기존 도구의 `inputJson`은 `input`으로 바뀝니다. 이미 JSON 값이므로 다시 해석하지 않습니다.
-JSON 안에서 열거형을 비교하던 코드는 소문자 문자열을 읽도록 바꿉니다.
-예를 들어 `authority_kind`는 `human_operator` 또는 `system_llm_agent`입니다.
-`disposition`은 `completed`, `deferred`, `failed` 중 하나이고
-`stage`는 `review_preparation` 또는 `lookup_surface`입니다.
-
-**`POST /api/v1/prompts`가 없어집니다** (#64017). 공유 프롬프트에 글을 저장할 때는 GraphQL
-`savePromptOverride(input: { promptId, value, expectedRevision })`를, 저장한 글을 지울 때는
-`deletePromptOverride(input: { overrideId, expectedRevision })`를 보냅니다. 저장할 때는 `prompts`에서 읽은
-프롬프트의 `id`와 `revision`을, 지울 때는 그 `override`의 `id`와 `revision`을 씁니다. 그사이 다른 글이
-저장됐거나 기본 글이 바뀌었으면 서버는 아무것도 쓰지 않고 `PromptOverrideMoved`로 지금 글을 돌려줍니다.
-`prompts`의 칸도 바뀝니다.
-
-| 0.92 | 0.93 |
-|---|---|
-| `hasOverride` | `source`가 `OVERRIDE` |
-| `overrideValue`, `overrideDefaultMoved` | `override`의 `value`, `defaultMoved` |
-| `PromptCatalog.heldBack`은 `[PromptHeldBack!]!` | `[PromptOverride]!`입니다. 목록에서 `null`인 항목만 건너뛰고 다음 글을 읽습니다. |
-| `heldBack`의 `bytes`, `reason` | `heldBack`의 `value`, `heldBackReason` |
-| `charCount`, `fileExists`, `requiredFile`, `authoringIssues`의 `code` | 없습니다 |
-
-**`PUT /api/v1/wiki/<이름>`이 없어집니다** (#64018). Wiki 문서는 GraphQL
-`saveWikiPage(input: { slug, title, summary, source, tags, body, note, expectedRevision, expectedSha256 })`로
-저장합니다. 고칠 때는 `wikiPage(slug:)`에서 읽은 `revision`과 `sha256`을 보내고, 새로 만들 때는 둘 다 뺍니다.
-그사이 문서가 바뀌었으면 서버는 아무것도 쓰지 않고 `SaveWikiPageConflict`의 `page`로 지금 문서를 돌려줍니다.
-문서가 지워졌으면 그 `page`가 `null`입니다. `saveWikiPage`의 답에서 `slug`, `missingMediaRefs`,
-`SaveWikiPageConflict`의 `message`, `SaveWikiPageValidationFailure`의 `field`가 없어집니다. 저장한 문서는
-`page`에서 읽고, 찾지 못한 첨부는 `warnings`에 나옵니다. 없는 문서를 `wikiPage(slug:)`로 읽으면 에러 대신
-`null`이 나옵니다.
-
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
-이 수치는 #62929 한 건의 집계입니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.
 위 명령에 `/graphql`이 나온 앱은 두 버전의 스키마를 비교해 사용하는 필드가 남는지 확인합니다.
 
@@ -330,9 +248,13 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 토큰으로 `masc_operator_snapshot`이나 `masc_operator_digest`를 부르면 목록과 개수에서 빠집니다.
 `GET /api/v1/keepers/oauth/attached-tools`에 읽을 수 없는 Keeper를 지정하면 403을 받습니다 (#63527).
 
-**Patchbay의 검사 결과를 읽는 앱은 `PatchbayCheckRun.artifacts`와 `PatchbayCheckRunEnded.sentence`에
-`null`이 와도 실행 기록을 보여 줘야 합니다** (#63525). 해당 Keeper를 읽을 수 없으면 검사에 제출한 경로와 종료 문장이
-가려집니다. 검사가 어떻게 끝났는지는 볼 수 있습니다.
+**검증과 Patchbay의 검사 결과를 읽는 앱은 다음 네 칸에 `null`이 와도 실행 기록을 보여 줘야 합니다** (#63525).
+해당 Keeper를 읽을 수 없으면 도구가 받은 입력과 돌려준 글, 검사에 제출한 경로와 종료 문장이 가려집니다.
+
+| GraphQL 필드 | 값이 없을 때 |
+|---|---|
+| `VerificationToolObservation.inputJson`, `VerificationToolObservation.outputExcerpt` | 입력을 JSON으로 풀지 않고 출력도 생략합니다. 도구 이름과 결과는 남습니다. |
+| `PatchbayCheckRun.artifacts`, `PatchbayCheckRunEnded.sentence` | 경로와 문장을 생략합니다. 검사가 어떻게 끝났는지는 볼 수 있습니다. |
 
 ### 공유 기억과 예약
 

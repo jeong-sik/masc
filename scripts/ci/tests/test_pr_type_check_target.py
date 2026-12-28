@@ -82,6 +82,37 @@ gh() {
         self.assertEqual(self.execute(self.write, *now, failure=True), ("", ""))
 
 
+class SuiteSelectionTests(unittest.TestCase):
+    def test_only_a_proven_empty_selection_can_omit_the_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "output"
+            (root / "pr-paths").write_bytes(b"dashboard/notice.ts\0")
+
+            def select(empty: str, checkout: str) -> tuple[int, str]:
+                output.write_text("", encoding="utf-8")
+                result = subprocess.run(
+                    ["bash", "-c", step_command("Select Dune suites")], cwd=root,
+                    env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": tmp,
+                         "PROVEN_EMPTY": empty, "SOURCE_OUTCOME": checkout}, capture_output=True,
+                )
+                return result.returncode, output.read_text(encoding="utf-8")
+
+            self.assertEqual(select("true", "skipped"), (0, "suites=\n"))
+            for checkout in ("skipped", "failure", "cancelled"):
+                status, selection = select("false", checkout)
+                self.assertNotEqual(status, 0)
+                self.assertEqual(selection, "")
+            # Read the same paths with a rule that explicitly names the file.
+            (root / "test").mkdir()
+            (root / "test/dune").write_text("""
+(rule (alias runtest-notice) (deps ../dashboard/notice.ts) (action (run script)))
+(alias (name runtest) (deps (alias runtest-notice)))
+""", encoding="utf-8")
+            (root / "scripts").symlink_to(WORKFLOW.parents[2] / "scripts", target_is_directory=True)
+            self.assertEqual(select("false", "success"), (0, "suites=notice\n"))
+
+
 class TypeCheckTargetTests(unittest.TestCase):
     def identify(self, changes: Mapping[str, str] | None = None, *,
                  wheels: tuple[str, ...] | None = None, python: str = "3.12.3",

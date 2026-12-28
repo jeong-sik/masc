@@ -16,6 +16,60 @@ from targeted_suites import declared_runtest_aliases, root_shard_targets, stanza
 
 
 class SelectorTests(unittest.TestCase):
+    def test_only_complete_declarations_can_rule_out_the_full_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = Path(__file__).resolve().parents[1] / "pr_targeted_suites.py"
+            tests = root / "test"
+            nested = root / "packages/core/test"
+            nested.mkdir(parents=True)
+            tests.mkdir()
+            (tests / "dune").write_text("(include rules.inc)\n", encoding="utf-8")
+            (tests / "rules.inc").write_text("""
+(rule (alias runtest-screen) (deps ../dashboard/removed.ts) (action (run script)))
+(alias (name runtest) (deps (alias runtest-screen)))
+""", encoding="utf-8")
+            (nested / "dune").write_text(
+                "(test (name colours) (deps (glob_files ../../../dashboard/*.css)))",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "test/dune", "test/rules.inc", "packages/core/test/dune"],
+                           cwd=root, check=True)
+
+            def probe(*paths: str, terminator: str = "\0") -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, str(script), "--probe-empty"], cwd=root,
+                    input="\0".join(paths) + terminator if paths else "",
+                    text=True, capture_output=True,
+                )
+
+            unrelated = ("dashboard/src/notice.ts", "changelog.d/notice.md")
+            result = probe(*unrelated)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "empty=true")
+            self.assertEqual(select_suites(root, [Path(p) for p in unrelated]), {})
+            self.assertEqual(probe().stdout, "")
+            truncated = probe(*unrelated, "test/notice.m", terminator="")
+            self.assertNotEqual(truncated.returncode, 0)
+            self.assertEqual(truncated.stdout, "")
+            for path in ("dashboard/removed.ts", "dashboard/dark.css", "lib/notice.mli",
+                         "test/notice.ml", "dashboard/nested\nfile.ml"):
+                with self.subTest(path=path):
+                    result = probe(*unrelated, path)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            self.assertIn("screen", select_suites(root, [Path("dashboard/removed.ts")]))
+            self.assertIn("packages/core/test/colours", select_suites(root, [Path("dashboard/dark.css")]))
+            for path in (nested / "dune", tests / "rules.inc"):
+                with self.subTest(missing=path):
+                    away = path.with_suffix(".away")
+                    path.rename(away)
+                    result = probe(*unrelated)
+                    away.rename(path)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+
     def test_generated_targets_keep_their_dashboard_and_review_inputs(self):
         # The merge worker checks a path without a source checkout. Compare
         # that decision with literal inputs in the full CI checkout.

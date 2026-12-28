@@ -312,13 +312,21 @@ If a reused job is cancelled or fails after the lookup, rerun all jobs of
 the run that skipped it to run its tests independently. Manual dispatch
 and reruns always run the selected checks themselves.
 
+For changes outside the build and radio inputs, `changes` first checks out
+the Dune declarations, their `.inc` files and the selection scripts. It checks
+the tracked Dune paths and uses the same dependency rules as the full selector.
+It can omit the full checkout only if no module changed and no rule names a
+changed path. This includes deleted paths. A named file, a missing declaration
+or an unreadable include sends the decision to a full checkout. A dashboard
+change still gets its own dashboard checks.
+
 Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
 starts no test job. If selection fails, the optional
 `targeted-ocaml` job fails before setup. Check the checkout and selection
 steps in `changes`, then rerun all jobs. A checkout failure also fails
-`changes` when the required radio tests need that checkout. Checkout and
-selection each have a two-minute limit so a stalled step leaves the original
-five minutes for required checks.
+`changes` when the required radio tests need that checkout. The full checkout
+and selection each have a two-minute limit. The declaration checkout and its
+probe each have a one-minute limit within the existing job timeout.
 
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver

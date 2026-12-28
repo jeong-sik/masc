@@ -1501,6 +1501,52 @@ describe('files', () => {
   }
   const uploaded = () => uploadedFile('shot.png', sha256)
 
+  it('checks a previous Direct send without replacing the current workspace post or its upload', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    press(list().getByRole('button', { name: /새 글/ }))
+    const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
+    const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
+    press(list().getByRole('radio', { name: '지정한 수신자' }))
+    write(title(), 'Warehouse')
+    write(body(), '@alice actual count')
+    board.directRecipients = ['alice']
+    const direct = 'BoardDirectCreateMutation'
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(list().getByRole('button', { name: '수신자 확인' }))
+    press(await list().findByRole('button', { name: '이 수신자에게 게시' }))
+    await list().findByRole('button', { name: '전송 결과 확인' })
+    const saved = board.posts[0]
+    const release = hold(direct)
+    press(list().getByRole('radio', { name: '작업공간 구성원 모두' }))
+    write(title(), 'Sketch')
+    write(body(), 'My revised plan')
+    uploads(uploaded)
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+
+    press(list().getByText('Warehouse', { selector: 'summary' }))
+    const previous = list().getByRole('button', { name: 'Warehouse 전송 결과 확인', description: /@alice actual count/ })
+    press(previous)
+    press(previous)
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(2))
+    await release()
+    await waitFor(() => expect(list().queryByRole('button', { name: 'Warehouse 전송 결과 확인' })).toBeNull())
+    expect(board.variablesOf(direct)[1]).toMatchObject({ input: {
+      title: 'Warehouse', body: '@alice actual count', confirmedTargets: ['alice'], submission: { mode: 'RECOVER' },
+    } })
+    expect(board.posts[0]).toBe(saved)
+    expect(board.posts).toHaveLength(2)
+    expect(board.variablesOf(creation)).toEqual([])
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toEqual([{ input: {
+      title: 'Sketch', body: 'My revised plan', hearth: null, attachmentIds: [attachmentId],
+    } }]))
+  })
+
   it('distinguishes a failed upload from a saved attachment when a post closes', async () => {
     const open = fakePost('p-1')
     openBoard([open])
@@ -2352,6 +2398,84 @@ describe('a new post', () => {
     }
   })
 
+  it('keeps a previous Direct send available after another post succeeds and its own check is refused', async () => {
+    await composeDirect()
+    write(destination(), 'ops')
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const id = submissionId(0)
+    board.instead.delete(direct)
+    write(title(), 'Another @a-team')
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+
+    openForm()
+    press(list().getByText('For @a-team', { selector: 'summary' }))
+    const check = () => list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })
+    board.directRecipients = ['carol']
+    press(check())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(3))
+    await waitFor(() => expect(check().hasAttribute('disabled')).toBe(false))
+    expect(title().value).toBe('')
+    expect(body().value).toBe('')
+    board.directRecipients = ['alice', 'bob']
+    press(check())
+    await waitFor(() => expect(list().queryByRole('button', { name: 'For @a-team 전송 결과 확인' })).toBeNull())
+    const expected = { input: {
+      title: 'For @a-team', body: '@bob review these counts', hearth: 'ops',
+      confirmedTargets: ['alice', 'bob'], submission: { id, mode: 'RECOVER' },
+    } }
+    expect(board.variablesOf(direct).slice(2)).toEqual([expected, expected])
+    expect(board.variablesOf(preview)).toHaveLength(2)
+    expect(board.posts).toHaveLength(3)
+    expect(title().value).toBe('')
+    expect(body().value).toBe('')
+  })
+
+  it('distinguishes identical titles by the original message when a check fails and is repeated', async () => {
+    await composeDirect()
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    write(body(), '@bob later count')
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    board.instead.delete(direct)
+    write(title(), 'Work in progress')
+    const summaries = list().getAllByText('For @a-team', { selector: 'summary' })
+    expect(summaries).toHaveLength(2)
+    summaries.forEach(press)
+    const check = (description: RegExp) => list().getByRole('button', { name: 'For @a-team 전송 결과 확인', description })
+    const first = check(/review these counts/)
+    const second = check(/later count/)
+    board.directRecipients = ['carol']
+    press(first)
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(3))
+    await waitFor(() => expect(first.hasAttribute('disabled')).toBe(false))
+    expect(list().getAllByText('For @a-team', { selector: 'summary' })).toEqual(summaries)
+    board.directRecipients = ['alice', 'bob']
+    press(second)
+    await waitFor(() => expect(second.isConnected).toBe(false))
+    expect(check(/review these counts/)).toBe(first)
+    expect(board.variablesOf(direct).slice(2)).toMatchObject([0, 1].map(at => ({
+      input: { submission: { mode: 'RECOVER', id: submissionId(at) } },
+    })))
+    expect(title().value).toBe('Work in progress')
+    expect(body().value).toBe('@bob later count')
+    expect(board.posts).toHaveLength(3)
+  })
+
   it('retains a saved send when the current audience temporarily differs from the confirmed one', async () => {
     await composeDirect()
     board.instead.set(direct, answer => {
@@ -2404,6 +2528,33 @@ describe('a new post', () => {
     expect(board.variablesOf(direct)[3]).toMatchObject({ input: { submission: { mode: 'PUBLISH' } } })
   })
 
+  it('clears a previous send notice on account change and ignores a later check result', async () => {
+    await composeDirect()
+    board.instead.set(direct, () => failing())
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    write(title(), 'A later post')
+    press(list().getByText('For @a-team', { selector: 'summary' }))
+    const check = () => list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })
+    board.instead.delete(direct)
+    press(check())
+    const privateNotice = () => shellToasts.value.find(toast => toast.message.includes('For @a-team'))
+    await waitFor(() => expect(privateNotice()).toBeDefined())
+    const release = hold(direct)
+    press(check())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(3))
+    act(() => {
+      authSession.value = makeSignedInSession({ accountId: 'next-writer' })
+      bumpSessionEpoch()
+    })
+    await screen.findByText('Body of p-1')
+    expect(privateNotice()).toBeUndefined()
+    await release()
+    expect(privateNotice()).toBeUndefined()
+    expect(board.posts).toHaveLength(1)
+  })
+
   it('recovers only the sent draft and does not pass it to another account', async () => {
     await composeDirect()
     board.instead.set(direct, () => Response.json({ data: {
@@ -2418,16 +2569,20 @@ describe('a new post', () => {
     await recover()
     write(body(), 'another draft')
     expect(checkReaders()).toBeTruthy()
+    press(list().getByText('For @a-team', { selector: 'summary' }))
+    expect(list().getByRole('button', { name: 'For @a-team 전송 결과 확인' })).toBeTruthy()
     write(body(), '@bob review these counts')
-    await recover()
+    const oldCheck = await recover()
     act(() => {
       authSession.value = makeSignedInSession({ accountId: 'another-writer' })
       bumpSessionEpoch()
+      press(oldCheck)
     })
     await screen.findByText('Body of p-1')
     openForm()
     expect(title().value).toBe('')
     expect(body().value).toBe('')
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
     expect(board.variablesOf(direct)).toHaveLength(1)
     expect(board.posts).toHaveLength(1)
   })

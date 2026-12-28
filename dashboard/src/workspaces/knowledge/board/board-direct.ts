@@ -40,19 +40,20 @@ const publish = graphql`
 `
 
 type Draft = BoardDirectRecipientsQuery['variables'] & { readonly hearth: string | null }
-type Attempt = Draft & {
+type Mode = 'PUBLISH' | 'RECOVER'
+type Attempt<M extends Mode = Mode> = Draft & {
   readonly confirmedTargets: readonly string[]
-  readonly submission: { readonly id: string, readonly mode: 'PUBLISH' | 'RECOVER' }
+  readonly submission: { readonly id: string, readonly mode: M }
 }
 
-export function firstSend(draft: Draft, confirmedTargets: readonly string[]): Attempt {
+export function firstSend(draft: Draft, confirmedTargets: readonly string[]): Attempt<'PUBLISH'> {
   return { ...draft, confirmedTargets, submission: { id: uuidV7(), mode: 'PUBLISH' } }
 }
 
 // The Board is remounted when the account changes. Closing the form, losing
 // another reply or retyping the same draft must not authorize another write.
-interface Recovery {
-  readonly input: Attempt
+export interface Recovery {
+  readonly input: Attempt<'RECOVER'>
   readonly refused: boolean
 }
 
@@ -64,7 +65,12 @@ export function useDirectPost() {
   const remember = (input: Attempt, refused: boolean) => {
     const id = input.submission.id
     const recovery: Recovery = { input: { ...input, submission: { id, mode: 'RECOVER' } }, refused }
-    setRecoveries(previous => [...previous.filter(entry => entry.input.submission.id !== id), recovery])
+    setRecoveries(previous => {
+      const existing = previous.find(entry => entry.input.submission.id === id)
+      return existing
+        ? previous.map(entry => entry === existing ? recovery : entry)
+        : [...previous, recovery]
+    })
   }
   const forget = (id: string) => {
     setRecoveries(previous => previous.filter(entry => entry.input.submission.id !== id))
@@ -82,7 +88,38 @@ export function useDirectPost() {
       setChecking(false)
     }
   }
-  return { commit, sending, preview, checking, recoveryFor, remember, forget }
+  return { commit, sending, preview, checking, recoveries, recoveryFor, remember, forget }
+}
+
+export function PreviousDirectPosts({ entries, current, busy, check }: {
+  readonly entries: readonly Recovery[]
+  readonly current: Recovery | null
+  readonly busy: boolean
+  readonly check: (entry: Recovery) => void
+}) {
+  const others = entries.filter(entry => entry !== current)
+  if (!others.length) return null
+  return html`
+    <section className="kn-notice" aria-label="이전 글 전송 확인">
+      <h3 className="kn-section-title">전송 결과를 확인할 글</h3>
+      ${others.map(entry => {
+        const { title, hearth, body, submission, confirmedTargets } = entry.input
+        const description = `board-pending-${submission.id}`
+        return html`
+          <details className="kn-board-pending-post kn-inset" key=${submission.id}>
+            <summary aria-describedby=${description}>${title}</summary>
+            <div id=${description}>
+              <div>${hearth ?? '게시 위치 미지정'} · ${confirmedTargets.map(name => `@${name}`).join(', ')}</div>
+              <p>${body}</p>
+            </div>
+            <button type="button" className="btn-ghost" disabled=${busy}
+              aria-label=${`${title} 전송 결과 확인`} aria-describedby=${description}
+              onClick=${() => check(entry)}>전송 결과 확인</button>
+          </details>
+        `
+      })}
+    </section>
+  `
 }
 
 export function DirectRecovery({ recovery, busy, check, startOver }: {

@@ -1958,6 +1958,101 @@ describe('a new post', () => {
     board.directRecipients = ['alice', 'bob']
   }
 
+  const roster = 'PersonalKeepersWireListQuery'
+  const east = { keeperId: 'east-checker', engineName: 'kp-east', readers: 'OWNER_ONLY', runtimeId: null } as const
+  const west = { ...east, keeperId: 'west-checker', engineName: 'kp-west' }
+  const showMine = () => press(list().getByRole('button', { name: '내 Keeper 고르기' }))
+  const selectMine = async (name: string) => {
+    const option = await list().findByRole<HTMLOptionElement>('option', { name })
+    fireEvent.change(list().getByRole('combobox', { name: '내 Keeper 추가' }), { target: { value: option.value } })
+  }
+
+  it('adds the engine names only to the outgoing text and invalidates confirmation on each selection', async () => {
+    await composeDirect()
+    board.personalKeepers = [east, west]
+    expect(board.variablesOf(roster)).toEqual([])
+    showMine()
+    await selectMine(east.keeperId)
+    board.directRecipients = ['alice', 'bob', east.engineName]
+    press(checkReaders())
+    await confirm()
+    expect(list().getByText(/east-checker \(@kp-east\)/)).toBeTruthy()
+    expect(body().value).toBe('@bob review these counts')
+    await selectMine(west.keeperId)
+    noConfirmation()
+    board.directRecipients = [...board.directRecipients, west.engineName]
+    press(checkReaders())
+    await confirm()
+    press(list().getByRole('button', { name: 'east-checker 빼기' }))
+    noConfirmation()
+    board.directRecipients = ['alice', 'bob', west.engineName]
+    press(checkReaders())
+    press(await confirm())
+    await list().findByText('For @a-team')
+    const text = { title: 'For @a-team', body: '@kp-west\n@bob review these counts' }
+    expect(board.variablesOf(preview)).toEqual([
+      { ...text, body: '@kp-east\n@bob review these counts' },
+      { ...text, body: '@kp-east @kp-west\n@bob review these counts' },
+      text,
+    ])
+    expect(board.variablesOf(direct)).toEqual([{ input: { ...text, confirmedTargets: board.directRecipients, hearth: null } }])
+    expect(board.variablesOf(creation)).toEqual([])
+  })
+
+  it('keeps a selection through a refused preview and reopening but leaves it out of a workspace post', async () => {
+    await composeDirect()
+    board.personalKeepers = [east]
+    showMine()
+    await selectMine(east.keeperId)
+    press(checkReaders())
+    await list().findByText(/선택한 Keeper와 확인된 수신자가 다릅니다/)
+    noConfirmation()
+    press(list().getByRole('button', { name: '취소' }))
+    openForm()
+    expect(list().getByRole('button', { name: 'east-checker 빼기' })).toBeTruthy()
+    expect(body().value).toBe('@bob review these counts')
+    press(list().getByRole('radio', { name: '작업공간 구성원 모두' }))
+    send()
+    await list().findByText('For @a-team')
+    expect(board.variablesOf(creation)).toMatchObject([{ input: { body: '@bob review these counts' } }])
+    expect(board.variablesOf(direct)).toEqual([])
+  })
+
+  it('can still confirm typed mentions after a failed or empty list', async () => {
+    await composeDirect()
+    board.instead.set(roster, failing)
+    showMine()
+    await list().findByText(/내 Keeper 목록을 읽지 못했습니다/)
+    board.instead.delete(roster)
+    press(list().getByRole('button', { name: '내 Keeper 다시 읽기' }))
+    await list().findByText(/내가 만든 Keeper가 없습니다/)
+    press(checkReaders())
+    press(await confirm())
+    await list().findByText('For @a-team')
+    expect(board.variablesOf(direct)).toMatchObject([{ input: {
+      body: '@bob review these counts', confirmedTargets: ['alice', 'bob'],
+    } }])
+  })
+
+  it('forgets the picked reader and a late roster when the session changes', async () => {
+    await composeDirect()
+    board.personalKeepers = [east]
+    showMine()
+    await selectMine(east.keeperId)
+    const release = hold(roster)
+    press(list().getByRole('button', { name: '내 Keeper 다시 읽기' }))
+    await waitFor(() => expect(board.variablesOf(roster)).toHaveLength(2))
+    act(() => { bumpSessionEpoch() })
+    await screen.findByText('Body of p-1')
+    openForm()
+    press(list().getByRole('radio', { name: '지정한 수신자' }))
+    await release()
+    expect(list().queryByRole('option', { name: east.keeperId })).toBeNull()
+    expect(list().queryByRole('button', { name: 'east-checker 빼기' })).toBeNull()
+    expect(body().value).toBe('')
+    expect(board.variablesOf(direct)).toEqual([])
+  })
+
   it('shows the resolved readers before a separate Direct write, even after repeated keyboard submission', async () => {
     await composeDirect()
     const lookups: { method: string, search: string, cache: RequestCache | undefined }[] = []

@@ -10,6 +10,7 @@ import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import { useBoardDraft } from './board-draft'
 import { useDirectPost } from './board-direct'
+import { addressedBody, BoardPersonalReaders, readerLabel, type PersonalReader } from './board-personal-readers'
 
 const createMutation = graphql`
   mutation BoardPostComposerCreateMutation($input: CreateBoardPostInput!) {
@@ -32,10 +33,10 @@ const createMutation = graphql`
 
 type Readers =
   | { readonly kind: 'workspace' }
-  | { readonly kind: 'direct', readonly confirmed: readonly string[] | null }
+  | { readonly kind: 'direct', readonly chosen: readonly PersonalReader[], readonly confirmed: readonly string[] | null }
 
 const workspace: Readers = { kind: 'workspace' }
-const unchecked: Readers = { kind: 'direct', confirmed: null }
+const unchecked = (chosen: readonly PersonalReader[]): Readers => ({ kind: 'direct', chosen, confirmed: null })
 
 interface Draft {
   readonly readers: Readers
@@ -70,11 +71,12 @@ export function BoardPostComposer(props: {
   }
   const { title, destination: { hearth }, body, readers } = resume(draft)
   const restricted = readers.kind === 'direct'
-  const targets = readers.kind === 'direct' ? readers.confirmed : null
+  const chosen = restricted ? readers.chosen : []
+  const targets = restricted ? readers.confirmed : null
   const change = (part: Partial<Draft>) => {
     setDraft(now => {
       const before = resume(now)
-      return { ...before, readers: before.readers.kind === 'direct' ? unchecked : workspace, ...part }
+      return { ...before, readers: before.readers.kind === 'direct' ? unchecked(before.readers.chosen) : workspace, ...part }
     })
     setFailure(null)
   }
@@ -92,14 +94,18 @@ export function BoardPostComposer(props: {
     pending.current = true
     const epoch = currentSessionEpoch()
     const submitted = revision.current
-    const text = { title: title.trim(), body: body.trim() }
+    const text = { title: title.trim(), body: addressedBody(chosen, body.trim()) }
     const current = () => isEpochCurrent(epoch) && revision.current === submitted && form.current === submittedForm
     if (restricted && targets === null) {
       void direct.preview(text).then(answer => {
         pending.current = false
         if (!current()) return
         if (answer?.__typename === 'BoardAudienceTargets' && answer.targets.length > 0) {
-          change({ readers: { kind: 'direct', confirmed: answer.targets } })
+          if (!chosen.every(k => answer.targets.includes(k.engine_name))) {
+            setFailure('선택한 Keeper와 확인된 수신자가 다릅니다. 내 Keeper 목록을 다시 읽고 확인하세요.')
+            return
+          }
+          change({ readers: { kind: 'direct', chosen, confirmed: answer.targets } })
         } else {
           setFailure(answer?.__typename === 'BoardDirectRecipientsUnavailable'
             ? answer.detail : '수신자를 확인하지 못했습니다.')
@@ -112,7 +118,7 @@ export function BoardPostComposer(props: {
     }
     const tell = (what: string) => {
       if (!isEpochCurrent(epoch)) return
-      if (restricted && revision.current === submitted) change({ readers: unchecked })
+      if (restricted && revision.current === submitted) change({ readers: unchecked(chosen) })
       const told = revision.current === submitted ? what : `「${title.trim()}」 ${what}`
       if (form.current === submittedForm) setFailure(told)
       else pushShellToast(told, 'error')
@@ -206,12 +212,14 @@ export function BoardPostComposer(props: {
         </label>
         <label className="kn-body-sm">
           <input type="radio" name="readers" checked=${restricted} disabled=${sending || files.items.length > 0}
-            onChange=${() => change({ readers: unchecked })} />
+            onChange=${() => change({ readers: unchecked([]) })} />
           지정한 수신자
         </label>
       </div>
       ${restricted ? html`
-        <p className="kn-body-sm">제목이나 본문에 @와 Keeper 이름을 함께 적으세요. 작성자, 수신자와 해당 Keeper의 소유자가 글과 댓글을 읽습니다. 파일은 첨부할 수 없습니다.</p>
+        <p className="kn-body-sm">제목이나 본문에 @와 Keeper 이름을 직접 적어도 됩니다. 작성자, 수신자와 해당 Keeper의 소유자가 글과 댓글을 읽습니다. 파일은 첨부할 수 없습니다.</p>
+        <${BoardPersonalReaders} chosen=${chosen} disabled=${sending}
+          onChange=${(next: readonly PersonalReader[]) => change({ readers: unchecked(next) })} />
       ` : html`
         <p className="kn-body-sm">이 작업공간의 구성원 모두가 읽을 수 있습니다. @로 지목해도 읽는 사람은 제한되지 않습니다.</p>
         ${files.items.length > 0 && html`<p className="kn-body-sm">수신자를 지정하려면 첨부 파일을 먼저 빼세요.</p>`}
@@ -239,7 +247,7 @@ export function BoardPostComposer(props: {
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       ${targets !== null && html`
         <div className="kn-notice kn-inset kn-board-confirm-readers" role="status">
-          <span>수신자 ${targets.map(name => `@${name}`).join(', ')}</span>
+          <span>수신자 ${targets.map(name => readerLabel(chosen, name)).join(', ')}</span>
           <button type="button" className="btn-primary" disabled=${sending}
             onClick=${() => send('confirm')}>이 수신자에게 게시</button>
         </div>
@@ -253,7 +261,7 @@ export function BoardPostComposer(props: {
         <button type="button" className="btn-ghost" onClick=${() => {
           files.clear()
           if (title === '' && body === '') setDraft(null)
-          else if (restricted) change({ readers: unchecked })
+          else if (restricted) change({ readers: unchecked(chosen) })
           setFailure(null)
           props.onClose()
         }}>취소</button>

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildSchema, graphqlSync } from 'graphql'
+import type { PersonalKeepersWireListQuery$data } from '../__generated__/PersonalKeepersWireListQuery.graphql'
 import { graphqlText, parseGraphqlRequest } from './graphql-request'
 
 const schema = buildSchema(readFileSync(resolve(import.meta.dirname, '../../../schema.graphql'), 'utf8'))
@@ -111,6 +112,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     refusal: null as string | null,
     unresolvedRecipients: [] as readonly string[],
     directRecipients: [] as readonly string[],
+    personalKeepers: [] as PersonalKeepersWireListQuery$data['personalKeepers'],
     asked: [] as { readonly operation: string; readonly variables: Fields }[],
     faults: [] as string[],
     /** Answers one operation in the Board's place. `answer` gives what the Board would have said. */
@@ -218,6 +220,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     return { __typename: 'BoardPostCreated', post: postNode(post) }
   })
   const root = {
+    personalKeepers: () => board.personalKeepers,
     boardPosts: (asked: Fields) => ({
       ...connection(
         board.posts.filter((post) =>

@@ -71,28 +71,50 @@ export async function draftPalette({ page, dialog, directory, size, capture }) {
       await document.fonts.ready
       el.scrollIntoView({ block: 'end', behavior: 'instant' })
     })
-    const position = () => field.evaluate(async el => {
+    const position = async stage => {
+      const result = await field.evaluate(async el => {
       await new Promise(resolve => requestAnimationFrame(resolve))
       if (document.activeElement !== el) throw Error('Lost colour input focus')
       const { left, top } = el.getBoundingClientRect()
-      return { left, top }
-    })
-    const before = await position()
+      const gallery = el.closest('.dl-gallery')
+      const css = el => getComputedStyle(el)
+      const parts = [gallery, gallery.querySelector('.dl-heading'), gallery.querySelector('.dl-gallery-body'), gallery.querySelector('.dl-pictures'), gallery.querySelector('.dl-files'), gallery.querySelector('.dl-maker'), ...gallery.querySelector('.dl-maker').children, el, gallery.querySelector('.dl-maker-sample')]
+      const layout = parts.map(el => {
+        const box = el.getBoundingClientRect()
+        return [el.className, box.top, box.height, box.width, el.scrollTop, el.scrollHeight, css(el).fontSize, css(el).lineHeight]
+      })
+      return { left, top, transform: css(gallery).transform, layout, viewport: [innerHeight,scrollY], fonts:document.fonts.status }
+      })
+      console.info('WebKit layout',label,stage,JSON.stringify(result))
+      return {left:result.left,top:result.top}
+    }
+    const before = await position('start')
     const points = []
     for (const value of ['#', file.panel]) {
       await field.fill(value)
       assert(await download.isDisabled() && await saveDraft.isDisabled())
       assert(await maker.locator('.dl-maker-sample').isHidden())
       assert.equal(await field.getAttribute('aria-invalid'), 'true')
-      points.push(await position())
+      points.push(await position(value))
     }
+    await field.fill(file.action)
+    const fixed = await position('fixed')
+    await field.fill(file.panel)
+    const again = await position('bad')
     await capture(page, label + '-palette-contrast')
+    const shot = await position('shot')
     await field.fill(file.action)
     await maker.locator('.dl-maker-sample').waitFor()
     assert.equal(await field.getAttribute('aria-invalid'), 'false')
-    points.push(await position())
-    console.info('Palette edit', label, JSON.stringify({ before, points }))
-    for (const point of points) assert.deepEqual(point, before)
+    const valid = await position('valid')
+    await field.fill('#')
+    const incomplete = await position('short')
+    await field.fill(file.action)
+    const restored = await position('restored')
+    console.info('Palette edit', label, JSON.stringify({ before, points: [...points,fixed,again,shot,valid,incomplete,restored] }))
+    for(const point of [...points,fixed,again,shot,valid,incomplete,restored]){
+      if(point.left !== before.left || point.top !== before.top) process.exitCode = 1
+    }
   }
   await correct(size)
   const viewport = page.viewportSize()

@@ -43,7 +43,7 @@ permissions:
 jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in Chromium, Firefox and WebKit (palettes only)
+    name: Exercise dashboard themes in WebKit (palette editor layout)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -53,13 +53,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Build the dashboard and install Chromium
+      - name: Build the dashboard and install WebKit
         working-directory: dashboard
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm exec playwright install --with-deps chromium firefox webkit
+          pnpm exec playwright install --with-deps webkit
       - name: Provide Korean fonts for the screenshots
         working-directory: ${{ runner.temp }}
         run: |
@@ -70,18 +70,7 @@ jobs:
           fc-cache "$HOME/.local/share/fonts"
       - name: Switch themes on desktop and phone with local fixtures
         working-directory: dashboard
-        run: |
-          set -uo pipefail
-          failures=0
-          for browser in chromium firefox webkit; do
-            args=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$browser")
-            if [ "$browser" = firefox ]; then
-              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${args[@]}" --headed || failures=1
-            else
-              "${args[@]}" || failures=1
-            fi
-          done
-          exit "$failures"
+        run: pnpm exec tsx e2e/theme-gallery.mjs --built --browser webkit
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

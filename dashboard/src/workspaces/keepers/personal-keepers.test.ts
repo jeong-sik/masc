@@ -324,7 +324,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       authSession.value = denied
       expect((await fetchPersonalKeepersApi()).ok).toBe(false)
       expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
-      expect((await createPersonalKeeperApi('alpha', 'Private role')).ok).toBe(false)
+      expect((await createPersonalKeeperApi('alpha', 'Private role', 'autonomous')).ok).toBe(false)
       expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
       expect((await setPersonalKeeperReadersApi('alpha', 'shared_pool')).ok).toBe(false)
       expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
@@ -616,6 +616,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')).toBe(false)
     fireEvent.input(role, { target: { value: instructions } })
+    fireEvent.click(view.getByRole('radio', { name: '스스로 시작' }))
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     const offered = Array.from(modalRtSelect.options, (option) => option.value)
     expect(offered).not.toContain('rt-codex')
@@ -626,7 +627,9 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat?scope=personal')
     })
     const made = seenRequests.find((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')
-    expect(JSON.parse(made?.body ?? 'null')).toEqual({ keeper_id: 'worker-bot', instructions })
+    expect(JSON.parse(made?.body ?? 'null')).toEqual({
+      keeper_id: 'worker-bot', activation_mode: 'autonomous', instructions,
+    })
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet"}')).toBe(true)
 
     // 8. ZERO single-user 404 endpoints were ever called
@@ -1778,9 +1781,57 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(shellToasts.value).toHaveLength(1)
     })
-    expect(creations).toEqual([{ keeper_id: 'fresh-bot' }])
+    expect(creations).toEqual([{ keeper_id: 'fresh-bot', activation_mode: 'on_demand' }])
     expect(shellToasts.value[0]?.tone).toBe('info')
     expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
+  })
+
+  it('keeps a refused choice local and never assigns a model to an existing Keeper', async () => {
+    authSession.value = makeMaSession('worker')
+    const writes: { url: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST') {
+        writes.push({ url, body: JSON.parse(String(init.body)) })
+        if (writes.length === 1) return jsonResponse({ error: 'A different definition exists' }, 409)
+        return jsonResponse({ keeper_id: 'heron', record: 'existing', definition: 'existing' })
+      }
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
+        return jsonResponse({ data: { personalKeepers: [] } })
+      }
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
+        return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+      }
+      throw new Error(`Unexpected request ${url}`)
+    }))
+    const go = vi.fn()
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${go} onInspect=${vi.fn()} />`)
+    await view.findByTestId('ma-keepers-empty')
+    const open = () => fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
+    const submit = () => fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    const choice = (name: string) => view.getByRole('radio', { name }) as HTMLInputElement
+    open()
+    expect(choice('부를 때만').checked).toBe(true)
+    fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'heron' } })
+    const model = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(model.options, option => option.value)).toContain('rt-claude-sonnet'))
+    fireEvent.change(model, { target: { value: 'rt-claude-sonnet' } })
+    fireEvent.click(choice('스스로 시작'))
+    submit()
+    await view.findByTestId('ma-create-keeper-error')
+    expect(go).not.toHaveBeenCalled()
+    expect(choice('스스로 시작').checked).toBe(true)
+    expect(model.value).toBe('rt-claude-sonnet')
+    expect(writes).toEqual([{
+      url: '/api/v1/auth/keepers', body: { keeper_id: 'heron', activation_mode: 'autonomous' },
+    }])
+    fireEvent.click(choice('부를 때만'))
+    submit()
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/keepers/heron/chat?scope=personal'))
+    expect(writes.slice(1)).toEqual([{
+      url: '/api/v1/auth/keepers', body: { keeper_id: 'heron', activation_mode: 'on_demand' },
+    }])
   })
 
   it('names a wrong character at the field and leaves a taken name to the server', async () => {

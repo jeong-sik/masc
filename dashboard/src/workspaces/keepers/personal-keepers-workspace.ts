@@ -77,6 +77,7 @@ import {
   fetchPersonalKeepersApi,
   fetchPersonalProviderAccountsApi,
   formatPersonalKeeperError,
+  type PersonalKeeperActivation,
   PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES,
   PERSONAL_KEEPERS_READS,
   setPersonalKeeperReadersApi,
@@ -1000,6 +1001,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const id = useId()
   const [keeperName, setKeeperName] = useState('')
   const [instructions, setInstructions] = useState('')
+  const [activation, setActivation] = useState<PersonalKeeperActivation>('on_demand')
   const instructionBytes = utf8ByteLength(instructions)
   const tooLong = instructionBytes > PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES
   const [runtimeId, setRuntimeId] = useState('')
@@ -1063,7 +1065,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     setBusy(true)
     setError(null)
 
-    const madeRes = await createPersonalKeeperApi(check.value, instructions, ctrl.signal)
+    const madeRes = await createPersonalKeeperApi(check.value, instructions, activation, ctrl.signal)
     if (
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
@@ -1178,6 +1180,29 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               `)}
             </select>
           </label>
+
+          <fieldset className="kp-kv-box kp-personal-activation" disabled=${busy}
+            aria-describedby=${`${id}-activation-hint`}>
+            <legend className="kp-kv-k">${resolveCopy({ ko: '실행 방식', en: 'When to run' })}</legend>
+            <div className="flex flex-wrap gap-x-4">
+              ${(['on_demand', 'autonomous'] as const).map(mode => html`
+                <label key=${mode} className="inline-flex items-center gap-2 py-2">
+                  <input type="radio" name=${`${id}-activation`} value=${mode}
+                    checked=${activation === mode}
+                    onChange=${() => { setActivation(mode); setError(null) }} />
+                  ${mode === 'on_demand'
+                    ? resolveCopy({ ko: '부를 때만', en: 'On demand' })
+                    : resolveCopy({ ko: '스스로 시작', en: 'Also on its own' })}
+                </label>
+              `)}
+            </div>
+            <span id=${`${id}-activation-hint`} className="kp-roster-sub">
+              ${resolveCopy({
+                ko: '기본은 내 메시지나 패치가 올 때만 일합니다. ‘스스로 시작’을 고르면 모델을 연결한 뒤 부르지 않아도 내 구독을 씁니다. 만든 뒤에는 바꿀 수 없습니다.',
+                en: 'By default, your messages and patches wake this Keeper. Once you connect a model, automatic turns also use your subscription. You cannot change this choice later.',
+              })}
+            </span>
+          </fieldset>
 
           <label className="kp-kv-box kp-personal-instructions">
             <span className="kp-kv-k">${resolveCopy({ ko: '개별 지시문 (선택)', en: 'Instructions (optional)' })}</span>

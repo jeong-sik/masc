@@ -77,6 +77,11 @@ Keeper from:
   on your subscription). A post on the board, a schedule and a message from
   somebody else wake it in neither mode. Such messages are shown to it, the
   newest ones only, in a turn that a patch opens or that it takes on its own.
+  In the dashboard, open **Personal** and create a Keeper. **실행 방식**
+  starts at **부를 때만**. Select **스스로 시작** only if you want periodic
+  turns on your account after a model is connected. The form sends your
+  choice even when you keep the default. It assigns the selected model
+  only when it creates a new Keeper.
 
 The answer names `definition`: `written`, or `existing` when the Keeper had
 one. To give a Keeper from before a definition, make it again with the same

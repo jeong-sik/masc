@@ -801,6 +801,21 @@ let the_preview_follows_a_login () =
       "a turn of a Keeper no one made"
       (404, {|{"error":"No Keeper of yours has this name.","code":"unknown_keeper"}|})
       (keeper_post turn {|{"keeper_id":"keeper-2","message":"hello"}|});
+    (* A creation form can send both choices in one request. Ask for the
+       opposite mode, then the original one, to check what was persisted.
+       This Keeper has no model assigned. *)
+    let autonomous =
+      {|{"keeper_id":"heron","activation_mode":"autonomous","instructions":"  일지를 정리합니다.\n  날짜부터 씁니다."}|}
+    in
+    Alcotest.(check int) "create with both a role and autonomous turns"
+      200 (fst (keeper_post made autonomous));
+    Alcotest.(check int) "an explicit on-demand choice conflicts with autonomous"
+      409 (fst (keeper_post made {|{"keeper_id":"heron","activation_mode":"on_demand"}|}));
+    Alcotest.(check int) "the same mode with a different role conflicts"
+      409 (fst (keeper_post made {|{"keeper_id":"heron","activation_mode":"autonomous","instructions":"새 역할"}|}));
+    check_reply "neither refusal changes the saved choices"
+      (200, {|{"keeper_id":"heron","record":"existing","definition":"existing"}|})
+      (keeper_post made autonomous);
     Alcotest.(check int)
       "a connect without the CSRF token stops at the gate"
       403

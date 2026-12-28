@@ -101,6 +101,7 @@ let during_recording ~sw db =
   let attempt = ref None in
   let clock = ref 111. in
   let now () = !clock in
+  let retry_seconds () = Alcotest.fail "a displaced or settled take needs no retry setting" in
   let compete () =
     let result = Retakes.run station ~now ~retry_seconds original
         (fun _ -> Alcotest.fail "two recordings overlapped") in
@@ -147,6 +148,26 @@ let superseded db =
   Eio_mock.Backend.run_full (fun env ->
     Eio.Time.with_timeout_exn env#clock 1. (fun () ->
       Eio.Switch.run (fun sw -> during_recording ~sw db)))
+
+let during_settings_read db =
+  let station, invitation = start db in
+  let approve at = ignore (accepted (decide station invitation at)) in
+  approve 110.;
+  let clock = ref 111. and reads = ref 0 in
+  let settings () =
+    incr reads;
+    clock := 112.;
+    approve !clock;
+    retry_seconds () in
+  let first = only station !clock in
+  let run = Retakes.run station ~now:(fun () -> !clock) ~retry_seconds:settings first
+      (fun _ -> Ok (Retakes.Retry "before reapproval")) in
+  Alcotest.(check bool) "nothing queued" false (ok run);
+  Alcotest.(check int) "one settings read" 1 !reads;
+  let fresh = only station !clock in
+  refusal "the old failure did not delay the new approval" station fresh None;
+  let review = require "missing new decision" fresh.version.review in
+  Alcotest.(check (float 0.)) "a new approval is ready immediately" !clock review.decided_at
 
 let before_reopen db =
   let station, invitation = start db in

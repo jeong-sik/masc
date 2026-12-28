@@ -884,6 +884,7 @@ let () =
       "approved recordings", [
         station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
         station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;
+        station "a decision changed during the settings read" Radio_retake_cases.during_settings_read;
         case "reopening the station retains approval but not the retry delay" (fun ~state ~file:_ ->
           using state Radio_retake_cases.before_reopen;
           using state Radio_retake_cases.reopened);

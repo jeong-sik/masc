@@ -100,10 +100,7 @@ type keeper_writer =
   | Keeper_writer_none_in_process  (** This process runs no writer table. *)
   | Keeper_writer_none
       (** The Keeper is not in the registry, so no writer is made for it (§11.1). *)
-  | Keeper_writer_active of
-      { row : row
-      ; row_json : Yojson.Safe.t  (** The same row {!section_json} carries for the Keeper. *)
-      }
+  | Keeper_writer_active of row
       (** The writer the table holds, or the [booting] row of a registered
           Keeper whose writer is not made yet. *)
 
@@ -118,7 +115,3 @@ val keeper_writer_row : keeper_writer -> row option
 
 (** ["none_in_process"], ["no_writer"] or ["writer"]. *)
 val keeper_writer_kind : keeper_writer -> string
-
-(** The [writer_status] of [GET /api/v1/memory/diff] (§12.3): [{"kind"}], with
-    the row under ["row"] when there is a writer. *)
-val keeper_writer_to_json : keeper_writer -> Yojson.Safe.t

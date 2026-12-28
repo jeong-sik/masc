@@ -818,15 +818,15 @@ let get_request_path = function
       Wire_artifacts.published_artifact_detail_path ~id ?revision ()
   | Get_artifact_checks -> Wire_artifacts.published_artifact_checks_read_path
   | Get_world_memory -> Wire_world_memory.world_memory_path
-  | Get_memory_diff { keeper; window } -> (
-      match window with
-      | Knowledge_state.Window_revs { from_rev; to_rev } ->
-          Wire_memory_diff.memory_diff_path ~keeper ~from_rev ~to_rev ()
-      | Knowledge_state.Window_24h
-      | Knowledge_state.Window_7d
-      | Knowledge_state.Window_30d ->
-          let window = Knowledge_state.memory_diff_window_query window in
-          Wire_memory_diff.memory_diff_path ~keeper ?window ())
+  | Get_memory_diff { keeper; window } ->
+      let window, from_rev, to_rev =
+        match window with
+        | Knowledge_state.Window_24h -> (Some World_memory_graphql_t.Window_24h, None, None)
+        | Knowledge_state.Window_7d -> (Some World_memory_graphql_t.Window_7d, None, None)
+        | Knowledge_state.Window_30d -> (Some World_memory_graphql_t.Window_30d, None, None)
+        | Knowledge_state.Window_revs { from_rev; to_rev } -> (None, Some from_rev, Some to_rev)
+      in
+      Wire_memory_diff.memory_diff_path ~keeper ~window ~from_rev ~to_rev
   | Get_keeper_memory_os_internals { keeper } ->
       Wire_keeper_memory_journal.keeper_memory_os_internals_path ~keeper
   | Get_keeper_memory_facts { keeper } ->

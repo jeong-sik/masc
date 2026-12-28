@@ -121,4 +121,5 @@
   masc_tui_store
   masc_workspace
   unix
+  uri
   yojson))

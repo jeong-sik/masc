@@ -3071,25 +3071,16 @@ type KeeperMemoryDerivation {
 }
 
 type KeeperMemoryDiff {
-  keeper: String!
   range: MemoryDiffRange!
-  coverage: KeeperMemoryDiffCoverage!
-  counts: KeeperMemoryDiffCounts!
-  retrievalHeat: MemoryRetrievalHeat!
+  totalFactsNow: Int!
+  retrievalHeat: MemoryRetrievalHeat
+  partialHistory: KeeperMemoryDiffPartialHistory
   revisions: [KeeperMemoryDiffRevision!]!
-  added: [KeeperMemoryDiffAddedFact!]!
-  updated: [KeeperMemoryDiffUpdatedFact!]!
-  retracted: [KeeperMemoryDiffRetractedFact!]!
-  invalidated: [KeeperMemoryDiffInvalidatedFact!]!
-  unresolvedLinks: [KeeperMemoryDiffUnresolvedLink!]!
+  changes: [KeeperMemoryDiffChange!]!
   writerStatus: KeeperMemoryWriterStatus!
 }
 
 type KeeperMemoryDiffAddedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  addedAtRev: Int
   fact: KeeperMemoryDiffFact!
 }
 
@@ -3100,61 +3091,15 @@ enum KeeperMemoryDiffBodySource {
   ARCHIVED_FACT
 }
 
-type KeeperMemoryDiffCounts {
-  totalFactsNow: Int!
-  added: Int!
-  updated: Int!
-  retracted: Int!
-  invalidated: Int!
-  journalFailuresInWindow: Int!
-  journalQuarantinesInWindow: Int!
-  undecodableJournalLines: Int!
-}
-
-type KeeperMemoryDiffCoverage {
-  status: KeeperMemoryDiffCoverageStatus!
-  foldedDetail: KeeperMemoryFoldedHistory
-  retentionApplies: Boolean!
-  inputLimited: Boolean!
-  outputLimited: Boolean!
-  limitCauses: [KeeperMemoryDiffLimitCause!]!
-  rowLimit: Int!
-  byteLimit: Int!
-  conflictingSequences: Int!
-  unsequencedInWindow: Int!
-  unplacedInRevisionRange: Int!
-  missingSequences: [KeeperMemorySequenceGap!]!
-  snapshotAhead: Boolean!
-  snapshotBehind: Boolean!
-  unreadableLines: Int!
-  unresolvedSuccessors: Int!
-}
-
-enum KeeperMemoryDiffCoverageStatus {
-  COMPLETE
-  PARTIAL
-}
+union KeeperMemoryDiffChange = KeeperMemoryDiffAddedFact | KeeperMemoryDiffRetractedFact | KeeperMemoryDiffUpdatedFact
 
 type KeeperMemoryDiffFact {
   memoryId: String!
   category: String!
-  origin: String!
-  text: String!
-  firstSeenUnix: Float!
-  lastSeenUnix: Float!
-  retrievalCount: Int
-  lastRetrievedAtUnix: Float
-  heat: MemoryRetrievalHeatTier
-}
-
-type KeeperMemoryDiffInvalidatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  memoryId: String!
-  text: String!
-  atRev: Int
-  missingPremiseIds: [String!]!
+  origin: KeeperMemoryFactOrigin!
+  claim: String!
+  firstSeen: Float!
+  retrieval: KeeperMemoryDiffRetrieval
 }
 
 enum KeeperMemoryDiffLimitCause {
@@ -3166,50 +3111,54 @@ enum KeeperMemoryDiffLimitCause {
   RESULT_BYTES
 }
 
+type KeeperMemoryDiffPartialHistory {
+  foldedThroughSeq: Int
+  limitCauses: [KeeperMemoryDiffLimitCause!]!
+  archiveInconsistent: Boolean!
+  conflictingSequences: Int!
+  missingSequences: [KeeperMemorySequenceGap!]!
+  unreadableLines: Int!
+  unplacedChanges: Int!
+  unresolvedSuccessors: Int!
+  snapshotAhead: Boolean!
+  snapshotBehind: Boolean!
+}
+
 enum KeeperMemoryDiffRelation {
   REVISION
   PROGRAM_REVISION
   PROGRAM_ABSORPTION
 }
 
+union KeeperMemoryDiffResult = KeeperMemoryDiff | MemoryDiffUnavailable
+
 type KeeperMemoryDiffRetractedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
   memoryId: String!
   category: String!
-  text: String!
-  removedAtRev: Int
-  removedBy: String
-  dropReason: String
+  claim: String!
+  atRev: Int
+  recordedAt: Float!
+  removedBy: KeeperMemorySourceKind
+  reason: String
+  missingPremiseIds: [String!]
+}
+
+type KeeperMemoryDiffRetrieval {
+  count: Int!
+  heat: MemoryRetrievalHeatTier!
 }
 
 type KeeperMemoryDiffRevision {
-  seq: Int!
   rev: Int!
-  atUnix: Float!
-  source: String!
+  recordedAt: Float!
   added: Int!
   removed: Int!
-  invalidated: Int!
-}
-
-type KeeperMemoryDiffUnresolvedLink {
-  order: Int!
-  seq: Int
-  atUnix: Float!
-  beforeId: String!
-  afterId: String!
-  relation: KeeperMemoryDiffRelation!
-  atRev: Int
 }
 
 type KeeperMemoryDiffUpdatedFact {
-  order: Int!
-  seq: Int
-  atUnix: Float!
   relation: KeeperMemoryDiffRelation!
   atRev: Int
+  recordedAt: Float!
   before: KeeperMemoryDiffFact!
   after: KeeperMemoryDiffFact!
   afterSource: KeeperMemoryDiffBodySource!
@@ -3249,14 +3198,6 @@ type KeeperMemoryFacts {
 type KeeperMemoryFactsAtHour {
   recordedAt: Float!
   facts: Int!
-}
-
-type KeeperMemoryFoldedHistory {
-  throughSeq: Int!
-  minRevision: Int!
-  maxRevision: Int!
-  minAt: Float!
-  maxAt: Float!
 }
 
 type KeeperMemoryHealth {
@@ -3423,19 +3364,6 @@ type KeeperMemorySnapshotFact {
   category: String!
 }
 
-type KeeperMemorySnapshotFile {
-  kind: KeeperMemorySnapshotKind!
-  sha: String
-  bytes: Int
-}
-
-enum KeeperMemorySnapshotKind {
-  PRESENT
-  ABSENT
-  NOT_A_SNAPSHOT_FILE
-  NOT_READ
-}
-
 type KeeperMemorySourceBoundAbsent {
   present: Boolean!
 }
@@ -3487,40 +3415,16 @@ type KeeperMemoryUpdateSource {
   kind: KeeperMemorySourceKind!
 }
 
-enum KeeperMemoryWriterAct {
-  RESUME
-  ADOPT
-  RESTART_READING
-  SKIP_ITEM
-  SKIP_LINE
+type KeeperMemoryWriterAbsence {
+  reason: KeeperMemoryWriterAbsenceReason!
 }
 
-type KeeperMemoryWriterActive {
-  state: KeeperMemoryWriterState!
-  stopReason: String
-  availableActs: [KeeperMemoryWriterAct!]!
-  snapshotFile: KeeperMemorySnapshotFile
+enum KeeperMemoryWriterAbsenceReason {
+  NONE_IN_PROCESS
+  KEEPER_NOT_REGISTERED
 }
 
-type KeeperMemoryWriterNone {
-  keeper: String!
-}
-
-type KeeperMemoryWriterNoneInProcess {
-  available: Boolean!
-}
-
-enum KeeperMemoryWriterState {
-  BOOTING
-  RETIRED
-  IDLE
-  ASKING
-  RESTING
-  REFUSED_AT_BOTTOM
-  STOPPED
-}
-
-union KeeperMemoryWriterStatus = KeeperMemoryWriterActive | KeeperMemoryWriterNone | KeeperMemoryWriterNoneInProcess
+union KeeperMemoryWriterStatus = KeeperMemoryWriterAbsence | WorldMemoryWriter
 
 type KeeperMetrics {
   keeper: String!
@@ -4965,19 +4869,11 @@ type McpClientsSnapshot {
 }
 
 type MemoryDiffRange {
-  window: MemoryDiffWindow
   endTotal: Int
   fromRev: Int
   toRev: Int
   fromUnix: Float
   toUnix: Float
-}
-
-union MemoryDiffResult = KeeperMemoryDiff | MemoryDiffUnavailable | WorldMemoryDiff
-
-enum MemoryDiffScope {
-  WORLD
-  KEEPER
 }
 
 type MemoryDiffUnavailable {
@@ -4990,22 +4886,12 @@ enum MemoryDiffWindow {
   WINDOW_30D
 }
 
-union MemoryRetrievalHeat = MemoryRetrievalHeatComplete | MemoryRetrievalHeatIncomplete
-
-type MemoryRetrievalHeatComplete {
+type MemoryRetrievalHeat {
   hot: Int!
   warm: Int!
   cold: Int!
   neverRetrieved: Int!
   totalEvents: Int!
-  unreadableEventLines: Int!
-}
-
-type MemoryRetrievalHeatIncomplete {
-  inventoryUnavailable: Boolean!
-  failedEventSources: Int!
-  failedSnapshots: Int!
-  unreadableEventLines: Int!
 }
 
 enum MemoryRetrievalHeatTier {
@@ -6804,7 +6690,8 @@ type Query {
   keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
   keeperMemoryHealth(keeper: String!): KeeperMemoryHealth
   keeperMemoryHealthFleet: [KeeperMemoryHealth!]!
-  memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
+  keeperMemoryDiff(fromRev: Int, keeper: String!, toRev: Int, window: MemoryDiffWindow): KeeperMemoryDiffResult!
+  worldMemoryDiff(fromRev: Int, toRev: Int, window: MemoryDiffWindow): WorldMemoryDiffResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
   laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]
@@ -9280,93 +9167,54 @@ type WorldMemoryConflict {
 }
 
 type WorldMemoryDiff {
-  source: String!
   observedRev: Int!
   range: MemoryDiffRange!
-  counts: WorldMemoryDiffCounts!
-  history: WorldMemoryDiffHistory!
-  retrievalHeat: MemoryRetrievalHeat!
-  revisions: [WorldMemoryDiffRevision!]!
-  added: [WorldMemoryDiffChangeEntry!]!
-  updated: [WorldMemoryDiffUpdatedEntry!]!
-  retracted: [WorldMemoryDiffChangeEntry!]!
-  unparseableTimestamps: Int!
-}
-
-type WorldMemoryDiffChangeEntry {
-  seq: Int!
-  factId: String!
-  claimId: String!
-  summary: String!
-  recordedAt: String!
-  claimText: String!
-  beforeText: String
-  authorKeeper: String!
-  ts: Float
-  batchId: String!
-  payloadJson: String!
-  currentRevision: Int!
-  currentLifecycle: String!
-}
-
-type WorldMemoryDiffCounts {
   totalClaimsNow: Int!
-  added: Int!
-  updated: Int!
-  retracted: Int!
-  incompleteBatches: Int!
-  abortedBatches: Int!
-}
-
-type WorldMemoryDiffHistory {
-  edgeChanges: Int!
-  indexUpdates: Int!
-  digestCommits: Int!
+  retrievalHeat: MemoryRetrievalHeat
   missingEvidence: Int!
   retainedFromSeq: Int
+  changes: [WorldMemoryDiffChange!]!
 }
 
-enum WorldMemoryDiffOp {
-  ADDED
-  UPDATED
-  RETRACTED
-  EDGE_ADDED
-  INDEX_UPSERTED
-  DIGEST_COMMITTED
-}
-
-type WorldMemoryDiffReplacement {
-  predecessor: WorldMemoryDiffReplacementEndpoint!
-  successor: WorldMemoryDiffReplacementEndpoint!
-}
-
-type WorldMemoryDiffReplacementEndpoint {
-  factId: String!
-  claim: String!
-}
-
-type WorldMemoryDiffRevision {
-  rev: Int!
-  batchId: String!
-  factId: String!
-  recordedAt: String!
-  op: WorldMemoryDiffOp!
+type WorldMemoryDiffAddedEdge {
+  seq: Int!
+  recordedAt: Float
+  fromFactId: String!
   replacement: WorldMemoryDiffReplacement
 }
 
-type WorldMemoryDiffUpdatedEntry {
+union WorldMemoryDiffChange = WorldMemoryDiffAddedEdge | WorldMemoryDiffClaimChange | WorldMemoryDiffUpdatedIndex
+
+type WorldMemoryDiffClaimChange {
   seq: Int!
-  factId: String!
+  recordedAt: Float
+  kind: WorldMemoryDiffClaimChangeKind!
   claimId: String!
+  revision: Int!
+  actor: String!
   summary: String!
-  recordedAt: String!
-  claimText: String!
-  beforeText: String
-  authorKeeper: String!
-  ts: Float
-  afterJson: String!
-  currentRevision: Int!
-  currentLifecycle: String!
+  claim: String!
+  previousClaim: String
+}
+
+enum WorldMemoryDiffClaimChangeKind {
+  ADDED
+  UPDATED
+  RETRACTED
+}
+
+type WorldMemoryDiffReplacement {
+  predecessorFactId: String!
+  predecessorClaim: String!
+  successorClaim: String!
+}
+
+union WorldMemoryDiffResult = MemoryDiffUnavailable | WorldMemoryDiff
+
+type WorldMemoryDiffUpdatedIndex {
+  seq: Int!
+  recordedAt: Float
+  targetId: String!
 }
 
 type WorldMemoryDigest {

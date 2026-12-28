@@ -750,10 +750,6 @@
   white-space: pre-wrap;
 }
 
-.mg-diff-raw {
-  margin-top: 0.2rem;
-}
-
 /* Category distribution bar strip (Keeper Memory Tab) */
 .mg-cat-dist {
   display: flex;

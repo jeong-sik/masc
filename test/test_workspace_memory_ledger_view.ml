@@ -1,5 +1,6 @@
 module Ledger = Masc.Workspace_memory_ledger
 module View = Masc.Workspace_memory_ledger_view
+module Diff = Masc.Memory_diff_projection
 
 let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 
@@ -670,60 +671,58 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     Alcotest.(check bool) "an unreadable database cannot select a replacement" true
       (Result.is_error (Ledger.read_source ~base_path)))
 
-(* The diff route's answer for the three database states: a database that cannot
-   be looked at is a 503, and an absent one is an empty diff. *)
-let test_the_diff_route_answers_by_database_state () =
-  let open Yojson.Safe.Util in
-  let module Route = Server_dashboard_http_memory_v2 in
-  with_base (fun base_path ->
-    Sys.mkdir (Filename.concat base_path ".masc") 0o755;
-    let config = Masc.Workspace.default_config base_path in
-    let data json = json |> member "data" in
-    (match
-       Route.diff_json ~reads_keeper:reads_all ~config ~scope:Scope_world
-         ~range:(Range_window Window_24h) ()
-     with
-     | Error _ -> Alcotest.fail "an absent database answers an empty diff"
-     | Ok json ->
-       Alcotest.(check int) "diff: no revision observed" 0
-         (data json |> member "observed_rev" |> to_int);
-       Alcotest.(check string) "diff: the database source" "world_memory_db"
-         (data json |> member "source" |> to_string);
-       Alcotest.(check int) "diff: nothing added" 0
-         (data json |> member "counts" |> member "added" |> to_int));
-    Sys.mkdir (Masc.World_memory_db.db_path ~base_path) 0o755;
-    let check_unavailable label = function
-      | Ok _ -> Alcotest.fail (label ^ ": an unreadable database is not an empty answer")
-      | Error (status, json) ->
-        Alcotest.(check bool) (label ^ " is 503") true
-          (status = `Service_unavailable);
-        Alcotest.(check string) (label ^ " names the store") "store_unavailable"
-          (json |> member "error" |> member "code" |> to_string)
-    in
-    let check_unreadable why =
-      check_unavailable ("diff " ^ why)
-        (Route.diff_json ~reads_keeper:reads_all ~config ~scope:Scope_world
-           ~range:(Range_window Window_24h) ())
-    in
-    check_unreadable "invalid file";
-    Sys.rmdir (Masc.World_memory_db.db_path ~base_path);
-    change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
-    check_unreadable "missing schema")
+let world_diff ~base_path ?(now = 1000.) ?(reads_keeper = reads_all) range =
+  Diff.read_world ~now ~reads_keeper ~config:(Masc.Workspace.default_config base_path) ~range ()
 
-let world_endpoint ~base_path ?(now = 1000.) ?(reads_keeper = reads_all) range =
-  let module Route = Server_dashboard_http_memory_v2 in
-  let config = Masc.Workspace.default_config base_path in
-  match Route.diff_json ~reads_keeper ~config ~now ~scope:Scope_world ~range () with
-  | Error (_, json) -> Alcotest.fail (Yojson.Safe.to_string json)
-  | Ok json -> Yojson.Safe.Util.member "data" json
+(* An absent database is a history without changes. One that cannot be read is a
+   failure, never an empty history. *)
+let test_world_diff_answers_by_database_state () = with_base @@ fun base_path ->
+  Sys.mkdir (Filename.concat base_path ".masc") 0o755;
+  let read () = world_diff ~base_path (Range_window Window_24h) in
+  let empty = read () |> require in
+  Alcotest.(check int) "no change observed" 0 empty.observed_rev;
+  Alcotest.(check bool) "nothing changed" true (List.is_empty empty.changes);
+  let check_unreadable why =
+    Alcotest.(check bool) why true (Result.is_error (read ())) in
+  Sys.mkdir (Masc.World_memory_db.db_path ~base_path) 0o755;
+  check_unreadable "a folder where the database should be";
+  Sys.rmdir (Masc.World_memory_db.db_path ~base_path);
+  change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
+  check_unreadable "a database without the World tables"
 
-let check_endpoint name expected data =
-  let open Yojson.Safe.Util in
-  let range = member "range" data in
-  Alcotest.(check bool) "explicit evidence status" true (List.mem_assoc "end_total" (to_assoc range));
-  Alcotest.(check (option int)) name expected (range |> member "end_total" |> to_int_option)
+let world_changes ~base_path ?now ?reads_keeper range =
+  world_diff ~base_path ?now ?reads_keeper range |> require
 
-let world_range a b : Masc.Memory_diff_projection.diff_range =
+(* All that a World diff says, with the heat it reads only when asked. *)
+let all_of (diff : Diff.world_diff) =
+  ( diff.observed_rev
+  , diff.range
+  , diff.total_claims_now
+  , diff.retrieval_heat ()
+  , diff.missing_evidence
+  , diff.retained_from_seq
+  , diff.changes )
+
+let check_endpoint name expected (diff : Diff.world_diff) =
+  Alcotest.(check (option int)) name expected diff.range.end_total
+
+let claims_changed kind (diff : Diff.world_diff) =
+  List.length
+    (List.filter
+       (function
+         | Diff.World_claim change -> change.kind = kind
+         | World_edge _ | World_index _ -> false)
+       diff.changes)
+
+let change_dates (diff : Diff.world_diff) =
+  List.map
+    (function
+      | Diff.World_claim change -> change.recorded_at
+      | World_edge change -> change.recorded_at
+      | World_index change -> change.recorded_at)
+    diff.changes
+
+let world_range a b : Diff.diff_range =
   Range_revs {from_rev = a; to_rev = Some b}
 
 let publish ~base_path ?proposers ?(scope = "workspace") now claim =
@@ -942,8 +941,8 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   Alcotest.(check int) "baseline visible index_count" 1 before.index_count;
   Alcotest.(check int) "the view and the change log name the same newest change" cursor
     (require_world before.last_committed_seq);
-  (* The World diff answers the same reader over HTTP and over GraphQL. A range
-     past the changes it gets has no total, however far the log goes. *)
+  (* The World diff answers for the same reader. A range past the changes it gets
+     has no total, however far the log goes. *)
   let remembers keeper_id claim =
     let module Current = Masc.Keeper_memory_os_current in
     let module Memory = Masc.Keeper_memory_os_types in
@@ -964,34 +963,19 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   in
   remembers "writer" writer_sentence;
   let diffs reads_keeper =
-    let module Diff = Masc.Memory_diff_projection in
     let ranges : Diff.diff_range list =
       [ Range_window Window_24h
       ; Range_revs { from_rev = 1; to_rev = None }
       ; world_range 1 (cursor + 1)
       ]
     in
-    List.concat_map
-      (fun range ->
-         let queried =
-           match
-             Diff.read_diff ~now:1000. ~reads_keeper
-               ~config:(Masc.Workspace.default_config base_path) ~scope:Scope_world ~range ()
-           with
-           | Ok (Diff.World_diff diff) -> diff
-           | Ok (Diff.Keeper_diff _) -> Alcotest.fail "the World scope answered a Keeper's diff"
-           | Error detail -> Alcotest.fail detail
-         in
-         [ Yojson.Safe.to_string (world_endpoint ~reads_keeper ~base_path range)
-         ; Marshal.to_string queried []
-         ])
-      ranges
+    List.map (fun range -> all_of (world_changes ~base_path ~reads_keeper range)) ranges
   in
   let diffs_before = diffs reads_writer in
   let diffs_before_whole = diffs reads_all in
   let same_diffs when_ =
-    Alcotest.(check (list string)) ("the World diff stays the same " ^ when_) diffs_before
-      (diffs reads_writer)
+    Alcotest.(check bool) ("the World diff stays the same " ^ when_) true
+      (diffs_before = diffs reads_writer)
   in
   (* Mutate ONLY unreadable records: add hidden Keeper's fact, edge, hidden index
      entries, and commit a new store-wide digest. *)
@@ -1027,7 +1011,7 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   remembers "other" other_sentence;
   same_diffs "after adding unreadable records";
   Alcotest.(check bool) "a reader of both Keepers gets another World diff" false
-    (List.equal String.equal diffs_before_whole (diffs reads_all));
+    (diffs_before_whole = diffs reads_all);
   let after_add = view reads_writer in
   let after_add_whole = view reads_all in
   let next, same_cursor = changes reads_writer cursor in
@@ -1087,40 +1071,22 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
     sum_before (Yojson.Safe.to_string (sum ()))
 
 let test_a_world_diff_is_cut_for_its_reader () = with_base @@ fun base_path ->
-  let open Yojson.Safe.Util in
-  let module Diff = Masc.Memory_diff_projection in
   let (_ : World.world_fact) = publish_two_keepers ~base_path in
-  let range : Diff.diff_range = Range_window Window_24h in
-  let route reads_keeper = world_endpoint ~reads_keeper ~base_path range in
-  let query reads_keeper =
-    match
-      Diff.read_diff ~now:1000. ~reads_keeper ~config:(Masc.Workspace.default_config base_path)
-        ~scope:Scope_world ~range ()
-    with
-    | Ok (Diff.World_diff diff) -> diff
-    | Ok (Diff.Keeper_diff _) -> Alcotest.fail "the World scope answered a Keeper's diff"
-    | Error detail -> Alcotest.fail detail in
-  let reads_writer = String.equal "writer" in
-  let cut = route reads_writer and whole = route reads_all in
-  let answers = [ "route", Yojson.Safe.to_string whole, Yojson.Safe.to_string cut
-                ; "query", Marshal.to_string (query reads_all) [], Marshal.to_string (query reads_writer) [] ] in
+  let read reads_keeper = world_changes ~base_path ~reads_keeper (Range_window Window_24h) in
+  let whole = read reads_all and cut = read (String.equal "writer") in
+  let tells diff = String_util.contains_substring (Marshal.to_string (all_of diff) []) in
   List.iter (fun sentence ->
-    List.iter (fun (name, whole, cut) ->
-      Alcotest.(check (pair bool bool))
-        (name ^ ": " ^ sentence ^ " is told to a reader of both Keepers alone") (true, false)
-        (String_util.contains_substring whole sentence, String_util.contains_substring cut sentence))
-      answers)
+    Alcotest.(check (pair bool bool)) (sentence ^ " is told to a reader of both Keepers alone")
+      (true, false) (tells whole sentence, tells cut sentence))
     [ other_sentence; joint_sentence; retired_sentence ];
-  let counts data =
-    List.map (fun field -> data |> member "counts" |> member field |> to_int)
-      ["added"; "retracted"; "total_claims_now"] in
+  let counts (diff : Diff.world_diff) =
+    [ claims_changed Added diff; claims_changed Retracted diff; diff.total_claims_now ] in
   Alcotest.(check (list int)) "every change of both Keepers" [4; 1; 3] (counts whole);
   Alcotest.(check (list int)) "the changes of the Keeper it may read" [1; 0; 1] (counts cut);
   check_endpoint "the total of a reader of both Keepers" (Some 3) whole;
   check_endpoint "a change it may not read leaves the total known" (Some 1) cut
 
 let test_world_balance () = with_base @@ fun base_path ->
-  let open Yojson.Safe.Util in
   let first = publish ~base_path 101. "alpha" in
   let _ = publish ~base_path ~scope:"keeper:writer" 102. "personal" in
   let second = publish ~base_path 102. "beta" in
@@ -1129,16 +1095,15 @@ let test_world_balance () = with_base @@ fun base_path ->
   let retired =
     Masc.World_memory_facts.transition ~base_path ~now:104. ~actor:"writer"
       ~fact_id:first.fact_id ~to_lifecycle:Molted ~reason:"old" |> require_world in
-  let r a b = world_endpoint ~base_path (world_range a b) in
+  let r a b = world_changes ~base_path (world_range a b) in
   let past = r first.created_seq second.created_seq in
-  Alcotest.(check int) "current public inventory" 1
-    (past |> member "counts" |> member "total_claims_now" |> to_int);
+  Alcotest.(check int) "current public inventory" 1 past.total_claims_now;
   Alcotest.(check int) "the personal write is not a public event" 2
-    (past |> member "revisions" |> to_list |> List.length);
+    (List.length past.changes);
   check_endpoint "later edit and withdrawal" (Some 2) past;
   check_endpoint "same snapshot at the end" (Some 1) (r 1 retired.updated_seq);
   check_endpoint "past time window" (Some 2)
-    (world_endpoint ~base_path ~now:103.5 (Range_window Window_24h));
+    (world_changes ~base_path ~now:103.5 (Range_window Window_24h));
   check_endpoint "requested revision has not occurred" None (r 1 (retired.updated_seq + 1));
   change_history_fixture ~base_path
     (Printf.sprintf "DELETE FROM world_change_evidence WHERE seq = %d" retired.updated_seq);
@@ -1150,7 +1115,7 @@ let test_world_balance_visibility () = with_base @@ fun base_path ->
   let _ = world_write ~base_path ~scope:"keeper:writer" ~fact_id:old.fact_id
       ~now:103. ~actor:"writer" "private" in
   let visible = publish ~base_path 104. "another public fact" in
-  let r a b = world_endpoint ~base_path (world_range a b) in
+  let r a b = world_changes ~base_path (world_range a b) in
   check_endpoint "a hidden transition is not zero public flow" None
     (r first.created_seq first.created_seq);
   check_endpoint "the old transition predates this range" (Some 2)
@@ -1202,7 +1167,7 @@ let test_world_balance_gaps () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "alpha" in
   let b = publish ~base_path 102. "beta" in
   let c = publish ~base_path 103. "gamma" in
-  let r a b = world_endpoint ~base_path (world_range a b) in
+  let r a b = world_changes ~base_path (world_range a b) in
   change_history_fixture ~base_path
     (Printf.sprintf "DELETE FROM world_change_log WHERE seq = %d" b.created_seq);
   check_endpoint "gap after selected row" None (r a.created_seq a.created_seq);
@@ -1210,20 +1175,19 @@ let test_world_balance_gaps () = with_base @@ fun base_path ->
   change_history_fixture ~base_path
     (Printf.sprintf "DELETE FROM world_change_log WHERE seq = %d" a.created_seq);
   check_endpoint "pruned prefix may hide a date" None
-    (world_endpoint ~base_path (Range_window Window_24h));
+    (world_changes ~base_path (Range_window Window_24h));
   check_endpoint "fully retained revision suffix" (Some 3) (r c.created_seq c.created_seq);
   change_history_fixture ~base_path
     (Printf.sprintf "UPDATE world_change_log SET recorded_at = 1e18 WHERE seq = %d" c.created_seq);
   let undated = r c.created_seq c.created_seq in
   check_endpoint "unplaced event" None undated;
-  let open Yojson.Safe.Util in
-  Alcotest.(check int) "unavailable timestamps are counted" 1
-    (undated |> member "unparseable_timestamps" |> to_int)
+  Alcotest.(check (list (option (float 0.)))) "a time that is no date is no time" [ None ]
+    (change_dates undated)
 
 let test_world_balance_anchor () = with_base @@ fun base_path ->
   let first = publish ~base_path 101. "alpha" in
   let second = publish ~base_path 102. "beta" in
-  let r () = world_endpoint ~base_path (world_range first.created_seq first.created_seq) in
+  let r () = world_changes ~base_path (world_range first.created_seq first.created_seq) in
   check_endpoint "intact stock" (Some 1) (r ());
   change_history_fixture ~base_path
     (Printf.sprintf "UPDATE world_facts SET claim='other' WHERE updated_seq=%d" second.updated_seq);
@@ -1234,7 +1198,7 @@ let test_world_prior_visibility () = with_base @@ fun base_path ->
   let b = publish ~base_path 102. "public" in
   let hidden = world_write ~base_path ~fact_id:a.fact_id ~scope:"keeper:writer" ~now:103.
       ~actor:"writer" "personal" in
-  let past () = world_endpoint ~base_path (world_range b.updated_seq b.updated_seq) in
+  let past () = world_changes ~base_path (world_range b.updated_seq b.updated_seq) in
   check_endpoint "unrepresented change" None (past ());
   change_history_fixture ~base_path
     (Printf.sprintf {|UPDATE world_change_evidence SET evidence=
@@ -1245,7 +1209,7 @@ let test_world_prior_visibility () = with_base @@ fun base_path ->
 let test_world_prior_stock () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "earlier" in
   let b = publish ~base_path 102. "selected" in
-  let past () = world_endpoint ~base_path (world_range b.updated_seq b.updated_seq) in
+  let past () = world_changes ~base_path (world_range b.updated_seq b.updated_seq) in
   check_endpoint "include stock carried from before the request" (Some 2) (past ());
   change_history_fixture ~base_path
     (Printf.sprintf "DELETE FROM world_facts WHERE updated_seq=%d" a.updated_seq);
@@ -1262,7 +1226,7 @@ let test_world_lost_tail () = with_base @@ fun base_path ->
             ; facets = []
             ; sha256 = None
             } |> require_world in
-  let past () = world_endpoint ~base_path (world_range a.updated_seq a.updated_seq) in
+  let past () = world_changes ~base_path (world_range a.updated_seq a.updated_seq) in
   check_endpoint "a recorded auxiliary event is neutral" (Some 1) (past ());
   change_history_fixture ~base_path
     "DELETE FROM world_change_log WHERE kind='index_upserted'";
@@ -1277,13 +1241,11 @@ let test_world_before_text () = with_base @@ fun base_path ->
     (Printf.sprintf {|UPDATE world_change_evidence SET evidence=
         replace(evidence,'"scope":"keeper:writer"','"scope":"workspace"') WHERE seq=%d|}
        public.updated_seq);
-  let data = world_endpoint ~base_path (world_range 1 (public.updated_seq + 1)) in
-  let open Yojson.Safe.Util in
-  check_endpoint "contradictory visibility" None data;
+  let diff = world_changes ~base_path (world_range 1 (public.updated_seq + 1)) in
+  check_endpoint "contradictory visibility" None diff;
   Alcotest.(check int) "do not publish a contradicted predecessor" 0
-    (data |> member "updated" |> to_list |> List.length);
-  Alcotest.(check int) "unrelated changes remain visible" 1
-    (data |> member "added" |> to_list |> List.length)
+    (claims_changed Updated diff);
+  Alcotest.(check int) "unrelated changes remain visible" 1 (claims_changed Added diff)
 
 let test_world_archived_previous () = with_base @@ fun base_path ->
   let first = publish ~base_path 101. "first" in
@@ -1291,7 +1253,7 @@ let test_world_archived_previous () = with_base @@ fun base_path ->
       ~actor:"writer" "revision" in
   change_history_fixture ~base_path
     (Printf.sprintf "DELETE FROM world_change_log WHERE seq=%d" first.updated_seq);
-  let revision () = world_endpoint ~base_path
+  let revision () = world_changes ~base_path
       (world_range second.updated_seq second.updated_seq) in
   check_endpoint "the exact previous version survives in fact history" (Some 1) (revision ());
   change_history_fixture ~base_path
@@ -1301,7 +1263,7 @@ let test_world_archived_previous () = with_base @@ fun base_path ->
 let test_world_timestamps () = with_base @@ fun base_path ->
   let _ = publish ~base_path 101. "first" in
   let b = publish ~base_path 103. "second" in
-  let past () = world_endpoint ~base_path ~now:102.5 (Range_window Window_24h) in
+  let past () = world_changes ~base_path ~now:102.5 (Range_window Window_24h) in
   check_endpoint "exclude a later write" (Some 1) (past ());
   change_history_fixture ~base_path
     (Printf.sprintf "UPDATE world_change_log SET recorded_at=102 WHERE seq=%d" b.updated_seq);
@@ -1309,13 +1271,20 @@ let test_world_timestamps () = with_base @@ fun base_path ->
 
 let test_world_unrepresentable_time () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "first" in
-  change_history_fixture ~base_path "UPDATE world_change_log SET recorded_at=1e999";
-  let data = world_endpoint ~base_path (world_range a.updated_seq a.updated_seq) in
-  check_endpoint "no date" None data;
-  let encoded = Yojson.Safe.to_string ~std:true data in
-  let open Yojson.Safe.Util in
-  Alcotest.(check int) "undated fact remains readable" 1
-    (Yojson.Safe.from_string encoded |> member "added" |> to_list |> List.length)
+  let b = publish ~base_path 102. "second" in
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET recorded_at=1e999 WHERE seq=%d" a.updated_seq);
+  let diff = world_changes ~base_path (world_range a.updated_seq a.updated_seq) in
+  check_endpoint "no date" None diff;
+  Alcotest.(check int) "undated fact remains readable" 1 (claims_changed Added diff);
+  Alcotest.(check (list (option (float 0.)))) "an endless time is no time" [ None ]
+    (change_dates diff);
+  let both = world_changes ~base_path (world_range a.updated_seq b.updated_seq) in
+  Alcotest.(check (list (option (float 0.)))) "a revision range keeps both changes"
+    [ None; Some 102. ] (change_dates both);
+  let period = world_changes ~base_path ~now:103. (Range_window Window_24h) in
+  Alcotest.(check (list (option (float 0.)))) "a time window selects only the dated change"
+    [ Some 102. ] (change_dates period)
 
 let () = Alcotest.run "workspace memory ledger view"
   [ "world window",
@@ -1333,7 +1302,7 @@ let () = Alcotest.run "workspace memory ledger view"
     ; Alcotest.test_case "contradicted predecessor is not shared" `Quick test_world_before_text
     ; Alcotest.test_case "previous version before retained log" `Quick test_world_archived_previous
     ; Alcotest.test_case "compare the independent timestamps" `Quick test_world_timestamps
-    ; Alcotest.test_case "undated JSON" `Quick test_world_unrepresentable_time
+    ; Alcotest.test_case "undated change" `Quick test_world_unrepresentable_time
     ; Alcotest.test_case "the World diff is cut for its reader" `Quick
         test_a_world_diff_is_cut_for_its_reader ]
   ; "summary consistency",
@@ -1379,8 +1348,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_keeper_distinguishes_no_store_from_unreadable;
       Alcotest.test_case "world cache tracks commits and retries partial history" `Quick
         test_world_view_rechecks_other_connections;
-      Alcotest.test_case "the diff route answers by database state" `Quick
-        test_the_diff_route_answers_by_database_state;
+      Alcotest.test_case "the World diff answers by database state" `Quick
+        test_world_diff_answers_by_database_state;
       Alcotest.test_case "failed fact updates cannot replace the Curator" `Quick
         test_missing_world_facts_cannot_displace_the_curator;
       Alcotest.test_case "rejected inputs never create the World store" `Quick

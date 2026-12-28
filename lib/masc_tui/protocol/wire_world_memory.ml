@@ -121,52 +121,6 @@ type memory_act_answer =
   | Memory_act_invalid of string
   | Memory_act_no_writer
 
-let decode_writer_state_string json field =
-  let* raw = required_nonblank_string json field in
-  match String.lowercase_ascii raw with
-  | "open" -> Ok Writer_open
-  | "idle" -> Ok Writer_idle
-  | "asking" -> Ok Writer_asking
-  | "resting" -> Ok Writer_resting
-  | "refused_at_bottom" -> Ok Writer_refused_at_bottom
-  | "booting" -> Ok Writer_booting
-  | "retired" -> Ok Writer_retired
-  | "no_writer" -> Ok Writer_no_writer
-  | "stopped" ->
-      let* reason =
-        match optional_nonblank_string json "stop" with
-        | Ok (Some r) -> Ok r
-        | Ok None -> (
-            match optional_nonblank_string json "stopped" with
-            | Ok (Some r) -> Ok r
-            | Ok None -> (
-                match optional_nonblank_string json "stop_reason" with
-                | Ok (Some r) -> Ok r
-                | Ok None -> Ok "stopped"
-                | Error _ as err -> err)
-            | Error _ as err -> err)
-        | Error _ as err -> err
-      in
-      Ok (Writer_stopped reason)
-  | other -> Error (Printf.sprintf "unknown memory writer state %S" other)
-
-let decode_snapshot_file_opt json =
-  match optional_object_field json "snapshot_file" with
-  | Ok None -> Ok None
-  | Error _ as err -> err
-  | Ok (Some sf) -> (
-      match optional_nonblank_string sf "sha", optional_int_field sf "bytes" with
-      | Ok (Some sha), Ok (Some bytes) ->
-          Ok (Some (Snapshot_file_present { sha; bytes = max 0 bytes }))
-      | Ok (Some sha), Ok None ->
-          Ok (Some (Snapshot_file_present { sha; bytes = 0 }))
-      | Ok None, _ -> (
-          match optional_nonblank_string sf "fault" with
-          | Ok (Some f) -> Ok (Some (Snapshot_file_fault f))
-          | Ok None -> Ok None
-          | Error _ as err -> err)
-      | Error _ as err, _ | _, (Error _ as err) -> err)
-
 let world_memory_nonblank field value =
   match String.trim value with
   | "" -> Error (Printf.sprintf "worldMemory.%s must not be blank" field)
@@ -384,10 +338,22 @@ let encode_memory_act_request = function
       (* [server_dashboard_http_keeper_memory_act.ml] parses integer ["offset"]. *)
       `Assoc [ ("action", `String "skip_line"); ("offset", `Int offset) ]
 
+(* [store_fields] in [server_dashboard_http_keeper_memory_act.ml]. *)
+let decode_act_store json =
+  let* store = required_nonblank_string json "store" in
+  match store with
+  | "open" -> Ok Writer_open
+  | "booting" -> Ok Writer_booting
+  | "no_writer" -> Ok Writer_no_writer
+  | "stopped" ->
+      let* reason = required_nonblank_string json "stopped" in
+      Ok (Writer_stopped reason)
+  | other -> Error (Printf.sprintf "unknown memory store state %S" other)
+
 let decode_memory_act_answer ~status_code json =
   match status_code with
   | 200 ->
-      let* st = decode_writer_state_string json "store" in
+      let* st = decode_act_store json in
       Ok (Memory_act_done st)
   | 409 ->
       let* code = required_nonblank_string json "code" in

@@ -589,7 +589,7 @@ let world_memory ~now
 let memory_diff ~now
     ~(keeper : string option)
     ~(window : Knowledge_state.memory_diff_window)
-    (result : (Wire_memory_diff.memory_diff, Msg.http_error) result)
+    (result : (Wire_memory_diff.memory_diff_read, Msg.http_error) result)
     (m : Model.t) =
   let on_error err =
       Update_reply_failure.read_err_reply ~now
@@ -604,29 +604,28 @@ let memory_diff ~now
         ~en:"Memory diff fetch" err m
   in
   match result with
-  | Ok diff ->
-      (* A diff is stored for the scope it was asked about. One whose scope
-         differs from the request is not stored. *)
-      let scope_ok =
-        match keeper, diff.scope with
-        | None, Wire_memory_diff.Scope_world -> true
-        | Some kp, Wire_memory_diff.Scope_keeper dk -> String.equal kp dk
-        | None, Wire_memory_diff.Scope_keeper _
-        | Some _, Wire_memory_diff.Scope_world ->
-            false
-      in
-      if scope_ok then
-        ( {
-            m with
-            knowledge =
-              Knowledge_memory_store.set_memory_diff ~keeper ~window
-                (Observed.settle
-                   (Observed.answer ~observed_at:now diff)
-                   (Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge))
-                m.knowledge;
-          }
-        , [] )
-      else on_error (Msg.Decode_error "memory diff reply does not match the request")
+  | Ok (Wire_memory_diff.Memory_diff_ready diff) ->
+      ( {
+          m with
+          knowledge =
+            Knowledge_memory_store.set_memory_diff ~keeper ~window
+              (Observed.settle
+                 (Observed.answer ~observed_at:now diff)
+                 (Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge))
+              m.knowledge;
+        }
+      , [] )
+  | Ok (Wire_memory_diff.Memory_diff_unavailable { detail }) ->
+      Update_reply_failure.rejected_read ~now ~source:Health.Source_client_http
+        ~summary:(Say.make ~ko:"기억 변화 조회 실패" ~en:"Memory diff unavailable")
+        ~retryable:true
+        ~fail:(fun failure ->
+          on_knowledge (fun (x : Knowledge_state.t) ->
+            Knowledge_memory_store.set_memory_diff ~keeper ~window
+              (Observed.settle (Observed.answer_failed failure)
+                 (Knowledge_memory_store.memory_diff_for ~keeper ~window x))
+              x))
+        detail m
   | Error err -> on_error err
 
 let keeper_memory_os_internals ~now

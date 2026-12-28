@@ -103,7 +103,8 @@ export interface MemoryGraphViewProps {
   readonly overviewSubtitle?: string
   readonly chronologyRequest?: number
   readonly focusChronologyRecord?: () => void
-  readonly onSelectView?: () => void
+  /** The reader moves the map. */
+  readonly onMapMoved?: () => void
   readonly categoryPane?: ReactNode
   readonly matrixPane?: () => ReactNode
   readonly worldSelection?: {
@@ -699,10 +700,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       setGraphSource(next)
     }
   }
-  const selectView = (next: MemoryGraphTab) => {
-    props.onSelectView?.()
-    selectTab(next)
-  }
 
   const activeSource: 'primary' | 'merge' = graphSource === 'merge' && props.mergeLayout ? 'merge' : 'primary'
   const graphVisible = tab === 'categories' || tab === 'merge'
@@ -830,6 +827,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
   }
 
+  /** The reader moves the map, and it stays where they put it: not on the territory it was taken to. */
+  const moveMap = () => {
+    territoryFocus.current = null
+    props.onMapMoved?.()
+  }
+
   const applyPanImmediate = (nextPan: { readonly x: number; readonly y: number }) => {
     cancelMotionRafs()
     const clamped = clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
@@ -867,7 +870,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const resetCamera = () => {
-    territoryFocus.current = null
+    moveMap()
     if (isAtlas && !props.worldSelection) selectNode(null)
     fitToView(false)
   }
@@ -1184,7 +1187,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
-        territoryFocus.current = null
+        moveMap()
         if (wheelIdleTimerRef.current !== null) {
           clearTimeout(wheelIdleTimerRef.current)
           wheelIdleTimerRef.current = null
@@ -1230,7 +1233,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (!movedX && !movedY) return
 
       e.preventDefault()
-      territoryFocus.current = null
+      moveMap()
       if (inertiaRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(inertiaRafRef.current)
         inertiaRafRef.current = null
@@ -1336,7 +1339,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     atlasPinch.current = pinch
     dragOrigin.current = null
     draggedAtlasPointer.current = true
-    territoryFocus.current = null
+    moveMap()
     setPanning(true)
     for (const id of ids) captureTouch(svg, id)
   }
@@ -1404,7 +1407,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (Math.hypot(dx, dy) < 3) return
       origin.moving = true
       draggedAtlasPointer.current = isAtlas
-      territoryFocus.current = null
+      moveMap()
       const svg = e.currentTarget as SVGSVGElement
       svg.setPointerCapture?.(e.pointerId)
       setPanning(true)
@@ -1494,12 +1497,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (!Object.hasOwn(offsets, event.key)) return
     const [x, y] = offsets[event.key as keyof typeof offsets]
     event.preventDefault()
-    territoryFocus.current = null
+    moveMap()
     applyPanImmediate({ x: panRef.current.x + x, y: panRef.current.y + y })
   }
 
   const changeZoom = (delta: number, anchor: Pan = { x: viewport.w / 2, y: viewport.h / 2 }) => {
-    territoryFocus.current = null
+    moveMap()
     const current = zoomRef.current
     const next = clamp(current + delta, minZoom, MAX_ZOOM)
     const ratio = next / current
@@ -1512,7 +1515,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const scrubMinimap = (svg: SVGSVGElement, clientX: number, clientY: number) => {
     const matrix = svg.getScreenCTM()
     if (!matrix) return
-    territoryFocus.current = null
+    moveMap()
     const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
     const worldX = clamp(point.x, 0, activeGraphLayout.width)
     const worldY = clamp(point.y, 0, activeGraphLayout.height)
@@ -1615,9 +1618,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const renderer = props.chronologyPane ? rendererBar.toggle : viewTabs.tab
   const rendererTabs = html`
     <button type="button" ...${renderer('mermaid')} className="mg-seg-btn" data-testid="mg-tab-mermaid"
-      onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
+      onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
     <button type="button" ...${renderer('tree')} className="mg-seg-btn" data-testid="mg-tab-tree"
-      onClick=${() => selectView('tree')}>포메이션 트리</button>
+      onClick=${() => selectTab('tree')}>포메이션 트리</button>
   `
 
   return html`
@@ -1640,10 +1643,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
         <div className=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} ...${viewTabs.list} aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
-            <button type="button" ...${viewTabs.tab('chronology')} className="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology" onClick=${() => selectView('chronology')}>연대기</button>
+            <button type="button" ...${viewTabs.tab('chronology')} className="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology" onClick=${() => selectTab('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
-            <button type="button" ...${viewTabs.tab('browse')} className="mg-seg-btn" data-testid="mg-tab-browse" onClick=${() => selectView('browse')}>카테고리</button>
+            <button type="button" ...${viewTabs.tab('browse')} className="mg-seg-btn" data-testid="mg-tab-browse" onClick=${() => selectTab('browse')}>카테고리</button>
           `}
           <button
             type="button"
@@ -1651,12 +1654,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             className="mg-seg-btn"
             ref=${atlasTabRef}
             data-testid="mg-tab-categories"
-            onClick=${() => selectView('categories')}
+            onClick=${() => selectTab('categories')}
           >
             ${isAtlas ? '관계도' : html`의존 관계 지도 <span className="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${props.matrixPane && html`
-            <button type="button" ...${viewTabs.tab('matrix')} className="mg-seg-btn" data-testid="mg-tab-matrix" onClick=${() => selectView('matrix')}>관계 행렬</button>
+            <button type="button" ...${viewTabs.tab('matrix')} className="mg-seg-btn" data-testid="mg-tab-matrix" onClick=${() => selectTab('matrix')}>관계 행렬</button>
           `}
           ${hasMergeTab && html`
             <button
@@ -1664,7 +1667,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               ...${viewTabs.tab('merge')}
               className="mg-seg-btn"
               data-testid="mg-tab-merge"
-              onClick=${() => selectView('merge')}
+              onClick=${() => selectTab('merge')}
             >
               병합 · 변천
               <span className="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
@@ -1693,7 +1696,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div className="mg-segmented mg-world-renderers" ...${rendererBar.list} aria-label="관계도 렌더링">
           <button type="button" ...${rendererBar.toggle('categories')} className="mg-seg-btn"
             onClick=${() => {
-              selectView('categories')
+              selectTab('categories')
               if (showAtlasIndex) {
                 pendingAtlasFocus.current = 'canvas'
                 setAtlasSurface('map')

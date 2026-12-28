@@ -18,14 +18,16 @@ type t =
   ; unsequenced_count : int
   ; live_cut : cut
   ; archive_cut : cut
-  ; details_limited : bool
+  ; archive_inconsistent : bool
   ; sequence_suffix : sequence_suffix
   ; input_limited : bool
   }
 (** [archive_cut] describes limits relevant to the requested range.
-    [details_limited] says that either source may have omitted sequenced rows.
-    Omitting only unsequenced rows can limit input without hiding diagnostics
-    derived from the sequenced rows. *)
+    [archive_inconsistent] says that the archive does not hold the rows its
+    own summary counts, also when a limit cut the read.
+    [input_limited] says that either source may have omitted a row. Omitting
+    only unsequenced rows can limit input without hiding diagnostics derived
+    from the sequenced rows. *)
 val read : range:range -> max_bytes:int -> string -> (t, Private_jsonl_scan.error) result
 
 type formation =
@@ -51,7 +53,3 @@ val read_with_formation
     projection releases out-of-window bodies. An older archive may
     retain only a trimmed trace and no original direct command.
     Each source is bounded. Failure to prove a balance leaves the diff intact. *)
-
-val undecodable_rows : t -> int
-(** The unreadable rows plus one for each conflicting sequence, saturated
-    at the largest representable count. *)

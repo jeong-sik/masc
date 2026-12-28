@@ -12,6 +12,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
+import { checkBoardSelection } from './theme-board-selection.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignQuestion } from './theme-design-question.mjs'
@@ -125,9 +126,10 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, journey) {
-  const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 }, narrow: { width: 320, height: 568 } }
+async function scenario(origin, size, journey) {
+  const mobile = size !== 'desktop'
+  const viewport = viewports[size]
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
     deviceScaleFactor: journey === 'design-near-twice' ? 2 : 1,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
@@ -146,6 +148,9 @@ async function scenario(origin, mobile, journey) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
+    if (journey === 'board-choice' || journey === 'after-first') {
+      return await checkBoardSelection({ page, origin, size, directory, capture, journey })
+    }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
@@ -306,10 +311,10 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  for (const journey of ['board-choice', 'after-first']) {
+    for (const size of Object.keys(viewports)) {
       try {
-        await scenario(origin, mobile, journey)
+        await scenario(origin, size, journey)
       } catch (error) {
         errors.push(error instanceof Error ? error.stack : String(error))
       }

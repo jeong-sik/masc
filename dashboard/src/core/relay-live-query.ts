@@ -151,6 +151,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     reading.current = mine
     do {
       mine.again = false
+      window.dispatchEvent(new CustomEvent('choice-probe', { detail: [getRequest(query).params.name, 'fetch', count] }))
       setStanding((now) => ({ ...now, out: question.answered ? 'again' : 'first' }))
       const answer = await fetchRelayQuery<Q>(query, { ...question.variables, count }, {
         environment,
@@ -158,6 +159,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
         timeoutMs: DEFAULT_GET_TIMEOUT_MS,
         refusal,
       })
+      window.dispatchEvent(new CustomEvent('choice-probe', { detail: [getRequest(query).params.name, 'answer', answer.ok, reading.current === mine, mine.again] }))
       if (reading.current !== mine) return
       if (answer.ok) {
         markViewSynced()
@@ -179,6 +181,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   }, [environment, mostRows, query, refusal, show, stopReading, withdraw])
 
   const reread = useCallback(async (cause: RereadCause): Promise<void> => {
+    window.dispatchEvent(new CustomEvent('choice-probe', { detail: [getRequest(query).params.name, 'reread', cause] }))
     if (cause === 'notice' && reading.current !== null) {
       reading.current.again = true
       return
@@ -197,6 +200,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     stopReading()
     const held = environment.check(createOperationDescriptor(getRequest(query), variables))
     const answered = held.status === 'available'
+    window.dispatchEvent(new CustomEvent('choice-probe', { detail: [getRequest(query).params.name, 'ask', held.status] }))
     asked.current = { variables, answered }
     rows.current = 0
     setStanding((now) => answered

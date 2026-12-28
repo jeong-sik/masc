@@ -142,7 +142,10 @@ function BoardPost(props: BoardPostProps & {
   const changedAuthor = answer?.__typename === 'BoardPost' && answer.author !== post.author
   const refreshAuthor = changedAuthor && failure === null && observation.kind === 'value' && !observation.stale
   useEffect(() => {
-    if (refreshAuthor) void reread('notice')
+    if (refreshAuthor) {
+      window.dispatchEvent(new CustomEvent('choice-probe', { detail: ['author-changed'] }))
+      void reread('notice')
+    }
   }, [refreshAuthor, reread])
   const karma: AuthorKarma = failure === null && (changedAuthor || !confirmed)
     ? { kind: 'pending' }

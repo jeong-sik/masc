@@ -60,6 +60,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
   }, [askPost, askPostBeside, selection])
   const openPost = (picked: BoardFeedPost | BoardPostInChain) => show({ postId: picked.postId, commentId: null, head: picked })
   const openFromFeed: OpenFeedPost = (picked, intent) => {
+    window.dispatchEvent(new CustomEvent('choice-probe', { detail: ['from-feed', intent, picked.postId, selection.peek()?.postId] }))
     // The reader can choose a row after the feed renders but before its effect runs.
     if (intent === 'if-empty' && selection.peek() !== null) return
     openPost(picked)
@@ -74,6 +75,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
   }, [entityId, linkedComment, show])
 
   const onChange = useBoardNotices((posts) => {
+    window.dispatchEvent(new CustomEvent('choice-probe', { detail: ['notices', posts?.size ?? 'all'] }))
     void list.reread('notice')
     const current = selection.peek()
     if (current !== null && (posts === null || posts.has(current.postId))) void post.reread('notice')

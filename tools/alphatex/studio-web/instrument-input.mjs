@@ -1,6 +1,6 @@
 import { scoreFretboard } from './score-fingering.mjs'
 import { drumChannel } from './harmony.mjs'
-import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
+import { blackKey, drumNames, pitchName, write } from './piano-roll.mjs'
 import { midiDevice } from './instrument-input-midi.mjs'
 import { microphoneTuner } from './instrument-input-tuner.mjs'
 import { chordPanel } from './chord-panel.mjs'
@@ -8,6 +8,8 @@ import { chordPanel } from './chord-panel.mjs'
 const octave = 12, highest = 127, middleC = 60
 const modes = ['listen', 'step', 'stack']
 const beats = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 3 })
+const samePads = (a = drumNames, b = drumNames) => a === b ||
+  a.size === b.size && [...a].every(([pitch, name]) => b.get(pitch) === name)
 const samePoint = (a, b) => a.draft === b.draft && a.track === b.track && a.view === b.view &&
   a.tick === b.tick && a.step === b.step && a.entry === b.entry && a.picked.size === b.picked.size &&
   a.song.revision === b.song.revision && [...a.picked].at(-1) === [...b.picked].at(-1) &&
@@ -31,9 +33,9 @@ function keys(host, play) {
     key.onclick = () => play(pitch)
     return key
   }
-  function drums() {
+  function drums(names = drumNames) {
     focused = null
-    const pads = [...drumNames].map(([pitch, name]) => {
+    const pads = [...names].map(([pitch, name]) => {
       const pad = make(pitch, name), number = document.createElement('small')
       number.textContent = pitch
       pad.prepend(number)
@@ -66,7 +68,11 @@ function keys(host, play) {
     const direction = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -octave, ArrowUp: octave }[event.key]
     if (!direction) return
     const pitch = Number(event.target.dataset.keyPitch)
-    const key = host.querySelector('[data-key-pitch="' + (pitch + direction) + '"]')
+    // A kit may have gaps between its MIDI keys. Every available pad
+    // still needs a horizontal route from the single tab stop.
+    const key = host.classList.contains('ms-in-pads') && Math.abs(direction) === 1
+      ? direction > 0 ? event.target.nextElementSibling : event.target.previousElementSibling
+      : host.querySelector('[data-key-pitch="' + (pitch + direction) + '"]')
     if (key) { event.preventDefault(); key.focus() }
   }
   return { drums, piano }
@@ -108,7 +114,8 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
   const active = () => !dead && !!state && host.isConnected && host.open && !host.closest('[hidden]') && !document.hidden
   const editable = () => state?.writable && !state.busy && !state.playing && state.view !== 'source'
   const report = text => { if (!dead) ui.result.textContent = text }
-  const name = pitch => state.track.channel === drumChannel ? drumNames.get(pitch) ?? 'MIDI ' + pitch : pitchName(pitch)
+  const name = pitch => state.track.channel === drumChannel
+    ? (state.track.drumPads ?? drumNames).get(pitch) ?? 'MIDI ' + pitch : pitchName(pitch)
 
   function redraw() {
     ui.commit.hidden = ui.clear.hidden = mode !== 'stack'
@@ -118,6 +125,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       ui[id].setAttribute('aria-pressed', String(id === mode))
       ui[id].disabled = id !== 'listen' && !editable()
     }
+    if (!host.open) return
     const picked = new Set(state?.picked.size ? state.track.notes.filter(n => state.picked.has(n.id)).map(n => n.pitch) : [])
     for (const key of ui.keys.querySelectorAll('button')) {
       const pitch = Number(key.dataset.keyPitch)
@@ -127,9 +135,12 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       else key.removeAttribute('aria-pressed')
     }
   }
-  function clear() {
+  function resetChord() {
     chord.clear()
     report('')
+  }
+  function clear() {
+    resetChord()
     redraw()
   }
   function insert(notes) {
@@ -169,10 +180,13 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
   const diagram = chordPanel(ui.diagram, { active, preview, insertChord, previewChord, velocity })
   const midi = midiDevice(ui.midi, { active, strike, insert, clear, report })
   const tuner = microphoneTuner(ui.tuner, active)
-  function selectMode(id) {
-    mode = id
+  function cancel() {
     midi.cancel()
     clear()
+  }
+  function selectMode(id) {
+    mode = id
+    cancel()
   }
   for (const id of modes) ui[id].onclick = () => selectMode(id)
   ui.clear.onclick = clear
@@ -203,24 +217,25 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     }
     if (!state) return diagram(null)
     const changed = !previous || previous.song.id !== state.song.id || previous.track.id !== state.track.id
-    if (changed || !editable()) selectMode('listen')
-    else if (!samePoint(previous, state)) {
+    if (changed || !editable()) mode = 'listen'
+    if (changed || !editable() || !samePoint(previous, state)) {
       midi.cancel()
-      clear()
+      resetChord()
     }
     const { track, song } = state
     const lead = [...state.picked].at(-1)
     const before = point
     point = (lead && track.notes.find(n => n.id === lead)) ?? state.entry ?? { tick: state.tick }
-    ui.point.textContent = '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박'
+    write(ui.point, '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박')
     const drums = track.channel === drumChannel
     const base = Number(ui.octave.value)
     const outside = point.pitch < base || point.pitch >= base + 2 * octave
     if (changed || drums !== (previous.track.channel === drumChannel) ||
+        drums && !samePads(track.drumPads, previous.track.drumPads) ||
         (!drums && point.pitch !== before?.pitch && outside)) {
       ui.octave.parentElement.hidden = drums
       ui.keys.setAttribute('aria-label', drums ? '드럼 패드' : '피아노 건반')
-      if (drums) board.drums()
+      if (drums) board.drums(track.drumPads)
       else {
         const pitch = point.pitch ?? middleC
         const start = Math.floor(pitch / octave) * octave
@@ -237,12 +252,15 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     redraw()
   }
   const visibility = () => { if (document.hidden) stop() }
-  const toggle = () => { if (!host.open) stop() }
+  const toggle = () => {
+    if (!host.open) stop()
+    else if (state) redraw()
+  }
   host.addEventListener('toggle', toggle)
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pagehide', stop)
   return {
-    update,
+    update, cancel,
     destroy() {
       if (dead) return
       dead = true

@@ -1,4 +1,5 @@
 import { atTick, paintScore } from './score-engraving.mjs'
+import { watchScoreWidth } from './score-width.mjs'
 import { degreeOf, fretAt, pitchAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
@@ -56,7 +57,7 @@ export function scoreSurface(host, actions) {
   host.setAttribute('aria-label', '악보 편집')
   const lifetime = new AbortController()
   const on = (name, handler) => host.addEventListener(name, handler, { signal: lifetime.signal })
-  let page, state, drawing, drag, typed, click, width, activePart, playhead
+  let score, page, state, drawing, drag, typed, click, width, activePart, playhead, pointing
   function lead() {
     if (!state.picked.size) return null
     const id = [...state.picked].at(-1)
@@ -71,8 +72,12 @@ export function scoreSurface(host, actions) {
   }
   function point(event) {
     const rect = host.getBoundingClientRect()
-    return scorePoint(page, state.step, (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale,
-      (event.clientY - rect.top + host.scrollTop - host.clientTop) / state.scale)
+    const x = (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale
+    const y = (event.clientY - rect.top + host.scrollTop - host.clientTop) / state.scale
+    const target = scorePoint(page, state.step, x, y)
+    if (!target) return null
+    const { row } = target
+    return { ...target, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
   }
   function reveal(left, row, note) {
     const { scale } = state
@@ -90,16 +95,44 @@ export function scoreSurface(host, actions) {
       if (y < host.scrollTop + padding || y > host.scrollTop + host.clientHeight - padding) host.scrollTop = y - host.clientHeight / 2
     }
   }
+  function showHead() {
+    const place = atTick(page, playhead)
+    drawing.head.style.display = place ? '' : 'none'
+    if (!place) return
+    const { bar, row } = place, x = xAt(bar, playhead)
+    drawing.head.setAttribute('transform', 'translate(' + x + ' ' + row.top + ')')
+    drawing.head.setAttribute('y2', row.bottom - row.top)
+  }
+  function visible() {
+    return score.visible(host.scrollTop / state.scale, (host.scrollTop + host.clientHeight) / state.scale)
+  }
+  function scroll() {
+    if (!score || host.hidden) return
+    const next = visible()
+    if (page === next) return
+    page = next
+    drawing.viewport(page, state)
+    showEntry(typed && !typed.invalid ? typed : state.entry)
+    showHead()
+  }
+  function locate(tick) {
+    const here = atTick(page, tick)
+    if (here) return here
+    const elsewhere = score.at(tick)
+    return elsewhere && atTick(elsewhere, tick)
+  }
+  function followTick(tick, note) {
+    const place = locate(tick)
+    if (place) {
+      reveal(xAt(place.bar, tick), place.row, note)
+      scroll()
+    }
+  }
   function position(tick, follow = false) {
     if (!drawing) return
     playhead = tick
-    const place = atTick(page, tick)
-    drawing.head.style.display = place ? '' : 'none'
-    if (!place) return
-    const { bar, row } = place, x = xAt(bar, tick)
-    drawing.head.setAttribute('transform', 'translate(' + x + ' ' + row.top + ')')
-    drawing.head.setAttribute('y2', row.bottom - row.top)
-    if (follow && !drag) reveal(x, row)
+    if (follow && !drag && !pointing) followTick(tick)
+    showHead()
   }
   function showEntry(note) {
     const current = note ?? lead(), finger = current && page.tab && fingerOf(current)
@@ -109,9 +142,27 @@ export function scoreSurface(host, actions) {
     host.setAttribute('aria-label', current ? '악보 편집 · ' + name + tab : '악보 편집')
     drawing.showEntry(note, finger)
   }
+  function needsSpace(entry) {
+    if (!entry || !page.staff) return false
+    const place = locate(entry.tick)
+    if (!place) return false
+    const y = staffY(place.row, page.written(entry).degree)
+    return y < place.row.top + 30 || y > place.row.tabTop - 20
+  }
   function draw(next) {
-    const resized = state && state.scale !== next.scale
-    if (!state || state.song.id !== next.song.id || state.track.id !== next.track.id || state.profile !== next.profile) {
+    const changed = !state || state.song.id !== next.song.id || state.track.id !== next.track.id
+    // A selection updates the toolbar and the editor in the same event.
+    // ResizeObserver supplies the new width after their layout is final.
+    const resized = state && (state.scale !== next.scale || state.profile !== next.profile ||
+      !pointing && width !== host.clientWidth)
+    const rebuild = changed || resized || state.pages !== next.pages || state.bars !== next.bars ||
+      state.track !== next.track || state.fretboard !== next.fretboard || state.instrument !== next.instrument ||
+      state.sections !== next.sections || state.song.midi !== next.song.midi || state.song.ppq !== next.song.ppq ||
+      state.song.meters !== next.song.meters || state.song.sheet?.clock !== next.song.sheet?.clock || needsSpace(next.entry)
+    const anchor = resized && page.rows.find(row => row.bottom * state.scale >= host.scrollTop)?.bars[0].startTick
+    const previous = state && (lead() ?? state.entry)
+    const seek = playhead !== next.tick
+    if (changed || state.profile !== next.profile) {
       activePart = next.track.channel === drumChannel || next.profile === 'score' ? 'staff'
         : next.profile === 'tab' || next.profile === 'score-tab' ? 'tab' : next.profile
       click = undefined
@@ -119,25 +170,41 @@ export function scoreSurface(host, actions) {
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
           : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter로 입력합니다. 마디는 드래그로 고릅니다.')
-      host.scrollTop = host.scrollLeft = 0
+      if (changed) host.scrollTop = host.scrollLeft = 0
     }
-    if (drag) cancel()
-    typed = undefined
+    if (drag && (rebuild || next.busy)) cancel()
     state = next
-    width = host.clientWidth
-    page = scoreLayout(state, width / state.scale)
-    const paper = document.createDocumentFragment()
-    drawing = paintScore(paper, page, state)
-    host.replaceChildren(paper)
-    showEntry(state.entry)
-    position(state.tick)
+    playhead = state.tick
     const selected = lead() ?? state.entry
-    if (resized || (selected && document.activeElement === host)) {
-      const tick = selected?.tick ?? state.tick
-      const place = atTick(page, tick)
-      if (place) reveal(xAt(place.bar, tick), place.row, selected)
+    if (rebuild || selected !== previous || next.busy) typed = undefined
+    if (rebuild) {
+      width = host.clientWidth
+      score = scoreLayout(state, width / state.scale)
+      page = visible()
+      const paper = document.createDocumentFragment()
+      drawing = paintScore(paper, page, state)
+      host.replaceChildren(paper)
+      scroll()
+    } else {
+      drawing.pick(state.picked)
+      drawing.highlight(state.range)
     }
+    showEntry(typed && !typed.invalid ? typed : state.entry)
+    if (!pointing && !drag) {
+      if (changed || seek) followTick(selected?.tick ?? state.tick, selected)
+      else if (resized && anchor !== undefined) followTick(anchor)
+      else if (selected && selected !== previous) followTick(selected.tick, selected)
+    }
+    showHead()
   }
+  on('scroll', scroll)
+  // A taller pane reveals more rows without changing the line breaks.
+  // Use the same window of rows as a wheel gesture at this position.
+  const viewport = new ResizeObserver(() => {
+    if (width === host.clientWidth) scroll()
+  })
+  viewport.observe(host)
+  lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   function cancel() {
     const before = drag
     drag = undefined
@@ -162,6 +229,13 @@ export function scoreSurface(host, actions) {
 
   on('pointerdown', e => {
     if (e.button !== 0 || !state || state.busy || drag) return
+    if (e.target === host) {
+      // Let a native scrollbar own its pointer all the way through a drag.
+      const rect = host.getBoundingClientRect()
+      if (host.clientWidth && e.clientX - rect.left - host.clientLeft >= host.clientWidth ||
+          host.clientHeight && e.clientY - rect.top - host.clientTop >= host.clientHeight) return
+    }
+    scroll()
     const p = point(e)
     if (!p) return
     host.focus({ preventScroll: true })
@@ -193,37 +267,45 @@ export function scoreSurface(host, actions) {
   })
   on('pointerup', e => {
     if (!drag || drag.id !== e.pointerId) return
-    const start = drag, at = point(e), movedAway = start.moved || moved(e)
+    const start = drag, movedAway = start.moved || moved(e)
+    const at = movedAway ? point(e) : start
     cancel()
-    if (start.part !== 'ruler') activePart = start.part
+    if (start.part !== 'ruler' && !start.margin) activePart = start.part
     if (movedAway && start.note) {
       if (state.writable) actions.move(start.ids, scoreMove(page, state, start, at))
       return
     }
-    const from = start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
-    if (movedAway || !start.note && (start.shift || start.part === 'ruler')) {
-      selectBars(from, at.bar.startTick)
-      return
-    }
-    if (start.note) {
-      const picked = new Set(state.picked)
-      if (start.multi) {
+    // The clicked head is already in view. Seeking its attack could jump
+    // several pages back when the user clicked a tied continuation.
+    pointing = true
+    try {
+      if (!start.note && !movedAway && start.margin) return actions.clearSelection()
+      const from = start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
+      if (movedAway || !start.note && (start.shift || start.part === 'ruler')) {
+        selectBars(from, at.bar.startTick)
+        return
+      }
+      if (start.note) {
+        if (!start.multi) {
+          actions.pickAt({ ids: start.members.map(n => n.id), startTick: start.bar.startTick, tick: start.note.tick })
+          return
+        }
+        const picked = new Set(state.picked)
         for (const note of start.members) {
           if (start.selected) picked.delete(note.id)
           else picked.add(note.id)
         }
+        if (picked.size) actions.select([...picked])
+        else actions.clearSelection()
+        return
       }
-      if (!start.multi) {
-        actions.selectRange(start.bar.startTick, start.bar.startTick)
-        actions.seek(start.note.tick)
-      }
-      actions.select(start.multi ? [...picked] : start.members.map(n => n.id))
-      return
+      click = placeAt(start)
+      actions.selectRange(start.bar.startTick, start.bar.startTick)
+      actions.seek(click.tick)
+      actions.place(click)
+    } finally {
+      pointing = false
     }
-    click = placeAt(start)
-    actions.selectRange(start.bar.startTick, start.bar.startTick)
-    actions.seek(click.tick)
-    actions.place(click)
   })
   on('dblclick', e => {
     if (!click || !state.writable || state.busy) return
@@ -331,8 +413,11 @@ export function scoreSurface(host, actions) {
     const key = keyName(e)
     if (key === 'Escape') {
       e.preventDefault()
-      if (!typed && !drag) actions.select([])
+      if (e.repeat) return
+      const pending = typed || drag
       cancel()
+      click = undefined
+      if (!pending) actions.clearSelection()
       return
     }
     if (drag) return
@@ -343,6 +428,17 @@ export function scoreSurface(host, actions) {
       if (key === 'a') actions.select(state.track.notes.map(n => n.id))
       else if (key === 'x') { actions.command('copyNotes'); actions.command('delete') }
       else actions.command(name)
+      return
+    }
+    if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {
+      const height = host.clientHeight
+      const end = Math.max(0, score.height * state.scale - height)
+      const by = key === 'PageUp' ? -height : height
+      const top = key === 'Home' ? 0 : key === 'End' ? end : constrain(host.scrollTop + by, 0, end)
+      if (top === host.scrollTop) return
+      e.preventDefault()
+      host.scrollTop = top
+      scroll()
       return
     }
     const command = { r: 'rest', t: 'tie', q: 'quantize', Delete: 'delete', Backspace: 'delete' }[key]
@@ -365,10 +461,9 @@ export function scoreSurface(host, actions) {
       else actions.command(command)
     }
   })
-  const resize = new ResizeObserver(() => {
-    if (state && host.clientWidth && width !== host.clientWidth) draw({ ...state, tick: playhead })
+  const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
+    if (state) draw({ ...state, tick: playhead })
   })
-  resize.observe(host)
   // Step entry needs the displayed string before a removed note disappears
   // from the layout. Its MIDI pitch alone can belong to several strings.
   function stringOf(id) {
@@ -378,7 +473,7 @@ export function scoreSurface(host, actions) {
     draw, position, stringOf, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
-      resize.disconnect()
+      stopWatchingWidth()
       lifetime.abort()
     },
   }

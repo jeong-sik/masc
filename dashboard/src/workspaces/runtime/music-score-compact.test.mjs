@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
-import { scoreLayout, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scorePage, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
 import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
 
 const meter = { tick: 0, numerator: 4, denominator: 4 }
@@ -24,6 +24,7 @@ function edit(profile, notes, overrides = {}) {
   }
   const actions = {
     move: vi.fn(), select: vi.fn(), selectRange: vi.fn(), seek: vi.fn(), place: vi.fn(),
+    pickAt: vi.fn(), clearSelection: vi.fn(),
     insert: vi.fn(), preview: vi.fn(), message: vi.fn(), command: vi.fn(),
   }
   const host = document.createElement('div')
@@ -41,7 +42,7 @@ function edit(profile, notes, overrides = {}) {
   const pointer = (target, type, x, y, extra = {}) => {
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, ...extra }))
   }
-  return { host, actions, press, pointer, row: scoreLayout(state, 900).rows[0] }
+  return { host, actions, press, pointer, row: scorePage(state, 900).rows[0] }
 }
 
 it('places the numbered chord members separately with an accidental and dots above and below their own octaves', () => {
@@ -96,7 +97,10 @@ it('a slash addresses its chord, horizontal drag moves all attacks and vertical 
   const x = xAt(row.bars[0], 0), y = row.bottomLine
   pointer(hit, 'pointerdown', x, y)
   pointer(host, 'pointerup', x, y)
-  expect(actions.select).toHaveBeenCalledWith(['a', 'b'])
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['a', 'b'], startTick: 0, tick: 0 })
+  expect(actions.select).not.toHaveBeenCalled()
+  expect(actions.selectRange).not.toHaveBeenCalled()
+  expect(actions.seek).not.toHaveBeenCalled()
   pointer(hit, 'pointerdown', x, y)
   const next = xAt(row.bars[0], 240)
   pointer(host, 'pointermove', next, y - 25)

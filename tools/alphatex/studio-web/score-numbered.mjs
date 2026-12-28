@@ -28,7 +28,7 @@ function signatures(song) {
 
 // Section ends restore the key that would be in effect at that tick,
 // including MIDI changes that occurred while the section was active.
-function activeKeys(song, sections) {
+export function activeKeys(song, sections = song.sheet?.sections ?? []) {
   const changes = new Map([[0, {}]])
   function at(tick) {
     if (!changes.has(tick)) changes.set(tick, {})

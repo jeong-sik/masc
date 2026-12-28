@@ -47,18 +47,26 @@ export const chordSuffixes = [...chords.keys()]
 const chordSymbols = new Map(tonics.flatMap(tonic =>
   [...chords].map(([name, intervals]) => [tonic + name, { tonic, intervals }])))
 
-export function readChord(symbol) {
-  if (typeof symbol !== 'string') throw new Error('코드 이름을 입력하거나 비워 두세요.')
+// GP diagrams may have arbitrary names. Leave an unfamiliar label intact
+// for the musician without interpreting it as a different chord.
+export function chordNamed(symbol) {
+  if (typeof symbol !== 'string') return null
   const [name, bass, extra] = symbol.split('/')
   const found = chordSymbols.get(name)
-  if (!found || extra !== undefined || bass !== undefined && !tones.has(bass))
-    throw new Error('코드 기호를 확인하세요. 예를 들어 Cmaj7, F#m7, G/B를 쓸 수 있어요.')
+  if (!found || extra !== undefined || bass !== undefined && !tones.has(bass)) return null
   let notes = spell(found.tonic, found.intervals)
   if (bass) {
     const { pitch, delta } = tones.get(bass)
     notes = [{ name: bass, pc: pitch, delta }, ...notes.filter(tone => tone.pc !== pitch)]
   }
-  return { symbol, tonic: found.tonic, notes }
+  return { symbol, tonic: found.tonic, bass: bass ?? found.tonic, notes }
+}
+
+export function readChord(symbol) {
+  if (typeof symbol !== 'string') throw new Error('코드 이름을 입력하거나 비워 두세요.')
+  const chord = chordNamed(symbol)
+  if (!chord) throw new Error('코드 기호를 확인하세요. 예를 들어 Cmaj7, F#m7, G/B를 쓸 수 있어요.')
+  return chord
 }
 
 export function checkedHarmony({ tonic, scale, chord, label }) {
@@ -115,7 +123,7 @@ const overlaps = (range, note) => note.duration > 0 && note.tick < range.endTick
 const byPitch = (a, b) => a.pitch - b.pitch
 const pitchClasses = notes => new Set(notes.map(note => pc(note.pitch)))
 
-function analyze({ tracks, sections }, range, at) {
+function analyze({ tracks, sections, writtenHarmony }, range, at) {
   const selected = sections.find(section => contains(section, at))
   const notes = tracks.filter(track => track.channel !== drumChannel).flatMap(track =>
     track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))).sort(byPitch)
@@ -139,19 +147,27 @@ function analyze({ tracks, sections }, range, at) {
     if (note.tick <= at && at < end) held.add(pc(note.pitch))
   }
   const heard = chordIn(held)
-  const chord = selected?.chord ? readChord(selected.chord) : heard ?? chordIn(classes)
-  const source = selected?.chord ? 'given' : heard ? 'held' : chord ? 'collection' : 'none'
-  const candidates = selected ? [] : scaleCandidates(classes, chord)
-  const scale = selected ? scaleOf(selected) : candidates.length ? scaleOf(candidates[0]) : null
+  const written = writtenHarmony?.(range, at, selected, heard)
+  if (written) {
+    boundary(written.startTick)
+    boundary(written.endTick)
+  }
+  const chord = selected?.chord ? readChord(selected.chord) : written?.chord ?? heard ?? chordIn(classes)
+  const source = selected?.chord ? 'given' : written?.chord ? 'written' : heard ? 'held' : chord ? 'collection' : 'none'
+  const key = selected ?? written?.key
+  const candidates = key ? [] : scaleCandidates(classes, chord)
+  const scale = key ? scaleOf(key) : candidates.length ? scaleOf(candidates[0]) : null
+  const scaleSource = selected ? 'given' : written?.key ? 'written' : scale ? 'candidate' : 'none'
   const tensions = []
   if (scale && chord) for (const tone of scale.notes) {
     if (chord.notes.some(other => other.pc === tone.pc)) continue
     const lower = chord.notes.find(other => other.pc === pc(tone.pc - 1))
     if (lower) tensions.push({ ...tone, resolves: lower.name })
   }
-  const mixed = selected ? selected.startTick > range.startTick || selected.endTick < range.endTick
+  const sectionsChange = selected ? selected.startTick > range.startTick || selected.endTick < range.endTick
     : sections.some(section => section.startTick < range.endTick && section.endTick > range.startTick)
-  return { selected, classes, scale, candidates, chord, source, tensions, mixed, sounding: { startTick, endTick } }
+  const mixed = sectionsChange || !!written?.mixed
+  return { selected, written, classes, scale, scaleSource, candidates, chord, source, tensions, mixed, sounding: { startTick, endTick } }
 }
 
 export function hearingAt({ scale, chord, tensions }, pitch) {
@@ -173,6 +189,21 @@ export function fretsOf({ tuning, capo, frets }) {
     .filter(({ pitch }) => pitch >= 0 && pitch <= midiMax)
 }
 
+// Each attack contributes its highest new pitch. A held note is not
+// another attack. Simultaneous unisons use the one held longest.
+export function topLine(track, range) {
+  if (track.channel === drumChannel) return []
+  const tops = new Map()
+  for (const note of track.notes) {
+    if (note.channel === drumChannel || !note.duration) continue
+    if (range && (note.tick < range.startTick || note.tick >= range.endTick)) continue
+    const previous = tops.get(note.tick)
+    if (!previous || note.pitch > previous.pitch || note.pitch === previous.pitch && note.duration > previous.duration)
+      tops.set(note.tick, { tick: note.tick, pitch: note.pitch, duration: note.duration })
+  }
+  return [...tops.values()].sort((a, b) => a.tick - b.tick)
+}
+
 export const styles = new Map([
   ['jazz', { name: '재즈', interval: 2, idea: '9도를 길게 두고 코드톤으로 내려오세요.' }],
   ['blues', { name: '블루스', interval: 6, idea: '♭5를 짧게 짚고 5도로 밀어 올려 보세요.' }],
@@ -181,12 +212,27 @@ export const styles = new Map([
   ['dream', { name: '드림 팝', interval: 5, idea: '4도를 울려 두고 그 아래의 3도로 풀어 보세요.' }],
 ])
 
-function suggestions(target, current, instrument, anchor, style, occupied) {
+// The two listening suggestions describe available notes, not genre detection.
+// Keep one familiar pitch class and try another inside the next harmony.
+function styleChoices(target, current, root, positions) {
+  const available = new Set(positions.map(p => pc(p.pitch)))
+  const choices = []
+  for (const [id, style] of styles) {
+    const pitch = pc(root + style.interval)
+    if (!available.has(pitch)) continue
+    const tone = hearingAt(target, pitch)
+    if (tone.kind !== 'chord' && tone.kind !== 'scale') continue
+    choices.push({ id, tone, fresh: !current.classes.has(pitch) })
+  }
+  return [false, true].map(fresh => choices.find(choice => choice.fresh === fresh)).filter(Boolean)
+}
+
+function suggestions(target, current, instrument, anchor, style, occupied, evidence) {
   const tonic = target.chord?.tonic ?? target.scale?.tonic
-  if (!tonic) return []
+  if (!tonic) return null
   const root = tones.get(tonic).pitch
   const positions = fretsOf(instrument).filter(p => !occupied.pitches.has(p.pitch) && !occupied.strings.has(p.string))
-  if (!positions.length) return []
+  if (!positions.length) return null
   const near = anchor ?? positions[0].pitch
   const distance = pitch => Math.abs(near - pitch)
   const reach = fret => Math.abs(fret - (occupied.hand?.fret ?? 0))
@@ -194,7 +240,7 @@ function suggestions(target, current, instrument, anchor, style, occupied) {
     reach(a.fret) - reach(b.fret) || a.fret - b.fret)
   const ideas = []
   const add = (kind, title, test) => {
-    const position = positions.find(({ pitch }) => !ideas.some(idea => idea.tone.pc === pc(pitch)) && test(pc(pitch)))
+    const position = positions.find(({ pitch }) => !ideas.some(idea => idea.tone.pc === pc(pitch)) && test(pc(pitch), pitch))
     if (!position) return
     const tone = hearingAt(target, position.pitch)
     ideas.push({ kind, title, ...position, tone, fresh: !current.classes.has(tone.pc) })
@@ -207,10 +253,20 @@ function suggestions(target, current, instrument, anchor, style, occupied) {
   else add('style', title, p => p === color)
   if (current.classes.size && target.scale) add('new', '이 구간에 없던 음', p =>
     !current.classes.has(p) && target.scale.notes.some(tone => p === tone.pc) && !target.tensions.some(tone => p === tone.pc))
-  return ideas
+  if (evidence?.intervals.length) {
+    const same = new Set(evidence.intervals)
+    const distinct = pitch => !same.has(pitch - evidence.lastPitch)
+    // Only add another button if the first choices all repeat a known move.
+    if (ideas.length && !ideas.some(idea => distinct(idea.pitch))) {
+      const tones = target.scale?.notes ?? stable
+      add('contrast', '다른 진행', (p, pitch) => distinct(pitch) && tones.some(tone => tone.pc === p) &&
+        !target.tensions.some(tone => tone.pc === p))
+    }
+  }
+  return { ideas, choices: styleChoices(target, current, root, positions) }
 }
 
-export function composition(state, style = 'jazz') {
+export function composition(state, style = 'jazz', evidence = null) {
   const { entry, tick, track, picked, range, nextBar, instrument } = state
   const melody = track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))
   const lastPicked = [...picked].at(-1)
@@ -218,11 +274,12 @@ export function composition(state, style = 'jazz') {
   const last = melody.reduce((end, n) => !end || n.tick > end.tick || n.tick === end.tick && n.pitch > end.pitch ? n : end, null)
   const at = [entry?.tick, lead?.tick, tick, range.startTick].find(t => contains(range, t))
   const current = analyze(state, range, at)
-  const destination = nextBar?.startTick ?? range.endTick
+  const destination = state.nextTick ?? nextBar?.startTick ?? range.endTick
   const next = nextBar ? analyze(state, nextBar, destination) : null
   const borrowed = !next?.scale && !next?.chord && !!current.scale &&
     (!next || [...next.classes].every(p => current.scale.notes.some(tone => tone.pc === p)))
-  const target = borrowed ? { scale: current.scale, selected: current.selected, chord: null, tensions: [] } : next
+  const target = borrowed ? { scale: current.scale, scaleSource: current.scaleSource, selected: current.selected,
+    written: next?.written, chord: null, source: 'none', tensions: [] } : next
   const genre = styles.get(style)
   if (!genre) throw new Error('장르를 다시 고르세요.')
   const anchor = lead?.pitch ?? last?.pitch ?? entry?.pitch
@@ -233,7 +290,8 @@ export function composition(state, style = 'jazz') {
   const pitches = busyPitches(state.draft, track, destination, state.step)
   const occupied = { pitches, strings, hand: state.fingers?.get((lead ?? last)?.id) }
   const portProblem = stepPortProblem(track, destination, state.step)
-  const ideas = target && !portProblem && track.channel !== drumChannel
-    ? suggestions(target, current, instrument, anchor, genre, occupied) : []
-  return { current, next, target, at, destination, ideas, borrowed, portProblem }
+  const choices = target && !portProblem && track.channel !== drumChannel
+    ? suggestions(target, current, instrument, anchor, genre, occupied, evidence) : null
+  return { current, next, target, at, destination, ideas: choices?.ideas ?? [], styles: choices?.choices ?? [],
+    borrowed, portProblem, attacks: topLine(track, range) }
 }

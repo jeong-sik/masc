@@ -62,7 +62,7 @@ function mixedTuplets(beats, remaining) {
   return null
 }
 
-function planRests(beats, remaining) {
+export function planRests(beats, remaining) {
   if (!beats.length) return [{ duration: 'Whole' }]
   const last = beats.at(-1)
   const group = last.tupletGroup

@@ -169,7 +169,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
     await choose('dark')
     await checkStudioCanvases(page, url, size)
-    await checkGpEditor(page, url, directory, size)
+    await checkGpEditor(page, url, directory, size, { prefix, serveScore })
     if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
   } finally {
     await score.evaluate(({ host, surface, face }) => {

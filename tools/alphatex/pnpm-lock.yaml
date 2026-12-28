@@ -181,6 +181,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@coderline/alphatab@1.9.0':
+    hash: cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c
+    path: alphatab-studio.patch
+
 importers:
 
   .:
@@ -189,11 +194,14 @@ importers:
         specifier: 3.5.147
         version: 3.5.147
       '@coderline/alphatab':
-        specifier: 1.8.4
-        version: 1.8.4
+        specifier: 1.9.0
+        version: 1.9.0(patch_hash=cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c)
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
+      fflate:
+        specifier: 0.8.4
+        version: 0.8.4
       jzz:
         specifier: 1.9.6
         version: 1.9.6
@@ -235,9 +243,17 @@ packages:
     resolution: {integrity: sha512-9RDWV6cralGAvKFU/aozCPAverWcBTQJHpUh6Y7gBlggEwsVjorIp3tuzVCDfV+SqkSMsJtZOiJ9R2CdJKJIVw==}
     engines: {node: '>=18.0.0'}
 
-  '@coderline/alphatab@1.8.4':
-    resolution: {integrity: sha512-VN5rfTZZWgA63Ny1aDKCp02k3Qm9CHhg4Q9AnK0kHm7G+fNDNZo36TeToPDFoJ6VpB9+AHcCrHwHFUP1tKqdsw==}
+  '@coderline/alphatab@1.9.0':
+    resolution: {integrity: sha512-pG/Um03DdiTW7i9KR+rPTRRnzIW5oJBWs67altBXtCkxGvUG1RuvkgRTZO3GIaOD2vATjcw+5OevMZl9I2/T+Q==}
     engines: {node: '>=6.0.0'}
+    peerDependencies:
+      '@coderline/alphatab-vite': ^1.9.0
+      '@coderline/alphatab-webpack': ^1.9.0
+    peerDependenciesMeta:
+      '@coderline/alphatab-vite':
+        optional: true
+      '@coderline/alphatab-webpack':
+        optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -504,6 +520,9 @@ packages:
     resolution: {integrity: sha512-5XHYaSyiqADb4RnZ1Bdad6cPp8Toise4TzEjcOYDHZkTCbKgiUl7WTUCpNWHuxmDt91wnsZBc9xinNzopv3JMQ==}
     engines: {node: '>=18'}
 
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
+
   jazz-midi@1.7.9:
     resolution: {integrity: sha512-c8c4BBgwxdsIr1iVm53nadCrtH7BUlnX3V95ciK/gbvXN/ndE5+POskBalXgqlc/r9p2XUbdLTrgrC6fou5p9w==}
     engines: {node: '>=10.0.0'}
@@ -560,7 +579,7 @@ snapshots:
       '@coderline/alphaskia-macos': 3.5.147
       '@coderline/alphaskia-windows': 3.5.147
 
-  '@coderline/alphatab@1.8.4': {}
+  '@coderline/alphatab@1.9.0(patch_hash=cf8d5f5b7b4ec2293e0fc929f4f2cb14ff08c37fcc27fa3cc849fb99f206961c)': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -837,6 +856,8 @@ snapshots:
   is-fullwidth-code-point@5.1.0:
     dependencies:
       get-east-asian-width: 1.7.0
+
+  fflate@0.8.4: {}
 
   jazz-midi@1.7.9: {}
 

@@ -299,7 +299,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     attacks = state.track.notes.filter(n => n.tick === at)
     const section = state.song.sheet?.sections.find(s => at >= s.startTick && at < s.endTick)
     const { capo, frets } = instrument()
-    const key = { song: state.song.id, track: state.track.id, instrument: instrument(), section }
+    const key = { song: state.song.id, track: state.track.id, instrument: instrument(), section, cursor: state.inputCursor }
     if (sameScoreValue(key, target)) return buttons()
     const keepScale = showingScale && target
     target = key

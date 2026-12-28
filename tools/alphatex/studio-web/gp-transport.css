@@ -1,0 +1,47 @@
+.music-studio .ms-gp-transport {
+  --gp-button:clamp(24px,7cqi,26px);
+  display:grid; grid-template-columns:repeat(6,var(--gp-button)) minmax(0,1fr);
+  align-items:center; gap:1px; height:32px; padding-inline:2px; box-sizing:border-box;
+  color:var(--fg-1); background:var(--bg-1); border-radius:5px;
+}
+.music-studio .ms-gp-transport button {
+  width:var(--gp-button); height:28px; padding:0; display:grid; place-content:center;
+  background:transparent; border-color:transparent;
+}
+.ms-gp-transport button svg { width:17px; height:17px; fill:currentColor; pointer-events:none }
+.music-studio .ms-gp-transport [data-transport=selection],
+.music-studio .ms-gp-transport[data-state=paused] [data-transport=pause] {
+  color:var(--brass-1); border-color:var(--brass-border); background:var(--brass-soft);
+}
+.ms-gp-clock {
+  min-width:0; margin-inline:4px; display:grid; grid-template-rows:16px 14px;
+  container:gp-clock / inline-size; font-variant-numeric:tabular-nums;
+}
+.ms-gp-readout {
+  display:flex; justify-content:space-between; align-items:center; gap:4px;
+  font-size:11px; line-height:1; color:var(--fg-2);
+}
+.ms-gp-readout > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ms-gp-readout [data-transport=time] { color:var(--fg-1); flex-shrink:0 }
+.ms-gp-readout [data-transport=bar] { color:var(--brass-1); font-weight:600 }
+.ms-gp-transport[data-state=stopped] [data-transport=time] { color:var(--fg-3) }
+.music-studio .ms-gp-transport input[type=range] {
+  align-self:end; min-width:0; width:100%; height:24px; min-height:0; margin:0; padding:10px 0 0;
+  background:transparent; border:none; accent-color:var(--focus); cursor:pointer;
+}
+.music-studio .ms-gp-transport :focus-visible { outline-offset:-1px }
+@container gp-clock (width < 165px) {
+  [data-state=stopped] .ms-gp-readout [data-transport=time],
+  [data-state=playing] .ms-gp-readout [data-transport=meter],
+  [data-state=paused] .ms-gp-readout [data-transport=meter] { display:none }
+}
+@container gp-clock (width < 142px) {
+  :is([data-state=playing],[data-state=paused]) .ms-gp-readout [data-transport=tempo] { display:none }
+}
+@container gp-clock (width < 112px) {
+  .ms-gp-readout { font-size:10px; gap:2px }
+}
+@media (forced-colors:active) {
+  .music-studio .ms-gp-transport button { border-color:ButtonText }
+  .music-studio .ms-gp-transport button:disabled { opacity:1; color:GrayText; border-color:GrayText }
+}

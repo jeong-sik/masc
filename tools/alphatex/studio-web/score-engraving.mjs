@@ -38,9 +38,9 @@ function arc(parent, x, y, right, side) {
   svg(parent, 'path', { d: 'M' + x + ' ' + y + 'Q' + cx + ' ' + (y + bend) + ' ' + right + ' ' + y +
     'Q' + cx + ' ' + (y + bend + side * 3) + ' ' + x + ' ' + y })
 }
-function noteTarget(parent, { note, name }, state, part, x, y, detail) {
-  const selected = state.picked.has(note.id)
-  const target = group(parent, 'ms-sheet-note' + (selected ? ' is-picked' : ''))
+function noteTarget(parent, { note, name }, state, part, x, y, detail, members = [note]) {
+  const target = group(parent, 'ms-sheet-note')
+  state.targets.push({ target, members })
   target.dataset.noteId = note.id
   target.dataset.part = part
   const title = name + ' · ' + detail + note.duration + ' ticks'
@@ -147,7 +147,9 @@ function staffNotes(parent, page, state, bar, row) {
 }
 
 function groupNode(parent, heads, state) {
-  return group(parent, heads.every(head => state.picked.has(head.note.id)) ? 'is-picked' : '')
+  const target = group(parent, '')
+  state.targets.push({ target, members: heads.map(head => head.note), all: true })
+  return target
 }
 
 function staffRules(parent, row, page, instrument) {
@@ -242,9 +244,8 @@ function slashColumn(sheet, row, state, compact, bar, column, x) {
   const y = row.bottomLine
   const members = compact.groups.get(column.tick)
   const head = column.heads.find(h => h.note === members[0])
-  const target = noteTarget(sheet, head, state, 'slash', x, y, members.length + '음 · ')
+  const target = noteTarget(sheet, head, state, 'slash', x, y, members.length + '음 · ', members)
   target.dataset.onset = column.tick
-  target.classList.toggle('is-picked', members.some(n => state.picked.has(n.id)))
   svg(target, 'path', { d: 'M' + (x - 8) + ' ' + (y + 6) + 'l12 -15h4l-12 15Z',
     fill: head.denominator > 2 ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 1.4 })
   if (head.denominator > 1) {
@@ -256,86 +257,120 @@ function slashColumn(sheet, row, state, compact, bar, column, x) {
   compactTie(target, bar, column, x, y + 9, head)
 }
 
-export function paintScore(root, page, state) {
-  const sheet = svg(root, 'svg', { width: page.width * state.scale, height: page.height * state.scale,
-    viewBox: '0 0 ' + page.width + ' ' + page.height, class: 'ms-sheet' })
-  const ranges = []
-  for (const row of page.rows) {
-    for (const bar of row.bars) {
-      const block = group(sheet, 'ms-sheet-bar')
-      block.dataset.bar = bar.bar
-      ranges.push({ bar, block })
-      box(block, bar.left, row.top, bar.right - bar.left, row.bottom - row.top, 'ms-sheet-range', 4)
-      label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
-      for (const section of bar.harmony) {
-        const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
-        const name = section.tonic + ' ' + section.scale
-        const heading = [section.label, section.chord, name].filter(Boolean).join(' · ')
-        const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
-        text.setAttribute('text-anchor', 'start')
-        const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
-        if (room > 0 && heading.length * 8 > room) {
-          text.setAttribute('textLength', room)
-          text.setAttribute('lengthAdjust', 'spacingAndGlyphs')
-        }
-      }
-      const beat = state.song.ppq * 4 / bar.meter.denominator
-      for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {
-        const x = xAt(bar, bar.startTick + beat * i)
-        line(block, x, row.top + 18, x, row.top + 22)
+function paintSystem(sheet, row, page, source) {
+  const targets = [], ranges = [], state = { ...source, targets }
+  for (const bar of row.bars) {
+    const block = group(sheet, 'ms-sheet-bar')
+    block.dataset.bar = bar.bar
+    ranges.push({ bar, block })
+    box(block, bar.left, row.top, bar.right - bar.left, row.bottom - row.top, 'ms-sheet-range', 4)
+    label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
+    for (const section of bar.harmony) {
+      const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
+      const name = section.tonic + ' ' + section.scale
+      const heading = [section.label, section.chord, name].filter(Boolean).join(' · ')
+      const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
+      text.setAttribute('text-anchor', 'start')
+      const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
+      if (room > 0 && heading.length * 8 > room) {
+        text.setAttribute('textLength', room)
+        text.setAttribute('lengthAdjust', 'spacingAndGlyphs')
       }
     }
-    if (page.compact) compactRules(sheet, row, page.compact)
-    else staffRules(sheet, row, page, state.instrument)
-    let previousDynamic
-    for (const bar of row.bars) {
-      if (page.staff) staffNotes(sheet, page, state, bar, row)
-      for (const column of bar.columns) {
-        const x = xAt(bar, column.tick)
-        const marking = attackDynamic(column.heads.map(head => head.note), column.tick)
-        if (marking && marking !== previousDynamic) {
-          label(sheet, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
-          previousDynamic = marking
+    const beat = state.song.ppq * 4 / bar.meter.denominator
+    for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {
+      const x = xAt(bar, bar.startTick + beat * i)
+      line(block, x, row.top + 18, x, row.top + 22)
+    }
+  }
+  if (page.compact) compactRules(sheet, row, page.compact)
+  else staffRules(sheet, row, page, state.instrument)
+  let previousDynamic
+  for (const bar of row.bars) {
+    if (page.staff) staffNotes(sheet, page, state, bar, row)
+    for (const column of bar.columns) {
+      const x = xAt(bar, column.tick)
+      const marking = attackDynamic(column.heads.map(head => head.note), column.tick)
+      if (marking && marking !== previousDynamic) {
+        label(sheet, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
+        previousDynamic = marking
+      }
+      if (page.compact?.part === 'numbered') {
+        numberedColumn(sheet, row, state, bar, column, x)
+        continue
+      }
+      if (page.compact?.part === 'slash' && column.heads.length)
+        slashColumn(sheet, row, state, page.compact, bar, column, x)
+      if (column.rest) {
+        const { rest } = column
+        const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
+          : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
+        const y = page.compact ? row.bottomLine : page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
+        const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
+        glyph(sheet, center, y, String.fromCodePoint(glyphCode))
+        dots(sheet, center, y - staffSpace / 2, rest)
+        markTime(sheet, center, y - 23, rest)
+      }
+      if (!page.tab || !column.heads.length) continue
+      tabHeads(sheet, page, state, bar, row, column, x)
+      if (!page.staff) {
+        const head = column.heads.find(h => h.ticks > 0) ?? column.heads[0], y = row.tabTop - 12
+        glyph(sheet, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
+        if (head.denominator > 1) {
+          line(sheet, x + 5, y, x + 5, y - 24, 1.3)
+          flag(sheet, x + 5, y - 24, head, true)
         }
-        if (page.compact?.part === 'numbered') {
-          numberedColumn(sheet, row, state, bar, column, x)
-          continue
-        }
-        if (page.compact?.part === 'slash' && column.heads.length)
-          slashColumn(sheet, row, state, page.compact, bar, column, x)
-        if (column.rest) {
-          const { rest } = column
-          const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
-            : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
-          const y = page.compact ? row.bottomLine : page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
-          const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
-          glyph(sheet, center, y, String.fromCodePoint(glyphCode))
-          dots(sheet, center, y - staffSpace / 2, rest)
-          markTime(sheet, center, y - 23, rest)
-        }
-        if (!page.tab || !column.heads.length) continue
-        tabHeads(sheet, page, state, bar, row, column, x)
-        if (!page.staff) {
-          const head = column.heads.find(h => h.ticks > 0) ?? column.heads[0], y = row.tabTop - 12
-          glyph(sheet, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
-          if (head.denominator > 1) {
-            line(sheet, x + 5, y, x + 5, y - 24, 1.3)
-            flag(sheet, x + 5, y - 24, head, true)
-          }
-          dots(sheet, x, y, head)
-          markTime(sheet, x, y - 26, head)
-        }
+        dots(sheet, x, y, head)
+        markTime(sheet, x, y - 26, head)
       }
     }
   }
+  return { node: sheet, ranges, targets }
+}
+
+export function paintScore(root, page, state) {
+  const sheet = svg(root, 'svg', { width: page.width * state.scale, height: page.height * state.scale,
+    viewBox: '0 0 ' + page.width + ' ' + page.height, class: 'ms-sheet' })
+  const systems = new Map(), music = group(sheet, 'ms-sheet-systems')
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
   const cursor = group(markers, 'ms-sheet-entry')
   function highlight(range) {
-    for (const { bar, block } of ranges)
-      block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
+    for (const { ranges } of systems.values())
+      for (const { bar, block } of ranges)
+        block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
   }
-  highlight(state.range)
+  // A slash names an entire chord. A shared stem belongs to the selection
+  // only when every head that uses it was selected.
+  function pick(picked) {
+    const selected = note => picked.has(note.id)
+    for (const { targets } of systems.values())
+      for (const { target, members, all } of targets)
+        target.classList.toggle('is-picked', all ? members.every(selected) : members.some(selected))
+  }
+  // A scroll changes only which systems are mounted. In particular a
+  // pointer can still be down on a head when another page comes into view.
+  function viewport(next, selection) {
+    page = next
+    const keep = new Set(page.rows.map(row => row.top))
+    for (const [top, system] of systems) if (!keep.has(top)) {
+      system.node.remove()
+      systems.delete(top)
+    }
+    let previous
+    for (const row of page.rows) {
+      if (!systems.has(row.top)) {
+        const before = previous ? previous.nextElementSibling : music.firstElementChild
+        const node = group(music, 'ms-sheet-system')
+        if (before) music.insertBefore(node, before)
+        systems.set(row.top, paintSystem(node, row, page, state))
+      }
+      previous = systems.get(row.top).node
+    }
+    pick(selection.picked)
+    highlight(selection.range)
+  }
+  viewport(page, state)
   function showEntry(entry, finger) {
     cursor.replaceChildren()
     if (!entry) return
@@ -362,7 +397,7 @@ export function paintScore(root, page, state) {
       if (fret !== null) label(cursor, x, y + 4.5, fret, 'ms-sheet-entry-name')
     }
   }
-  return { head, highlight, showEntry }
+  return { head, highlight, pick, showEntry, viewport }
 }
 
 export function atTick(page, tick) {

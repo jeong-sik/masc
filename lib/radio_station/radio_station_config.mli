@@ -35,6 +35,9 @@ type recording = {
 
 type listener_limits = { period : int; tabs : int }
 
+val min_listener_period : int
+(** Seconds between checks when the station does not count listeners. *)
+
 type programme = {
   index : int;
   title : string;

@@ -16,6 +16,10 @@ type t
 val create : ?notes:Radio_store.Notes.t -> mono:_ Eio.Time.Mono.t -> station -> Radio_web_live.t -> t
 (** The limits count by [mono]. The optional shelf supplies only already collected material. *)
 
+val tally : t -> Radio_store.Tally.t
+(** Use this same tally to sample listener hours and to answer
+    the station's private listener report. *)
+
 val page : t -> string list -> Radio_web_server.page
 (** [/playlist], [/notes/:segment], [/notes/pictures/:key], [/scripts],
     [/discover], [/request], [/react] and [/listening]. A request is written

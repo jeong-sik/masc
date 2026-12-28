@@ -1,4 +1,3 @@
-module Audience = Radio_store.Audience
 module Config = Radio_station.Config
 module Database = Radio_store.Database
 module Instant = Radio_store.Instant
@@ -15,6 +14,7 @@ module Server = Radio_web_server
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
 module Song = Radio_web_song
+module Tally = Radio_store.Tally
 module Text = Radio_station.Text
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
@@ -42,7 +42,7 @@ type t = {
   notes : Radio_store.Notes.t option;
   pictures : Radio_web_pictures.t;
   searching : Eio.Semaphore.t;
-  mutable receivers : Audience.t;
+  tally : Tally.t;
 }
 
 open Result.Syntax
@@ -55,7 +55,10 @@ let create ?notes ~mono station live =
   { station; live; notes; pictures; pages = Visits.create ();
     seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
     requests = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
-    searching = Eio.Semaphore.make most_searching; receivers = Audience.nobody }
+    searching = Eio.Semaphore.make most_searching;
+    tally = Tally.create station.records ~config:station.config ~now:station.now }
+
+let tally t = t.tally
 
 let allows t visits ~most (asked : Server.asked) = Visits.allows visits ~most asked.client ~now:(t.seconds ())
 
@@ -334,17 +337,17 @@ let react t _ sent =
 (* Every page of a home or an office can come from one address. *)
 let reports_a_minute (limits : Config.listener_limits) = 2 * limits.tabs
 
-let report t limits _ sent =
-  let config = t.station.config () and now = t.station.now () in
-  let channel name =
+let report t _ sent =
+  let channel config name =
     let+ (channel : Config.channel) = Radio_web_pages.channel config (Some name) in
     channel.id in
   Reply.either
-    (let* report = theirs (Audience.read_report ~channel (`Assoc sent)) in
-     let+ counted = own t (Audience.report t.station.records ~limits ~now t.receivers report) in
+    (let+ counted = own t (Tally.report t.tally ~channel (`Assoc sent)) in
      match counted with
-     | Audience.Counted receivers -> t.receivers <- receivers; Reply.done_
-     | Audience.Full -> Reply.problem 503 "Listener count is full")
+     | Tally.Recorded -> Reply.done_
+     | Tally.Full -> Reply.problem 503 "Listener count is full"
+     | Tally.Off -> Reply.nothing_here
+     | Tally.Bad_report why -> Reply.problem 400 why)
 
 let pages_a_minute = 30
 
@@ -368,5 +371,5 @@ let page t path : Server.page =
   | [ "listening" ] ->
     (match (t.station.config ()).listener_counts with
      | None -> Nothing
-     | Some limits -> Changed { allows = allows t t.reports ~most:(reports_a_minute limits); take = report t limits })
+     | Some limits -> Changed { allows = allows t t.reports ~most:(reports_a_minute limits); take = report t })
   | _ -> Nothing

@@ -25,6 +25,12 @@ val open_for_playout : state:string -> (t, string) result
     sent to a second owner. [Radio_store.Stage.open_] also recovers
     incomplete handoffs before exposing the station. *)
 
+val serialized : t -> (unit -> 'a) -> 'a
+(** Hold the connection without starting a transaction. A short
+    operation may run its own transaction and publish a corresponding
+    in-memory change before another caller takes the connection.
+    Do not wait for another fiber or perform network I/O inside. *)
+
 val snapshot : t -> (t -> ('a, string) result) -> ('a, string) result
 (** One consistent view across several queries. It acquires no writer lock. *)
 

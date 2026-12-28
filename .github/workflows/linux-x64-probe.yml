@@ -1,4 +1,5 @@
 name: Manual probe artifacts
+run-name: ${{ inputs.target }} · ${{ inputs.candidate_sha }}
 
 on:
   workflow_dispatch:
@@ -16,6 +17,8 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-inbox
+          - radio-studio
 
       dashboard_browser:
         description: Browser for dashboard-looks only
@@ -51,6 +54,98 @@ permissions:
   contents: read
 
 jobs:
+  radio-features:
+    if: inputs.target == 'radio-inbox' || inputs.target == 'radio-studio'
+    name: Exercise ${{ inputs.target }} in an isolated receiver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE: ${{ inputs.candidate_sha }}
+      FEATURE: ${{ inputs.target }}
+      BASE: 637c198476cb45048dc790ab52ac981be31e737a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 32
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Identify the exact source and install the receiver dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --check "$BASE" HEAD
+          mkdir -p artifacts/views
+          git rev-parse HEAD "$BASE" | tee artifacts/views/source.txt
+          python3 scripts/changelog-fragments.py check-files $(git diff --name-only "$BASE" HEAD -- changelog.d)
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Open one Chromium process per receiver test
+        working-directory: dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Provide Korean fonts for the screenshots
+        working-directory: ${{ runner.temp }}
+        run: |
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Exercise disposable SQLite station and independent browser contexts
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$PWD/artifacts/views"
+          if [[ "$FEATURE" == radio-inbox ]]; then
+            scenario=addons/tests/radio_request_browser.py
+          else
+            scenario=addons/tests/radio_studio_browser.py
+          fi
+          "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --screens "$out" |tee "$out/results.txt"
+      - name: Compare Python diagnostics before and after the feature
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/analysis"
+          "$RUNNER_TEMP/analysis/bin/pip" -q install ruff pyright
+          out="$PWD/artifacts/views"
+          git worktree add -q --detach "$RUNNER_TEMP/before" "$BASE"
+          mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.py')
+          for name in before after; do
+            if [[ "$name" == before ]]; then cd "$RUNNER_TEMP/before"; else cd "$GITHUB_WORKSPACE"; fi
+            files=()
+            for source in "${changed[@]}"; do if [[ -f "$source" ]]; then files+=("$source"); fi; done
+            "$RUNNER_TEMP/analysis/bin/ruff" check --output-format json "${files[@]}" > "$out/$name-ruff.json" || test "$?" -eq 1
+            "$RUNNER_TEMP/analysis/bin/pyright" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
+          done
+          cd "$out"
+          python3 - <<'PY'
+          import collections,json
+          def issues(name,tool):
+              raw=json.load(open(name+'-'+tool+'.json'))
+              if tool=='ruff':
+                  return collections.Counter((row['filename'].split('/')[-1],row['code'],row['message']) for row in raw)
+              return collections.Counter((row['file'].split('/')[-1],row.get('rule'),row['message']) for row in raw['generalDiagnostics'])
+          for tool in ['ruff','pyright']:
+              before,after=issues('before',tool),issues('after',tool)
+              delta=after-before
+              print(tool, before.total(), after.total(), 'new:',delta.total())
+              for issue in delta: print(str(issue)[:240])
+          PY
+      - name: Keep views and measurements even if a scenario failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
+          path: artifacts/views/
+          if-no-files-found: warn
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}

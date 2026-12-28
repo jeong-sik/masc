@@ -4,6 +4,7 @@ import { panelDivider } from '../../../../tools/alphatex/studio-web/gp-divider.m
 import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 
 function mount() {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
   const { dialog, ui } = shell(document.body)
   const node = ui.divider, main = node.parentElement, panel = ui.tabs.parentElement
   const dimensions = { frame: 664, tabs: 40, handle: 24, palette: 0, scales: 0 }
@@ -31,12 +32,16 @@ function mount() {
   onTestFinished(() => {
     destroy()
     dialog.remove()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
   function layout(page, changes = {}, notify = true) {
     for (const name of ['compose', 'mix', 'practice', 'tools']) ui[name].hidden = name !== page
     Object.assign(dimensions, changes)
-    if (notify) resize()
+    if (notify) {
+      resize()
+      vi.advanceTimersToNextFrame()
+    }
   }
   function key(key, modifiers = {}) {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers })
@@ -50,8 +55,26 @@ function mount() {
   const value = field => Number(node.getAttribute('aria-value' + field))
   const height = () => Number.parseFloat(main.style.getPropertyValue('--gp-tools-height'))
   layout('compose')
-  return { dialog, node, panel, ui, height, value, key, pointer, layout, destroy, disconnect }
+  return { dialog, node, panel, ui, height, value, key, pointer, layout, destroy, disconnect, resize }
 }
+
+it('finishes delivering simultaneous scale and frame resizes before applying the latest split', () => {
+  const { height, layout, resize, destroy } = mount()
+  const before = height()
+  layout('compose', { scales: 54 }, false)
+  resize()
+  layout('compose', { frame: 760, scales: 70 }, false)
+  resize()
+  expect(height()).toBe(before)
+  expect(vi.getTimerCount()).toBe(1)
+  vi.advanceTimersToNextFrame()
+  expect(height()).toBe(40 + (760 - 24 - 40 - 70) / 2)
+  resize()
+  destroy()
+  expect(vi.getTimerCount()).toBe(0)
+  vi.advanceTimersToNextFrame()
+  expect(height()).toBeNaN()
+})
 
 it('exposes the bottom pane height and moves the grip up and down without sending commands to the score', () => {
   const { dialog, panel, node, height, value, key, layout } = mount()

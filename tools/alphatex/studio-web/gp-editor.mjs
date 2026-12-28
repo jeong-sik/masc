@@ -298,7 +298,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     // the cursor. A new score, or a row of scale diagrams changing height,
     // needs the live dimensions after the new content has been placed.
     const reuse = previous && !redraw
-    const gridArea = reuse ? overview.viewport() : undefined
+    // Changing a loop selection may stop playback and scroll the grid.
+    const gridArea = reuse && rehearsal.tick === null ? overview.viewport() : undefined
     const area = reuse && reveal && !archive.current.tree.diagrams.size ? surface.viewport() : undefined
     if (change.unit && change.unit !== ui.unit.value) ui.unit.value = change.unit
     const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)

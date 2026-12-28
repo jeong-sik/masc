@@ -1,5 +1,7 @@
 (** The private script shelf. The trusted port supplies [actor] and
-    [grant]. A verified grant opens one revision, never a collection. *)
+    [grant]. An editor's invitation opens one revision. A decision
+    returned to the author still requires current participation and
+    can only identify that author's own script. *)
 
 module Script = Radio_store_script
 type request
@@ -18,7 +20,7 @@ type inputs = {
   (** Most recent recording refusal for this exact revision only. *)
 }
 
-type detail = {
+type detail = private {
   kept : Script.kept;
   invited : bool; (** Verified invitation to an editor other than the author. *)
   latest : bool; (** No earlier-version cursor. *)

@@ -16,6 +16,15 @@ let text s = `String s
 let stamp n = `Float (Instant.instant n)
 let optional f = Option.fold ~none:`Null ~some:f
 
+let quoted db ~channel ~thread (draft : Laws.draft) =
+  let+ found = Talk.said_before db ~channel ~thread draft in
+  Option.bind found (fun (earlier : Ask.kept) ->
+    let show ((q : Laws.piece), (r : Laws.piece)) =
+      `Assoc [ "ask_id", text earlier.ask.ak_id; "turn_index", `Int earlier.ask.ak_turn;
+               "question", optional text q.pc_words; "answer", optional text r.pc_words;
+               "asked_at", optional stamp q.pc_started; "answered_at", optional stamp r.pc_started ] in
+    Option.map show (Laws.quoted draft.df_told (Ask.exchange earlier)))
+
 (* Compare the words listeners heard. Keep the private production
    prompt out of the query and the result. *)
 let previous db ~programme ~told ~answer (a : Laws.ask) (question : Laws.piece) =
@@ -26,16 +35,18 @@ let previous db ~programme ~told ~answer (a : Laws.ask) (question : Laws.piece) 
       { Laws.df_host = a.ak_host; df_guest = a.ak_guest; df_prompt = None;
         df_words = words; df_answer = answer; df_programme = programme;
         df_ask = None; df_before = Some a.ak_turn; df_told = told } in
-    let+ found = Talk.said_before db ~channel:a.ak_channel ~thread:a.ak_thread draft in
-    match found with
-    | None -> `Null
-    | Some earlier ->
-      match Laws.quoted told (Ask.exchange earlier) with
-      | None -> `Null
-      | Some (q, r) ->
-        `Assoc [ "ask_id", text earlier.ask.ak_id; "turn_index", `Int earlier.ask.ak_turn;
-                 "question", optional text q.pc_words; "answer", optional text r.pc_words;
-                 "asked_at", optional stamp q.pc_started; "answered_at", optional stamp r.pc_started ]
+    let+ found = quoted db ~channel:a.ak_channel ~thread:a.ak_thread draft in
+    Option.value found ~default:`Null
+
+let repeated db ~channel ~author ~reference (copy : Radio_store_copy.t) =
+  match copy with
+  | Presents { about = { repeats = Some id; invites = Some invite; thread = Some thread; _ }; words; _ }
+      when String.equal id reference ->
+    let prompt = Option.value invite.question ~default:words in
+    quoted db ~channel ~thread
+      { Laws.df_host = author; df_guest = invite.guest; df_prompt = Some prompt;
+        df_words = words; df_answer = None; df_programme = None; df_ask = Some id; df_before = None; df_told = [] }
+  | Presents _ | Reads _ | Answers _ -> Ok None
 
 let opening db ~channel ~thread ~told =
   let+ first = Talk.opening db ~channel ~thread ~told in

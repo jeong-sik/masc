@@ -133,3 +133,9 @@ val history_for :
   option
 
 val pending_answer : string option -> string -> string -> answer -> bool
+
+val editing : bool -> bool -> script -> bool
+
+val review_turn :
+  bool -> bool -> bool -> script -> string option -> string option -> string
+  option

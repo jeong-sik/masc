@@ -5,6 +5,12 @@ val aired :
   Radio_store_database.t -> channel:string -> thread:string -> words_only:bool ->
   (Radio_store_piece.kept list, string) result
 
+val repeated :
+  Radio_store_database.t -> channel:string -> author:string -> reference:string ->
+  Radio_store_copy.t -> (Yojson.Safe.t option, string) result
+(** Read the exact finished exchange cited by this revision. The
+    production prompt can identify it but is never in the result. *)
+
 val opening :
   Radio_store_database.t -> channel:string -> thread:string -> told:string list ->
   (Yojson.Safe.t, string) result

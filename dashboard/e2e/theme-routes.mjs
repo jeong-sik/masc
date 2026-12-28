@@ -287,6 +287,30 @@ async function readDocument(page, main) {
   }
 }
 
+// Use the real Add-on and document consumers after a file import. The host
+// and the sandbox must agree on both the action fill and the ink above it.
+export async function checkPaletteConsumers(page, colors, capture) {
+  const visit = path => page.evaluate(address => { location.hash = address }, path)
+  const main = page.locator('.ap-main:not([aria-busy])')
+  await visit(ROUTE.lanesAddons)
+  const read = await readBrowserTabs(page, main)
+  await read()
+  const button = main.locator('article.addon-browser-list:has(ul.addon-browser-tabs) button.btn-primary:visible').first()
+  await button.scrollIntoViewIfNeeded(wait)
+  await page.locator('.dl-trigger').hover(wait)
+  await waitForColours(button)
+  const addon = await button.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).color])
+  assert.deepEqual(addon, colors)
+  await capture('addon')
+  await visit(entityPath(ROUTE.knowledgeArtifacts, documentId))
+  const open = await readDocument(page, main)
+  const { action, text } = await open()
+  assert.deepEqual([action, text], colors)
+  await capture('document')
+  console.info('Authored palette on Add-on and HTML preview', JSON.stringify({ addon, action, text }))
+  await visit(ROUTE.accountProfile)
+}
+
 const additionalViews = [
   {
     id: 'model-answers', workspace: 'models', path: ROUTE.modelAnswers,

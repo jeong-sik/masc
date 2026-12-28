@@ -1,6 +1,7 @@
 /* The local file supplies colours only. The base theme supplies the
    illustrations and fonts, and the dashboard keeps semantic status hues. */
-:root[data-local-palette] {
+:root[data-local-palette],
+[data-palette-sample] {
   --theme-accent: var(--palette-accent);
   --bg-0: var(--palette-background);
   --bg-1: var(--palette-panel);
@@ -85,7 +86,7 @@
   margin-inline-start: auto;
 }
 
-.dl-files input {
+.dl-files input[type="file"] {
   display: block;
   max-width: 100%;
   margin-block-start: var(--sp-1);
@@ -101,4 +102,95 @@
   border: 1px solid var(--line-2);
   border-radius: var(--button-radius);
   padding: var(--sp-2) var(--sp-3);
+}
+
+.dl-maker {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding-block: var(--sp-3);
+  border-block: 1px solid var(--line-1);
+  color: var(--fg-1);
+}
+
+.dl-maker-fields, .dl-maker-colors {
+  display: grid;
+  gap: var(--sp-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+}
+
+.dl-maker-colors {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11em), 1fr));
+}
+
+.dl-maker .ap-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--mobile-touch-target-min);
+  padding-inline: var(--sp-2);
+}
+
+.dl-color {
+  display: flex;
+  gap: var(--sp-1);
+  align-items: center;
+  margin-top: var(--sp-1);
+}
+
+.dl-color .ap-input {
+  font-family: var(--code-font-family);
+  text-align: center;
+}
+
+.dl-color > span {
+  display: grid;
+  place-items: center;
+  min-width: var(--mobile-touch-target-min);
+}
+
+.dl-color input[type="color"] {
+  flex: none;
+  width: var(--mobile-touch-target-min);
+  height: var(--mobile-touch-target-min);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--field-radius);
+  cursor: pointer;
+}
+
+.dl-maker-sample {
+  padding: var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-0);
+  color: var(--fg-1);
+}
+
+.dl-maker-sample > [data-illustration] {
+  display: block;
+  height: var(--ctrl-h-lg);
+  margin-bottom: var(--sp-2);
+  border-radius: var(--radius-md);
+  background: var(--look-panorama) center / cover;
+}
+
+.dl-maker-sample > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+
+.dl-maker-sample > div span { color: var(--brass-1); }
+
+.dl-maker-sample b {
+  margin-inline-start: auto;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--button-radius);
+  background: var(--cta-bg);
+  color: var(--cta-fg);
 }

@@ -13,8 +13,9 @@ import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { FLOW_VIEW_IDS } from './flow-view-ids'
 import type { PictureId } from './picture-names'
-import { applyLocalPalette, paletteKey, parseChoice, parsePalette, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
-import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary } from './palette-storage'
+import { applyLocalPalette, paletteKey, parseChoice, selectedChoice, type ThemeChoice } from './local-palettes'
+import { parsePalette, type LocalPalette, type PaletteIssue } from './palette-format'
+import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary, type PaletteStorageError } from './palette-storage'
 import { readPersistedValue } from './persisted-ui-signal'
 import { ok, type Result } from './result'
 import { isRecord } from './type-guards'
@@ -350,7 +351,7 @@ export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {
   return next
 }
 
-export function installPalette(raw: unknown, select = true): Result<LocalPalette, PaletteError> {
+export function installPalette(raw: unknown, select = true): Result<LocalPalette, PaletteIssue | PaletteStorageError> {
   const parsed = parsePalette(raw)
   if (!parsed.ok) return parsed
   const next = parsed.value
@@ -366,7 +367,7 @@ export function installPalette(raw: unknown, select = true): Result<LocalPalette
   return ok(next)
 }
 
-export function removePalette(palette: PaletteFile): Result<void, PaletteError> {
+export function removePalette(palette: PaletteFile): Result<void, PaletteStorageError> {
   const current = userPrefs.peek()
   const removed = deletePaletteFile(palette)
   if (!removed.ok) {

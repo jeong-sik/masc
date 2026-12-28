@@ -274,7 +274,7 @@ async function scenario(origin, mobile, journey) {
       await checkWorkshop({ page, size, capture, fixtures })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
-    await checkCustomPalettes(page, choose, size, capture)
+    await checkCustomPalettes(page, choose, size, capture, join(directory, 'routes', size))
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)

@@ -182,6 +182,11 @@ are `text`, `number`, `boolean`, `json` and `url`. Missing or wrongly typed valu
 shown as unavailable, never zero or success. Original fields and evidence remain
 available in technical detail. Display metadata grants no action authority.
 
+Dashboard controls displaying these readings follow the viewer's theme.
+Use the [shared components and inherited CSS properties](../../dashboard/CSS-ARCHITECTURE.md#styling-a-plug-in)
+when adding a dashboard view. A page served by a worker owns its styles.
+The dashboard does not forward the viewer's palette to that page.
+
 Use `url` only for a public page that the worker serves or links to.
 For example, the camera worker reports its current loopback address.
 

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PICTURE_THEMES, THEMES } from '../lib/appearance-names'
 import { h } from '../lib/html'
-import { parsePalette, type LocalPalette } from '../lib/local-palettes'
+import { PALETTE_FILE_BYTES, type LocalPalette } from '../lib/palette-format'
 import {
   activeTheme, initUserPrefs, installPalette, removePalette, resetAppearancePrefs,
   resetUserPrefs, sanitizeUserPrefs, updateUserPrefs, userPrefs, USER_PREFS_STORAGE_KEY,
@@ -55,15 +55,17 @@ describe('local palettes', () => {
     { name: 'hidden\u202etext' }, { text: '#abc' }, { accent: 'var(--fg-1)' },
     { action: 'url(/other)' }, { css: 'html {}' }, { plugin: 'sidebar' },
   ])('rejects invalid, executable or feature-specific fields %o', patch => {
-    expect(parsePalette({ ...night, ...patch })).toMatchObject({ ok: false, error: 'format' })
+    expect(installPalette({ ...night, ...patch }).ok).toBe(false)
+    expect(userPrefs.value.palettes).toEqual([])
+    expect(root.hasAttribute('data-local-palette')).toBe(false)
   })
 
   it.each([
     { panel: night.text }, { background: night.action }, { text: night.panel },
-    { accent: night.background }, { action: night.panel }, { base: 'light' },
+    { accent: night.background }, { action: night.panel },
   ])('checks direction and legibility for both surfaces %o', patch => {
     expect(installPalette(day).ok).toBe(true)
-    expect(installPalette({ ...night, ...patch })).toMatchObject({ ok: false, error: 'contrast' })
+    expect(installPalette({ ...night, ...patch })).toMatchObject({ ok: false, error: { kind: 'contrast' } })
     expect(userPrefs.value.theme).toBe('palette:paper')
     expect(saved().palettes).toEqual([day])
   })
@@ -75,11 +77,75 @@ describe('local palettes', () => {
     expect(root.dataset.dashboardLook).toBe(base)
     expect(root.style.getPropertyValue('--palette-action')).toBe(palette.action)
     expect(saved().palettes).toEqual([palette])
-    expect(installPalette({ ...(light ? night : day), base })).toEqual({ ok: false, error: 'contrast' })
+    expect(installPalette({ ...(light ? night : day), base })).toMatchObject({ ok: false, error: { kind: 'direction' } })
     expect(removePalette(palette).ok).toBe(true)
     expect(root.style.getPropertyValue('--palette-action')).toBe('')
     expect(root.dataset.dashboardLook).toBe(base)
     expect(saved().theme).toBe(base)
+  })
+
+  it('keeps ambiguous JSON out of both import and restored choices, preserving the source for recovery', async () => {
+    installPalette(night)
+    render(h(AppearancePanel, {}))
+    fireEvent.click(screen.getByText('내 팔레트'))
+    // Both names decode to "base". Taking only the last would install a valid file.
+    const source = '{"b\\u0061se":"dark",' + JSON.stringify(day).slice(1)
+    const key = 'masc:palette:v1:' + day.id
+    const file = { size: source.length, text: async () => source }
+    fireEvent.change(screen.getByLabelText('팔레트 가져오기'), { target: { files: [file] } })
+    await screen.findByRole('alert')
+    expect(localStorage.getItem(key)).toBeNull()
+    localStorage.setItem(key, source)
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+    expect(screen.getByRole('group', { name: '읽을 수 없는 팔레트 · paper' })).toBeTruthy()
+    expect(localStorage.getItem(key)).toBe(source)
+    expect(saved()).toMatchObject({ theme: 'palette:ocean', palettes: [night] })
+    expect(root.dataset.localPalette).toBe(night.id)
+  })
+
+  it('edits each scheme separately, respects an ID claimed in another tab and applies only a valid draft', () => {
+    installPalette(night)
+    render(h(AppearancePanel, {}))
+    fireEvent.click(screen.getByText('내 팔레트'))
+    const toggle = screen.getByRole('button', { name: '직접 만들기' })
+    fireEvent.click(toggle)
+    const edit = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: '저장하고 적용' })
+    const download = screen.getByRole<HTMLButtonElement>('button', { name: 'JSON 받기' })
+    edit('팔레트 이름', '  별빛  ')
+    edit('팔레트 ID', 'star')
+    edit('바탕 테마', 'dusk')
+    edit('버튼', '#')
+    expect(download.disabled).toBe(true)
+    edit('버튼', '#f5ffff')
+    edit('바탕 테마', 'quiet')
+    edit('패널 색 고르기', day.panel)
+    edit('버튼', day.panel)
+    fireEvent.click(save)
+    expect(download.disabled).toBe(true)
+    expect(saved()).toMatchObject({ theme: 'palette:ocean', palettes: [night] })
+    edit('버튼', day.action)
+    expect(save.disabled).toBe(false)
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    edit('바탕 테마', 'lodge')
+    expect(screen.getByLabelText<HTMLInputElement>('버튼').value).toBe('#f5ffff')
+    const key = 'masc:palette:v1:star'
+    const other = { ...day, id: 'star' }
+    localStorage.setItem(key, JSON.stringify(other))
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+    expect(save.disabled).toBe(true)
+    expect(download.disabled).toBe(false)
+    expect(root.dataset.localPalette).toBe(night.id)
+    edit('팔레트 ID', 'star-2')
+    fireEvent.click(save)
+    expect(saved()).toMatchObject({ theme: 'palette:star-2', palettes: [
+      night, other, { id: 'star-2', name: '별빛', base: 'lodge', action: '#f5ffff' },
+    ] })
+    expect(root.dataset.dashboardLook).toBe('lodge')
+    expect(root.style.getPropertyValue('--palette-action')).toBe('#f5ffff')
+    expect(localStorage.getItem(key)).toBe(JSON.stringify(other))
+    expect(save.disabled).toBe(true)
   })
 
   it('preserves unreadable files and never selects them as themes', () => {
@@ -323,9 +389,10 @@ describe('local palettes', () => {
     await act(async () => { finish(JSON.stringify(night)) })
     expect(saved().palettes).toEqual([day])
     pick(async () => '{')
-    await screen.findByText(/여섯 자리/)
+    await screen.findByRole('alert')
+    expect(saved().palettes).toEqual([day])
     const tooBig = vi.fn(async () => '')
-    pick(tooBig, 16 * 1024 + 1)
+    pick(tooBig, PALETTE_FILE_BYTES + 1)
     expect(tooBig).not.toHaveBeenCalled()
     expect(screen.getByText(/16 KB/)).toBeTruthy()
     pick(() => Promise.reject(new Error('unavailable')))

@@ -50,7 +50,13 @@ The separate vignette fits the space left below the desktop navigation.
 Keep any entrance effect in the motion stylesheet so reduced motion applies
 to samples and the selected theme together.
 
-[Local palettes](docs/themes.md#내-팔레트) are stored under a separate key per ID.
+[Palette v1](docs/themes.md#팔레트-제작-규격-v1) is a data format. The palette
+maker offers a JSON Schema and two working examples from
+[the same definitions used for import](src/lib/palette-format.ts). The
+draft and the installed theme use the same mapping in `looks/palettes.css`.
+Only saving or importing makes a theme available to other views.
+
+Local palettes are stored under a separate key per ID.
 Tabs share the files and selection through the browser’s storage events.
 An unrelated preference edit never writes a palette file.
 A saved `palette:<id>` selects its base and maps five validated colours to
@@ -73,6 +79,10 @@ element can use the same inherited variables inside its shadow root.
   box-shadow: var(--look-shadow, none);
 }
 h2 { font-family: var(--look-heading, inherit); }
+a { color: var(--brass-1); }
+button { background: var(--cta-bg); color: var(--cta-fg); }
+button:hover { background: var(--cta-bg-hover); }
+button:focus-visible { outline: 2px solid var(--focus); }
 ```
 
 For a full header background, use `var(--look-banner, var(--bg-2))` when
@@ -105,7 +115,10 @@ Each viewport's `routes/<size>/coverage.json` lists the measured colours,
 hit targets, capture theme, visible alerts and HTTP errors for each view.
 The profile scenario round-trips the example file and rejects a low-contrast
 palette before testing reload, high contrast, cancellation and removal.
-It also imports two files in separate tabs, edits the UI scale in the other
+It compares a palette made in the picker with the same file imported on
+the account page, a late-mounted shadow root, the browser Add-on and an
+opted-in HTML preview. The downloads are included in each viewport's route
+folder. It also imports two files in separate tabs, edits the UI scale in the other
 tab, reloads and reads the rendered colours of the Patchbay and receipts
 under `dark` and `light` palettes. The light example uses #595959 on white
 to exercise secondary text near the 7:1 limit.

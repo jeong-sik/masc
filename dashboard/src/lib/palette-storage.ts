@@ -1,4 +1,5 @@
-import { parsePalette, samePalette, type LocalPalette, type PaletteError } from './local-palettes'
+import { parseUniqueJson } from './json-unique'
+import { parsePalette, samePalette, type LocalPalette } from './palette-format'
 import { err, ok, type Result } from './result'
 
 // Each ID has its own key. Saving a preference or installing another file
@@ -11,6 +12,7 @@ interface UnreadablePalette {
 }
 
 export type PaletteFile = LocalPalette | UnreadablePalette
+export type PaletteStorageError = 'duplicate' | 'changed' | 'storage'
 
 export interface PaletteLibrary {
   readonly palettes: readonly LocalPalette[]
@@ -22,7 +24,7 @@ export const isPaletteFile = (key: string): boolean => key.startsWith(PREFIX)
 function decode(id: string, original: string): PaletteFile {
   let data: unknown
   try {
-    data = JSON.parse(original)
+    data = parseUniqueJson(original)
   } catch {
     return { id, original }
   }
@@ -57,7 +59,7 @@ export function readPaletteLibrary(): Result<PaletteLibrary, 'storage'> {
   }
 }
 
-export function savePaletteFile(file: LocalPalette): Result<void, PaletteError> {
+export function savePaletteFile(file: LocalPalette): Result<void, PaletteStorageError> {
   try {
     const store = window.localStorage
     const key = PREFIX + file.id
@@ -69,7 +71,7 @@ export function savePaletteFile(file: LocalPalette): Result<void, PaletteError> 
   }
 }
 
-export function deletePaletteFile(file: PaletteFile): Result<void, PaletteError> {
+export function deletePaletteFile(file: PaletteFile): Result<void, PaletteStorageError> {
   try {
     const store = window.localStorage
     const key = PREFIX + file.id

@@ -1,24 +1,9 @@
-import { PICTURE_THEMES, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
+import { THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
 import { type BilingualCopy } from './copy'
-import { err, ok, type Result } from './result'
-import { isRecord } from './type-guards'
+import { PALETTE_COLORS, type LocalPalette } from './palette-format'
 
-const BASES = ['dark', 'light', ...PICTURE_THEMES] as const
-type Base = typeof BASES[number]
 export type PaletteKey = `palette:${string}`
 export type ThemeChoice = ThemePreset | PaletteKey
-
-/** A palette is data. Its base provides any artwork, typography and motion. */
-export interface LocalPalette {
-  readonly id: string
-  readonly name: string
-  readonly base: Base
-  readonly background: string
-  readonly panel: string
-  readonly text: string
-  readonly accent: string
-  readonly action: string
-}
 
 export function paletteKey(palette: LocalPalette): PaletteKey {
   return `palette:${palette.id}`
@@ -62,61 +47,16 @@ export function selectedChoice(prefs: { theme: ThemeChoice; palettes: readonly L
   return local ? paletteChoice(local) : { key: 'dark', base: 'dark', ...THEMES.dark }
 }
 
-const HEX = /^#[0-9a-f]{6}$/i
-const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
-const LOCAL_COLORS = ['background', 'panel', 'text', 'accent', 'action'] as const
-const PALETTE_KEYS = ['id', 'name', 'base', ...LOCAL_COLORS] as const satisfies readonly (keyof LocalPalette)[]
-const BODY_CONTRAST = 7
-const ACTION_CONTRAST = 4.5
-
-export function samePalette(a: LocalPalette, b: LocalPalette): boolean {
-  return PALETTE_KEYS.every(key => a[key] === b[key])
-}
-
-function luminance(hex: string): number {
-  const channel = (offset: number) => {
-    const srgb = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
-    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
-}
-
-function color(x: unknown): x is string {
-  return typeof x === 'string' && HEX.test(x)
-}
-
-export type PaletteError = 'format' | 'contrast' | 'duplicate' | 'read' | 'size' | 'storage' | 'changed'
-
-export function parsePalette(raw: unknown): Result<LocalPalette, PaletteError> {
-  if (!isRecord(raw) || Object.keys(raw).length !== PALETTE_KEYS.length
-      || !PALETTE_KEYS.every(key => Object.hasOwn(raw, key))) return err('format')
-  const { id, name, background, panel, text, accent, action } = raw
-  const base = BASES.find(candidate => candidate === raw.base)
-  if (!base || typeof id !== 'string' || !SLUG.test(id)
-      || typeof name !== 'string' || !name.trim() || name.length > 60 || /[\p{Cc}\p{Cf}]/u.test(name)
-      || !color(background) || !color(panel) || !color(text) || !color(accent) || !color(action)) {
-    return err('format')
-  }
-  const light = THEMES[base].scheme === 'light'
-  for (const surface of [background, panel]) {
-    const paper = luminance(surface) + 0.05
-    const ratio = (ink: string) => {
-      const glyph = luminance(ink) + 0.05
-      return light ? paper / glyph : glyph / paper
-    }
-    if (ratio(text) < BODY_CONTRAST || ratio(accent) < ACTION_CONTRAST || ratio(action) < ACTION_CONTRAST) {
-      return err('contrast')
-    }
-  }
-  return ok({ id, name: name.trim(), base, background, panel, text, accent, action })
+export function paletteVariables(palette: LocalPalette) {
+  return Object.fromEntries(PALETTE_COLORS.map(key => [`--palette-${key}`, palette[key]]))
 }
 
 export function applyLocalPalette(root: HTMLElement, palette: LocalPalette | undefined): void {
-  if (palette) root.dataset.localPalette = palette.id
-  else delete root.dataset.localPalette
-  for (const key of LOCAL_COLORS) {
-    const property = `--palette-${key}`
-    if (palette) root.style.setProperty(property, palette[key])
-    else root.style.removeProperty(property)
+  if (palette) {
+    root.dataset.localPalette = palette.id
+    for (const [property, value] of Object.entries(paletteVariables(palette))) root.style.setProperty(property, value)
+  } else {
+    delete root.dataset.localPalette
+    for (const key of PALETTE_COLORS) root.style.removeProperty(`--palette-${key}`)
   }
 }

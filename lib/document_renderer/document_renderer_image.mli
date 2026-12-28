@@ -1,7 +1,7 @@
 (** Carried container image inputs and [masc document-renderer-setup] builder
     (RFC workspace-documents-arrive-as-pages-and-text §3.2).
 
-    The build context contains only [Dockerfile] and [worker.py]. Its SHA-256
+    The build context contains the Dockerfile and the Python modules. Its SHA-256
     digest is stamped on the built image via {!image_label} so unchanged inputs
     are never rebuilt and runtime execution verifies that the local image
     matches this binary. *)
@@ -22,7 +22,7 @@ val contract_revision : string
 (** Worker stdin/stdout tar contract revision (part of renderer cache key). *)
 
 val image_inputs : file list
-(** Build context files in sorted path order: [Dockerfile] and [worker.py]. *)
+(** Build context files in sorted path order. *)
 
 val image_digest : string
 (** Deterministic SHA-256 digest over {!image_inputs} (path, byte length, and

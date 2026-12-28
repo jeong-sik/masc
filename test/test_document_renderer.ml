@@ -481,7 +481,7 @@ let find_input path =
 ;;
 
 let test_image_inputs_preserve_bytes_and_digest () =
-  let paths = [ "Dockerfile"; "worker.py" ] in
+  let paths = [ "Dockerfile"; "hwpx_inline.py"; "worker.py" ] in
   let embedded =
     List.map
       (fun (file : Document_renderer_image.file) -> file.path)

@@ -12,6 +12,7 @@ import zipfile
 
 PROGRAM = Path(__file__).resolve().parents[1] / "assets/document-renderer/worker.py"
 WORKER = runpy.run_path(str(PROGRAM))
+INLINE = runpy.run_path(str(PROGRAM.with_name("hwpx_inline.py")))
 
 TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
@@ -94,7 +95,7 @@ class WorkerTests(unittest.TestCase):
     def test_images_count_top_level_paragraphs_including_table_separators(self) -> None:
         path = self.hwpx("제목", "표 앞", "table", "", "table", "", "같음", "같음")
         blocks = ("paragraph", "table", "table", "paragraph", "paragraph")
-        positions = WORKER["hwpx_block_positions"](path, "제목", blocks)
+        positions = WORKER["hwpx_block_positions"](path, True, blocks)
         self.assertEqual(positions, (1, 2, 4, 6, 7))
         self.assertEqual(WORKER["hwpx_picture_position"](positions, blocks, 4), 7)
         for block in (True, -1, 2, 5):
@@ -104,10 +105,18 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(failure.exception.code, 2)
 
     def test_whitespace_title_has_no_paragraph(self) -> None:
+        spec = {"title": "　", "blocks": [
+            {"type": "paragraph", "text": ""}, {"type": "heading", "text": "뒤", "level": 1},
+        ]}
+        scaffold, kinds, _ = INLINE["prepare"](spec)
+        self.assertEqual(scaffold["title"], "")
         positions = WORKER["hwpx_block_positions"](
-            self.hwpx("", "뒤"), "　", ("paragraph", "heading")
+            self.hwpx("", "뒤"), bool(scaffold["title"]), kinds
         )
         self.assertEqual(positions, (0, 1))
+        for invalid in ({}, {"blocks": [{}]}, {**spec, "title": "\x1c"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                INLINE["prepare"](invalid)
 
     def test_picture_control_must_match_the_requested_paragraph(self) -> None:
         control = WORKER["hwpx_picture_control"]
@@ -127,7 +136,7 @@ class WorkerTests(unittest.TestCase):
         for content in (("table", "글"), ("table", "글", ""), ("글", "", "글"), ("table", "", "글", "추가")):
             with self.subTest(content=content), self.assertRaises(SystemExit) as failure:
                 with contextlib.redirect_stderr(io.StringIO()):
-                    WORKER["hwpx_block_positions"](self.hwpx(*content), "", ("table", "paragraph"))
+                    WORKER["hwpx_block_positions"](self.hwpx(*content), False, ("table", "paragraph"))
             self.assertEqual(failure.exception.code, 2)
 
     def test_a_cell_cannot_break_its_table(self) -> None:
@@ -159,6 +168,88 @@ class WorkerTests(unittest.TestCase):
         )
         cells = ["".join(cell.itertext()) for cell in sheets[0].iter(TABLE + "table-cell")]
         self.assertEqual(cells, ["<b>&", "7"])
+
+    def test_formatted_draft_keeps_the_unformatted_scaffold_and_controls(self) -> None:
+        def bold(text: str) -> dict[str, object]:
+            return {"text": text, "bold": True, "italic": False, "link": None}
+
+        def italic(text: str) -> dict[str, object]:
+            return {"text": text, "bold": False, "italic": True, "link": 0}
+
+        url = "https://example.org:8443/한;글?x=1&y=2#끝"
+        formatted = {"runs": [bold("한글\t1\u2007234\n"), italic("큰"), italic("길")], "links": [url]}
+        row = ["원문", {"runs": [bold("같음")], "links": []}]
+        spec = {"blocks": [{"type": "paragraph", "text": formatted}, {"type": "table", "rows": [row]}]}
+        plain, kinds, targets = INLINE["prepare"](spec)
+        self.assertEqual(kinds, ("paragraph", "table"))
+        self.assertEqual(plain["blocks"], [
+            {"type": "paragraph", "text": "한글\t1\u2007234\n큰길"},
+            {"type": "table", "rows": [["원문", "같음"]]},
+        ])
+        self.assertEqual(row[1], {"runs": [bold("같음")], "links": []})
+
+        header = """<hh:header xmlns:hh="urn:test">
+          <hh:charProperties itemCnt="1"><hh:charPr id="4" height="1550">
+            <hh:fontRef hangul="2"/><hh:underline type="NONE"/>
+          </hh:charPr></hh:charProperties>
+        </hh:header>"""
+        section = f"""<section xmlns:hp="{HP[1:-1]}">
+          <hp:p><hp:run charPrIDRef="4"><hp:secPr/><hp:pic/>
+            <hp:t>한글<hp:tab width="240"/>1<hp:fwSpace/>234<hp:lineBreak/>큰</hp:t>
+          </hp:run><hp:run charPrIDRef="4"><hp:t>길</hp:t></hp:run><hp:linesegarray/></hp:p>
+          <hp:p><hp:run charPrIDRef="4"><hp:tbl><hp:tr>
+            <hp:tc><hp:subList><hp:p><hp:run charPrIDRef="4"><hp:t>원문</hp:t></hp:run></hp:p></hp:subList>
+              <hp:cellAddr colAddr="0" rowAddr="0"/></hp:tc>
+            <hp:tc><hp:subList><hp:p><hp:run charPrIDRef="4"><hp:t>같음</hp:t></hp:run></hp:p></hp:subList>
+              <hp:cellAddr colAddr="1" rowAddr="0"/></hp:tc>
+          </hp:tr></hp:tbl></hp:run></hp:p>
+          <hp:p/>
+        </section>"""
+        src, dst = self.root / "base.hwpx", self.root / "formatted.hwpx"
+        with zipfile.ZipFile(src, "w") as original:
+            original.writestr("mimetype", b"application/hwp+zip", compress_type=zipfile.ZIP_STORED)
+            original.writestr("Contents/header.xml", header)
+            original.writestr("Contents/section0.xml", section)
+            original.writestr("BinData/example.png", b"picture")
+        INLINE["write"](str(src), str(dst), (0, 1), targets)
+        with zipfile.ZipFile(dst) as document:
+            self.assertEqual(document.namelist()[0], "mimetype")
+            self.assertEqual(document.getinfo("mimetype").compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(document.read("BinData/example.png"), b"picture")
+            body = ET.fromstring(document.read("Contents/section0.xml"))
+            shapes = ET.fromstring(document.read("Contents/header.xml"))[0]
+        hh = "{urn:test}"
+        self.assertEqual(shapes.attrib["itemCnt"], "3")
+        self.assertIsNone(shapes[0].find(hh + "bold"))
+        self.assertEqual([s.attrib["height"] for s in shapes], ["1550"] * 3)
+        self.assertEqual([s[0].attrib["hangul"] for s in shapes], ["2"] * 3)
+        self.assertIsNotNone(shapes[1].find(hh + "bold"))
+        self.assertIsNotNone(shapes[2].find(hh + "italic"))
+        self.assertEqual(body[0][-1].tag, HP + "linesegarray")
+        for tag in ("pic", "secPr", "fwSpace", "lineBreak"):
+            self.assertEqual(len(list(body[0].iter(HP + tag))), 1)
+        self.assertEqual(next(body.iter(HP + "tab")).get("width"), "240")
+        cells = list(body.iter(HP + "tc"))
+        self.assertEqual([next(c.iter(HP + "run")).get("charPrIDRef") for c in cells], ["4", shapes[1].get("id")])
+        begin, = body.iter(HP + "fieldBegin")
+        end, = body.iter(HP + "fieldEnd")
+        self.assertEqual(begin.get("id"), end.get("beginIDRef"))
+        self.assertEqual(begin.get("type"), "HYPERLINK")
+        param, = begin.iter(HP + "stringParam")
+        self.assertEqual(param.get("name"), "Command")
+        self.assertEqual(param.text, r"https\://example.org\:8443/한\;글?x=1&y=2\#끝;1;0;0;")
+        with self.assertRaises(ValueError):
+            INLINE["write"](str(src), str(dst), (2, 1), targets)
+
+    def test_untrusted_fields_cannot_be_activated(self) -> None:
+        for url in ("javascript:void(0)", "https://guest@example.org", r"https://ex\a", "/relative"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                INLINE["web_command"](url)
+        for link in (False, -1, 1):
+            run = {"text": "x", "bold": True, "italic": False, "link": link}
+            text = {"runs": [run], "links": ["https://example.org"]}
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                INLINE["prepare"]({"blocks": [{"type": "paragraph", "text": text}]})
 
 
 if __name__ == "__main__":

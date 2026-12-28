@@ -841,6 +841,82 @@ let contains_substr ~sub s =
     in
     loop 0
 
+let test_hwpx_inline_text () =
+  let project ?prefix ?suffix text =
+    let spans = Draft_block.parse_inline ~is_keeper:(fun _ -> true) text in
+    Masc.Draft_hwpx_inline.encode ?prefix ?suffix (Draft_block.inline_to_string spans)
+  in
+  let runs json =
+    let open Yojson.Safe.Util in
+    let links = json |> member "links" in
+    json |> member "runs" |> to_list |> List.map (fun node ->
+      ( node |> member "text" |> to_string
+      , node |> member "bold" |> to_bool
+      , node |> member "italic" |> to_bool
+      , Option.map (fun i -> links |> index i |> to_string)
+          (node |> member "link" |> to_int_option) ))
+  in
+  let open Alcotest in
+  let check_runs label expected json =
+    let actual = runs json in
+    check int (label ^ " run count") (List.length expected) (List.length actual);
+    List.iter2 (fun (s, b, i, h) (text, bold, italic, href) ->
+        check string (label ^ " text") s text;
+        check bool (label ^ " bold") b bold;
+        check bool (label ^ " italic") i italic;
+        check (option string) (label ^ " href") h href) expected actual
+  in
+  let target = "https://example.org:8443/report?q=a&b=b#part" in
+  check_runs "nested link"
+    [ "[x] ", false, false, None
+    ; "서울 ", true, false, None
+    ; "하나", true, true, None
+    ; " ", false, false, None
+    ; "관련 ", false, false, Some target
+    ; "자료", true, false, Some target
+    ; " (a*b*.pdf)", false, false, None ]
+    (project ~prefix:"[x] " ~suffix:" (a*b*.pdf)"
+       ("**서울 *하나*** [관련 **자료**](" ^ target ^ ")"));
+  check_runs "across mention boundaries"
+    [ "@keeper", true, false, None; " 😊 ", false, false, None; "다음", false, true, None ]
+    (project "**@keeper** 😊 *다음*");
+  List.iter (fun (source, expected) ->
+      check string "literal content" expected (project source |> Yojson.Safe.Util.to_string))
+    [ "2 * 3", "2 * 3"
+    ; "닫히지 않은 **강조", "닫히지 않은 **강조"
+    ; {|\*문자\*|}, "*문자*"
+    ; "`[링크](https://example.org) **그대로**`", "[링크](https://example.org) **그대로**"
+    ; "  공백  ", "  공백  "
+    ; "A&#1;B", "A&#1;B"
+    ; "$**a**$", "$**a**$" ];
+  List.iter (fun dest ->
+      let source = "[문서](" ^ dest ^ ")" in
+      check string "not an active web link" source (project source |> Yojson.Safe.Util.to_string))
+    [ "file:///example"; "/relative"; "javascript:void(0)"; "https://guest@example.org/x"
+    ; "https://example.org:99999"; "https://example.org/with\u{a0}space" ];
+  let outer = "https://outer.example/" in
+  check_runs "unsupported numeric character reference"
+    [ "A&#1;B", true, false, None ] (project "**A&#1;B**");
+  let label = project ("[설명 <https://inner.example/>](" ^ outer ^ ")") in
+  check string "the entire label belongs to the outer link" "설명 https://inner.example/"
+    (String.concat "" (List.map (fun (s, _, _, _) -> s) (runs label)));
+  List.iter (fun (_, _, _, href) ->
+      check (option string) "the inner URL does not take over" (Some outer) href)
+    (runs label);
+  let many = String.concat " " (List.init 500 (fun _ -> "*a*")) in
+  let long_url = "https://example.org/" ^ String.make 4096 'a' in
+  let mixed = project ("[" ^ many ^ "](" ^ long_url ^ ")") in
+  check (list string) "a mixed label sends the address once" [ long_url ]
+    Yojson.Safe.Util.(mixed |> member "links" |> to_list |> List.map to_string);
+  (* The suffix and the escaped colon add eight UTF-16 units. *)
+  let prefix = "https://example.org/" in
+  let max_url = prefix ^ String.make (0xffff - 8 - String.length prefix) 'a' in
+  check_runs "largest field" [ "x", false, false, Some max_url ]
+    (project ("[x](" ^ max_url ^ ")"));
+  let too_long = "[x](" ^ max_url ^ "a)" in
+  check string "oversize targets stay literal" too_long
+    (project too_long |> Yojson.Safe.Util.to_string)
+
 let test_export_prechecks_media_and_ledger () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1113,7 +1189,8 @@ let () =
       ; Alcotest.test_case "publish preserves untouched bare URLs verbatim" `Quick test_publish_preserves_untouched_bare_urls
       ]
     ; "export",
-      [ Alcotest.test_case "export pre-checks, media packaging & JSONL ledger" `Quick test_export_prechecks_media_and_ledger ]
+      [ Alcotest.test_case "HWPX inline text, mentions and links" `Quick test_hwpx_inline_text
+      ; Alcotest.test_case "export pre-checks, media packaging & JSONL ledger" `Quick test_export_prechecks_media_and_ledger ]
     ; "typed_errors",
       [ Alcotest.test_case "store_unavailable preserves inner Fs_read cause" `Quick
           test_typed_store_unavailable_causes

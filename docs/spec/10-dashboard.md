@@ -34,6 +34,8 @@ The UI projects source facts from:
 - Typed workspace attachments and isolated 9-format document renditions
   (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) backed by
   immutable originals and cached page PNGs, normalized PDF, and extracted text;
+- [Draft exports to HWPX](../guides/draft-hwpx-export.ko.md) with inline emphasis,
+  web links, tables and pictures placed with their captions;
 - agent core runtime/provider/model call telemetry, canonical execution
   identities, and Skill catalog/editor and tool execution telemetry.
 

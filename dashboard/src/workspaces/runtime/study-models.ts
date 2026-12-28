@@ -51,13 +51,22 @@ function ExistingJob({ job, suffix }: { job: ModelJob; suffix: string }) {
   `
 }
 
-interface Fields {
+interface ModelSetup {
   readonly jobs: readonly StudyJob[]
+  readonly copy?: { readonly title: string; readonly disclosure: string }
+}
+
+const studyCopy = {
+  title: '출제·채점 모델',
+  disclosure: '연결하면 대기 중인 요청부터 자료 원문과 풀이를 위 서비스에 보냅니다. 비용이 들 수 있습니다.',
+}
+
+interface Fields extends ModelSetup {
   readonly settings: ModelSettings
   readonly behind: boolean
 }
 
-export function StudyModelFields({ jobs, settings, behind }: Fields) {
+export function StudyModelFields({ jobs, settings, behind, copy = studyCopy }: Fields) {
   const [choice, select] = useState<{ readonly revision: string; readonly name: string } | null>(null)
   const [message, report] = useState<{ text: string; warnings: readonly string[] } | null>(null)
   const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
@@ -119,7 +128,7 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
                 ${step.request.map(value => html`<small key=${value.key}> · ${value.key} ${value.valueJson}</small>`)}
               </li>`)}</ol>
             ${plan.omitted.length > 0 && html`<small>이 작업에 복사되지 않는 옵션 · ${plan.omitted.join(', ')}</small>`}
-            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이를 위 서비스에 보냅니다. 비용이 들 수 있습니다.</p>
+            <p>${copy.disclosure}</p>
           `}
           <small>모델 단계와 제공자 제한을 복사합니다. 이후 원본을 고쳐도 이 설정은 유지됩니다.</small>
         ` : html`<p>Models에서 모델 순서를 먼저 만들어 주세요.</p>`}
@@ -143,7 +152,7 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
   return html`
     <div className="study-line">
       <button type="button" className="btn-ghost" aria-expanded=${expanded}
-        onClick=${() => show(open => !open)}>출제·채점 모델</button>
+        onClick=${() => show(open => !open)}>${copy.title}</button>
       <span>${blocked ? '모델 설정 확인 필요' : summary(existing, missing.length, settings.running)}</span>
     </div>
     ${fields}
@@ -155,14 +164,14 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
   `
 }
 
-function Settings({ jobs, queryRef, behind }: {
-  jobs: readonly StudyJob[]; queryRef: PreloadedQuery<modelsScreenQuery>; behind: boolean
+function Settings({ jobs, copy, queryRef, behind }: ModelSetup & {
+  queryRef: PreloadedQuery<modelsScreenQuery>; behind: boolean
 }) {
   const data = usePreloadedQuery<modelsScreenQuery>(modelsScreenQueryNode, queryRef)
-  return html`<${StudyModelFields} jobs=${jobs} settings=${data.modelSettings} behind=${behind} />`
+  return html`<${StudyModelFields} jobs=${jobs} copy=${copy} settings=${data.modelSettings} behind=${behind} />`
 }
 
-export function StudyModels({ jobs }: { jobs: readonly StudyJob[] }) {
+export function StudyModels({ jobs, copy }: ModelSetup) {
   const opening = useStoreRead(modelsRead)
   useEffect(followModelSettings, [])
   const waiting = html`<p role="status">모델 설정을 읽고 있습니다.</p>`
@@ -178,7 +187,7 @@ export function StudyModels({ jobs }: { jobs: readonly StudyJob[] }) {
       <${RelayEnvironmentProvider} environment=${opening.environment}>
         <${StoreReadBoundary} read=${modelsRead} unnamed="모델 설정을 해석할 수 없습니다." fallback=${unread}>
           <${Suspense} fallback=${waiting}>
-            <${Settings} jobs=${jobs} queryRef=${opening.queryRef} behind=${opening.refreshError !== null || isReadBehind()} />
+            <${Settings} jobs=${jobs} copy=${copy} queryRef=${opening.queryRef} behind=${opening.refreshError !== null || isReadBehind()} />
           <//>
         <//>
       <//>`

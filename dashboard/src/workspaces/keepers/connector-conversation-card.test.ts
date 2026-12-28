@@ -48,7 +48,7 @@ const slackReply = (id: number, offsetSec: number, fields: Record<string, unknow
     author_id: null,
     text: '답변 ' + id,
     truncated: false,
-    context: { kind: 'thread', id: 's'.repeat(64) },
+    context: { kind: 'thread', id: 'e'.repeat(64) },
     ...(fields.message as Record<string, unknown> | undefined),
   },
   ...Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'message')),
@@ -139,7 +139,7 @@ describe('Connector hierarchical conversation card', () => {
       ['out', 'masc-keeper'],
     ])
     expect(bursts[1]!.getAttribute('data-issue')).toBe('unsettled')
-    expect(within(thread).getByText('첨부 1개 중 0개 확인')).toBeTruthy()
+    expect(within(thread).getByText('첨부 1개 중 0개 확인', { selector: 'summary' })).toBeTruthy()
 
     fireEvent.click(within(thread).getByRole('button', { name: '대화 열기' }))
     expect(onKeeper).toHaveBeenCalledWith('masc-keeper')

@@ -30,7 +30,6 @@
   min-width: 0;
   max-block-size: 12rem;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding: var(--sp-3);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);

@@ -945,6 +945,5 @@
   font-size: var(--fs-11);
   max-height: 180px;
   overflow: auto;
-  overscroll-behavior: contain;
   white-space: pre-wrap;
 }

@@ -76,7 +76,6 @@
   min-height: 260px;
   max-height: 560px;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .kn-editor-preview-head {

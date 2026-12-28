@@ -843,7 +843,6 @@ body[data-resizing="row"] {
   max-height: 360px;
   max-width: 100%;
   overflow: auto;
-  overscroll-behavior: contain;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1050,7 +1049,7 @@ body[data-resizing="row"] {
 .rack-webhooks-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .rack-webhooks-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .rack-webhooks ul {
-  list-style: none; margin: 0; padding: 0; max-height: 24rem; overflow: auto; overscroll-behavior: contain;
+  list-style: none; margin: 0; padding: 0; max-height: 24rem; overflow: auto;
   border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-2);
 }
 .rack-webhooks ul:not(.rack-wh-list) li {

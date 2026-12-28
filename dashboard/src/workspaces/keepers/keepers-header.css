@@ -202,7 +202,6 @@
   margin: var(--sp-2) var(--ws-pad, var(--sp-4));
   max-height: 30dvh;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .kp-notice[data-tone="info"] { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }

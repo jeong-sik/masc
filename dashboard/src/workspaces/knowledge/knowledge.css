@@ -688,7 +688,6 @@
      progress or a shorter edit must not shift the line being typed. */
   block-size: min(260px, 30dvh);
   overflow: auto;
-  overscroll-behavior: contain;
   scroll-padding-top: 2.5rem;
 }
 

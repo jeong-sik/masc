@@ -178,7 +178,7 @@
 
 .dtable-scroll {
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   scroll-padding-top: 2.5rem;
   max-height: 100%;
 }

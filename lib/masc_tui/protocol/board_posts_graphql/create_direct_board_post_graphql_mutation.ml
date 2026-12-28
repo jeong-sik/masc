@@ -18,7 +18,7 @@ let body_of_input input =
       ("variables", `Assoc [ ("input", input) ]);
     ]
 
-let post_body ~body ~confirmed_targets ~hearth ~title =
+let post_body ~body ~confirmed_targets ~hearth ~submission ~title =
   body_of_input
       (`Assoc
          (List.filter_map Fun.id
@@ -33,5 +33,15 @@ let post_body ~body ~confirmed_targets ~hearth ~title =
           Option.map
             (fun value -> ("hearth", `String value))
             hearth;
+          Some (let ({ Board_posts_graphql_t.id; mode } : Board_posts_graphql_t.board_direct_submission_input) = submission in
+            ("submission",
+              (`Assoc
+                 [
+                  ("id", `String id);
+                  ("mode",
+                   (match mode with
+                     | Board_posts_graphql_t.PublishDirect -> `String "PUBLISH"
+                     | Board_posts_graphql_t.RecoverDirect -> `String "RECOVER"));
+                 ])));
           Some ("title", `String title);
             ]))

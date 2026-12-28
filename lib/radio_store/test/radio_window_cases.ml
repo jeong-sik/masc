@@ -28,6 +28,18 @@ let early_clock () =
   capacity "a measured take fits on the studio clock" Fits (check 121.);
   capacity "wait for the backlog to pass" Wait_for_room (check 122.)
 
+let limits () =
+  let check start seconds =
+    Window.check ~now:start ~start ~until:None ~tick:1. ~seconds (Window.Finish (Some 121.)) in
+  capacity "a short voice still gets one second" Fits (check 120. (Some 0.25));
+  capacity "the minimum cannot overrun the slot" Too_long (check 120.5 (Some 0.25));
+  capacity "unmeasured voices can only wait" Wait_for_room (check 120.5 None);
+  Alcotest.(check bool) "a negative duration cannot become the minimum" true
+    (Result.is_error (check 120. (Some (-0.25))));
+  let near_end = Float.pred (float_of_int max_int /. float_of_int Instant.scale) in
+  Alcotest.(check bool) "a valid start can overflow at the end" true
+    (Result.is_ok (Instant.exact "start" near_end) && Result.is_error (check near_end (Some 2.)))
+
 let final_unit () =
   let seconds = measured () and last = 1_798_400_002. in
   let length = ok (Instant.duration "recording" seconds) in

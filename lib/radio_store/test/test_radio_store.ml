@@ -875,6 +875,7 @@ let () =
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
       "recording window", [
         Alcotest.test_case "fractional frames on a small clock" `Quick Radio_window_cases.early_clock;
+        Alcotest.test_case "the minimum and the clock limit" `Quick Radio_window_cases.limits;
         Alcotest.test_case "the last usable clock unit" `Quick Radio_window_cases.final_unit;
         Alcotest.test_case "the request and the transition fit" `Quick Radio_window_cases.song;
         station "another decision during the settings read" Radio_window_cases.changed_during_read ];

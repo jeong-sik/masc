@@ -43,10 +43,10 @@ export async function checkStudyLayout({ page, mobile, panel, picked, filter, ca
       return !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
     }), 'Focus mode covers the workspace')
     await capture(page, 'desktop-study-focus')
-    await press('작업 화면으로')
+    await press('작업 화면으로 돌아가기')
     const restored = await geometry(panel)
     assert.equal(restored.workWidth, pinned.workWidth)
-    await press('고정 풀기')
+    await press('고정 해제')
     // The picker is a separate portal. Resizing the panel underneath it
     // should not take the next keystroke or re-open the workspace early.
     const desktop = page.viewportSize()

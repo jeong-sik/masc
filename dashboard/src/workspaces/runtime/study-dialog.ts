@@ -192,8 +192,8 @@ export function StudyDialog() {
   const study = panel.kind === 'feedback' || !!panel.ask.study
   const layout = !study ? 'modal' : mobile ? 'sheet' : focused ? 'focus' : pinned ? 'sidebar' : 'drawer'
   const modal = layout !== 'drawer' && layout !== 'sidebar'
-  const pinLabel = pinned ? '고정 풀기' : '사이드바에 고정'
-  const focusLabel = focused ? '작업 화면으로' : '집중 모드'
+  const pinLabel = pinned ? '고정 해제' : '사이드바에 고정'
+  const focusLabel = focused ? '작업 화면으로 돌아가기' : '집중 모드'
   const sheetLabel = expanded ? '퀴즈 줄이기' : '퀴즈 크게 보기'
   return html`
     <${DialogOverlay} labelledBy=${label} initialFocusRef=${titleRef} modal=${modal}

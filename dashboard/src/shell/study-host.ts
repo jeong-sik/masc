@@ -1,4 +1,4 @@
-import { Suspense, useEffect, type ReactNode } from 'react'
+import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
 import { html } from '../lib/html'
@@ -25,6 +25,19 @@ function StudyNotice() {
   const panel = studyWindow.value
   const here = ask?.study && panel?.kind === 'question' && addonAskKey(panel.ask) === addonAskKey(ask)
   const deferred = !ask && open.find(row => row.study)
+  const launcher = useRef<HTMLButtonElement>(null)
+  const openedHere = useRef(false)
+  const fromNotice = (show: () => void) => () => {
+    openedHere.current = true
+    show()
+  }
+  // The invitation can be hidden before the lazy panel captures its opener.
+  // On close, leave an editor or another dialog that has focus alone.
+  useEffect(() => {
+    if (panel || !openedHere.current) return
+    openedHere.current = false
+    if (document.activeElement === document.body) launcher.current?.focus()
+  }, [panel])
   return html`
     ${ask ? html`
       <div className="study-bar" hidden=${here}>
@@ -37,7 +50,8 @@ function StudyNotice() {
         ${board && fresh ? html`
           <a className="btn-primary" href=${`#${board.path}`}>${board.label}</a>
         ` : html`
-          <button type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending} onClick=${() => openQuestion(ask)}>
+          <button ref=${launcher} type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending}
+            onClick=${fromNotice(() => openQuestion(ask))}>
             ${fresh ? studyButton(ask) : '질문 확인 중…'}
           </button>
         `}
@@ -46,12 +60,12 @@ function StudyNotice() {
       <div className="study-bar" hidden=${panel?.kind === 'feedback' && panel.target === last}>
         <span className="study-intro">${last.title} · 답을 기록했습니다</span>
         <button type="button" className="btn-ghost" onClick=${() => { lastStudy.value = null }}>닫기</button>
-        <button type="button" className="btn-primary" onClick=${() => openFeedback(last)}>풀이와 점수</button>
+        <button ref=${launcher} type="button" className="btn-primary" onClick=${fromNotice(() => openFeedback(last))}>풀이와 점수</button>
       </div>
     `}
     ${!panel && !last && deferred && html`
       <button className="btn-ghost study-resume" type="button" disabled=${!fresh || progressOf(deferred).sending}
-        onClick=${() => openQuestion(deferred)}>미룬 퀴즈 열기</button>`}
+        onClick=${fromNotice(() => openQuestion(deferred))}>미룬 퀴즈 열기</button>`}
   `
 }
 

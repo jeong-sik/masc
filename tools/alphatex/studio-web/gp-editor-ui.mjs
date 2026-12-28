@@ -101,8 +101,8 @@ function options(select, values, selected) {
       option.textContent = name
       return option
     }))
-  select.value = String(selected)
-  select.disabled = !values.length
+  if (select.value !== String(selected)) select.value = String(selected)
+  if (select.disabled !== !values.length) select.disabled = !values.length
 }
 
 export function locate(ui, score, request, visible = index => [index]) {
@@ -123,15 +123,18 @@ export function locate(ui, score, request, visible = index => [index]) {
   const note = emptyString ? -1 : bounded(request.note, heads)
   options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
   options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
-  ui.staff.hidden = part.staves.length === 1
+  const single = part.staves.length === 1
+  if (ui.staff.hidden !== single) ui.staff.hidden = single
   options(ui.voice, slots, voice)
   options(ui.beat, beats.map((b, i) => (i + 1) + (b.isRest ? ' · 쉼' : '')), beat)
   options(ui.note, heads.map(n => n.isStringed
     ? (stave.tuning.length + 1 - n.string) + '번 줄 · ' + n.fret + '프렛'
     : 'MIDI ' + n.realValue), note)
-  ui.bar.value = String(bar + 1)
-  ui.bar.max = String(stave.bars.length)
-  ui.length.textContent = '/ ' + stave.bars.length
+  if (ui.bar.value !== String(bar + 1)) ui.bar.value = String(bar + 1)
+  if (ui.bar.max !== String(stave.bars.length)) {
+    ui.bar.max = String(stave.bars.length)
+    ui.length.textContent = '/ ' + stave.bars.length
+  }
   ui.before.disabled = !bar
   ui.after.disabled = bar + 1 >= stave.bars.length
   return { track, staff, bar, voice, beat, note, anchor: bounded(request.anchor ?? bar, score.masterBars) }

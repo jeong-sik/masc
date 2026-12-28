@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
@@ -25,6 +25,117 @@ function panel(editor, tab) {
     apply: key => host.querySelector('[data-gp-action="' + key + '"]').click(),
   }
 }
+
+function effects(editor) {
+  const host = document.createElement('section')
+  document.body.append(host)
+  onTestFinished(() => host.remove())
+  function show(position) {
+    gpInspector(host, 'effects', editor.current, position, change => {
+      editor.edit(change)
+      show(position)
+    })
+  }
+  show(at)
+  return {
+    host, show,
+    input: key => host.querySelector('[data-gp-field="' + key + '"]'),
+    button: key => host.querySelector('[data-gp-action="' + key + '"]'),
+  }
+}
+
+it('keeps the technique controls and edits only the new beat after changing the selection', () => {
+  const editor = start()
+  const { host, show, input, button } = effects(editor)
+  const next = { ...at, beat: 1 }
+  const palm = button('PalmMuted')
+  const accent = input('Accent')
+  const dynamics = input('Dynamic')
+  palm.click()
+  expect(palm.getAttribute('aria-pressed')).toBe('true')
+  input('bend-peak').value = '8'
+  input('trill').value = '70'
+  dynamics.focus()
+  const observer = new MutationObserver(() => {})
+  observer.observe(host, { childList: true, subtree: true })
+  show(next)
+  expect(observer.takeRecords()).toHaveLength(0)
+  observer.disconnect()
+  expect(document.activeElement).toBe(dynamics)
+  expect(button('PalmMuted')).toBe(palm)
+  expect(palm.getAttribute('aria-pressed')).toBe('false')
+  expect(input('bend-peak').value).toBe('4')
+  expect(input('trill').value).toBe('')
+  accent.value = '4'
+  accent.dispatchEvent(new Event('change'))
+  dynamics.value = 'FF'
+  dynamics.dispatchEvent(new Event('change'))
+  button('bend').click()
+  const [first, second] = reopen(editor).current.score.tracks[0].staves[0].bars[0].voices[0].beats
+  expect(first.notes[0]).toMatchObject({ isPalmMute: true, hasBend: false })
+  expect(first.dynamics).not.toBe(engine.model.DynamicValue.FF)
+  expect(second.notes[0]).toMatchObject({ isPalmMute: false, accentuated: engine.model.AccentuationType.Heavy })
+  expect(second.notes[0].bendPoints.map(p => p.value)).toContain(4)
+  expect(second.dynamics).toBe(engine.model.DynamicValue.FF)
+  show(at)
+  expect(accent.value).toBe('')
+  expect(button('bend-clear').disabled).toBe(true)
+  editor.undo()
+  show(next)
+  expect(button('bend-clear').disabled).toBe(true)
+  expect(dynamics.value).toBe('FF')
+  editor.redo()
+  show(next)
+  expect(button('bend-clear').disabled).toBe(false)
+})
+
+it('offers an unfamiliar combined accent only on its own note and uses the new archive on reuse', () => {
+  const source = start()
+  source.edit((tree, score) => { field(gpPlace(tree, score, at, 'note').head, 'Accent', 12) })
+  const { host, input, show, button } = effects(source)
+  const accent = input('Accent')
+  expect(accent.value).toBe('12')
+  show({ ...at, beat: 1 })
+  expect(accent.value).toBe('')
+  expect([...accent.options].some(item => item.value === '12')).toBe(false)
+  show(at)
+  expect(accent.value).toBe('12')
+  const flag = button('PalmMuted')
+  const other = start()
+  const target = { ...at, bar: 1 }
+  const saved = source.current
+  gpInspector(host, 'effects', other.current, target, change => other.edit(change))
+  flag.click()
+  expect(source.current).toBe(saved)
+  expect(noteAt(reopen(other).current.score, target).isPalmMute).toBe(true)
+})
+
+it('rebuilds only when the note needs different controls and disarms detached actions', () => {
+  const editor = start()
+  const { host, show, input, button } = effects(editor)
+  const harmonic = input('HarmonicType')
+  harmonic.value = 'Artificial'
+  harmonic.dispatchEvent(new Event('change'))
+  const old = button('setHarmonicFret')
+  input('harmonicFret').value = '7'
+  show({ ...at, bar: 1, beat: 2 })
+  expect(button('PalmMuted')).toBeNull()
+  expect(input('harmonicFret')).toBeNull()
+  const rest = input('Dynamic')
+  rest.value = 'PP'
+  rest.dispatchEvent(new Event('change'))
+  expect(reopen(editor).current.score.tracks[0].staves[0].bars[1].voices[0].beats[2].dynamics)
+    .toBe(engine.model.DynamicValue.PP)
+  const active = editor.current
+  old.click()
+  expect(editor.current).toBe(active)
+  show(at)
+  expect(input('harmonicFret').value).toBe('12')
+  const palm = button('PalmMuted')
+  host.replaceChildren()
+  palm.click()
+  expect(editor.current).toBe(active)
+})
 
 it('stores CDATA-only edits even when moving a syllable leaves the combined text unchanged', () => {
   const editor = start()

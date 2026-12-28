@@ -1,4 +1,4 @@
-import { gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { gpPlace, one, textOf } from './gp-tree.mjs'
 import { gpifPosition } from '../score-mix.mjs'
 import { makeOption } from './gp-option.mjs'
 import { notationTools } from './gp-notation-panel.mjs'
@@ -12,95 +12,14 @@ import { performanceTools } from './gp-performance-panel.mjs'
 import { drumMixTools } from './gp-drum-mix.mjs'
 import { drumOptions } from './gp-drum-notation.mjs'
 import { interpretationTools } from './gp-interpretation-panel.mjs'
-import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
+import { box, button, element, group, number, withNone } from './gp-inspector-fields.mjs'
+import { effects, updateEffects } from './gp-effects-panel.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
-import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
+import { editPitch, noteAt, tieForward } from './gp-pitches.mjs'
 import { editSimile } from './gp-simile.mjs'
 import { measureRepeats } from './musicxml-repeat.mjs'
 import { creditValue, feels, jumps, measureFields, pedalAt, setAutomation, setBeatText, setCredits,
   setMeasure, songFields, targets, tempoAt, tempoUnits } from './gp-measures.mjs'
-
-function element(parent, tag, text) {
-  const node = document.createElement(tag)
-  if (text !== undefined) node.textContent = text
-  parent.append(node)
-  return node
-}
-function button(parent, id, title, run) {
-  const node = element(parent, 'button', title)
-  node.type = 'button'
-  node.dataset.gpAction = id
-  node.onclick = run
-  return node
-}
-function group(host, label) {
-  const area = element(host, 'fieldset')
-  element(area, 'legend', label)
-  return area
-}
-function box(parent, key, label, value, options) {
-  const row = element(parent, 'label', label)
-  const el = element(row, options ? 'select' : 'input')
-  el.dataset.gpField = key
-  if (options) {
-    if (!Object.hasOwn(options, String(value))) el.append(makeOption('기존 값 · ' + value, value))
-    for (const [value, name] of Object.entries(options)) el.append(makeOption(name, value))
-  }
-  else if (typeof value === 'number') el.type = 'number'
-  else if (typeof value === 'boolean') el.type = 'checkbox'
-  if (typeof value === 'boolean') el.checked = value
-  else el.value = String(value)
-  return el
-}
-const number = el => el.value === '' ? NaN : Number(el.value)
-const withNone = options => ({ '': '없음', ...options })
-
-function marks(area, items, place, pos, apply) {
-  const flags = element(area, 'div')
-  flags.className = 'ms-gp-flags'
-  for (const item of items) {
-    const current = readMark(place, item)
-    if (item.options) {
-      const control = box(area, item.key, item.label, current, withNone(item.options))
-      control.onchange = () => apply(setMark(pos, item.key, control.value))
-    } else {
-      const bit = button(flags, item.key, item.label, () => apply(setMark(pos, item.key, !current)))
-      bit.setAttribute('aria-pressed', String(current))
-    }
-  }
-}
-
-function curveForm(host, place, pos, apply, arm) {
-  const id = arm ? 'arm' : 'bend'
-  const value = pitchCurve(place, arm)
-  const area = group(host, (arm ? '트레몰로 암' : '벤드') + ' · 4칸 = 온음')
-  const inputs = Object.entries({ start: ['시작', 0], peak: ['중간', arm ? -4 : 4], end: ['끝', arm ? 0 : 4],
-    from: ['중간 시작 %', 50], to: ['중간 끝 %', 75] }).map(([key, [label, initial]]) =>
-    [key, box(area, id + '-' + key, label, value ? value[key] : initial)])
-  button(area, id, '곡선 적용', () => apply(setPitchCurve(pos, arm,
-    Object.fromEntries(inputs.map(([key, input]) => [key, number(input)])))))
-  button(area, id + '-clear', '해제', () => apply(setPitchCurve(pos, arm, null))).disabled = !value
-}
-
-function effects({ host, place, pos, apply }) {
-  if (place.head) {
-    const properties = group(host, '선택한 음')
-    marks(properties, noteMarks, place, pos, apply)
-    if (property(place.head, 'HarmonicType')) {
-      const fret = box(properties, 'harmonicFret', '하모닉스 위치', Number(textOf(property(place.head, 'HarmonicFret'), 'HFret')))
-      fret.step = 'any'
-      button(properties, 'setHarmonicFret', '위치 적용', () => apply(setHarmonicFret(pos, number(fret))))
-    }
-    const trill = box(properties, 'trill', '트릴 MIDI 음높이', textOf(place.head, 'Trill'))
-    trill.type = 'number'
-    button(properties, 'setTrill', '트릴 적용', () => apply(setTrill(pos, trill.value ? number(trill) : null)))
-    if (property(place.head, 'String')) curveForm(host, place, pos, apply, false)
-  } else element(host, 'p', '음표를 넣으면 주법을 고를 수 있습니다.')
-  if (place.pulse) {
-    marks(group(host, '박 전체'), beatMarks, place, pos, apply)
-    curveForm(host, place, pos, apply, true)
-  }
-}
 
 function pitchTools({ host, place, score, pos, apply, stringCursor }) {
   if (!place.pulse) return
@@ -281,6 +200,7 @@ export const inspectorTabs = { effects: '주법', notes: '음표', performance: 
   scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
 export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor, live = apply, previewString } = {}) {
   const place = gpPlace(tree, score, pos)
+  if (page === 'effects' && updateEffects(host, place, pos, apply)) return
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
     performance(context) {
       performanceTools(context)

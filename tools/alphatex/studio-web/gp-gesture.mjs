@@ -61,9 +61,16 @@ export function findSymbol(beats, bars, x, y, profile, voice, dragging = false) 
 
 export function scoreGesture(host, { hit, position, select, mode, moveString, hover, lastBar, clear, preview, begin }) {
   let drag
+  const view = host.ownerDocument.defaultView
+  function cancelPreview() {
+    if (drag.frame === undefined) return
+    view.cancelAnimationFrame(drag.frame)
+    drag.frame = undefined
+  }
   function finish(restore) {
     if (!drag) return false
     const { id, move, start } = drag
+    cancelPreview()
     drag = undefined
     if (host.hasPointerCapture?.(id)) host.releasePointerCapture(id)
     if (move) hover(null)
@@ -114,7 +121,17 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
     drag = { id: e.pointerId, start, origin, move, last }
     if (!move) {
       remember(e)
-      preview?.(last)
+      // A down and up in one frame need only the final selection. Painting
+      // a provisional marker now would force layout in stationary() before
+      // we can tell whether the paper scrolled under the pressed pointer.
+      if (preview && view.requestAnimationFrame) {
+        const press = drag
+        drag.frame = view.requestAnimationFrame(() => {
+          if (press !== drag || press.frame === undefined) return
+          press.frame = undefined
+          preview(press.last)
+        })
+      } else preview?.(last)
     }
     try { host.setPointerCapture?.(e.pointerId) }
     catch (error) {
@@ -143,7 +160,10 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
     }
     const end = hit(e, !drag.move)
     if (drag.move) hover(end?.inputString && sameBeat(drag.start, end) ? end : null)
-    else if (extend(end)) preview?.(drag.last)
+    else if (extend(end)) {
+      cancelPreview()
+      preview?.(drag.last)
+    }
   }
   host.onpointerup = e => {
     if (!drag || drag.id !== e.pointerId) return

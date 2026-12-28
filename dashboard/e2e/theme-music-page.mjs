@@ -10,6 +10,7 @@ import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
 import { checkPedalAndPulse } from './theme-music-pulse.mjs'
 import { checkPowerTab, powerTabProject } from './theme-music-powertab.mjs'
+import { checkGpCursor } from './theme-music-cursor.mjs'
 import { checkGpText } from './theme-music-gp-text.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
@@ -213,6 +214,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(imports.length, 1)
     await checkPowerTab(page, app, gp, imports, directory)
     await checkGpText(page, app, directory, imports)
+    await checkGpCursor(page, app, directory)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
     const beforeRepeats = imports.length

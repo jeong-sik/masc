@@ -188,7 +188,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function updatePalette() {
     if (pos && !ui.palette.hidden) tools.update(archive.current, pos)
   }
+  let headerRevision
   function refresh() {
+    // A harmony edit changes the revision without replacing score.
+    headerRevision = archive.current.id
     ui.title.textContent = archive.current.score.title || title
     ui.dirty.textContent = archive.dirty ? '편집 중' : ''
     ui.undo.disabled = !archive.canUndo || pending
@@ -217,21 +220,30 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       !ui.inspector.hidden && !printing && !waveExport && !palette.opened && !pending
     instruments.update({ position: pos, visible, busy: !!entry.state().digits, playing: rehearsal.playing })
   }
-  function inspect() {
+  function inspect(gridArea) {
     stringPlayer.stop()
-    for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
-    ui.span.setAttribute('aria-pressed', String(selected() && (pos.bar !== pos.anchor || isBeatRange(pos))))
-    ui.span.textContent = !selected() ? '선택 없음' : pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
+    for (const node of ui.tabs.children) {
+      const pressed = String(node.dataset.panel === page)
+      if (node.getAttribute('aria-pressed') !== pressed) node.setAttribute('aria-pressed', pressed)
+    }
+    const range = selected() && (pos.bar !== pos.anchor || isBeatRange(pos))
+    const label = !selected() ? '선택 없음' : range ? passageName(pos) : '구간 선택'
+    if (ui.span.getAttribute('aria-pressed') !== String(range)) ui.span.setAttribute('aria-pressed', range)
+    if (ui.span.textContent !== label) ui.span.textContent = label
     ui.span.setAttribute('aria-label', selected() ? '마디 구간 편집' : '마지막 위치 다시 선택')
     ui.span.title = selected() ? '' : '마지막 위치 다시 선택 · Enter'
     ui.clearSelection.disabled = ui.meter.disabled = ui.repeat.disabled = !selected()
     updatePalette()
-    overview.update(archive.current, pos)
+    overview.update(archive.current, pos, gridArea)
     rehearsal.update(archive.current, pos)
     beatCount(ui.meter, archive.current.score, pos)
-    ui.tools.hidden = Object.hasOwn(lower, page)
+    const custom = Object.hasOwn(lower, page)
+    if (ui.tools.hidden !== custom) ui.tools.hidden = custom
     const showHint = !selected() && page !== 'view' && page !== 'mix'
-    for (const [id, section] of Object.entries(lower)) section.hidden = showHint || id !== page
+    for (const [id, section] of Object.entries(lower)) {
+      const hidden = showHint || id !== page
+      if (section.hidden !== hidden) section.hidden = hidden
+    }
     // Keep the inspector docked on the same side so clearing a selection
     // cannot resize the page, or leave an old chord or practice form armed.
     if (!showHint) empty.remove()
@@ -281,17 +293,25 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending) return
     const { score } = archive.current
     const previous = pos
-    if (change.unit) ui.unit.value = change.unit
+    const hadSelection = selected()
+    // Read both viewports together, before changing controls or drawing
+    // the cursor. A new score, or a row of scale diagrams changing height,
+    // needs the live dimensions after the new content has been placed.
+    const reuse = previous && !redraw
+    // Changing a loop selection may stop playback and scroll the grid.
+    const gridArea = reuse && rehearsal.tick === null ? overview.viewport() : undefined
+    const area = reuse && reveal && !archive.current.tree.diagrams.size ? surface.viewport() : undefined
+    if (change.unit && change.unit !== ui.unit.value) ui.unit.value = change.unit
     const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)
     const tab = score.tracks[cursor.track].staves[cursor.staff]
     const stringMode = ui.unit.querySelector('[value=string]')
     stringMode.disabled = !showsTab(tab, ui.profile.value)
     if (stringMode.disabled && ui.unit.value === 'string') ui.unit.value = 'bars'
-    ui.paper.dataset.unit = ui.unit.value
+    if (ui.paper.dataset.unit !== ui.unit.value) ui.paper.dataset.unit = ui.unit.value
     const cleared = change.selected === false || redraw && previous?.selected === false
     pos = cleared ? { ...cursor, selected: false, anchor: cursor.bar }
       : withBeatAnchor(score, cursor, previous, change, ui.unit.value)
-    ui.paper.dataset.selected = String(selected())
+    if (ui.paper.dataset.selected !== String(selected())) ui.paper.dataset.selected = String(selected())
     if (cleared) ui.beat.selectedIndex = ui.note.selectedIndex = -1
     else if (previous?.selected === false) report('', false, clearedHint)
     entry.cancel(true, change.inputString)
@@ -315,9 +335,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       select(move)
       ui.tools.scrollTop = 0
     })
-    surface.show(score, pos, ui.profile.value, { redraw, reveal })
-    refresh()
-    inspect()
+    surface.show(score, pos, ui.profile.value, { redraw, reveal, area })
+    if (headerRevision !== archive.current.id || hadSelection !== selected()) refresh()
+    inspect(gridArea)
   }
   function mode(unit, move = {}) {
     if (unit === 'beats' && !Object.hasOwn(lower, page)) page = 'passage'

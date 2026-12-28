@@ -108,13 +108,28 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
   const width = () => (scroll.clientWidth || view.innerWidth) - corner.offsetWidth
   const height = () => (scroll.clientHeight || view.innerHeight) - step
   const visible = () => !signal.aborted && current && !scroll.parentElement.hidden
-  function show(track, bar) {
-    if (!visible()) return
-    if (bar !== undefined) scroll.scrollLeft = reveal(scroll.scrollLeft, bar, width(), step)
-    if (track !== undefined) scroll.scrollTop = reveal(scroll.scrollTop, track, height(), step)
-    remember()
+  // Take one reading before updating the score, toolbar and mixer. A cell
+  // already in view needs neither a scroll write nor another layout.
+  function viewport() {
+    if (!visible() || rebuild) return
+    return { x: scroll.scrollLeft, y: scroll.scrollTop, width: width(), height: height() }
   }
-  function draw() {
+  function show(track, bar, area = viewport()) {
+    if (!area) return
+    const x = bar === undefined ? area.x : reveal(area.x, bar, area.width, step)
+    const y = track === undefined ? area.y : reveal(area.y, track, area.height, step)
+    if (x === area.x && y === area.y) {
+      horizontal = x
+      vertical = y
+      return area
+    }
+    if (x !== area.x) scroll.scrollLeft = x
+    if (y !== area.y) scroll.scrollTop = y
+    // The browser can clamp either axis after a resize.
+    remember()
+    return { ...area, x: horizontal, y: vertical }
+  }
+  function draw(area = viewport()) {
     if (!visible()) return
     if (rebuild) return update(current, pos)
     const { score } = current
@@ -122,14 +137,15 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
     const selected = cursor.selected !== false
     const { first, last } = selectedBars(cursor)
     const shared = first !== last && !isBeatRange(cursor)
-    const left = Math.max(0, Math.floor(scroll.scrollLeft / step) - 1)
-    const right = Math.min(score.masterBars.length, Math.ceil((scroll.scrollLeft + width()) / step) + 1)
-    const top = Math.floor(scroll.scrollTop / step) - 1
-    const bottom = Math.ceil((scroll.scrollTop + height()) / step) + 1
+    const left = Math.max(0, Math.floor(area.x / step) - 1)
+    const right = Math.min(score.masterBars.length, Math.ceil((area.x + area.width) / step) + 1)
+    const top = Math.floor(area.y / step) - 1
+    const bottom = Math.ceil((area.y + area.height) / step) + 1
     const focused = doc.activeElement
     // Scroll events also arrive after our own reveals. Reuse the cells
     // while the viewport, focus and selection still describe the same grid.
-    const frame = [score, cursor, pos, playing, left, right, top, bottom, focused]
+    const frame = [score, cursor.track, selected, first, last, shared, pos.track, pos.bar,
+      pos.selected !== false, playing, left, right, top, bottom, focused]
     if (painted && frame.every((value, i) => value === painted[i])) return
     painted = frame
     for (const { node, cells, index, name } of [head, ...rows]) {
@@ -163,7 +179,7 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
       }
     }
   }
-  function update(snapshot, position) {
+  function update(snapshot, position, area) {
     const before = pos
     pos = position
     rebuild ||= current?.score !== snapshot.score
@@ -172,6 +188,7 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
     let refocus
     if (rebuild) {
       rebuild = false
+      area = undefined
       painted = undefined
       const { score } = snapshot
       const old = doc.activeElement
@@ -202,9 +219,9 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
     }
     if (pos.selected !== false && (before?.selected === false || before?.track !== pos.track || before?.bar !== pos.bar)) {
       browsing = false
-      show(pos.track, pos.bar)
+      area = show(pos.track, pos.bar, area)
     }
-    draw()
+    draw(area)
     refocus?.()
   }
   function play(bar) {
@@ -252,7 +269,7 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
     sheet.replaceChildren()
   }, { once: true })
   return {
-    update, play, focusCell, resize, point,
+    update, play, focusCell, resize, point, viewport,
     page: () => Math.max(1, Math.floor(width() / step)),
     preview(next) {
       preview = next

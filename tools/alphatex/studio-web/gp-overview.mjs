@@ -186,14 +186,15 @@ export function trackOverview(host, { select, clear, apply, mix, openPanel, comm
   else view.addEventListener('resize', resize, { signal })
   resize()
   return {
-    update(snapshot, position) {
+    viewport: grid.viewport,
+    update(snapshot, position, area) {
       if (signal.aborted) return
       if (snapshot !== current || pos !== position) cancel()
       current = snapshot
       pos = position
       up.disabled = pos.selected === false || pos.track === 0
       down.disabled = pos.selected === false || pos.track + 1 === current.score.tracks.length
-      grid.update(current, pos)
+      grid.update(current, pos, area)
     },
     play: grid.play,
     destroy() {

@@ -102,7 +102,7 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     expect(view.container.querySelector('.cr-scan-filter')?.textContent).toContain('상태 · “Closed” · 8건')
     expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(8)
     fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
-    expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(11)
+    expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(8)
 
     // Row toggle opens inline ADF body, metadata, Jira comments, tags, and external link.
     fireEvent.click(view.getByRole('button', { name: /PK-44811 .* 여기서 보기/ }))
@@ -134,6 +134,35 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     expect(view.container.querySelector('.connector-bars')).toBeTruthy()
     fireEvent.click(view.getByRole('radio', { name: '목록' }))
     expect(view.container.querySelector('.cr-scan-card')).toBeTruthy()
+  })
+
+  it('keeps GitHub issue details with their repository across reorder and status filtering', () => {
+    const first = {
+      number: 12, title: 'First repository', state: 'open',
+      html_url: 'https://github.com/example/first/issues/12',
+    }
+    const second = {
+      number: 12, title: 'Second repository', state: 'closed',
+      html_url: 'https://github.com/example/second/issues/12',
+    }
+    const output = (items: readonly (typeof first)[]) => {
+      const result = decodeList('github_search_issues', { items })
+      return html`<${ConnectorOutput} result=${result} inTimeline=${true}><pre>원문</pre><//>`
+    }
+    const view = render(output([first, second]))
+    fireEvent.click(view.getByRole('button', { name: /First repository.*여기서 보기/ }))
+    view.rerender(output([second, first]))
+    expect(view.getByRole('button', { name: /First repository.*접기/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
+
+    // Filtering now moves the second issue into the first issue's old slot.
+    view.rerender(output([first, second]))
+    fireEvent.click(view.getByRole('button', { name: 'closed', exact: true }))
+    expect(view.queryByRole('button', { name: /First repository/ })).toBeNull()
+    expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(2)
+    expect(view.container.querySelector('.cr-scan-detail')).toBeNull()
   })
 
   it('renders GitHub multi-PR lists with diff stats, status pills, inline branch details, and card switch', () => {

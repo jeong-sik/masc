@@ -201,8 +201,19 @@ export interface ScanListProps {
 }
 
 export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanListProps) {
-  const [visible, setVisible] = useState(SCAN_PREVIEW_ROWS)
-  const shown = items.slice(0, visible)
+  const occurrences = new Map<string, number>()
+  const rows = items.map(item => {
+    const identity = JSON.stringify(item.href
+      ?? [item.kind, item.metadata.project ?? item.metadata.space, item.code, item.title])
+    const occurrence = occurrences.get(identity) ?? 0
+    occurrences.set(identity, occurrence + 1)
+    return { item, key: JSON.stringify([service, identity, occurrence]) }
+  })
+  const scope = JSON.stringify([service, activeStatus, rows.map(row => row.key)])
+  const [preview, setPreview] = useState({ scope, visible: SCAN_PREVIEW_ROWS })
+  if (preview.scope !== scope) setPreview({ scope, visible: SCAN_PREVIEW_ROWS })
+  const visible = preview.scope === scope ? preview.visible : SCAN_PREVIEW_ROWS
+  const shown = rows.slice(0, visible)
   const hasAnyDiff = items.some(item =>
     item.kind === 'pull_request' && Boolean(item.metadata.added || item.metadata.deleted))
   const hasAnyPerson = items.some(item => Boolean(primaryPerson(item)))
@@ -213,9 +224,9 @@ export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanL
         ? html`<p className="cr-scan-empty">조건에 맞는 항목이 없습니다.</p>`
         : html`
           <ul className="cr-scan-list">
-            ${shown.map((item, index) => html`
+            ${shown.map(({ item, key }) => html`
               <${ScanRow}
-                key=${`${item.code ?? ''}:${index}`}
+                key=${key}
                 item=${item}
                 service=${service}
                 hasAnyDiff=${hasAnyDiff}
@@ -230,11 +241,11 @@ export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanL
     ${items.length > SCAN_PREVIEW_ROWS && html`
       <div className="connector-controls cr-scan-controls">
         ${items.length > visible && html`<button type="button" className="btn-ghost"
-          onClick=${() => setVisible(visible + SCAN_PREVIEW_ROWS)}>${items.length - visible <= SCAN_PREVIEW_ROWS
+          onClick=${() => setPreview({ scope, visible: visible + SCAN_PREVIEW_ROWS })}>${items.length - visible <= SCAN_PREVIEW_ROWS
             ? `나머지 ${items.length - visible}건 보기`
             : `${SCAN_PREVIEW_ROWS}건 더 보기 · ${items.length - visible}건 남음`}</button>`}
         ${visible > SCAN_PREVIEW_ROWS && html`<button type="button" className="btn-ghost"
-          onClick=${() => setVisible(SCAN_PREVIEW_ROWS)}>접기</button>`}
+          onClick=${() => setPreview({ scope, visible: SCAN_PREVIEW_ROWS })}>접기</button>`}
       </div>
     `}
   `

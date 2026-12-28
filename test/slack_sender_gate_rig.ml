@@ -194,8 +194,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
   in
   let looked_up = ref [] in
   let user_directory =
-    Slack_user_directory.create
-      ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
+    Server_slack_names.user_directory ~clock
       ~fetch:(fun ~user_id ->
         slack_calls := "users.info" :: !slack_calls;
         looked_up := user_id :: !looked_up;
@@ -206,7 +205,6 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
           ; display_name = Some (display_name user_id)
           ; team_id = (if String.equal user_id of_no_workspace then None else Some team)
           ; is_bot = Some (String.equal user_id robot) })
-      ~now:(fun () -> 0.0) ()
   in
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let marked = ref 0 in
@@ -297,7 +295,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
     ; looked_up
     ; user_directory
     ; resolve =
-        (fun user_directory ev -> Server_slack_names.with_sender_team ~clock ?user_directory ev)
+        (fun user_directory ev -> Server_slack_names.with_sender_team ~clock ?user_directory ev Result.ok)
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
     ; kept

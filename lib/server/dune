@@ -40,6 +40,7 @@
   masc.msx_tool
   masc.workspace_connection
   masc.wall_deadline
+  masc.monotonic_deadline
   ;; The server start logs whether Candle is on (RFC-goal-candle-ledger 3.9).
   ;; dune does not re-export it through masc.
   masc.masc_candle

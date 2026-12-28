@@ -1,6 +1,5 @@
 module State = Channel_gate_slack_state
 module Gw = Slack_gateway_state
-open Result.Syntax
 
 (* How long a Slack app waits before it opens again, from [slack_socket] in
    runtime.toml. *)
@@ -48,7 +47,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
       Server_slack_gateway_app.ingress_refusal workspace_moved
     else
       Server_slack_gateway_app.from_current_socket ~app @@ fun () ->
-      let* ev = Server_slack_names.with_sender_team ~clock ?user_directory ev in
+      Server_slack_names.with_sender_team ~clock ?user_directory ev @@ fun ev ->
       (* A users.info lookup may have yielded during an app replacement. *)
       Server_slack_gateway_app.from_current_socket ~app @@ fun () ->
       submit
@@ -215,7 +214,8 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
           ~app:{ keeper_name; Server_slack_gateway_app.team_id = bot.team_id; Server_slack_gateway_app.bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }
           ~app_token:tokens.app_token ?initial
-          ~user_directory:(Server_slack_names.user_directory_of ~clock ~bot_token:tokens.bot_token) ()
+          ~user_directory:(Server_slack_names.user_directory ~clock ~fetch:(fun ~user_id ->
+            Slack_rest_client.users_info ~clock ~token:tokens.bot_token ~user_id ())) ()
       end
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

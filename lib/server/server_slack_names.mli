@@ -28,15 +28,21 @@ val lookup_sender_team :
 val with_sender_team :
   clock:_ Eio.Time.clock -> ?user_directory:Slack_user_directory.t ->
   Slack_gateway_state.slack_event ->
-  (Slack_gateway_state.slack_event, Slack_gateway_state.ingress_refusal) result
+  (Slack_gateway_state.slack_event -> ('a, Slack_gateway_state.ingress_refusal) result) ->
+  ('a, Slack_gateway_state.ingress_refusal) result
 (** A person's message or mention that names no writer's workspace gets
     the one [users.info] names (#60466). Every socket event passes it
     before its path. A failed or late answer is a retryable refusal; a
     bot, an answer without the workspace and an absent directory leave
-    the event as it came. *)
+    the event as it came. The callback runs inside this message's read
+    deadline. A display lookup can only use the time still available. *)
 
-val user_directory_of :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> bot_token:string ->
+val channel_for_display :
+  clock:_ Eio.Time.clock -> app:Server_slack_gateway_app.gateway_app -> channel_id:string ->
+  Slack_rest_client.conversation_info_ok option
+
+val user_directory :
+  clock:_ Eio.Time.clock -> fetch:(user_id:string -> Slack_user_directory.profile_result) ->
   Slack_user_directory.t
 
 val learn_channel_names :

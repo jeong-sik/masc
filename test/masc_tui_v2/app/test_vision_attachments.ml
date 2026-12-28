@@ -1372,6 +1372,11 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         { m_modal0 with inline_modal = Some { modal with fields } }
   in
   with_temp_file ~suffix:".png" ~contents:png (fun path ->
+      let ctrl m name = Update.step ~now:t0 m (Msg.Key_event (char_key ~ctrl:true name)) in
+      let direct, _ = ctrl m_filled "d" in
+      let _, by_path = Update.step ~now:t0 direct (Msg.Paste_text path) in
+      let _, by_clipboard = ctrl direct "v" in
+      check int "no file leaves a Direct draft" 0 (List.length (by_path @ by_clipboard));
       let m_b_up, upload_cmds = Update.step ~now:t0 m_filled (Msg.Paste_text path) in
       check int "board_uploading_count incremented on paste" 1
         (pending_board_uploads m_b_up);
@@ -1380,9 +1385,14 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
       in
       check int "Board_new_post blocked while board_uploading_count > 0" 0
         (List.length b_blocked_cmds);
-      (* Complete board upload *)
+      let withheld, _ = ctrl m_b_up "d" in
+      let still_blocked m =
+        let _, commands = Update_nav_submit.submit_inline_modal ~now:t0 m in
+        check int "Direct with a file never publishes to the workspace" 0 (List.length commands)
+      in
+      still_blocked withheld;
       let m_b_ready, _ =
-        Update.step ~now:t0 m_b_up
+        Update.step ~now:t0 withheld
           (Msg.Attachment_uploaded
              {
                epoch = m_b_up.epoch;
@@ -1395,6 +1405,8 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         (pending_board_uploads m_b_ready);
       check int "board_attachments has 1 chip" 1
         (List.length (board_files m_b_ready));
+      still_blocked m_b_ready;
+      let m_b_ready, _ = ctrl m_b_ready "o" in
       (* Submit -> emits Post_board_create AND preserves board_attachments until ack *)
       let m_b_sub, b_sub_cmds =
         Update_nav_submit.submit_inline_modal ~now:t0 m_b_ready

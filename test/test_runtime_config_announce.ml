@@ -36,7 +36,7 @@ let quiet_wait_s = 0.3
 
 (* Keep the signal clock still across real file saves. Only the configuration
    changes, not the time of arrival, the Keeper or its own wake interval. *)
-let pending_ticks ~root ~path ~expect_change =
+let pending_ticks ~root ~path ~expect_change ~real_clock =
   let module Signal = Keeper_keepalive_signal in
   let keeper_name = "waiting" in
   let elsewhere = Filename.concat root "other-workspace" in
@@ -80,7 +80,39 @@ let pending_ticks ~root ~path ~expect_change =
   tick "600";
   check (option (float 0.)) "keep the earliest wake" (Some earlier) (deadline root);
   clear root;
-  tick "off";
+  (* A cycle clears its signal before looking at the queue. A row that
+     survives that cycle must still be reachable by a save during sleep. *)
+  let periodic_wait = 7200. in
+  let prepare () =
+    Signal.prepare_pending_tick_wait ~base_path:root ~keeper_name
+      ~now:(Time_compat.now ()) ~periodic_wait
+  in
+  let interrupt_when () =
+    Signal.at_tick_due ~base_path:root ~keeper_name ~now:(Time_compat.now ())
+  in
+  let sleeping, started = Eio.Promise.create () in
+  let wakeup = Keeper_wake_flag.create ~base_path:root ~keeper:keeper_name in
+  let outcome, () =
+    Eio.Time.with_timeout_exn real_clock signal_wait_s @@ fun () ->
+    Eio.Fiber.pair
+      (fun () ->
+         Signal.interruptible_sleep ~clock ~stop:(Atomic.make false) ~wakeup
+           ~interrupt_when (fun () ->
+             let duration = prepare () in
+             check (float 0.) "row waits for the tick" 600. duration;
+             Eio.Promise.resolve started ();
+             duration))
+      (fun () ->
+         Eio.Promise.await sleeping;
+         tick "off";
+         check bool "pass one sleep chunk" true (Eio_mock.Clock.try_advance clock))
+  in
+  check bool "a save interrupts an active wait" true
+    (match outcome with Signal.Woken -> true | Signal.Timeout | Signal.Stopped -> false);
+  clear root;
+  check (float 0.) "tick off keeps the periodic rest" periodic_wait (prepare ());
+  check (option (float 0.)) "a held row does not immediately wake again" None (deadline root);
+  tick "30";
   check (option (float 0.)) "a save does not manufacture work" None (deadline root)
 
 let test_committed_text_announces_and_publications_do_not () =
@@ -192,7 +224,7 @@ let test_committed_text_announces_and_publications_do_not () =
   check string "Discord keeps the policy it had" "mention_only"
     Yojson.Safe.Util.(
       Channel_gate_discord_state.status_json () |> member "trigger_policy" |> to_string);
-  pending_ticks ~root ~path ~expect_change;
+  pending_ticks ~root ~path ~expect_change ~real_clock:clock;
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
   expect_quiet "setup-required writes no text"
 

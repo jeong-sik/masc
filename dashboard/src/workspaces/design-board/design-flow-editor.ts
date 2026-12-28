@@ -13,6 +13,7 @@ interface Props {
   readonly design: Design
   readonly draft: number
   readonly frame: string
+  readonly saveNotice: string
   readonly onClose: () => void
 }
 
@@ -158,7 +159,7 @@ function Room({ config, library: lib }: { config: Props; library: Library }) {
         <button type="button" className="db-key" disabled=${locked || !data || !dirty || !!p.link} onClick=${save}>
           ${revision ? `${revision}판 수정 저장` : '저장'}</button>
       </div>
-      <p>저장하면 이 시안을 읽는 Keeper와 단계별 의견도 공유합니다.</p>
+      <p>${config.saveNotice}</p>
       <div className="db-flow-row">
         <input ref=${file} type="file" hidden accept=".json,application/json" aria-label="동작 JSON 파일"
           onChange=${(e: ChangeEvent<HTMLInputElement>) => { open(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} />

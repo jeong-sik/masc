@@ -37,8 +37,8 @@ button, input, select, textarea { font:inherit; color:inherit; background:none; 
 .demo small { font-size:13px; color:#d7e4f0 }
 ${style.source.replace(/<\/style/gi, '<\\/style')}
 </style></head><body>
-<div class="demo"><b>WKBL · 예제</b><span>저장한 동작에서 복사 성공이나 권한 거부를 골라 재생해 보세요.</span>
-<small>이 탭에만 저장합니다. 실제 복사나 Keeper 전송은 하지 않습니다.</small></div>
+<div class="demo"><b>WKBL · 예제</b><span>저장한 동작에서 ‘쿼터 점수까지 공유’ 또는 ‘복사 권한이 없을 때’를 골라 재생하세요.</span>
+<small>실제 복사나 Keeper 전송은 하지 않습니다.</small></div>
 <main id="example" class="db-room"></main>
 <script>${script.code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
   await mkdir(directory, { recursive: true })

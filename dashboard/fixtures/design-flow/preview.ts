@@ -62,6 +62,7 @@ async function start(host: HTMLElement) {
   function Example() {
     const [inside, enter] = useState(true)
     if (inside) return html`<${DesignFlow} board=${board} design=${design} draft=${draft}
+      saveNotice="이 탭에서만 저장합니다. 새로고침 전에 JSON으로 내려받으세요."
       frame=${frame} onClose=${() => enter(false)} />`
     return html`<div className="db-alone"><h1>WKBL 경기 결과 공유</h1>
       <p>시안 1에서 점수를 펼치거나 복사할 내용을 골라 보세요.</p>

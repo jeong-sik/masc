@@ -14,15 +14,17 @@ function transferable({ beat, pos }, { pulse, heads }, staff, tuning, model) {
       beat.deadSlapped || beat.tap || beat.brushType || beat.hasRasgueado || beat.isTremolo || beat.golpe)
     problem({ pos }, '이 박의 주법은 창 사이에서 옮길 수 없습니다.')
   const notes = beat.notes.map((note, index) => {
-    if (note.harmonicType || note.isTrill || note.isDead || note.isLetRing || note.isLeftHandTapped ||
+    if (note.isTrill || note.isDead || note.isLetRing || note.isLeftHandTapped ||
         note.slurOrigin || note.slurDestination)
       problem({ pos }, '연결 주법이나 음높이·길이가 변하는 음은 옮길 수 없습니다.')
     if ([note.slideTarget, note.hammerPullDestination].some(next => next && next.string !== note.string))
       problem({ pos }, '다른 줄의 음으로 이어지는 주법은 옮길 수 없습니다.')
+    // The string and fret describe the base note. Check the sounding
+    // pitch separately when the local GP reader applies the harmonic.
     const pitch = staff.isPercussion
-      ? staff.track.percussionArticulations[note.percussionArticulation]?.outputMidiNumber : note.realValue
+      ? staff.track.percussionArticulations[note.percussionArticulation]?.outputMidiNumber : note.realValueWithoutHarmonic
     return { pitch, string: tuning.length ? tuning.length + 1 - note.string : 0, fret: tuning.length ? note.fret : 0,
-      from: note.isTieDestination, to: note.isTieOrigin, marks: noteArticulation(heads[index], note),
+      from: note.isTieDestination, to: note.isTieOrigin, marks: noteArticulation(heads[index], note, model),
       staccato: note.isStaccato, palmMute: note.isPalmMute, ghost: note.isGhost }
   })
   return { duration: beat.duration, dots: beat.dots, marks: beatArticulation(pulse, beat),

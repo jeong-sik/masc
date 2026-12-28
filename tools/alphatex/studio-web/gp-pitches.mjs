@@ -143,11 +143,15 @@ export function setTrill(pos, pitch) {
   }
 }
 
+export function checkHarmonicFret(fret) {
+  if (!Number.isFinite(fret) || fret <= 0 || fret > 24) throw new Error('하모닉스 위치는 0보다 크고 24프렛 이내여야 합니다.')
+}
+
 export function setHarmonicFret(pos, fret) {
   return (tree, score) => {
     const { head } = gpPlace(tree, score, pos, 'note')
     if (!property(head, 'HarmonicType')) throw new Error('하모닉스 종류를 먼저 정하세요.')
-    if (!Number.isFinite(fret) || fret <= 0 || fret > 24) throw new Error('하모닉스 위치는 0보다 크고 24프렛 이내여야 합니다.')
+    checkHarmonicFret(fret)
     setProperty(head, 'HarmonicFret', 'HFret', fret)
   }
 }

@@ -220,6 +220,45 @@ test('a roster read failure hides the answer until the same Keeper is available 
   assert.deepEqual(chat.rows(), [])
 })
 
+test('clearing a passage detaches its listener and a save while cleared invalidates only the old answers', async () => {
+  const saved = { project_id: target.project_id, revision: target.revision }
+  const edited = { ...saved, revision: 'r2' }
+  const calls = []
+  const pending = Promise.withResolvers()
+  const arrangements = { question(request, { signal }) {
+    calls.push({ request, signal })
+    return calls.length === 1 ? pending.promise : Promise.resolve('답변')
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  const draft = questionDrafts()
+  chat.select(target, keeper)
+  const live = chat.send(input.text)
+  const [row] = chat.rows()
+  draft(target, keeper, '')
+  chat.select(null, keeper, undefined, saved)
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(draft(null, keeper, '다음 질문', undefined, saved.project_id), '')
+  await chat.retry(row)
+  await chat.send(input.text)
+  assert.equal(calls.length, 1)
+  pending.resolve('늦은 응답')
+  await live
+  assert.deepEqual(chat.rows(), [])
+  chat.select(target, keeper)
+  assert.equal(chat.rows()[0].state, 'interrupted')
+  await chat.retry(row)
+  assert.equal(calls[1].request, calls[0].request)
+  assert.equal(chat.rows()[0].reply, '답변')
+  chat.select(null, keeper, undefined, saved)
+  chat.select(null, keeper, undefined, edited)
+  chat.select(target, keeper)
+  assert.deepEqual(chat.rows(), [])
+  assert.equal(draft({ ...target, ...edited }, keeper, ''), '다음 질문')
+  draft(null, keeper, '다른 프로젝트에 숨길 글', undefined, saved.project_id)
+  draft(null, keeper, '', undefined, 'another')
+  assert.equal(draft(target, keeper, ''), '')
+})
+
 test('a follow-up quotes just the chosen answer, bound to its Keeper, saved song and passage', async () => {
   const requests = [], replies = ['먼저 다이내믹을 바꿔 보세요.\n박은 그대로 두세요.', '쉼표를 넣어 보세요.', '짧게 끊어 보세요.']
   const arrangements = { async question(request) { requests.push(request); return replies[requests.length - 1] } }

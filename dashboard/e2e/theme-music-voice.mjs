@@ -7,11 +7,19 @@ function controls(page, download) {
   const pick = key => editor.locator('[data-gp=' + key + ']')
   const action = key => editor.locator('[data-gp-action=' + key + 'Voice]')
   const field = key => editor.locator('[data-gp-field=' + key + 'Voice]')
+  // Firefox can stop animation frames in a background tab. Playwright
+  // needs consecutive frames to check that the click target is stable.
+  const activate = async () => {
+    if (await page.evaluate(() => document.hidden)) {
+      await page.bringToFront()
+      assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
+    }
+  }
   const bytes = async () => {
     await pick('format').selectOption('gp')
     return download(page, pick('download'), 'gp')
   }
-  return { editor, pick, action, field, bytes }
+  return { editor, pick, action, field, bytes, activate }
 }
 
 function attacks(bytes, track = 0) {
@@ -28,11 +36,16 @@ async function checkTwoParts(sender, target, directory, size) {
     assert.equal(await window.pick('track').inputValue(), '1')
   }
   await duplicate(sender, 'Source name')
+  await target.activate()
   await duplicate(target, 'Local name')
+  await sender.activate()
   await sender.editor.locator('[data-panel=notes]').click()
   await sender.pick('bar').fill('1')
   await sender.pick('bar').press('Tab')
-  await sender.pick('beat').selectOption('0')
+  // Values start at zero. A string can also match the preceding beat's
+  // one-based label and put a technique on the wrong note before copying.
+  const beat = sender.pick('beat')
+  await beat.selectOption({ value: '0' })
   await sender.editor.locator('[data-gp-field=fret]').fill('3')
   await sender.editor.locator('[data-gp-action=move]').click()
   await sender.editor.locator('[data-panel=effects]').click()
@@ -41,8 +54,13 @@ async function checkTwoParts(sender, target, directory, size) {
   await sender.pick('tools').locator('[data-gp-field=SlideOut]').selectOption('1')
   await sender.pick('tools').locator('[data-gp-field=bend-end]').fill('0')
   await sender.pick('tools').locator('[data-gp-action=bend]').click()
+  await beat.selectOption({ value: '1' })
+  assert.equal(await beat.inputValue(), '1')
+  await sender.pick('tools').locator('[data-gp-field=HarmonicType]').selectOption('Artificial')
+  await sender.pick('tools').locator('[data-gp-field=harmonicFret]').fill('7')
+  await sender.pick('tools').locator('[data-gp-action=setHarmonicFret]').click()
   const from = await sender.bytes()
-  assert.deepEqual(attacks(from, 1)[0], [[0, 67], [960, 64]])
+  assert.deepEqual(attacks(from, 1)[0], [[0, 67], [960, 83]])
   await sender.editor.locator('[data-panel=passage]').click()
   const parts = sender.editor.locator('[data-send-parts]')
   await parts.locator('summary').click()
@@ -50,9 +68,10 @@ async function checkTwoParts(sender, target, directory, size) {
   await sender.action('parts').click()
   await sender.field('outgoing').waitFor()
   const text = await sender.field('outgoing').inputValue()
+  await target.activate()
   assert.deepEqual(JSON.parse(text).tracks.map(t => t.number), [1, 2])
   assert(!text.includes('Source name'))
-  await target.pick('track').selectOption('0')
+  await target.pick('track').selectOption({ value: '0' })
   await target.pick('bar').fill('2')
   await target.pick('bar').press('Tab')
   await target.editor.locator('[data-panel=passage]').click()
@@ -72,6 +91,7 @@ async function checkTwoParts(sender, target, directory, size) {
   assert.match(await status.textContent(), /피킹/)
   assert.match(await status.textContent(), /슬라이드/)
   assert.match(await status.textContent(), /벤드/)
+  assert.match(await status.textContent(), /하모닉스/)
   assert.deepEqual(await target.bytes(), before)
   await target.action('apply').scrollIntoViewIfNeeded()
   await target.editor.screenshot({ path: join(directory, size + '-gp-part-transfer.png') })
@@ -93,14 +113,21 @@ async function checkTwoParts(sender, target, directory, size) {
   assert.equal(first.notes[0].hasBend, true)
   assert.deepEqual(curve(first.notes[0]), curve(start))
   assert.equal(second.notes[0].hasBend, false)
+  assert.equal(first.notes[0].isHarmonic, false)
+  assert.equal(second.notes[0].harmonicType, model.HarmonicType.Artificial)
+  assert.equal(second.notes[0].harmonicValue, 7)
+  assert.equal(second.notes[0].realValueWithoutHarmonic, 64)
   assert.notEqual(second.notes[0].accentuated, first.notes[0].accentuated)
   assert.notEqual(second.pickStroke, first.pickStroke)
+  await sender.activate()
   assert.deepEqual(await sender.bytes(), from)
+  await target.activate()
   await target.pick('undo').click()
   assert.deepEqual(await target.bytes(), before)
   await target.pick('undo').click()
-  for (const edit of ['bend', 'slide', 'pick stroke', 'accent', 'fret', 'track']) {
+  for (const edit of ['harmonic contact', 'harmonic type', 'bend', 'slide', 'pick stroke', 'accent', 'fret', 'track']) {
     assert(await sender.pick('undo').isEnabled(), edit)
+    await sender.activate()
     await sender.pick('undo').click()
   }
   console.info(size, 'GP mapped two tracks in reverse order, restored both received voices together and kept local names')
@@ -133,6 +160,7 @@ export async function checkVoiceWindows(page, { url, prefix, serveScore, openStu
       document.fonts.add(await font.load())
     }, { pairs: colors, url })
     await receiver.addStyleTag({ url: url + 'studio-web/studio.css' })
+    await target.activate()
     study = await openStudy(receiver, url)
     await receiver.locator('.gp-test-host [data-el=gpEditor]').click()
     await target.editor.locator('[data-gp=paper] svg').first().waitFor()
@@ -144,8 +172,10 @@ export async function checkVoiceWindows(page, { url, prefix, serveScore, openStu
         drawn: !!head && getComputedStyle(head).fontFamily.includes('MASC Bravura') && head.getBBox().width > 0 }
     })
     assert.deepEqual(shown, { width: viewport.width, heads: 3, font: true, drawn: true })
-    const original = await target.bytes(), from = await sender.bytes()
+    const original = await target.bytes()
     assert.deepEqual(attacks(original), [[[0, 64], [960, 64]], [[0, 64]]])
+    await sender.activate()
+    const from = await sender.bytes()
     restore = await page.evaluateHandle(() => {
       const prior = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
       Object.defineProperty(navigator, 'clipboard', { configurable: true,
@@ -162,6 +192,7 @@ export async function checkVoiceWindows(page, { url, prefix, serveScore, openStu
     const text = await outgoing.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))
     assert(text.length > 0)
     assert.equal(await sender.pick('undo').isEnabled(), false)
+    await target.activate()
     await target.editor.locator('[data-panel=passage]').click()
     await target.field('incoming').fill(text)
     await target.action('review').click()
@@ -181,11 +212,13 @@ export async function checkVoiceWindows(page, { url, prefix, serveScore, openStu
     assert.deepEqual(attacks(await target.bytes()), [[[0, 64], [960, 64]], [[0, 64], [960, 64]]])
     await target.pick('undo').click()
     assert.deepEqual(await target.bytes(), original)
+    await sender.activate()
     assert.deepEqual(await sender.bytes(), from)
     console.info(size, 'GP two-window voice copy, changed selection, reopened attacks, original bytes and undo passed', shown)
     await checkTwoParts(sender, target, directory, size)
-    assert.deepEqual(await target.bytes(), original)
     assert.deepEqual(await sender.bytes(), from)
+    await target.activate()
+    assert.deepEqual(await target.bytes(), original)
   } finally {
     try {
       if (restore) {

@@ -12,17 +12,17 @@ export function sectionConversation({ arrangements, access, revision, active }, 
     row.state = 'interrupted'
     row.message = '답변 수신을 멈췄습니다. Keeper는 계속 답할 수 있습니다.'
   }
-  function select(target, keeper, selectionKey) {
+  function select(target, keeper, selectionKey, saved = target) {
     // Different written beats or staves can have identical playback ticks.
     // Their identity stays in this window and never enters the read request.
     const nextKey = target && keeper ? JSON.stringify([target, keeper, selectionKey]) : null
-    const changedSong = target?.project_id !== scope?.project_id || target?.revision !== scope?.revision
+    const changedSong = saved?.project_id !== scope?.project_id || saved?.revision !== scope?.revision
     if (key === nextKey && !changedSong) return
     disconnect()
-    // A temporary roster failure can remove the recipient without
-    // changing the saved song. Hide the conversation until selected again.
+    // Escape clears the passage, and a failed roster read can remove the
+    // recipient. Neither changes the saved document in the current window.
     if (changedSong) threads.clear()
-    scope = target
+    scope = saved
     key = nextKey
     selected = key && { target, keeper }
     rows = threads.get(key) ?? []
@@ -79,14 +79,14 @@ export function sectionConversation({ arrangements, access, revision, active }, 
 export function questionDrafts() {
   const drafts = new Map()
   let current
-  return (target, keeper, text, selectionKey) => {
-    const passage = target && JSON.stringify([target.project_id, target.part_id, target.start_tick, target.end_tick, selectionKey])
+  return (target, keeper, text, selectionKey, project = target?.project_id) => {
+    const passage = target && JSON.stringify([target.part_id, target.start_tick, target.end_tick, selectionKey])
     const key = passage && JSON.stringify([passage, keeper])
-    if (current?.key === key) return text
-    if (current?.project !== target?.project_id) drafts.clear()
-    else if (current && text) drafts.set(current.key, text)
-    current = target ? { project: target.project_id, key } : null
-    if (!current) return ''
+    if (current?.project !== project) drafts.clear()
+    else if (current?.key === key) return text
+    else if (current?.key && text) drafts.set(current.key, text)
+    current = { project, key }
+    if (!key) return ''
     const unaddressed = JSON.stringify([passage, ''])
     const take = drafts.has(key) || !keeper ? key : unaddressed
     const draft = drafts.get(take) ?? ''

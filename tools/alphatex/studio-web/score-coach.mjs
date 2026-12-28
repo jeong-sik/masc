@@ -1,3 +1,4 @@
+import { makeOption } from './gp-option.mjs'
 import { noteTarget, projectKeepers } from './score-chat.mjs'
 import { questionDrafts, sectionConversation } from './score-conversation.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -38,7 +39,7 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const draftFor = questionDrafts()
-  let target, project, selectionKey, dirty, busy, read, rosterError, parent, destroyed = false
+  let target, project, revision, selectionKey, dirty, busy, read, rosterError, parent, destroyed = false
   const enabled = () => !!(available && target && ui.keeper.value && !host.hidden && !dirty && !busy && !read &&
     !conversation.listening() && !destroyed && bridge.active())
 
@@ -134,9 +135,9 @@ export function scoreCoach(host, bridge) {
   }
 
   function choose() {
-    const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey)
+    const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey, project)
     if (ui.input.value !== draft) ui.input.value = draft
-    conversation.select(target, ui.keeper.value, selectionKey)
+    conversation.select(target, ui.keeper.value, selectionKey, { project_id: project, revision })
     draw()
   }
 
@@ -152,9 +153,9 @@ export function scoreCoach(host, bridge) {
     try {
       const names = await projectKeepers(bridge.access, project, controller.signal)
       if (!live()) return
-      const options = Array.from(names, name => new Option(name, name))
+      const options = Array.from(names, name => makeOption(name, name))
       const recipient = names.has(keeper) ? keeper : !keeper && options.length === 1 ? options[0].value : ''
-      if (options.length && !recipient) options.unshift(new Option('선택하세요', ''))
+      if (options.length && !recipient) options.unshift(makeOption('선택하세요', ''))
       ui.keeper.replaceChildren(...options)
       ui.keeper.value = recipient
     } catch (error) {
@@ -167,7 +168,7 @@ export function scoreCoach(host, bridge) {
   }
 
   function ask(text) {
-    if (destroyed || host.hidden) return
+    if (destroyed || host.hidden || !target) return
     if (ui.input.value.trim() && ui.input.value !== text && !window.confirm('작성 중인 질문을 이 초안으로 바꿀까요?')) return
     host.open = true
     ui.input.value = text
@@ -209,11 +210,11 @@ export function scoreCoach(host, bridge) {
       const switched = project !== song?.id
       const moved = switched || selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
-      const newVersion = switched || next?.revision !== target?.revision
+      const newVersion = switched || revision !== song?.revision
       const wasHidden = host.hidden
       updateControl(host, { hidden: !visible || !song || !track })
       const changed = moved || newVersion || dirty !== edited || busy !== working || wasHidden !== host.hidden
-      if (switched || host.hidden) {
+      if (newVersion || host.hidden) {
         read?.abort()
         read = null
       }
@@ -223,7 +224,9 @@ export function scoreCoach(host, bridge) {
         host.open = false
       }
       project = song?.id
+      revision = song?.revision
       target = next
+      if (form.hidden !== !target) form.hidden = ui.prompts.hidden = !target
       selectionKey = selection?.key
       dirty = edited
       busy = working
@@ -232,7 +235,7 @@ export function scoreCoach(host, bridge) {
         (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디') : ''
       writeLabel(ui.scope, label)
       if (changed) choose()
-      if (wasHidden && !host.hidden && host.open) void refresh()
+      if ((wasHidden || newVersion) && !host.hidden && host.open) void refresh()
     },
     ask,
     destroy() {

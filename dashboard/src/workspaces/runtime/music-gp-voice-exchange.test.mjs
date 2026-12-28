@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { writePassage, readPassage } from '../../../../tools/alphatex/studio-web/gp-voice-exchange.mjs'
 import { maxPassageText } from '../../../../tools/alphatex/studio-web/gp-voice-data.mjs'
-import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { editPitch, setHarmonicFret, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { setMark, setPitchCurve } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
@@ -272,6 +272,75 @@ it('refuses a lost release in a receiving copy and never adds that edit to undo'
   expect(target.canUndo).toBe(false)
 })
 
+it.each(['Natural', 'Artificial', 'Pinch', 'Tap', 'Semi', 'Feedback'])(
+  'keeps the %s harmonic on just one chord tone, including its contact and sounding pitch', type => {
+    const source = guitar(':1 (7.1 3.2)'), target = guitar(':1 r')
+    const contact = type === 'Natural' ? 7 : 2.4
+    const pos = { ...at(), note: 1 }
+    source.edit(setMark(pos, 'HarmonicType', type))
+    source.edit(setHarmonicFret(pos, contact))
+    const original = bars(source)[0].voices[0].beats[0].notes[1]
+    const text = copy(source)
+    const plan = receive(text, target)
+    expect(plan.description).toContain('하모닉스')
+    const before = target.current.bytes
+    target.edit(plan.change)
+    const [other, note] = bars(target)[0].voices[0].beats[0].notes
+    expect(other.isHarmonic).toBe(false)
+    expect([note.string, note.fret, note.realValueWithoutHarmonic])
+      .toEqual([original.string, original.fret, original.realValueWithoutHarmonic])
+    expect([note.harmonicType, note.harmonicValue]).toEqual([engine.model.HarmonicType[type], contact])
+    const base = original.realValueWithoutHarmonic
+    expect(note.realValue).toBe(type === 'Natural' ? base - original.fret + 19 : base + 36)
+    expect(copy(target)).toBe(text)
+    target.undo()
+    expect(target.current.bytes).toEqual(before)
+  })
+
+it('requires the same effective open string for a natural harmonic, even with a different capo', () => {
+  const source = guitar(':1 7.1'), target = guitar(':1 r')
+  source.edit(setMark(at(), 'HarmonicType', 'Natural'))
+  const text = copy(source)
+  target.edit(retuneStaff(at(), { tuning: [63, 58, 54, 49, 44, 39], capo: 1, keep: 'pitch' }))
+  target.edit(receive(text, target).change)
+  const note = bars(target)[0].voices[0].beats[0].notes[0]
+  expect([note.fret, note.harmonicValue, note.realValue]).toEqual([7, 7, 83])
+  const mismatch = guitar(':1 r')
+  mismatch.edit(retuneStaff(at(), { tuning: [63, 58, 54, 49, 44, 39], capo: 0, keep: 'pitch' }))
+  const before = mismatch.current
+  expect(() => mismatch.edit(receive(text, mismatch).change)).toThrow()
+  expect(mismatch.current).toBe(before)
+  const piano = open('\\staff {score} \\tuning piano \\instrument 0 :1 r')
+  expect(() => receive(text, piano)).toThrow(/하모닉스/)
+  expect(piano.canUndo).toBe(false)
+})
+
+it('rejects a changed harmonic contact even if the resulting pitch is unchanged', () => {
+  const source = guitar(':1 7.1'), target = guitar(':1 r')
+  source.edit(setMark(at(), 'HarmonicType', 'Natural'))
+  const before = target.current
+  const text = copy(source)
+  for (const invalid of [null, 'Natural', { type: 'Unknown' }, { fret: -1 }, { fret: 25 },
+    { fret: '7' }, { pitch: 82 }, { pitch: '83' }, { xml: '<note/>' }]) {
+    const packet = JSON.parse(text)
+    const { marks } = packet.bars[0].beats[0].notes[0]
+    marks.HarmonicType = invalid && typeof invalid === 'object' ? { ...marks.HarmonicType, ...invalid } : invalid
+    expect(() => receive(JSON.stringify(packet), target)).toThrow()
+  }
+  const plan = receive(text, target)
+  expect(() => target.edit((...args) => {
+    const verify = plan.change(...args)
+    return next => {
+      const note = next.score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]
+      note.harmonicValue = 6.5
+      expect(note.realValue).toBe(83)
+      verify(next)
+    }
+  })).toThrow(/편집을 취소/)
+  expect(target.current).toBe(before)
+  expect(target.canUndo).toBe(false)
+})
+
 it('refuses forged input, split links and unsupported playing techniques without touching history', () => {
   const source = guitar(':1 0.1')
   const text = copy(source)
@@ -311,7 +380,7 @@ it('refuses forged input, split links and unsupported playing techniques without
   for (const raw of ['<Score/>', '{}', 'null', text.slice(0, -1), text + ' '.repeat(maxPassageText)])
     expect(() => receive(raw, target)).toThrow()
   source.edit(setMark(at(), 'HarmonicType', 'Natural'))
-  expect(() => copy(source)).toThrow()
+  expect(() => copy(source)).toThrow(/하모닉스 위치/)
   expect(target.current).toBe(before)
   expect(target.canUndo).toBe(false)
 })

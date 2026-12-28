@@ -74,12 +74,18 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
 
   function update({ position, project, busy, visible }) {
     const changed = current !== archive.current
+    const sourceId = project?.id ?? localId
     if (changed || pos !== position) samples.stop()
     pos = position
     coach?.update({ visible, project, current: archive.current, pos, busy, dirty: archive.dirty,
       performance: () => passagePerformance(archive, position) })
     if (!visible) {
-      if (open) { samples.stop(); panel.update(null) }
+      const switched = state && state.song.id !== sourceId
+      if (open || switched) {
+        samples.stop()
+        panel.update(null, sourceId)
+        if (switched) state = undefined
+      }
       open = false
       return
     }
@@ -95,7 +101,7 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
       const span = selectedBars(pos)
       const sections = harmonySpans(choices, music.bars)
       const selection = music.state(pos, sections)
-      state = { ...selection, busy, song: { ...selection.song, id: project?.id ?? localId },
+      state = { ...selection, busy, song: { ...selection.song, id: sourceId },
         mixedSelection: mixed.some(bar => bar > span.first && bar <= span.last + 1) }
       panel.update(state)
       const percussion = current.score.tracks[pos.track].staves[pos.staff].isPercussion
@@ -104,7 +110,7 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
         : percussion ? '음계와 지판은 음높이가 있는 보표에서 열립니다.'
           : '음계와 코드는 Studio 사본에 저장됩니다. 내려받은 GP에는 포함되지 않습니다.'
     } catch (error) {
-      panel.update(null)
+      panel.update(null, sourceId)
       heading.classList.add('is-error')
       heading.textContent = error.message
     }

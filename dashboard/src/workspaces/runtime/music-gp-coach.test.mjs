@@ -342,6 +342,27 @@ it('does not reuse the original grant or a late permission read when saving a GP
   })))
 })
 
+it('detaches a roster read on save and ignores its late result on the same project', async () => {
+  const { coach, field, update, question, list } = setup()
+  const pending = Promise.withResolvers()
+  list.mockReturnValueOnce(pending.promise)
+  update()
+  coach.ask('직접 적은 질문')
+  await vi.waitFor(() => expect(list).toHaveBeenCalledWith(original.id, 0, expect.anything()))
+  const previous = list.mock.calls[0][2]
+  list.mockResolvedValueOnce({ items: ['current'], next_offset: null })
+  update({ project: { ...original, revision: 'r2' } })
+  expect(previous.aborted).toBe(true)
+  await vi.waitFor(() => expect(field('keeper').value).toBe('current'))
+  pending.resolve({ items: ['obsolete'], next_offset: null })
+  await pending.promise
+  await Promise.resolve()
+  expect([...field('keeper').options].map(option => option.value)).toEqual(['current'])
+  expect(field('input').value).toBe('직접 적은 질문')
+  expect(field('send').disabled).toBe(false)
+  expect(question).not.toHaveBeenCalled()
+})
+
 it('hides late replies on a revision change and checks the current grant and save before dispatch', async () => {
   const { coach, field, update, submit, question, grants, command, receive, ready } = setup()
   const pending = Promise.withResolvers()

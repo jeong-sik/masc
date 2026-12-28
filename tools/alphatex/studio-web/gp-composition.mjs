@@ -151,7 +151,7 @@ function project(current) {
     return { state, ahead, beat }
   }
 
-  function insert(pos, { pitch, tick, string }) {
+  function insert(pos, { pitch, tick, string }, { advance = false } = {}) {
     const { state, ahead, beat } = cursor(pos, [])
     if (!state.writable) throw new Error('음높이가 있는 악기를 고르세요.')
     const next = tick === state.nextTick
@@ -164,10 +164,12 @@ function project(current) {
     const offset = next ? 0 : tick - bars[pos.bar].tick
     if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error('길이가 있는 본음을 선택하세요.')
     const input = inputFor(state, pitch, string, tick, duration)
-    const edit = putPitch(current, target, input)
-    const move = { ...target, ...edit.move, ...(input.string !== undefined && { inputString: input.string }) }
+    const edit = putPitch(current, target, input, { advance })
+    const written = { ...target, ...edit.move }
+    const destination = edit.next ? { ...edit.next, track: target.track, staff: target.staff, voice: target.voice } : written
+    const move = { ...destination, ...(input.string !== undefined && { inputString: input.string }) }
     return {
-      archiveId, revision, pitch, tick, move,
+      archiveId, revision, pitch, tick, move, atEnd: advance && !edit.next,
       change(draft, original) {
         // Lead-in audition uses a separate archive of these same bytes.
         if (original !== score && !sameGpXml(draft.doc, tree.doc))
@@ -175,7 +177,7 @@ function project(current) {
         const verify = edit.change(draft, original)
         return reopened => {
           verify(reopened)
-          const saved = noteAt(reopened.score, move)
+          const saved = noteAt(reopened.score, written)
           if (saved.realValue !== pitch || saved.beat.displayStart !== offset || saved.beat.graceType)
             throw new Error('다시 연 악보에서 후보 음이 달라졌습니다. 입력할 박을 확인하세요.')
         }

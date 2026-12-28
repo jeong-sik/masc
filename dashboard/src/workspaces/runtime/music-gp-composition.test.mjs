@@ -148,6 +148,64 @@ it('adds a chord tone at the selected beat without overwriting a capo-relative f
   expect(heard(archive)).toEqual(heard(temporary))
 })
 
+it('checks the note where it was written while stepping past unequal lengths, a bar line and a grace', () => {
+  const archive = guitar(':8 r :4 r r :8 r r r | :4 2.1{gr} 3.1 r r r')
+  const before = archive.current.bytes.slice()
+  const enter = (where, pitch) => {
+    const score = music(archive)
+    const step = score.insert(where, { pitch, tick: score.state(where).tick, string: 1 }, { advance: true })
+    archive.edit(step.change)
+    expect(noteAt(read(archive).current.score, where).realValue).toBe(pitch)
+    return step.move
+  }
+  const second = enter(at, 65)
+  expect(second).toMatchObject({ bar: 0, beat: 1, inputString: 1 })
+  expect(music(archive).state(second).tick).toBe(q / 2)
+  const third = enter(second, 66)
+  expect(music(archive).state(third).tick).toBe(3 * q / 2)
+  const next = enter({ ...at, beat: 5 }, 64)
+  expect(next).toMatchObject({ bar: 1, anchor: 1, beat: 1 })
+  expect(noteAt(archive.current.score, next).fret).toBe(3)
+  for (let i = 0; i < 3; i++) archive.undo()
+  expect(archive.current.bytes).toEqual(before)
+})
+
+it('makes the following rest in the same edit, including when starting in a newly appended measure', () => {
+  const archive = guitar(':4 r')
+  const original = archive.current.bytes.slice()
+  for (const bar of [0, 1]) {
+    const score = music(archive)
+    const tick = bar ? score.state(at).nextTick : 0
+    const step = score.insert(at, { pitch: 66, tick, string: 1 }, { advance: true })
+    archive.edit(step.change)
+    const copy = read(archive)
+    expect(step.atEnd).toBe(false)
+    expect(step.move).toMatchObject({ bar, beat: 1, note: 0 })
+    const beats = copy.current.score.tracks[0].staves[0].bars[bar].voices[0].beats
+    expect(beats.map(beat => [beat.displayStart, beat.displayDuration, beat.isRest]))
+      .toEqual([[0, q, false], [q, q, true]])
+    expect(beats[0].notes[0].fret).toBe(2)
+    expect(copy.current.score.masterBars).toHaveLength(bar + 1)
+    archive.undo()
+    expect(archive.current.bytes).toEqual(original)
+  }
+})
+
+it('stops on the last full beat and reserves the tail of an irregular rest for the next input', () => {
+  const full = guitar(':1 r')
+  const step = music(full).insert(at, { pitch: 65, tick: 0, string: 1 }, { advance: true })
+  full.edit(step.change)
+  expect(step.atEnd).toBe(true)
+  expect(music(full).bars).toHaveLength(1)
+  expect(noteAt(full.current.score, step.move).fret).toBe(1)
+  const piano = open('\\track "Keys" \\staff{score} \\tuning piano \\instrument 0 \\ts 5 8 :1 r')
+  const plan = music(piano).insert(at, { pitch: 48, tick: 0 }, { advance: true })
+  piano.edit(plan.change)
+  expect(plan.move.beat).toBe(1)
+  expect(music(piano).state(plan.move).tick).toBe(2 * q)
+  expect(heard(read(piano))).toEqual([[0, 48]])
+})
+
 it('adds a measure and note in one edit on the selected voice and keeps every staff aligned', () => {
   const archive = guitar(String.raw`\ts 1 8 :8 0.6 \track "Second" \instrument 25 :8 0.1`)
   archive.edit(editBeat(at, 'voice', { duration: 'Eighth' }))

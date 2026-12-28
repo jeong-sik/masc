@@ -1,7 +1,6 @@
 import { writtenCapacity } from './gp-capacity.mjs'
-import { entrySlot, followingRest } from './gp-entry-edit.mjs'
+import { entrySlot, followingEntry } from './gp-entry-edit.mjs'
 import { addPitches } from './gp-pitches.mjs'
-import { editBeat } from './gp-rhythm.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
 import { sameNote } from './gp-voice-assist-check.mjs'
@@ -102,17 +101,6 @@ function chordInputs(current, pos, staff, slot, notes) {
   return entries.map(entry => ({ ...entry, ...fingers.get(entry.pitch) }))
 }
 
-function advance(current, pos, slot, meter) {
-  const { bar, beat } = pos
-  if (slot.hasTail) return { bar, beat: beat + 1 }
-  const next = slot.bar.voices[pos.voice]?.beats.find(b => b.index > beat && !b.graceType)
-  if (next) return { bar, beat: next.index }
-  const following = slot.bar.staff.bars[bar + 1]
-  if (following) return { bar: bar + 1, beat: following.voices[pos.voice]?.beats.find(b => !b.graceType)?.index ?? 0 }
-  const rest = followingRest(current, pos, slot, meter)
-  return rest && { bar, beat: beat + 1, insert: editBeat(pos, 'insert', rest) }
-}
-
 // The incoming velocities belong to audition. All heads inherit the
 // written beat's dynamics, duration and timing in the same archive edit.
 export function putInstrumentChord(current, position, notes) {
@@ -134,7 +122,7 @@ export function putInstrumentChord(current, position, notes) {
   const write = addPitches(pos, inputs)
   const pickup = slot.bar.masterBar.isAnacrusis ? slot.bar.masterBar.calculateDuration() : 0
   const count = slot.beat?.notes.length ?? 0
-  const next = advance(current, pos, slot, meter)
+  const next = followingEntry(current, pos, slot, meter)
   const move = next ? { ...pos, bar: next.bar, beat: next.beat, note: 0 } : { ...pos, note: count }
   if (inputs[0].string !== undefined) move.inputString = inputs[0].string
   return {

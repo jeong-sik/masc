@@ -72,7 +72,7 @@ export function entrySlot(current, pos) {
     const previous = score.tracks[pos.track].staves[pos.staff].bars.at(-1).voices[pos.voice]?.beats.at(-1)
     const from = { ...pos, bar: pos.bar - 1, beat: previous?.index ?? 0 }
     const value = emptyValue(current, from)
-    return { append, duration: ticks(value), prepare: [editBeat(pos, 'insert', value)] }
+    return { append, inserted: value, duration: ticks(value), prepare: [editBeat(pos, 'insert', value)] }
   }
   const { bar, pulse } = gpPlace(tree, score, pos)
   const beat = bar.voices[pos.voice]?.beats[pos.beat]
@@ -108,18 +108,34 @@ export function entrySlot(current, pos) {
 
 // A missing voice consumes its first figure in this same transaction.
 // Subtract that figure before fitting the following rest to the meter.
-export function followingRest(current, pos, slot, meter) {
-  if (slot.beat?.isFullBarRest || meter.status !== 'under' && meter.status !== 'free') return null
+function followingRest(current, pos, slot, meter) {
+  if (slot.beat?.isFullBarRest || !slot.append && meter.status !== 'under' && meter.status !== 'free') return null
   const rhythm = slot.inserted ?? rhythmAt(current, pos)
   if (meter.status === 'free') return rhythm
-  const room = meter.remaining - (slot.inserted ? length(rhythm) : 0)
+  const room = (slot.append ? meter.capacity : meter.remaining) - (slot.inserted ? length(rhythm) : 0)
   return room > 0 ? fit(rhythm, room) : null
+}
+
+// The device panel and the fretboard both step in written order. Newly
+// appended bars inherit the preceding time signature but have no used beats.
+export function followingEntry(current, pos, slot, meter) {
+  const { bar, beat } = pos
+  if (slot.hasTail) return { bar, beat: beat + 1 }
+  if (!slot.append) {
+    const next = slot.bar.voices[pos.voice]?.beats.find(b => b.index > beat && !b.graceType)
+    if (next) return { bar, beat: next.index }
+    const following = slot.bar.staff.bars[bar + 1]
+    if (following) return { bar: bar + 1, beat: following.voices[pos.voice]?.beats.find(b => !b.graceType)?.index ?? 0 }
+  }
+  const rest = followingRest(current, pos, slot, meter)
+  return rest && { bar, beat: beat + 1, insert: editBeat(pos, 'insert', rest) }
 }
 
 // The reader supplies a synthetic beat for an absent voice. Materialize its
 // rhythm and the note on the same XML draft, so neither can survive alone.
-export function putPitch(current, pos, input, replace = false) {
-  const { bar, beat, prepare, append } = entrySlot(current, pos)
+export function putPitch(current, pos, input, { replace = false, advance = false } = {}) {
+  const slot = entrySlot(current, pos)
+  const { bar, beat, prepare, append } = slot
   if (!append) writable(bar)
   const { string, fret } = input
   const index = string === undefined ? -1 : onString(beat, string)
@@ -128,15 +144,28 @@ export function putPitch(current, pos, input, replace = false) {
   if (note && note.fret === fret) return null
   const where = { ...pos, note: note ? index : (beat?.notes.length ?? 0) }
   const write = editPitch(where, note ? 'move' : 'add', input)
+  let next
+  if (advance) {
+    const meter = writtenCapacity(current.score, append ? { ...pos, bar: pos.bar - 1 } : pos)
+    if (meter.status === 'invalid' || !append && meter.status === 'over') throw new Error(meter.reason)
+    next = followingEntry(current, pos, slot, meter)
+  }
   return {
     move: { note: where.note },
+    next: next ? { bar: next.bar, beat: next.beat, anchor: next.bar, note: 0 } : null,
     change(draft, original) {
       const verifyMeasure = append ? editMeasure(pos.bar - 1, 'insert')(draft, original) : null
       for (const step of prepare) step(draft, original)
       const verifyPitch = write(draft, original)
+      next?.insert?.(draft, original)
       return reopened => {
         verifyMeasure?.(reopened)
         verifyPitch(reopened)
+        if (next?.insert || slot.hasTail) {
+          const after = reopened.score.tracks[pos.track].staves[pos.staff].bars[pos.bar].voices[pos.voice].beats
+          if (!after[pos.beat + 1]?.isRest || ['invalid', 'over'].includes(writtenCapacity(reopened.score, pos).status))
+            throw new Error('다음 박의 쉼표와 마디 길이를 확인할 수 없어 입력을 취소했습니다.')
+        }
         if (beat?.isFullBarRest) {
           const meter = writtenCapacity(reopened.score, pos)
           if (meter.status === 'invalid' || meter.used !== meter.capacity)
@@ -152,7 +181,7 @@ export function putFret(current, pos, string, fret) {
   if (!instrument) throw new Error('프렛을 입력하려면 줄이 있는 악기를 고르세요.')
   integer(fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
   integer(pos.bar, 0, current.score.masterBars.length - 1, '마디')
-  return putPitch(current, pos, { string, fret }, true)
+  return putPitch(current, pos, { string, fret }, { replace: true })
 }
 
 function insert(current, pos, automatic) {

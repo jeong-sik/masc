@@ -50,10 +50,11 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
     preview(note) {
       listen(() => writtenNote(current, pos, note, state, archive), pitchName(note.pitch) + ' 미리 듣는 중')
     },
-    insert(note) {
+    insert(note, options) {
       try {
-        const plan = music.insert(pos, note)
-        apply(plan.change, plan.move)
+        const plan = music.insert(pos, note, options)
+        const accepted = apply(plan.change, plan.move)
+        if (accepted && plan.atEnd) report('마지막 박에 입력했습니다. 이어 쓰려면 박이나 마디를 추가하세요.')
       } catch (error) { fail(error) }
     },
     setSection: choice => setHarmony(selectedBars(pos), choice),

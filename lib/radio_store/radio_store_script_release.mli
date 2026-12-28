@@ -22,6 +22,19 @@ val material :
 (** Check the current script and independent review with any new
     curators. [Ready] carries the selection with its current deadline. *)
 
+type publication = {
+  headline : string;
+  deadline : int option;
+  permission : Radio_news_laws.publication;
+}
+
+val publication :
+  Radio_store_database.t -> Radio_store_clock.context -> feeds:Radio_store_story.feeds ->
+  Radio_store_copy.story -> (publication, string) result
+(** Resolve the submitted edition, current feed credit and deadline
+    inside the same station view. Only [May_read] permits using the
+    headline. A private revision keeps its original creation time. *)
+
 val enqueue :
   approval -> Radio_store_clock.context ->
   feeds:Radio_store_story.feeds -> desk:Radio_store_script_review.desk -> recording ->

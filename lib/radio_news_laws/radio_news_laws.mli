@@ -165,3 +165,10 @@ val reading_for : bool -> bool -> bool -> reading
 val current_notice : bool -> bool -> bool
 
 val as_aired : string list -> int -> bool -> bool -> bool -> credit -> bool
+
+type publication =
+| Retired_copy
+| Not_yet_published
+| May_read
+
+val for_script : bool -> bool -> state -> publication

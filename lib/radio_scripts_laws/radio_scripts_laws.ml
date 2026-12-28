@@ -513,5 +513,6 @@ let conversation_for asks = function
 
 let release s verdict readable explained_now independent_song =
   (&&)
-    ((&&) ((&&) ((&&) (to_record s) (accepts verdict)) readable) explained_now)
+    ((&&) ((&&) ((&&) (to_record s) (accepts verdict)) readable)
+      explained_now)
     independent_song

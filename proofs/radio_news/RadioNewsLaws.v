@@ -898,3 +898,31 @@ Theorem a_correction_retires_the_words_that_were_heard :
   forall names now whole checked original,
     as_aired names now whole checked true original = false.
 Proof. intros. unfold as_aired. apply andb_false_r. Qed.
+
+(** A stored credit can remain on an expired or dismissed edition.
+    Only the effective state grants permission to read the copy. *)
+Inductive publication :=
+| Retired_copy
+| Not_yet_published
+| May_read.
+
+Definition for_script (same published : bool) (effective : state) : publication :=
+  if same && undecided effective then
+    if published then May_read else Not_yet_published
+  else Retired_copy.
+
+Theorem a_reading_requires_its_published_edition : forall same published effective,
+    for_script same published effective = May_read <->
+    same = true /\ published = true /\ undecided effective = true.
+Proof.
+  intros same published effective. unfold for_script.
+  destruct same, published, (undecided effective); simpl; intuition congruence.
+Qed.
+
+Theorem a_credit_cannot_reopen_a_closed_edition : forall same published effective,
+    undecided effective = false -> for_script same published effective = Retired_copy.
+Proof. intros same published effective H. unfold for_script. rewrite H, andb_false_r. reflexivity. Qed.
+
+Theorem an_unpublished_story_can_still_wait : forall s,
+    undecided s = true -> for_script true false s = Not_yet_published.
+Proof. intros s H. unfold for_script. rewrite H. reflexivity. Qed.

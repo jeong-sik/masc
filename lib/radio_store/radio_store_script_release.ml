@@ -54,18 +54,40 @@ let thread writer copy =
   | Stay_in id -> Ok (Some id)
   | Start_thread -> Result.map Option.some (Database.fresh_id writer)
 
-let title db ~at ~feeds (story : Copy.story) =
-  match story.origin with
-  | Private _ -> Ok story.title
-  | Of_the_desk { id; _ } ->
-    let* found = Story.find db id in
-    match found with
-    | None -> Error "The approved story is no longer at the desk"
-    | Some item ->
-      let item = Story.now ~at ~feeds item in
-      match item.source with
-      | None -> Ok story.title
-      | Some source -> Ok source.credit.cr_publisher
+type publication = {
+  headline : string;
+  deadline : int option;
+  permission : Radio_news_laws.publication;
+}
+
+let publication db (ctx : Clock.context) ~feeds (story : Copy.story) =
+  let module News = Radio_news_laws in
+  let* now = Instant.exact "bulletin clock" ctx.at in
+  let channel = ctx.place.channel.id in
+  let retired = { headline = story.title; deadline = None; permission = News.Retired_copy } in
+  if not (String.equal story.channel channel) then Ok retired
+  else
+    match story.origin with
+    | Private { created_at } ->
+      let* first = Instant.exact "original bulletin" created_at in
+      let deadline = News.deadline Story.lasts story.kind None first in
+      let permission = News.for_script (not (News.over now deadline)) (first <= now) News.Pending in
+      Ok { headline = story.title; deadline; permission }
+    | Of_the_desk { id; edition } ->
+      let* found = Story.find db id in
+      match found with
+      | None -> Ok retired
+      | Some row ->
+        let* reviewed = Story.edition row in
+        let item = Story.now ~at:ctx.at ~feeds row in
+        let same = String.equal item.channel channel && item.kind = story.kind &&
+                   String.equal item.author story.author && String.equal item.title story.title &&
+                   Option.equal String.equal reviewed edition in
+        let headline, published = match item.source with
+          | None -> item.title, Option.is_none row.source
+          | Some source -> source.credit.cr_publisher, source.published_at <= ctx.at in
+        let permission = News.for_script same published item.state in
+        Ok { headline; deadline = Option.map Instant.parts (Story.deadline item); permission }
 
 let description db (ctx : Clock.context) ~feeds ~name = function
   | Copy.Presents _ -> Ok (Radio_panel_laws.Voice, false, ctx.place.channel.name)
@@ -75,8 +97,11 @@ let description db (ctx : Clock.context) ~feeds ~name = function
       | Bulletin -> Ok Radio_panel_laws.Voice
       | Spot -> Ok Radio_panel_laws.Spot
       | Pitch | Schedule_note -> Error "This newsroom item cannot go on air" in
-    let+ headline = title db ~at:ctx.at ~feeds story in
-    sort, false, headline
+    let* item = publication db ctx ~feeds story in
+    match item.permission with
+    | May_read -> Ok (sort, false, item.headline)
+    | Not_yet_published -> Error "The approved edition has not been published"
+    | Retired_copy -> Error "The approved edition is no longer available"
 
 let line (approval : approval) (ctx : Clock.context) ~feeds (audio : recording) =
   let kept = approval.kept in

@@ -408,12 +408,10 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
         ; ru_ownership = ownership
         ; ru_keepalive_running = unreadable.keepalive_running
         ; ru_message = Keeper_roster_row.unreadable_message unreadable
-        ; ru_persisted_sandbox_profile = Option.map sandbox_profile_of_meta persisted
+        ; ru_persisted_sandbox_profile =
+            Option.bind persisted Keeper_roster_row.persisted_sandbox_profile
         ; ru_persisted_activation_mode =
-            Option.map
-              (fun (meta : Keeper_meta_contract.keeper_meta) ->
-                Keeper_activation_mode.to_string meta.activation_mode)
-              persisted
+            Option.bind persisted Keeper_roster_row.persisted_activation_mode
         ; ru_portrait = portrait
         ; ru_candle_balance_milli = balance
         ; ru_candle_account_revision = revision

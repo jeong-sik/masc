@@ -115,15 +115,26 @@ type unreadable_cause =
   | Trace_changed
   | Cause_withheld
 
-(** A listed Keeper whose effective metadata could not be read. [persisted]
-    is the stored metadata when that part was readable. *)
+(** The snapshot records identity and times. Configuration can only come
+    from a parsed declaration of that same Keeper. An incomplete profile
+    may still name one of the two settings. *)
+type persisted
+
+val persisted_of_snapshot :
+  ?declaration:Keeper_types_profile.keeper_profile_defaults ->
+  Keeper_meta_contract.keeper_meta -> persisted
+
+val persisted_sandbox_profile : persisted -> string option
+val persisted_activation_mode : persisted -> string option
+
+(** A listed Keeper whose effective metadata could not be read. *)
 type unreadable = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
   keepalive_running : bool;
   cause : unreadable_cause;
   group : Keeper_declared_roster.group;
-  persisted : Keeper_meta_contract.keeper_meta option;
+  persisted : persisted option;
 }
 
 type row =

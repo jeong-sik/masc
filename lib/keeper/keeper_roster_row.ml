@@ -80,13 +80,45 @@ type unreadable_cause =
   | Trace_changed
   | Cause_withheld
 
+(* A decoded snapshot has placeholders for TOML fields. Do not retain
+   those placeholders in an error row, even when its identity is readable. *)
+type persisted = {
+  stored_name : string;
+  stored_trace_id : Keeper_id.Trace_id.t;
+  stored_created_at : string;
+  stored_updated_at : string;
+  declared_sandbox : Keeper_types_profile.sandbox_profile option;
+  declared_activation : Keeper_activation_mode.t option;
+}
+
+let persisted_of_snapshot ?declaration (meta : Keeper_meta_contract.keeper_meta) =
+  let declared_sandbox, declared_activation =
+    match declaration with
+    | None -> None, None
+    | Some (profile : Keeper_types_profile.keeper_profile_defaults) ->
+      profile.sandbox_profile, profile.activation_mode
+  in
+  { stored_name = meta.name
+  ; stored_trace_id = meta.runtime.trace_id
+  ; stored_created_at = meta.created_at
+  ; stored_updated_at = meta.updated_at
+  ; declared_sandbox
+  ; declared_activation
+  }
+
+let persisted_sandbox_profile meta =
+  Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string meta.declared_sandbox
+
+let persisted_activation_mode meta =
+  Option.map Keeper_activation_mode.to_string meta.declared_activation
+
 type unreadable = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
   keepalive_running : bool;
   cause : unreadable_cause;
   group : Keeper_declared_roster.group;
-  persisted : Keeper_meta_contract.keeper_meta option;
+  persisted : persisted option;
 }
 
 type row =
@@ -206,20 +238,17 @@ let named_page_for_reader ~reads (page : named_body page) =
   let rows = List.map (row_for_reader ~reads) page.body.rows in
   { page with body = { page.body with rows } }
 
-let brief_meta_to_json (meta : Keeper_meta_contract.keeper_meta) =
+let brief_meta_to_json ~name ~trace_id ~created_at ~updated_at ~sandbox_profile =
   `Assoc
-    [ "name", `String meta.name
-    ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-    ; "created_at", `String meta.created_at
-    ; "updated_at", `String meta.updated_at
+    [ "name", `String name
+    ; "trace_id", `String (Keeper_id.Trace_id.to_string trace_id)
+    ; "created_at", `String created_at
+    ; "updated_at", `String updated_at
       (* The sandbox the keeper is declared to run in. On the roster because
          that is where an operator compares keepers: reading it one keeper at
          a time means opening a detail pane per row, and the question is
          almost always about the fleet rather than about one of them. *)
-    ; ( "sandbox_profile"
-      , `String
-          (Keeper_types_profile_sandbox.sandbox_profile_to_string
-             meta.sandbox_profile) )
+    ; "sandbox_profile", Json_encode.string_opt sandbox_profile
     ]
 
 (* [release_at] is when the walk releases. It can differ from a time a
@@ -291,7 +320,10 @@ let ready_fields (ready : ready) =
   [ "runtime_class", `String ready.runtime_class
   ; "name", `String (Keeper_id.Keeper_name.to_string ready.name)
   ; "group", Json_encode.string_opt ready.group
-  ; "meta", brief_meta_to_json meta
+  ; ( "meta"
+    , brief_meta_to_json ~name:meta.name ~trace_id:meta.runtime.trace_id
+        ~created_at:meta.created_at ~updated_at:meta.updated_at
+        ~sandbox_profile:(Some (Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile)) )
   ; "status", `String ready.status
   ; "phase", `String ready.phase
   ; "health", `String ready.health
@@ -343,10 +375,13 @@ let unreadable_fields (unreadable : unreadable) =
   let persisted_fields =
     match unreadable.persisted with
     | Some meta ->
-      [ "meta", brief_meta_to_json meta
-      ; "created_at", `String meta.created_at
-      ; "updated_at", `String meta.updated_at
-      ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
+      [ ( "meta"
+        , brief_meta_to_json ~name:meta.stored_name ~trace_id:meta.stored_trace_id
+            ~created_at:meta.stored_created_at ~updated_at:meta.stored_updated_at
+            ~sandbox_profile:(persisted_sandbox_profile meta) )
+      ; "created_at", `String meta.stored_created_at
+      ; "updated_at", `String meta.stored_updated_at
+      ; "activation_mode", Json_encode.string_opt (persisted_activation_mode meta)
       ]
     | None -> [ "meta", `Null; "created_at", `Null; "updated_at", `Null ]
   in

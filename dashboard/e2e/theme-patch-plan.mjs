@@ -119,7 +119,8 @@ async function measure(page, action, name, capture) {
         node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
     }
     const touch = document.querySelector('.ap-shell').dataset.mobile === 'true'
-    const ports = Array.from(body.querySelectorAll('.pb-plan-diff code span'))
+    const fields = Array.from(body.querySelectorAll('.pb-plan-trial select'))
+    const ports = Array.from(body.querySelectorAll('.pb-plan-diff code span')).filter(port => port.getClientRects().length)
     const wrapped = ports.filter(port => {
       const range = document.createRange()
       range.selectNodeContents(port)
@@ -134,6 +135,13 @@ async function measure(page, action, name, capture) {
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
         addresses: ports.length, wrappedAddresses: wrapped.length,
+        ...(fields.length && {
+          scrollTop: content.scrollTop, fields: fields.map(field => {
+            const { top, height, bottom } = field.getBoundingClientRect()
+            const area = content.getBoundingClientRect()
+            return { height, visible: top >= area.top && bottom <= area.bottom && reachable(field) }
+          }),
+        }),
         close: reachable(body.querySelector('header button')),
         controls: Array.from(body.querySelectorAll('footer button')).every(reachable),
       }),
@@ -148,6 +156,13 @@ async function measure(page, action, name, capture) {
     assert.ok(result.close && result.controls)
   }
   if (result.touchTarget !== null) assert.ok(result.actionHeight >= result.touchTarget)
+  if (result.fields) {
+    assert.equal(result.scrollTop, 0)
+    for (const field of result.fields) {
+      assert.ok(field.visible)
+      if (result.touchTarget !== null) assert.ok(field.height >= result.touchTarget)
+    }
+  }
 }
 
 export async function checkPatchPlan({ page, origin, mobile, capture }) {
@@ -263,7 +278,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const unwanted = sheet.getByRole('checkbox', { name: /moon/ })
   assert(await unwanted.isChecked())
   await shot('sources', inspect)
-  await sheet.getByText(/선택한 변경에 인용되지/).click()
+  await sheet.getByText(/인용 안 된 원문/).click()
   await sheet.getByText(weekly, { exact: false }).waitFor()
   const reuse = button('수정 요청에 담기')
   await reuse.scrollIntoViewIfNeeded()
@@ -276,20 +291,36 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await openChoices.click()
   await unwanted.uncheck()
   assert(!await unwanted.isChecked())
+  const prepare = button('사건 시험')
+  await shot('selected', prepare)
+  await prepare.click()
   const source = sheet.getByLabel('시험할 사건')
+  const trial = button('시험하기')
+  assert(await trial.isDisabled())
   await source.selectOption(extra.fromJack)
-  const trial = button('사건 시험')
-  await source.scrollIntoViewIfNeeded()
-  await shot('selected', trial)
+  const fields = sheet.getByRole('region', { name: '가상 사건', exact: true })
+  await fields.getByLabel('행위자').waitFor()
+  await fields.getByLabel('연결된 Goal').waitFor()
+  await shot('event', trial)
+  if (mobile) {
+    const normal = page.viewportSize()
+    await page.setViewportSize({ width: 320, height: 568 })
+    await shot('event-short', trial)
+    await page.setViewportSize(normal)
+  }
+  assert.equal(reviews.length, 0)
   await trial.click()
   const result = sheet.getByRole('region', { name: '가상 사건 결과' })
   await result.waitFor()
   assert.equal(await result.locator('li').count(), 0)
   assert.equal(saves.length, 0)
   await shot('stopped', apply)
-  await button('다시 선택').click()
-  assert(!await unwanted.isChecked())
+  await button('다른 사건').click()
+  assert.equal(await source.inputValue(), extra.fromJack)
+  assert.equal(await apply.count(), 0)
   await source.selectOption(second.fromJack)
+  await shot('event-next', trial)
+  assert.equal(reviews.length, 1)
   await trial.click()
   await result.locator('li').getByText(/mist/).waitFor()
   assert.equal(await result.locator('li').count(), 1)

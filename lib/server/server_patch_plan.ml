@@ -9,6 +9,13 @@ module Tool = Runtime_official_client_tool
 
 open Result.Syntax
 
+type catalog = {
+  index : Yojson.Safe.t;
+  schedules : (string * string option) list;
+  finished_goals : FC.module_addr list;
+  at : FC.module_addr -> Inputs.jacks option;
+}
+
 type proposal = {
   draft : Toml.patch_doc;
   changes : Changes.t;
@@ -17,7 +24,7 @@ type proposal = {
   evidence : Sources.t;
 }
 
-type answer = Proposed of { proposal : proposal; note : string option } | Replied of string
+type answer = Proposed of { proposal : proposal; note : string option; catalog : catalog } | Replied of string
 
 type exchange = { request : string; answer : string }
 
@@ -36,13 +43,6 @@ let start original = {original; preview = None; history = []}
 let working edit = match edit.preview with
   | None -> edit.original
   | Some previous -> previous.checked
-
-type catalog = {
-  index : Yojson.Safe.t;
-  schedules : (string * string option) list;
-  finished_goals : FC.module_addr list;
-  at : FC.module_addr -> Inputs.jacks option;
-}
 
 (* The model only edits ordinary routes. A connector reply, tool judgement
    or owner mention needs its own editor and an explicit choice of policy. *)
@@ -96,8 +96,7 @@ let rec check_gate catalog (gate : Signal.gate_condition) =
   | Gate_all gates ->
       List.fold_left (fun acc g -> Result.bind acc (fun () -> check_gate catalog g)) (Ok ()) gates
 
-let require_source catalog (from : FC.out_jack) =
-  let* source = require_module catalog from.owner in
+let require_produced catalog (from : FC.out_jack) (source : Inputs.jacks) =
   let is_source (o : Offered.out_jack_view) = FC.equal_out_port o.jack.port from.port && o.produced in
   if List.exists (FC.equal_module_addr from.owner) catalog.finished_goals then
     Error "A finished goal cannot emit a new change until reopened."
@@ -105,10 +104,18 @@ let require_source catalog (from : FC.out_jack) =
     Error ("Unavailable or silent source: " ^ FC.out_jack_to_string from)
   else Ok ()
 
+let require_source catalog (from : FC.out_jack) =
+  let* source = require_module catalog from.owner in
+  require_produced catalog from source
+
 let offered catalog (c : Signal.cable) =
   let from = c.from_jack and target = c.to_jack in
-  let* () = require_source catalog from in
+  let* source = require_module catalog from.owner in
   let* receiver = require_module catalog target.target in
+  let* () =
+    if managed c then Error "Use the dedicated channel or tool editor for this connection."
+    else require_produced catalog from source
+  in
   let is_target (i : Inputs.in_jack_view) = FC.equal_in_port i.in_jack.port target.port in
   let quorum (Inputs.Group_quorum group) =
     FC.equal_module_addr group target.target
@@ -118,8 +125,7 @@ let offered catalog (c : Signal.cable) =
        | In_fusion_deliberate | In_addon_refresh | In_addon_act _ | In_utility_trigger
        | In_walk_run | In_connector_turn | In_connector_reply | In_tool_run -> false
   in
-  if managed c then Error "Use the dedicated channel or tool editor for this connection."
-  else if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
+  if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
     Error ("Input unavailable: " ^ FC.in_jack_to_string target)
   else
     let* () = match FC.schedule_id_of_module_addr from.owner with
@@ -231,16 +237,17 @@ let validate ?(keep_ids=false) ~read ~check (base : Toml.patch_doc) cables =
     (fun ~id -> Ok (if keep_ids then c else {c with id})), ()) changes.added in
   let* draft, _ = revise base ~add ~remove in
   let* (checked : Toml.patch_doc) = check draft in
-  Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
+  Ok (checked, Changes.between ~before:base.cables ~after:checked.cables, catalog)
 
 let review_selection ~read ~check base cables =
-  validate ~keep_ids:true ~read ~check base cables
+  let* draft, changes, _ = validate ~keep_ids:true ~read ~check base cables in
+  Ok (draft, changes)
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
   let* preview = match preview with
     | None -> Ok None
     | Some shown ->
-        let* checked, _ = validate ~read ~check original shown in
+        let* checked, _, _ = validate ~read ~check original shown in
         Ok (Some {shown; checked})
   in
   Ok {original; preview; history}
@@ -313,7 +320,7 @@ let ask ~read ~check ~turn ~plan edit =
         | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
           when not (String.equal (String.trim explanation) "") ->
             let* draft, added, removed = tool_edit ~lines active ~add ~remove in
-            let* checked, cumulative = review draft in
+            let* checked, cumulative, _ = review draft in
             (* A tool removing a provisional route must see that removal,
                under the same id that appeared in current_cables. *)
             let step = match edit.preview with
@@ -328,7 +335,7 @@ let ask ~read ~check ~turn ~plan edit =
   let* reply = turn ~prompt ~tools:[catalog; propose] in
   match !accepted with
   | Some (candidate, explanation, added, removed) ->
-      let* draft, changes = review candidate in
+      let* draft, changes, catalog = review candidate in
       let* evidence = Sources.resolve ~lines ~previous ~added ~removed changes in
       let since_previous = Option.map (fun previous ->
         Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
@@ -338,6 +345,6 @@ let ask ~read ~check ~turn ~plan edit =
         if String.equal text "" || String.equal text (String.trim explanation) then None
         else Some text
       in
-      Ok (Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note})
+      Ok (Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note; catalog})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

@@ -868,6 +868,12 @@ let () =
         station "only the author can retry and the editor can recover an unread revision" Radio_revision_cases.resubmit;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
+      "presenter submissions", [
+        case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
+          let original = using state Radio_submission_cases.first in
+          using state (Radio_submission_cases.reconnect original));
+        station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
+        station "an introduction sent back for edits must be revised" Radio_submission_cases.returned ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;

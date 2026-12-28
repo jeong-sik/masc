@@ -39,6 +39,21 @@ it('binds identical-looking bars by identity across moves, paste, deletion and h
   expect(() => map(archive)(original)).toThrow(/첫 마디/)
 })
 
+it('retains separate beat anchors on a repeated visit through insertion, removal and undo', () => {
+  const archive = editor()
+  archive.edit(setMeasure(at, { start: true }))
+  archive.edit(setMeasure({ ...at, bar: 1 }, { times: 2 }))
+  const markers = map(archive)([marks[0], { bar: 4, position: 0.25, seconds: 1 }, { bar: 4, position: 0.75, seconds: 2 }])
+  const clip = copyWritten(archive.current, 3, 3)
+  archive.edit(pasteWritten(clip, 1))
+  const moved = map(archive)(markers)
+  expect(moved.slice(1)).toMatchObject([{ bar: 6, position: 0.25 }, { bar: 6, position: 0.75 }])
+  archive.undo()
+  expect(map(archive)(moved)).toEqual(markers)
+  archive.undo()
+  expect(() => map(archive)(markers)).toThrow(/사라졌/)
+})
+
 it('holds onto one visit of a repeated measure even if the same bar number still exists', () => {
   const archive = editor()
   archive.edit(setMeasure(at, { start: true }))

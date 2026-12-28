@@ -20,11 +20,10 @@ import {
   activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace,
   currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl,
 } from '../../core/auth'
-import { randomUuid } from '../../lib/uuid'
 import { inBrowserOrder } from './browser-order'
 import type { ShellNotification } from './model'
 import { leadsWaitNotices } from './notice-lead'
-import { markShellNotificationRead } from './store'
+import { markShellNotificationRead, markWaitDisplayRead } from './store'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
@@ -33,6 +32,7 @@ import {
   readWaitNoticeData,
   waitNoticeData,
   waitNoticeTag,
+  type PageWaitDisplay,
   type WaitNoticeData,
   type WaitSource,
 } from './wait-notice'
@@ -168,8 +168,7 @@ export function recordPushCheck(epoch: number, confirmed: boolean): void {
 }
 
 /** A wait as a notice tells it. */
-export interface WaitNotification {
-  readonly source: WaitSource
+export interface WaitNotification extends PageWaitDisplay {
   /** The Inbox item's route, which names the wait. */
   readonly path: string
   readonly title: string
@@ -208,19 +207,18 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
   return inBrowserOrder(tag, scope => {
     // A native replacement by tag comes before we can retract our own
     // obsolete display. Never compete with a push outside its lock.
-    const pageNoticeId = randomUuid()
-    const displayTag = scope === 'origin' ? tag : `masc.wait.page:${pageNoticeId}`
-    return displayWait(wait, displayTag, pageNoticeId, () => stillWaits() && leadsWaitNotices())
+    const displayTag = scope === 'origin' ? tag : `masc.wait.page:${wait.pageNoticeId}`
+    return displayWait(wait, displayTag, () => stillWaits() && leadsWaitNotices())
   })
 }
 
 async function displayWait(
   wait: WaitNotification,
   tag: string,
-  pageNoticeId: string,
   stillWaits: () => boolean,
 ): Promise<boolean> {
   if (!stillWaits()) return false
+  const { pageNoticeId } = wait
   const options: WaitNotificationOptions = {
     body: wait.body,
     tag,
@@ -263,10 +261,15 @@ async function displayWait(
     pageWaitNotices.get(wait.path)?.notice.close()
     const shown = new api(wait.title, options)
     pageWaitNotices.set(wait.path, { source: wait.source, notice: shown })
+    const open = openRoute
     shown.onclick = () => {
-      globalThis.focus()
-      openRoute(wait.path)
-      shown.close()
+      try {
+        if (open !== openRoute || pageWaitNotices.get(wait.path)?.notice !== shown) return
+        globalThis.focus()
+        openWait(wait.path, pageNoticeId)
+      } finally {
+        shown.close()
+      }
     }
     shown.onclose = () => {
       if (pageWaitNotices.get(wait.path)?.notice === shown) pageWaitNotices.delete(wait.path)
@@ -306,6 +309,11 @@ export async function closeEndedWaitNotifications(
   }
 }
 
+function openWait(path: string, pageNoticeId: string | undefined): void {
+  if (pageNoticeId !== undefined) markWaitDisplayRead(path, pageNoticeId)
+  openRoute(path)
+}
+
 /** Opens the item a clicked notice names when the worker brings this window
  *  forward. Returns the way to stop listening. */
 export function listenForWorkerOpens(): () => void {
@@ -313,7 +321,7 @@ export function listenForWorkerOpens(): () => void {
   if (container === null) return () => {}
   const onMessage = (event: MessageEvent): void => {
     const message = readOpenWaitMessage(event.data)
-    if (message !== null) openRoute(message.path)
+    if (message !== null) openWait(message.path, message.pageNoticeId)
   }
   container.addEventListener('message', onMessage)
   return () => container.removeEventListener('message', onMessage)

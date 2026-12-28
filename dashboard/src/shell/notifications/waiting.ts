@@ -14,6 +14,7 @@ import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
+import { randomUuid } from '../../lib/uuid'
 import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { inboxItemPath } from '../../routes/paths'
 import type { ApprovalQueuePhase } from '../../types/gate'
@@ -158,10 +159,6 @@ export interface WaitingNotifications {
 export function watchWaitingNotifications(): WaitingNotifications {
   /** Per list, each wait last seen and the id of its notification. */
   const seen = new Map<WaitingSource, ReadonlyMap<string, string>>()
-  /** How often each item began to wait, for the panel row's id: one that
-   *  waits again gets a row of its own though the panel still holds the one
-   *  before. */
-  const waits = new Map<string, number>()
   /** Per list, the Inbox items that wait now. */
   const waitingPaths = new Map<WaitingSource, ReadonlySet<string>>()
   /** Moves on at each reset, so a close or a show still waiting on the
@@ -175,18 +172,20 @@ export function watchWaitingNotifications(): WaitingNotifications {
     const newlyWaiting = new Map<string, WaitingItem>()
     for (const wait of items) {
       const { key, seed } = wait
+      if (now.has(key)) continue
       const known = before?.get(key)
-      let id = known
-      if (id === undefined) {
-        const nth = (waits.get(seed.id) ?? 0) + 1
-        waits.set(seed.id, nth)
-        id = `${seed.id}#${nth}`
+      if (before === undefined || known !== undefined) {
+        // Priming a list creates no display. A repeated read keeps its original occurrence.
+        now.set(key, known ?? seed.id)
+        continue
       }
+      // Only the opaque display ID goes to the browser. A retry at the same
+      // address or a second tab must not acknowledge this tab's new row.
+      const pageNoticeId = randomUuid()
+      const id = `${seed.id}#${pageNoticeId}`
       now.set(key, id)
-      if (before !== undefined && known === undefined) {
-        newlyWaiting.set(id, wait)
-        arrived.push({ ...seed, id, waitSource: source })
-      }
+      newlyWaiting.set(id, wait)
+      arrived.push({ ...seed, id, wait: { source, pageNoticeId } })
     }
     seen.set(source, now)
     const waitedBefore = waitingPaths.get(source)
@@ -208,11 +207,11 @@ export function watchWaitingNotifications(): WaitingNotifications {
     for (const [, id] of ended) markShellNotificationRead(id)
     for (const item of addShellNotifications(arrived)) {
       const wait = newlyWaiting.get(item.id)
-      if (!item.read && wait !== undefined) {
+      if (!item.read && wait !== undefined && item.wait !== undefined) {
         // The same address can need a different decision, even the same
         // phase again after a judge retry. Only this occurrence can show.
         void showWaitNotification(
-          { source, path: wait.path, title: item.title, body: item.body, pushed: wait.pushed },
+          { ...item.wait, path: wait.path, title: item.title, body: item.body, pushed: wait.pushed },
           () => current === generation && seen.get(source)?.get(wait.key) === item.id,
         )
       }
@@ -269,7 +268,6 @@ export function watchWaitingNotifications(): WaitingNotifications {
       generation += 1
       forgetInstallations()
       seen.clear()
-      waits.clear()
       waitingPaths.clear()
     },
     stop: () => {

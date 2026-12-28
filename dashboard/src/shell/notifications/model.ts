@@ -10,7 +10,7 @@
  */
 
 import type { BilingualCopy } from '../../lib/copy'
-import type { WaitSource } from './wait-notice'
+import type { PageWaitDisplay } from './wait-notice'
 
 export type ShellNotificationKind = 'board' | 'task' | 'ask' | 'approval' | 'schedule' | 'runtime'
 
@@ -32,8 +32,8 @@ export interface ShellNotificationSeed {
   /** Stable across refreshes; re-observing the same event must not add a row. */
   readonly id: string
   readonly kind: ShellNotificationKind
-  /** Keeper and installation questions share one filter but have different readers. */
-  readonly waitSource?: WaitSource
+  /** One notice in this tab. A new wait may share the same Inbox address. */
+  readonly wait?: PageWaitDisplay
   /** Keep the person's words as given. Only the dashboard's own words vary. */
   readonly title: string | BilingualCopy
   readonly body: string | BilingualCopy

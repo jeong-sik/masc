@@ -27,7 +27,7 @@ import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
 import { listenForWorkerOpens, pushPermission, setPushOpener } from './push'
 import { clickPlan } from '../../sw/push-notice'
-import { waitNoticeTag } from './wait-notice'
+import { readWaitNoticeData, waitNoticeTag } from './wait-notice'
 import { shellNotifications } from './store'
 import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
 
@@ -331,11 +331,12 @@ describe('what began to wait for a person', () => {
       const first: unknown = worker.shown[0]?.options.data
       readGate()
       await settle()
-      readGate(gate('again', 'human_required'), gate('other', 'queued'))
+      readGate(gate('again', 'human_required'), gate('other', 'queued'), gate('other', 'queued'))
       await settle()
-      const current: unknown = worker.shown.slice(1).find(row => row.options.tag === waitNoticeTag(path))?.options.data
+      const display = worker.shown.slice(1).find(row => row.options.tag === waitNoticeTag(path))
+      const current = readWaitNoticeData(display?.options.data)
       expect(worker.shown).toHaveLength(3)
-      expect(current).toMatchObject({ path })
+      expect(current).toMatchObject({ path, pageNoticeId: expect.any(String) })
       expect(current).not.toEqual(first)
       const both = ['approval:gate:again:human_required', 'approval:gate:other:queued']
       expect(unread().sort()).toEqual(both)
@@ -343,6 +344,7 @@ describe('what began to wait for a person', () => {
       worker.click({ kind: 'wait', source: 'gate', path })
       worker.click({ kind: 'wait', source: 'gate', path, pageNoticeId: 'another-tab' })
       expect(open.mock.calls).toEqual([[path], [path], [path]])
+      worker.click({ ...current, path: inboxItemPath('channel_gate', 'other') })
       expect(unread().sort()).toEqual(both)
       worker.click(current)
       expect(open).toHaveBeenLastCalledWith(path)

@@ -289,9 +289,9 @@
 /* Each sheet ends where its page does. */
 .db-leaves {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: flex-start;
-  filter: drop-shadow(0 1px 1px var(--db-drop)) drop-shadow(0 8px 10px var(--db-drop));
   transition: transform var(--t-med) var(--ease-out);
 }
 
@@ -317,6 +317,9 @@
   max-height: 320px;
   overflow: hidden;
   background: var(--db-paper);
+  /* An offscreen filter can clear the corner of the board (WebKit 314999).
+     Give each sheet its own shadow, down to the end of its page. */
+  box-shadow: 0 1px 2px var(--db-drop), 0 8px 20px var(--db-drop);
 }
 
 .db-leaf > img {

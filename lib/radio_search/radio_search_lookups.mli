@@ -26,5 +26,6 @@ val run :
   collect:(Radio_store.Notes.t -> now:float -> Radio_store.Cards.song -> outcome) ->
   report:(string -> unit) -> (unit, string) result
 (** Run until cancelled. [collect] returns the earliest expiry of
-    the answers it used. Errors in a single answer must be returned
+    the answers it used. Retry a failure or a reply that has already
+    expired one minute after collection finishes. Errors must be returned
     as outcomes. Keep cancellation visible to the switch owner. *)

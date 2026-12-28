@@ -1,6 +1,8 @@
 
 val negb : bool -> bool
 
+
+
 module Nat :
  sig
  end
@@ -38,3 +40,5 @@ type pause =
 val due : int -> pause option -> bool
 
 val progress : bool -> int -> pause option -> activity
+
+val settle : int -> int -> int option -> pause

@@ -77,13 +77,15 @@ type outcome =
 
 let retry = 60.
 
-let finish t ~now ~report song result =
+let finish t ~finished ~report song result =
+  let* completed = Instant.exact "song notes completion" finished in
+  let+ retry_at = Instant.exact "song notes retry" (finished +. retry) in
   let pause = match result with
     | Valid_until expiry ->
       (match Instant.exact "song notes expiry" expiry with
-       | Ok at when expiry > now -> Laws.Cached at
-       | Ok _ | Error _ -> report "Invalid lifetime for song notes"; Invalid)
-    | Unanswered reason -> report reason; Laws.Retry (Instant.parts (now +. retry))
+       | Ok at -> Laws.settle completed retry_at (Some at)
+       | Error reason -> report reason; Laws.Invalid)
+    | Unanswered reason -> report reason; Laws.settle completed retry_at None
     | Malformed reason -> report reason; Laws.Invalid in
   Atomic.set t.held (Previous.add song pause (Atomic.get t.held))
 
@@ -101,8 +103,11 @@ let run t db ~clock ~now ~collect ~report =
      | Error reason -> report reason; Eio.Time.sleep clock retry
      | Ok None -> wait clock wake
      | Ok (Some song) ->
-       finish t ~now:at ~report song (collect t.notes ~now:at song);
-       Eio.Fiber.yield ());
+       let result = collect t.notes ~now:at song in
+       let finished = now () in
+       match finish t ~finished ~report song result with
+       | Ok () -> Eio.Fiber.yield ()
+       | Error reason -> report reason; Eio.Time.sleep clock retry);
     loop () in
   if not (Atomic.compare_and_set t.running false true) then Error "Song notes already have a reader"
   else Fun.protect ~finally:(fun () -> Atomic.set t.running false) (fun () ->

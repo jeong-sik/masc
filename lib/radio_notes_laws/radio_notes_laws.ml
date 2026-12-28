@@ -81,3 +81,10 @@ let progress listed now prior =
                 | Invalid -> Settled)
              | None -> Settled)
   else Unlisted
+
+(** val settle : int -> int -> int option -> pause **)
+
+let settle finished retry_at = function
+| Some deadline ->
+  if (<=) deadline finished then Retry retry_at else Cached deadline
+| None -> Retry retry_at

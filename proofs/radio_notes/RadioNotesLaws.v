@@ -108,3 +108,30 @@ Proof. intros. unfold progress. destruct (due now (Some (Retry retry))); reflexi
 Theorem a_malformed_answer_does_not_spin :
   forall now, due now (Some Invalid) = false /\ progress true now (Some Invalid) = Settled.
 Proof. intros. split; reflexivity. Qed.
+
+(** [finished] is read after the service call. A reply that expired
+    during that call is already stale and takes the retry path. *)
+Definition settle (finished retry_at : nat) (expiry : option nat) :=
+  match expiry with
+  | Some deadline =>
+    if deadline <=? finished then Retry retry_at else Cached deadline
+  | None => Retry retry_at
+  end.
+
+Theorem a_stale_reply_waits_for_the_next_attempt :
+  forall finished retry_at deadline, deadline <= finished ->
+    settle finished retry_at (Some deadline) = Retry retry_at.
+Proof.
+  intros. unfold settle. apply Nat.leb_le in H. rewrite H. reflexivity.
+Qed.
+
+Theorem no_immediate_retry_after_a_slow_request :
+  forall finished retry_at expiry, finished < retry_at ->
+    due finished (Some (settle finished retry_at expiry)) = false.
+Proof.
+  intros finished retry_at [deadline|] Later; unfold settle, due.
+  - destruct (deadline <=? finished) eqn:Expired.
+    + apply Nat.leb_gt. exact Later.
+    + exact Expired.
+  - apply Nat.leb_gt. exact Later.
+Qed.

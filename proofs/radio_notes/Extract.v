@@ -7,4 +7,5 @@ Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "radio_notes_laws.ml" state_of include_artist may_quote due progress.
+Extraction "radio_notes_laws.ml" state_of include_artist may_quote
+  due progress settle.

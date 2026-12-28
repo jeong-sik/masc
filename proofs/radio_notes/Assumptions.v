@@ -11,3 +11,5 @@ Print Assumptions an_expired_answer_can_be_requested_again.
 Print Assumptions an_unlisted_song_never_promises_another_lookup.
 Print Assumptions a_delayed_retry_is_still_pending.
 Print Assumptions a_malformed_answer_does_not_spin.
+Print Assumptions a_stale_reply_waits_for_the_next_attempt.
+Print Assumptions no_immediate_retry_after_a_slow_request.

@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { useWikiComparison } from './use-wiki-comparison'
 import { wikiDraftContent } from './wiki-save'
 import type { WikiDraftState, WikiEditedPage } from './wiki-unsaved-drafts'
+import './wiki-conflict.css'
 
 interface WikiConflictProps {
   readonly draft: WikiDraftState

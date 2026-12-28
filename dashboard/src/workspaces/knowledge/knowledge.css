@@ -693,36 +693,10 @@
   overflow: auto;
 }
 
-.kn-diff-box[aria-busy="true"] .kn-diff-body {
-  min-block-size: var(--kn-comparison-height, 0px);
-}
-
-.kn-diff-progress {
-  position: sticky;
-  inset-block-start: 0;
-}
-
 .kn-diff-box pre {
   margin: 0;
   font: inherit;
   white-space: pre-wrap;
-}
-
-.kn-diff-added {
-  display: block;
-  background: var(--ok-soft);
-  color: var(--ok-fg);
-}
-
-.kn-diff-removed {
-  display: block;
-  background: var(--err-soft);
-  color: var(--err-fg);
-}
-
-.kn-diff-equal {
-  display: block;
-  color: var(--fg-3);
 }
 
 .kn-conflict-grid {

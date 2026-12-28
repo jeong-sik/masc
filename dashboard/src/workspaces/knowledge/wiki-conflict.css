@@ -1,0 +1,34 @@
+.kn-diff-box[aria-busy="true"] .kn-diff-body {
+  min-block-size: var(--kn-comparison-height, 0px);
+}
+
+.kn-diff-progress {
+  position: sticky;
+  inset-block-start: 0;
+}
+
+.kn-diff-added {
+  display: block;
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.kn-diff-removed {
+  display: block;
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.kn-diff-equal {
+  display: block;
+  color: var(--fg-3);
+}
+
+/* While typing, the last change can be entirely below the server text.
+   Restore its full scroll range before the reader uses the pointer or
+   moves focus to the comparison. Earlier blocks anchor later changes. */
+.kn-detail-pad:has(.kn-textarea--editor:focus)
+  .kn-diff-box:not(:hover) .kn-diff-body pre > .kn-diff-added:last-child {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1lh;
+}

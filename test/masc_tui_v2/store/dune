@@ -111,6 +111,7 @@
    test_store_keepers_workspace
    test_store_board_author
    test_store_board_copy
+   test_store_board_direct
    test_store_knowledge
    test_store_knowledge_tabs
    test_store_memory

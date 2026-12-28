@@ -949,7 +949,8 @@ let last_question programme first past closed topic newest =
   | Some thread ->
     find (fun e ->
       (&&) ((=) e.ex_ask.ak_thread thread)
-        (asked_here programme first past closed e)) newest
+        (asked_here programme first past closed e))
+      newest
   | None -> find (asked_here programme first past closed) newest
 
 (** val latest_answer :

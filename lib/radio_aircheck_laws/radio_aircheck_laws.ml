@@ -180,8 +180,8 @@ let came_back cover = function
 
 (** val sounded : bool -> bool -> bool -> bool -> bool -> bool **)
 
-let sounded track inside due playing observed =
-  (||) track ((&&) inside ((||) ((||) due (negb playing)) observed))
+let sounded track inside0 due playing observed =
+  (||) track ((&&) inside0 ((||) ((||) due (negb playing)) observed))
 
 (** val set_aside :
     bool -> bool -> bool -> bool -> bool -> int -> int -> bool **)

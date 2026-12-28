@@ -219,15 +219,6 @@ let runtime_editor_notice t ~epoch ?(ack_scope = Msg.Ack_toast_only) label resul
     (Msg.Http_reply
        { epoch; reply = Msg.Reply_action_ack { label; ack_scope; for_modal = None; result } })
 
-let same_editor_workspace (previous : Http_client.endpoint)
-    (current : Http_client.endpoint) =
-  previous = current
-  || (String.equal (Http_client.build_origin previous) (Http_client.build_origin current)
-      && Http_client.equal_credential previous.credential current.credential
-      && match previous.guard.expected_workspace, current.guard.expected_workspace with
-         | Some a, Some b -> String.equal a b
-         | Some _, None | None, Some _ | None, None -> false)
-
 let execute_runtime_editor t ~epoch ~ko =
   if not (Atomic.get t.Executor_state.editor_active)
      && Atomic.compare_and_set t.Executor_state.runtime_editor_busy false true
@@ -289,7 +280,7 @@ let execute_runtime_editor t ~epoch ~ko =
         if allowed && is_current () then begin
           let initial, reference =
             match Atomic.get t.Executor_state.runtime_editor_draft with
-            | Some draft when same_editor_workspace draft.Executor_state.endpoint endpoint
+            | Some draft when Executor_state.same_editor_workspace draft.Executor_state.endpoint endpoint
                               && String.equal draft.Executor_state.source.path source.path ->
                 if String.equal draft.Executor_state.source.revision source.revision
                 then draft.Executor_state.text, None
@@ -334,16 +325,16 @@ let execute_runtime_editor t ~epoch ~ko =
    the editor opens the page and shows that text beside it. *)
 let wiki_text_to_edit t ~endpoint (detail : Wire_wiki.wiki_page_detail) =
   let page = detail.slug and as_it_is = detail.body_markdown in
-  match Executor_state.wiki_draft t ~page with
-  | Some draft when same_editor_workspace draft.endpoint endpoint ->
+  match Executor_state.wiki_draft t ~endpoint ~page with
+  | Some draft ->
       if String.equal draft.text as_it_is then begin
         (* It was saved after all: only the answer was lost. *)
-        Executor_state.forget_wiki_draft t ~page;
+        Executor_state.forget_wiki_draft t ~endpoint ~page;
         (as_it_is, None)
       end
       else if String.equal draft.over_sha256 detail.sha256 then (draft.text, None)
       else (as_it_is, Some draft.text)
-  | Some _ | None -> (as_it_is, None)
+  | None -> (as_it_is, None)
 
 let execute_editor_escape_hatch t target =
   let epoch = Atomic.get t.Executor_state.stream_epoch in
@@ -458,10 +449,9 @@ let execute_editor_escape_hatch t target =
         let path = Wire_wiki.wiki_page_path ~page in
         let endpoint = Executor_state.current_endpoint t in
         let is_still_current () =
-          (not (Atomic.get t.Executor_state.closed))
+          Executor_state.sender_is_current t ~epoch ~sender:endpoint
           && (not (Atomic.get t.Executor_state.editor_active))
           && Atomic.get t.Executor_state.wiki_editor_gen = my_gen
-          && Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch
         in
         Executor_state.fork_safe t (fun () ->
             match
@@ -496,14 +486,14 @@ let execute_editor_escape_hatch t target =
                             (Error (Msg.Transport (Health.Other_io detail_str)))
                       | Ok edited when String.equal edited detail.body_markdown ->
                           if not (String.equal edited initial) then
-                            Executor_state.forget_wiki_draft t ~page;
+                            Executor_state.forget_wiki_draft t ~endpoint ~page;
                           emit_ack
                             ~label:
                               (Say.make ~ko:"변경 사항 없음"
                                  ~en:"No changes made")
                             (Ok ())
                       | Ok edited when String.equal (String.trim edited) "" ->
-                          Executor_state.forget_wiki_draft t ~page;
+                          Executor_state.forget_wiki_draft t ~endpoint ~page;
                           not_edited
                             (Say.make
                                ~ko:("빈 글은 저장하지 않습니다: " ^ page)
@@ -528,8 +518,14 @@ let execute_editor_escape_hatch t target =
                               note = "edited via $EDITOR";
                             }
                           in
-                          Cmd_writes.execute_post t ~epoch
-                            (Cmd.Post_wiki_page { save; modal_submission_id = None })
+                          if Executor_state.sender_is_current t ~epoch ~sender:endpoint then
+                            Cmd_writes.execute_post t ~epoch
+                              (Cmd.Post_wiki_page { save; modal_submission_id = None })
+                          else
+                            not_edited
+                              (Say.make
+                                 ~ko:"연결이 바뀌어 저장하지 않았습니다. 원래 계정에서 Ctrl+E로 초안을 여세요."
+                                 ~en:"Connection changed. Open the draft with Ctrl+E on the original account.")
                   in
                   Atomic.set t.Executor_state.pending_editor (Some (Executor_state.Local_editor launch));
                   if not (is_still_current ()) then

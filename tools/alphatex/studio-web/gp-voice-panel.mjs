@@ -17,6 +17,10 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
         <summary></summary>
         <p>체크한 트랙에서 마디 전체를 복사합니다. 기보한 쉼표는 옮기고 비어 있는 성부는 건너뜁니다.</p>
         <label><input type="checkbox" data-copy-all>모든 트랙</label>
+        <div data-copy-master>
+          <label><input type="checkbox" data-copy-sections>구간 기호와 이름도 보내기</label>
+          <label><input type="checkbox" data-copy-tempo>빠르기와 변화도 보내기</label>
+        </div>
         <button type="button" data-gp-action="partsVoice"></button>
       </details>
       <textarea data-gp-field="outgoingVoice" aria-label="직접 복사할 악보 조각" hidden readonly rows="3" spellcheck="false"></textarea>
@@ -65,7 +69,7 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
     reset()
     send.textContent = passageName(pos) + ' · ' + (pos.voice + 1) + '성부 다른 창으로 복사'
     send.onclick = () => copy(() => writePassage(current, pos, { engine }))
-    parts.send.onclick = () => copy(() => writeParts(current, pos, parts.selected(), { engine }))
+    parts.send.onclick = () => copy(() => writeParts(current, pos, parts.selected(), { engine, ...parts.master() }))
     async function copy(serialize) {
       if (!live() || send.disabled) return
       outgoing.hidden = true
@@ -94,15 +98,15 @@ export function voiceExchange({ archive, position, commit, engine, zip }) {
       reset()
       try {
         const raw = input.value
-        const { change, move, description, targets: mapping } =
-          readPassage(raw, current, pos, { engine, zip }, numbers => targets.show(raw, numbers))
+        const { change, move, description, selection } =
+          readPassage(raw, current, pos, { engine, zip }, (numbers, offered) => targets.show(raw, numbers, offered))
         const accept = archive.prepare(change)
         input.parentElement.hidden = review.hidden = true
         message(description)
-        if (mapping) apply.textContent = mapping.length + '개 트랙에 함께 적용'
+        if (selection) apply.textContent = selection.targets.length + '개 트랙에 함께 적용'
         apply.disabled = false
         apply.onclick = () => {
-          if (!live() || input.value !== raw || draft !== raw || !targets.matches(mapping)) {
+          if (!live() || input.value !== raw || draft !== raw || !targets.matches(selection)) {
             reset()
             message('악보나 선택이 바뀌었습니다. 받을 범위를 다시 확인하세요.', true)
             return

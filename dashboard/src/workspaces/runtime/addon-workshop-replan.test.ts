@@ -22,10 +22,11 @@ const paused = {
 }
 
 const refresh = vi.fn()
-function workshop(changes: Record<string, unknown> = {}, enabled = true, version = revision) {
+function workshop(changes: Record<string, unknown> = {}, enabled = true, version = revision, siblingAt?: number) {
   const item = { ...run, fields: { ...run.fields, stage: 'planning', publication: null, workshop: { ...paused, ...changes } } }
   const catalog = { ...options, fields: { catalog: { ...options.fields.catalog, revision: version } } }
-  return html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} instance=${instance} rows=${[catalog, item]}
+  const sibling = { ...item, observed_at: siblingAt, subject_id: 'other', fields: { ...item.fields, run: 'other', topic: '다른 작업의 질문' } }
+  return html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} instance=${instance} rows=${siblingAt ? [catalog, item, sibling] : [catalog, item]}
     coverage=${coverage} enabled=${enabled} unavailable=${null} offer=${workshopOffer(schema)}
     refresh=${refresh} showSettings=${vi.fn()} />`
 }
@@ -105,8 +106,49 @@ it('cancels without saving or spending and keeps free reopening on the existing 
   fireEvent.click(button('기획안 다시 열기'))
   expect(calls).toHaveLength(2)
   fireEvent.click(button('기획안 열기'))
+  await waitFor(() => expect(calls).toHaveLength(3))
   expect(calls[2]?.args).toEqual({ kind: 'workshop_followup_v1', operation: 'show_plans',
     run: 'r1', confirm: 'confirm_action', expected_seq: 17 })
+})
+
+it('keeps the active editor mounted as a sibling becomes the newest run', async () => {
+  const view = render(workshop({}, true, revision, 1))
+  open()
+  const input = await editor()
+  input.focus()
+  fireEvent.input(input, { target: { value: edited } })
+  view.rerender(workshop({}, true, revision, 80))
+  expect(await editor()).toBe(input)
+  expect(document.activeElement).toBe(input)
+  expect(input.value).toBe(edited)
+  expect(calls).toHaveLength(1)
+  fireEvent.click(button('취소'))
+  expect(screen.getByText('다른 작업의 질문').closest('.lw-topic')).toBeTruthy()
+})
+
+it('allows restoring an edit on an explicit HTTP refusal before dispatch', async () => {
+  server(({ args }) => args.operation === 'plan_opinion' ? opinion()
+    : Response.json({ error: 'operator request refused' }, { status: 400 }))
+  render(workshop())
+  open()
+  fireEvent.input(await editor(), { target: { value: edited } })
+  fireEvent.click(button(confirm))
+  fireEvent.click(await screen.findByRole('button', { name: '작성한 요청 다시 열기' }))
+  expect((await editor()).value).toBe(edited)
+  expect(calls.map(c => c.args.operation)).toEqual(['plan_opinion', 'request'])
+})
+
+it('keeps HTTP 409 ambiguous and never allows a second submission from its receipt', async () => {
+  server(({ args }) => args.operation === 'plan_opinion' ? opinion()
+    : args.operation === 'request' ? Response.json({ error: 'operator outcome unknown' }, { status: 409 })
+      : confirmation(args, 'outcome_unknown'))
+  render(workshop())
+  open()
+  await editor()
+  fireEvent.click(button(confirm))
+  await screen.findByText(/처리 결과가 불확실합니다/)
+  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+  expect(calls.filter(c => c.args.operation === 'request')).toHaveLength(1)
 })
 
 it('never sends the old opinion after an advance or a stale private read', async () => {

@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
-import { callOperator, currentAdmin } from './addon-operator'
+import { currentAdmin, operatorResult } from './addon-operator'
 import { replanKind, replanSchema } from './addon-workshop-contract'
 import type { FollowUpRequest, FollowUpState } from './addon-workshop-receipts'
 import { readPlanOpinion } from './addon-workshop-journal'
@@ -14,18 +14,28 @@ export async function replanOperation(epoch: number, request: FollowUpRequest, o
   const { instance_id, expected_incarnation, request_id, action } = request
   if (action.kind !== replanKind) return 'unverified'
   const { run, expected_seq, note, confirm } = action
-  const response = await callOperator(epoch, signal, { instance_id, expected_incarnation }, {
+  const result = await operatorResult(epoch, signal, { instance_id, expected_incarnation }, {
     mode: 'invoke', arguments: { tool: replanKind, arguments: {
       operation, request_id, run, expected_seq, ...(operation === 'request' && { note, confirm }),
     } },
   })
-  const r = response?.result
-  if (!response || !isRecord(r) || r.schema !== replanSchema || r.run !== run
+  if (!result) return 'unverified'
+  if (!result.ok) {
+    const { status } = result.error
+    return operation === 'request' && (status === 400 || status === 401 || status === 403 || status === 413)
+      ? 'rejected' : 'unverified'
+  }
+  const response = result.value
+  if (!isRecord(response)) return 'unverified'
+  const r = response.result
+  if (!isRecord(r) || r.schema !== replanSchema || r.run !== run
     || r.expected_seq !== expected_seq || r.request_id !== request_id) return 'unverified'
   if (response.status === 'confirmed' && r.stage === 'brief') return 'confirmed'
   if (operation === 'request' && response.status === 'failed_before_effect') return 'rejected'
   return response.status === 'outcome_unknown' ? 'unknown' : 'unverified'
 }
+
+export const HoldRunOrder = createContext<(() => () => void) | null>(null)
 
 interface Props {
   target: QuestionTarget
@@ -41,6 +51,11 @@ interface Props {
 /** Only the opened editor reads the opinion. Its owner keys it by worker,
  * session, run and sequence, so fresh observations cannot overwrite an edit. */
 export function ReplanEditor({ target, run, sequence, subject, limit, restored, cancel, confirm }: Props) {
+  // Capture the current list only once. New data for the same run still
+  // renders, but a sibling refresh cannot move the editor to another parent.
+  const hold = useContext(HoldRunOrder)
+  const [atOpen] = useState(() => hold)
+  useLayoutEffect(() => atOpen?.(), [atOpen])
   const id = useId()
   const field = useRef<HTMLTextAreaElement>(null)
   const [note, change] = useState<string | undefined>(restored)

@@ -87,3 +87,5 @@ val is_for_now : int option -> int -> bool
 val may_read : bool -> bool -> bool
 
 val next_script : int -> int -> int option
+
+val picture_age : int -> int -> int -> int -> int option

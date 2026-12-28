@@ -754,3 +754,46 @@ Proof.
     + intros [E _]. f_equal. lia.
   - split; [discriminate | intros [_ E]; lia].
 Qed.
+
+(** A picture can expire while the station is waiting for its
+    notes database. A clock adjustment must not extend its lifetime
+    relative to either observation of this same request. *)
+Definition picture_age (opened completed expiry limit : nat) :=
+  let seen := Nat.max opened completed in
+  if seen <? expiry then Some (Nat.min limit (expiry - seen)) else None.
+
+Theorem a_picture_expires_even_during_a_read :
+  forall opened completed expiry limit,
+    expiry <= completed -> picture_age opened completed expiry limit = None.
+Proof.
+  intros opened completed expiry limit Stale. unfold picture_age.
+  pose proof (Nat.le_max_r opened completed).
+  destruct (Nat.ltb_spec (Nat.max opened completed) expiry); [lia|reflexivity].
+Qed.
+
+Theorem a_picture_can_only_be_cached_while_retained :
+  forall opened completed expiry limit age,
+    picture_age opened completed expiry limit = Some age ->
+    age <= limit /\ opened + age <= expiry /\ completed + age <= expiry.
+Proof.
+  intros opened completed expiry limit age Kept. unfold picture_age in Kept.
+  destruct (Nat.max opened completed <? expiry) eqn:Live; [|discriminate].
+  apply Nat.ltb_lt in Live. injection Kept as Same. subst age.
+  split; [apply Nat.le_min_l|].
+  pose proof (Nat.le_min_r limit (expiry - Nat.max opened completed)).
+  pose proof (Nat.le_max_l opened completed).
+  pose proof (Nat.le_max_r opened completed). lia.
+Qed.
+
+Theorem a_fresh_picture_is_served :
+  forall opened completed expiry limit,
+    opened < expiry -> completed < expiry ->
+    exists age, picture_age opened completed expiry limit = Some age.
+Proof.
+  intros opened completed expiry limit Before After. unfold picture_age.
+  assert (Live : Nat.max opened completed < expiry).
+  { destruct (Nat.ltb_spec opened completed).
+    - rewrite Nat.max_r; lia.
+    - rewrite Nat.max_l; lia. }
+  apply Nat.ltb_lt in Live. rewrite Live. eexists. reflexivity.
+Qed.

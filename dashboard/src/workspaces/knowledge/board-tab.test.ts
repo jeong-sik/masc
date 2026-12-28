@@ -1608,6 +1608,34 @@ describe('files', () => {
     await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
   })
 
+  it('keeps a workspace upload out of a Direct post and its replies', async () => {
+    await composeWithImage(uploaded)
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+    const restricted = () => list().getByRole<HTMLInputElement>('radio', { name: '지정한 수신자' })
+    expect(restricted().disabled).toBe(true)
+    press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    press(restricted())
+    expect(restricted().checked).toBe(true)
+    const upload = vi.fn(uploaded)
+    uploads(upload)
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    expect(upload).not.toHaveBeenCalled()
+    expect(list().queryByTestId('attachment-chip')).toBeNull()
+    expect(board.variablesOf(creation)).toEqual([])
+    cleanup()
+    openBoard([fakePost('p-1', { visibility: 'DIRECT' })])
+    await screen.findByText('Body of p-1')
+    uploads(upload)
+    attach()
+    write(post().getByRole('textbox'), 'A text reply')
+    press(submitComment())
+    await post().findByText('A text reply')
+    expect(upload).not.toHaveBeenCalled()
+    expect(board.variablesOf('BoardCommentWriteMutation')).toMatchObject([
+      { input: { content: 'A text reply', attachmentIds: [] } },
+    ])
+  })
+
   it('keeps the draft visible after removing a failed upload and sends it without the file', async () => {
     await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
     await list().findByRole('button', { name: 'shot.png 재시도' })
@@ -1913,6 +1941,102 @@ describe('a new post', () => {
     await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(1))
     return { release, unmount }
   }
+
+  const preview = 'BoardDirectRecipientsQuery'
+  const direct = 'BoardDirectCreateMutation'
+  const checkReaders = () => list().getByRole('button', { name: '수신자 확인' })
+  const confirm = () => list().findByRole('button', { name: '이 수신자에게 게시' })
+  const noConfirmation = () => expect(list().queryByRole('button', { name: '이 수신자에게 게시' })).toBeNull()
+  const shortcut = () => fireEvent.keyDown(body(), { key: 'Enter', ctrlKey: true })
+
+  async function composeDirect() {
+    await compose()
+    press(list().getByRole('radio', { name: '지정한 수신자' }))
+    write(title(), 'For @a-team')
+    write(body(), '@bob review these counts')
+    board.directRecipients = ['alice', 'bob']
+  }
+
+  it('shows the resolved readers before a separate Direct write, even after repeated keyboard submission', async () => {
+    await composeDirect()
+    write(destination(), 'ops')
+    shortcut()
+    const publish = await confirm()
+    expect(board.variablesOf(preview)).toEqual([{ title: 'For @a-team', body: '@bob review these counts' }])
+    expect(list().getByText(/@alice, @bob/)).toBeTruthy()
+    shortcut()
+    fireEvent.submit(list().getByRole('form', { name: '새 게시글 작성' }))
+    expect(board.variablesOf(direct)).toEqual([])
+    expect(board.posts).toHaveLength(1)
+    const release = hold(direct)
+    press(publish)
+    press(publish)
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(1))
+    await release()
+    await list().findByText('For @a-team')
+    expect(board.variablesOf(direct)).toEqual([{ input: {
+      title: 'For @a-team', body: '@bob review these counts', hearth: 'ops', confirmedTargets: ['alice', 'bob'],
+    } }])
+    expect(board.variablesOf(creation)).toEqual([])
+    expect(board.posts[0]).toMatchObject({ visibility: 'DIRECT', audience: { targets: ['alice', 'bob'] } })
+    press(list().getByText('For @a-team'))
+    await post().findByText('@bob review these counts')
+    expect(post().queryByRole('button', { name: /댓글 파일 첨부/ })).toBeNull()
+  })
+
+  it('discards a late preview, invalidates confirmation on edit and asks again on an alias change', async () => {
+    await composeDirect()
+    const release = hold(preview)
+    press(checkReaders())
+    await waitFor(() => expect(board.variablesOf(preview)).toHaveLength(1))
+    write(body(), 'recount')
+    write(body(), '@bob review these counts')
+    await release()
+    await waitFor(() => expect(checkReaders().hasAttribute('disabled')).toBe(false))
+    noConfirmation()
+    press(checkReaders())
+    await confirm()
+    write(title(), 'For @a-team again')
+    noConfirmation()
+    press(checkReaders())
+    const publish = await confirm()
+    board.directRecipients = ['bob', 'carol']
+    press(publish)
+    await list().findByText(/recipient list changed/)
+    expect(board.posts).toHaveLength(1)
+    noConfirmation()
+    press(checkReaders())
+    await confirm()
+    expect(list().getByText(/@bob, @carol/)).toBeTruthy()
+    expect(board.variablesOf(direct)).toHaveLength(1)
+    expect(board.variablesOf(creation)).toEqual([])
+  })
+
+  it('retains a Direct draft after an unknown name, a lost reply and reopening the form', async () => {
+    await composeDirect()
+    board.directRecipients = []
+    press(checkReaders())
+    await list().findByText(/no registered recipients/)
+    noConfirmation()
+    expect(board.variablesOf(direct)).toEqual([])
+    board.directRecipients = ['alice', 'bob']
+    press(checkReaders())
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(await confirm())
+    await list().findByText('For @a-team')
+    expect(board.posts).toHaveLength(2)
+    expect(body().value).toBe('@bob review these counts')
+    noConfirmation()
+    press(list().getByRole('button', { name: '취소' }))
+    openForm()
+    shortcut()
+    await confirm()
+    expect(board.variablesOf(direct)).toHaveLength(1)
+    expect(board.variablesOf(creation)).toEqual([])
+  })
 
   it('posts into the selected empty sub-board, then starts a new post with the next selection', async () => {
     openBoard([fakePost('p-1', { hearth: 'ops' })], undefined, () => {

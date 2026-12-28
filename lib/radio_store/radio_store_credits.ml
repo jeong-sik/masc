@@ -135,3 +135,34 @@ let read ~whole code ask =
     let+ needs_artist, profile = related ask (fun id -> Notes.Performer id) artist made.artist in
     let item name = Option.fold ~none:[] ~some:(fun value -> [ name, value ]) in
     needs_work || needs_artist, byline sources @ item "song_article" article @ item "performer" profile
+
+(* The public page shows only the introduction and a credited
+   portrait. Article extracts and internal keys stay on the desk. *)
+let biography ask ~path code =
+  let photo fields =
+    let* key = words "key" fields in
+    let* source = Result.bind (words "source" fields) Text.https_url in
+    let* credit = words "credit" fields in
+    let+ address = if Addon_records.Json.is_blank credit then Ok None else path key in
+    match address with
+    | None -> `Null
+    | Some url -> `Assoc [ "url", text url; "source", text source; "credit", text credit ] in
+  let about fields =
+    let* intro = words "text" fields in
+    let* source = Result.bind (words "source" fields) Text.https_url in
+    let* licence = words "licence" fields in
+    let+ portrait = Fields.may (Fields.as_object photo) "photo" fields in
+    `Assoc [ "text", text intro; "source", text source; "licence", text licence;
+             "photo", Option.value ~default:`Null portrait ] in
+  let public _id fields =
+    let* name = words "name" fields in
+    let* intro = Fields.may (Fields.as_object about) "about" fields in
+    let+ records = Fields.need (Fields.as_list (Fields.as_object album)) "albums" fields in
+    `Assoc [ "name", text name; "about", Option.value ~default:`Null intro; "albums", `List records ] in
+  let* answer = ask (Notes.Recording code) in
+  match answer with
+  | None | Some { Notes.body = `Null; _ } -> Ok None
+  | Some entry ->
+    let* made = Fields.as_object recording "recording" entry.body in
+    let+ _, profile = related ask (fun id -> Notes.Performer id) public made.artist in
+    profile

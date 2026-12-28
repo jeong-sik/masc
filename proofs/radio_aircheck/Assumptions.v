@@ -35,3 +35,7 @@ Print Assumptions an_introduction_does_not_start_the_music.
 Print Assumptions an_observed_onset_survives_a_clock_correction.
 Print Assumptions only_a_reviewed_and_removed_choice_can_return.
 Print Assumptions a_new_song_closes_the_previous_choice.
+Print Assumptions a_cut_turn_is_not_replayable.
+Print Assumptions no_news_is_replayed.
+Print Assumptions a_replay_requires_the_sound_and_the_words.
+Print Assumptions the_introduction_belongs_to_the_played_song.

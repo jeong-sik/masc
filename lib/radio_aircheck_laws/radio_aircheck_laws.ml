@@ -189,3 +189,14 @@ let sounded track inside0 due playing observed =
 let set_aside queued approved revised removed alone line song =
   (&&) ((&&) ((&&) ((&&) ((&&) queued approved) revised) removed) alone)
     ((<=) song line)
+
+(** val replayable : bool -> bool -> bool -> bool -> bool -> bool -> bool **)
+
+let replayable whole recent recorded scheduled words news =
+  (&&) ((&&) ((&&) ((&&) ((&&) whole recent) recorded) scheduled) words)
+    (negb news)
+
+(** val introduces : bool -> bool -> bool -> bool -> bool **)
+
+let introduces replay presenter same_channel earlier =
+  (&&) ((&&) ((&&) replay presenter) same_channel) earlier

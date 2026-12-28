@@ -30,3 +30,17 @@ val recent :
 (** Only actual starts from the last hour, in reverse playout order.
     Of the last two songs, quote only those with matching on-air credits
     and sourced material. *)
+
+type airing = private {
+  segment : string;
+  channel : string;
+  sequence : int;
+  started : float;
+  performer : string;
+  name : string;
+  current : song option;
+}
+
+val airings : Radio_store_database.t -> string list -> (airing list, string) result
+(** In request order, only broadcasts with an original credit. The
+    catalogue must still agree before it can supply a recording or video. *)

@@ -25,6 +25,15 @@ val read : t -> now:float -> (reader -> ('a, string) result) -> ('a, string) res
 (** Resolve dependent keys inside one read transaction. The callback
     must use the reader synchronously. Never wait on a service here. *)
 
+val read_assets :
+  t -> now:float ->
+  (reader -> present:(string -> (bool, string) result) -> ('a, string) result) -> ('a, string) result
+(** Check that a picture is still retained in the same snapshot as
+    the answer, without loading the image bytes for every song. *)
+
+val cover : reader -> string -> (string option, string) result
+(** Confirm the stored picture key is the key of this video's cover. *)
+
 type picture = private { key : string; mime : string; data : string }
 
 val cover_url : string -> (string, string) result

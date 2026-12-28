@@ -90,6 +90,10 @@ let lookup shelf db ~now ~activity ~whole id =
     let details = fields (card shelf ~now ~activity ~whole item.song) in
     Some (item, details)
 
+let may_use (item : track) ~artist ~title ~available =
+  let same value credit = Option.equal String.equal (Some value) credit in
+  Laws.may_quote (same item.artist artist) (same item.title title) available
+
 let recent shelf db ~channel ~now ~activity =
   (* A missing catalogue entry leaves the start in place with a null
      track_id. Choose the starts before either join can discard a song. *)
@@ -111,12 +115,53 @@ let recent shelf db ~channel ~now ~activity =
         item, started, artist, title) in
   let describe (item, started, artist, title) =
     let heard = card shelf ~now ~activity ~whole:false item.song in
-    let matches value credit = Option.equal String.equal (Some value) credit in
-    if Laws.may_quote (matches item.artist artist) (matches item.title title)
-         (not (List.is_empty heard.material)) then
+    if may_use item ~artist ~title ~available:(not (List.is_empty heard.material)) then
       let label =
         [ "track_id", `String (Track.to_string item.id); "started_at", `Float started;
           "artist", `String item.artist; "title", `String item.title ] in
       Some (`Assoc (label @ fields heard))
     else None in
   Ok (List.filter_map describe rows)
+
+type airing = {
+  segment : string;
+  channel : string;
+  sequence : int;
+  started : float;
+  performer : string;
+  name : string;
+  current : song option;
+}
+
+(* The station's credit is part of the broadcast. A current entry
+   may supply more material but cannot change that credit. *)
+let airings db segments =
+  let* ids = Column.texts segments in
+  let read row =
+    let* segment = Db.text_at row 5 in
+    let* channel = Db.text_at row 6 in
+    let* sequence = Db.number_at row 7 in
+    let* started = Db.real_at row 8 in
+    let* performer = Db.text_at row 9 in
+    let* name = Db.text_at row 10 in
+    let+ found = Db.text_or_null_at row 0 in
+    let current = match found with
+      | None -> None
+      | Some _ ->
+        (* A retired catalogue identity cannot supply a link or
+           recording, but its original credit is still on the air log. *)
+        match track row with
+        | Error _ -> None
+        | Ok item ->
+          let available = Option.is_some item.song.code || Option.is_some item.song.video in
+          if may_use item ~artist:(Some performer) ~title:(Some name) ~available
+          then Some item.song else None in
+    { segment; channel; sequence; started; performer; name; current } in
+  Database.rows db
+    ("SELECT " ^ columns ^ ",s.id,s.channel,s.start_seq,s.started_at,c.artist,c.title \
+      FROM json_each(?) ids CROSS JOIN segments s ON s.id=ids.value \
+      JOIN track_air_credits c ON c.segment_id=s.id \
+      LEFT JOIN tracks t ON t.id=s.track_id" ^ links ^
+     "WHERE s.kind='track' AND s.status IN ('playing','finished') \
+      AND s.start_seq>0 AND s.started_at IS NOT NULL ORDER BY ids.key")
+    [ ids ] read

@@ -78,3 +78,7 @@ val came_back : int -> int option -> bool
 val sounded : bool -> bool -> bool -> bool -> bool -> bool
 
 val set_aside : bool -> bool -> bool -> bool -> bool -> int -> int -> bool
+
+val replayable : bool -> bool -> bool -> bool -> bool -> bool -> bool
+
+val introduces : bool -> bool -> bool -> bool -> bool

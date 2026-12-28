@@ -369,3 +369,42 @@ Proof.
   intros queued approved revised removed alone line song H.
   apply Nat.leb_gt in H. unfold set_aside. rewrite H, andb_false_r. reflexivity.
 Qed.
+
+(** A listener can revisit a recorded, complete turn of an announced
+    programme during the station's sound retention window. News expires
+    with its hour and is never part of the archive. *)
+Definition replayable (whole recent recorded scheduled words news : bool) :=
+  whole && recent && recorded && scheduled && words && negb news.
+
+Definition introduces (replay presenter same_channel earlier : bool) :=
+  replay && presenter && same_channel && earlier.
+
+Theorem a_cut_turn_is_not_replayable :
+  forall recent recorded scheduled words news,
+    replayable false recent recorded scheduled words news = false.
+Proof. reflexivity. Qed.
+
+Theorem no_news_is_replayed :
+  forall whole recent recorded scheduled words,
+    replayable whole recent recorded scheduled words true = false.
+Proof. intros. unfold replayable. apply andb_false_r. Qed.
+
+Theorem a_replay_requires_the_sound_and_the_words :
+  forall whole recent recorded scheduled words news,
+    replayable whole recent recorded scheduled words news = true ->
+    whole = true /\ recent = true /\ recorded = true /\
+    scheduled = true /\ words = true /\ news = false.
+Proof.
+  intros whole recent recorded scheduled words news H. unfold replayable in H.
+  repeat rewrite andb_true_iff in H.
+  destruct H as [[[[[A B] C] D] E] F]. apply negb_true_iff in F. tauto.
+Qed.
+
+Theorem the_introduction_belongs_to_the_played_song :
+  forall replay presenter same earlier,
+    introduces replay presenter same earlier = true ->
+    replay = true /\ presenter = true /\ same = true /\ earlier = true.
+Proof.
+  intros replay presenter same earlier H. unfold introduces in H.
+  repeat rewrite andb_true_iff in H. tauto.
+Qed.

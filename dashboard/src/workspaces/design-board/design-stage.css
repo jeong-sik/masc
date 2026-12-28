@@ -51,7 +51,7 @@
 .db-asked {
   position: sticky;
   left: 0;
-  padding: var(--sp-5) clamp(16px, 4cqi, 48px);
+  padding: var(--sp-5) clamp(var(--sp-4), 4cqi, 48px);
   color: var(--db-on-mat);
   text-wrap: pretty;
 }
@@ -305,7 +305,7 @@ button.db-clip:not(:disabled):active {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2) var(--sp-4);
-  padding: var(--sp-2) clamp(12px, 3cqi, 32px);
+  padding: var(--sp-2) clamp(var(--sp-3), 3cqi, var(--sp-6));
   color: var(--db-ink);
   background: var(--db-beam);
   box-shadow: 0 1px 0 rgb(0 0 0 / 0.16);
@@ -423,7 +423,7 @@ button.db-clip:not(:disabled):active {
 
 .db-help-list kbd {
   display: inline-block;
-  padding: 2px 6px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: 3px;
   color: var(--db-ink);
   background: var(--db-soft);

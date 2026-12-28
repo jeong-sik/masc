@@ -42,7 +42,7 @@
 }
 
 .db-names small {
-  margin-left: 6px;
+  margin-left: var(--sp-2);
   color: #515855;
   font-size: var(--fs-12);
   font-weight: 400;

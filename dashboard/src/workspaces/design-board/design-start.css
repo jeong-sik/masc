@@ -8,7 +8,7 @@
   gap: var(--sp-4);
   max-width: 46rem;
   margin-top: var(--sp-4);
-  padding: clamp(16px, 3cqi, 28px);
+  padding: clamp(var(--sp-4), 3cqi, var(--sp-6));
   color: var(--db-ink);
   background: var(--db-beam);
   border-radius: 6px;

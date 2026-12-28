@@ -20,8 +20,8 @@
 }
 .csl-body :not(pre) > code {
   font: var(--fs-13) var(--font-mono);
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: var(--sp-0) var(--sp-1);
+  border-radius: var(--radius-sm);
   background: var(--bg-2);
   border: 1px solid var(--line-1);
 }

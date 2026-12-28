@@ -42,6 +42,7 @@
   display: grid;
   gap: var(--sp-2);
   justify-items: start;
+  min-width: 0;
 }
 
 .db-drawn h2 {
@@ -78,7 +79,7 @@
 .db-branch-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border-radius: 3px;
   color: var(--db-ink);
   background: var(--db-beam);
@@ -154,7 +155,7 @@
 }
 
 .db-remark.db-quote > i {
-  margin-top: 4px;
+  margin-top: var(--sp-1);
 }
 
 .db-remark-frame {

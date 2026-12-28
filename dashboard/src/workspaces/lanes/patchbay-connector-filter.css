@@ -4,10 +4,10 @@
   padding: 0;
   min-width: 0;
   color: var(--pb-ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .pb-connector-filter legend {
-  padding: 0 0 4px;
+  padding: 0 0 var(--sp-1);
   color: var(--pb-muted);
   font-weight: 600;
 }
@@ -15,16 +15,18 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--sp-1);
 }
 .pb-connector-filter label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 7px;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 5px;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .pb-connector-filter label:has(:checked) { border-color: var(--pb-blue); }
 .pb-connector-filter label:has(:disabled) { cursor: default; }
@@ -33,10 +35,10 @@
 .pb-connector-filter .pb-channel-choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--sp-1);
   max-height: 96px;
   overflow-y: auto;
 }
 .pb-connector-filter .pb-channel-choices .pb-seg-item { border: 1px solid var(--pb-hairline-strong); }
 .pb-connector-filter .pb-channel-choices .pb-seg-item[aria-pressed="true"] { border-color: var(--pb-blue); }
-.pb-connector-filter p { margin: 4px 0 0; color: var(--pb-muted); }
+.pb-connector-filter p { margin: var(--sp-1) 0 0; color: var(--pb-muted); overflow-wrap: anywhere; }

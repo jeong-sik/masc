@@ -18,7 +18,7 @@
 .lw-recent { padding-top: var(--sp-4); border-top: 1px solid var(--line-1); }
 .lw-hero .lw-name, .lw-shell h2, .lw-action h3 { font-family: var(--look-heading, inherit); }
 .lw-shell :is(h2, h3, p, ol, ul) { margin: 0; }
-.lw-shell h2 { font-size: clamp(20px, 5cqi, 28px); line-height: 1.35; letter-spacing: -.04em; }
+.lw-shell h2 { font-size: clamp(var(--fs-20), 5cqi, var(--fs-28)); line-height: 1.35; letter-spacing: -.04em; }
 .lw-shell h3 { font-size: var(--font-size-md); }
 .lw-shell p { color: var(--fg-2); }
 .lw-shell small { color: var(--fg-3); font-size: var(--fs-12); }
@@ -134,7 +134,7 @@
 .lw-shell .btn-primary, .lw-shell .btn-ghost { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-13); }
 .lw-link { color: var(--info-fg); text-underline-offset: .23em; font-size: var(--fs-13); }
 button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0; border: 0; text-decoration: underline; }
-.lw-topic { display: block; white-space: pre-wrap; line-height: 1.5; max-height: 10em; overflow: auto; font-size: var(--fs-16, 16px); }
+.lw-topic { display: block; white-space: pre-wrap; line-height: 1.5; max-height: 10em; overflow: auto; font-size: var(--fs-16); }
 .lw-scope strong { font-size: var(--fs-13); }
 .lw-scope p + strong { border-top: 1px solid var(--line-1); padding-top: var(--sp-2); }
 .lw-status {

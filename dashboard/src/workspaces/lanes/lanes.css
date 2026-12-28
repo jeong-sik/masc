@@ -74,14 +74,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+  min-width: 0;
 }
 
 .ln-spotlight-title {
   font-family: var(--look-heading, inherit);
   margin: 0;
-  font-size: var(--fs-13, 0.8125rem);
+  font-size: var(--fs-13);
   font-weight: 700;
   color: var(--fg-1);
+  overflow-wrap: anywhere;
 }
 
 /* Each card is as tall as what it says: a short card does not stretch to the tallest one in its row. */
@@ -336,7 +338,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: 1px 6px;
+  padding: var(--sp-0) var(--sp-2);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-pill);
   background: var(--bg-0, var(--bg-1));
@@ -420,7 +422,7 @@
 
 .ln-wake-btn {
   font-size: var(--fs-10);
-  padding: 1px 6px;
+  padding: var(--sp-0) var(--sp-2);
   height: auto;
   line-height: 1.4;
 }

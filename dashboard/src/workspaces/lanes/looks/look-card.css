@@ -384,8 +384,8 @@
 
 .lk-keepers {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px var(--sp-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-0) var(--sp-2);
   max-height: 340px;
   overflow-y: auto;
   scrollbar-color: var(--lk-touch-on) transparent;
@@ -397,6 +397,7 @@
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
+  min-width: 0;
   min-height: 44px;
   padding: var(--sp-1) var(--sp-2);
   border: 0;
@@ -459,5 +460,6 @@
 
 .lk-foot > .lk-soft {
   flex: 1 1 0;
+  min-width: 0;
   font-size: var(--fs-12);
 }

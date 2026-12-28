@@ -6,7 +6,7 @@
 .ct-line .ct-turn-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   font-weight: 600;
 }
 .ct-turn-toggle svg:first-child { flex: none; color: var(--ct-muted); transition: transform .15s ease; }
@@ -15,16 +15,16 @@
 .ct-turn-ops {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--sp-1) var(--sp-3);
   margin: 0;
   padding: 0;
   list-style: none;
   font-size: var(--fs-13);
 }
-.ct-turn-ops li { display: inline-flex; align-items: center; gap: 4px; }
+.ct-turn-ops li { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .ct-turn-ops .identity-mark { --identity-mark-size: 16px; }
 .ct-turn-ops span { color: var(--ct-muted); font-variant-numeric: tabular-nums; }
-.ct-line .ct-turn-repeat { display: inline-flex; align-items: center; gap: 4px; color: var(--warn-fg); }
+.ct-line .ct-turn-repeat { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--warn-fg); }
 .ct-line .ct-turn-failed { color: var(--err-fg); }
 .ct-turn-calls {
   margin-inline-start: 5.8rem;

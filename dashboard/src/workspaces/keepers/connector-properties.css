@@ -15,17 +15,17 @@
   grid-template-columns: minmax(0, 33%) 1fr;
   align-items: start;
   border-bottom: 1px solid var(--line-1);
-  padding: 7px 0;
+  padding: var(--sp-2) 0;
   gap: var(--sp-2);
   overflow-wrap: anywhere;
 }
 .ck-fields dt { color: var(--fg-2); }
-.ck-fields dd { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin: 0; min-width: 0; }
+.ck-fields dd { display: flex; gap: var(--sp-1); flex-wrap: wrap; align-items: center; margin: 0; min-width: 0; }
 .ck-fields [data-tone] {
   --tone: var(--fg-2);
   background: color-mix(in srgb, var(--tone) 14%, var(--bg-1));
   border-radius: var(--radius-sm);
-  padding: 1px 7px;
+  padding: var(--sp-0) var(--sp-2);
 }
 .ck-fields [data-tone="red"] { --tone: var(--err-fg); }
 .ck-fields [data-tone="blue"] { --tone: var(--info-fg); }

@@ -518,7 +518,8 @@
 }
 
 .kn-sha256 {
-  word-break: break-all;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .kn-input {
@@ -697,6 +698,8 @@
   margin: 0;
   font: inherit;
   white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .kn-conflict-grid {

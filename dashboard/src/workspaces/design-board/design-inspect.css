@@ -58,7 +58,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: var(--sp-2) clamp(14px, 2.4cqi, 36px);
+  gap: var(--sp-2) clamp(var(--sp-4), 2.4cqi, 36px);
   margin: 0;
   color: var(--db-ink);
   font-variant-numeric: tabular-nums;
@@ -117,7 +117,7 @@
   .db-hand:has(.db-inspect) .db-ready {
     flex-wrap: nowrap;
     overflow-x: auto;
-    padding: 4px;
+    padding: var(--sp-1);
   }
 
   .db-hand:has(.db-inspect) .db-ready-word {

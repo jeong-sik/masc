@@ -38,6 +38,7 @@
     var(--db-mat);
   font-family: var(--font-sans);
   word-break: keep-all;
+  overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -171,7 +172,7 @@
 /* ── 「볼 것」 ── */
 
 .db-table {
-  --db-side: clamp(16px, 4cqi, 48px);
+  --db-side: clamp(var(--sp-4), 4cqi, 48px);
   flex: 1;
   overflow-y: auto;
   padding: var(--sp-5) var(--db-side) 48px;
@@ -196,9 +197,11 @@
 }
 
 .db-title > h1 {
+  min-width: 0;
   font-size: calc(var(--fs-28) * 1.3);
   font-weight: 700;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .db-table > .db-key {
@@ -343,6 +346,7 @@
   font-size: var(--fs-20);
   font-weight: 700;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .db-bundle > .db-quiet {

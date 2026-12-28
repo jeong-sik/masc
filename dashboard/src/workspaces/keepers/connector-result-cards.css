@@ -564,13 +564,13 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--sp-1);
-  font-size: clamp(14px, 1.3cqi, 16px);
+  font-size: clamp(var(--fs-14), 1.3cqi, var(--fs-16));
   line-height: 1.5;
 }
 .connector-row[data-kind="page"] .connector-entry,
-.connector-row[data-kind="reference"] .connector-entry { font-size: clamp(16px, 1.45cqi, 19px); }
+.connector-row[data-kind="reference"] .connector-entry { font-size: clamp(var(--fs-16), 1.45cqi, calc(19px * var(--ui-scale, 1))); }
 .connector-row > p {
-  font-size: clamp(13px, 1.25cqi, 15px);
+  font-size: clamp(var(--fs-13), 1.25cqi, var(--font-size-md));
   line-height: 1.65;
   -webkit-line-clamp: 3;
 }
@@ -581,7 +581,7 @@
 }
 .connector-row .connector-meta {
   column-gap: var(--sp-3);
-  font-size: clamp(12px, 1cqi, 14px);
+  font-size: clamp(var(--fs-12), 1cqi, var(--fs-14));
 }
 .connector-meta [data-field="status"],
 .connector-meta [data-field="level"],

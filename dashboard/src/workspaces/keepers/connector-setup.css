@@ -103,7 +103,7 @@
   .cs-groups button { flex: 1 1 auto; min-width: var(--mobile-touch-target-min); padding-inline: var(--sp-1); }
   .cs-grid { grid-template-columns: 1fr; }
   .cs-chat { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .cs-search input { font-size: 16px; }
+  .cs-search input { font-size: max(16px, var(--fs-16)); }
   .cs-results { padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom)); }
 }
 @media (max-height: 28rem) {

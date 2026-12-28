@@ -429,7 +429,7 @@
   scroll-margin-block: var(--sp-2);
 }
 
-.kp-wire-order-row:focus-visible { outline: 1px solid var(--info-fg); outline-offset: 2px; }
+.kp-wire-order-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .kp-wire-ordinal { color: var(--info-fg); font-size: var(--fs-12); }
 .kp-wire-order-source p { margin: var(--sp-1) 0 0; color: var(--fg-2); font-size: var(--fs-12); }
 .kp-wire-inputs { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
@@ -477,7 +477,7 @@
   .kp-reply-input-positions summary,
   .kp-reply-evidence-inputs > summary,
   .kp-wire-order > summary {
-    min-height: 44px;
+    min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
   }
 }

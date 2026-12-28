@@ -4,10 +4,11 @@
 .pb-group-checks {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 6px;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--pb-hairline);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--pb-ink);
 }
 
@@ -18,7 +19,7 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .pb-group-check,
@@ -26,7 +27,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  gap: 0 var(--sp-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pb-group-check-name,
@@ -48,6 +51,7 @@
 
 .pb-group-checks-note {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .pb-group-check-note {

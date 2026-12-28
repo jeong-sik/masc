@@ -64,7 +64,7 @@
 .cp-row { grid-column: 2 / -1; min-width: 0; }
 .cp-row > .cp-prose { max-height: min(50dvh, 32rem); overflow: auto; }
 .cp-paper {
-  padding: clamp(12px, 2cqi, 28px);
+  padding: clamp(var(--sp-3), 2cqi, var(--sp-6));
   min-width: 0;
   max-height: 60dvh;
   overflow: auto;

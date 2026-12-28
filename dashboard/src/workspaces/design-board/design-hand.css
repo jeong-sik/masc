@@ -1,7 +1,7 @@
 /* What the person says about the drafts: straps for the reasons, words, and 「맡기기」. */
 
 .db-hand {
-  --db-side: clamp(16px, 2cqi, 24px);
+  --db-side: clamp(var(--sp-4), 2cqi, var(--sp-5));
   position: relative;
   display: grid;
   gap: var(--sp-3);

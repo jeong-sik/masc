@@ -36,7 +36,7 @@
 
 figure.kp-shopkeeper-wall { padding-block-end: var(--sp-4); }
 button.kp-shopkeeper-wall { cursor: pointer; }
-button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); outline-offset: 2px; }
+button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 :root:is([data-dashboard-look], [data-local-palette]) .kp-shopkeeper-wall {
   --frame-cord: var(--fg-3);

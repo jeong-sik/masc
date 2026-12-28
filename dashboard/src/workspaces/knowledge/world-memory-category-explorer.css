@@ -43,7 +43,7 @@
   font-variant-numeric: tabular-nums;
 }
 .wm-categories-choice:focus-visible {
-  outline: 2px solid var(--atlas-blue, var(--info-fg));
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 

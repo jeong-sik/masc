@@ -12,7 +12,7 @@
   border: 0;
   background: transparent;
   border-radius: var(--radius-sm);
-  padding-inline: 5px;
+  padding-inline: var(--sp-1);
   color: var(--ct-muted);
   min-height: 30px;
 }
@@ -22,7 +22,7 @@
 }
 /* In a comparison, keep the expansion control beside the event metadata. */
 .ct-cell .ct-row:has(.ct-content > .connector-frame:first-child) .ct-event-sub {
-  padding-inline-end: 38px;
+  padding-inline-end: calc(32px + var(--sp-1));
   min-height: 32px;
 }
 .ct-cell .ct-row .ct-content > .connector-frame:first-child > .connector-enlarge {
@@ -48,7 +48,7 @@
   border: 0; border-radius: 0; background: transparent; padding: 0;
 }
 .connector-results[data-in-timeline] .connector-row[data-kind="alert"] .connector-meta [data-field="status"]::before {
-  content: ''; display: inline-block; width: 6px; height: 6px; margin-inline-end: 2px;
+  content: ''; display: inline-block; width: 6px; height: 6px; margin-inline-end: var(--sp-0);
   border-radius: 50%; background: currentColor;
 }
 .connector-results[data-in-timeline] :is(.connector-snippet, .cr-excluded, .ca-body aside, .connector-paper, .connector-row[data-kind="log"] > p) {
@@ -59,9 +59,9 @@
   color: var(--source-color); background: transparent; border: 0; padding: 0;
 }
 .connector-results[data-in-timeline] .cr-labels > span::before { content: '#'; opacity: .72; }
-.connector-results[data-in-timeline] .connector-row .cr-labels { column-gap: 8px; }
+.connector-results[data-in-timeline] .connector-row .cr-labels { column-gap: var(--sp-2); }
 .connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] .connector-meta {
-  gap: 5px 10px;
+  gap: var(--sp-1) var(--sp-3);
 }
 /* In a lane the title opens GitHub, the disclosure opens the full result.
    The wide reader is portalled outside the cell and retains all metadata. */
@@ -69,14 +69,14 @@
   justify-content: flex-start;
   flex-wrap: nowrap;
   align-items: baseline;
-  gap: 7px;
+  gap: var(--sp-2);
   text-underline-offset: 3px;
 }
 .ct-cell .connector-row[data-kind="pull_request"] .connector-entry > a bdi { min-width: 0; overflow-wrap: anywhere; }
 .ct-cell .connector-row[data-kind="pull_request"] .connector-source > span { display: none; }
 .ct-cell .connector-row[data-kind="pull_request"] .connector-source svg { color: var(--info-fg); }
 .ct-cell .connector-row[data-kind="pull_request"] .connector-meta {
-  margin-top: 5px;
+  margin-top: var(--sp-1);
   align-items: center;
   font-variant-numeric: tabular-nums;
 }
@@ -110,15 +110,15 @@
 
 /* These controls also move into the wide-view portal. */
 .ct-breakdown {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
-  position: relative; padding-block: 12px 4px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4);
+  position: relative; padding-block: max(12px, var(--sp-3)) var(--sp-1);
 }
 .ct-breakdown [data-tone="merged"] { --tone: var(--source-color); }
 .ct-breakdown [data-tone="resolved"] { --tone: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198)); }
 .ct-breakdown button:not([data-tone]):nth-child(3n+1) { --tone: var(--info-fg); }
 .ct-breakdown button:not([data-tone]):nth-child(3n+2) { --tone: var(--fg-2); }
 .ct-breakdown button {
-  display: inline-flex; gap: 6px; align-items: center; min-height: 30px; position: static;
+  display: inline-flex; gap: var(--sp-2); align-items: center; min-height: 30px; position: static;
   min-width: 0; max-width: 100%; color: var(--fg-2); font-size: var(--fs-12);
   cursor: pointer; padding: 0;
 }

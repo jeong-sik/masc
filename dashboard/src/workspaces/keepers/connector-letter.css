@@ -9,7 +9,7 @@
   grid-template-columns: 2.25rem minmax(0,1fr);
   column-gap: var(--sp-3);
   row-gap: var(--sp-2);
-  padding: clamp(12px, 1.6cqi, 24px);
+  padding: clamp(var(--sp-3), 1.6cqi, var(--sp-5));
   overflow-wrap: anywhere;
   --mail-color: var(--source-color);
 }
@@ -47,7 +47,7 @@
 .cm-tags span {
   background: var(--bg-2);
   color: var(--fg-2);
-  padding: 1px 7px;
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
 }
@@ -66,9 +66,9 @@
   border-block-start: 1px solid var(--line-1);
 }
 .cm-reading { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
-.cm-plain { font-size: var(--fs-14); line-height: 1.72; white-space: pre-wrap; }
+.cm-plain { font-size: var(--fs-14); line-height: 1.72; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .cm-attachments span {
-  padding: 5px 9px;
+  padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
 }
@@ -78,6 +78,6 @@
 @container connector-list (max-width: 31rem) {
   .cm-message > :not(.cm-from,.cm-top) { grid-column: 1 / -1; }
   .cm-message .cm-from { grid-row: 1; }
-  .cm-top { gap: 2px 8px; }
+  .cm-top { gap: var(--sp-0) var(--sp-2); }
   .cm-top time { margin-inline-start: 0; }
 }

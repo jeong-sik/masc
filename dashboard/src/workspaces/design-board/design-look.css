@@ -18,7 +18,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) clamp(8px, 2cqi, 24px);
+  padding: var(--sp-2) clamp(var(--sp-2), 2cqi, var(--sp-5));
 }
 
 /* ── The drafts as small pictures ── */
@@ -41,7 +41,7 @@
   position: relative;
   display: grid;
   flex: 1 1 0;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: var(--db-narrowest);
   max-width: 44px;
   justify-items: center;
@@ -151,7 +151,7 @@
 .db-frames,
 .db-zoom {
   flex-wrap: wrap;
-  gap: 2px;
+  gap: var(--sp-0);
 }
 
 /* How large they are now. Fingers on a telephone make the whole dashboard larger, and no number here goes along with that. */

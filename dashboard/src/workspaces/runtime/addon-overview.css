@@ -117,7 +117,7 @@
 .la-source { font-size: var(--fs-13); }
 .la-source summary { color: var(--fg-2); padding-block: var(--sp-2); cursor: pointer; }
 .la-instructions { margin: 0; color: var(--fg-2); font-size: var(--fs-13); }
-.la-detail h2[tabindex], .la-detail h3[tabindex] { scroll-margin-top: 22px; }
+.la-detail h2[tabindex], .la-detail h3[tabindex] { scroll-margin-top: var(--sp-5); }
 .la-package {
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
   gap: var(--sp-2); padding: var(--sp-3); background: var(--bg-2);
@@ -217,7 +217,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
 .la-host-status p { line-height: 1.6; }
 .la-host-status summary { cursor: pointer; padding-block: var(--sp-2); }
 .la-host-status code { white-space: normal; }
-.la-overview h2 { margin: 0; font-size: clamp(20px, 5cqi, 28px); line-height: 1.25; letter-spacing: -.035em; }
+.la-overview h2 { margin: 0; font-size: clamp(var(--fs-20), 5cqi, var(--fs-28)); line-height: 1.25; letter-spacing: -.035em; }
 .la-overview p, .la-body > p { margin: 0; color: var(--fg-2); max-width: 76ch; }
 .la-state {
   display: inline-flex;

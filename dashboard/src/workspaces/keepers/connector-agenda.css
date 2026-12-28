@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 3.6rem minmax(0, 1fr);
   gap: var(--sp-3);
-  padding: clamp(12px, 1.8cqi, 24px);
+  padding: clamp(var(--sp-3), 1.8cqi, var(--sp-5));
   background: var(--bg-1);
   align-items: start;
   --agenda-accent: light-dark(#185abc, #9cc1ff);
@@ -36,7 +36,7 @@
 .cg-time strong { font-size: var(--fs-14); color: var(--agenda-accent); }
 .cg-event small { font-size: var(--fs-12); color: var(--fg-2); }
 .cg-heading :is(a,strong) { font-weight: 680; font-size: var(--fs-16); line-height: 1.4; color: var(--fg-1); }
-.cg-heading small, .cg-doc { padding: 2px 7px; font-weight: 500; background: var(--bg-2); border-radius: var(--radius-sm); }
+.cg-heading small, .cg-doc { padding: var(--sp-0) var(--sp-2); font-weight: 500; background: var(--bg-2); border-radius: var(--radius-sm); }
 .cg-doc a, .cg-responses [data-reply="참석"] { color: var(--agenda-accent); }
 .cg-actions { margin-block-start: var(--sp-1); }
 .cg-actions :is(a,button) {
@@ -44,7 +44,7 @@
   font-weight: 550;
   cursor: pointer;
   border-radius: var(--radius-md);
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   text-decoration: none;
   min-height: 34px;
 }
@@ -55,7 +55,7 @@
 .cg-details { border-block-start: 1px solid var(--line-1); padding-top: var(--sp-2); display: grid; gap: var(--sp-2); }
 /* A plain description, set like the .cp-prose that draws an HTML one in the same place. */
 .cg-note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-14); line-height: 1.7; color: var(--fg-1); }
-.cg-details li { padding: 6px 10px; }
+.cg-details li { padding: var(--sp-2) var(--sp-3); }
 .cg-details li + li { border-top: 1px solid var(--line-1); }
 .cg-details li bdi { color: var(--fg-1); }
 .cg-details li span { margin-inline-start: auto; }

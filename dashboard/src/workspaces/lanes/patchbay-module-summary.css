@@ -5,16 +5,16 @@
   position: fixed;
   z-index: 40;
   max-width: min(320px, calc(100vw - 16px));
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
   background: var(--pb-surface);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 7px;
   box-shadow: var(--pb-popover-shadow);
   color: var(--pb-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   /* A long English id has no space to break at; it breaks anywhere rather than run past the card. */
   overflow-wrap: anywhere;
@@ -23,8 +23,9 @@
 
 .pb-module-summary-head {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   align-items: baseline;
+  min-width: 0;
   margin: 0;
   color: var(--pb-ink);
 }
@@ -34,8 +35,8 @@
 }
 
 .pb-module-summary h4 {
-  margin: 4px 0 0;
-  font-size: 11px;
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-11);
   font-weight: 600;
   color: var(--pb-muted);
 }

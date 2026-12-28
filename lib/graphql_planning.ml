@@ -234,8 +234,14 @@ let planning_snapshot_typ =
     ~fields:
       [ Schema.field "goals"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_entity_graph.goal_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : planning_snapshot) -> s.goals)
+          ~args:Arg.[ arg "phase" ~typ:Graphql_goal_fields.goal_phase_kind_arg_typ ]
+          ~resolve:(fun _ (s : planning_snapshot) phase ->
+            match phase with
+            | None -> s.goals
+            | Some kind ->
+                List.filter
+                  (fun (goal : Goal_store.goal) -> Goal_phase.kind goal.phase = kind)
+                  s.goals)
       ; Schema.field "taskBacklog"
           ~typ:(Schema.non_null task_backlog_counts_typ)
           ~args:Arg.[]

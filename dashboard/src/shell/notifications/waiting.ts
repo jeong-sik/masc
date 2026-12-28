@@ -18,6 +18,7 @@ import { randomUuid } from '../../lib/uuid'
 import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { inboxItemPath } from '../../routes/paths'
 import type { ApprovalQueuePhase } from '../../types/gate'
+import type { AwaitingGoal } from '../../workspaces/work/inbox-goals'
 import {
   hitlSourceStatus,
   pendingApprovals,
@@ -28,7 +29,6 @@ import {
   type PendingApprovalItem,
   type PendingAskItem,
   type PendingGateItem,
-  type PendingGoalConfirmItem,
 } from '../shell-state'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 import { closeEndedWaitNotifications, showWaitNotification } from './push'
@@ -140,14 +140,14 @@ function gateWaiting(gate: PendingGateItem, observedAt: number): WaitingItem | n
   }, inboxItemPath('channel_gate', gate.id), gate.pushedToOperator)
 }
 
-function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingItem {
+function goalWaiting(goal: AwaitingGoal, observedAt: number): WaitingItem {
   return waitingItem(goal.goalId, {
     id: `approval:goal:${goal.goalId}`,
     kind: 'approval',
     title: { ko: 'Goal 완료 확인 요청', en: 'Confirm goal completion' },
     body: clipNotificationText(goal.title),
     at: readInstantMs(goal.updatedAt) ?? observedAt,
-  }, inboxItemPath('goal_confirmation', goal.goalId), goal.pushedToOperator)
+  }, inboxItemPath('goal_confirmation', goal.goalId), goal.pushedToOperator ?? null)
 }
 
 export interface WaitingNotifications {

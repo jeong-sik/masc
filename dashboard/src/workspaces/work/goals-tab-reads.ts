@@ -24,6 +24,7 @@ import goalsTabGoalsQueryNode, {
   type GoalsTabGoalsQuery,
 } from '../../__generated__/GoalsTabGoalsQuery.graphql'
 import type { GoalsTabReadsVerificationRequestsQuery } from '../../__generated__/GoalsTabReadsVerificationRequestsQuery.graphql'
+import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
   authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
@@ -31,11 +32,12 @@ import {
 } from '../../core/auth'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
+import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { ReviewObservation } from '../../lib/review-observation'
-import { relayGoalStoreUnavailableError } from './planning-relay'
+import { inboxGoalsRead } from './inbox-goals'
 import { preloadWorkspaceMaterials } from './workspace-materials-preload'
 import { type VerificationLines, type VerificationRequestItem, type WorkspaceViewProps } from './types'
 import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
@@ -406,6 +408,23 @@ function coalescedRead(key: string, epoch: number, refresh: (reason: FetchReason
 }
 
 /**
+ * Calls `reread` when the waiting Goals are answered as they were before a change. The Shell and the Inbox read them
+ * into this store too, so that answer sets a Goal back to waiting here, and no later answer of theirs names a Goal
+ * that waits no more. This tab's list has every Goal and puts it right.
+ */
+function followOvertakenWaitingGoals(reread: () => void): () => void {
+  const waiting = resourceCache.observe<StoreReadReceipt>(inboxGoalsRead.key)
+  const known = waiting.peek()
+  let last = known.kind === 'value' ? known.data : null
+  return waiting.subscribe((recorded) => {
+    if (recorded.kind !== 'value' || recorded.data === last) return
+    last = recorded.data
+    // Stale on arrival: a change came while it was out. An answer that turns stale later is not a new one.
+    if (recorded.stale) reread()
+  })
+}
+
+/**
  * The store has no answer yet: the first read is out, or it did not answer.
  * A `value` here was recorded for another store; the next read replaces it.
  */
@@ -466,6 +485,10 @@ export function useGoalsTabReads(): GoalsTabOpening {
       goalUpdates.schedule()
       verificationUpdates.schedule()
     }
+    const rereadGoals = () => {
+      resourceCache.invalidateKey(goalListKey)
+      goalUpdates.schedule()
+    }
     const stopFollowing = followReads([...GOAL_READS, ...VERIFICATION_READS], (due, cause) => {
       // The handshake of a stream that may be behind has marked every cached answer stale.
       if (cause === 'maybe_behind') {
@@ -474,21 +497,20 @@ export function useGoalsTabReads(): GoalsTabOpening {
       }
       if (!isEpochCurrent(epoch)) return
       // A name this build does not know marks no cached answer, so each due list is marked here.
-      if (due.some((read) => GOAL_READS.includes(read))) {
-        resourceCache.invalidateKey(goalListKey)
-        goalUpdates.schedule()
-      }
+      if (due.some((read) => GOAL_READS.includes(read))) rereadGoals()
       if (due.some((read) => VERIFICATION_READS.includes(read))) {
         resourceCache.invalidateKey(verificationListKey)
         verificationUpdates.schedule()
       }
     })
+    const stopFollowingWaitingGoals = followOvertakenWaitingGoals(rereadGoals)
     // Observe changes before starting the reads they can invalidate. A read
     // the opening event already started is joined or, within its TTL, kept.
     if (isEpochCurrent(epoch)) void startGoalsTabReads('mount')
     return () => {
       openGoalsTabs -= 1
       stopFollowing()
+      stopFollowingWaitingGoals()
       goalUpdates.cancel()
       verificationUpdates.cancel()
     }

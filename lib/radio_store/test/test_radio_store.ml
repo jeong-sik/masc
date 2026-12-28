@@ -646,6 +646,10 @@ let () =
           using state (Radio_curation_cases.reissue ~home:state first));
         case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
           using state (Radio_curation_cases.recommend ~home:state)) ];
+      "invitation", [
+        station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
+        station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
+        station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
@@ -670,6 +674,9 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap;
                   case "a reminder follows a break across clips and restart" test_break_reminder ];
+      "catalogue", [ station "a failed video rolls back both search pages" Radio_catalog_cases.rollback;
+                     station "a country change during search prevents registration" Radio_catalog_cases.market;
+                     station "the writer rechecks the caller after a handover" Radio_catalog_cases.handover ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ];
       "assignments", [

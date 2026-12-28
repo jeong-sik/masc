@@ -28,7 +28,9 @@ const Flow = Schema.Struct({
 const Revision = Schema.Struct({ name, revision: positive })
 const strict = { onExcessProperty: 'error' } as const
 export const readFlowFile = Schema.decodeUnknownSync(Schema.Struct({ flow: Flow, revision: natural }), strict)
-export const readFlowIndex = Schema.decodeUnknownSync(Schema.Struct({ entries: Schema.Array(Revision) }), strict)
+export const readFlowIndex = Schema.decodeUnknownSync(Schema.Struct({
+  entries: Schema.Array(Revision), next_before: Schema.optional(positive),
+}), strict)
 export const readFlowSaved = Schema.decodeUnknownSync(Schema.Struct({ revision: positive }), strict)
 
 export type FlowTarget = typeof Target.Type

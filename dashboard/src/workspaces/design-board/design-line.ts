@@ -32,7 +32,7 @@ interface ComparisonSide {
 
 /** What can be read, by the worker's name for it. */
 export interface Readings {
-  readonly flows: { readonly design: string; readonly draft: number }
+  readonly flows: { readonly design: string; readonly draft: number; readonly before?: number }
   readonly flow: { readonly design: string; readonly draft: number } & FlowEntry
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }

@@ -39,6 +39,7 @@
   masc.radio_recording
   masc.radio_requests_laws
   masc.radio_reserve_laws
+  masc.radio_retakes_laws
   masc.radio_schedule_laws
   masc.radio_scripts_laws
   masc.radio_shifts_laws

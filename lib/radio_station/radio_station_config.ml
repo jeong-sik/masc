@@ -135,6 +135,8 @@ type t = {
   channels : channel list;
 }
 
+let speech_retry_limit = 600
+
 module Default = struct
   let same_recording_seconds = 1
   let timed_window_seconds = 8 * 60
@@ -534,7 +536,7 @@ let of_document document =
   let* local_tts_timeout_seconds =
     whole ~least:5 ~most:900 ~default:Default.local_tts_timeout_seconds station "local_tts_timeout_seconds" in
   let* speech_retry_seconds =
-    whole ~least:5 ~most:600 ~default:Default.speech_retry_seconds station "speech_retry_seconds" in
+    whole ~least:5 ~most:speech_retry_limit ~default:Default.speech_retry_seconds station "speech_retry_seconds" in
   let* panel_ask_timeout_seconds = whole ~least:30 ~most:900 ~default:120 station "panel_ask_timeout_seconds" in
   let* panel_buffer_seconds = whole ~most:900 ~default:0 station "panel_buffer_seconds" in
   let* buffer_panel_after_song = flag station "buffer_panel_after_song" in

@@ -139,6 +139,9 @@ type t = {
   channels : channel list;
 }
 
+val speech_retry_limit : int
+(** Maximum interval in seconds, for both the setting and later recording attempts. *)
+
 (** What a setting is when the file leaves it out. Here are the ones that
     {!Radio_station_document} leaves out, too. *)
 module Default : sig

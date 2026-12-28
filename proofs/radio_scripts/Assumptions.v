@@ -40,3 +40,9 @@ Print Assumptions an_opened_review_needs_an_independent_editor.
 Print Assumptions another_author_cannot_change_a_script.
 Print Assumptions an_author_action_needs_the_open_revision.
 Print Assumptions redispatch_cannot_revive_a_stale_invitation.
+Print Assumptions a_panel_review_keeps_an_explanation.
+Print Assumptions approving_a_report_checks_it_again.
+Print Assumptions a_source_check_only_goes_with_a_report.
+Print Assumptions approval_confirms_the_exact_passage.
+Print Assumptions a_return_cannot_confirm_a_passage.
+Print Assumptions no_picker_judges_the_song.

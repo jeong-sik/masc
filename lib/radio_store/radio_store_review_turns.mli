@@ -24,6 +24,9 @@ val controller_ready : Radio_store_database.t -> generation:int -> unit
 val stop : Radio_store_database.writing -> (unit, string) result
 (** Clear pending observations when leaving live mode. *)
 
+val independent_passage : id:string -> editor:string -> Radio_store_briefs.passage option -> bool
+(** The exact passage, still available and made by somebody else. *)
+
 type receipt
 val receipt :
   Radio_store_script_pages.detail -> passage:Radio_store_briefs.passage option -> receipt option

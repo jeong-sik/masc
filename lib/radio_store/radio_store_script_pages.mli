@@ -20,6 +20,12 @@ type inputs = {
   (** Most recent recording refusal for this exact revision only. *)
 }
 
+val invitation :
+  Radio_store_database.t -> inputs -> actor:string -> Radio_store_command.delivery ->
+  (Script.kept option, Radio_store_command.trouble) result
+(** Reading and judging use the same current invitation and programme
+    order. An author's returned decision is never an editor invitation. *)
+
 type detail = private {
   kept : Script.kept;
   reader : string option; (** Identity admitted on this same request. *)
@@ -65,5 +71,11 @@ val summary :
   Radio_store_database.t -> refusal:(Script.kept -> string option) -> Script.kept ->
   (Yojson.Safe.t, string) result
 (** Return a single summary after an authorized operation. *)
+
+val after_change :
+  Radio_store_database.t -> fits:(Yojson.Safe.t -> bool) ->
+  refusal:(Script.kept -> string option) -> Script.kept ->
+  (Yojson.Safe.t, Radio_store_command.trouble) result
+(** Inside the writer. A summary that cannot be returned aborts the change. *)
 
 val correction : Script.correction -> Yojson.Safe.t

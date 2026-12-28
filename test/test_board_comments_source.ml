@@ -528,6 +528,23 @@ let test_query_boundary source base_path =
     | Some bytes -> Alcotest.(check string) "queries preserve damaged source bytes"
         bytes (Fs_compat.load_file path))
 
+let test_search_requires_readable_posts base_path =
+  let store, post = seed base_path in
+  ignore (require (append store post "reply with a date"));
+  with_started_store base_path (fun restarted ->
+    let reader = Masc_board_handlers.Board_access.Operator in
+    let path = Board.persist_path restarted in
+    let damaged = Fs_compat.load_file path ^ "{invalid-post}\n" in
+    Out_channel.with_open_bin path (fun out -> output_string out damaged);
+    Alcotest.(check bool) "the post source refused a row" true
+      (Result.is_error (Rows.load_persisted_posts restarted));
+    check_runtime_failure "posts cannot report a miss from partial rows"
+      (search_board ~reader ~scope:"posts" "unwritten");
+    check_runtime_failure "a complete reply file needs the original post"
+      (search_board ~reader ~scope:"comments" "date");
+    Alcotest.(check string) "search leaves the damaged file alone"
+      damaged (Fs_compat.load_file path))
+
 let test_incomplete_queries_preserve_hidden_target_boundary base_path =
   let store, public_post = seed base_path in
   (* A Direct post is refused unless it addresses a declared recipient. The
@@ -681,5 +698,7 @@ let () = Alcotest.run "board comments source"
        (with_fixture (test_query_boundary Invalid_row));
      Alcotest.test_case "torn tail preserves display but refuses complete queries" `Quick
        (with_fixture (test_query_boundary Torn_tail));
+     Alcotest.test_case "scoped search needs readable posts" `Quick
+       (with_fixture test_search_requires_readable_posts);
      Alcotest.test_case "incomplete queries preserve hidden target boundary" `Quick
        (with_fixture test_incomplete_queries_preserve_hidden_target_boundary)]]

@@ -1962,8 +1962,17 @@ let vote_signals_seen () =
   Board_dispatch.set_board_signal_hook (fun signal -> seen := signal :: !seen);
   fun () -> List.rev !seen
 
-let test_nonpublic_votes_schedule_maintenance () =
+let board_maintenance_after operation =
   let module Persist = Masc_board_handlers.Board_core_persist in
+  let store = Board_dispatch.backend () in
+  (* No consumer runs here. Reserve both slots for the operation under test. *)
+  while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
+  Persist.reset_sweep_schedule_for_test store;
+  ignore (Result.get_ok (operation ()));
+  let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
+  sweep > 0., flush > 0.
+
+let test_nonpublic_votes_schedule_maintenance () =
   let reader = Masc_board_handlers.Board_access.Operator in
   let thread = get_created (Board_dispatch.create_post ~author:"owner"
       ~content:"thread" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
@@ -1971,19 +1980,9 @@ let test_nonpublic_votes_schedule_maintenance () =
   let reply = Result.get_ok (Board_dispatch.add_comment ~reader ~post_id
       ~author:"reply-author" ~content:"reply" ()) in
   let comment_id = Board.Comment_id.to_string reply.id in
-  let store = Board_dispatch.backend () in
   let voter = "peer" and direction = Board.Down in
-  let scheduled vote =
-    (* A single sweep and flush can fill this test store's inbox. No
-       consumer runs here. Start each cast with all slots available. *)
-    while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
-    Persist.reset_sweep_schedule_for_test store;
-    ignore (Result.get_ok (vote ()));
-    let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
-    sweep > 0., flush > 0.
-  in
-  let post = scheduled (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
-  let comment = scheduled (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
+  let post = board_maintenance_after (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
+  let comment = board_maintenance_after (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
   Alcotest.(check (pair (pair bool bool) (pair bool bool)))
     "both votes reserve sweep and flush" ((true,true),(true,true)) (post,comment)
 
@@ -2278,7 +2277,17 @@ let test_search_says_when_it_left_posts_out () =
   Alcotest.(check (pair (list string) bool)) "all three" ([ newest; middle; oldest ], false)
     (found 3)
 
-(* Comments answer when no post does, and only on posts the reader may read. *)
+let test_search_schedules_maintenance () =
+  let reader = Masc_board_handlers.Board_access.Operator in
+  List.iter (fun (label, scope) ->
+    let requests = board_maintenance_after (fun () ->
+      Board_dispatch.search ~scope ~reader ~query:"unwritten" ~limit:1) in
+    Alcotest.(check (pair bool bool)) label (true, true) requests)
+    ["auto", Board_dispatch.Posts_then_comments;
+     "posts", Board_dispatch.Posts_only;
+     "comments", Board_dispatch.Comments_only]
+
+(* A comment hit requires a readable parent in either search mode. *)
 let test_search_reads_comments_when_no_post_answers () =
   let operator = Masc_board_handlers.Board_access.Operator in
   let stranger = Masc_board_handlers.Board_access.named "search-stranger" in
@@ -3929,6 +3938,8 @@ let () =
         (with_eio test_search_says_when_it_left_posts_out);
       Alcotest.test_case "search reads comments when no post answers" `Quick
         (with_eio test_search_reads_comments_when_no_post_answers);
+      Alcotest.test_case "every search scope schedules expiry and flush" `Quick
+        (with_eio test_search_schedules_maintenance);
       Alcotest.test_case "hearths" `Quick (with_eio test_hearths);
       Alcotest.test_case "whitespace-only hearth becomes None" `Quick
         (with_eio test_whitespace_hearth_becomes_none);

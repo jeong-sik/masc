@@ -1464,7 +1464,11 @@ let search ~reader ~scope ~query ~limit =
      | (_ :: _ as comments), more -> In_comments { comments; more })
   in
   match scope with
-  | Comments_only -> comments ()
+  | Comments_only ->
+      (* The other scopes schedule expiry and flushing in Board.search_posts.
+         A comment-only reader may be the only activity on this board. *)
+      Board_core_persist.maybe_sweep store;
+      comments ()
   | Posts_only ->
       let+ () = require_readable_sources store ~include_comments:false in
       (match posts () with

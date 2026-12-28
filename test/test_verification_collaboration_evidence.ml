@@ -754,6 +754,52 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
   check string "a carried artifact is served from the record" "SMALL_BODY_9a0f"
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
+let test_goal_selection_after_comment_expiry () = with_fixture (fun config ->
+  let thread = post ~author:"producer" ~visibility:Board.Internal "Illustrated reply" in
+  let post_id = Board.Post_id.to_string thread.id in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let comment ?(attachment_ids = []) content =
+    Board_dispatch.add_comment ~reader ~post_id ~author:"peer" ~content ~attachment_ids
+      ~ttl_hours:0 () |> require "reply to the post" in
+  let bytes = Goal_image_limit_cases.one_pixel 'v' in
+  let store = Attachment_store.create ~base_path:config.base_path in
+  let image = Attachment_store.put ~origin:Attachment_store.User_upload ~created_by:"peer"
+      ~retention:Attachment_store.Durable store ~bytes |> require "comment image" in
+  let oldest = comment "Before the image" in
+  let target = comment ~attachment_ids:[image.id] "The exact evidence" in
+  let selected = "board-image:" ^ post_id ^ ":" ^ image.id in
+  let capture () = Evidence.capture_goal ~config ~request_id:(Random_id.hex ~bytes:16)
+      ~references:[board_ref thread; selected] in
+  let items = capture () |> require "file the selected comment image" |> restored in
+  let later = comment "After submission" in
+  let board = Board_dispatch.backend () in
+  let key (c : Board.comment) = Board.Comment_id.to_string c.id in
+  let expire c =
+    Hashtbl.replace board.Board.comments (key c) { c with Board.expires_at = 1.0 };
+    board.next_expiry <- Board.Expiry_unscanned;
+    check (pair int int) "sweep just this reply" (0, 1) (Board.sweep board) in
+  expire oldest;
+  let live () = Board_dispatch.get_comments ~reader ~post_id |> require "live replies" in
+  check (list string) "the selected reply moves to the front" [key target; key later] (List.map key (live ()));
+  expire target;
+  check (list string) "only the later reply is still live" [key later] (List.map key (live ()));
+  (match capture () with
+   | Error { cause = Access_denied _; source_reference } ->
+     check (option string) "no new proof can select the expired attachment" (Some selected) source_reference
+   | Ok _ | Error _ -> fail "a new submission did not enforce the current thread");
+  let review = VAT.create_goal_proof ~config ~submitted_evidence:items |> require "filed proof" in
+  let exact c = `Assoc ["post_id", `String post_id; "comment_id", `String (key c)] in
+  let reply = read review "masc_board_post_get" (exact target) in
+  check bool "the submitted id still selects its original comment" true
+    (Yojson.Safe.Util.member "comments" reply = `List [ Board.comment_to_yojson target ]);
+  invalid_input review "masc_board_post_get" (exact later);
+  match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false) items with
+  | None -> fail "the private proof copy was lost"
+  | Some item ->
+    check string "the selected original is still readable" bytes
+      (Store.read_binary_body_base64 ~base_path:config.base_path item
+       |> require "retained image" |> Base64.decode_exn))
+
 let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
   let png = Goal_image_limit_cases.one_pixel 'g' in
   let store = Attachment_store.create ~base_path:config.base_path in
@@ -912,6 +958,8 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Goal proof captures only the selected Board image" `Quick test_goal_request_captures_only_selected_image;
+  test_case "the selected comment and image survive expiry only in the filed proof" `Quick
+    test_goal_selection_after_comment_expiry;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;

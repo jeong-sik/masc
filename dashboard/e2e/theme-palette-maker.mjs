@@ -27,7 +27,13 @@ async function measure(maker) {
       getComputedStyle(panel).color, getComputedStyle(panel.querySelector('span')).color,
       getComputedStyle(action).backgroundColor, getComputedStyle(action).color,
     ]
+    const covered = controls.filter(el => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' })
+      const rect = el.getBoundingClientRect()
+      return !el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })
     return {
+      covered: covered.map(el => el.getAttribute('aria-label') || el.tagName),
       width: innerWidth, scale: document.documentElement.style.getPropertyValue('--ui-scale'),
       smallest: Math.min(...boxes.map(rect => Math.min(rect.height, rect.width))),
       clipped: Math.max(root.scrollWidth - root.clientWidth, ...fields.map(el => el.scrollWidth - el.clientWidth)),
@@ -56,28 +62,55 @@ export async function draftPalette({ page, dialog, directory, size, capture }) {
   await edit('팔레트 ID', file.id)
   await edit('팔레트 이름', file.name)
   await edit('강조', file.accent)
-  await edit('버튼', file.panel)
   const download = maker.getByRole('button', { name: 'JSON 받기' })
-  assert(await download.isDisabled())
-  assert(await maker.getByRole('button', { name: '저장하고 적용' }).isDisabled())
-  await maker.getByRole('status').evaluate(el => el.scrollIntoView({ block: 'center' }))
-  await capture(page, size + '-palette-contrast')
-  await edit('버튼', file.action)
-  await maker.locator('.dl-maker-sample').waitFor()
+  const saveDraft = maker.getByRole('button', { name: '저장하고 적용' })
+  const field = maker.getByRole('textbox', { name: '버튼', exact: true })
+  const correct = async label => {
+    await field.focus()
+    await maker.evaluate(async el => {
+      await document.fonts.ready
+      el.scrollIntoView({ block: 'end', behavior: 'instant' })
+    })
+    const position = () => field.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      if (document.activeElement !== el) throw Error('Lost colour input focus')
+      const { left, top } = el.getBoundingClientRect()
+      return { left, top }
+    })
+    const before = await position()
+    const points = []
+    for (const value of ['#', file.panel]) {
+      await field.fill(value)
+      assert(await download.isDisabled() && await saveDraft.isDisabled())
+      assert(await maker.locator('.dl-maker-sample').isHidden())
+      assert.equal(await field.getAttribute('aria-invalid'), 'true')
+      points.push(await position())
+    }
+    await capture(page, label + '-palette-contrast')
+    await field.fill(file.action)
+    await maker.locator('.dl-maker-sample').waitFor()
+    assert.equal(await field.getAttribute('aria-invalid'), 'false')
+    points.push(await position())
+    console.info('Palette edit', label, JSON.stringify({ before, points }))
+    for (const point of points) assert.deepEqual(point, before)
+  }
+  await correct(size)
   const viewport = page.viewportSize()
   const inspect = async label => {
     const metrics = await measure(maker)
     console.info('Palette maker', label, JSON.stringify(metrics))
+    assert.deepEqual(metrics.covered, [])
     assert.equal(metrics.overlap, false)
     assert.equal(metrics.clipped, 0)
     if (size === 'phone') assert(metrics.smallest >= 44)
-    await maker.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await maker.evaluate(el => el.scrollIntoView({ block: 'end', behavior: 'instant' }))
     await capture(page, label)
     return metrics.colors
   }
   const colors = await inspect(size + '-palette-maker')
   if (size === 'phone') {
     await page.setViewportSize({ width: 320, height: 568 })
+    await correct('narrow')
     assert.deepEqual(await inspect('narrow-palette-maker'), colors)
     await page.setViewportSize(viewport)
   }

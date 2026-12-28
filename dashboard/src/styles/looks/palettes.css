@@ -131,6 +131,8 @@
   padding-inline: var(--sp-2);
 }
 
+.dl-maker .ap-input[aria-invalid="true"] { border-color: var(--err); }
+
 .dl-color {
   display: flex;
   gap: var(--sp-1);
@@ -158,6 +160,18 @@
   border-radius: var(--field-radius);
   cursor: pointer;
 }
+
+/* Editing a hex value temporarily makes it incomplete. The preview sets
+   the space for feedback so the focused field can stay in place. */
+.dl-maker-report, .dl-maker-ready {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.dl-maker-report > * { grid-area: 1 / 1; }
+.dl-maker-ready[aria-hidden="true"] { visibility: hidden; }
+.dl-maker-report .ap-error { align-self: center; }
 
 .dl-maker-sample {
   padding: var(--sp-3);

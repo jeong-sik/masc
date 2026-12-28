@@ -38,7 +38,7 @@ export function paletteIssue(issue: PaletteIssue): string {
     })
   }
   if (issue.kind === 'hex') return resolveCopy({
-    ko: `${issue.field}에 여섯 자리 색상 코드(#RRGGBB)를 쓰세요.`,
+    ko: `${resolveCopy(LABELS[issue.field])}(${issue.field})에 여섯 자리 색상 코드(#RRGGBB)를 쓰세요.`,
     en: `Use a six-digit hex colour (#RRGGBB) for ${issue.field}.`,
   })
   const ink = resolveCopy(LABELS[issue.ink])
@@ -83,10 +83,15 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
     const next = PALETTE_BASES.find(value => value === event.currentTarget.value)
     if (next) setBase(next)
   }
+  const issue = result.ok ? null : result.error
+  const previewName = issue === 'name' ? null : name.trim()
   const field = (key: PaletteColor) => {
     const label = resolveCopy(LABELS[key])
     const value = draft[key]
     const valid = isPaletteColor(value)
+    const lowContrast = issue && typeof issue === 'object' && issue.kind !== 'hex'
+      && (issue.ink === key || issue.surface === key)
+    const invalid = !valid || !!lowContrast
     const change = (e: InputChange) => {
       const next = e.currentTarget.value
       setColors(prev => ({ ...prev, [scheme]: { ...prev[scheme], [key]: next } }))
@@ -98,14 +103,13 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
           ${valid ? html`<input type="color" aria-label=${resolveCopy({ ko: `${label} 색 고르기`, en: `Pick ${label} colour` })}
             value=${value} onChange=${change} />` : html`<span aria-hidden="true">—</span>`}
           <input id=${note + key} className="ap-input" dir="ltr" type="text" spellCheck=${false}
-            value=${value} aria-invalid=${!valid} aria-describedby=${!valid ? note : undefined} onChange=${change} />
+            value=${value} aria-invalid=${invalid} aria-describedby=${invalid ? note : undefined} onChange=${change} />
         </div>
       </div>
     `
   }
   const status = () => {
-    if (!result.ok) return paletteIssue(result.error)
-    if (existing) return samePaletteFile(existing, result.value)
+    if (result.ok && existing) return samePaletteFile(existing, result.value)
       ? resolveCopy({ ko: '이 팔레트는 이미 저장돼 있습니다.', en: 'This palette is already saved.' })
       : resolveCopy({ ko: '이 ID는 이미 있습니다. 새로 저장하려면 ID를 바꾸세요.', en: 'This ID is in use. Change it to save a new palette.' })
     return resolveCopy({ ko: '배경과 패널에서 세 색 모두 대비가 충분합니다.', en: 'All three colours pass contrast on both surfaces.' })
@@ -114,15 +118,23 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
     <div className="dl-maker">
       <div className="dl-maker-fields">
         <label>${resolveCopy({ ko: '팔레트 이름', en: 'Palette name' })}
-          <input className="ap-input" type="text" value=${name} onChange=${(e: InputChange) => setName(e.currentTarget.value)} />
+          <input className="ap-input" type="text" aria-invalid=${issue === 'name'} aria-describedby=${issue === 'name' ? note : undefined}
+            value=${name} onChange=${(e: InputChange) => setName(e.currentTarget.value)} />
         </label>
         <label>${resolveCopy({ ko: '팔레트 ID', en: 'Palette ID' })}
           <input className="ap-input" type="text" dir="ltr" autoCapitalize="none" spellCheck=${false}
+            aria-invalid=${issue === 'id'} aria-describedby=${issue === 'id' || duplicate ? note : undefined}
             value=${id} onChange=${(e: InputChange) => setId(e.currentTarget.value)} />
         </label>
         <label>${resolveCopy({ ko: '바탕 테마', en: 'Base theme' })}
           <select className="ap-input" value=${base} onChange=${changeBase}>
-            ${PALETTE_BASES.map(b => html`<option key=${b} value=${b}>${resolveCopy(THEMES[b].name)} · ${b}</option>`)}
+            ${[THEMES.dark, THEMES.light].map(group => html`
+              <optgroup key=${group.scheme} label=${resolveCopy(group.name)}>
+                ${PALETTE_BASES.filter(b => THEMES[b].scheme === group.scheme).map(b => html`
+                  <option key=${b} value=${b}>${resolveCopy(THEMES[b].name)} · ${b}</option>
+                `)}
+              </optgroup>
+            `)}
           </select>
         </label>
       </div>
@@ -131,18 +143,24 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
         en: 'Edit light and dark colours separately. Your account accent takes priority.',
       })}</p>
       <div className="dl-maker-colors">${PALETTE_COLORS.map(field)}</div>
-      ${result.ok && !contrastHidesArtwork.value && html`
-        <div className="dl-maker-sample" style=${paletteVariables(result.value)} data-palette-sample
-          data-sample-accent=${accent} data-sample-scheme=${scheme}>
-          ${isPictureTheme(base) && html`<span aria-hidden="true" data-illustration=${base}></span>`}
-          <div>
-            <strong><bdi>${result.value.name}</bdi></strong>
-            <span>${resolveCopy(THEMES[base].name)}</span>
-            <b>${resolveCopy(LABELS.action)}</b>
-          </div>
+      <div className="dl-maker-report" role="status" id=${note}>
+        <div className="dl-maker-ready" aria-hidden=${!result.ok}>
+          ${!contrastHidesArtwork.value && html`
+            <div className="dl-maker-sample" aria-hidden="true" data-palette-sample=${result.ok || undefined}
+              style=${result.ok ? paletteVariables(result.value) : undefined}
+              data-sample-accent=${accent} data-sample-scheme=${scheme}>
+              ${isPictureTheme(base) && html`<span aria-hidden="true" data-illustration=${base}></span>`}
+              <div>
+                <strong><bdi>${previewName}</bdi></strong>
+                <span>${resolveCopy(THEMES[base].name)}</span>
+                <b>${resolveCopy(LABELS.action)}</b>
+              </div>
+            </div>
+          `}
+          <p>${status()}</p>
         </div>
-      `}
-      <p id=${note} role="status">${status()}</p>
+        ${!result.ok && html`<p className="ap-error">${paletteIssue(result.error)}</p>`}
+      </div>
       <div className="dl-files-row">
         <button type="button" className="btn-primary" disabled=${!result.ok || duplicate}
           onClick=${() => result.ok && !duplicate && onInstall(result.value)}>

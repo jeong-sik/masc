@@ -1413,11 +1413,11 @@ let a_direct_post () =
 
 let test_creating_a_sub_board () =
   with_board_workspace @@ fun ~base_path ~config ->
-  let create slug access members =
+  let create ?(title = " Packing ") slug access members =
     let input =
       Printf.sprintf
-        {|slug: %S, name: " Packing ", description: " Outgoing ", access: %s, members: [%s]|}
-        slug access (String.concat ", " (List.map (Printf.sprintf "%S") members))
+        {|slug: %S, name: %S, description: " Outgoing ", access: %s, members: [%s]|}
+        slug title access (String.concat ", " (List.map (Printf.sprintf "%S") members))
     in
     write ~config "createBoardSubBoard" input
       "... on BoardSubBoard { id slug name description postCount } \
@@ -1433,6 +1433,8 @@ let test_creating_a_sub_board () =
     (List.map (fun field -> text field created) ["__typename"; "slug"; "name"; "description"]);
   Alcotest.(check int) "only posts readable by this caller" 1 (number "postCount" created);
   fails "same address cannot replace the policy" (create "OPS" "OPEN" []);
+  fails "a different title cannot claim an existing short name"
+    (create ~title:"Receiving" " ops " "OPEN" []);
   fails "missing display name"
     (write ~config "createBoardSubBoard"
        {|slug: "nameless", name: " ", access: OPEN, members: []|} "");
@@ -1478,6 +1480,8 @@ let test_creating_a_sub_board () =
   in
   Alcotest.(check (list string)) "only the three creations survived"
     ["announcements"; "general"; "ops"] (List.sort String.compare (texts "slug" stored));
+  Alcotest.(check (list string)) "distinct short names may share a title"
+    ["Packing"] (List.sort_uniq String.compare (texts "name" stored));
   let saved = List.find (fun row -> String.equal (text "slug" row) "ops") stored in
   Alcotest.(check string) "same node after reopening" (text "id" created) (text "id" saved);
   Alcotest.(check int) "writing restrictions did not hide the posts" 2 (number "postCount" saved);

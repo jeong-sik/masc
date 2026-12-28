@@ -3,6 +3,7 @@
 import type { ChangeEvent } from 'react'
 import { graphql, useFragment } from 'react-relay'
 import type { BoardHearths_query$data, BoardHearths_query$key } from '../../../__generated__/BoardHearths_query.graphql'
+import { CopyIdButton } from '../../../components/common/short-id'
 import { html } from '../../../lib/html'
 
 const hearthsFragment = graphql`
@@ -35,6 +36,7 @@ interface Place {
 }
 
 interface SubBoardPlace extends Place {
+  readonly title: string
   /** What the sub-board says it is for. */
   readonly about: string
 }
@@ -47,7 +49,8 @@ function subBoardPlaces(answer: BoardHearths_query$data['boardSubBoards']): {
     case 'BoardSubBoardsReady':
       return {
         places: answer.subBoards.map(({ slug, name, description, postCount }) => ({
-          value: slug, label: name === slug ? `/${slug}` : `/${slug} ${name}`, about: description, count: postCount,
+          value: slug, title: name, label: name === slug ? `/${slug}` : `/${slug} ${name}`,
+          about: description, count: postCount,
         })),
         failure: null,
       }
@@ -81,7 +84,7 @@ export function BoardHearths(props: {
   // value, so show the sub-board's label for that destination.
   const destinations = new Map(sources.map(place => [place.value, place]))
   const places = Array.from(destinations.values())
-  const about = subBoards.places.find((place) => place.value === picked)?.about ?? ''
+  const active = subBoards.places.find(place => place.value === picked)
   return html`
     ${(places.length > 0 || picked !== '') && html`
       <select
@@ -100,7 +103,14 @@ export function BoardHearths(props: {
         ${places.map(({ value, label }) => html`<option key=${value} value=${value} label=${label} />`)}
       </datalist>
     `}
-    ${about !== '' && html`<p className="kn-body-sm">${about}</p>`}
+    ${active && html`
+      <p className="kn-row-meta kn-board-reference">
+        ${active.title !== active.value && html`<strong className="kn-body-sm">${active.title}</strong>`}
+        <code className="mono">/${active.value}</code>
+        <${CopyIdButton} key=${active.value} value=${active.value} what="게시판 짧은 이름" />
+      </p>
+      ${active.about !== '' && html`<p className="kn-body-sm">${active.about}</p>`}
+    `}
     ${subBoards.failure !== null && html`
       <p className="kn-notice kn-notice--err" role="alert">Sub-board 목록 조회 실패: ${subBoards.failure}</p>
     `}

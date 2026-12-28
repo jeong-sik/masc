@@ -133,17 +133,17 @@ export function BoardSubBoard(props: {
     <form aria-label="하위 게시판 만들기" className="kn-section kn-inset" onSubmit=${submit}>
       <h2 className="kn-section-title">하위 게시판 만들기</h2>
       <label className="kn-field">
-        <span className="kn-field-label">게시판 이름</span>
+        <span className="kn-field-label">게시판 제목</span>
         <input className="kn-input" required disabled=${sending} value=${draft.name}
           onInput=${(e: ChangeEvent<HTMLInputElement>) => change({ name: e.currentTarget.value })} />
       </label>
       <label className="kn-field">
-        <span className="kn-field-label">게시판 주소</span>
+        <span className="kn-field-label">짧은 이름 (주소)</span>
         <input className="kn-input" required disabled=${sending} value=${draft.slug} placeholder="team-notes"
           autoCapitalize="none" spellCheck=${false}
           onInput=${(e: ChangeEvent<HTMLInputElement>) => change({ slug: e.currentTarget.value })} />
       </label>
-      <p className="kn-body-sm">영문이나 숫자로 시작해 64자까지 씁니다. 중간에 -와 _도 쓸 수 있습니다. 영문은 소문자로 저장합니다.</p>
+      <p className="kn-body-sm">제목은 같아도 됩니다. 짧은 이름은 한 게시판만 쓸 수 있습니다. 영문이나 숫자로 시작해 64자까지 씁니다. -와 _도 쓸 수 있습니다. 영문은 소문자로 저장합니다.</p>
       <label className="kn-field">
         <span className="kn-field-label">설명 (선택)</span>
         <input className="kn-input" disabled=${sending} value=${draft.description}

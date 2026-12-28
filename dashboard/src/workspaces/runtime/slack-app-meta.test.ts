@@ -1,11 +1,8 @@
-// RFC a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D2:
-// an app row says which of the manifest's bot scopes Slack did not grant, and
-// says nothing when it lacks none or when Slack named no scopes.
-
+// A token may deliberately omit optional directories and message history.
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import type { SlackAppRow } from '../../api/schemas/gate-connectors'
-import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
+import { SLACK_BOT_OPTIONS, SLACK_REQUIRED_BOT_SCOPES } from './slack-agent-manifest'
 import { slackAppMissingScopes, slackAppMissingScopesNote } from './slack-app-meta'
 
 function keeperApp(granted_scopes: readonly string[] | null): SlackAppRow {
@@ -23,38 +20,43 @@ function keeperApp(granted_scopes: readonly string[] | null): SlackAppRow {
   }
 }
 
-function noteText(app: SlackAppRow): string | null {
-  const note = slackAppMissingScopesNote(app)
-  if (note === null) return null
-  const { getByTestId } = render(note)
-  return getByTestId('slack-app-missing-scopes').textContent
-}
-
 describe('slackAppMissingScopesNote', () => {
   afterEach(cleanup)
 
-  it('names the manifest scopes Slack did not grant, in the manifest order, with the way to add them', () => {
-    const granted = SLACK_AGENT_BOT_SCOPES.filter(
-      (scope) => !['groups:read', 'groups:history', 'mpim:read'].includes(scope),
-    )
-    const app = keeperApp(granted)
-    expect(slackAppMissingScopes(app)).toEqual(['groups:history', 'groups:read', 'mpim:read'])
-    const text = noteText(app)
-    expect(text).toContain('3개')
-    expect(text).toContain('groups:history, groups:read, mpim:read')
-    expect(text).toContain('api.slack.com')
-    expect(text).toContain('앱 토큰과 봇 토큰을 다시 넣어 저장하세요')
+  it('separates missing core scopes from optional features, even on an empty grant', () => {
+    const app = keeperApp([])
+    const { getByTestId } = render(slackAppMissingScopesNote(app))
+    const warning = getByTestId('slack-app-missing-scopes')
+    expect(warning.textContent).toContain('users:read')
+    expect(warning.textContent).toContain('chat:write')
+    expect(warning.textContent).not.toContain('groups:read')
+    expect(warning.textContent).not.toContain('mpim:history')
+    const options = getByTestId('slack-app-optional-scopes')
+    expect(options.textContent).toContain('mpim:history')
+    expect(options.textContent).toContain('message.mpim')
   })
 
-  it('says nothing when the token holds every manifest scope, extra ones included', () => {
-    const app = keeperApp([...SLACK_AGENT_BOT_SCOPES, 'commands'])
-    expect(slackAppMissingScopes(app)).toEqual([])
-    expect(noteText(app)).toBeNull()
+  it('does not prompt to expand a token that supports bot DMs and mentions', () => {
+    const app = keeperApp([...SLACK_REQUIRED_BOT_SCOPES, 'groups:read'])
+    const { getByTestId, queryByTestId } = render(slackAppMissingScopesNote(app))
+    expect(queryByTestId('slack-app-missing-scopes')).toBeNull()
+    const options = getByTestId('slack-app-optional-scopes')
+    expect(options.hasAttribute('open')).toBe(false)
+    const scopes = [...options.querySelectorAll('code')].map(node => node.textContent)
+    expect(scopes).not.toContain('groups:read')
+    expect(scopes).toContain('groups:history')
+    expect(scopes).toContain('usergroups:read')
   })
 
-  it('says nothing when Slack named no scopes: what the app lacks is unknown, not nothing', () => {
+  it('shows no notices for a fully provisioned token, including unrelated grants', () => {
+    const app = keeperApp([...SLACK_REQUIRED_BOT_SCOPES, ...SLACK_BOT_OPTIONS.map(row => row.scope), 'commands'])
+    expect(slackAppMissingScopes(app)).toEqual({ required: [], optional: [] })
+    expect(slackAppMissingScopesNote(app)).toBeNull()
+  })
+
+  it('does not infer grants from a missing header', () => {
     const app = keeperApp(null)
     expect(slackAppMissingScopes(app)).toBeNull()
-    expect(noteText(app)).toBeNull()
+    expect(slackAppMissingScopesNote(app)).toBeNull()
   })
 })

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
-import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
+import { SLACK_REQUIRED_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const {
   mockSaveTriggerPolicy,
@@ -37,7 +37,6 @@ import {
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
 import { keeperSlackBotPath } from '../../routes/paths'
-import { SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
 
 const originalFetch = globalThis.fetch
 
@@ -538,45 +537,41 @@ describe('SlackConnectorSection', () => {
     expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
-  it('copies Slack Agent Manifest JSON with agent_view, agent_tasks_enabled, and file scopes', async () => {
+  it('copies a template without access to private channels and group DMs', async () => {
     const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-          refreshNonce=${0}
-          onMutated=${vi.fn()}
-        />
-      `,
+      html`<${SlackConnectorSection}
+        row=${sampleSlackRow()} canAdmin=${true} keeperNames=${['sangsu', 'luna', 'sol', 'rio']}
+        refreshNonce=${0} onMutated=${vi.fn()} />`,
     )
-
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
     expect(view.getByTestId('slack-sign-in-guide').textContent).toContain('/auth/slack/link/callback')
-
     fireEvent.click(view.getByTestId('slack-add-bot-open'))
-    fireEvent.click(view.container.querySelector('[data-action="copy-manifest"]')!)
-    await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))
-
-    const parsed = JSON.parse(SLACK_AGENT_MANIFEST_JSON) as {
-      readonly features: {
-        readonly agent_view: { readonly agent_description: string }
-        readonly app_home: { readonly agent_tasks_enabled: boolean }
+    const picker = view.container.querySelector<HTMLSelectElement>('#slack-add-bot-keeper')!
+    fireEvent.change(picker, { target: { value: 'sol' } })
+    const copy = async () => {
+      const next = mockCopyToClipboard.mock.calls.length
+      fireEvent.click(view.container.querySelector('[data-action="copy-manifest"]')!)
+      await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledTimes(next + 1))
+      const parsed = JSON.parse(mockCopyToClipboard.mock.calls[next]![0]) as {
+        features: { agent_view: { agent_description: string }; app_home: { agent_tasks_enabled: boolean } }
+        oauth_config: { scopes: { bot: string[] } }
+        settings: { event_subscriptions: { bot_events: string[] } }
       }
-      readonly oauth_config: { readonly scopes: { readonly bot: readonly string[] } }
-      readonly settings: {
-        readonly event_subscriptions: { readonly bot_events: readonly string[] }
+      return {
+        features: parsed.features, scopes: parsed.oauth_config.scopes.bot,
+        events: parsed.settings.event_subscriptions.bot_events,
       }
     }
-    expect(parsed.features.agent_view.agent_description).toBeTruthy()
-    expect(parsed.features.app_home.agent_tasks_enabled).toBe(true)
-    expect(parsed.oauth_config.scopes.bot).toContain('files:read')
-    expect(parsed.oauth_config.scopes.bot).toContain('files:write')
-    expect(parsed.oauth_config.scopes.bot).toContain('emoji:read')
-    expect(parsed.oauth_config.scopes.bot).toContain('usergroups:read')
-    expect(parsed.oauth_config.scopes.bot).toContain('mpim:history')
-    expect(parsed.oauth_config.scopes.bot).toContain('mpim:read')
-    expect(parsed.settings.event_subscriptions.bot_events).toContain('message.mpim')
+    const initial = await copy()
+    expect(initial.features.agent_view.agent_description).toBeTruthy()
+    expect(initial.features.app_home.agent_tasks_enabled).toBe(true)
+    expect(initial.scopes).toEqual(expect.arrayContaining(['files:read', 'files:write', 'channels:history']))
+    expect(initial.scopes.some(scope => scope.startsWith('groups:') || scope.startsWith('mpim:'))).toBe(false)
+    expect(initial.scopes).not.toContain('usergroups:read')
+    expect(initial.events).toContain('message.channels')
+    for (const event of ['message.groups', 'message.mpim', 'reaction_added']) {
+      expect(initial.events).not.toContain(event)
+    }
   })
 
   it('lists each Keeper\'s own bot read-only, links it to that Keeper\'s settings, and offers no binding or token form', () => {
@@ -742,10 +737,10 @@ describe('SlackConnectorSection', () => {
     expect(view.queryAllByTestId('slack-app-keeper-link')).toHaveLength(0)
   })
 
-  it('names the manifest scopes a Keeper\'s app lacks', () => {
+  it('only warns about missing core scopes on the affected app', () => {
     const base = sampleSlackRow()
     const apps = base.gateway?.slackApps?.apps ?? []
-    const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
+    const granted = SLACK_REQUIRED_BOT_SCOPES.filter((scope) => scope !== 'users:read')
     const row = sampleSlackRow({
       gateway: base.gateway && {
         ...base.gateway,
@@ -772,7 +767,10 @@ describe('SlackConnectorSection', () => {
         .getAllByTestId('slack-dedicated-app-row')
         .find((el) => el.getAttribute('data-keeper') === keeper)
         ?.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent ?? null
-    expect(noteOf('sangsu')).toContain('groups:read')
+    expect(noteOf('sangsu')).toContain('users:read')
+    expect(noteOf('sangsu')).not.toContain('groups:read')
+    const options = view.getByTestId('slack-app-optional-scopes')
+    expect([...options.querySelectorAll('code')].map(node => node.textContent)).toContain('groups:read')
     expect(noteOf('luna')).toBeNull()
   })
 

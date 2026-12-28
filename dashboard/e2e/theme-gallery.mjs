@@ -13,6 +13,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
+import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -386,6 +387,7 @@ try {
           const size = mobile ? 'phone' : 'desktop'
           const withView = (id, check) => scenario(origin, mobile, id, { route: check })
           await checkRoutes({ withView, size, directory, capture, errors })
+          await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
           await scenario(origin, mobile, journey, { sheets })
         }

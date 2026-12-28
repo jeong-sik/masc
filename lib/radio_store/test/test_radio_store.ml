@@ -666,6 +666,13 @@ let () =
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "song notes", [
+        case "retain two starts even after a catalogue entry disappears" (fun ~state ~file:_ ->
+          using state (Radio_card_cases.recent ~directory:state));
+        case "a missing reply differs from a cached null and an expired reply" (fun ~state ~file:_ ->
+          using state (Radio_card_cases.replies ~directory:state));
+        case "credit each source even when the work arrives after the recording" (fun ~state ~file:_ ->
+          using state (Radio_card_cases.sources ~directory:state)) ];
       "panel recap", [
         station "a guest sees ready replies in playout order before the current question" test_guest_playout_order;
         station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;

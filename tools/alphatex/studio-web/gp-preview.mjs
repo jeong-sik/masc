@@ -57,13 +57,64 @@ function marker(host, name) {
   }
 }
 
-export function previewSurface(host, render, select, { mode, moveString, string, plan }) {
+// A system can include both hands, several tracks, and two renderings of
+// one chord. Keep all of those candidates together at their written bar.
+// Include ledger-line note heads outside the staff in the hit area.
+function indexBounds(points) {
+  const groups = new Map()
+  for (const item of points) {
+    const bar = item.beat.voice.bar.index
+    if (!groups.has(bar)) groups.set(bar, { items: [], left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity })
+    const group = groups.get(bar)
+    group.items.push(item)
+    include(group, item.realBounds)
+    include(group, item.visualBounds)
+    for (const head of item.notes ?? []) include(group, head.noteHeadBounds)
+  }
+  function include(group, box) {
+    if (!box) return
+    group.left = Math.min(group.left, box.x)
+    group.top = Math.min(group.top, box.y)
+    group.right = Math.max(group.right, box.x + box.w)
+    group.bottom = Math.max(group.bottom, box.y + box.h)
+  }
+  return {
+    at: bar => groups.get(bar)?.items ?? [],
+    near(x, y) {
+      const result = []
+      for (const group of groups.values())
+        if (x >= group.left && x <= group.right && y >= group.top && y <= group.bottom)
+          result.push(...group.items)
+      return result
+    },
+  }
+}
+
+function nearest(offset, viewport, start, size) {
+  const end = start + size
+  if (!viewport || start <= offset && end >= offset + viewport) return offset
+  if (start < offset) return Math.max(0, start)
+  return Math.min(start, Math.max(offset, end - viewport))
+}
+
+export function previewSurface(host, render, select, { mode, moveString, string, plan, clear, begin }) {
   let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
-  let markers = [], showString, targetString, activeStaff, view
+  let markers = [], visible = 0, showString, targetString, activeStaff, view
   let playhead, beatPosition, time, timeline
+  let browsing = false, left = host.scrollLeft, top = host.scrollTop
+  // A manual scroll (including a scrollbar drag) suspends automatic
+  // following for this playback. The cursor still advances on the page.
+  function scrolled() {
+    if (playing !== undefined && (host.scrollLeft !== left || host.scrollTop !== top)) browsing = true
+  }
+  host.addEventListener('scroll', scrolled)
+  function rememberScroll() {
+    left = host.scrollLeft
+    top = host.scrollTop
+  }
   function tabBox(pos, line) {
     if (!line) return
-    for (const item of beats) {
+    for (const item of beats.at(pos.bar)) {
       if (!sameBeat(at(item), pos)) continue
       const box = stringCursor(item, profile, line)
       if (box) return box
@@ -71,11 +122,19 @@ export function previewSurface(host, render, select, { mode, moveString, string,
   }
   function highlight(pos, follow = false) {
     position = pos
+    draw(pos, follow, string())
+  }
+  function draw(pos, follow, inputString) {
+    if (pos.selected === false) {
+      for (const hide of [selectBar, selectSymbol, activeStaff, showString, targetString]) hide(null)
+      while (visible) markers[--visible]()
+      return
+    }
     const measure = bars.get(pos.bar)
     // A slash can precede the standard staff at the same address. Prefer
     // a staff displaying the chord, including the actual selected head.
     let beat, head
-    for (const item of beats) {
+    for (const item of beats.at(pos.bar)) {
       if (!sameBeat(at(item), pos)) continue
       beat ??= item
       if (pos.note === -1 || !item.beat.notes.length) break
@@ -87,7 +146,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
       }
       if (item.notes.length === item.beat.notes.length) break
     }
-    const line = tabBox(pos, string())
+    const line = tabBox(pos, inputString)
     const symbol = head?.noteHeadBounds ?? beat?.visualBounds
     selectSymbol(line && (pos.note === -1 || !head || profile === 'tab') ? line : symbol)
     showString(head && profile !== 'tab' ? line : null)
@@ -101,7 +160,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     }
     if (range) {
       const { start, end } = beatSpan(pos)
-      for (const item of beats) {
+      for (let bar = start.bar; bar <= end.bar; bar++) for (const item of beats.at(bar)) {
         const here = at(item)
         if (sameVoice(here, pos) && !beforeBeat(here, start) && !beforeBeat(end, here))
           mark(item.realBounds)
@@ -110,28 +169,32 @@ export function previewSurface(host, render, select, { mode, moveString, string,
       const first = Math.min(pos.anchor, pos.bar), last = Math.max(pos.anchor, pos.bar)
       for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) mark(bars.get(bar))
     }
-    while (slot < markers.length) markers[slot++]()
-    if (follow) reveal(range || view.guided || view.tracks.length > 1 ? symbol ?? measure : measure)
+    while (visible > slot) markers[--visible]()
+    visible = slot
+    if (follow) reveal(line && (pos.note === -1 || profile === 'tab') ? line : symbol ?? measure)
   }
   function reveal(box) {
     if (!box) return
-    if (box.y < host.scrollTop || box.y + box.h > host.scrollTop + host.clientHeight)
-      host.scrollTop = Math.max(0, box.y - 20)
-    if (box.x < host.scrollLeft || box.x + box.w > host.scrollLeft + host.clientWidth)
-      host.scrollLeft = Math.max(0, box.x - 20)
+    const y = nearest(host.scrollTop, host.clientHeight, box.y, box.h)
+    const x = nearest(host.scrollLeft, host.clientWidth, box.x, box.w)
+    if (y !== host.scrollTop) host.scrollTop = y
+    if (x !== host.scrollLeft) host.scrollLeft = x
+    rememberScroll()
   }
-  function paint(score, pos, choice) {
+  function paint(score, pos, choice, follow = false) {
     gesture.cancel()
+    const { scrollLeft, scrollTop } = host
     width = host.clientWidth
     current = score
     profile = choice
     const points = []
     view = plan(pos, profile)
     bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
-    beats = points
-    view.decorate?.(host, bars, beats)
-    beatPosition = beatPositions(beats)
+    beats = indexBounds(points)
+    view.decorate?.(host, bars, points)
+    beatPosition = beatPositions(points)
     markers = []
+    visible = 0
     selectBar = marker(host, 'ms-gp-selected-bar')
     activeStaff = marker(host, 'ms-gp-active-staff')
     showString = marker(host, 'ms-gp-string')
@@ -140,11 +203,23 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     selectSymbol = marker(host, 'ms-gp-selected-note')
     sounding = marker(host, 'ms-gp-playing')
     playhead = marker(host, 'ms-gp-playhead')
-    highlight(pos)
+    host.scrollLeft = scrollLeft
+    host.scrollTop = scrollTop
+    rememberScroll()
+    highlight(pos, follow)
     play(playing, time, timeline, true)
+  }
+  function show(score, pos, choice, { redraw = false, reveal = true } = {}) {
+    if (redraw || current !== score || choice !== profile || !view.tracks.includes(pos.track))
+      paint(score, pos, choice, reveal)
+    else highlight(pos, reveal)
   }
   function play(index, tick, lookup, repaint = false) {
     if (!bars) return
+    if (index === undefined || playing === undefined) {
+      browsing = false
+      rememberScroll()
+    }
     const moved = index !== playing
     playing = index
     time = tick
@@ -154,30 +229,40 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     playhead(line)
     if (!moved && !repaint) return
     sounding(view.cursor === 'none' ? null : box)
-    if (view.follow && box) {
-      const active = beats.find(item => {
+    if (view.follow && !browsing && box && !repaint) {
+      const active = beats.at(index).find(item => {
         const here = at(item)
         return here.bar === index && here.track === position.track && here.staff === position.staff
       })
       reveal(active?.barBounds?.visualBounds ?? box)
     }
   }
-  function hit(e) {
-    if (!bars) return
+  function playbackView({ follow, cursor }) {
+    if (!view) return
+    if (view.follow !== follow) browsing = false
+    view = { ...view, follow, cursor }
+    play(playing, time, timeline, true)
+  }
+  function hit(e, dragging) {
+    if (!bars) return null
     const rect = host.getBoundingClientRect()
-    return findSymbol(beats, bars,
-      e.clientX - rect.left - host.clientLeft + host.scrollLeft,
-      e.clientY - rect.top - host.clientTop + host.scrollTop, profile, position.voice)
+    const left = e.clientX - rect.left - host.clientLeft, top = e.clientY - rect.top - host.clientTop
+    if (!dragging && (left < 0 || top < 0 || host.clientWidth && left >= host.clientWidth ||
+        host.clientHeight && top >= host.clientHeight)) return null
+    const x = left + host.scrollLeft, y = top + host.scrollTop
+    return findSymbol(beats.near(x, y), bars, x, y, profile, position.voice, dragging)
   }
   const gesture = scoreGesture(host, {
-    hit, position: () => position, select, mode, moveString, lastBar: () => current.masterBars.length - 1,
+    hit, position: () => position, select, mode, moveString, clear, begin, lastBar: () => current.masterBars.length - 1,
+    preview: pos => pos ? draw(pos, false, pos.inputString) : highlight(position),
     hover: p => targetString(p ? tabBox(p, p.inputString) : null),
   })
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
   const stopWatchingWidth = watchScoreWidth(host, () => width, repaint)
   function destroy() {
     stopWatchingWidth()
+    host.removeEventListener('scroll', scrolled)
     gesture.destroy()
   }
-  return { highlight, paint, play, repaint, destroy }
+  return { highlight, paint, show, play, playbackView, repaint, cancel: gesture.cancel, destroy }
 }

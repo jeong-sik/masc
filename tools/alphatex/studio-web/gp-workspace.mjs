@@ -8,7 +8,7 @@ const overviewHeight = 650
 const compactHeight = 570
 const sizes = { size: '--gp-overview-height', heightLabel: '전체 트랙', minimum: 90, remaining: 280 }
 
-export function workspacePanels(dialog, ui, { commit, exitFocus, changed }) {
+export function workspacePanels(dialog, ui, { commit, exitFocus, changed, paletteShown }) {
   const removeTools = panelDivider(ui.divider, {
     initial: () => ui.overview.hidden || ui.palette.hidden ? 0.5 : 0.34,
   })
@@ -48,7 +48,7 @@ export function workspacePanels(dialog, ui, { commit, exitFocus, changed }) {
       inspector: true,
     }
     ui.palette.classList.toggle('is-horizontal', width < paletteWidth || height < compactHeight)
-    const wasHidden = ui.inspector.hidden
+    const wasHidden = ui.inspector.hidden, paletteHidden = ui.palette.hidden
     for (const [name, button] of Object.entries(controls)) {
       const shown = !reading && (choices.get(name) ?? initial[name])
       button.setAttribute('aria-pressed', String(shown))
@@ -57,6 +57,8 @@ export function workspacePanels(dialog, ui, { commit, exitFocus, changed }) {
     ui.divider.hidden = ui.inspector.hidden
     ui.overviewDivider.hidden = ui.overview.hidden
     if (ui.inspector.hidden !== wasHidden) changed(!ui.inspector.hidden)
+    // A newly opened inspector already refreshes the visible palette.
+    if (paletteHidden && !ui.palette.hidden && !(wasHidden && !ui.inspector.hidden)) paletteShown?.()
   }
   const observer = new ResizeObserver(layout)
   observer.observe(dialog)

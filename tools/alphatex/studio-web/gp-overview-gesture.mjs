@@ -1,7 +1,7 @@
 const barsPerSecond = 12
 const bound = (n, count) => Math.min(count - 1, Math.max(0, n))
 
-export function overviewGesture(scroll, grid, { state, ready, choose, returnToScore, fail }, signal) {
+export function overviewGesture(scroll, grid, { state, ready, choose, returnToScore, clear, fail }, signal) {
   const view = scroll.ownerDocument.defaultView
   const options = { signal }
   let drag, frame, suppressClick = false
@@ -12,7 +12,7 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
   function address(node, extend) {
     const { pos } = state()
     const bar = Number(node.dataset.bar)
-    return { track: Number(node.dataset.track ?? pos.track), bar, anchor: extend ? pos.anchor ?? pos.bar : bar }
+    return { track: Number(node.dataset.track ?? pos.track), bar, anchor: extend && pos.selected !== false ? pos.anchor ?? pos.bar : bar }
   }
   const finalBar = () => state().current.score.masterBars.length - 1
   const all = track => ({ track, anchor: 0, bar: finalBar() })
@@ -92,7 +92,12 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
   view.addEventListener('blur', cancel, options)
   scroll.addEventListener('click', event => {
     const hit = cell(event.target)
-    if (!hit || !ready() || suppressClick && event.detail) return
+    if (!ready() || suppressClick && event.detail) return
+    if (!hit) {
+      const background = event.target === scroll || event.target.dataset.overview === 'sheet'
+      if (background && event.offsetX < event.target.clientWidth && event.offsetY < event.target.clientHeight) clear()
+      return
+    }
     const where = address(hit, event.shiftKey)
     choose(event.detail === 3 ? all(where.track) : where)
   }, options)
@@ -111,7 +116,7 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
     if (!hit) return
     const where = address(hit, event.shiftKey)
     const { pos } = state()
-    if (event.key === 'Enter' && where.track === pos.track && where.bar === pos.bar) {
+    if (event.key === 'Enter' && pos.selected !== false && where.track === pos.track && where.bar === pos.bar) {
       event.preventDefault()
       event.stopPropagation()
       returnToScore()

@@ -48,7 +48,8 @@ function harness() {
   }
   function open(perform) {
     return openMidiOutput(host, {
-      tracks: [{ name: 'Track' }], selection: '선택', perform, ticks: () => ({ startTick: 0, endTick: 480 }),
+      tracks: [{ name: 'Track' }], perform,
+      selection: { label: '선택', ticks: () => ({ startTick: 0, endTick: 480 }) },
       signal: controller.signal, current: () => true, closed,
     })
   }
@@ -118,6 +119,42 @@ it('plays the selected written bar through one mapped, explicitly chosen port an
   expect(output.close).toHaveBeenCalledOnce()
   expect(document.activeElement).toBe(gp('midiOut'))
   expect(editor.dirty()).toBe(false)
+})
+
+it('sends only the labeled beat, then offers the whole score alone after clearing the selection', async () => {
+  const { host, controller, tick, ui, output, request, choose } = harness()
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  onTestFinished(() => vi.unstubAllGlobals())
+  const bridge = {
+    notationEngine: engine, signal: controller.signal, drawScore: () => new Map(),
+    createPlayer: () => ({ play() {}, stop() {}, close() {} }),
+  }
+  const bytes = String.raw`\tempo 120 \track "Test" \instrument 25 :4 0.1 2.1 0.2 r`
+  const editor = showGpEditor(host, { bridge, zip, bytes, title: 'Test', position: {}, saved() {}, closed() {} })
+  onTestFinished(() => editor.destroy())
+  const gp = key => host.querySelector('[data-gp="' + key + '"]')
+  change(gp('unit'), 'beats')
+  change(gp('beat'), '1')
+  gp('midiOut').click()
+  expect(ui('scope').options[1].textContent).toContain('1마디 2번째 박')
+  change(ui('scope'), 'selection')
+  await tick()
+  await choose()
+  ui('play').click()
+  await tick()
+  const keys = output.send.mock.calls.filter(([data]) => (data[0] & 0xf0) === 0x90 && data[2] > 0)
+  expect(keys.map(([data]) => data[1])).toEqual([66])
+  expect(ui('progress').max).toBeCloseTo(500)
+  ui('close').click()
+  await tick()
+  gp('clearSelection').click()
+  gp('midiOut').click()
+  await tick()
+  expect([...ui('scope').options].map(item => item.value)).toEqual(['all'])
+  expect(ui('routes').children).toHaveLength(1)
+  expect(request).toHaveBeenCalledOnce()
+  expect(output.open).toHaveBeenCalledOnce()
+  ui('close').click()
 })
 
 it('keeps colliding routes and invalid settings off the port, and restores assignments only for the same take', async () => {

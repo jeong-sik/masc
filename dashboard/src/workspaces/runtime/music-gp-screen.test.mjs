@@ -265,6 +265,56 @@ it('finds the original piano note and a TAB string on a mixed score at two zoom 
   expect([guitar.showStandardNotation, guitar.showTablature]).toEqual(original)
 })
 
+it('reuses the engraved ensemble, keeps the viewport under a click and yields to manual scroll during playback', () => {
+  const { current } = open(), { score } = current
+  const view = screenView(engine, current, 0, 'score-tab', { ...options, parts: 'all' })
+  const { rows, beats } = rendered(view, 'score-tab')
+  const bars = new Map(rows.map((row, i) => [i, row.visualBounds]))
+  const host = document.createElement('div')
+  Object.defineProperties(host, { clientWidth: { value: 280 }, clientHeight: { value: 65 } })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  onTestFinished(() => vi.unstubAllGlobals())
+  const draw = vi.fn((paper, _score, _track, _profile, visit) => {
+    paper.replaceChildren()
+    beats.forEach(visit)
+    return bars
+  })
+  const select = vi.fn(pos => surface.show(score, pos, 'score-tab', { reveal: false }))
+  const surface = previewSurface(host, draw, select, {
+    mode: () => 'bars', string: () => null, plan: () => view,
+  })
+  onTestFinished(surface.destroy)
+  surface.show(score, position, 'score-tab')
+  const head = beats.find(b => b.beat.voice.bar.staff.track.index === 2 && b.notes?.length).notes[0].noteHeadBounds
+  host.scrollTop = head.y - 16
+  host.scrollLeft = Math.max(0, head.x - 30)
+  const before = [host.scrollLeft, host.scrollTop]
+  const event = { clientX: head.x + head.w / 2 - host.scrollLeft, clientY: head.y + head.h / 2 - host.scrollTop,
+    pointerId: 4, isPrimary: true, button: 0, preventDefault() {} }
+  host.onpointerdown(event)
+  host.onpointerup(event)
+  expect(select).toHaveBeenCalledOnce()
+  expect(select.mock.lastCall[0]).toMatchObject({ track: 2, staff: 0, beat: 0, note: 0 })
+  expect(draw).toHaveBeenCalledOnce()
+  expect([host.scrollLeft, host.scrollTop]).toEqual(before)
+  const marker = host.querySelector('.ms-gp-selected-note')
+  expect(parseFloat(marker.style.top)).toBeCloseTo(head.y)
+  surface.play(0)
+  host.scrollTop = 2000
+  host.dispatchEvent(new Event('scroll'))
+  surface.play(1)
+  expect(host.scrollTop).toBe(2000)
+  surface.play(undefined)
+  surface.play(0)
+  expect(host.scrollTop).toBeLessThan(2000)
+  surface.playbackView({ cursor: 'none', follow: false })
+  expect(host.querySelector('.ms-gp-playing').hidden).toBe(true)
+  surface.show(score, { ...position, selected: false }, 'score-tab')
+  expect(marker.hidden).toBe(true)
+  expect(host.querySelector('.ms-gp-active-staff').hidden).toBe(true)
+  expect(draw).toHaveBeenCalledOnce()
+})
+
 it('keeps TAB when changing focus to a piano in an ensemble and follows IDs when reordering', () => {
   const archive = open(), snapshot = archive.current
   const host = document.createElement('div')

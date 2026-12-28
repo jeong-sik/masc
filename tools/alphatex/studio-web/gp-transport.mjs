@@ -127,6 +127,7 @@ export function scoreTransport(host, { commit, playAt, pause, stop, prepare, fai
   ui.previous.onclick = () => act(() => jump(-1))
   ui.next.onclick = () => act(() => jump(1))
   ui.selection.onclick = () => act(() => {
+    if (cursor.selected === false) return
     const performance = prepare()
     clock(performance)
     playAt(fromPlayedBeats(performance, cursor).startTick, null)
@@ -187,6 +188,7 @@ export function scoreTransport(host, { commit, playAt, pause, stop, prepare, fai
         current = next
       }
       cursor = pos
+      ui.selection.disabled = pos.selected === false
       if (!active) display()
     },
     start(performance, range, from = range?.startTick ?? 0) {

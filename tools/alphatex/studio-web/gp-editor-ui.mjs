@@ -49,6 +49,7 @@ export function shell(host) {
       <button data-gp="after" aria-label="다음 마디">›</button>
       <button data-gp="entry" title="악보에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다. Enter로 확정합니다." hidden></button>
       <button data-gp="span" aria-label="마디 구간 편집"></button>
+      <button data-gp="clearSelection" aria-keyshortcuts="Escape" title="음표와 구간 선택 해제 (Esc)">선택 해제</button>
       <select data-gp="unit" aria-label="악보에서 드래그할 때">
         <option value="bars">마디 선택</option><option value="beats">박 선택</option>
         <option value="string">운지 이동</option>
@@ -90,15 +91,18 @@ export function shell(host) {
 
 const bounded = (i, items) => Number.isInteger(i) ? Math.max(0, Math.min(i, items.length - 1)) : 0
 function options(select, values, selected) {
-  const rows = values.map((name, i) => {
-    const option = document.createElement('option')
-    option.value = String(i)
-    option.textContent = name
-    return option
-  })
-  select.replaceChildren(...rows)
+  // Moving between beats usually changes only the selected value. Keep
+  // the track and staff controls mounted, including their scroll positions.
+  const rows = select.options
+  if (rows.length !== values.length || values.some((name, i) => rows[i].textContent !== name))
+    select.replaceChildren(...values.map((name, i) => {
+      const option = document.createElement('option')
+      option.value = String(i)
+      option.textContent = name
+      return option
+    }))
   select.value = String(selected)
-  select.disabled = !rows.length
+  select.disabled = !values.length
 }
 
 export function locate(ui, score, request, visible = index => [index]) {

@@ -105,8 +105,8 @@ export function screenView(engine, current, index, profile, options, cache = {})
   }
 }
 
-export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit, reading, apply }) {
-  let state = defaults()
+export function scoreScreen(ui, dialog, { engine, current, position, redraw, playbackView, fail, commit, reading, apply }) {
+  let state = defaults(), controls = new WeakMap()
   const design = scoreDesign({ current, commit, apply, fail })
   const notation = {}
   const file = ui.profile.querySelector('[value="score-tab"]')
@@ -117,11 +117,16 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     const before = state
     try {
       if (!commit()) return
+      if (!move && Object.keys(patch).every(key => patch[key] === state[key])) return
       state = { ...state, ...patch }
       if (state.layout !== 'source' || state.flow !== 'page') state.design = false
-      redraw(move)
+      // Playback overlays have no effect on the notation or hit boxes.
+      if (playbackView && !move && Object.keys(patch).every(key => key === 'cursor' || key === 'follow'))
+        playbackView(state)
+      else redraw(move)
     } catch (error) {
       state = before
+      controls = new WeakMap()
       fail(error)
       redraw()
     } finally { zoom.value = String(state.zoom) }
@@ -195,8 +200,11 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
   ui.written.onclick = () => update({ concert: false })
 
   function draw(host) {
-    const { score, tree } = current()
-    const pos = position(), shown = new Set(tracks())
+    const snapshot = current(), pos = position()
+    const mounted = controls.get(host.firstElementChild)
+    if (mounted?.snapshot === snapshot && mounted.state === state && mounted.track === pos.track &&
+        (!state.design || mounted.bar === pos.bar)) return
+    const { score, tree } = snapshot, shown = new Set(tracks())
     const scroll = host.scrollTop
     const prior = host.contains(document.activeElement) && document.activeElement.dataset.view
     host.innerHTML = `
@@ -280,6 +288,11 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     }
     if (prior) el(prior)?.focus({ preventScroll: true })
     host.scrollTop = scroll
+    controls.set(host.firstElementChild, { snapshot, state, track: pos.track, bar: pos.bar })
   }
-  return { draw, handle, exitFocus, exitDesign, tracks, plan, get concert() { return state.concert } }
+  return {
+    draw, handle, exitFocus, exitDesign, tracks, plan,
+    get concert() { return state.concert },
+    get follow() { return state.follow },
+  }
 }

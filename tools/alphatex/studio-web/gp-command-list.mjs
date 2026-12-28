@@ -21,20 +21,22 @@ export function writtenCommands({ current, pos, ui, select, apply, selection, pa
   const here = gpPlace(tree, score, pos)
   const commands = []
   const add = (id, label, keys, action, reason = '') => commands.push({ id, label, keys, action, reason })
+  const atSelection = (id, label, keys, action, reason) =>
+    add(id, label, keys, action, pos.selected === false ? '악보에서 편집할 위치를 먼저 선택하세요.' : reason)
   for (const [id, label, keys] of actions)
     add(id, label, keys, () => ui[id].click(), ui[id].disabled ? '현재 사용할 수 없음' : '')
   for (const tab of ui.tabs.children)
     add('panel.' + tab.dataset.panel, tab.textContent + ' 도구 열기', tab.dataset.panel, () => tab.click())
-  for (const [id, label] of rangeActions) add(id, label, id, () => selection.command(id),
+  for (const [id, label] of rangeActions) atSelection(id, label, id, () => selection.command(id),
     id === 'pasteBars' && !selection.hasCopy() ? '마디 복사 필요' : '')
   for (const [id, label] of [['copyBeats', '선택한 박 복사'], ['cutBeats', '선택한 박 잘라내기'],
     ['pasteBeats', '복사한 박 끼우기'], ['doubleBeats', '선택한 박 앞에 복제'], ['rebar', '마디에 맞춰 박 정리']])
-    add(id, label, id, () => passage.command(id), id === 'pasteBeats' && !passage.hasCopy() ? '박 복사 필요' : '')
+    atSelection(id, label, id, () => passage.command(id), id === 'pasteBeats' && !passage.hasCopy() ? '박 복사 필요' : '')
   add('first', '첫 마디로 이동', 'start home', () => select({ bar: 0, beat: 0, note: 0 }))
   add('last', '끝 마디로 이동', 'end', () => select({ bar: score.masterBars.length - 1, beat: 0, note: 0 }))
-  add('insertBar', '다음에 빈 마디 추가', 'insert measure',
+  atSelection('insertBar', '다음에 빈 마디 추가', 'insert measure',
     () => apply(editMeasure(pos.bar, 'insert'), { bar: pos.bar + 1, beat: 0, note: 0 }))
-  add('tie', '붙임줄 연결 · 해제', 'tie', () => apply(tieForward(pos)), here.head ? '' : '음표 선택 필요')
+  atSelection('tie', '붙임줄 연결 · 해제', 'tie', () => apply(tieForward(pos)), here.head ? '' : '음표 선택 필요')
   for (const option of ui.profile.options) {
     add('view.' + option.value, option.textContent + ' 보기', 'view ' + option.value, () => {
       ui.profile.value = option.value
@@ -43,21 +45,21 @@ export function writtenCommands({ current, pos, ui, select, apply, selection, pa
   }
   const rhythm = rhythmicValue(here.rhythm)
   for (const [duration, label] of Object.entries(durations))
-    add('duration.' + duration, '음가 · ' + label, 'duration ' + duration,
+    atSelection('duration.' + duration, '음가 · ' + label, 'duration ' + duration,
       () => apply(editBeat(pos, 'rhythm', { ...rhythm, duration })), here.rhythm ? '' : '박 선택 필요')
   for (const item of [...noteMarks, ...beatMarks]) {
     const note = noteMarks.includes(item), value = readMark(here, item)
     const reason = note && !here.head ? '음표 선택 필요' : !here.pulse ? '박 선택 필요'
       : stringMark(item.key) && !property(here.head, 'String') && !value ? '줄이 있는 음표 필요' : ''
     const keys = item.key + ' ' + (shortcuts[item.key] ?? '')
-    if (!item.options) add('mark.' + item.key, item.label + (value ? ' 해제' : ''), keys,
+    if (!item.options) atSelection('mark.' + item.key, item.label + (value ? ' 해제' : ''), keys,
       () => apply(setMark(pos, item.key, !value)), reason)
     else {
       for (const [option, label] of Object.entries(item.options)) {
-        add('mark.' + item.key + '.' + option, item.label + ' · ' + label, keys + ' ' + option,
+        atSelection('mark.' + item.key + '.' + option, item.label + ' · ' + label, keys + ' ' + option,
           () => apply(setMark(pos, item.key, option)), reason)
       }
-      add('clear.' + item.key, item.label + ' 해제', keys + ' clear',
+      atSelection('clear.' + item.key, item.label + ' 해제', keys + ' clear',
         () => apply(setMark(pos, item.key, '')), value ? '' : '적용된 기호 없음')
     }
   }

@@ -22,7 +22,7 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
 
   function cursorAtSelection() {
     const pos = position()
-    const staff = pos && archive.current.score.tracks[pos.track]?.staves[pos.staff]
+    const staff = pos && pos.selected !== false && archive.current.score.tracks[pos.track]?.staves[pos.staff]
     if (!showsTab(staff, profile())) return { string: null, strings: 0, fret: null }
     const beat = staff.bars[pos.bar]?.voices[pos.voice]?.beats[pos.beat]
     const strings = staff.tuning.length
@@ -119,7 +119,8 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
 
   // Called by the editor only while the score surface owns keyboard focus.
   function handle(event) {
-    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+        position()?.selected === false) return false
     const target = event.target
     if (target && (!target.closest?.('[data-gp="paper"]')
         || target.closest('input,textarea,select,button,[contenteditable]'))) return false

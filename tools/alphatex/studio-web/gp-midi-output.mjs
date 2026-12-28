@@ -4,9 +4,9 @@ import { midiOutputView } from './midi-output-view.mjs'
 
 const seconds = ms => (ms / 1000).toFixed(1) + '초'
 
-export function openMidiOutput(host, { tracks, selection, perform, ticks, signal, current, closed }) {
+export function openMidiOutput(host, { tracks, selection, perform, signal, current, closed }) {
   if (signal.aborted) throw new DOMException('닫힌 프로젝트입니다.', 'AbortError')
-  const { dialog, ui, list, routes, assignments } = midiOutputView(tracks, selection)
+  const { dialog, ui, list, routes, assignments } = midiOutputView(tracks, selection?.label)
   const page = host.ownerDocument, win = page.defaultView
   let access, selected, source, preparation, playing, disposed = false
   const device = midiOutputDevice({
@@ -71,9 +71,10 @@ export function openMidiOutput(host, { tracks, selection, perform, ticks, signal
     status('연주 순서를 읽는 중입니다.')
     update()
     try {
+      if (excerpt && !selection) throw new Error('연주할 마디나 박을 다시 선택하세요.')
       const result = await perform(part === '' ? undefined : Number(part))
       if (ticket !== preparation) return
-      const ready = await readOutput(result.bytes, excerpt ? ticks(result) : null)
+      const ready = await readOutput(result.bytes, excerpt ? selection.ticks(result) : null)
       if (ticket !== preparation) return
       if (!current()) throw new Error('악보가 바뀌었습니다. 창을 다시 여세요.')
       routes(ready, part)

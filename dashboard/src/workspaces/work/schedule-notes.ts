@@ -8,7 +8,8 @@ interface ScheduleNote {
   readonly author: string
   readonly kind: ScheduleActorKind
   readonly createdAt: string
-  readonly body: string
+  /** A blank string still occupies a position in the append-only log. */
+  readonly body: string | null
 }
 
 export interface ScheduleNotesPage {
@@ -19,13 +20,13 @@ export interface ScheduleNotesPage {
 
 function readNote(value: unknown, scheduleId: string): ScheduleNote | null {
   if (!isRecord(value) || value.schedule_id !== scheduleId || !isNonBlank(value.note_id)
-    || !isNonBlank(value.author_id) || !isNonBlank(value.body) || typeof value.created_at !== 'number') return null
+    || !isNonBlank(value.author_id) || typeof value.body !== 'string' || typeof value.created_at !== 'number') return null
   const kind = parseActorKind(value.author_kind)
   const created = unixSecondsToDate(value.created_at)
   if (!kind || !Number.isFinite(created.getTime())) return null
   return {
     id: value.note_id, author: value.author_id, kind,
-    createdAt: created.toISOString(), body: value.body,
+    createdAt: created.toISOString(), body: isNonBlank(value.body) ? value.body : null,
   }
 }
 

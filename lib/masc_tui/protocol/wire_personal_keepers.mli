@@ -29,6 +29,16 @@ val delete_timeout_sec : float
 
 module Instructions = Shared_types.Personal_keeper_instructions
 
+(** The two choices accepted by the account server for a personal Keeper.
+    Manual start is reserved for operator-managed Keepers. *)
+module Activation : sig
+  type t = On_demand | Autonomous
+
+  val all : t list
+  val to_string : t -> string
+  val of_string : string -> t option
+end
+
 val validate_authz_id : field:string -> string -> (string, string) result
 
 type turn_message_error =

@@ -5,6 +5,9 @@ open Masc_tui_protocol
 
 val inline_modal_for : Nav.inline_action_kind -> Model.inline_modal_state
 
+val personal_activation_key : string
+(** A choice field on the personal Keeper creation form. *)
+
 val goal_proof_to_confirm :
   Model.inline_modal_state -> Wire_goal_confirmation.proof option
 (** What Enter confirms in a [Nav.Goal_confirm] dialog. [None] while the proof

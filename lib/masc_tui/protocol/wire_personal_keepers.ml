@@ -6,6 +6,14 @@ open Result.Syntax
 
 module Instructions = Shared_types.Personal_keeper_instructions
 
+module Activation = struct
+  type t = On_demand | Autonomous
+
+  let all = [ On_demand; Autonomous ]
+  let to_string = function On_demand -> "on_demand" | Autonomous -> "autonomous"
+  let of_string text = List.find_opt (fun mode -> String.equal text (to_string mode)) all
+end
+
 let keepers_path = "/api/v1/auth/keepers"
 let keepers_list_path = Personal_keepers_graphql_query.get_path
 let assign_path = "/api/v1/auth/keepers/assign"

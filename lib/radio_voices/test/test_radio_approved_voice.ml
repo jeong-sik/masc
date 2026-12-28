@@ -103,8 +103,24 @@ let changed ~folder service settings prepare capture =
   Alcotest.(check bool) "two different files" true (fst (Reading.sound original) <> fst (Reading.sound current));
   Alcotest.(check int) "no old voice reused" 3 !(service.calls)
 
+let withdrawn ~folder service settings prepare _capture =
+  let prepared = prepare () in
+  let approved = ref true in
+  service.answer := (fun () -> approved := false; Ok line);
+  let current () = Ok (if !approved then Some settings else None) in
+  (match ok (Reading.capture prepared ~current) with
+   | Reading.Abandoned, [] -> ()
+   | Reading.Abandoned, _ | Reading.Captured _, _ | Reading.No_voice, _ ->
+     Alcotest.fail "the withdrawn line must be discarded");
+  Alcotest.(check int) "withdrawn during synthesis" 1 !(service.calls);
+  let recordings =
+    Sys.readdir folder |> Array.to_list |> List.filter (fun name -> Filename.check_suffix name ".mp3")
+  in
+  Alcotest.(check (list string)) "no recording installed" [] recordings
+
 let () =
   let case name run = Alcotest.test_case name `Quick (recording run) in
   Alcotest.run "approved voice" [
     "recording", [ case "changing a shared voice during and after a recording" changed;
-                   case "a damaged file cannot wake a resting service" damaged ] ]
+                   case "a damaged file cannot wake a resting service" damaged;
+                   case "withdrawal during synthesis leaves no recording" withdrawn ] ]

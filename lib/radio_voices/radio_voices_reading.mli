@@ -98,8 +98,10 @@ val capture :
   preparation -> current:(unit -> (Radio_station.Config.t option, string) result) ->
   (capture * failure list, string) result
 (** [current] returns the current settings only while the same line is
-    wanted. Check before each reader and after a successful reading.
-    Only whole MP3 frames with a measured duration can produce a take. *)
+    wanted. Return [Ok None] if the line is withdrawn or the live voice
+    selection passed to [prepare] has changed. Capture checks before each
+    reader and after a successful reading. Only whole MP3 frames with a
+    measured duration can produce a take. *)
 
 val valid : take -> Radio_station.Config.t -> (bool, string) result
 (** Check the language, speaker, voice mappings and measured file again

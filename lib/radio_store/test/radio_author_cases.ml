@@ -50,25 +50,31 @@ let no_invitation db id =
   Alcotest.(check bool) "no invitation for this script" true
     (Option.is_none (ok (Script.last_message db id)))
 
+let presenter_line = "next presenter"
+
+let waiting_presenter db =
+  let call = write db (fun w ->
+    Signals.post w ~binding:"mic-sangsu" Listener_request
+      ["channel", `String "main"; "request_id", `String (String.make 64 'c')]
+      ~key:"waiting" ~coalesce:presenter_line ~returns:(Fun.const None) ~at:103. ()) in
+  fun () ->
+    let signal = require "missing presenter call" (ok (Signal.find db call.id)) in
+    Signal.Laws.waits signal.signal
+
+let retire_presenter w = Signals.call_back w ~coalesce:presenter_line ~at:now
+
 let cancel_and_advance db =
   let notice = Draft.submit db ~author:"rin" (Draft.presenter ()) in
   let another = String.make 64 'a' and following = String.make 64 'b' in
   add db another "another show";
   add db following "show";
-  let line = "next presenter" in
-  let call = write db (fun w ->
-    Signals.post w ~binding:"mic-sangsu" Listener_request
-      ["channel", `String "main"; "request_id", `String (String.make 64 'c')]
-      ~key:"waiting" ~coalesce:line ~returns:(Fun.const None) ~at:103. ()) in
-  let waiting () =
-    let signal = require "missing presenter call" (ok (Signal.find db call.id)) in
-    Signal.Laws.waits signal.signal in
+  let waiting = waiting_presenter db in
   let identify (kept : Script.kept) = kept.script.sc_id in
   let usable kept = Ok (String.equal following (identify kept)) in
   let retire w kept pending =
     Alcotest.(check string) "invite the next speaker" following (identify kept);
     Alcotest.(check (list string)) "only the same programme" [following] (List.map identify pending);
-    Signals.call_back w ~coalesce:line ~at:now in
+    retire_presenter w in
   let unchanged () =
     Alcotest.(check bool) "the presenter's call still waits" true (waiting ());
     Draft.check_delivery db "original invitation still valid" notice (Some (Draft.draft, 1));

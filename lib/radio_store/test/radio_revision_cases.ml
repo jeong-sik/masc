@@ -1,5 +1,6 @@
 open Radio_desk_fixture
 
+module Author = Radio_author_cases
 module Clock = Radio_store.Clock
 module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
@@ -14,7 +15,7 @@ module Unread = Radio_unread_cases
 
 let station =
   { (Radio_aircheck_cases.schedule "host") with
-    panelists = ["guest"]; recover_unread_reviews = true }
+    hosts = ["sangsu"]; panelists = ["guest"]; recover_unread_reviews = true }
 
 let context db at = Clock.inspect db station (Radio_recipient_cases.main station) ~at
 let programme db = require "missing show" (ok (context db now)).programme
@@ -33,7 +34,7 @@ let edit ?(id = Draft.draft) ?(revision = 1) ?(words = "A shorter line") fields 
     "text", `String words; "consent", `Bool true
   ] @ fields)))
 
-let invoke ?(actor = Some "host") ?(fits = Fun.const true) db request =
+let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?(following = []) db request =
   let load reading ~at =
     let open Result.Syntax in
     let* ctx = Command.failed (context reading at) in
@@ -44,10 +45,17 @@ let invoke ?(actor = Some "host") ?(fits = Fun.const true) db request =
     let replace _ ~prior:_ track =
       let+ row = Command.failed (Tracks.find reading track) in
       require "replacement missing from the catalogue" row in
+    let retire writer (revised : Script.kept) pending =
+      let identify (kept : Script.kept) = kept.script.sc_id in
+      Alcotest.(check string) "the presenter still owns the turn" Draft.draft (identify revised);
+      Alcotest.(check int) "new revision at the microphone" 2 revised.version.revision;
+      Alcotest.(check (list string)) "pending on this programme" (Draft.draft :: following)
+        (List.map identify pending);
+      Author.retire_presenter writer in
     let desk : Revision.desk = {
       actions = { current_settings = true;
                   inputs = { current; usable = current; refusal = Fun.const None };
-                  retire = (fun _ _ _ -> Ok ()) };
+                  retire };
       context = (fun _ -> Ok ctx); replace; invitation;
       origin = (fun _ (song : Copy.song) -> Ok song.offer);
     } in
@@ -71,22 +79,32 @@ let unchanged db id (notice : Signal.kept) =
 let resubmit db =
   Review.controller_ready db ~generation:1;
   let notice = send_back db "host" (Draft.presenter ()) in
+  let later = String.make 64 'b' and other = String.make 64 'c' in
+  Author.add db other "a different show";
+  Author.add db later (programme db);
+  let waiting = Author.waiting_presenter db in
   let request = edit [] in
   refused "unknown_script" (invoke ~actor:(Some "editor") db request);
   refused "stale_script" (invoke ~actor:None db request);
   refused "stale_script" (invoke db (edit ~revision:2 []));
   refused "invalid_input" (invoke db (edit ~words:"Back to the studio" []));
   unchanged db Draft.draft notice;
+  Alcotest.(check bool) "no call withdrawn on refusal" true (waiting ());
   let staged = ref None in
   let reject page =
+    Alcotest.(check bool) "call withdrawn in the writer" false (waiting ());
     staged := Some (Json.to_int (Json.member "revision" page));
     false in
-  (match invoke ~fits:reject db request with
+  (match invoke ~following:[later] ~fits:reject db request with
    | Error (Command.Failed _) -> ()
    | Ok _ | Error (Command.Refused _) -> Alcotest.fail "an oversized page must roll back");
   Alcotest.(check (option int)) "the new summary had been built" (Some 2) !staged;
   unchanged db Draft.draft notice;
-  let page = accepted (invoke db request) in
+  Alcotest.(check bool) "rollback restores the waiting call" true (waiting ());
+  let page = accepted (invoke ~following:[later] db request) in
+  Alcotest.(check bool) "withdrawal committed with revision" false (waiting ());
+  Author.no_invitation db later;
+  Author.no_invitation db other;
   Alcotest.(check int) "retry advanced just once" 2 (Json.to_int (Json.member "revision" page));
   refused "stale_script" (invoke db request);
   Draft.check_delivery db "old feedback retired" notice None;

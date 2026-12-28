@@ -6,7 +6,7 @@ const maxSpeed = 300
 const minBpm = 10, maxBpm = 300
 const presets = { from: 60, target: fullSpeed, step: 5, times: 2 }
 
-export function practiceControls(ui, { adjust, start, fail, embedded = false }) {
+export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail, embedded = false }) {
   const panel = document.createElement(embedded ? 'section' : 'details')
   panel.className = embedded ? 'ms-trainer' : 'ms-popover ms-trainer'
   const summary = document.createElement(embedded ? 'h3' : 'summary')
@@ -23,6 +23,8 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
         <button data-practice="fix" type="submit">BPM 고정</button>
         <p>BPM을 고정하면 곡의 템포 변화를 건너뜁니다. 100% 초과나 BPM 고정을 바꾸면 현재 위치부터 다시 재생합니다.</p>
       </form>
+      <button type="button" data-practice="countBetween" aria-pressed="false"
+        title="반복할 때마다 다음 속도로 준비 박을 셉니다">반복 사이에 세기</button>
       <form class="ms-trainer-steps" novalidate>
         <h4>단계별 반복 · 1~${fullSpeed}%</h4>
         <label>시작 (%)<input data-practice="from" type="number" min="1" max="${fullSpeed}" value="${presets.from}"></label>
@@ -46,6 +48,14 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
   const busy = () => embedded ? !!ui.document.closest('[aria-busy="true"]')
     : ui.document.getAttribute('aria-busy') === 'true'
   const field = name => panel.querySelector('[data-practice=' + name + ']')
+  const between = field('countBetween')
+  const countsBetween = () => between.getAttribute('aria-pressed') === 'true'
+  if (embedded) ui.visualMetronome.before(between)
+  between.onclick = () => {
+    if (busy()) return
+    between.setAttribute('aria-pressed', String(!countsBetween()))
+    try { adjustCount() } catch (e) { fail(e) }
+  }
   const speed = () => Math.round(Number(ui.speed.value) * fullSpeed)
   const options = new Map(Array.from(ui.speed.options, option => [Math.round(Number(option.value) * fullSpeed), option]))
   const custom = document.createElement('option')
@@ -156,7 +166,8 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
     settings(range) {
       // Live changes such as mute or metronome carry the same practice request.
       // The player remembers the current pass. Only a new play restarts it.
-      return active && range ? { speed: active.from, practice: active.plan } : manual
+      const tempo = active && range ? { speed: active.from, practice: active.plan } : manual
+      return range && countsBetween() ? { ...tempo, countBetween: true } : tempo
     },
     report({ speed: percent, pass }) {
       if (!active || (!embedded && ui.play.dataset.mode !== 'playing')) return

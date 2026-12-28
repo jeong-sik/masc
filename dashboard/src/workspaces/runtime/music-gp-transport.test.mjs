@@ -211,6 +211,7 @@ it('resumes an exact tick inside a reverse beat selection, then exits the loop o
   const t = setup()
   t.move({ bar: 0, beat: 2, anchor: 1, anchorBeat: 0 })
   t.ui.practice.querySelector('[data-practice=countIn]').click()
+  t.ui.practice.querySelector('[data-practice=countBetween]').click()
   t.play('selection')
   expect(t.last()).toBe(1920)
   expect(t.repeat()).toBeNull()
@@ -227,6 +228,7 @@ it('resumes an exact tick inside a reverse beat selection, then exits the loop o
   expect(t.last()).toBe(2723)
   expect(t.repeat()).toEqual(range)
   expect(t.device.play.mock.calls.at(-1)[1].countIn).toBe(false)
+  expect(t.device.play.mock.calls.at(-1)[1].countBetween).toBe(true)
   const count = t.device.play.mock.calls.length
   t.drag(3200)
   t.heard(3930)
@@ -236,6 +238,7 @@ it('resumes an exact tick inside a reverse beat selection, then exits the loop o
   expect(t.repeat()).toBeNull()
   expect(t.last()).toBe(6144)
   expect(t.device.play.mock.calls.at(-1)[1].countIn).toBe(true)
+  expect(t.device.play.mock.calls.at(-1)[1].countBetween).toBeUndefined()
   expect(t.device.play).toHaveBeenCalledTimes(count + 1)
   t.play('stop')
   t.playback.space()

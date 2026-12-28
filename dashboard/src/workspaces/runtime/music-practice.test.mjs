@@ -67,6 +67,34 @@ async function editor() {
   return { ui, practice, calls, submit, command, output: () => playback }
 }
 
+it('keeps the next loop count but skips the opening count on resume', async () => {
+  const { ui, practice, calls, output } = await editor()
+  ui('countIn').click()
+  practice('countBetween').click()
+  ui('play').click()
+  expect(calls.at(-1).wish).toMatchObject({ countIn: true, repeat: null })
+  expect(calls.at(-1).wish.countBetween).toBeUndefined()
+  ui('loop').click()
+  const repeat = { startTick: 0, endTick: 1920 }
+  expect(calls.at(-1)).toMatchObject({ kind: 'change', wish: { countBetween: true, repeat } })
+  output().place(480)
+  ui('play').click()
+  ui('play').click()
+  expect(calls.at(-1)).toMatchObject({
+    kind: 'play', tick: 480, wish: { countIn: false, countBetween: true, repeat },
+  })
+  ui('play').click()
+  ui('seek').value = '960'
+  ui('seek').dispatchEvent(new Event('input'))
+  ui('play').click()
+  expect(calls.at(-1)).toMatchObject({ kind: 'play', tick: 960, wish: { countIn: true, countBetween: true } })
+  practice('countBetween').click()
+  expect(calls.at(-1).wish.countBetween).toBeUndefined()
+  ui('stop').click()
+  ui('play').click()
+  expect(calls.at(-1)).toMatchObject({ kind: 'play', tick: 0, wish: { countIn: true, repeat } })
+})
+
 it('starts from the selected bar, preserves progress across live controls and restores the manual speed', async () => {
   const { ui, practice, calls, submit, command, output } = await editor()
   submit('apply', { rate: 83 })

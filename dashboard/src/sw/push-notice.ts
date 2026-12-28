@@ -5,7 +5,11 @@
  * state and acts on these answers.
  */
 
+import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
+import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
+import type { BilingualCopy, UiLang } from '../lib/ui-language'
 import { ROUTE } from '../routes/paths'
+import { GOAL_TITLE, gateApprovalCopy, installationBody, questionTitle, toolApprovalCopy } from '../shell/notifications/wait-copy'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
@@ -17,19 +21,21 @@ import {
   waitNoticeTag,
   type OpenWaitMessage,
   type WaitNoticeData,
+  type WaitSource,
 } from '../shell/notifications/wait-notice'
 
 /** A wait as the server pushes it. */
 export interface PushedWait {
   readonly data: WaitNoticeData
-  readonly title: string
-  readonly body: string
+  readonly title: string | BilingualCopy
+  readonly body: string | BilingualCopy
 }
 
 /** The options the worker passes to `showNotification`. TypeScript's DOM types
  *  leave out `renotify`; only Chromium reads it. */
 export interface NoticeOptions {
   readonly body: string
+  readonly lang?: UiLang
   readonly tag: string
   readonly icon: string
   readonly renotify: boolean
@@ -57,12 +63,28 @@ const DASHBOARD_PATH = DASHBOARD_WORKER_SCOPE.slice(0, -1)
 /** Shown when a push cannot be read: a push that shows nothing makes Safari
  *  take the permission back. */
 export const UNREADABLE_PUSH_TITLE = 'masc'
-export const UNREADABLE_PUSH_BODY = '확인할 일이 있습니다'
+const UNREADABLE_PUSH_BODY: BilingualCopy = { ko: '확인할 일이 있습니다', en: 'Check your Inbox' }
 const UNREADABLE_PUSH_TAG = 'masc.wait.unreadable'
 
-function stringField(value: Record<string, unknown>, name: string): string | null {
-  const field = value[name]
-  return typeof field === 'string' ? field : null
+/** The server omits labels when they would cost a character of the
+ * original message. An incomplete set cannot change the text or route. */
+function waitWords(source: WaitSource, title: string, body: string, labels: unknown): Pick<PushedWait, 'title' | 'body'> {
+  const original = { title, body }
+  if (source === 'planning') return { title: GOAL_TITLE, body }
+  if (!isRecord(labels)) return original
+  if (source === 'addon_asks') {
+    return isCount(labels.count) ? { title, body: installationBody(labels.count) } : original
+  }
+  if (!isNonBlank(labels.keeper)) return original
+  if (source === 'asks') return { title: questionTitle(labels.keeper), body }
+  if (!isNonBlank(labels.tool)) return original
+  switch (source) {
+    case 'approvals': return toolApprovalCopy(labels.keeper, labels.tool)
+    case 'gate': {
+      const phase = decodeApprovalQueuePhase(labels.phase)
+      return phase === null || phase === 'judging' ? original : gateApprovalCopy(labels.keeper, labels.tool, phase)
+    }
+  }
 }
 
 /** The push's JSON, or null when it is not a wait the server would send. */
@@ -74,14 +96,16 @@ export function readPushedWait(text: string | null): PushedWait | null {
   } catch {
     return null
   }
-  if (typeof value !== 'object' || value === null) return null
-  const record = value as Record<string, unknown>
-  const source = readWaitSource(record.source)
-  const path = readWaitPath(record.path)
-  const title = stringField(record, 'title')
-  const body = stringField(record, 'body')
-  if (source === null || path === null || title === null || body === null) return null
-  return { data: waitNoticeData(source, path), title, body }
+  if (!isRecord(value)) return null
+  const source = readWaitSource(value.source)
+  const path = readWaitPath(value.path)
+  const { title, body, labels } = value
+  if (source === null || path === null || typeof title !== 'string' || typeof body !== 'string') return null
+  return { data: waitNoticeData(source, path), ...waitWords(source, title, body, labels) }
+}
+
+export function pushNoticeTag(wait: PushedWait | null): string {
+  return wait === null ? UNREADABLE_PUSH_TAG : waitNoticeTag(wait.data.path)
 }
 
 /** A window of the dashboard: the server serves it at /dashboard and below.
@@ -102,19 +126,21 @@ export function isDashboardWindow(url: string): boolean {
  * an open dashboard window or not: the wait's notices are closed first, which
  * makes even a wait that waits again a new notice.
  */
-export function pushNoticePlan(wait: PushedWait | null): NoticePlan {
+export function pushNoticePlan(wait: PushedWait | null, lang: UiLang): NoticePlan {
+  const tag = pushNoticeTag(wait)
   if (wait === null) {
     return {
       title: UNREADABLE_PUSH_TITLE,
-      options: { body: UNREADABLE_PUSH_BODY, tag: UNREADABLE_PUSH_TAG, icon: WAIT_NOTICE_ICON, renotify: true },
+      options: { body: UNREADABLE_PUSH_BODY[lang], lang, tag, icon: WAIT_NOTICE_ICON, renotify: true },
       closeFirst: null,
     }
   }
   return {
-    title: wait.title,
+    title: typeof wait.title === 'string' ? wait.title : wait.title[lang],
     options: {
-      body: wait.body,
-      tag: waitNoticeTag(wait.data.path),
+      body: typeof wait.body === 'string' ? wait.body : wait.body[lang],
+      ...(typeof wait.title === 'string' && typeof wait.body === 'string' ? {} : { lang }),
+      tag,
       icon: WAIT_NOTICE_ICON,
       renotify: true,
       data: wait.data,

@@ -8,8 +8,9 @@
  */
 
 import { inBrowserOrder } from '../shell/notifications/browser-order'
+import { pushLanguage } from '../shell/notifications/push-language'
 import { closeWaitNotices } from '../shell/notifications/wait-notice'
-import { clickPlan, pushNoticePlan, readPushedWait } from './push-notice'
+import { clickPlan, pushNoticePlan, pushNoticeTag, readPushedWait } from './push-notice'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -31,10 +32,13 @@ async function windowClients(): Promise<readonly WindowClient[]> {
 }
 
 async function showPush(text: string | null): Promise<void> {
-  const plan = pushNoticePlan(readPushedWait(text))
-  const path = plan.closeFirst
-  if (path === null) return self.registration.showNotification(plan.title, plan.options)
-  return inBrowserOrder(plan.options.tag, async scope => {
+  const wait = readPushedWait(text)
+  // Take the address's turn before reading the language. A slower read
+  // for an earlier phase must not replace a later decision.
+  return inBrowserOrder(pushNoticeTag(wait), async scope => {
+    const plan = pushNoticePlan(wait, await pushLanguage())
+    const path = plan.closeFirst
+    if (path === null) return self.registration.showNotification(plan.title, plan.options)
     await closeWaitNotices(self.registration, path)
     const tag = scope === 'origin' ? plan.options.tag : `push.${plan.options.tag}`
     await self.registration.showNotification(plan.title, { ...plan.options, tag })

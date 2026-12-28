@@ -51,6 +51,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { locks: browserLocks() })
+  vi.stubGlobal('caches', undefined)
   notices.length = 0
   shown.length = 0
   windows = []
@@ -58,6 +59,55 @@ beforeEach(() => {
 })
 
 describe('the dashboard service worker', () => {
+  it('uses a fresh saved language on each push with the dashboard closed', async () => {
+    const message = { ...wait, labels: { keeper: 'alice' } }
+    vi.stubGlobal('navigator', { locks: browserLocks(), language: 'en-US' })
+    let language = 'ko'
+    vi.stubGlobal('caches', { match: async () => new Response(language) })
+    await fire('push', pushText(message))
+    language = 'en'
+    await fire('push', pushText(message))
+    expect(shown.map(row => [row.title, row.options.lang])).toEqual([
+      ['새 Keeper 질문 · alice', 'ko'], ['Keeper question · alice', 'en'],
+    ])
+    for (const row of shown) expect(row.options.data).toEqual(waitData(wait.path))
+  })
+
+  it('still displays the question when cache access is denied or contains an unsupported language', async () => {
+    const message = { ...wait, labels: { keeper: 'alice' } }
+    vi.stubGlobal('navigator', { locks: browserLocks(), language: 'en-GB' })
+    vi.stubGlobal('caches', { match: async () => { throw new Error('denied') } })
+    await fire('push', pushText(message))
+    vi.stubGlobal('caches', { match: async () => new Response('es') })
+    await fire('push', pushText(message))
+    vi.stubGlobal('navigator', { locks: browserLocks(), language: 'es-ES' })
+    await fire('push', pushText(message))
+    expect(shown.map(row => row.title)).toEqual([
+      'Keeper question · alice', 'Keeper question · alice', '새 Keeper 질문 · alice',
+    ])
+  })
+
+  it('orders phases before a slow language read without holding up a different Inbox address', async () => {
+    let release = () => {}
+    const held = new Promise<Response>(resolve => { release = () => resolve(new Response('en')) })
+    const match = vi.fn(async () => new Response('en')).mockReturnValueOnce(held)
+    vi.stubGlobal('caches', { match })
+    const gate = (phase: string) => pushText({
+      ...wait, source: 'gate', labels: { keeper: 'alice', tool: 'publish', phase },
+    })
+    const first = fire('push', gate('queued'))
+    const later = fire('push', gate('blocked'))
+    await fire('push', pushText({ ...wait, path: '/work/inbox/other' }))
+    const before = shown.map(row => row.options.body)
+    release()
+    await Promise.all([first, later])
+    expect(before).toEqual([wait.body])
+    expect(shown.map(row => row.options.body)).toEqual([
+      wait.body, 'publish — Waiting for approval or rejection.', 'publish — The Auto Judge stopped. Resume it or decide yourself.',
+    ])
+    expect(notices.map(notice => notice.close.mock.calls.length)).toEqual([0, 1, 0])
+  })
+
   it('closes the wait\'s notices before it shows the push, a dashboard window open or not', async () => {
     for (const open of [[], ['https://masc.example/dashboard/#/lanes']]) {
       windows = open.map((url) => ({ url, focus: async () => ({ postMessage: () => {} }) }))

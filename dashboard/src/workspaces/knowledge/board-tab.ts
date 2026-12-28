@@ -15,6 +15,7 @@ import './board/board-audience.css'
 import { BOARD_MOST_ROWS, OPENING_FILTERS, boardQuestion, type BoardFilters } from './board/board-filters'
 import { BoardList, boardListQuery, drawnFeeds } from './board/board-list'
 import { useBoardNotices } from './board/board-notices'
+import { BoardReaderDirectory } from './board/board-personal-readers'
 import { BoardPostPane, boardPostQuery, boardPostQuestion, boardPostRefusal, type OpenPost } from './board/board-post'
 import type { BoardPostInChain } from './board/board-post-chain'
 import type { WorkspaceViewProps } from './types'
@@ -140,7 +141,9 @@ function BoardSession(props: WorkspaceViewProps) {
   }
   return html`
     <${RelayEnvironmentProvider} environment=${environment}>
-      <${BoardScreen} ...${props} onDenied=${onDenied} />
+      <${BoardReaderDirectory}>
+        <${BoardScreen} ...${props} onDenied=${onDenied} />
+      <//>
     <//>
   `
 }

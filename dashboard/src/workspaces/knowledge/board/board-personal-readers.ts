@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { createContext, useContext, useState, type ChangeEvent, type ReactNode } from 'react'
 import { authSession } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
@@ -7,15 +7,63 @@ import type { PersonalKeeper } from '../../keepers/personal-keepers-wire'
 
 export type PersonalReader = Pick<PersonalKeeper, 'keeper_id' | 'engine_name'>
 
-// The Board resolves engine names. A person's own names stay in the picker.
+// Only Board addresses leave the screen. A personal name belongs to its owner.
 export function addressedBody(chosen: readonly PersonalReader[], body: string) {
   if (!chosen.length) return body
   return chosen.map(k => `@${k.engine_name}`).join(' ') + '\n' + body
 }
 
-export function readerLabel(chosen: readonly PersonalReader[], name: string) {
-  const keeper = chosen.find(k => k.engine_name === name)
+export function readerLabel(name: string, keeper: PersonalReader | undefined) {
   return keeper ? `${keeper.keeper_id} (@${name})` : `@${name}`
+}
+
+type Readers = ReadonlyMap<string, PersonalReader>
+const Directory = createContext<{
+  readonly choices: Readers | 'failed' | null
+  readonly loading: boolean
+  readonly refresh: () => Promise<void>
+} | null>(null)
+
+// The picker and the open post share one on-demand read. Unmount it with
+// the Board session so a later account starts without the previous names.
+export function BoardReaderDirectory({ children }: { readonly children: ReactNode }) {
+  const session = authSession.value
+  if (!isSignedInAccountMember(session)) return children
+  return html`<${AccountReaders} key=${session.accountId}>${children}<//>`
+}
+
+function AccountReaders({ children }: { readonly children: ReactNode }) {
+  const read = useLatestRead()
+  const [choices, setChoices] = useState<Readers | 'failed' | null>(null)
+  const refresh = () => read.run(async (signal, wanted) => {
+    try {
+      const { fetchPersonalKeepersApi } = await import('../../keepers/personal-keepers-wire')
+      if (!wanted()) return
+      const answer = await fetchPersonalKeepersApi(signal)
+      if (!wanted()) return
+      setChoices(answer.ok ? new Map(answer.value.map(({ keeper_id, engine_name }) =>
+        [engine_name, { keeper_id, engine_name }] as const)) : 'failed')
+    } catch {
+      if (wanted()) setChoices('failed')
+    }
+  })
+  return html`<${Directory.Provider} value=${{ choices, loading: read.loading, refresh }}>${children}<//>`
+}
+
+export function useReaderNames(): Readers | null {
+  const directory = useContext(Directory)
+  return directory && directory.choices !== 'failed' ? directory.choices : null
+}
+
+export function BoardReaderLookup() {
+  const directory = useContext(Directory)
+  if (!directory || (directory.choices !== null && directory.choices !== 'failed')) return null
+  const { choices, loading, refresh } = directory
+  return html`
+    <button type="button" className="btn-ghost" disabled=${loading} onClick=${refresh}>
+      ${loading ? '확인 중…' : choices === 'failed' ? '내 Keeper 이름 다시 확인' : '내 Keeper 이름 확인'}
+    </button>
+  `
 }
 
 export function BoardPersonalReaders({ chosen, disabled, onChange }: {
@@ -23,26 +71,16 @@ export function BoardPersonalReaders({ chosen, disabled, onChange }: {
   readonly disabled: boolean
   readonly onChange: (next: readonly PersonalReader[]) => void
 }) {
-  const read = useLatestRead()
-  const [choices, setChoices] = useState<readonly PersonalReader[] | 'failed' | null>(null)
-  if (!isSignedInAccountMember(authSession.value)) return null
-
-  const refresh = () => read.run(async (signal, wanted) => {
-    try {
-      const { fetchPersonalKeepersApi } = await import('../../keepers/personal-keepers-wire')
-      if (!wanted()) return
-      const answer = await fetchPersonalKeepersApi(signal)
-      if (wanted()) setChoices(answer.ok ? answer.value : 'failed')
-    } catch {
-      if (wanted()) setChoices('failed')
-    }
-  })
-  const available = choices === 'failed' || choices === null ? [] : choices
+  const directory = useContext(Directory)
+  if (!directory) return null
+  const { choices, loading, refresh } = directory
+  const loaded = choices === 'failed' ? null : choices
+  const available = loaded ? Array.from(loaded.values()) : []
   const picked = (name: string) => chosen.some(k => k.engine_name === name)
   function add(event: ChangeEvent<HTMLSelectElement>) {
-    const keeper = available.find(k => k.engine_name === event.currentTarget.value)
+    const keeper = loaded?.get(event.currentTarget.value)
     if (!keeper || picked(keeper.engine_name)) return
-    onChange([...chosen, { keeper_id: keeper.keeper_id, engine_name: keeper.engine_name }])
+    onChange([...chosen, keeper])
   }
 
   return html`
@@ -50,7 +88,7 @@ export function BoardPersonalReaders({ chosen, disabled, onChange }: {
       <div className="kn-actions">
         ${available.length > 0 && html`
           <select aria-label="내 Keeper 추가" className="kn-select" value=""
-            disabled=${disabled || read.loading} onChange=${add}>
+            disabled=${disabled || loading} onChange=${add}>
             <option value="">내 Keeper 추가</option>
             ${available.map(k => html`
               <option key=${k.engine_name} value=${k.engine_name} disabled=${picked(k.engine_name)}>
@@ -59,8 +97,8 @@ export function BoardPersonalReaders({ chosen, disabled, onChange }: {
             `)}
           </select>
         `}
-        <button type="button" className="btn-ghost" disabled=${disabled || read.loading} onClick=${refresh}>
-          ${read.loading ? '불러오는 중…' : choices === null ? '내 Keeper 고르기' : '내 Keeper 다시 읽기'}
+        <button type="button" className="btn-ghost" disabled=${disabled || loading} onClick=${refresh}>
+          ${loading ? '불러오는 중…' : choices === null ? '내 Keeper 고르기' : '내 Keeper 다시 읽기'}
         </button>
       </div>
       ${choices === 'failed' && html`

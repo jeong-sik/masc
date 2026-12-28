@@ -95,6 +95,10 @@
     overflow-y: auto;
   }
 
+  .kp-chat-list {
+    overscroll-behavior: auto;
+  }
+
   .kp-chat-stage {
     min-height: clamp(14rem, 38dvh, 22rem);
   }

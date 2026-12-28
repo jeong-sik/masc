@@ -363,7 +363,6 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
@@ -372,6 +371,7 @@
 }
 
 .ap-shell:not([data-mobile="true"]) :is(.md-master, .md-detail) {
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 

@@ -504,6 +504,27 @@ val prune_completed :
     [(schedule_id, schedule_instance_id)] and that schedule's wakes.
     If neither changes, no ledger write is made. *)
 
+type note_submission_id
+val note_submission_id_of_string : string -> (note_submission_id, string) result
+
+type note_receipt =
+  | Recorded_note of Schedule_domain.schedule_note * int
+  | Note_submission_conflict
+
+val submit_note :
+  expected_instance_id:string ->
+  submission_id:note_submission_id option ->
+  Workspace_utils.config ->
+  schedule_id:string ->
+  author_id:string ->
+  author_kind:Schedule_domain.actor_kind ->
+  body:string ->
+  now:float ->
+  (note_receipt, store_error) result
+(** Reusing a submission by the same author on the same schedule and
+    body returns the original immutable note and current count. A different
+    schedule or body conflicts. Without an id each call appends. *)
+
 val append_note :
   ?expected_instance_id:string ->
   Workspace_utils.config ->

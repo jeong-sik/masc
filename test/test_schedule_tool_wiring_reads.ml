@@ -982,15 +982,18 @@ let test_repeated_note_submission () =
     check bool "list readable" true (Tool_result.is_success result);
     Yojson.Safe.Util.(Tool_result.data result |> member "total_count" |> to_int)
   in
-  let log () =
-    Fs_compat.load_file
-      (Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename)
-  in
+  let path = Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename in
+  let log () = Fs_compat.load_file path in
   let a, b = Eio.Fiber.pair retry retry in
   let original = note a and concurrent = note b in
   check int "two copies of one request append once" 1 (count ());
   check bool "the same note, including its time and author" true (original = concurrent);
   let before = log () in
+  (* Replace the file with the same bytes at a fresh inode. The next lookup
+     has to reconstruct the id index from the durable row. *)
+  (match Fs_compat.save_file_atomic path before with
+   | Ok () -> ()
+   | Error reason -> fail reason);
   check bool "retry returns the stored note" true (original = note (retry ()));
   let refused call = check bool "refused before another append" false (Tool_result.is_success call) in
   refused (add first "Another body" [ sent ]);
@@ -1001,15 +1004,20 @@ let test_repeated_note_submission () =
   let again = note (add first body [ "submission_id", `String (Random_id.uuid_v7 ()) ]) in
   let by_operator = note (add ~caller:(Tool_schedule.Operator_caller "scheduler-agent")
     first body [ sent ]) in
+  let by_other = note (add ~caller:(Tool_schedule.Named_caller "other-writer")
+    first body [ sent ]) in
   let id value = Yojson.Safe.Util.(value |> member "note_id" |> to_string) in
-  check int "another send and another author kind have distinct ids" 3
-    (List.length (List.sort_uniq String.compare (List.map id [ original; again; by_operator ])));
+  check int "independent sends, author kinds and authors have distinct ids" 4
+    (List.length (List.sort_uniq String.compare (List.map id [ original; again; by_operator; by_other ])));
   let plain = note (add first body []) in
   let next = note (add first body []) in
   check bool "two unkeyed sends remain independent" false (String.equal (id plain) (id next));
-  check int "only five independent sends" 5 (count ());
-  check bool "a retry after other appends still finds the original" true (original = note (retry ()));
-  check int "no extra row" 5 (count ())
+  check int "six independent sends" 6 (count ());
+  let replayed = retry () in
+  check bool "a retry after other appends still finds the original" true (original = note replayed);
+  check int "receipt has the latest count" 6
+    Yojson.Safe.Util.(Tool_result.data replayed |> member "note_count" |> to_int);
+  check int "no extra row" 6 (count ())
 ;;
 
 let test_note_pages_keep_older_history_when_new_notes_arrive () =

@@ -257,6 +257,8 @@ let compose_board_post ~now (m : Model.t) =
   | Some keeper ->
       let opened, commands = Nav_forms.open_inline_modal m Nav.Board_new_post in
       match opened.inline_modal with
+      (* Reopening a send must keep its address even after a new selection. *)
+      | Some _ when Option.is_some m.direct_attempt -> opened, commands
       | Some modal when Nav.equal_inline_action_kind modal.kind Nav.Board_new_post ->
           let fields =
             List.map

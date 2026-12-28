@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import NoReturn
 import xml.etree.ElementTree as ET
 import xml.sax.saxutils as xml_sax
 import zipfile
@@ -47,7 +48,7 @@ EXPORT_EXT = {
 }
 
 
-def fail_refusal(kind: str, detail: str) -> None:
+def fail_refusal(kind: str, detail: str) -> NoReturn:
     clean = detail.replace("\n", " ").strip()[:500]
     sys.stderr.write(f"MASC_DOC_REFUSAL:{kind}:{clean}\n")
     sys.stderr.flush()
@@ -488,15 +489,48 @@ def build_ods_from_tables(tables: list[dict], ods_path: str) -> None:
         zf.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
 
 
-def count_hwpx_paragraphs(hwpx_path: str) -> int:
+HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+
+
+def hwpx_block_positions(hwpx_path: str, title: str, kinds: tuple[str, ...]) -> tuple[int, ...]:
+    """Map scaffold blocks to section paragraphs before editing the document."""
     try:
         with zipfile.ZipFile(hwpx_path, "r") as zf:
             xml_bytes = zf.read("Contents/section0.xml")
-        root = ET.fromstring(xml_bytes)
-        return sum(1 for child in root if child.tag == "p" or child.tag.endswith("}p"))
+        paragraphs = ET.fromstring(xml_bytes).findall(HP + "p")
     except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as exc:
         fail_refusal("corrupt", f"failed to inspect scaffolded hwpx section0.xml: {exc}")
-        return 0
+
+    # rhwp scaffold trims the title and emits a separate empty paragraph
+    # after each table. Paragraphs in a table cell are not section positions.
+    cursor = int(bool(title.strip()))
+    positions: list[int] = []
+    for kind in kinds:
+        if cursor >= len(paragraphs):
+            fail_refusal("corrupt", "missing scaffold paragraph")
+        table = paragraphs[cursor].find(f"{HP}run/{HP}tbl")
+        if (kind == "table") != (table is not None):
+            fail_refusal("corrupt", f"unexpected table layout at paragraph {cursor}")
+        positions.append(cursor)
+        cursor += 1
+        if table is not None:
+            if cursor >= len(paragraphs):
+                fail_refusal("corrupt", "missing paragraph after table")
+            spacer = paragraphs[cursor]
+            if spacer.find(f"{HP}run/{HP}tbl") is not None or any(
+                t.text for t in spacer.findall(f"{HP}run/{HP}t")
+            ):
+                fail_refusal("corrupt", f"expected an empty paragraph after table at {cursor}")
+            cursor += 1
+    if cursor != len(paragraphs):
+        fail_refusal("corrupt", "unexpected extra scaffold paragraphs")
+    return tuple(positions)
+
+
+def hwpx_picture_position(positions: tuple[int, ...], kinds: tuple[str, ...], block: object) -> int:
+    if type(block) is not int or not 0 <= block < len(positions) or kinds[block] != "paragraph":
+        fail_refusal("corrupt", "picture must refer to a paragraph block in hwpx.json")
+    return positions[block]
 
 
 def handle_export(fmt: str, payload: bytes) -> None:
@@ -596,24 +630,22 @@ def handle_export(fmt: str, payload: bytes) -> None:
             pictures = spec.get("pictures", []) if isinstance(spec, dict) else []
             if not isinstance(scaffold, dict):
                 fail_refusal("corrupt", "hwpx.json missing scaffold object")
+            title = scaffold.get("title", "")
+            if not isinstance(title, str) or not isinstance(pictures, list):
+                fail_refusal("corrupt", "invalid title or pictures in hwpx.json")
             scaffold_path = os.path.join(workdir, "scaffold.json")
             with open(scaffold_path, "w", encoding="utf-8") as fh:
                 json.dump(scaffold, fh, ensure_ascii=False)
             cur_hwpx = os.path.join(workdir, "step-0.hwpx")
             run_cmd(["rhwp", "scaffold", scaffold_path, "-o", cur_hwpx, "--json"], cwd=workdir)
-            title_offset = 1 if scaffold.get("title") else 0
-            para_count = count_hwpx_paragraphs(cur_hwpx)
+            kinds = tuple(block["type"] for block in scaffold["blocks"])
+            positions = hwpx_block_positions(cur_hwpx, title, kinds)
             for idx, pic in enumerate(pictures, start=1):
                 rel = pic.get("path") if isinstance(pic, dict) else None
                 block_idx = pic.get("block_index") if isinstance(pic, dict) else None
-                if not isinstance(rel, str) or rel not in files or not isinstance(block_idx, int):
+                if not isinstance(rel, str) or rel not in files:
                     fail_refusal("corrupt", "invalid picture descriptor in hwpx.json")
-                para_idx = block_idx + title_offset
-                if para_idx < 0 or para_idx >= para_count:
-                    fail_refusal(
-                        "corrupt",
-                        f"hwpx picture paragraph index {para_idx} out of range (0..{para_count - 1})",
-                    )
+                para_idx = hwpx_picture_position(positions, kinds, block_idx)
                 next_hwpx = os.path.join(workdir, f"step-{idx}.hwpx")
                 run_cmd(
                     [

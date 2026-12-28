@@ -14,6 +14,7 @@ PROGRAM = Path(__file__).resolve().parents[1] / "assets/document-renderer/worker
 WORKER = runpy.run_path(str(PROGRAM))
 
 TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
 def tar_of(entries: list[tarfile.TarInfo]) -> bytes:
@@ -75,6 +76,45 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(
             sorted(pages, key=WORKER["natural_sort_key"]), ["p-1.png", "p-2.png", "p-10.png"]
         )
+
+    def hwpx(self, *items: str) -> str:
+        section = ET.Element("section")
+        for item in items:
+            run = ET.SubElement(ET.SubElement(section, HP + "p"), HP + "run")
+            if item == "table":
+                table = ET.SubElement(run, HP + "tbl")
+                ET.SubElement(ET.SubElement(table, HP + "tc"), HP + "p")
+            elif item:
+                ET.SubElement(run, HP + "t").text = item
+        path = self.root / "draft.hwpx"
+        with zipfile.ZipFile(path, "w") as document:
+            document.writestr("Contents/section0.xml", ET.tostring(section))
+        return str(path)
+
+    def test_images_count_top_level_paragraphs_including_table_separators(self) -> None:
+        path = self.hwpx("제목", "표 앞", "table", "", "table", "", "같음", "같음")
+        blocks = ("paragraph", "table", "table", "paragraph", "paragraph")
+        positions = WORKER["hwpx_block_positions"](path, "제목", blocks)
+        self.assertEqual(positions, (1, 2, 4, 6, 7))
+        self.assertEqual(WORKER["hwpx_picture_position"](positions, blocks, 4), 7)
+        for block in (True, -1, 2, 5):
+            with self.subTest(block=block), self.assertRaises(SystemExit) as failure:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    WORKER["hwpx_picture_position"](positions, blocks, block)
+            self.assertEqual(failure.exception.code, 2)
+
+    def test_whitespace_title_has_no_paragraph(self) -> None:
+        positions = WORKER["hwpx_block_positions"](
+            self.hwpx("", "뒤"), "　", ("paragraph", "heading")
+        )
+        self.assertEqual(positions, (0, 1))
+
+    def test_export_refuses_unexpected_table_layouts_before_inserting_pictures(self) -> None:
+        for content in (("table", "글"), ("table", "글", ""), ("글", "", "글"), ("table", "", "글", "추가")):
+            with self.subTest(content=content), self.assertRaises(SystemExit) as failure:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    WORKER["hwpx_block_positions"](self.hwpx(*content), "", ("table", "paragraph"))
+            self.assertEqual(failure.exception.code, 2)
 
     def test_a_cell_cannot_break_its_table(self) -> None:
         table = WORKER["csv_to_markdown_table"]('name,note\na|b,"two\nlines"\nshort\n')

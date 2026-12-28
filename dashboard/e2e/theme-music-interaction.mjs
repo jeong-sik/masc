@@ -5,7 +5,8 @@ import * as engine from '@coderline/alphatab'
 const tracks = 12, measures = 64
 function project(title = 'Track scroll') {
   const reader = new engine.importer.AlphaTexImporter()
-  const part = Array(measures).fill(':4 0.1 r 0.1 r').join(' | ')
+  // Two pitches give the scale finder and next-bar choices actual work.
+  const part = Array(measures).fill(':4 0.1 r 3.1 r').join(' | ')
   reader.initFromString(Array.from({ length: tracks }, (_, i) =>
     '\\track "Part ' + (i + 1) + '" \\instrument 25 ' + part).join(' '), new engine.Settings())
   const score = reader.readScore()
@@ -24,6 +25,15 @@ async function sample(app, click) {
     const frames = { source: 0, paper: 0, lanes: 0, labels: 0 }
     const scope = root.querySelector('[data-el=scoreTools] [data-tool=scope]')
     const harmony = root.querySelector('[data-el=composition] [data-compose=scope]')
+    const panel = harmony.closest('details')
+    const changes = { elements: 0, labels: 0 }
+    const details = new MutationObserver(events => {
+      for (const event of events) for (const node of event.removedNodes) {
+        if (node.nodeType === Node.TEXT_NODE) changes.labels++
+        if (node.nodeType === Node.ELEMENT_NODE) changes.elements++
+      }
+    })
+    if (panel.open) details.observe(panel, { subtree: true, childList: true })
     const labels = [scope, harmony, ...root.querySelectorAll('[data-el=coach] [data-coach=scope], [data-el=coach] [data-coach=status], [data-k=range]')]
     const observer = new MutationObserver(changes => {
       for (const event of changes) {
@@ -47,11 +57,13 @@ async function sample(app, click) {
     root.addEventListener('click', end, { once: true })
     return () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
       observer.disconnect()
+      details.disconnect()
       root.removeEventListener('pointerdown', begin, true)
       root.removeEventListener('click', end)
       for (const ctx of contexts) delete ctx.clearRect
       frames.scope = scope.textContent
       frames.harmony = harmony.textContent
+      if (panel.open) frames.composer = changes
       resolve({ ...frames, frames: performance.now() - start })
     })))
   })
@@ -133,6 +145,25 @@ export async function checkInteraction(page, app, directory) {
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
   assert.equal(await el('copyNotes').isEnabled(), true)
+  const panel = el('composition').locator('.ms-composition')
+  const summary = panel.locator(':scope > summary')
+  await summary.click()
+  await panel.locator('[data-idea]').first().waitFor()
+  const compose = []
+  for (const index of [1, 2, 3, 0, 1, 2, 3, 0]) {
+    const note = notes.nth(index)
+    const id = await note.getAttribute('data-note-id')
+    const result = await sample(app, () => note.click())
+    assert.equal(await paper.locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
+    assert.equal(result.harmony, result.scope)
+    assert.equal(await panel.locator('[data-compose=next]').textContent(), (index < 2 ? '2' : '3') + '마디 첫 음')
+    const pitch = index % 2 === 0 ? 64 : 67
+    assert(await panel.locator('.ms-picked-pitch[data-pitch="' + pitch + '"]').count() > 0)
+    compose.push(result)
+  }
+  console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
+  await summary.click()
+  await paper.focus()
   await page.keyboard.press('Escape')
   assert.equal(await el('copyNotes').isEnabled(), false)
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), false)

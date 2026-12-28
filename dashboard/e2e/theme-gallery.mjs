@@ -351,7 +351,15 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   output = await openTestOutput()
-  browser = await engine.launch({ headless: !values.headed, env: { ...process.env, PULSE_SERVER: output.server } })
+  browser = await engine.launch({
+    headless: !values.headed,
+    env: { ...process.env, PULSE_SERVER: output.server, LD_LIBRARY_PATH: output.libraryPath },
+  })
+  browser.on('context', context => context.on('console', message => {
+    if (message.text().includes('studio-observation {"phase":"place"')) {
+      console.info('Firefox audio streams', output.streams())
+    }
+  }))
   const runtime = {
     browser: engine.name(), version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed),

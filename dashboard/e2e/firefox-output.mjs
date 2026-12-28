@@ -39,7 +39,11 @@ export async function openTestOutput() {
   const close = () => ctl('exit')
   try {
     console.log('Test output', ctl('list', 'short', 'sinks'))
-    return { server, close }
+    const libraryPath = [lib, join(lib, 'pulseaudio'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')
+    return {
+      server, close, libraryPath,
+      streams: () => ctl('list', 'short', 'sink-inputs'),
+    }
   } catch (error) {
     close()
     throw error

@@ -56,6 +56,36 @@
   background: transparent;
   color: var(--fg-1);
 }
+.ms-passage-body {
+  padding: 6px 9px 9px;
+  border-top: 1px solid var(--line-1);
+  display: grid;
+  gap: 6px;
+}
+.ms-passage-body > p {margin: 0}
+.ms-passage-bars {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.music-studio .ms-passage-bars button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: start;
+  gap: 3px;
+  text-align: start;
+  min-width: 0;
+  height: auto;
+  padding: 7px 9px;
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.ms-passage-bars :is(span, strong) {max-width: 100%}
+.ms-passage-bars .ms-bar-caution {color: var(--warn-fg)}
+.ms-passage-bars .ms-bar-shared {color: var(--brass-1)}
+.ms-passage-map footer[hidden] {display: none}
 .ms-finder-body {
   padding: 6px 10px 10px;
   border-top: 1px solid var(--line-1);

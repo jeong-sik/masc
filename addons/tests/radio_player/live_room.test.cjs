@@ -477,7 +477,9 @@ test("choosing a voice mode or closing it cannot start a call or pause the stati
     get("live-open").click();
     assert.equal(get("live-room").open, configured);
     if (configured) {
+      get("live-body").scrollTop = 120;
       get("live-studio").click();
+      assert.equal(get("live-body").scrollTop, 0);
       get("live-opening").value = "Not yet";
       get("live-listener").click();
       get("live-dismiss").click();

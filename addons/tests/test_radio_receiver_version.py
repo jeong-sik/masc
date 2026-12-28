@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import tempfile
 import time
 import tomllib
 from types import ModuleType
+from typing import TYPE_CHECKING
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +25,7 @@ from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HE
 RADIO = Path(__file__).resolve().parents[1] / "radio"
 NOW = 1797210000.0
 
-try:
+if TYPE_CHECKING or importlib.util.find_spec("aiohttp") is not None:
     from aiohttp import ClientSession, ServerDisconnectedError, TCPConnector
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
@@ -36,9 +38,7 @@ try:
     from web import STATIC_FILES, build_app, site_files, start_web_servers
     import worker as radio_worker
     from worker import RadioWorker
-except ModuleNotFoundError as exc:
-    if exc.name != "aiohttp":
-        raise
+else:
     TestClient = None
 
 

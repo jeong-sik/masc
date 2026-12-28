@@ -6,7 +6,7 @@
 }
 .station-tools:not(:has(button:not([hidden]))) { display: none; }
 .station-tools:has(#live-open:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@container listen (min-width: 460px) {
+@container listen (min-width: 390px) {
   .station-tools:has(#live-open:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .station-tools button { padding-inline: 4px; }
@@ -123,13 +123,15 @@
   padding: 10px 12px;
   margin-bottom: 12px;
 }
+#live-cost { display: block; margin-bottom: 4px; color: var(--guest); }
 :is(#live-room, #preview-room) .call-controls button { flex: auto; }
 #live-room #live-stop { background: var(--live); color: white; }
 /* Keep switching and closing available while scrolling a long song or script. */
 @media (min-height: 460px) {
-  #preview-room[open] { display: flex; flex-direction: column; scrollbar-gutter: auto; }
-  #preview-room > :is(.call-head, .call-modes, p) { flex: none; }
-  #preview-room > :is(#preview-songs, #preview-script, #preview-check) {
+  :is(#preview-room, #live-room)[open] { display: flex; flex-direction: column; scrollbar-gutter: auto; }
+  :is(#preview-room, #live-room) > :is(.call-head, .call-modes, p) { flex: none; }
+  #preview-room > :is(#preview-songs, #preview-script, #preview-check),
+  #live-room > #live-body {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 6px;
@@ -202,8 +204,12 @@
 }
 @media (max-height: 700px) {
   #preview-room #preview-about { margin-top: 6px; font-size: .82rem; }
-  #preview-room .call-modes { margin: 9px 0; }
-  #preview-room h2 { font-size: 1.25rem; margin-top: 0; }
+  :is(#preview-room, #live-room) .call-modes { margin: 9px 0; }
+  :is(#preview-room, #live-room) h2 { font-size: 1.25rem; margin-top: 0; }
+  #live-room #live-topic { margin-top: 8px; padding: 8px; }
+  #live-room #live-opening { display: block; margin-top: 4px; padding: 6px; }
+  #live-room .call-state, #live-room footer { margin-top: 8px; }
+  #live-room #live-fee { padding: 8px; margin-bottom: 8px; }
   #preview-check dl div {
     display: flex;
     align-items: baseline;

@@ -53,7 +53,7 @@ permissions:
 jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}
+    name: Capture the dashboard for the product tour
     runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
     # Keep the full set of animated desktop routes on Playwright WebKit.
     timeout-minutes: ${{ startsWith(inputs.dashboard_browser, 'webkit') && 60 || 30 }}
@@ -90,15 +90,12 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
+      - name: Open the current dashboard with sample data in one Chromium process
         working-directory: dashboard
+        env:
+          SOURCE_ID: ${{ inputs.candidate_sha }}
         run: |
-          gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER")
-          if [ "$DASHBOARD_BROWSER" = firefox ]; then
-            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
-          else
-            "${gallery[@]}"
-          fi
+          pnpm exec tsx e2e/readme-capture.mjs
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -191,6 +191,16 @@ type BoardDirectRecipientsUnavailable {
   detail: String!
 }
 
+input BoardDirectSubmissionInput {
+  id: String!
+  mode: BoardDirectSubmissionMode!
+}
+
+enum BoardDirectSubmissionMode {
+  PUBLISH
+  RECOVER
+}
+
 interface BoardEntry {
   id: ID!
   authorKarma: Int!
@@ -848,6 +858,7 @@ input CreateDirectBoardPostInput {
   body: String!
   confirmedTargets: [String!]!
   hearth: String
+  submission: BoardDirectSubmissionInput
   title: String!
 }
 

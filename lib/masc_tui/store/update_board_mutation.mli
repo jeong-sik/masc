@@ -1,6 +1,16 @@
 (** Settle Board writes and refresh the feed or thread affected by each reply. *)
 open Masc_tui_core
 
+val recipients :
+  modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_board.Direct.preview, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
+val direct :
+  now:Clock.Mono.t -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_board.Direct.receipt, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val recheck_post :
   now:Clock.Mono.t -> post_id:string ->
   Model.t * Cmd.t list -> Model.t * Cmd.t list

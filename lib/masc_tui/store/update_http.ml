@@ -261,6 +261,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.config_schema ~now ~target ~meta result m
   | Msg.Reply_config_patch { submission; result } ->
       Update_http_settings.config_patch ~now ~submission result m
+  | Msg.Reply_board_recipients { modal_submission_id; result } ->
+      Update_board_mutation.recipients ~modal_submission_id result m
+  | Msg.Reply_board_direct { modal_submission_id; result } ->
+      Update_board_mutation.direct ~now ~modal_submission_id result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
   | Msg.Reply_goal_measure { modal_submission_id; target; result } ->

@@ -1,12 +1,16 @@
 (* See keeper_chat_reply_draft.mli for why the preview and the final are kept
    apart. *)
 
+type completed_words =
+  | Through_end
+  | Before_word of string list
+
 type preview =
   | Nothing_open
   | Writing of
       { response : Keeper_chat_events.text_response
       ; parts_rev : string list
-      ; stable_rev : string list
+      ; completed : completed_words
       }
 
 type selection =
@@ -47,6 +51,42 @@ let stable_prefix s =
   in
   end_of_word (String.length s - 1)
 
+(* Of our four ASCII delimiters, only space can join the first scalar
+   of a held word. CR, LF and tab break before it (UAX #29 GB3–5).
+   If it joins, withhold the space and all its Prepend characters too,
+   even when they arrived in earlier deltas (GB9, GB9a, GB9b). *)
+let before_word parts ~first =
+  let rec drop_prepend chunk stop rest =
+    if stop = 0 then
+      match rest with
+      | [] -> []
+      | previous :: older -> drop_prepend previous (String.length previous) older
+    else
+      let start = String_util.utf8_char_boundary chunk (stop - 1) in
+      let u = Uchar.utf_decode_uchar (String.get_utf_8_uchar chunk start) in
+      if Uucp.Break.grapheme_cluster u = `PP then drop_prepend chunk start rest
+      else if stop = String.length chunk then chunk :: rest
+      else String.sub chunk 0 stop :: rest
+  in
+  match parts with
+  | chunk :: rest when String.ends_with ~suffix:" " chunk ->
+    (match Uucp.Break.grapheme_cluster first with
+     | `EX | `SM | `ZWJ -> drop_prepend chunk (String.length chunk - 1) rest
+     | _ -> parts)
+  | [] | _ :: _ -> parts
+
+let completed_words parts previous delta =
+  let prefix = stable_prefix delta in
+  let offset = String.length prefix in
+  if offset = String.length delta then Through_end
+  else
+    match offset, previous with
+    | 0, Before_word _ -> previous
+    | _, (Through_end | Before_word _) ->
+      let parts = if offset = 0 then parts else prefix :: parts in
+      let first = Uchar.utf_decode_uchar (String.get_utf_8_uchar delta offset) in
+      Before_word (before_word parts ~first)
+
 let forget_candidate = function
   | Some (({ selected = Prefix_candidate _; _ } as decision), media) ->
     Some ({ decision with selected = No_selection }, media)
@@ -57,23 +97,20 @@ let append_text t ~response delta =
   else
     let parts, stable, settled =
       match t.preview with
-      | Writing w when Keeper_chat_events.same_text_response w.response response -> w.parts_rev, w.stable_rev, t.settled
-      | Writing _ | Nothing_open -> [], [], forget_candidate t.settled
+      | Writing w when Keeper_chat_events.same_text_response w.response response ->
+        w.parts_rev, w.completed, t.settled
+      | Writing _ | Nothing_open -> [], Through_end, forget_candidate t.settled
     in
-    let stable_rev =
-      match stable_prefix delta with
-      | "" -> stable
-      | prefix -> prefix :: parts
-    in
-    { preview = Writing { response; parts_rev = delta :: parts; stable_rev }; settled }
+    let completed = completed_words parts stable delta in
+    { preview = Writing { response; parts_rev = delta :: parts; completed }; settled }
 
 let tool_call_started t = { preview = Nothing_open; settled = forget_candidate t.settled }
 
 let attempt_restarted t =
   { preview = Nothing_open; settled = Connector_laws.retire_settlement (forget_candidate t.settled) }
 
-(* A token extends the draft in constant time. Only materialize the
-   response when the connector can publish a preview or a final reply. *)
+(* Each open word is held once, even when it spans many deltas. Only materialize
+   the response when the connector can publish a preview or a final reply. *)
 let text_of_parts = function
   | [] -> ""
   | [only] -> only
@@ -87,7 +124,8 @@ let preview t =
 let stable_preview t =
   match t.preview with
   | Nothing_open -> ""
-  | Writing { stable_rev; _ } -> text_of_parts stable_rev
+  | Writing { completed = Through_end; parts_rev; _ }
+  | Writing { completed = Before_word parts_rev; _ } -> text_of_parts parts_rev
 
 let preview_response t =
   match t.preview with

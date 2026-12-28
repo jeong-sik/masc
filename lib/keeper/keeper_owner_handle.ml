@@ -26,6 +26,9 @@ type t =
   ; autonomous_offers : int Atomic.t
         (* Names each autonomous offer, so the fiber that made one can
            withdraw exactly that offer when it is cancelled. *)
+  ; cut_off_at_start : Chat_operation.Operation_id.t option
+        (* The operation the store held as Running when this Owner opened it,
+           whatever the Owner then settled it as. Fixed at start. *)
   ; failed_at_start : Chat_operation.t list
         (* All durable [Failed] operations, including batch
            members and prior starts, so the transcript and event journal can
@@ -39,6 +42,7 @@ let create
       ~admission_root
       ~projection
       ~operation_projection
+      ~cut_off_at_start
       ~failed_at_start
   =
   let closed_p, resolve_closed = Eio.Promise.create () in
@@ -56,6 +60,7 @@ let create
   ; resolve_closed
   ; meta_write_unsettled = Atomic.make false
   ; autonomous_offers = Atomic.make 0
+  ; cut_off_at_start
   ; failed_at_start
   }
 ;;

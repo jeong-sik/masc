@@ -139,6 +139,10 @@ let first_turn_bundle (head : Agent_core.Checkpoint_objects.head) =
    the messages does not. *)
 let tools_object (head : Agent_core.Checkpoint_objects.head) = head.header_objects.tools
 
+let recover ?(operation_was_cut_off = fun (_ : string) -> Ok false) config =
+  Recovery.recover_open_tails ~operation_was_cut_off config
+;;
+
 let only_outcome (report : Recovery.report) =
   match report.outcomes with
   | [ ((_ : string), outcome) ] -> outcome
@@ -171,7 +175,7 @@ let test_a_keeper_without_a_canonical_checkpoint_has_nothing_to_recover () =
       (Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id)
   in
   Unix.mkdir session_dir 0o700;
-  let report = Recovery.recover_open_tails config in
+  let report = recover config in
   check int "one keeper examined" 1 report.Recovery.examined;
   check int "no recovery failure" 0 report.Recovery.failed;
   match report.Recovery.outcomes with
@@ -199,7 +203,7 @@ let test_each_keeper_reports_startup_progress () =
   Startup_progress.reset ();
   Unix.sleepf 0.5;
   let silent = Startup_progress.idle_seconds () in
-  let report = Recovery.recover_open_tails config in
+  let report = recover config in
   check int "one keeper examined" 1 report.Recovery.examined;
   check bool "the examination ended the silence" true
     (Startup_progress.idle_seconds () < silent)
@@ -244,7 +248,7 @@ let test_a_superseded_checkpoint_has_nothing_to_recover () =
    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
    | Ok _ -> fail "the superseded fixture still loads");
   let boot label =
-    let report = Recovery.recover_open_tails config in
+    let report = recover config in
     check int (label ^ ": no recovery failure") 0 report.Recovery.failed;
     check int (label ^ ": nothing closed") 0 report.Recovery.closed;
     match report.Recovery.outcomes with
@@ -276,14 +280,15 @@ let check_a_request_that_awaits_results_is_closed ~boundary ~open_messages =
   let head = head_of_canonical ~session_dir ~trace_id in
   check int "the messages the head leaves open" open_messages
     (List.length head.history.open_messages);
-  let report = Recovery.recover_open_tails config in
+  let report = recover config in
   check int "one keeper closed" 1 report.Recovery.closed;
   check int "one result appended" 1 report.Recovery.tool_results_appended;
   check int "no recovery failure" 0 report.Recovery.failed;
   (match only_outcome report with
-   | Recovery.Closed { tool_use_ids; result_errors } ->
+   | Recovery.Closed { tool_use_ids; result_errors; turn } ->
      check (list string) "an unlinked call needs no journal" [] result_errors;
-     check (list string) "the request without a result" [ "call-open" ] tool_use_ids
+     check (list string) "the request without a result" [ "call-open" ] tool_use_ids;
+     check bool "the turn ended with its process" true (turn = Recovery.Turn_ended)
    | Recovery.Nothing_to_close -> fail "the open request was left as it was"
    | Recovery.Unparseable _ | Recovery.Meta_unavailable _ | Recovery.Checkpoint_unavailable _
    | Recovery.Commit_rejected _ -> fail "the open request was not closed");
@@ -296,7 +301,7 @@ let check_a_request_that_awaits_results_is_closed ~boundary ~open_messages =
       | Error error ->
         fail (Keeper_transcript_unit.show_provider_transcript_error error)));
   let after_first_boot = canonical_bytes ~session_dir ~trace_id in
-  let next = Recovery.recover_open_tails config in
+  let next = recover config in
   check int "the next boot closes nothing" 0 next.Recovery.closed;
   (match only_outcome next with
    | Recovery.Nothing_to_close -> ()
@@ -326,7 +331,10 @@ let test_a_request_that_awaits_results_at_the_end_of_a_closed_turn_is_closed () 
 
 let check_left_as_it_is label config ~session_dir ~trace_id =
   let before = canonical_bytes ~session_dir ~trace_id in
-  let report = Recovery.recover_open_tails config in
+  let report =
+    recover config ~operation_was_cut_off:(fun (_ : string) ->
+      failf "%s: no request awaits results, so there is nothing to ask" label)
+  in
   check int (label ^ ": nothing closed") 0 report.Recovery.closed;
   check int (label ^ ": no recovery failure") 0 report.Recovery.failed;
   check int (label ^ ": nothing unparseable") 0 report.Recovery.unparseable;
@@ -338,6 +346,84 @@ let check_left_as_it_is label config ~session_dir ~trace_id =
    | Recovery.Commit_rejected _ -> failf "%s: the history was not left as it is" label);
   check string (label ^ ": the canonical is as it was") before
     (canonical_bytes ~session_dir ~trace_id)
+;;
+
+(* A closed turn, then a turn cut at a request that awaits its results. *)
+let persisted_keeper_cut_at_a_request config name =
+  let trace_id, session_dir = persisted_keeper config name in
+  save
+    ~session_dir
+    ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+    (checkpoint ~trace_id ~name ~turn_count:1 closed_turn);
+  let interrupted = closed_turn @ [ text Agent_core.Types.User "q2"; request "call-open" ] in
+  save
+    ~session_dir
+    ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+    (checkpoint ~trace_id ~name ~turn_count:2 interrupted);
+  trace_id, session_dir, interrupted
+;;
+
+let open_messages ~session_dir ~trace_id =
+  List.length (head_of_canonical ~session_dir ~trace_id).history.open_messages
+;;
+
+(* The cut turn ran a chat operation, which goes on from this history. Its
+   messages stay open with the result appended to them, so the turn that goes
+   on has them in its request. The call may still turn out to have a result of
+   its own: that history then replaces this one and the turn closed before the
+   operation is not written again. *)
+let test_the_turn_of_a_chat_operation_is_left_open () =
+  with_workspace @@ fun config ->
+  let name = "cut-in-a-chat" in
+  let trace_id, session_dir, interrupted = persisted_keeper_cut_at_a_request config name in
+  let first_turn () =
+    Keeper_checkpoint_object_store.path
+      ~session_dir
+      (first_turn_bundle (head_of_canonical ~session_dir ~trace_id))
+  in
+  let first_turn_before = first_turn () in
+  let report = recover config ~operation_was_cut_off:(fun (_ : string) -> Ok true) in
+  check int "one keeper closed" 1 report.Recovery.closed;
+  check int "no recovery failure" 0 report.Recovery.failed;
+  (match only_outcome report with
+   | Recovery.Closed { tool_use_ids; result_errors = []; turn = Recovery.Turn_left_open } ->
+     check (list string) "the request without a result" [ "call-open" ] tool_use_ids
+   | Recovery.Closed _ | Recovery.Nothing_to_close | Recovery.Unparseable _
+   | Recovery.Meta_unavailable _ | Recovery.Checkpoint_unavailable _
+   | Recovery.Commit_rejected _ -> fail "the chat operation's turn was not left open");
+  check int "the question, the request and its result are open" 3
+    (open_messages ~session_dir ~trace_id);
+  check_left_as_it_is "the next boot" config ~session_dir ~trace_id;
+  save
+    ~session_dir
+    ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+    (checkpoint ~trace_id ~name ~turn_count:3
+       (interrupted @ [ answer "call-open"; text Agent_core.Types.Assistant "a2" ]));
+  check int "the answer closes the operation's messages" 0 (open_messages ~session_dir ~trace_id);
+  check string "the turn before them is the object it was" first_turn_before (first_turn ())
+;;
+
+(* Whether the cut turn ran a chat operation is not known. The request gets its
+   result all the same. The turn is left open, since a closed message does not
+   open again, and the boot counts the failure. *)
+let test_a_turn_is_left_open_when_its_operation_cannot_be_read () =
+  with_workspace @@ fun config ->
+  let trace_id, session_dir, (_ : Agent_core.Types.message list) =
+    persisted_keeper_cut_at_a_request config "operation-unread"
+  in
+  let report = recover config ~operation_was_cut_off:(fun (_ : string) -> Error "no owner") in
+  check int "one keeper closed" 1 report.Recovery.closed;
+  check int "one result appended" 1 report.Recovery.tool_results_appended;
+  check int "one recovery failure" 1 report.Recovery.failed;
+  (match only_outcome report with
+   | Recovery.Closed { turn = Recovery.Operation_unread detail; _ } ->
+     check string "why it is not known" "no owner" detail
+   | Recovery.Closed { turn = Recovery.Turn_ended | Recovery.Turn_left_open; _ }
+   | Recovery.Nothing_to_close | Recovery.Unparseable _ | Recovery.Meta_unavailable _
+   | Recovery.Checkpoint_unavailable _ | Recovery.Commit_rejected _ ->
+     fail "the unread operation was not reported");
+  check int "the question, the request and its result are open" 3
+    (open_messages ~session_dir ~trace_id)
 ;;
 
 let test_a_history_whose_requests_are_answered_is_left_as_it_is () =
@@ -415,7 +501,7 @@ let test_an_unanswered_end_is_decided_by_the_whole_history () =
        (closed_turn @ [ text Agent_core.Types.User "q2"; request "call-open" ]));
   remove_object ~session_dir ~trace_id first_turn_bundle;
   let before = canonical_bytes ~session_dir ~trace_id in
-  let report = Recovery.recover_open_tails config in
+  let report = recover config in
   check int "nothing closed" 0 report.Recovery.closed;
   check int "one recovery failure" 1 report.Recovery.failed;
   (match only_outcome report with
@@ -451,6 +537,14 @@ let () =
             "a request that awaits results at the end of a closed turn is closed"
             `Quick
             test_a_request_that_awaits_results_at_the_end_of_a_closed_turn_is_closed
+        ; test_case
+            "the turn of a chat operation is left open"
+            `Quick
+            test_the_turn_of_a_chat_operation_is_left_open
+        ; test_case
+            "a turn is left open when its operation cannot be read"
+            `Quick
+            test_a_turn_is_left_open_when_its_operation_cannot_be_read
         ] )
     ; ( "a history read from its end"
       , [ test_case

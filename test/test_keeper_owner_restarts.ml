@@ -5,6 +5,14 @@ open Test_keeper_owner_fixture
 module Owner_registry = Keeper_owner_registry
 module Chat_operation = Keeper_owner.Chat_operation
 
+(* The operation whose run the end of a process cut. The Owner reads it when it
+   opens its store, so the answer stays the same whatever the start then does
+   with the operation. *)
+let check_cut_off_at_start owner label expected =
+  let id = Option.map Chat_operation.Operation_id.to_string in
+  check (option string) label (id expected) (id (Keeper_owner.operation_cut_off_at_start owner))
+;;
+
 let test_paused_owner_preserves_queue_until_resume () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -174,6 +182,7 @@ let test_startup_requeues_exact_native_call () =
       ~keeper_name:"native-restart"
       ~initial_meta:(Some (make_meta "native-restart")) |> owner_ok in
     check int "witnessed native operation not interrupted" 0 (List.length (Keeper_owner.failed_operations_at_start owner));
+    check_cut_off_at_start owner "the operation was running when the process ended" (Some operation_id);
     let writer label expected =
       match Keeper_owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
       | Keeper_owner.Writer_exited, Keeper_owner.Writer_exited | Keeper_owner.Writer_unproven, Keeper_owner.Writer_unproven -> ()
@@ -185,6 +194,7 @@ let test_startup_requeues_exact_native_call () =
     check int "a journal without a terminal interrupts nothing" 0
       (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
          ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
+    check_cut_off_at_start owner "putting it back in the queue does not change that" (Some operation_id);
     let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check bool "Owner claims original operation" true (Chat_operation.Operation_id.equal operation_id resumed.operation_id);
     check bool "Owner preserves input" true (operation.input = resumed.input);
@@ -276,6 +286,8 @@ let test_startup_proves_the_writers_of_a_call_an_earlier_restart_requeued () =
       ~call_id:"019a0010-1000-7000-8000-000000000012" ~requeued:true in
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"requeued-twice" in
+  check_cut_off_at_start owner "the operation has not run since the first restart cut it"
+    (Some operation.operation_id);
   check_native_call_writer owner call
     "an inherited call was proven before settlement" Keeper_owner.Writer_unproven;
   let journal_reads = ref 0 in
@@ -592,6 +604,7 @@ let test_the_next_start_runs_a_request_again () =
            ran := (operation.Chat_operation.operation_id, operation.input) :: !ran;
            Keeper_operation_runner.Operation_succeeded { outcome_ref = "answered" })
        in
+       check_cut_off_at_start owner (name ^ ": the start knows which run was cut") (Some cut);
        check int (name ^ ": the start fails nothing") 0
          (List.length (Keeper_owner.failed_operations_at_start owner));
        ignore (owner_ok (Keeper_owner.wake_operation_drain owner));

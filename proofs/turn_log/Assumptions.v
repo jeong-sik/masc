@@ -76,6 +76,7 @@ Print Assumptions Ledger.change_after_save.
 Print Assumptions finish_same_file.
 Print Assumptions seal_left_open_only.
 Print Assumptions closing_outcome.
+Print Assumptions boot_closes_as_exit.
 Print Assumptions process_closes_before_record.
 Print Assumptions Ledger.saved_prefix.
 Print Assumptions Ledger.drop_without_install.

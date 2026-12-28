@@ -906,8 +906,11 @@ The extracted writer schedule and line validator agree with a relational
 grammar on arbitrary histories. Even a write interrupted after any whole
 line leaves a legal prefix. The tail projection must match those lines
 before a retry. A store start leaves an open turn alone. Process recovery
-closes it once. A finish with a missing or superseded receipt emits no
-lines. The file id, turn reference and byte offset identify an opening together. The append
+closes it once. It seals the messages the turn left open only when the
+turn's own end would have (`boot_closes_as_exit`): a chat operation goes
+on from what its run had saved. A finish with a missing or superseded
+receipt emits no lines. The file id, turn reference and byte offset
+identify an opening together. The append
 reader samples the first row in the same window that supplies the end
 offset. External replacement between the separate locked reads and
 append with an identical end offset is outside this result, as is reuse

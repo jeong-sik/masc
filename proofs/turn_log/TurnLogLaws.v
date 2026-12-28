@@ -1287,17 +1287,26 @@ Theorem closing_outcome {O : Type} (s : saved O) resume o :
   close_at_exit s resume = Finish_with (Some o) <-> s = Closing_save o.
 Proof. destruct s,resume; cbn; intuition congruence. Qed.
 
-Definition close_at_boot {T : Type} (log : file T) :=
-  match log with Written (Some _) => true | _ => false end.
+(** A start finds a turn that never reached its own end. [resumable] says
+    what that end would have known: whether something goes on with the
+    turn's run. *)
+Definition close_at_boot {T : Type} (log : file T) (resumable : bool) :=
+  match log with Written (Some _) => negb resumable | _ => false end.
 
-Theorem process_closes_before_record {T E C O : Type} (log : file T)
+Theorem boot_closes_as_exit {T O : Type} (t : T) resume :
+  close_at_boot (Written (Some t)) resume = true <->
+    @close_at_exit O Left_open resume = Seal_exit.
+Proof. destruct resume; cbn; intuition congruence. Qed.
+
+Theorem process_closes_before_record {T E C O : Type} (log : file T) resume
     (offset : T -> nat) (missing exited : O) gap :
-  close_at_boot log = true <->
-    exists t, In (Close t exited)
+  close_at_boot log resume = true <->
+    resume = false /\ exists t, In (Close t exited)
       (@schedule T E C O offset missing exited log gap Process_start).
 Proof.
-  destruct log as [|[t|]],gap; cbn; split;
-    try discriminate; try (intros [x H]; intuition discriminate); try (intro; exists t; auto).
+  destruct resume, log as [|[t|]], gap; cbn; split;
+    try discriminate; try (intros [H [x I]]; intuition discriminate);
+    intros _; (split; [reflexivity|exists t; auto]).
 Qed.
 
 (** Track the provenance of bytes across any number of rewrite-only

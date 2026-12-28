@@ -781,6 +781,10 @@ let operation_projection ~base_path ~keeper_name =
   | Ok owner -> Ok (Keeper_owner.operation_projection owner)
 ;;
 
+let operation_cut_off_at_start ~base_path ~keeper_name =
+  get ~base_path ~keeper_name |> Result.map Keeper_owner.operation_cut_off_at_start
+;;
+
 let wake_operation_drain ~base_path ~keeper_name =
   match get ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)

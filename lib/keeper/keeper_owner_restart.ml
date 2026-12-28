@@ -8,6 +8,7 @@ module Store = Keeper_owner_store
 type opened =
   { store : Keeper_chat_operation_store.t
   ; inventory : Keeper_operation_inventory.operation_projection
+  ; cut_off : Operation_id.t option
   ; failed : Chat_operation.t list
   ; pending_calls : Settlement.restart_native_call list
   ; inherited_calls : Keeper_native_call.t list
@@ -16,8 +17,8 @@ type opened =
 (* [interrupted_count] in the inventory is cumulative, so it cannot answer
    "did this restart cut anything off". That is the question asked right
    after a bad swap, and the answer is only available here. *)
-let log_cut_off ~keeper_name ~cut_off ~interrupted =
-  match cut_off, interrupted with
+let log_cut_off ~keeper_name ~became ~interrupted =
+  match became, interrupted with
   | _, _ :: _ ->
     Log.Keeper.routine ~keeper_name "restart interrupted %d running chat operation(s)"
       (List.length interrupted)
@@ -38,9 +39,10 @@ let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
   let open Result.Syntax in
   let run = Keeper_operation_inventory.run_operation_store in
   let cause = Settlement.After_process_restart in
+  (* Read first: what follows ends this operation or puts it back in the queue. *)
   let* cut_off =
-    run ~label:"read the operation the last process ran" (fun () ->
-      Keeper_chat_operation_store.running_operation_id store)
+    run ~label:"read the operation that was cut off" (fun () ->
+      Keeper_chat_operation_queue.operation_cut_off store)
   in
   let* concluded =
     Keeper_operation_runner.settle_concluded store ~keeper_name ~stored_answer ~cause ~now
@@ -51,14 +53,14 @@ let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
         ~observations:[] ~cause store ~now)
   in
   let interrupted = concluded @ unable in
-  let* cut_off =
+  let* became =
     match cut_off with
     | None -> Ok None
     | Some operation_id ->
       run ~label:"read what became of it" (fun () ->
         Keeper_chat_operation_store.get store operation_id)
   in
-  log_cut_off ~keeper_name ~cut_off ~interrupted;
+  log_cut_off ~keeper_name ~became ~interrupted;
   let* inventory =
     Keeper_operation_inventory.read_operation_projection ~meta ~base_path ~keeper:keeper_name store ~now
   in
@@ -69,7 +71,7 @@ let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
       let+ inherited_calls = Settlement.active_native_calls store in
       failed, pending_calls, inherited_calls)
   in
-  { store; inventory; failed; pending_calls; inherited_calls }, interrupted
+  { store; inventory; cut_off; failed; pending_calls; inherited_calls }, interrupted
 ;;
 
 let open_store ~path ~keeper_name ~base_path ~meta ~operation_runner ~stored_answer ~now =

@@ -25,6 +25,7 @@ let session_id = "ingress-native-session"
 let model_id = "ingress-native-model"
 let runtime_id = "fixture." ^ model_id
 let tool_name = "keeper_constitution_write"
+let load_id = "ingress-load-call"
 let target_id = "ingress-article-call"
 let goal = "Write the fixture norm into the constitution, then confirm it."
 let article_text = "The original request owns this norm."
@@ -236,7 +237,7 @@ let check_resume_authority ~env ~root binding =
   let pending = Yojson.Safe.Util.(loads |> member "pending" |> to_list) in
   check bool "exact checkpoint retains the original target load receipt" true
     (List.exists (fun row -> Yojson.Safe.Util.member "name" row = `String tool_name
-      && Yojson.Safe.Util.member "tool_use_id" row = `String "ingress-load-call") pending);
+      && Yojson.Safe.Util.member "tool_use_id" row = `String load_id) pending);
   let seed = retained ~session_dir:binding.session_dir call.seed_checkpoint in
   check_original_input seed;
   check string "Active call stays on its saved runtime" runtime_id call.runtime_id;
@@ -320,6 +321,24 @@ let make_reviewed_call root =
   | Ok (Keeper_gate.Allow _) -> ()
   | Ok (Keeper_gate.Deferred _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _) | Error _ -> fail "the approved call was refused"
 
+(* What a server start does once the Owners are installed and before any Keeper
+   turn runs (server_bootstrap_loops.ml): the open tool calls and the open turn
+   of the process that stopped get their end. The operation was running, so the
+   start leaves open what it had saved. A new process has no accepted range
+   either. *)
+let end_what_the_stopped_process_left_open config =
+  Keeper_model_input_ledger.Table.For_testing.reset ();
+  let operation_was_cut_off keeper_name =
+    Registry.operation_cut_off_at_start ~base_path:config.Workspace.base_path ~keeper_name
+    |> Result.map Option.is_some
+    |> Result.map_error Registry.lookup_error_to_string in
+  let tails = Keeper_transcript_tail_recovery.recover_open_tails ~operation_was_cut_off config in
+  check int "the start reads the saved history" 0 (tails.failed + tails.unparseable);
+  let turn_log = Keeper_turn_log_process_start.run ~operation_was_cut_off config in
+  check int "the start steps through the Keeper" 1 turn_log.examined;
+  check int "and writes the turn's end" 0 turn_log.failed;
+  check int "and closes none of its messages" 0 turn_log.closed_open
+
 let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   let fresh = child || empty_terminal in
   let runs_again = not fresh && cut = Returned_turn in
@@ -349,7 +368,7 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
       (Exact_output_fixture.Reply_with (fun index body ->
         record root "provider";
         if fresh then (`OK, match index with
-          | 0 -> tool_response "ingress-load-call" "keeper_tool_search" (`Assoc ["names", `List [`String tool_name]])
+          | 0 -> tool_response load_id "keeper_tool_search" (`Assoc ["names", `List [`String tool_name]])
           | 1 -> tool_response target_id tool_name (`Assoc ["text", `String article_text])
           | _ ->
             if empty_terminal then (
@@ -362,9 +381,23 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
         else (
           let request = Yojson.Safe.from_string body in
           let messages = Yojson.Safe.Util.(request |> member "messages" |> to_list) in
-          let results = List.filter (fun message -> Yojson.Safe.Util.member "tool_call_id" message = `String target_id) messages in
+          let results_of id = List.filter (fun message ->
+            Yojson.Safe.Util.member "tool_call_id" message = `String id) messages in
+          let results = results_of target_id in
           check int "the run after the restart reads exactly one target ToolResult" 1 (List.length results);
           if not runs_again then (
+            check int "the tool that finished before it is not asked for again" 1
+              (List.length (results_of load_id));
+            (* The host sends an approved request again with the outcome after
+               it: the run answers that one, not the one that was asked first. *)
+            let asked = List.filter_map (fun message ->
+              match Yojson.Safe.Util.(member "role" message, member "content" message) with
+              | `String "user", `String text when String.starts_with ~prefix:goal text -> Some text
+              | _ -> None) messages in
+            check bool "the request being answered goes out with them, once" true
+              (match asked with
+               | [text] -> approved = not (String.equal text goal)
+               | [] | _ :: _ :: _ -> false);
             let proof = match !resumed_proof with
               | Some proof -> proof
               | None -> fail "provider ran before canonical recovery evidence was checked" in
@@ -609,6 +642,7 @@ streaming = false
       Eio.Stream.add settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) config
     |> require "install real Owner" |> ignore;
+  if not fresh then end_what_the_stopped_process_left_open config;
   Keeper_direct_native_continuation.complete_restart_settlements
     ~runtime:(Runtime_agent_execution_runtime.get () |> Option.get) ~base_path:root
     |> require "complete startup native journal settlement" |> ignore;

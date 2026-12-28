@@ -154,7 +154,8 @@ let start_with
   in
   let t =
     Handle.create ~keeper_name ~base_path ~admission_root ~projection
-      ~operation_projection:opened.Keeper_owner_restart.inventory ~failed_at_start:opened.failed
+      ~operation_projection:opened.Keeper_owner_restart.inventory
+      ~cut_off_at_start:opened.cut_off ~failed_at_start:opened.failed
   in
   (* The tool call that starts a Keeper ends long before its Owner does. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -451,6 +452,7 @@ let undelivered_replies t =
   read t ~label:"read the undelivered chat replies" Keeper_chat_operation_store.undelivered_replies
 ;;
 
+let operation_cut_off_at_start t = t.Handle.cut_off_at_start
 let failed_operations_at_start t = t.Handle.failed_at_start
 
 let complete_restart_settlement t ~prior_writers ~journal_terminal =

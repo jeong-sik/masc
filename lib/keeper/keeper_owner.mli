@@ -221,6 +221,11 @@ val operations_beginning_with
   -> counted:(source:Yojson.Safe.t -> bool)
   -> (Keeper_chat_operation_store.id_prefix_match, Keeper_owner_error.error) result
 
+val operation_cut_off_at_start : t -> Chat_operation.Operation_id.t option
+(** {!Keeper_chat_operation_queue.operation_cut_off} when this Owner opened its
+    store. It does not say how the operation stands now: the start puts it back
+    in the queue or ends it. *)
+
 (** Durable [Failed] records, including batch members and earlier starts, in
     the order of {!Keeper_chat_operation_store.list_failed}. Before this owner
     is returned, the registry finishes the ones whose journal has no end;

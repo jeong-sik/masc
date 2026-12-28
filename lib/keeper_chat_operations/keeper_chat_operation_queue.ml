@@ -192,6 +192,17 @@ let interrupted_operation store executions =
      | Running _ | Succeeded _ | Failed _ | Cancelled _ -> Ok None)
 ;;
 
+let operation_cut_off store =
+  let* running = Keeper_chat_operation_store.running_operation_id store in
+  match running with
+  | Some _ -> Ok running
+  | None ->
+    let* executions =
+      Keeper_chat_operation_store.semantic_rows store.Keeper_chat_operation_store.db ~active_only:true in
+    let+ interrupted = interrupted_operation store executions in
+    Option.map (fun (operation : Operation.t) -> operation.operation_id) interrupted
+;;
+
 let claimable_queued_with_db ~may_start store ~now ~release_due =
   let db = store.Keeper_chat_operation_store.db in
   let* executions = Keeper_chat_operation_store.semantic_rows db ~active_only:true in

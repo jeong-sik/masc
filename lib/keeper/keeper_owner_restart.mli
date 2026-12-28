@@ -5,6 +5,9 @@
 type opened =
   { store : Keeper_chat_operation_store.t
   ; inventory : Keeper_operation_inventory.operation_projection
+  ; cut_off : Keeper_chat_operation.Operation_id.t option
+      (** {!Keeper_chat_operation_queue.operation_cut_off} before anything here
+          was settled. *)
   ; failed : Keeper_chat_operation.t list
       (** Every durable [Failed] operation, those of earlier starts included. *)
   ; pending_calls : Keeper_chat_operation_settlement.restart_native_call list

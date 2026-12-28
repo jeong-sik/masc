@@ -6,9 +6,14 @@ module Projection = Agent_core.Agent.Execution_projection
 module Invocation = Agent_core.Tool_contract.Invocation
 module Types = Agent_core.Types
 
+type turn =
+  | Turn_ended
+  | Turn_left_open
+  | Operation_unread of string
+
 type keeper_outcome =
   | Nothing_to_close
-  | Closed of { tool_use_ids : string list; result_errors : string list }
+  | Closed of { tool_use_ids : string list; result_errors : string list; turn : turn }
   | Unparseable of Unit_.structural_error
   | Meta_unavailable of string
   | Checkpoint_unavailable of History.ref_error
@@ -163,13 +168,22 @@ let close_request ~base_path ~keeper_name checkpoint =
 ;;
 
 (* The closers end the interrupted turn, so its messages become one
-   bundle and the next turn starts with no open message. *)
-let install ?keeper_name ~session_dir ~expected_source_ref candidate =
-  Store.save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref
-    ~boundary:Agent_core.Checkpoint_objects.Turn_closes candidate
+   bundle and the next turn starts with no open message. A chat operation goes
+   on from its checkpoint: its messages stay open, the closers with them, as
+   its own end would have left them. *)
+let boundary = function
+  | Turn_ended -> Agent_core.Checkpoint_objects.Turn_closes
+  | Turn_left_open | Operation_unread _ -> Agent_core.Checkpoint_objects.Turn_continues
 ;;
 
-let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id =
+let install ?keeper_name ~session_dir ~expected_source_ref ~turn candidate =
+  Store.save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref
+    ~boundary:(boundary turn) candidate
+;;
+
+let close_tail_of_whole_history ~operation_was_cut_off ~base_path ~keeper_name ~session_dir
+      ~session_id
+  =
   match
     history_or_outcome
       (Store.saved_history_of_ref (Store.load_agent_core_with_ref ~session_dir ~session_id))
@@ -180,8 +194,14 @@ let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id
      | Error structural -> Unparseable structural
      | Ok None -> Nothing_to_close
      | Ok (Some { candidate; tool_use_ids; result_errors }) ->
-       (match install ~session_dir ~expected_source_ref candidate with
-        | Store.Installed _ -> Closed { tool_use_ids; result_errors }
+       let turn =
+         match operation_was_cut_off keeper_name with
+         | Ok false -> Turn_ended
+         | Ok true -> Turn_left_open
+         | Error detail -> Operation_unread detail
+       in
+       (match install ~session_dir ~expected_source_ref ~turn candidate with
+        | Store.Installed _ -> Closed { tool_use_ids; result_errors; turn }
         | Store.Not_installed { cause; _ } -> Commit_rejected cause))
 ;;
 
@@ -189,7 +209,7 @@ let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id
    written yet, has no in-flight tool cycle to recover. Those are ordinary
    startup states, not failures, so they do not inflate the failure count that
    [observe_preparation_stage] reports. *)
-let recover_keeper config name =
+let recover_keeper ~operation_was_cut_off config name =
   match Keeper_meta_store.read_meta config name with
   | Error error -> Meta_unavailable error
   | Ok None -> Nothing_to_close
@@ -204,8 +224,8 @@ let recover_keeper config name =
      | Error outcome -> outcome
      | Ok Unit_.Every_request_answered -> Nothing_to_close
      | Ok Unit_.Request_awaits_results ->
-       close_tail_of_whole_history ~base_path:config.base_path ~keeper_name:name
-         ~session_dir ~session_id)
+       close_tail_of_whole_history ~operation_was_cut_off ~base_path:config.base_path
+         ~keeper_name:name ~session_dir ~session_id)
 ;;
 
 let accumulate report (name, outcome) =
@@ -213,10 +233,13 @@ let accumulate report (name, outcome) =
   let report =
     match outcome with
     | Nothing_to_close -> report
-    | Closed { tool_use_ids; result_errors } ->
+    | Closed { tool_use_ids; result_errors; turn } ->
       { report with
         closed = report.closed + 1
-      ; failed = (match result_errors with [] -> report.failed | _ :: _ -> report.failed + 1)
+      ; failed =
+          (match result_errors, turn with
+           | [], (Turn_ended | Turn_left_open) -> report.failed
+           | _ :: _, _ | [], Operation_unread _ -> report.failed + 1)
       ; tool_results_appended =
           report.tool_results_appended + List.length tool_use_ids
       }
@@ -230,11 +253,18 @@ let accumulate report (name, outcome) =
 let log_outcome name outcome =
   match outcome with
   | Nothing_to_close -> ()
-  | Closed { tool_use_ids; result_errors } ->
+  | Closed { tool_use_ids; result_errors; turn } ->
     List.iter
       (fun detail -> Log.Keeper.error
         "transcript_tail_recovery: keeper=%s could not confirm native result: %s" name detail)
       result_errors;
+    (match turn with
+     | Turn_ended | Turn_left_open -> ()
+     | Operation_unread detail ->
+       Log.Keeper.error
+         "transcript_tail_recovery: keeper=%s left the turn open; whether it ran a chat operation \
+          is not known: %s"
+         name detail);
     (* This is the line that says a lane was saved from
        latching, so it is not silent even on the happy path. *)
     Log.Keeper.warn
@@ -293,13 +323,17 @@ let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
         Turn.exact_snapshot ~expected_session_id:trace_id history
         |> Result.map_error (fun error -> unread (Turn.snapshot_error_to_string error))
       in
+      (* Nothing goes on with this turn: while the process lives, a chat
+         operation is not handed on with a call unsettled (RFC
+         restart-resumes-running-chat-operations 4.5). *)
+      let turn = Turn_ended in
       let installed =
         install ~keeper_name ~session_dir
-          ~expected_source_ref:(Turn.snapshot_reference snapshot) candidate
+          ~expected_source_ref:(Turn.snapshot_reference snapshot) ~turn candidate
       in
       match Store.require_confirmed_installation installed with
       | Ok _ ->
-        log_outcome keeper_name (Closed { tool_use_ids; result_errors });
+        log_outcome keeper_name (Closed { tool_use_ids; result_errors; turn });
         Ok (Turn.Full candidate)
       | Error (Store.Not_installed { cause; _ }) ->
         Error (unread (Store.checkpoint_cas_error_to_string cause))
@@ -308,13 +342,13 @@ let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
         Error (unread (String.concat ", " reasons))
 ;;
 
-let recover_open_tails config =
+let recover_open_tails ~operation_was_cut_off config =
   let names = Keeper_meta_store.persisted_keeper_names config in
   let report =
     List.fold_left
       (fun report name ->
          Startup_progress.beat ();
-         let outcome = recover_keeper config name in
+         let outcome = recover_keeper ~operation_was_cut_off config name in
          log_outcome name outcome;
          accumulate report (name, outcome))
       empty_report

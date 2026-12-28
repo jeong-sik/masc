@@ -28,6 +28,14 @@ val claim_next : ?may_start:(Operation.t -> bool) -> ?batch:batch_selector -> Ke
     predecessor. Use the same rule for readiness and claim. It must be
     stable for this call, must not yield, and must not reenter this store. *)
 
+val operation_cut_off : Keeper_chat_operation_store.t -> (Operation.Operation_id.t option, Keeper_chat_operation_store.error) result
+(** For a store that no process runs an operation of: the operation whose run
+    the end of a process cut. It is still Running, or an earlier start put it
+    back in the queue and it has not run since. The queue shows the second case
+    by the execution that is still open. An operation that never had an
+    execution record, as with an official client, is only known while it is
+    Running. *)
+
 val list_queued
   :  Keeper_chat_operation_store.t
   -> after_sequence:int64 option

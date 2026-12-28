@@ -859,7 +859,13 @@ let test_a_start_settles_a_stored_answer_as_succeeded () =
   let outcome_ref = store_answer ~base_path ~keeper_name id in
   Eio.Switch.run (fun sw ->
     Registry.install_from_store ~sw ~operation_runner:None config
-    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore);
+    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
+    (* The answer ends the operation, and its run was cut all the same. *)
+    let to_string = Keeper_chat_operation.Operation_id.to_string in
+    check (option string) "the start still knows which run was cut" (Some (to_string id))
+      (Registry.operation_cut_off_at_start ~base_path ~keeper_name
+       |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok
+       |> Option.map to_string));
   check_answered config ~base_path ~keeper_name id ~outcome_ref
 
 (* A Discord answer is stored before it is sent, and a run that failed leaves

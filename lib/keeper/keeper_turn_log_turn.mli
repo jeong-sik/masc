@@ -72,9 +72,11 @@ val note_open_save : t -> unit
     restart-resumes-running-chat-operations 4.3). Whichever way such a turn
     ends, its end leaves what it saved open: the turn that resumes opens
     after its input and may add no message, so a request that starts at the
-    turn boundary carries that input only while the input is open. A lane
-    that restarts its cycle starts a new turn with a new input and says
-    nothing here. *)
+    turn boundary carries that input only while the input is open. When the
+    process goes away in the middle of such a turn, the next process start
+    leaves the messages open in its place ({!Keeper_turn_log_process_start}).
+    A lane that restarts its cycle starts a new turn with a new input and
+    says nothing here. *)
 val note_resumable_operation : t -> unit
 
 (** How the turn's body ended. *)

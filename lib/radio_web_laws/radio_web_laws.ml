@@ -235,3 +235,13 @@ let may_read =
 
 let next_script size seen =
   if (<) size seen then Some (newest size) else None
+
+(** val picture_age : int -> int -> int -> int -> int option **)
+
+let picture_age opened completed expiry limit =
+  let seen = Stdlib.Int.max opened completed in
+  if (<) seen expiry
+  then Some
+         (Stdlib.Int.min limit
+           ((fun a b -> if a <= b then 0 else a - b) expiry seen))
+  else None

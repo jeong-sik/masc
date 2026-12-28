@@ -376,9 +376,20 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await press('답과 근거 보기')
     await practice.locator('.study-guide[data-pose=review]').waitFor()
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
-    for (const [quote, link] of [[memoryQuote, '#/knowledge/memory?claim=claim-notes'], [taskQuote, '#/work/tasks/task-17']]) {
+    for (const [quote, link, pin] of [
+      [memoryQuote, '#/knowledge/memory?claim=claim-notes', 'claim-notes@' + 'a'.repeat(64)],
+      [taskQuote, '#/work/tasks/task-17', 'task-17@' + 'b'.repeat(64)],
+    ]) {
       const citation = practice.locator('figure').filter({ hasText: quote })
       assert.equal(await citation.getByRole('link').getAttribute('href'), link)
+      const disclosure = citation.locator('details')
+      const toggle = disclosure.locator('summary')
+      assert.equal(await disclosure.evaluate(el => el.open), false)
+      await toggle.click()
+      assert.equal(await disclosure.evaluate(el => el.open), true)
+      assert.equal(await disclosure.locator('code').textContent(), pin)
+      await fits(citation)
+      await toggle.click()
     }
     await practice.getByText(memoryQuote, { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }))
     await capture(page, size + '-study-context')

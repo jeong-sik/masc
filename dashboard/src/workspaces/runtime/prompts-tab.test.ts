@@ -560,12 +560,17 @@ describe('Runtime → Prompts', () => {
     await vi.waitFor(() => expect(asksBeforeReload()).toBe(false))
   })
 
-  it('drops the text the server holds back that the question is about, without reading the list again', async () => {
+  it('deletes the selected held-back text across null entries without reading the list again', async () => {
     const heldBackReason = 'template variable {{post}} is no longer declared'
     const server = serve(
       [prompt('keeper.worldview')],
       ({ overrideId = '' }) => answerDeleted(overrideId.replace('text:', ''), null),
-      [savedText('judge.board', 'first', { heldBackReason }), savedText('judge.effect', 'second', { heldBackReason })],
+      [
+        null,
+        savedText('judge.board', 'first', { heldBackReason }),
+        null,
+        savedText('judge.effect', 'second', { heldBackReason }),
+      ],
     )
     const rows = () => container.querySelectorAll('[data-testid="prompts-held-back-clear"]')
     mount()

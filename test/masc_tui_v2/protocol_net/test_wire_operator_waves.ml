@@ -814,6 +814,7 @@ let test_wave4_layer3_wire_codecs () =
                     }
                   ],
                   "heldBack": [
+                    null,
                     {
                       "id": "text-2",
                       "key": "keeper.old",
@@ -837,7 +838,7 @@ let test_wave4_layer3_wire_codecs () =
     (List.hd prompts.prompts).operator_surface;
   Alcotest.(check bool) "prompt source" true
     ((List.hd prompts.prompts).source = Prompts_graphql_t.OVERRIDE);
-  Alcotest.(check (list (pair string (option string)))) "held back overrides"
+  Alcotest.(check (list (pair string (option string)))) "held back overrides after a null entry"
     [ ("keeper.old", Some "unknown prompt") ]
     (List.map
        (fun (h : Wire_prompts.saved_text) -> (h.key, h.held_back_reason))

@@ -53,7 +53,7 @@ export function filterWaiting(
   return { waiting: filteredWaiting, designs: filteredDesigns }
 }
 
-/** The frame in which the question opens: its pictures are here by then. */
+/** Use the same frame for the card and the question it opens. */
 const firstFrame = (round: Round) => frameLike(framesOf(round), window.innerWidth)
 
 /** The drafts of one question, clipped together, the way they come to a meeting. */
@@ -102,13 +102,13 @@ export function DesignWaiting({ board }: { board: Board }) {
   const [filter, setFilter] = useState<WaitingFilter>('all')
 
   useEffect(() => store.watchFront(), [store])
-  // Those of the questions come whether they are in view or not: whoever opens one finds them there.
-  const near = useNear(table, designs.flatMap(({ last }) => faceOf(last)?.picture ?? []))
-  const pictures = [...waiting.flatMap(round => picturesIn(round, [firstFrame(round)])), ...near]
-  useEffect(() => shelf.want(pictures), [shelf, pictures.join()])
-
   const hasItems = waiting.length > 0 || designs.length > 0
   const filtered = filterWaiting(waiting, designs, cards, query, filter)
+  const near = useNear(table, [
+    ...filtered.waiting.flatMap(round => picturesIn(round, [firstFrame(round)])),
+    ...filtered.designs.flatMap(({ last }) => faceOf(last)?.picture ?? []),
+  ])
+  useEffect(() => shelf.want(near), [shelf, near.join()])
   const activeFilter = query.trim() !== '' || filter !== 'all'
   const counts: Readonly<Record<WaitingFilter, number>> = {
     all: new Set([...designs.map(card => card.design), ...waiting.map(round => round.design)]).size,

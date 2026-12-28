@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { Board } from './design-board'
-import { frameLike, framesOf, picturesIn, shotOf, type Frame, type Lot } from './design-frames'
+import { frameLike, framesOf, shotOf, type Frame, type Lot } from './design-frames'
 import type { DraftPage } from './design-pictures'
 import { usePinning, wordsOn, type Pinning } from './design-pinning'
 import type { ReferenceImage } from './design-reference'
@@ -64,11 +64,16 @@ export function useSheets(
   const front = chosen !== null && reference ? chosen + 1 : chosen
   const stand = useStand({ count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
 
-  // The pictures of the frame on display come first, and then their pages, for whoever comes nearer. The rest are there
-  // before anybody turns to them, and so is a draft before, when a word was left on it.
-  const pages = lot.order.flatMap(draft => pageOf(draft) ?? [])
-  const earlier = sheets.flatMap(({ before }) => before?.shot.picture ?? [])
-  const files = [...picturesIn(lot, [shown]), ...pages, ...picturesIn(lot, frames.filter(one => one !== shown)), ...earlier]
+  // The worker serves one piece at a time. Start with the visible sheets,
+  // then the thumbnails for this frame. Other sizes wait for a frame change.
+  const order = new Set([...stand.standing, ...sheets.keys()])
+  const current = [...order].map(index => sheets[index])
+    .filter((sheet): sheet is DraftSheet => sheet !== undefined && sheet.draft !== null)
+  const files = [
+    ...current.flatMap(sheet => sheet.shot?.picture ?? []),
+    ...current.flatMap(sheet => sheet.page ?? []),
+    ...current.flatMap(sheet => sheet.before?.shot.picture ?? []),
+  ]
   useEffect(() => board.shelf.want(files), [board.shelf, files.map(file => (typeof file === 'string' ? file : file.sha)).join()])
   return { sheets, frames, frame, setFrame, tall, stand, pinning }
 }

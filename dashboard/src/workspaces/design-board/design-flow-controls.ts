@@ -70,26 +70,32 @@ function displayed(node: HTMLElement) {
   return { ...first, also }
 }
 
-export function onPage(doc: Document, page: string): FlowControl[] {
+export function onPage(doc: Document, page: string, wanted?: FlowTarget): FlowControl[] {
   const ids = new Map<string, number>()
   for (const node of doc.querySelectorAll('[id]')) ids.set(node.id, (ids.get(node.id) ?? 0) + 1)
-  return [...doc.querySelectorAll<HTMLElement>(controls)].flatMap((node, index): FlowControl[] => {
-    const choice = action(node)
-    if (!choice) return []
-    const shown = displayed(node)
-    if (!shown) return []
-    const { element, box, also } = shown
-    const label = node.getAttribute('aria-label')?.trim() || element.innerText?.trim() || node.id.trim() || `요소 ${index + 1}`
+  const result: FlowControl[] = []
+  for (const [index, node] of doc.querySelectorAll<HTMLElement>(controls).entries()) {
+    // Count ids and index all controls, including hidden and disabled ones.
+    // A replay only needs to measure and hit-test its recorded target.
     const target: FlowTarget = node.id.trim() && ids.get(node.id) === 1
       ? { kind: 'id', id: node.id } : { kind: 'control', index, page }
-    return [{ target, label, box, also, action: choice }]
-  })
+    if (wanted && !sameTarget(target, wanted)) continue
+    const choice = action(node)
+    if (!choice) continue
+    const shown = displayed(node)
+    if (!shown) continue
+    const { element, box, also } = shown
+    const label = node.getAttribute('aria-label')?.trim() || element.innerText?.trim() || node.id.trim() || `요소 ${index + 1}`
+    result.push({ target, label, box, also, action: choice })
+    if (wanted) break
+  }
+  return result
 }
 
 /** Replay only a visible control with the expected effect. Opening an
  * already open disclosure would close it, so it must not advance the cursor. */
 export function press(doc: Document, page: string, step: FlowStep): Result<void, string> {
-  const button = onPage(doc, page).find(one => sameTarget(one.target, step.target))
+  const [button] = onPage(doc, page, step.target)
   if (!button) return err(`‘${step.label}’을 이 화면에서 누를 수 없습니다.`)
   const { action: effect } = button
   if (effect.kind !== step.kind) return err(`‘${step.label}’의 현재 상태가 다릅니다.`)

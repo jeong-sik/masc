@@ -33,12 +33,46 @@ export function useNear(table: RefObject<HTMLElement | null>, shas: readonly str
   const [near, setNear] = useState<ReadonlySet<string>>(new Set())
   const all = shas.join()
   useEffect(() => {
+    const root = table.current
+    if (!root) return
+    // A round and a design card can show the same picture. Stop asking for
+    // its remaining pieces only when the last visible copy has left.
+    const visible = new Map<Element, string>()
+    let active = true
     const watcher = new IntersectionObserver((entries) => {
-      const come = entries.flatMap(({ isIntersecting, target }) => (isIntersecting && (target as HTMLElement).dataset.sha) || [])
-      if (come.length > 0) setNear(had => new Set([...had, ...come]))
-    }, { root: table.current, rootMargin: '100% 0px' })
-    for (const leaf of table.current?.querySelectorAll('[data-sha]') ?? []) watcher.observe(leaf)
-    return () => watcher.disconnect()
+      if (!active) return
+      for (const { target, isIntersecting } of entries) {
+        if (!root.contains(target)) continue
+        const sha = target.getAttribute('data-sha')
+        if (isIntersecting && sha) visible.set(target, sha)
+        else visible.delete(target)
+      }
+      setNear(new Set(visible.values()))
+    }, { root, rootMargin: '100% 0px' })
+    // A filter can replace a keyed card with a different one carrying the
+    // same picture. IntersectionObserver follows the element, not its SHA.
+    const leaves = (node: Node, visit: (leaf: Element) => void) => {
+      if (!(node instanceof Element)) return
+      if (node.hasAttribute('data-sha')) visit(node)
+      for (const child of node.querySelectorAll('[data-sha]')) visit(child)
+    }
+    const watch = (leaf: Element) => watcher.observe(leaf)
+    const replacements = new MutationObserver(changes => {
+      let changed = false
+      const forget = (leaf: Element) => {
+        if (root.contains(leaf)) return
+        watcher.unobserve(leaf)
+        if (visible.delete(leaf)) changed = true
+      }
+      for (const change of changes) {
+        for (const node of change.removedNodes) leaves(node, forget)
+        for (const node of change.addedNodes) if (root.contains(node)) leaves(node, watch)
+      }
+      if (changed) setNear(new Set(visible.values()))
+    })
+    replacements.observe(root, { childList: true, subtree: true })
+    leaves(root, watch)
+    return () => { active = false; replacements.disconnect(); watcher.disconnect() }
   }, [table, all])
-  return shas.filter(sha => near.has(sha))
+  return [...new Set(shas.filter(sha => near.has(sha)))]
 }

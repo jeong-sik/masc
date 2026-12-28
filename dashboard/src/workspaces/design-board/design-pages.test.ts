@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designAskLink, designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
@@ -81,6 +81,60 @@ it('shows the drafts that were read beside the reason why the others are missing
 
   await screen.findByRole('heading', { name: '시안 1' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('loads only the visible round and drops hidden requests when a search replaces the cards', async () => {
+  const cards = new Set<Element>()
+  let notify: (entries: readonly { target: Element; isIntersecting: boolean }[]) => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(tell: typeof notify) { notify = tell }
+    observe(card: Element) { cards.add(card) }
+    unobserve(card: Element) { cards.delete(card) }
+    disconnect() { cards.clear() }
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const reads: string[] = []
+  let respond: (answer: Response) => void
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; sha: string } } | undefined)?.action
+    if (action?.kind !== 'picture') return undefined
+    reads.push(action.sha)
+    return new Promise<Response>(resolve => { respond = resolve })
+  }
+  openAt(designBoardPath(board))
+  // A question has two pictures. Its second draft also appears on the design card.
+  await waitFor(() => expect(cards.size).toBe(3))
+  expect(reads).toEqual([])
+  act(() => notify([...cards].map(target => ({ target, isIntersecting: true }))))
+  await waitFor(() => expect(reads).toEqual(['2'.repeat(64)]))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '없는 디자인' } })
+  await waitFor(() => expect(cards.size).toBe(0))
+  await act(async () => respond(Response.json({ status: 'failed_before_effect' })))
+  expect(reads).toEqual(['2'.repeat(64)])
+})
+
+it('fetches the selected draft first and leaves other screen sizes until chosen', async () => {
+  const frames = (phone: number, desktop: number) => [
+    ...shot(phone), { ...shot(desktop)[0]!, width: 1440, frame: '1440' },
+  ]
+  const design: KeptDesign = { ...bread, frames: ['390', '1440'], rounds: [],
+    drafts: [
+      aDraft(2, frames(2, 4), { from: 1, page: 'b'.repeat(64) }),
+      aDraft(1, frames(1, 3), { page: 'a'.repeat(64) }),
+    ],
+  }
+  const reads: unknown[] = []
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; sha?: string; draft?: number } } | undefined)?.action
+    if (action?.kind === 'picture') reads.push(action.sha)
+    if (action?.kind === 'page') reads.push(action.draft)
+    return undefined
+  }
+  openAt(designDraftLink(board, bread.design, 2, { frame: '390' }), design)
+  const phone = ['2'.repeat(64), '1'.repeat(64), 2, 1]
+  await waitFor(() => expect(reads).toEqual(phone))
+  fireEvent.click(screen.getByRole('button', { name: '넓은 화면 1440' }))
+  await waitFor(() => expect(reads).toEqual([...phone, '4'.repeat(64), '3'.repeat(64)]))
 })
 
 it('retries a partial draft list before opening a flow that links to a later page', async () => {

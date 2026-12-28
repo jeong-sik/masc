@@ -1309,6 +1309,19 @@ let test_oversized_cluster () =
     (String.concat "" (List.of_seq (R.chunks malformed ~limit)))
 ;;
 
+let test_flags_after_forced_split () =
+  (* Prepend joins the first flag, making it longer than the budget.
+     Starting over on its second indicator would join R and U. *)
+  let parts = R.chunks "\u{600}🇰🇷🇺🇸" ~limit:2 in
+  match parts () with
+  | Seq.Nil -> fail "missing first message"
+  | Seq.Cons (first, rest) ->
+    check string "advance by two scalars" "\u{600}\u{1f1f0}" first;
+    let expected = ["\u{1f1f7}"; "🇺🇸"] in
+    check (list string) "keep the second flag paired" expected (List.of_seq rest);
+    check (list string) "reading the tail again preserves its state" expected (List.of_seq rest)
+;;
+
 let test_caption_boundary () =
   let before = String.make (R.embed_description_limit - 2) 'x' in
   let caption body =
@@ -1344,6 +1357,7 @@ let () =
         ; test_case "UTF-8 chunk traversal" `Quick test_chunk_walk
         ; test_case "whole graphemes across messages and edits" `Quick test_message_boundaries
         ; test_case "one cluster exceeds the entire post" `Quick test_oversized_cluster
+        ; test_case "flag pairs survive a forced break" `Quick test_flags_after_forced_split
         ; test_case "whole caption before an ellipsis" `Quick test_caption_boundary ] )
     ; ( "component documents"
       , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json

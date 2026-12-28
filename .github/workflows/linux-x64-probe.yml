@@ -1,4 +1,5 @@
 name: Manual probe artifacts
+run-name: ${{ inputs.target }} · ${{ inputs.candidate_sha }}
 
 on:
   workflow_dispatch:
@@ -16,6 +17,12 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-scenes
+
+      radio_base:
+        description: Base of the radio changes
+        type: string
+        default: ""
 
       dashboard_browser:
         description: Browser for dashboard-looks only
@@ -51,6 +58,125 @@ permissions:
   contents: read
 
 jobs:
+  radio-features:
+    if: inputs.target == 'radio-scenes'
+    name: Exercise ${{ inputs.target }} in an isolated receiver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE: ${{ inputs.candidate_sha }}
+      BASE: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 32
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Identify the exact source and install the receiver dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --check "$BASE" HEAD
+          mkdir -p artifacts/views
+          git rev-parse HEAD "$BASE" | tee artifacts/views/source.txt
+          python3 scripts/changelog-fragments.py check-files $(git diff --name-only "$BASE" HEAD -- changelog.d)
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Open one Chromium process per receiver test
+        working-directory: dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Provide Korean fonts for the screenshots
+        working-directory: ${{ runner.temp }}
+        run: |
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Exercise disposable SQLite station and independent browser contexts
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$PWD/artifacts/views"
+          scenario=addons/tests/radio_studio_browser.py
+          "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --screens "$out" |tee "$out/results.txt"
+      - name: Compare Python diagnostics before and after the feature
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/analysis"
+          "$RUNNER_TEMP/analysis/bin/pip" -q install ruff pyright
+          out="$PWD/artifacts/views"
+          git worktree add -q --detach "$RUNNER_TEMP/before" "$BASE"
+          mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.py')
+          for name in before after; do
+            if [[ "$name" == before ]]; then cd "$RUNNER_TEMP/before"; else cd "$GITHUB_WORKSPACE"; fi
+            files=()
+            for source in "${changed[@]}"; do if [[ -f "$source" ]]; then files+=("$source"); fi; done
+            "$RUNNER_TEMP/analysis/bin/ruff" check --output-format json "${files[@]}" > "$out/$name-ruff.json" || test "$?" -eq 1
+            # The worker and its standalone tests use flat imports relative
+            # to addons/radio, addons/tests and their common parent.
+            config="$RUNNER_TEMP/$name-pyrightconfig.json"
+            jq -n --arg root "$PWD" '{executionEnvironments:[{root:$root,extraPaths:[($root+"/addons/radio"),($root+"/addons/tests"),($root+"/addons")]}]}' > "$config"
+            "$RUNNER_TEMP/analysis/bin/pyright" --project "$config" --pythonpath "$RUNNER_TEMP/radio/bin/python" --outputjson "${files[@]}" > "$out/$name-pyright.json" || test "$?" -eq 1
+          done
+          cd "$out"
+          python3 - <<'PY'
+          import collections,json
+          def issues(name,tool):
+              raw=json.load(open(name+'-'+tool+'.json'))
+              if tool=='ruff':
+                  return collections.Counter((row['filename'].split('/')[-1],row['code'],row['message']) for row in raw)
+              return collections.Counter((row['file'].split('/')[-1],row.get('rule'),row['message']) for row in raw['generalDiagnostics'])
+          findings = 0
+          for tool in ['ruff','pyright']:
+              before,after=issues('before',tool),issues('after',tool)
+              delta=after-before
+              findings += delta.total()
+              print(tool, before.total(), after.total(), 'new:',delta.total())
+              for issue in delta: print(str(issue)[:240])
+          if findings:
+              raise SystemExit(f"{findings} new diagnostics in changed Python files")
+          PY
+      - name: Save a local guide for the screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          cd artifacts/views
+          python3 - <<'PY'
+          from pathlib import Path
+          import html
+          pictures = {
+              "auto-studio": "대화에 맞춰 자동으로 바뀐 라디오 부스",
+              "program-voice": "콘솔을 닫은 뒤에도 이어진 방송 전용 화면",
+              "program-after-close": "연결이 복구된 뒤 현재 곡으로 복귀",
+              "auto-manual-preview": "수동 미리보기와 자동 송출",
+              "auto-music": "음악에 맞춘 자동 미리보기",
+              "auto-mobile": "휴대폰 콘솔",
+              "program-small": "좁은 화면의 무음 영상",
+          }
+          out = ['<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MASC Radio</title><style>body{color:#fff7ef;background:#100e13;font:16px/1.5 system-ui;margin:30px auto;padding:0 3vw;max-width:1100px} h2{font-weight:530;font-size:1.1rem;margin-top:3em} img{max-width:100%;border:1px solid #403740;border-radius:8px}small{color:#95e7cd} </style><small>MASC RADIO · LOCAL STUDIO</small><h1>자동 연출과 방송 화면</h1>']
+          for photo, label in pictures.items():
+              name = photo + '.png'
+              if Path(name).exists():
+                  out.append(f'<h2>{html.escape(label)}</h2><a href="{name}"><img alt="{html.escape(label)}" src="{name}"></a>')
+          Path('index.html').write_text(''.join(out)+'</html>')
+          PY
+      - name: Keep views and measurements even if a scenario failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
+          path: artifacts/views/
+          if-no-files-found: warn
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}

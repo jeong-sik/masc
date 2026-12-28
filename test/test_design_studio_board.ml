@@ -567,9 +567,9 @@ let private_flows ~sw folder =
     let result = confirms Call.May_change run Argument_shape.anything "save_flow" (change previous flow) in
     get "revision" result in
   let refused fields =
-    let status, _, effect = operates run (action "save_flow" fields) in
+    let status, _, does_ = operates run (action "save_flow" fields) in
     check "rejected" "failed_before_effect" status;
-    is "no effect" true (effect = Some Call.Reads_only) in
+    is "no effect" true (does_ = Some Call.Reads_only) in
   let first = body 2 words and second = body 2 "가격은 이미 나옵니다" in
   refused (change 0 (body 3 words));
   refused (change 0 (`Assoc [ "format", string "other" ]));

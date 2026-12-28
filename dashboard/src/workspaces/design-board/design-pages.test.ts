@@ -12,6 +12,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
 import { DesignBoard } from './design-board'
+import { FLOW_FORMAT, type FlowFile } from './design-flow'
 
 const originalFetch = globalThis.fetch
 const shot = (n: number): readonly Shot[] =>
@@ -80,6 +81,31 @@ it('shows the drafts that were read beside the reason why the others are missing
 
   await screen.findByRole('heading', { name: '시안 1' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('retries a partial draft list before opening a flow that links to a later page', async () => {
+  const bytes = new TextEncoder().encode('<button id="loaf">식빵</button>')
+  const page = await sha256(bytes)
+  bread.drafts = [aDraft(2, shot(2), { page }), aDraft(1, shot(1), { page })]
+  loseAllBut('design', lastDraft())
+  openAt(designDraftLink(board, bread.design, 2), bread, new Map([[page, { type: 'text/html', bytes }]]))
+  fireEvent.click(await screen.findByRole('button', { name: '동작 보기' }))
+  expect(screen.queryByRole('region', { name: '시안 동작' })).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: '시안으로' }))
+  fireEvent.click(await screen.findByRole('button', { name: '동작 보기' }))
+  await readAgain()
+
+  const data: FlowFile = {
+    revision: 0,
+    flow: {
+      format: FLOW_FORMAT, design: bread.design, draft: 2, frame: '390', name: '식빵 고르기',
+      steps: [{ kind: 'go', target: { kind: 'id', id: 'loaf' }, label: '식빵', to: 1, motion: 'cut' }],
+    },
+  }
+  const file = new File([JSON.stringify(data)], 'bread.json', { type: 'application/json' })
+  fireEvent.change(await screen.findByLabelText('동작 JSON 파일'), { target: { files: [file] } })
+  await screen.findByDisplayValue(data.flow.name)
+  expect(screen.getByRole('list', { name: '동작 순서' }).children).toHaveLength(1)
 })
 
 it('keeps a late difference out of a different pair of drafts', async () => {

@@ -172,7 +172,18 @@ let one_channel_read_per_reaction () =
   let wrong ~channel_id:_ = Ok (channel_info ~channel_id:"D0OTHER" ~is_im:true ()) in
   check string "a different channel cannot identify the DM" "retryable"
     (submit ~channel:wrong ~channel_id ~conversation:None ~event_ts:"1710000005.000100");
-  check int "only the three admitted turns ran" 3 !(rig.turns)
+  check int "only the three admitted turns ran" 3 !(rig.turns);
+  let pending = ref false in
+  let slow ~channel_id:_ =
+    pending := true;
+    Eio.Fiber.await_cancel ()
+  in
+  check string "only the label missed the shared deadline" "durable"
+    (submit ~channel:slow ~channel_id ~conversation:(Some Gw.Group_direct_message)
+       ~event_ts:"1710000006.000100");
+  check bool "the lookup was attempted" true !pending;
+  check (option string) "the ID still suffices" None (last_channel_name rig);
+  check int "one additional turn" 4 !(rig.turns)
 ;;
 
 let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =

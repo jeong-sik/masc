@@ -244,6 +244,13 @@ let order_of settings name = settings |> member "orders" |> named name
 let keeper_of settings name = settings |> member "keepers" |> named name
 let job_of settings name = settings |> member "jobs" |> named name
 
+let service_accounts settings =
+  settings |> member "services" |> to_list
+  |> List.concat_map (fun service ->
+    let name = service |> member "name" |> to_string in
+    service |> member "accounts" |> to_list |> List.map (fun account -> name, account))
+;;
+
 let position ?(step = 0) account id =
   parsed (Printf.sprintf {|{"step":%d,"account":%S,"runtimeId":%S}|} step account id)
 ;;
@@ -998,12 +1005,7 @@ command = "/usr/bin/true"
 |})
   @@ fun ~config ~config_path:_ ->
   let commands () =
-    let accounts =
-      settings config
-      |> member "services"
-      |> to_list
-      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
-    in
+    let accounts = settings config |> service_accounts |> List.map snd in
     List.map
       (fun name -> name, `List accounts |> named name |> member "loginCommand" |> to_string_option)
       [ "here"; "first"; "muse"; "keyed"; "own" ]
@@ -1585,6 +1587,7 @@ let test_a_new_workspace_waits_for_its_first_model () =
   let nothing_wrong = [ `Bool false; `Null; `Null ] in
   let fresh = settings config in
   check (list json) "nothing runs, and nothing is wrong" nothing_wrong (file_state fresh);
+  check int "no accounts in the shipped file" 0 (List.length (service_accounts fresh));
   check (list string) "there is no order" [] (orders_of fresh);
   check json "and no default" `Null (member "defaultOrder" fresh);
   (* A limit alone does not make a job run. *)
@@ -1610,12 +1613,11 @@ let test_a_new_workspace_waits_for_its_first_model () =
       []);
   let connected = settings config in
   check (list json) "an account alone starts nothing" nothing_wrong (file_state connected);
-  let account =
-    match connected |> member "accounts" |> to_list with
-    | [ account ] -> account |> member "name" |> to_string
+  let service, account =
+    match service_accounts connected with
+    | [ name, account ] -> Runtime_service.of_name name, (account |> member "name" |> to_string)
     | accounts -> failf "%d accounts" (List.length accounts)
   in
-  let service = Runtime_service.of_name account in
   saved ~config_path (fun ~runtime_config_path ~expected_source_revision ->
     Runtime_models_commit.edit_models
       ~runtime_config_path
@@ -1645,7 +1647,10 @@ let test_a_new_workspace_waits_for_its_first_model () =
       ]);
   let started = settings config in
   check (list json) "the first order starts it" [ `Bool true; `Null; `Null ] (file_state started);
-  check json "and every Keeper goes by it" (`String "main") (member "defaultOrder" started)
+  check json "and every Keeper goes by it" (`String "main") (member "defaultOrder" started);
+  let first = order_of started "main" |> member "steps" |> index 0 in
+  check string "the first order calls the account that was connected" account
+    (first |> member "calls" |> index 0 |> member "account" |> to_string)
 ;;
 
 (* A person wrote the name of the order wrong. The screen opens on the file all

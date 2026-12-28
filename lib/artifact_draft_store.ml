@@ -1154,13 +1154,17 @@ let hwpx_image_ext_of_supported_mime = function
   | Attachment_store.Video_webm
   | Attachment_store.Video_quicktime -> None
 
-let non_image_media_label ~id ~caption ~filename =
+let non_image_media_parts ~id ~caption ~filename =
   let cap = String.trim (Draft_block.inline_to_string caption) in
   match cap, filename with
-  | "", Some fn when String.trim fn <> "" -> String.trim fn
-  | "", (Some _ | None) -> id
-  | c, Some fn when String.trim fn <> "" -> Printf.sprintf "%s (%s)" c (String.trim fn)
-  | c, (Some _ | None) -> c
+  | "", Some fn when String.trim fn <> "" -> "", String.trim fn
+  | "", (Some _ | None) -> "", id
+  | c, Some fn when String.trim fn <> "" -> c, Printf.sprintf " (%s)" (String.trim fn)
+  | c, (Some _ | None) -> c, ""
+
+let non_image_media_label ~id ~caption ~filename =
+  let cap, suffix = non_image_media_parts ~id ~caption ~filename in
+  cap ^ suffix
 
 let youtube_export_url (yt : Draft_block.youtube_embed) =
   let base =
@@ -1351,6 +1355,9 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
         media_entries := (rel_path, bytes) :: !media_entries
       end
     in
+    let inline ?prefix spans =
+      Draft_hwpx_inline.encode ?prefix (Draft_block.inline_to_string spans)
+    in
     let push_block scaffold_rev count json =
       json :: scaffold_rev, count + 1
     in
@@ -1369,7 +1376,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
              `Assoc
                [ "type", `String "heading"
                ; "level", `Int lvl
-               ; "text", `String (Draft_block.inline_to_string text)
+               ; "text", inline text
                ]
            in
            let scaffold_rev, count = push_block scaffold_rev count item in
@@ -1378,7 +1385,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            let item =
              `Assoc
                [ "type", `String "paragraph"
-               ; "text", `String (Draft_block.inline_to_string text)
+               ; "text", inline text
                ]
            in
            let scaffold_rev, count = push_block scaffold_rev count item in
@@ -1386,11 +1393,11 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
          | Draft_block.Bullets items ->
            let scaffold_rev, count =
              List.fold_left
-               (fun (acc, idx) inline ->
+               (fun (acc, idx) spans ->
                   let item =
                     `Assoc
                       [ "type", `String "paragraph"
-                      ; "text", `String ("- " ^ Draft_block.inline_to_string inline)
+                      ; "text", inline ~prefix:"- " spans
                       ]
                   in
                   push_block acc idx item)
@@ -1401,11 +1408,11 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
          | Draft_block.Numbered items ->
            let _, scaffold_rev, count =
              List.fold_left
-               (fun (n, acc, idx) inline ->
+               (fun (n, acc, idx) spans ->
                   let item =
                     `Assoc
                       [ "type", `String "paragraph"
-                      ; "text", `String (Printf.sprintf "%d. %s" n (Draft_block.inline_to_string inline))
+                      ; "text", inline ~prefix:(Printf.sprintf "%d. " n) spans
                       ]
                   in
                   let acc, idx = push_block acc idx item in
@@ -1422,7 +1429,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
                   let item =
                     `Assoc
                       [ "type", `String "paragraph"
-                      ; "text", `String (mark ^ Draft_block.inline_to_string ci.text)
+                      ; "text", inline ~prefix:mark ci.text
                       ]
                   in
                   push_block acc idx item)
@@ -1432,7 +1439,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            step scaffold_rev count pictures_rev rest
          | Draft_block.Table { header; rows } ->
            let row_json cells =
-             `List (List.map (fun c -> `String (Draft_block.inline_to_string c)) cells)
+             `List (List.map (fun cell -> inline cell) cells)
            in
            let item =
              `Assoc
@@ -1457,7 +1464,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            let item =
              `Assoc
                [ "type", `String "paragraph"
-               ; "text", `String ("> " ^ Draft_block.inline_to_string text)
+               ; "text", inline ~prefix:"> " text
                ]
            in
            let scaffold_rev, count = push_block scaffold_rev count item in
@@ -1472,7 +1479,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            let item =
              `Assoc
                [ "type", `String "paragraph"
-               ; "text", `String (tag ^ Draft_block.inline_to_string text)
+               ; "text", inline ~prefix:tag text
                ]
            in
            let scaffold_rev, count = push_block scaffold_rev count item in
@@ -1482,7 +1489,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
              `Assoc
                [ "type", `String "heading"
                ; "level", `Int 3
-               ; "text", `String (Draft_block.inline_to_string summary)
+               ; "text", inline summary
                ]
            in
            let scaffold_rev, count = push_block scaffold_rev count item in
@@ -1497,7 +1504,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
                  register_media rel_path bytes;
                  let cap = String.trim (Draft_block.inline_to_string caption) in
                  let item =
-                   `Assoc [ "type", `String "paragraph"; "text", `String cap ]
+                   `Assoc [ "type", `String "paragraph"; "text", Draft_hwpx_inline.encode cap ]
                  in
                  let pic =
                    `Assoc [ "block_index", `Int count; "path", `String rel_path ]
@@ -1513,11 +1520,11 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
                          (Attachment_store.mime_type_of_content
                             meta.Attachment_store.content))))
             | `Non_image (id, meta) ->
-              let label =
-                non_image_media_label ~id ~caption ~filename:meta.Attachment_store.filename
+              let cap, suffix =
+                non_image_media_parts ~id ~caption ~filename:meta.Attachment_store.filename
               in
               let item =
-                `Assoc [ "type", `String "paragraph"; "text", `String label ]
+                `Assoc [ "type", `String "paragraph"; "text", Draft_hwpx_inline.encode ~suffix cap ]
               in
               let scaffold_rev, count = push_block scaffold_rev count item in
               step scaffold_rev count pictures_rev rest)

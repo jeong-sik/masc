@@ -197,6 +197,21 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
     console.info('DESIGN_SCROLL', JSON.stringify({ step, gaps: short }))
+    // Chromium includes links in the default tab order on this desktop.
+    // Keep the mouse over the same picture when returning by keyboard.
+    if (page.context().browser().browserType().name() === 'chromium') {
+      await table.evaluate(root => { root.scrollTop = 0 })
+      const link = table.locator('.db-drawn > a').first()
+      await link.hover()
+      assert(await link.evaluate(a => parseFloat(getComputedStyle(a.querySelector('.db-leaf')).outlineWidth) > 0))
+      await link.focus()
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Shift+Tab')
+      const focused = await link.evaluate(a => a.matches(':hover:focus-visible')
+        && parseFloat(getComputedStyle(a).outlineWidth) > 0
+        && parseFloat(getComputedStyle(a.querySelector('.db-leaf')).outlineWidth) === 0)
+      assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
+    }
     await capture(page, 'desktop-design-history')
   } finally {
     designs.pop()

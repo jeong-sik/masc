@@ -325,6 +325,10 @@ type post_request =
       keeper : string;
       target : keeper_turn_interrupt_target;
     }
+  | Post_board_direct of {
+      modal_submission_id : int;
+      request : Wire_board.Direct.request;
+    }
   | Post_board_create of {
       modal_submission_id : int;
       title : string;
@@ -979,7 +983,7 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ | Post_board_author _ -> "/graphql"
+  | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1170,6 +1174,7 @@ let mcp_tool_name_of_post_request = function
   | Post_keeper_personal_memory_retraction _
   | Post_github_token _
   | Post_task_link_goal _
+  | Post_board_direct _
   | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
@@ -1254,6 +1259,7 @@ let post_request_body = function
         | `Operation_id op -> ("request_id", `String op)
       in
       `Assoc [ ("name", `String keeper); target_field ]
+  | Post_board_direct { request; _ } -> Wire_board.Direct.post_body request
   | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
       Wire_board.encode_board_create ~title ~body ?hearth ~attachment_ids ()
   | Post_board_comment { post_id; content; parent_id; modal_submission_id = _ } ->
@@ -1677,6 +1683,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_task_link_goal _
   | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_direct _
   | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
@@ -1833,6 +1840,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_task_link_goal _
   | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_direct _
   | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _

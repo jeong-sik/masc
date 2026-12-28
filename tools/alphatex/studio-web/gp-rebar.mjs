@@ -1,8 +1,8 @@
 import { cmpRational } from '../exact-time.mjs'
 import { writtenCapacity } from './gp-capacity.mjs'
-import { relocateEvents } from './gp-continuity.mjs'
+import { insertBlanks } from './gp-blank-bars.mjs'
 import { lengthOf, planRebar } from './gp-rebar-plan.mjs'
-import { alignVoices, anotherBar, editMeasure, rest, writeRhythm } from './gp-rhythm.mjs'
+import { alignVoices, rest, writeRhythm } from './gp-rhythm.mjs'
 import { noteLinks, problem } from './gp-transpose-fingering.mjs'
 import { attr, child, one, refs } from './gp-tree.mjs'
 import { checkLinks, checkVoice, pitch, sameNote } from './gp-voice-assist-check.mjs'
@@ -62,26 +62,6 @@ function writePart(tree, { source, value, index }) {
     tree.setLinks(pulse, 'Notes', notes)
   }
   return attr(pulse, 'id')
-}
-
-// Use the normal insertion rules once, then extend that blank measure.
-// Each new staff gets its own bar row. No harmony or mix point is copied.
-function extend(tree, score, count) {
-  const end = tree.masters.length, last = tree.masters.at(-1)
-  const slots = score.tracks.reduce((n, track) => n + track.staves.length, 0)
-  const ids = refs(last, 'Bars')
-  if (ids.length !== slots || ids.includes('-1'))
-    throw new Error('모든 보표에 마지막 마디가 있어야 새 마디를 붙일 수 있습니다.')
-  editMeasure(end - 1, 'insert')(tree, score)
-  const blank = last.nextElementSibling
-  tree.masters.push(blank)
-  if (count > 1) relocateEvents(tree, end + 1, count - 1)
-  for (let i = 1; i < count; i++) {
-    const copy = blank.cloneNode(true)
-    tree.setLinks(copy, 'Bars', refs(blank, 'Bars').map(id => anotherBar(tree, id, true)))
-    tree.masters.at(-1).after(copy)
-    tree.masters.push(copy)
-  }
 }
 
 function reflow(tree, { rows, staffSlot, voice }) {
@@ -194,7 +174,7 @@ export function rebarVoice(pos, first, last) {
     const plan = planRebar(tree, score, pos, first, last, limit, engine.model.GraceType)
     for (const source of plan.sources) checkSplit(source)
     const extra = plan.rows.at(-1).pos.bar + 1 - tree.masters.length
-    if (extra > 0) extend(tree, score, extra)
+    if (extra > 0) insertBlanks(tree, score, tree.masters.length - 1, tree.masters.length, extra, limit)
     reflow(tree, plan)
     return next => verify(score, next.score, plan)
   }

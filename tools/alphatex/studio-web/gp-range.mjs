@@ -1,11 +1,12 @@
-import { append, attr, children, field, gpTree, one, refs } from './gp-tree.mjs'
+import { append, field, gpTree, integer, one, refs } from './gp-tree.mjs'
+import { anotherBar, copyMaster, insertBlanks } from './gp-blank-bars.mjs'
 import { transfer } from './gp-transfer.mjs'
 import { copyBarSettings } from './gp-harmony-edit.mjs'
 import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
 import { arrangeMix, copyMixSpan } from './gp-range-mix.mjs'
 import { bindMix } from './gp-mix-edit.mjs'
-import { pasteCopies } from './gp-paste-options.mjs'
+import { maxCopies, pasteCopies } from './gp-paste-options.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
 
 const clips = new WeakMap()
@@ -29,18 +30,7 @@ export function alignVoices(tree, staffSlot) {
   }
 }
 
-// A bar reference has a single staff. A voice also belongs to one bar.
-// Clone both when duplicating a measure, while beats still use copy-on-write.
-export function anotherBar(tree, id, blank) {
-  if (id === '-1') return id
-  const bar = tree.create('Bars', tree.row('Bars', id))
-  if (blank) {
-    for (const tag of ['SimileMark', 'XProperties']) one(bar, tag)?.remove()
-    tree.setLinks(bar, 'Voices', Array(Math.max(1, refs(bar, 'Voices').length)).fill('-1'))
-  } else tree.setLinks(bar, 'Voices', refs(bar, 'Voices').map(voiceId =>
-    voiceId === '-1' ? voiceId : attr(tree.create('Voices', tree.row('Voices', voiceId)), 'id')))
-  return attr(bar, 'id')
-}
+export { anotherBar }
 
 export function copyWritten({ archiveId, tree, score }, first, last, { cut = false } = {}) {
   if (typeof archiveId !== 'symbol') throw new Error('복사할 악보를 다시 여세요.')
@@ -146,26 +136,26 @@ export function deleteWritten(first, last) {
 // A single-bar duplicate shares its GPIF beats until either occurrence
 // changes. Use the same timeline as a passage paste for tempo, instruments,
 // mixer envelopes and holds. A sync point belongs to the original recording.
-export function editMeasure(index, op) {
+export function editMeasure(index, op, count = 1) {
   if (op === 'remove') return deleteWritten(index, index)
-  return (tree, score) => {
+  return (tree, score, _views, _archiveId, engine) => {
+    const length = tree.masters.length
+    if (op === 'insert' || op === 'insertBefore') {
+      integer(count, 1, maxCopies, '빈 마디 수')
+      const before = op === 'insertBefore' ? index : index + 1
+      const limit = count > 1 ? new engine.Settings().importer.maxDecodingBufferSize : undefined
+      insertBlanks(tree, score, index, before, count, limit)
+      const plan = rememberBars(score, 0, length)
+      plan.splice(before, 0, ...Array.from({ length: count }, () => ({ added: true })))
+      return checkWritten(tree.masters, plan)
+    }
     const current = tree.masters[index], before = index + 1
     if (!current) throw new Error('편집할 마디를 선택하세요.')
-    if (op !== 'insert' && op !== 'duplicate') throw new Error('마디 편집 방법을 선택하세요.')
-    if (op === 'duplicate') selection(tree, score, index, index, op)
+    if (op !== 'duplicate') throw new Error('마디 편집 방법을 선택하세요.')
+    selection(tree, score, index, index, op)
     insertion(tree, score, before)
-    const measure = current.cloneNode(true)
-    for (const key of ['Repeat', 'AlternateEndings', 'Directions', 'Section', 'DoubleBar']) one(measure, key)?.remove()
-    tree.setLinks(measure, 'Bars', refs(current, 'Bars').map(id => anotherBar(tree, id, op === 'insert')))
-    const length = tree.masters.length
-    if (op === 'insert') {
-      one(measure, 'Fermatas')?.remove()
-      current.after(measure)
-      relocateEvents(tree, before, 1)
-      const plan = rememberBars(score, 0, length)
-      plan.splice(before, 0, { added: true })
-      return checkWritten(children(one(tree.root, 'MasterBars'), 'MasterBar'), plan)
-    }
+    const measure = copyMaster(current)
+    tree.setLinks(measure, 'Bars', refs(current, 'Bars').map(id => anotherBar(tree, id, false)))
     const [original] = rememberBars(score, index, before)
     const clip = {
       measure, tempo: score.tempo, events: copyEvents(tree, index, before, tree.doc, false),

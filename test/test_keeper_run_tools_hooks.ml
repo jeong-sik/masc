@@ -1606,7 +1606,7 @@ let test_the_completion_hook_rows_by_attempt () =
     { input_tokens = 900; output_tokens = 7; cache_creation_input_tokens = 0
     ; cache_read_input_tokens = 800; cost_usd = None } in
   let client ~reported =
-    Some (Masc.Keeper_hooks_agent_core.Client_stream_attempt { reported }) in
+    Some (Masc.Keeper_hooks_agent_core_response.Client_stream_attempt { reported }) in
   let rows = list (triple string string string) in
   check rows "a reported client response is not written again" []
     (rows_for ~attempt:(client ~reported:true) ~usage:(Some usage));
@@ -1618,10 +1618,10 @@ let test_the_completion_hook_rows_by_attempt () =
     (rows_for ~attempt:(client ~reported:false) ~usage:None);
   check rows "an AGENT_CORE response is one request"
     [ "per_request", "reported", "agent_core_response" ]
-    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core.Agent_core_attempt) ~usage:(Some usage));
+    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:(Some usage));
   check rows "an AGENT_CORE response without usage has no scope"
     [ "unavailable", "missing", "agent_core_response_without_usage" ]
-    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core.Agent_core_attempt) ~usage:None)
+    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:None)
 ;;
 
 (* An AGENT_CORE response's reading carries the cache counts its raw row
@@ -1646,7 +1646,7 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
       ~meta_ref
       ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
       ~trace_id:"ledger-trace" ~keeper_turn_id:7
-      ~current_attempt_usage:(fun () -> Some Masc.Keeper_hooks_agent_core.Agent_core_attempt)
+      ~current_attempt_usage:(fun () -> Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt)
       ~on_agent_core_response_usage:(fun ~task_id ~response_id:_ ~ordinal:_ ~model:_ usage ->
         readings := (task_id, usage) :: !readings)
       ~trajectory_acc:
@@ -1736,7 +1736,7 @@ let client_report_row ?operation_id (report : Masc.Keeper_client_usage_report.t)
   Time_compat.set_clock (Eio.Stdenv.clock env);
   let masc_root =
     Masc.Workspace.masc_dir (Masc.Workspace.default_config base_path) in
-  Masc.Keeper_hooks_agent_core.emit_client_usage_report
+  Masc.Keeper_hooks_agent_core_response.emit_client_usage_report
     ?operation_id
     ~task_id:None
     ~masc_root
@@ -2025,6 +2025,9 @@ let rejected_rows_for ?on_tool_result_ready ?(tool_name = "keeper_broadcast") ~s
        let config = Masc.Workspace.default_config base_path in
        let meta_ref = ref (make_meta "rejection-keeper") in
        let turn_ctx_cell = Masc.Keeper_tool_call_log.create_turn_ctx_cell () in
+       Masc.Keeper_tool_call_log.set_turn_context ~cell:turn_ctx_cell
+         ~runtime_profile:"rejection-runtime" ~tool_choice:"auto"
+         ~thinking_enabled:true ();
        let hooks =
          Masc.Keeper_hooks_agent_core.make_hooks
            ~config ~meta_ref ~turn_ctx_cell 
@@ -2156,6 +2159,12 @@ let test_a_rejected_call_leaves_a_row () =
     check string "the tool that refused" "keeper_broadcast" (field "tool");
     check string "recorded wire failure" "error" (field "wire_outcome");
     check string "legacy success field is absent" "<absent>" (field "success");
+    (* The quality tables group rows by these, and a refused call counts as a
+       failure there. *)
+    check string "the runtime that made the call" "rejection-runtime"
+      (field "runtime_profile");
+    check string "its tool choice" "auto" (field "tool_choice");
+    check string "its thinking mode" "true" (field "thinking_enabled");
     check bool "the argument object it was refused for" true
       (String.length (field "input") > 0);
     check bool "the refusal text" true

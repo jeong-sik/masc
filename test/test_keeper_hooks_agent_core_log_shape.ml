@@ -1,6 +1,6 @@
 open Alcotest
 
-module Under_test = Masc.Keeper_hooks_agent_core.For_testing
+module Under_test = Masc.Keeper_hooks_agent_core_tool_call.For_testing
 
 let test_empty_tool_args_are_explicit_object_shape () =
   check string "empty object shape" "object:0"

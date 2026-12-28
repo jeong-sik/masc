@@ -18,6 +18,13 @@ let record_tool_use_failure ~keeper_name ~tool_name =
   Otel_metric_store.inc_counter tool_use_failure_metric
     ~labels:[ (label_keeper, keeper_name); (label_tool, tool_name) ] ()
 
+let record_callback_failure ~keeper_name ~callback =
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string LifecycleCallbackFailures)
+    ~labels:[ label_keeper, keeper_name; label_callback, callback ]
+    ()
+;;
+
 (* #10083 originally patched empty [response.model] leaks by recovering a
    canonical model id inside MASC.  The ownership boundary has since moved:
    AGENT_CORE owns concrete provider/model identity, while keeper-facing telemetry
@@ -132,7 +139,7 @@ let record_keeper_tool_duration_bucket ~labels duration_seconds =
 (* Cost-only usage (all token counters zero, only cost_usd set) is not
    usage evidence: [usage_reported] delegates to [usage_has_tokens] so a
    cost-only turn classifies as [Usage_missing] — consistent with
-   [Keeper_hooks_agent_core.usage_missing_of_usage] — instead of producing the
+   [Keeper_hooks_agent_core_response.usage_missing_of_usage] — instead of producing the
    contradictory pair usage_trust=trusted + usage_missing=true. *)
 let classify_usage_trust ?usage () =
   let usage_reported, usage =

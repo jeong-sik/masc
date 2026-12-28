@@ -249,7 +249,7 @@ let reported_error_effect = Tool_result.Effect_outcome_unknown
    never passes through [Tool_dispatch.guarded_mcp_dispatch] or the Keeper exec
    handler, the two places that fire the observers. Without this the series
    held an attached tool's refused calls
-   ([Keeper_hooks_agent_core.observe_refused_call]) and none of its completed
+   ([Keeper_hooks_agent_core_tool_call.refused]) and none of its completed
    ones: from 2026-11-09 23:24 to 2026-11-10 05:45 UTC it held one call of
    [github_list_pull_requests], a refused one, where the tool-call ledger held
    27.

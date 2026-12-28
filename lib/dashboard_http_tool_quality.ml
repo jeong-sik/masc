@@ -93,9 +93,10 @@ let tool_outcome_of_record record =
      | Some _ -> Malformed_outcome)
   | _ -> Malformed_outcome
 
-(* Every invocation-result producer writes [result_bytes] (the [log_call]
-   callers in keeper_hooks_agent_core and mcp_server_eio_call_tool pass it). A result row without it is malformed:
-   it is dropped from every aggregate and counted in [malformed]. Lifecycle
+(* Every invocation-result producer writes [result_bytes]
+   (keeper_hooks_agent_core_tool_call and mcp_server_eio_call_tool). A result
+   row without it is malformed: it is dropped from every aggregate and counted
+   in [malformed]. Lifecycle
    markers are classified and excluded before this requirement is applied. *)
 let result_bytes_of_record record =
   match record with

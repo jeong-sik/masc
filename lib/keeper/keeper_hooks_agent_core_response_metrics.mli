@@ -2,6 +2,10 @@
 
 val record_tool_use_failure : keeper_name:string -> tool_name:string -> unit
 
+val record_callback_failure : keeper_name:string -> callback:string -> unit
+(** Count one hook callback that raised. [callback] is a [callback_label_*] of
+    {!Keeper_hooks_agent_core_types}. *)
+
 val resolve_after_turn_model
   :  keeper_name:string
   -> response:Agent_core.Types.api_response

@@ -3,15 +3,14 @@ import { shiftedDiagram } from './gp-chord-shift.mjs'
 import { problem } from './gp-transpose-fingering.mjs'
 import { shiftedTonic } from './gp-transpose-keys.mjs'
 import { children, gpPlace, integer, textOf } from './gp-tree.mjs'
-import { readChord, tonics } from './harmony.mjs'
+import { readChord, readChordDefinition, tonics } from './harmony.mjs'
 
 const octave = 12
 
 export function shiftedChord(symbol, step) {
-  const { tonic } = readChord(symbol)
+  const { tonic, name, bass } = readChordDefinition(symbol).parts
   const moved = shiftedTonic(tonic, step)
   if (step % octave === 0) return symbol
-  const [name, bass] = symbol.split('/')
   const next = moved + name.slice(tonic.length)
   if (!bass) return next
   const bottom = shiftedTonic(bass, step)

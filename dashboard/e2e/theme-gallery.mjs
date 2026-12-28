@@ -38,6 +38,29 @@ let browser
 let questionSheets
 const errors = []
 
+// This branch checks both the passing gallery and the error cleanup contract.
+async function checkRejectedQuestionPicture(browser) {
+  const before = browser.contexts().length
+  const fault = new Error('one failed screenshot')
+  const count = { pages: 0, captures: 0, closed: 0 }
+  const failing = {
+    async newPage(options) {
+      const page = await browser.newPage(options)
+      count.pages++
+      return {
+        setContent: html => page.setContent(html),
+        locator: selector => page.locator(selector),
+        async screenshot() { count.captures++; throw fault },
+        async close() { await page.close(); count.closed++ },
+      }
+    },
+  }
+  await assert.rejects(drawQuestionSheets(failing), error => error === fault)
+  assert.deepEqual(count, { pages: 1, captures: 1, closed: 1 })
+  assert.equal(browser.contexts().length, before)
+  console.info('design question capture failure propagated and the page closed', JSON.stringify(count))
+}
+
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
@@ -326,6 +349,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
+  await checkRejectedQuestionPicture(browser)
   for (const journey of ['inbox-tool', 'inbox-gate', 'inbox-goal', 'inbox-tool-late', 'inbox-gate-late', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'palettes', 'gallery']) {
     const sizes = journey.startsWith('inbox-') ? Object.keys(viewports) : journey === 'flows' ? ['desktop'] : ['desktop', 'phone']
     for (const size of sizes) {

@@ -25,7 +25,7 @@ const allFeeds = [board, 'FeedTasksQuery', 'KeeperAsksOpenQuery', schedules, run
 const schedule = { schedule_id: 'daily', schedule_instance_id: 'run-1', status: 'scheduled' }
 const lastWake = { attempt_id: 'a1', status: 'succeeded', finished_at: 1_796_960_000 }
 const post = {
-  postId: 'p1', title: '회의', author: 'sangsu', replyCount: 0,
+  id: btoa('BoardPost:p1'), postId: 'p1', title: '회의', author: 'sangsu', replyCount: 0,
   createdAtIso: '2026-12-11T06:00:00.000Z', postKind: 'HUMAN',
 }
 const reconnectMs = 2 * NOTIFICATION_SSE_DEBOUNCE_MS

@@ -45,6 +45,10 @@ class CardState(StrEnum):
     UNREADABLE = "unreadable"
 
 
+def _card_fields(state: CardState, material: dict) -> dict:
+    return {"state": state, **material, "untrusted_content": True} if material else {"state": state}
+
+
 class SongCards:
     """The songs worth looking up, and what is kept about each. Only the station's own
     thread calls it. Reading a card never waits for a service."""
@@ -94,14 +98,17 @@ class SongCards:
         song = self._songs([track]).get(track)
         if song is None:
             return None
+        return _card_fields(*self._read(song, now, whole=whole))
+
+    def _read(self, song: Song, now: float, *, whole: bool) -> tuple[CardState, dict]:
         if not song.isrc:
-            return {"state": CardState.NO_NUMBER}
+            return CardState.NO_NUMBER, {}
         try:
             made, story, artist, missing = self._kept(song.isrc, now)
         except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
             # Speaking and reviewing go on without the notes.
             LOG.warning("Cannot read the song notes: %s", error)
-            return {"state": CardState.UNREADABLE}
+            return CardState.UNREADABLE, {}
         card: dict = {}
         credits = {f"{CATALOGUE}/isrc/{song.isrc}": made["people"]}
         if story:
@@ -122,7 +129,7 @@ class SongCards:
         else:
             settled = self.settled.get(song) == float("inf")
             state = CardState.UNREADABLE if settled else CardState.LOOKING_UP
-        return {"state": state, **card, "untrusted_content": True} if card else {"state": state}
+        return state, card
 
     def _kept(self, isrc: str, now: float) -> tuple[dict, dict | None, dict | None, bool]:
         """The recording, its song, its performer, and whether an answer is still missing."""
@@ -136,14 +143,28 @@ class SongCards:
         return made, story, artist, any(one and one not in kept for one in keys)
 
     def recent(self, channel: str, now: float) -> list[dict]:
-        """The last songs heard on a channel that have something to read, the newest first."""
+        """Notes about the last starts, only while their credits still match what aired."""
+        # A removed track still occupies its place. The clock bounds the hour,
+        # but only start_seq orders the songs when the clock moves back.
         rows = self.db.execute(
-            """SELECT s.track_id, s.started_at, t.artist, t.title FROM segments s JOIN tracks t ON t.id=s.track_id
-                WHERE s.channel=? AND s.kind='track' AND s.status IN ('playing', 'finished')
-                  AND s.started_at BETWEEN ? AND ? ORDER BY s.started_at DESC LIMIT ?""",
+            f"""WITH recent AS (
+                    SELECT id, track_id, started_at, start_seq FROM segments
+                    WHERE channel=? AND kind='track' AND status IN ('playing', 'finished')
+                      AND started_at BETWEEN ? AND ? AND start_seq>0
+                    ORDER BY start_seq DESC LIMIT ?)
+                SELECT s.track_id, s.started_at, c.artist, c.title, {SONG}
+                FROM recent s JOIN track_air_credits c ON c.segment_id=s.id
+                JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title
+                LEFT JOIN recording_links l ON l.track_id=t.id
+                ORDER BY s.start_seq DESC""",
             (channel, now - RECENT_SONG_SECONDS, now, RECENT_SONGS)).fetchall()
-        cards = [(row, self.card(row["track_id"], now)) for row in rows]
-        return [{**dict(row), **card} for row, card in cards if card and len(card) > 1]
+        cards = []
+        for row in rows:
+            state, material = self._read(Song.of(row), now, whole=False)
+            if material:
+                cards.append({"track_id": row["track_id"], "started_at": row["started_at"],
+                              "artist": row["artist"], "title": row["title"], **_card_fields(state, material)})
+        return cards
 
 
 def _merged(*groups: list[dict]) -> list[dict]:

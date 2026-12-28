@@ -12,6 +12,8 @@
    (cat schema.sql)
    (echo "|sql}\nlet broadcast = {sql|")
    (cat broadcast.sql)
+   (echo "|sql}\nlet notes = {sql|")
+   (cat notes.sql)
    (echo "|sql}\n"))))
 
 (library
@@ -30,6 +32,7 @@
   masc.radio_catalog_laws
   masc.radio_clock_laws
   masc.radio_news_laws
+  masc.radio_notes_laws
   masc.radio_panel_laws
   masc.radio_recipients_laws
   masc.radio_recording

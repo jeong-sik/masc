@@ -106,6 +106,11 @@ let task_unanswered_rejection_typ =
             | Workspace.Rejection_awaiting_delivery _ ->
                 Task_rejection_awaiting_delivery
             | Workspace.Rejection_delivered _ -> Task_rejection_delivered)
+      ; Schema.field "verificationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Workspace.unanswered_rejection) ->
+            (Workspace.rejection_of_unanswered u).verification_id)
       ]
 
 (* A Task's committed rejections that named flaws, oldest first, each with

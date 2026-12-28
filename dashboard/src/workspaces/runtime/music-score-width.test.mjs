@@ -29,8 +29,11 @@ function preview() {
     node.replaceChildren()
     return new Map([[0, { x: 0, y: 0, w: node.clientWidth, h: 60 }]])
   })
-  const surface = previewSurface(host, draw, vi.fn(), { string: () => null, mode: () => 'bars', moveString: vi.fn() })
-  surface.paint({}, { track: 0, bar: 0, beat: 0, note: 0 }, 'score')
+  const score = { masterBars: [{}] }
+  const surface = previewSurface(host, draw, vi.fn(), {
+    plan: () => ({ score, tracks: [0] }), string: () => null, mode: () => 'bars', moveString: vi.fn(),
+  })
+  surface.paint(score, { track: 0, bar: 0, beat: 0, note: 0 }, 'score')
   return {
     host, surface, draw, frames,
     marker: () => host.querySelector('.ms-gp-selected-bar'),

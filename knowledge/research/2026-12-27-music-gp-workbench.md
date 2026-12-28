@@ -206,3 +206,35 @@ Studio에서는 180 Hz, 1 kHz, 4.5 kHz를 기준으로 삼는다.
 여러 트랙이 마디를 공유한다. 마디를 넘는 음을 버리면 사용자가 쓴
 선율이 변한다. 필요한 시간은 정확한 분수로 계산하고, 다음 마디가
 필요하면 붙임줄로 연결할 수 있는지 확인한다.
+
+## 악보를 보며 쓰고 인쇄하기
+
+[표시할 트랙](https://www.guitar-pro.com/docs/gp8/display-options/track-visibility)은
+한 파트, 고른 파트와 전체로 나눌 수 있다. 이 선택은 재생 트랙과 다르다.
+[확대](https://www.guitar-pro.com/docs/gp8/display-options/zoom)와
+[화면 및 페이지](https://www.guitar-pro.com/docs/gp8/display-options/page-screen)는
+같은 기보를 세로로 읽거나 옆으로 연속해서 읽는 방법이다.
+[조판 모드](https://www.guitar-pro.com/docs/gp8/display-options/design-mode)에서는
+마디의 폭과 한 줄에 있는 마디 수를 바꿀 수 있다.
+그때 같은 박을 다시 눌러도 다른 트랙의 음표가 바뀌면 안 된다.
+
+[코드 도표](https://www.guitar-pro.com/docs/gp8/tools/chords-diagrams)는
+사용자가 짚은 줄과 프렛을 표시한다. 조율과 카포를 반영하고 근음, 구성음,
+베이스를 바꿔 다른 운지를 찾는다. 코드 이름만 있으면 실제 운지를
+단정하지 않는다. [음계도](https://www.guitar-pro.com/docs/gp8/tools/scales-diagrams)는
+한 줄의 여러 프렛, 이름과 강조 기호를 표시한다. 코드 운지와는 따로 편집한다.
+기호를 추가해도 음이 저절로 생기지 않는다.
+
+[가사](https://www.guitar-pro.com/docs/gp8/score/lyrics)는 다섯 줄까지
+시작 마디를 따로 잡는다. 공백과 붙임표를 사용해 음절을 박에 배분한다.
+[기보 기호](https://www.guitar-pro.com/docs/gp8/score/note/symbols/notation)의
+기둥·빔·경과 시간과 가사를 편집할 때는 재생 음가와 글자를 따로 확인한다.
+
+[용지와 악보](https://www.guitar-pro.com/docs/gp8/preferences-stylesheet/stylesheet/page-format)의
+크기와 여백, [단과 보표](https://www.guitar-pro.com/docs/gp8/preferences-stylesheet/stylesheet/systems-staves)의
+간격과 악기 이름, [머리말과 꼬리말](https://www.guitar-pro.com/docs/gp8/preferences-stylesheet/stylesheet/header-footer)의
+악보 정보와 페이지 번호를 각각 조절할 수 있다.
+[글꼴](https://www.guitar-pro.com/docs/gp8/preferences-stylesheet/stylesheet/texts-styles)과
+[리듬과 운지 표시](https://www.guitar-pro.com/docs/gp8/preferences-stylesheet/stylesheet/notation)는
+악보를 읽는 사람에 따라 달라질 수 있다. 인쇄 미리 보기와 내려받는
+페이지의 줄바꿈과 표기를 대조한다.

@@ -1,6 +1,7 @@
 @import './midi-output.css';
 
 .music-studio .ms-gp-editor {
+  --gp-highlight:color-mix(in oklab,var(--focus) 10%,transparent);
   width:min(98vw,112rem); height:94dvh; max-width:none; max-height:none;
   color:var(--fg-1); background:var(--bg-0); border:1px solid var(--line-2);
   border-radius:9px; padding:0; margin:auto; overflow:hidden; box-shadow:var(--shadow-2);
@@ -8,6 +9,15 @@
 }
 .ms-gp-editor[open] { display:grid; grid-template-rows:auto auto minmax(10rem,1fr) auto; overflow-y:auto }
 .ms-gp-editor::backdrop { background:color-mix(in srgb, var(--bg-0) 64%, transparent) }
+.music-studio .ms-gp-editor.is-reading { width:100vw; height:100dvh; border-radius:0; border:0 }
+.music-studio .ms-gp-editor.is-reading .ms-gp-main { grid-template: minmax(0,1fr) / minmax(0,1fr) }
+.ms-gp-editor.is-reading .ms-gp-main > :is(aside,[data-gp=divider]) { display:none }
+.ms-gp-visible-tracks { display:grid; gap:6px; width:100%; overflow-wrap:anywhere }
+.ms-gp-main .ms-gp-visible-tracks label { grid-template-columns:minmax(0,1fr) auto; padding-block:4px }
+.ms-gp-active-staff {
+  position:absolute; pointer-events:none; box-sizing:border-box;
+  border-inline-start:3px solid var(--focus); background:var(--gp-highlight);
+}
 .ms-gp-editor > :is(header,footer,.ms-gp-location),.ms-gp-main :is(nav,.ms-gp-flags) {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px;
 }
@@ -123,7 +133,7 @@
 .ms-gp-main [data-unit=string] svg { cursor:ns-resize }
 .ms-gp-string {
   position:absolute; box-sizing:border-box; pointer-events:none; outline:1px solid var(--focus);
-  outline-offset:2px; border-radius:2px; background:var(--selection-bg-inactive);
+  outline-offset:2px; border-radius:2px; background:var(--gp-highlight);
 }
 .ms-gp-string.is-target { outline:2px solid var(--brass-1); background:var(--brass-soft) }
 .ms-gp-main [data-unit=beats] .ms-gp-range-bar { border:1px solid var(--brass-border); border-bottom:2px solid var(--brass-1) }
@@ -131,7 +141,7 @@
 .ms-gp-main .ms-gp-strings label { display:flex; width:auto; gap:4px; padding:4px 6px; background:var(--bg-2); border-radius:4px }
 .ms-gp-main .ms-gp-strings input { margin:0 }
 .ms-gp-location [data-gp=span] { max-width:14rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.ms-gp-playing { background:var(--selection-bg-inactive); border-inline:2px solid var(--focus) }
+.ms-gp-playing { background:var(--gp-highlight); border-inline:2px solid var(--focus) }
 @container (max-width: 47rem) {
   .ms-gp-editor > :is(header,footer,.ms-gp-location) { padding:5px; gap:4px }
   .ms-gp-editor > header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
@@ -149,6 +159,7 @@
   .ms-gp-editor > footer { max-height:2rem }
 }
 @media (forced-colors:active) {
+  .ms-gp-active-staff,.ms-gp-string,.ms-gp-playing,.ms-gp-selected-bar,.ms-gp-range-bar,.ms-gp-selected-note { background:transparent }
   .ms-gp-main > [data-gp=divider]::before { background:ButtonText }
   .ms-gp-main > [data-gp=divider]:is([data-dragging],:focus-visible) { outline:2px solid Highlight }
   .ms-gp-editor button[aria-pressed=true],.ms-gp-selected-bar,.ms-gp-range-bar,.ms-gp-selected-note { outline:2px solid Highlight }

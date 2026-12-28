@@ -5,9 +5,9 @@ import { watchScoreWidth } from './score-width.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
-export function drawWrittenScore(host, render, score, track, profile, visit) {
+export function drawWrittenScore(host, render, score, track, profile, visit, view) {
   const origins = []
-  const bars = render(host, score, track, profile, visit, (x, y) => origins.push({ x, y }))
+  const bars = render(host, score, track, profile, visit, (x, y) => origins.push({ x, y }), view)
   const fragments = host.querySelectorAll(':scope > svg')
   if (origins.length && origins.length !== fragments.length)
     throw new Error('화면에 그린 악보와 선택할 수 있는 단의 수가 다릅니다.')
@@ -56,9 +56,9 @@ function marker(host, name) {
   }
 }
 
-export function previewSurface(host, render, select, { mode, moveString, string }) {
+export function previewSurface(host, render, select, { mode, moveString, string, plan }) {
   let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
-  let markers = [], showString, targetString
+  let markers = [], showString, targetString, activeStaff, view
   function tabBox(pos, line) {
     for (const item of beats) {
       if (!sameBeat(at(item), pos)) continue
@@ -77,6 +77,7 @@ export function previewSurface(host, render, select, { mode, moveString, string 
     showString(head && profile !== 'tab' ? line : null)
     const range = isBeatRange(pos)
     selectBar(range ? null : measure)
+    activeStaff(view.tracks.length > 1 && beat?.barBounds?.visualBounds)
     let slot = 0
     function mark(box) {
       const paint = markers[slot++] ??= marker(host, 'ms-gp-range-bar')
@@ -94,7 +95,7 @@ export function previewSurface(host, render, select, { mode, moveString, string 
       for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) mark(bars.get(bar))
     }
     while (slot < markers.length) markers[slot++]()
-    if (follow) reveal(range ? symbol ?? measure : measure)
+    if (follow) reveal(range || view.tracks.length > 1 ? symbol ?? measure : measure)
   }
   function reveal(box) {
     if (!box) return
@@ -109,10 +110,12 @@ export function previewSurface(host, render, select, { mode, moveString, string 
     current = score
     profile = choice
     const points = []
-    bars = drawWrittenScore(host, render, score, pos.track, profile, bounds => points.push(bounds))
+    view = plan(pos, profile)
+    bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
     beats = points
     markers = []
     selectBar = marker(host, 'ms-gp-selected-bar')
+    activeStaff = marker(host, 'ms-gp-active-staff')
     showString = marker(host, 'ms-gp-string')
     targetString = marker(host, 'ms-gp-string is-target')
     targetString(null)
@@ -126,7 +129,13 @@ export function previewSurface(host, render, select, { mode, moveString, string 
     playing = index
     const box = bars.get(index)
     sounding(box)
-    reveal(box)
+    if (view.follow) {
+      const active = beats.find(item => {
+        const here = at(item)
+        return here.bar === index && here.track === position.track && here.staff === position.staff
+      })
+      reveal(active?.barBounds?.visualBounds ?? box)
+    }
   }
   function hit(e) {
     if (!bars) return

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { checkPassages } from './theme-music-passage.mjs'
+import { checkEngraving } from './theme-music-engraving.mjs'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
@@ -55,7 +56,7 @@ function openGp(modules) {
         stop() {}, change() {}, move() {}, close() {},
       }
     },
-    drawScore(target, score, index, profile, visit, fragment) {
+    drawScore(target, score, index, profile, visit, fragment, view) {
       const settings = new engine.Settings()
       settings.core.engine = 'svg'
       settings.core.useWorkers = false
@@ -65,6 +66,7 @@ function openGp(modules) {
       settings.display.scale = 0.9
       settings.display.stretchForce = 0.9
       if (visit) settings.display.justifyLastSystem = true
+      view?.configure(settings)
       const palette = getComputedStyle(target)
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
       for (const [role, variable] of Object.entries({
@@ -92,7 +94,7 @@ function openGp(modules) {
       renderer.partialRenderFinished.on(draw)
       renderer.renderFinished.on(draw)
       try {
-        renderer.renderScore(score, [index])
+        renderer.renderScore(score, view?.tracks ?? [index])
         for (const bar of score.masterBars) {
           const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
           if (!bounds) continue
@@ -506,6 +508,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
     await checkPassages(page, app, dialog, pick, action, control, directory, size,
       async () => importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), 'gp'))))
+    await checkEngraving(page, app, studio, dialog, pick, action, control, download, directory, size)
     await checkMixer(page, app, dialog, pick, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })

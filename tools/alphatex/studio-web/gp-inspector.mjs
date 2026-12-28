@@ -1,4 +1,10 @@
-import { children, gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { makeOption } from './gp-option.mjs'
+import { notationTools } from './gp-notation-panel.mjs'
+import { lyricTools } from './gp-lyrics-panel.mjs'
+import { diagramSession } from './gp-diagram-drafts.mjs'
+import { chordTools } from './gp-chord-panel.mjs'
+import { scaleTools } from './gp-scale-panel.mjs'
 import { trackTools } from './gp-track-panel.mjs'
 import { transposeTools } from './gp-transpose-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
@@ -32,8 +38,8 @@ function box(parent, key, label, value, options) {
   const el = element(row, options ? 'select' : 'input')
   el.dataset.gpField = key
   if (options) {
-    if (!Object.hasOwn(options, String(value))) el.add(new Option('기존 값 · ' + value, value))
-    for (const [value, name] of Object.entries(options)) el.add(new Option(name, value))
+    if (!Object.hasOwn(options, String(value))) el.append(makeOption('기존 값 · ' + value, value))
+    for (const [value, name] of Object.entries(options)) el.append(makeOption(name, value))
   }
   else if (typeof value === 'number') el.type = 'number'
   else if (typeof value === 'boolean') el.type = 'checkbox'
@@ -206,14 +212,15 @@ function measureTools({ host, place, pos, apply, engine, score }) {
       apply(editMeasure(pos.bar, action), { bar: action === 'remove' ? pos.bar : pos.bar + 1, beat: 0, note: 0 }))
 }
 
-function annotations({ host, tree, place, pos, apply }) {
+function annotations(options) {
+  const { host, tree, place, pos, apply } = options
   if (place.pulse) {
     const area = group(host, '박에 적기')
     const text = box(area, 'text', '연주 지시', textOf(place.pulse, 'FreeText'))
     const verse = box(area, 'verse', '가사', 0, { 0: '1절', 1: '2절', 2: '3절', 3: '4절', 4: '5절' })
-    const lines = children(one(place.pulse, 'Lyrics'), 'Line')
-    const lyric = box(area, 'lyric', '음절', lines[0]?.textContent ?? '')
-    verse.onchange = () => { lyric.value = lines[number(verse)]?.textContent ?? '' }
+    const lines = place.bar.voices[pos.voice]?.beats[pos.beat]?.lyrics ?? []
+    const lyric = box(area, 'lyric', '음절', lines[0] ?? '')
+    verse.onchange = () => { lyric.value = lines[number(verse)] ?? '' }
     button(area, 'annotate', '가사와 지시 적용', () =>
       apply(setBeatText(pos, text.value, lyric.value, number(verse))))
   }
@@ -236,12 +243,13 @@ function annotations({ host, tree, place, pos, apply }) {
     const ratio = number(position) / 100, current = tempoAt(tree, pos.bar, ratio)
     bpm.value = current.bpm
     if (!Array.from(unit.options).some(item => item.value === current.unit))
-      unit.add(new Option('기존 값 · ' + current.unit, current.unit))
+      unit.append(makeOption('기존 값 · ' + current.unit, current.unit))
     unit.value = current.unit
     linear.checked = current.linear
     pedal.value = pedalAt(place, pos.bar, ratio)
   }
   button(timing, 'pedal', '페달 적용', () => apply(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
+  lyricTools(options)
 }
 function credits({ host, tree, apply }) {
   const area = group(host, '악보 정보')
@@ -263,16 +271,18 @@ function credits({ host, tree, apply }) {
   })
 }
 
-export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
-export function gpInspector(host, page, { tree, score }, pos, apply, { engine, zip, stringCursor } = {}) {
+export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', notation: '기보', chord: '코드',
+  scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
+export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
-    track: trackTools, transpose: transposeTools, song: credits }
+    notation: notationTools, chord: chordTools, scale: scaleTools, track: trackTools, transpose: transposeTools, song: credits }
   const previous = host.scrollTop
   const focused = host.ownerDocument.activeElement
-  const id = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
+  const focusKey = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
-  render[page]({ host, tree, score, place, pos, apply, engine, zip, stringCursor })
-  if (id) host.querySelector('[data-gp-action="' + id + '"], [data-gp-field="' + id + '"]')?.focus({ preventScroll: true })
+  render[page]({ host, tree, score, revision, diagramSession: diagramSession(host, tree, archiveId),
+    place, pos, apply, engine, zip, stringCursor })
+  if (focusKey) host.querySelector('[data-gp-action="' + focusKey + '"], [data-gp-field="' + focusKey + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

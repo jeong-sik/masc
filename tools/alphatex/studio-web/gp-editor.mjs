@@ -7,6 +7,9 @@ import { exportAsciiTab } from './ascii-tab.mjs'
 import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
+import { showDiagrams } from './gp-scale-panel.mjs'
+import { pendingLyrics } from './gp-lyrics-panel.mjs'
+import { pendingDiagrams } from './gp-diagram-drafts.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -15,6 +18,7 @@ import { panelDivider } from './gp-divider.mjs'
 import { writtenPractice } from './gp-practice.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
+import { scoreScreen } from './gp-screen.mjs'
 import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor } from './gp-beat-selection.mjs'
 import { passageTools } from './gp-passage-tools.mjs'
 import { moveToString } from './gp-transpose.mjs'
@@ -48,6 +52,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const surface = previewSurface(ui.paper, bridge.drawScore, select, {
     mode: () => ui.unit.value, string: () => entry.state().string,
     moveString: (start, string) => apply(moveToString(start, string), { inputString: string }),
+    plan: (position, profile) => screen.plan(position, profile),
   })
   const positions = new Map()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
@@ -63,6 +68,16 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     },
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
+  const screen = scoreScreen(ui, dialog, {
+    engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit,
+    reading(on) {
+      if (on) {
+        soundDesk?.detach()
+        composer?.stop()
+      } else inspect()
+    },
+    redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, true),
+  })
   const palette = commandPalette(host, {
     commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
     focus: focusPaper, commit: entry.commit, fail,
@@ -135,6 +150,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.midiOut.disabled = pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.scales.inert = pending
+    ui.zoom.disabled = ui.focus.disabled = pending
     ui.compose.inert = pending
     ui.mix.inert = ui.practice.inert = pending
     dialog.setAttribute('aria-busy', String(pending))
@@ -166,6 +183,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.update(archive.current, pos, page === 'mix')
     if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
+    if (page === 'view') return screen.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
   }
@@ -174,7 +192,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     const { score } = archive.current
     const previous = pos
     if (change.unit) ui.unit.value = change.unit
-    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
+    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)
     const tab = score.tracks[cursor.track].staves[cursor.staff]
     const stringMode = ui.unit.querySelector('[value=string]')
     stringMode.disabled = !tab.isStringed || !tab.showTablature || tab.isPercussion || ui.profile.value === 'score'
@@ -191,6 +209,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (isBeatRange(pos)) page = 'passage'
       else if (pos.anchor !== pos.bar) page = 'range'
     }
+    showDiagrams(ui.scales, archive.current, pos, move => {
+      if (pending || !entry.commit()) return
+      screen.exitFocus()
+      page = 'scale'
+      select(move)
+      ui.tools.scrollTop = 0
+    })
     if (redraw || pos.track !== previous?.track || pos.staff !== previous?.staff) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
@@ -201,8 +226,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     select({ unit, bar: pos.bar, beat: pos.beat, ...move })
     focusPaper()
   }
-  function apply(change, move = {}) {
-    return commit(() => archive.edit(change), move)
+  function apply(change, move = {}, afterWrite) {
+    return commit(() => {
+      archive.edit(change)
+      afterWrite?.()
+    }, move)
   }
   function commit(write, move = {}, liveMix = false) {
     if (pending) return false
@@ -331,15 +359,24 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dialog.remove()
     closed()
   }
+  function hasDrafts() {
+    const { tree } = archive.current
+    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree)
+  }
   function leave() {
-    if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
+    if (pending) return
+    const drafts = hasDrafts()
+    if (drafts || archive.dirty) {
+      const details = drafts ? '적용하지 않은 초안과 저장하지 않은 편집을 버리고 닫을까요?' : '저장하지 않은 GP 기보 편집을 닫을까요?'
+      if (!window.confirm(details)) return
+    }
     dispose()
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
-    button.onclick = () => { page = key; inspect(); (lower[key] ?? ui.tools).scrollTop = 0 }
+    button.onclick = () => { screen.exitFocus(); page = key; inspect(); (lower[key] ?? ui.tools).scrollTop = 0 }
     ui.tabs.append(button)
   }
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {
@@ -360,8 +397,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.unit.onchange = () => mode(ui.unit.value)
-  ui.span.onclick = () => { page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
-  ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.span.onclick = () => { screen.exitFocus(); page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.meter.onclick = () => { screen.exitFocus(); page = 'range'; ui.tools.scrollTop = 0; inspect() }
   ui.play.onclick = () => playback(false)
   ui.repeat.onclick = () => playback(true)
   ui.undo.onclick = () => history('undo')
@@ -373,7 +410,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.detach()
     try {
       printing = openGpPrint(host, {
-        bridge, score: archive.current.score, track: pos.track, profile: ui.profile.value, title: name(),
+        bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
+        tracks: screen.tracks(), profile: ui.profile.value, title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; if (active()) ui.print.focus() },
       })
@@ -389,14 +427,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else report('')
   }
   ui.close.onclick = leave
-  dialog.oncancel = event => { event.preventDefault(); leave() }
+  dialog.oncancel = event => { event.preventDefault(); if (!screen.exitFocus()) leave() }
   dialog.onclose = dispose
   dialog.onkeydown = event => {
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
     if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
-    if (event.target === ui.paper && (entry.handle(event) || palette.handle(event))) return
+    if (event.target === ui.paper && (screen.handle(event) || entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       ui.print.click()
@@ -412,6 +450,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (event.shiftKey && key === 'v') {
         event.preventDefault()
         if (event.repeat || !entry.commit()) return
+        screen.exitFocus()
         page = 'range'
         inspect()
         selection.showPaste(ui.tools)
@@ -470,5 +509,6 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       sourceOnly && '원본 기보만 편집합니다. Studio에서 추가한 파트와 믹스는 기존 프로젝트에 남습니다.'].filter(Boolean).join(' ')
     report('마디나 음표를 선택하세요. TAB에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다.')
   } catch (error) { dispose(); throw error }
-  return { destroy: dispose, repaint: surface.repaint, dirty: () => archive.dirty || pending }
+  return { destroy: dispose, repaint: surface.repaint,
+    dirty: () => archive.dirty || pending || hasDrafts() }
 }

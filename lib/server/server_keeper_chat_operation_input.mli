@@ -81,9 +81,10 @@ val operation_payload_failure : operation_payload_error -> Keeper_chat_operation
 
 val operation_chat_writer : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> keeper_name:string -> Yojson.Safe.t -> (Keeper_continuation_channel.t * Masc.Keeper_chat_writer.t, operation_payload_error) result
 
-val operation_payload_of_json : ?base_path:string -> ?connector_source:string * [> float Eio.Time.clock_ty ] Eio.Resource.t -> ?batch:batch_member_input list -> media_store:Agent_core.History.media_store -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> input_marker:Masc.Keeper_input_marker.t -> chat_writer:Masc.Keeper_chat_writer.t -> received_at:float -> after_cut_run:bool -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> unit -> (operation_payload, operation_payload_error) result
+val operation_payload_of_json : ?base_path:string -> ?connector_source:string * [> float Eio.Time.clock_ty ] Eio.Resource.t -> ?batch:batch_member_input list -> media_store:Agent_core.History.media_store -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> input_marker:Masc.Keeper_input_marker.t -> chat_writer:Masc.Keeper_chat_writer.t -> received_at:float -> after_cut_run:Masc.Keeper_chat_tool_trail.cut_call list option -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> unit -> (operation_payload, operation_payload_error) result
 (** [after_cut_run]: the end of the process cut an earlier run of the operation,
-    and this one takes the input again ({!Keeper_input_entry.earlier_run_cut_off}). *)
+    and this one takes the input again. It holds the calls that were cut
+    ({!Keeper_input_entry.earlier_run_cut_off}). *)
 
 val input_marker_of_operation : base_path:string -> Keeper_chat_operation.Operation_id.t -> (Masc.Keeper_input_marker.t, string) result
 

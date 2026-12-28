@@ -11,7 +11,8 @@
     without a message per call. {!Keeper_chat_slack} shows the same calls as
     task cards on its streamed reply instead, titled by {!label}.
     {!Keeper_chat_failure_projection} reads the calls that ran from the journal
-    of a request that was cut ({!executed_calls}).
+    of a request that was cut ({!executed_calls}). The next run of the request
+    is told of the calls that were cut ({!cut_calls}).
 
     Channel trails never retain tool inputs. Only explicit operator
     projections may name a call by one argument ({!tool_subject}). *)
@@ -50,6 +51,22 @@ val executed_calls : t -> Keeper_chat_types.tool_call list
 (** The calls that ran, each with the execution its result named, in the order
     they opened. On a trail made by {!create} they are the tool rows of the
     turn; a trail made by {!for_channel} has no arguments to give them. *)
+
+type cut_call =
+  { tool : string
+  ; subject : string option
+      (** The argument selected as in {!tool_subject}, redacted as in {!label}
+          without display shortening or whitespace collapsing. [None] when
+          its arguments name nothing, or had not arrived. *)
+  }
+
+val cut_calls : t -> cut_call list
+(** On the trail of a request's journal, the calls that the end of the process
+    cut, in the order they opened: their run has no end
+    ({!Keeper_chat_run_signal.is_terminal}) and no run got their result. An
+    official client opens a call right before the host runs it, so such a call
+    can have had its effect. On the trail of a turn that is still running they
+    are the calls it waits for. *)
 
 val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
 (** The execution of the one call that opened with this provider id. [None]

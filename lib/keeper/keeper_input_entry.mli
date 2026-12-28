@@ -77,9 +77,13 @@ val undelivered_reply : Keeper_chat_operation.t -> quoted option
     when it was received and where its reply went. It gives the recorded reason
     without server paths or secrets, because the turn may answer a guest. *)
 
-val earlier_run_cut_off : unit -> quoted
-(** The line that tells the Keeper that the server stopped during an earlier run
-    of this input, and that the input runs again from its start. *)
+val earlier_run_cut_off : Keeper_chat_tool_trail.cut_call list -> quoted list
+(** What the Keeper hears when the server stopped during an earlier run of this
+    input and the input runs again from its start: a line that says so and, when
+    calls of that run were cut, a line that names them. The arguments of a call
+    are what the Keeper's own model wrote in the run that was cut, so the caller
+    puts them on the session record first
+    ({!Keeper_session_record.enter_read_back}). *)
 
 val writers : t list -> Outside_text_writer.identity list
 (** Everyone whose words the inputs carry: each input's writer, then the

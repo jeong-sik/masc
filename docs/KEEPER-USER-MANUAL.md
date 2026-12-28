@@ -1557,16 +1557,24 @@ after it, and it runs again:
   unknown.
 - Every other run starts again from the message. The Keeper is told that an
   earlier run was cut off and that what it did stays done. Its history and the
-  retained results of MASC tools show part of that work. What an official client
-  did with its own tools, such as a file it edited, is not listed there.
+  retained results of MASC tools show part of that work. A MASC tool call that
+  was cut, with no result recorded, is named with its main argument, such as the
+  command it ran. It may or may not have taken effect, and the Keeper decides
+  what to do about it. What an official client did with its own tools, such as a
+  file it edited, is not listed.
 
 The request fails instead, and its line in the chat says so, when:
 
 - a person had stopped the run,
-- nobody knows what one of its tools did outside MASC,
+- an Agent API call of the run ended while nobody knows what one of its tools
+  did, or the record of that call cannot be read,
 - the run had taken a person's answer that nothing else holds, or
 - the chat already holds its reply to Slack or Discord, and nobody knows whether
   that reply was sent.
+
+Claude Code, Codex and the other official clients keep no such record of a call.
+A request that one of them was answering does not fail because a tool was
+running. It starts again from the message.
 
 A request does not run again when the chat already holds its answer for the
 dashboard or for another Keeper. It has that answer.

@@ -3,7 +3,7 @@ rfc: "a-restart-ends-the-run-not-the-request"
 title: "서버를 다시 켜면 실행만 끝나고 요청은 다시 돈다"
 status: Active
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 author: claude
 related: ["restart-resumes-running-chat-operations", "autonomous-tool-results-survive-restart", "retained-tool-results-wait-and-resend", "every-keeper-input-lands-in-one-inbox"]
 ---
@@ -140,9 +140,22 @@ OCaml은 증명에서 뽑은 함수를 그대로 부른다.
 ([keeper.md](../../config/prompts/keeper.md)의 `context.earlier_run_cut_off`).
 다시 하라거나 하지 말라고 적지 않는다. 다음 일은 Keeper가 고른다.
 
+**돌다가 끊긴 도구.** 시작했는데 결과가 적히지 않은 MASC 도구가 있으면 한 줄을 더 받는다.
+도구 이름과, 명령이나 파일 경로처럼 그 호출을 알아볼 인자 하나를 적는다(`context.cut_calls`).
+효과가 있었는지는 MASC도 모른다. 그래서 모른다고 적는다.
+
+- [이벤트 기록](../../lib/keeper/keeper_chat_tool_trail.ml)에서 고른다. 끝 이벤트가 없는 실행이 시작했고, 뒤의 실행도 결과를 받지 못한 호출이다.
+  스스로 끝난 실행의 호출은 넣지 않는다. 승인을 기다리며 멈춘 호출이 그렇다.
+- 공식 클라이언트의 시작 기록과 Agent API의 호출 기록만으로는 실제 실행 여부를 확정할 수 없다. 실행 전 검사에서 차단됐거나 이후 시도로 대체된 호출도 결과 기록이 없을 수 있다.
+- 인자는 이 Keeper의 모델이 앞 턴에서 쓴 글이다. 그사이 대화를 비웠으면 지운 대화에서 남이 쓴 말이 들어 있을 수 있다.
+  싣기 전에 그 대화에 글을 쓴 사람을 [모두 기록에 더한다](RFC-a-turn-that-read-others-text-asks-before-acting-outward.md). 더하지 못하면 실행을 시작하지 않는다.
+
+2026-12-25부터 28까지의 이벤트 기록에서 재시작이 끊은 실행에는 이런 호출이 21개 있었다. 모두 `Execute`였다.
+같은 기간에 스스로 끝난 실행의 호출 54,577개 가운데 41개도 결과가 적히지 않았다. 그래서 「결과가 기록되지 않았다」까지만 말한다.
+
 **앞 실행이 한 일.** 대화에 저장된 것은 그대로 읽는다.
 공식 클라이언트에 준 MASC 도구의 결과는 [보관함](RFC-retained-tool-results-wait-and-resend.md)에 남아 첫 입력에 실린다.
-클라이언트가 자기 도구로 한 일은 MASC가 모른다. 같은 세션을 이어 열면 모델이 그 기록을 볼 수 있다.
+클라이언트가 자기 도구로 한 일은 모델에게 적어 주지 않는다. 같은 세션을 이어 열면 모델이 그 기록을 볼 수 있다.
 새 세션을 열면 볼 수 없다. 위의 한 줄은 어느 쪽에서도 붙는다.
 
 **도구 줄의 이름.** 실행마다 도구 호출을 0부터 센다. 이름이 같으면 뒤의 줄이 버려진다.
@@ -209,6 +222,10 @@ TUI와 대시보드는 새 서버에 요청의 상태를 묻고 따라간다.
   끝난 호출이나 호출이 없는 요청은 돌아오는지 본다. 끊긴 요청이 먼저 집히는지도 본다.
 - [멈춤 시험](../../test/test_keeper_native_receipt_during_stop.ml)은 서버가 멈출 때 호출을 열어 두고,
   사람이 먼저 멈춘 호출은 서버가 멈추는 중에도 끝을 적는지 본다.
+- [도구 줄 시험](../../test/test_keeper_chat_tool_trail.ml)은 끊긴 호출만 고르는지 본다.
+  결과를 받은 호출, 스스로 끝난 실행의 호출, 뒤의 실행이 결과를 받은 호출은 빠져야 한다.
+- [채팅 요청 시험](../../test/test_keeper_chat_stream_keepalive_http.ml)은 다시 도는 실행의 첫 요청에 끊긴 명령이 실리고,
+  지운 대화에 글을 쓴 사람이 기록에 돌아오는지 본다.
 - [이벤트 기록 시험](../../test/test_keeper_chat_event_log.ml)은 끝 이벤트가 없거나 마지막 줄이 잘린 기록에도
   다음 실행이 빈틈없이 이어지는지 본다.
 - [기록 점검 시험](../../test/test_keeper_chat_journal_audit.ml)은 끊긴 실행 뒤에 답한 기록을 맞는 것으로 읽고,

@@ -406,7 +406,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; received_at
     ; reply_to = source.continuation_channel
     ; quoted =
-        (if after_cut_run then [ Keeper_input_entry.earlier_run_cut_off () ] else [])
+        Option.fold ~none:[] ~some:Keeper_input_entry.earlier_run_cut_off after_cut_run
         @ undelivered_replies
         @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
             connector
@@ -535,7 +535,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
         ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
-        ~received_at:operation.created_at ~after_cut_run:false
+        ~received_at:operation.created_at ~after_cut_run:None
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
       let source = decoded.source in

@@ -202,12 +202,40 @@ type claimed_run =
   { journals : (Keeper_chat_operation.Operation_id.t * Keeper_chat_event_log.journal) list
   ; first_seq : int  (* The number of this run's first event in [journals]. *)
   ; run : Server_keeper_operation_transcript.run
+  ; after_cut_run : Keeper_chat_tool_trail.cut_call list option
+      (* Some when the run takes its input again: the calls that were cut. *)
   }
+
+(* The calls that the end of the process cut, for the run that takes the input
+   again. The model wrote their arguments in a turn the journal does not name.
+   After a clear they can hold what others wrote in the conversation that
+   ended, so those writers go on the session record before the calls are told. *)
+let cut_calls ~(config : Workspace.config) ~keeper_name ~operation_id =
+  let open Result.Syntax in
+  let base_path = config.base_path in
+  let* trail =
+    Keeper_chat_failure_projection.journal_trail ~base_path ~keeper_name
+      ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id)
+  in
+  match Keeper_chat_tool_trail.cut_calls trail with
+  | [] -> Ok []
+  | _ :: _ as calls ->
+    let* meta = Keeper_meta_store.read_meta config keeper_name in
+    let* meta = Option.to_result meta ~none:"the Keeper of a cut run has no saved metadata" in
+    let+ () =
+      Keeper_session_record.enter_read_back
+        (Keeper_session_record.place ~base_path ~keeper_name)
+        ~trace_id:meta.runtime.trace_id
+        [ { Keeper_session_record.turn = None; chat_at = None } ]
+    in
+    calls
 
 (* Which run of its request a claim starts. Read before the turn is dispatched:
    the dispatch changes both the stored continuation and the call. *)
-let claimed_run ~base_path ~keeper_name ~operation_id ~pending_continuation member_ids =
+let claimed_run ~(config : Workspace.config) ~keeper_name ~operation_id ~pending_continuation
+    member_ids =
   let open Result.Syntax in
+  let base_path = config.base_path in
   (* Every request keeps its request-bound live and replay journal.
      Dashboard and Gate project AG-UI frames on their adapter
      subscriber; connector and Keeper-delegate channels consume the
@@ -258,10 +286,15 @@ let claimed_run ~base_path ~keeper_name ~operation_id ~pending_continuation memb
     Keeper_owner_registry.direct_native_call ~base_path ~keeper_name ~operation_id
     |> Result.map_error Keeper_owner_registry.command_error_to_string
   in
-  let+ run =
+  let* run =
     Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call
   in
-  { journals; first_seq; run }
+  let+ after_cut_run =
+    if Server_keeper_operation_transcript.takes_its_input_again run
+    then Result.map Option.some (cut_calls ~config ~keeper_name ~operation_id)
+    else Ok None
+  in
+  { journals; first_seq; run; after_cut_run }
 
 (* A run whose process died left its calls only in the journal of each request
    it ran for. [keep] writes the rows of one request. *)
@@ -349,16 +382,16 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
            "Running Keeper chat operation has no execution input"
        | Some input ->
          (match
-            claimed_run ~base_path ~keeper_name ~operation_id:operation.operation_id
-              ~pending_continuation member_ids
+            claimed_run ~config:(Mcp_server.workspace_config state) ~keeper_name
+              ~operation_id:operation.operation_id ~pending_continuation member_ids
           with
           | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
-          | Ok { journals; first_seq; run } ->
+          | Ok { journals; first_seq; run; after_cut_run } ->
          (match
             Server_keeper_chat_operation_input.operation_payload_of_json ~connector_source:(base_path, clock)
               ?batch:batch_inputs
               ~received_at:operation.created_at
-              ~after_cut_run:(Server_keeper_operation_transcript.takes_its_input_again run)
+              ~after_cut_run
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id

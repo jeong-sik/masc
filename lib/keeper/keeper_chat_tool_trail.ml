@@ -19,6 +19,7 @@ type call_view =
 type call =
   { mutable view : call_view
   ; mutable execution_id : Ids.Execution_id.t option (* of the result it got *)
+  ; mutable run_ended : bool (* the run that opened it has an end *)
   ; provider_name : string
   ; provider_call_id : string option
   ; provider_message_id : string option
@@ -86,7 +87,20 @@ let taken_over t call_id =
   | Some _ | None -> None
 ;;
 
+(* The first calls of [calls], newest first, down to where [earlier] starts. *)
+let rec opened_since earlier calls =
+  if calls == earlier
+  then []
+  else (
+    match calls with
+    | [] -> []
+    | call :: older -> call :: opened_since earlier older)
+;;
+
 let on_event t (event : Keeper_chat_events.keeper_chat_event) =
+  if Keeper_chat_run_signal.is_terminal event
+  then
+    List.iter (fun call -> call.run_ended <- true) (opened_since t.earlier_runs t.rev_order);
   match event with
   | Run_started _ ->
     (* Each run numbers its occurrences from the first. The calls of the runs
@@ -98,7 +112,7 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
     if not (Occurrence_table.mem t.by_occurrence key)
     then begin
       let call = { view = {name = tool_call_name; args_base = ""; args_rev = []};
-        execution_id = None; provider_name = tool_call_name; provider_call_id = tool_call_id;
+        execution_id = None; run_ended = false; provider_name = tool_call_name; provider_call_id = tool_call_id;
         provider_message_id = occurrence.provider_message_id } in
       Occurrence_table.replace t.by_occurrence key call;
       t.rev_order <- call :: t.rev_order
@@ -301,7 +315,7 @@ let nested_subject_keys = [ "identity"; "reference"; "arguments"; "args" ]
    an identity, the word means the one thing. *)
 let nested_first_keys = [ "name" ]
 
-let subject_of_assoc ~redact_text fields =
+let subject_of_assoc ~format_subject fields =
   let direct =
     List.find_map
       (fun key -> Option.bind (List.assoc_opt key fields) value_text)
@@ -320,7 +334,7 @@ let subject_of_assoc ~redact_text fields =
       nested_subject_keys
   in
   match (match direct with Some _ as found -> found | None -> nested ()) with
-  | Some subject -> Some (shorten ~redact_text subject)
+  | Some subject -> Some (format_subject subject)
   | None ->
     (* Fields that carry no text are dropped first, so a blank value cannot
        become a name by riding along inside the object: [{"file_path":"   "}]
@@ -329,26 +343,30 @@ let subject_of_assoc ~redact_text fields =
        List.filter (fun (_, value) -> Option.is_some (value_text value)) fields
      with
      | [] -> None
-     | named -> Option.map (shorten ~redact_text) (value_text (`Assoc named)))
+     | named -> Option.map format_subject (value_text (`Assoc named)))
 ;;
 
-let tool_subject ~redact_text ~args =
+let subject_from_args ~format_subject ~args =
   let trimmed = String.trim args in
   if String.equal trimmed ""
   then None
   else (
     match Yojson.Safe.from_string trimmed with
-    | `Assoc fields -> subject_of_assoc ~redact_text fields
+    | `Assoc fields -> subject_of_assoc ~format_subject fields
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `List _ | `Null ->
       (* A tool whose whole argument is one scalar or array has no key to pick,
          so the argument is its own subject. Spelled out rather than left to a
          catch-all: a new Yojson variant should stop the build, not silently
          land here. *)
-      Some (shorten ~redact_text trimmed)
+      Some (format_subject trimmed)
     | exception Yojson.Json_error _ ->
       (* Arguments still streaming in, or a provider that does not send JSON.
          The fragment names the call better than nothing does. *)
-      Some (shorten ~redact_text trimmed))
+      Some (format_subject trimmed))
+;;
+
+let tool_subject ~redact_text ~args =
+  subject_from_args ~format_subject:(shorten ~redact_text) ~args
 ;;
 
 (* --- Rendering ------------------------------------------------------------ *)
@@ -408,3 +426,22 @@ let label t occurrence =
     (Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence))
 ;;
 
+type cut_call =
+  { tool : string
+  ; subject : string option
+  }
+
+let cut_calls t =
+  List.filter_map
+    (fun call ->
+       match call.execution_id with
+       | None when not call.run_ended ->
+         let subject =
+           subject_from_args
+             ~format_subject:Observability_redact.redact_text
+             ~args:(args_text call.view)
+         in
+         Some { tool = call.view.name; subject }
+       | None | Some _ -> None)
+    (calls t)
+;;

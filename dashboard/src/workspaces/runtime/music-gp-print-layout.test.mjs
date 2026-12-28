@@ -38,6 +38,21 @@ function glyphPositions(page, glyph) {
     .map(group => group.getAttribute('transform').match(/-?[\d.]+/gu).map(Number))
 }
 
+it('prints grouped rests for the opted-in part only and retains written boundaries on request', () => {
+  const score = scoreOf(6, [2, 3, 4, 5])
+  score.stylesheet.perTrackMultiBarRest = new Set([0])
+  const rests = options => print(score, options).pages
+    .flatMap(page => glyphPositions(page, engine.model.MusicFontSymbol.RestHBarLeft))
+  expect(rests({})).toHaveLength(1)
+  expect(rests({ tracks: [1] })).toHaveLength(0)
+  expect(rests({ tracks: [0, 1] })).toHaveLength(0)
+  expect(rests({ layout: '2' })).toHaveLength(0)
+  expect(rests({ breakAfter: '3' })).toHaveLength(0)
+  score.stylesheet.multiTrackMultiBarRest = true
+  expect(rests({ tracks: [0, 1] })).toHaveLength(2)
+  expect(systems(print(score, { layout: '2' }).pages)).toEqual([[1, 2], [3, 4], [5, 6]])
+})
+
 it('applies forced and protected bar lines to both staves and makes no edit to the GP', () => {
   const score = scoreOf(9)
   score.tracks[0].lineBreaks = new Set([4])

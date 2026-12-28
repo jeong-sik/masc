@@ -154,6 +154,38 @@ let test_connection () =
     [ identify other health restarted; identify author { health with scope } restarted
     ; identify { author with role = Rbac.Player } health restarted ]
 
+let test_identity_probe () =
+  let health = sample_health () in
+  let pending, first, input =
+    workspace () |> identify author health |> start |> reviewed |> send
+  in
+  let open_form m = fst (Nav_forms.open_inline_modal m Nav.Board_new_post) in
+  let unavailable status =
+    let failure = Msg.Http_error { status; body = ""; api_error = None } in
+    let answer = Msg.Reply_auth_whoami (Error (Msg.startup_probe_error failure)) in
+    let gate, _ = reply answer pending in
+    closed gate;
+    closed (open_form gate);
+    gate
+  in
+  let temporary = unavailable 503 in
+  let blocked, _ = receipt first (Ok (D.Created "late")) temporary in
+  let same = identify author health blocked |> open_form in
+  let checking, ticket = check_status input same in
+  closed (fst (receipt ticket (Ok (D.Created "saved")) checking));
+  let rebound = { author with binding = { author.binding with id = "another-session" } } in
+  List.iter (fun signed_in ->
+    let fresh = open_form signed_in in
+    match fresh.inline_modal with
+    | None -> Alcotest.fail "an authorized worker can start a new post"
+    | Some modal ->
+        Alcotest.(check string) "former draft cleared" ""
+          (Modal_form.modal_field_raw_value ~key:"body" modal);
+        ignore (no_write "no access to the former submission" (ctrl "p") fresh))
+    [ identify rebound health temporary
+    ; identify author health (unavailable 401)
+    ; identify author health (unavailable 403) ]
+
 let suites =
   let quick name = Alcotest.test_case name `Quick in
   [ "board_direct_recovery",
@@ -161,4 +193,5 @@ let suites =
     ; quick "failed lookups require a deliberate new draft" test_failed_lookups
     ; quick "settle before or after reopening the editor" test_closed_form
     ; quick "a different Keeper selection cannot redirect a lookup" test_personal_reopen
-    ; quick "recover after reconnect only for the same author and workspace" test_connection ] ]
+    ; quick "recover after reconnect only for the same author and workspace" test_connection
+    ; quick "an outage hides the draft, a rejected login forgets it" test_identity_probe ] ]

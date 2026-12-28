@@ -317,9 +317,9 @@ type t = {
   unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
   chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
-  (** The identity under which these messages were written survives a health
-      probe. Only [auth_session] grants access. A restart changes the instance,
-      not the workspace. *)
+  (** The owner of chat drafts and unresolved Direct posts survives a
+      health probe. Only [auth_session] grants access. A server restart
+      can change the instance within the same workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
@@ -377,6 +377,16 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             error = None;
           };
     } )
+
+let interrupt_direct attempt =
+  match attempt.status with
+  | Publishing_direct _ | Recovering_direct _ ->
+      let reason =
+        Say.make ~ko:"연결이 끊겨 게시 여부를 확인하지 못했습니다."
+          ~en:"The connection was interrupted before the post was confirmed."
+      in
+      { attempt with status = Unconfirmed_direct reason }
+  | Unconfirmed_direct _ | Refused_direct _ -> attempt
 
 let resume_direct (modal : inline_modal_state) m =
   match m.direct_attempt with

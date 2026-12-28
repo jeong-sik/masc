@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<bf38dd6d9c6046ea872f405be45dbab4>>
- * @relayHash a16fb1b14d175c22523775a6d266736f
+ * @generated SignedSource<<9d7073db87edacd20d91d372c5c3b9c5>>
+ * @relayHash 64ac048c404ffa994eb85f0e59a54d5d
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 900d9144b7060d17225695b0c7b6dfdb68f8e51d2edb8e758a3f0d706a145523
+// @relayRequestID 29abf5175ebd788a5a4082097c93effd81604a37e745e9ac30db1d1988ddf63c
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -186,6 +186,13 @@ return {
             "kind": "InlineFragment",
             "selections": [
               (v6/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "visibility",
+                "storageKey": null
+              },
               {
                 "alias": null,
                 "args": null,
@@ -541,12 +548,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "a16fb1b14d175c22523775a6d266736f",
-    "id": "900d9144b7060d17225695b0c7b6dfdb68f8e51d2edb8e758a3f0d706a145523",
+    "cacheID": "64ac048c404ffa994eb85f0e59a54d5d",
+    "id": "29abf5175ebd788a5a4082097c93effd81604a37e745e9ac30db1d1988ddf63c",
     "metadata": {},
     "name": "BoardCommentsPageQuery",
     "operationKind": "query",
-    "text": "query BoardCommentsPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String\n) {\n  node(id: $id) {\n    __typename\n    ...BoardComments_post_1G22uz\n    id\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_post_1G22uz on BoardPost {\n  id\n  author\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count, after: $cursor) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "query BoardCommentsPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String\n) {\n  node(id: $id) {\n    __typename\n    ...BoardComments_post_1G22uz\n    id\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_post_1G22uz on BoardPost {\n  id\n  author\n  visibility\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count, after: $cursor) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();

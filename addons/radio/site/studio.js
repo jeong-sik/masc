@@ -36,9 +36,10 @@ import { scenePicker } from "./sources.mjs";
     }
     const frame = clock(now);
     const scene = choice.select(frame);
-    if (context === preview) picker.describe(frame);
+    if (context === preview) picker.describe(scene);
     else {
-      const label = scene ? scene.label : t("No scene", "장면 없음");
+      const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
+      const label = scene ? mode + " · " + scene.label : t("No scene", "장면 없음");
       if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
     }
     paintFrame(context, scene?.plate, frame, motion.matches);
@@ -59,7 +60,10 @@ import { scenePicker } from "./sources.mjs";
   }
 
   function receive(data) {
-    clock = programmeClock(data, channel.value, performance.now(), t);
+    const now = performance.now();
+    clock = programmeClock(data, channel.value, now, t);
+    paint(preview, picker.current, now);
+    lastPreview = now;
     $("air-state").textContent = airLabel(data.state, t);
     $("air-state").toggleAttribute("data-live", data.state === "live");
     $("programme").textContent = data.programme || data.name;
@@ -81,6 +85,8 @@ import { scenePicker } from "./sources.mjs";
     $("toggle").disabled = !signal && (busy || !clock || !window.WebSocket);
     $("idle").hidden = live;
     $("take").hidden = !live || signal.scene === picker.current;
+    $("take").textContent = picker.isAutomatic(picker.current)
+      ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →");
     $("sending-scene").hidden = !live;
     $("open-screen").hidden = !live;
   }

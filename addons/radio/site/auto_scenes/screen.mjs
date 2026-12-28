@@ -19,6 +19,7 @@ let clock;
 let stop;
 let animation;
 let last;
+let removed = false;
 
 function blank(text) {
   clearPicture(context);
@@ -50,7 +51,7 @@ function reset(text) {
 }
 
 function open() {
-  if (stop || document.hidden) return;
+  if (removed || stop || document.hidden) return;
   blank(t("Connecting", "연결 중"));
   stop = follow("/studio/program/now?ch=" + encodeURIComponent(channel), p => {
     const now = performance.now();
@@ -59,10 +60,21 @@ function open() {
     draw(now);
     if (starting) animation = requestAnimationFrame(animate);
     return p;
-  }, () => reset(t("Waiting for the station", "방송국 연결을 기다리고 있습니다")));
+  }, status => {
+    // A closed channel or an unmounted module must not keep asking a new
+    // installation for pictures. Only transient failures should reconnect.
+    if (status === 400 || status === 404) {
+      detach();
+      removed = true;
+      blank(t("Screen disconnected", "방송 화면 연결이 종료됐습니다"));
+    } else {
+      reset(t("Waiting for the station", "방송국 연결을 기다리고 있습니다"));
+    }
+  });
 }
 
 function detach() {
+  if (removed) return;
   stop?.();
   stop = null;
   reset("");

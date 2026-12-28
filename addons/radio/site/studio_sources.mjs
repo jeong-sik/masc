@@ -9,7 +9,8 @@ export function scenePicker(t, changed) {
   const manual = buttons.map(button => {
     const plate = button.dataset.scene;
     window.RadioStudioArt.draw(button.querySelector("canvas").getContext("2d"), plate, 0);
-    return { button, select: () => ({ plate, label: button.textContent.trim() }) };
+    const scene = { plate, label: button.textContent.trim() };
+    return { button, select: () => scene };
   });
   let fixed = manual.find(item => item.button.getAttribute("aria-pressed") === "true");
   let current = fixed;
@@ -56,9 +57,8 @@ export function scenePicker(t, changed) {
     }
   }
 
-  function describe(frame) {
+  function describe(scene) {
     if (!automatic) return;
-    const scene = frame && automatic.select(frame);
     const label = scene ? (current === automatic ? scene.label : t("Follow the program", "방송에 맞춰 전환"))
       : t("No scene", "장면 없음");
     if (summary.textContent !== label) summary.textContent = label;
@@ -66,6 +66,7 @@ export function scenePicker(t, changed) {
 
   return {
     get current() { return current; },
+    isAutomatic(source) { return source === automatic; },
     offer, describe,
     tune(channel) {
       screen.href = "/studio/program?" + new URLSearchParams({ ch: channel, lang: document.documentElement.lang });

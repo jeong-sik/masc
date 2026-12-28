@@ -15,15 +15,18 @@ export function follow(url, receive, unavailable) {
     let delay = pollMs;
     try {
       const response = await fetch(url, { signal: request.signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Station unavailable");
+      if (!response.ok) {
+        if (!stopped) unavailable(response.status);
+        return;
+      }
       const data = await response.json();
       if (stopped) return;
       const p = receive(data);
       if (p.until !== null && p.until > p.now) {
         delay = Math.min(delay, Math.ceil((p.until - p.now) * 1000));
       }
-    } catch (error) {
-      if (!stopped) unavailable(error);
+    } catch {
+      if (!stopped) unavailable(null);
     } finally {
       clearTimeout(timeout);
       if (!stopped) timer = setTimeout(read, delay);

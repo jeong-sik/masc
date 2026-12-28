@@ -49,7 +49,7 @@ let detach_label ~instance_id outcome =
   | Another_instance -> result "다른 실행이 쓰는 등록 파일은 유지했습니다" "Declaration kept for another worker"
 
 (* One arm per request, in the order of {!Cmd.post_request}. *)
-let post t ~epoch (req : Cmd.post_request) =
+let post t ~epoch ~sender (req : Cmd.post_request) =
   let path = Cmd.post_request_path req in
   let body = Cmd.post_request_body req in
   let wait = Cmd.wait_for_post req in
@@ -491,11 +491,17 @@ let post t ~epoch (req : Cmd.post_request) =
       let result = read (Wire_prompts.decode_write_outcome write) in
       say (Reply_prompt_override { modal_submission_id; write; result })
   | Post_wiki_page { save; modal_submission_id } ->
-      let result = read Wire_wiki.decode_wiki_save in
-      (match result with
-       | Ok (Wire_wiki.Wiki_saved _) -> Executor_state.forget_saved_wiki_draft t save
-       | Ok (Wire_wiki.Wiki_moved _ | Wire_wiki.Wiki_refused _) | Error _ -> ());
-      say (Reply_wiki_save { modal_submission_id; save; result })
+      if Executor_state.sender_is_current t ~epoch ~sender then begin
+        let result = read Wire_wiki.decode_wiki_save in
+        (* A late receipt still settles its own draft. Its page and status
+           belong only to the connection that sent the write. *)
+        (match result with
+         | Ok (Wire_wiki.Wiki_saved _) ->
+             Executor_state.forget_saved_wiki_draft t ~endpoint:sender save
+         | Ok (Wire_wiki.Wiki_moved _ | Wire_wiki.Wiki_refused _) | Error _ -> ());
+        if Executor_state.sender_is_current t ~epoch ~sender then
+          say (Reply_wiki_save { modal_submission_id; save; result })
+      end
   | Post_preset_save { name; _ } -> preset_changed name ~ko:"프리셋 저장" ~en:"Preset saved"
   | Post_preset_create { name; _ } -> preset_changed name ~ko:"프리셋 생성" ~en:"Preset created"
   | Post_preset_restore { name } ->
@@ -536,7 +542,8 @@ let post t ~epoch (req : Cmd.post_request) =
            ~en:(Printf.sprintf "Browser interact ok (%s · #%d)" action tab_id))
 
 let execute_post t ~epoch req =
-  Executor_state.fork_safe t (fun () -> post t ~epoch req)
+  let sender = Executor_state.current_endpoint t in
+  Executor_state.fork_safe t (fun () -> post t ~epoch ~sender req)
 
 (* A form waits for these, so whatever stops one is told as its answer. *)
 let read_or_say_why t ~decode send =

@@ -180,26 +180,46 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
 
 let current_endpoint t = Account_connection.endpoint t.account
 
+let sender_is_current t ~epoch ~sender =
+  not (Atomic.get t.closed)
+  && Epoch.equal (Atomic.get t.stream_epoch) epoch
+  && current_endpoint t = sender
+
 let with_sender t ~epoch ~sender send =
-  if not (Atomic.get t.closed)
-     && Epoch.equal (Atomic.get t.stream_epoch) epoch
-     && current_endpoint t = sender
-  then Some (send sender)
-  else None
+  if sender_is_current t ~epoch ~sender then Some (send sender) else None
 
-let change_wiki_drafts t change =
-  Atomic.set t.wiki_editor_drafts (change (Atomic.get t.wiki_editor_drafts))
+let same_editor_workspace (previous : Http_client.endpoint)
+    (current : Http_client.endpoint) =
+  previous = current
+  || (String.equal (Http_client.build_origin previous) (Http_client.build_origin current)
+      && Http_client.equal_credential previous.credential current.credential
+      && match previous.guard.expected_workspace, current.guard.expected_workspace with
+         | Some a, Some b -> String.equal a b
+         | Some _, None | None, Some _ | None, None -> false)
 
-let wiki_draft t ~page = List.assoc_opt page (Atomic.get t.wiki_editor_drafts)
-let forget_wiki_draft t ~page = change_wiki_drafts t (List.remove_assoc page)
-let keep_wiki_draft t ~page draft =
-  change_wiki_drafts t (fun drafts -> (page, draft) :: List.remove_assoc page drafts)
+let owns_draft ~endpoint ~page (slug, (draft : wiki_editor_draft)) =
+  String.equal page slug && same_editor_workspace draft.endpoint endpoint
 
-let forget_saved_wiki_draft t (save : Wire_wiki.wiki_save) =
-  match wiki_draft t ~page:save.slug with
-  | Some draft when String.equal draft.text save.body ->
-      forget_wiki_draft t ~page:save.slug
-  | Some _ | None -> ()
+let wiki_draft t ~endpoint ~page =
+  List.find_opt (owns_draft ~endpoint ~page) (Atomic.get t.wiki_editor_drafts)
+  |> Option.map snd
+
+let rec change_wiki_drafts t change =
+  let old = Atomic.get t.wiki_editor_drafts in
+  if not (Atomic.compare_and_set t.wiki_editor_drafts old (change old)) then
+    change_wiki_drafts t change
+
+let forget_wiki_draft t ~endpoint ~page =
+  change_wiki_drafts t (List.filter (fun row -> not (owns_draft ~endpoint ~page row)))
+
+let keep_wiki_draft t ~page (draft : wiki_editor_draft) =
+  change_wiki_drafts t (fun drafts ->
+      (page, draft)
+      :: List.filter (fun row -> not (owns_draft ~endpoint:draft.endpoint ~page row)) drafts)
+
+let forget_saved_wiki_draft t ~endpoint (save : Wire_wiki.wiki_save) =
+  change_wiki_drafts t (List.filter (fun ((_, draft) as row) ->
+      not (owns_draft ~endpoint ~page:save.slug row && String.equal draft.text save.body)))
 
 let fork_safe t fn =
   if Atomic.get t.closed then ()

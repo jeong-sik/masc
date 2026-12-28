@@ -734,9 +734,9 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          Eio.Switch.fail sw Exit
        with Exit -> ()))
 
-(* The server refuses the first save, has another page at the second, and takes
-   the third. *)
-let test_wiki_text_is_kept_until_it_is_saved () =
+let refused_wiki_save () = {|{"__typename":"SaveWikiPageUnavailable","message":"disk full"}|}
+
+let with_wiki_editor ~answers run =
   let dir = make_temp_dir () in
   let file name = Filename.concat dir name in
   let write name text =
@@ -759,18 +759,7 @@ let test_wiki_text_is_kept_until_it_is_saved () =
       revision revision body
   in
   let there = ref (page 1 "first") in
-  let answers =
-    ref
-      [ (fun () -> {|{"__typename":"SaveWikiPageUnavailable","message":"disk full"}|});
-        (fun () ->
-          there := page 2 "theirs";
-          Printf.sprintf {|{"__typename":"SaveWikiPageConflict","page":%s}|} !there);
-        (fun () ->
-          there := page 3 "both";
-          Printf.sprintf
-            {|{"__typename":"SaveWikiPageSuccess","action":"UPDATED","revision":3,"warnings":[],"page":%s}|}
-            !there) ]
-  in
+  let answers = ref (answers page there) in
   let respond ~meth ~path:_ =
     let field, value =
       match meth, !answers with
@@ -797,34 +786,56 @@ let test_wiki_text_is_kept_until_it_is_saved () =
         Eio.Time.sleep clock 0.001;
         wait_for ready
   in
-  let edit ?types () =
+  let start ?(sw = exec.Executor_state.sw) ?types ?(before = ignore) ?(resume = ignore) () =
+    let exec = { exec with sw; editor_handoff = { pause_terminal = ignore; resume_terminal = resume } } in
     Option.iter (write "next") types;
     Cmd_executor.execute exec
       (Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "guide"));
     wait_for (fun () ->
         if Terminal_handoff.has_pending_editor exec then Some () else None);
-    Terminal_handoff.run_pending_editor exec;
+    before ();
+    Terminal_handoff.run_pending_editor exec
+  in
+  let reply () =
+    wait_for (fun () ->
+        match Ui_bus.drain bus with
+        | [] -> None
+        | [ Ui_bus.Stream_event (Msg.Http_reply { reply; _ }) ] -> Some reply
+        | _ -> Alcotest.fail "expected one answer to the edit")
+  in
+  let edit ?types () =
+    start ?types ();
     let sent =
-      wait_for (fun () ->
-          match Ui_bus.drain bus with
-          | [] -> None
-          | [ Ui_bus.Stream_event
-                (Msg.Http_reply { reply = Msg.Reply_wiki_save { save; _ }; _ }) ] ->
-              Some
-                (Some
-                   ( save.body
-                   , Option.map
-                       (fun (page : Masc_tui_protocol.Wire_wiki.wiki_version) ->
-                         page.revision)
-                       save.replaces ))
-          | [ Ui_bus.Stream_event
-                (Msg.Http_reply
-                   { reply = Msg.Reply_action_ack { result = Ok (); _ }; _ }) ] ->
-              Some None
-          | _ -> Alcotest.fail "expected one answer to the edit")
+      match reply () with
+      | Msg.Reply_wiki_save { save; _ } ->
+          Some (save.body, Option.map
+                    (fun (page : Masc_tui_protocol.Wire_wiki.wiki_version) -> page.revision)
+                    save.replaces)
+      | Msg.Reply_action_ack { result = Ok (); _ } -> None
+      | _ -> Alcotest.fail "expected a save or an unchanged page"
     in
     (read "opened", read "beside", sent)
   in
+  let login c = Cmd_executor.execute exec (Cmd.Set_bearer_token (Some (String.make 16 c))) in
+  let opened () = Sys.file_exists (file "opened") in
+  run ~login ~start ~edit ~reply ~opened ~bus
+
+let wiki_success page =
+  Printf.sprintf
+    {|{"__typename":"SaveWikiPageSuccess","action":"UPDATED","revision":3,"warnings":[],"page":%s}|}
+    page
+
+let test_wiki_text_is_kept_until_it_is_saved () =
+  let answers page there =
+    [ refused_wiki_save;
+      (fun () ->
+        there := page 2 "theirs";
+        Printf.sprintf {|{"__typename":"SaveWikiPageConflict","page":%s}|} !there);
+      (fun () ->
+        there := page 3 "both";
+        wiki_success !there) ]
+  in
+  with_wiki_editor ~answers @@ fun ~login:_ ~start:_ ~edit ~reply:_ ~opened:_ ~bus:_ ->
   let check label expected got =
     Alcotest.(check (triple string string (option (pair string (option int)))))
       label expected got
@@ -837,6 +848,68 @@ let test_wiki_text_is_kept_until_it_is_saved () =
     (edit ~types:"both" ());
   check "a saved text does not come back" ("both", "", None) (edit ())
 
+let test_wiki_pending_editor_belongs_to_reader () =
+  with_wiki_editor ~answers:(fun _ _ -> []) @@ fun ~login ~start ~edit:_ ~reply:_ ~opened ~bus:_ ->
+  login 'a';
+  start ~before:(fun () -> login 'b') ();
+  Alcotest.(check bool) "a page fetched before sign-out never reaches the next editor"
+    false (opened ())
+
+let test_wiki_editor_does_not_switch_sender () =
+  let posted = ref 0 in
+  let answers _ _ = [ (fun () -> incr posted; refused_wiki_save ()) ] in
+  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply ~opened:_ ~bus:_ ->
+  login 'a';
+  start ~types:"private draft" ~resume:(fun () -> login 'b') ();
+  let answer = reply () in
+  Alcotest.(check int) "no write with the replacement login" 0 !posted;
+  (match answer with
+   | Msg.Reply_action_ack { result = Error _; _ } -> ()
+   | _ -> Alcotest.fail "tell the editor the text was not sent");
+  let body, beside, _ = edit () in
+  Alcotest.(check (pair string string)) "the new login sees the server text" ("first", "") (body, beside);
+  login 'a';
+  let mine, _, _ = edit ~types:"first" () in
+  Alcotest.(check string) "the original reader can recover the unsent text" "private draft" mine
+
+let test_wiki_drafts_belong_to_each_reader () =
+  with_wiki_editor ~answers:(fun _ _ -> [refused_wiki_save; refused_wiki_save])
+  @@ fun ~login ~start:_ ~edit ~reply:_ ~opened:_ ~bus:_ ->
+  login 'a';
+  ignore (edit ~types:"a draft" ());
+  login 'b';
+  let initial, _, _ = edit ~types:"b draft" () in
+  Alcotest.(check string) "same page, another reader" "first" initial;
+  let recover user expected =
+    login user;
+    let body, _, _ = edit ~types:"first" () in
+    Alcotest.(check string) "only discard the current reader's text" expected body
+  in
+  recover 'a' "a draft";
+  recover 'b' "b draft"
+
+let test_wiki_acknowledges_only_the_submitted_draft () =
+  let received, arrive = Eio.Promise.create () in
+  let respond, finish = Eio.Promise.create () in
+  let answers page _ =
+    [ (fun () ->
+          Eio.Promise.resolve arrive ();
+          Eio.Promise.await respond;
+          wiki_success (page 3 "same text"));
+      refused_wiki_save ]
+  in
+  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply:_ ~opened:_ ~bus ->
+  Eio.Switch.run (fun sw ->
+      login 'a';
+      start ~sw ~types:"same text" ();
+      Eio.Promise.await received;
+      login 'b';
+      ignore (edit ~types:"same text" ());
+      Eio.Promise.resolve finish ());
+  Alcotest.(check int) "no page or toast from the previous login" 0 (List.length (Ui_bus.drain bus));
+  let body, _, _ = edit ~types:"first" () in
+  Alcotest.(check string) "late success cannot discard the second reader's refused draft" "same text" body
+
 let suites =
   [ ( "local_programs"
     , [ Alcotest.test_case
@@ -848,5 +921,13 @@ let suites =
             `Quick test_bounded_clipboard_url_opener_and_async_wiki_editor
       ; Alcotest.test_case "wiki text typed in $EDITOR is kept until it is saved"
             `Quick test_wiki_text_is_kept_until_it_is_saved
+      ; Alcotest.test_case "wiki pending editor stays with the reader"
+            `Quick test_wiki_pending_editor_belongs_to_reader
+      ; Alcotest.test_case "wiki editor cannot switch sender during handoff"
+            `Quick test_wiki_editor_does_not_switch_sender
+      ; Alcotest.test_case "wiki readers recover separate rejected drafts"
+            `Quick test_wiki_drafts_belong_to_each_reader
+      ; Alcotest.test_case "wiki late success belongs to the submitted draft"
+            `Quick test_wiki_acknowledges_only_the_submitted_draft
       ] )
   ]

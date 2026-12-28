@@ -8,35 +8,15 @@
 
 import { signal } from '@preact/signals-react'
 import type { CanonicalGoalPhase } from './goal-phase-tone'
+import { DEFAULT_UI_LANG, INBOX_COPY, parseUiLang, type BilingualCopy, type UiLang } from './ui-language'
 
-export type UiLang = 'ko' | 'en'
-
-export interface BilingualCopy {
-  readonly ko: string
-  readonly en: string
-}
-
-export const DEFAULT_UI_LANG: UiLang = 'ko'
+export { DEFAULT_UI_LANG, parseUiLang, type BilingualCopy, type UiLang } from './ui-language'
 
 const uiLangSignal = signal<UiLang | null>(null)
 
 /** Update the reactive UI language signal (called by `userPrefs` on apply/change). */
 export function setUiLang(lang: UiLang | null): void {
   uiLangSignal.value = lang
-}
-
-/** Strict parser aligned with `Say.lang_of_code` (`lib/masc_tui/core/say.ml`). */
-export function parseUiLang(raw: string): UiLang | null {
-  switch (raw.trim().toLowerCase()) {
-    case 'ko':
-    case 'ko-kr':
-      return 'ko'
-    case 'en':
-    case 'en-us':
-      return 'en'
-    default:
-      return null
-  }
 }
 
 export function currentUiLang(): UiLang {
@@ -89,7 +69,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   goals: { ko: 'Goal', en: 'Goals' },
   tasks: { ko: 'Task', en: 'Tasks' },
   schedules: { ko: '예약', en: 'Schedules' },
-  inbox: { ko: '승인 · 질문', en: 'Inbox' },
+  inbox: INBOX_COPY,
   candle: { ko: 'Candle', en: 'Candle' },
   board: { ko: 'Board', en: 'Board' },
   wiki: { ko: 'Wiki', en: 'Wiki' },

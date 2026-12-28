@@ -151,10 +151,11 @@ Definition together {A : Type} (first next : finding A) :=
   match first with
   | Collected => next
   | Deferred _ => first
-  | Malformed _ =>
+  | Malformed why =>
     match next with
+    | Collected => first
     | Deferred _ => next
-    | Collected | Malformed _ => first
+    | Malformed _ => Malformed why
     end
   end.
 

@@ -100,6 +100,7 @@ let together first next =
   match first with
   | Collected -> next
   | Deferred _ -> first
-  | Malformed _ -> (match next with
-                    | Deferred _ -> next
-                    | _ -> first)
+  | Malformed why -> (match next with
+                      | Collected -> first
+                      | Deferred _ -> next
+                      | Malformed _ -> Malformed why)

@@ -11,7 +11,7 @@ import { sourceAudioClock, sourceAudioFrames } from './source-audio-clock.mjs'
 import { importMidiSource, midiSourcePattern } from './midi-source.mjs'
 
 function scoreBar(job) {
-  const source = scoreSource(job.sourceName, Buffer.from(job.source, 'base64'))
+  const source = scoreSource(job.sourceName, Buffer.from(job.source, 'base64'), { gpEncoding: job.gpEncoding })
   if (job.width) return renderScore(source, { width: job.width, tracks: [job.track], bar: job.bar, staff: job.staff, displayColors: scoreColors }).pages[0]
   const { score } = readScore(source)
   const track = score.tracks[job.track]

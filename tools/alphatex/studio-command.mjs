@@ -6,10 +6,10 @@ import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, 
 import { importMidiSource, midiSourceInfo } from './midi-source.mjs'
 import { checkedSheet, keepStaves, storedSheet } from './studio-sheet.mjs'
 import { copySheet } from './studio-web/gp-harmony.mjs'
+import { gpBinaryFile, gpTextEncodings, isPowerTab } from './studio-web/score-formats.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { blankBacking, importBacking, importedNotation } from './studio-import.mjs'
-import { isPowerTab } from './studio-web/score-formats.mjs'
 import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, trackSounds, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
@@ -55,6 +55,9 @@ async function loadMetadata(root, id) {
   if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject', 'audio', 'cubase'].includes(info.kind) || typeof info.title !== 'string') {
     throw fault('invalid', 'Invalid Studio project metadata')
   }
+  if (info.gpEncoding !== undefined && (info.kind !== 'gp' || typeof info.sourceName !== 'string' ||
+      !gpBinaryFile(info.sourceName) || !gpTextEncodings.has(info.gpEncoding)))
+    throw fault('invalid', '저장된 GP 문자셋을 확인하세요.')
   return { folder, info }
 }
 
@@ -158,6 +161,10 @@ async function createAudioProject(root, title, sourceName, original, waveform, e
 
 const storedSounds = sounds => Object.keys(sounds).length ? { sounds } : {}
 
+const textChoice = ({ gpEncoding }) => gpEncoding === undefined ? {} : { gpEncoding }
+const projectSource = (info, original) => original === null ? null
+  : { name: info.sourceName, data: original.toString('base64'), ...textChoice(info) }
+
 // The library title belongs to the project. Renaming the GP score itself
 // would also change the title on printed pages and subsequent exports.
 async function copyTitle(root, title) {
@@ -193,12 +200,12 @@ async function createProject(root, request, fork = null, markSaveEffect) {
       return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames), markSaveEffect)
     }
     backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, [])
-      : await importBacking(sourceName, original, { firstBar: request.firstBar })
+      : await importBacking(sourceName, original, { firstBar: request.firstBar, gpEncoding: request.gpEncoding })
     if (request.gpCopy) backing.title = await copyTitle(root, backing.title)
   }
   // Parse the generated performance before anything becomes visible in the library.
   const source = fork?.midi ?? importMidiSource(backing.bytes)
-  const info = { id, kind: backing.kind, title: backing.title, sourceName,
+  const info = { id, kind: backing.kind, title: backing.title, sourceName, ...textChoice(backing),
     ...(backing.firstBar === undefined ? {} : { firstBar: backing.firstBar }),
     ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
@@ -216,7 +223,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   await publishProject(root, info, document, cubase ? { cubase }
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source, ...notation,
-    source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...imported, ...projection }
+    source: projectSource(info, original), ...imported, ...projection }
 }
 
 function firstPart(instrument) {
@@ -398,6 +405,9 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fault('invalid', 'Expected a Studio command')
   if (request.firstBar !== undefined && (request.op !== 'import' || !isPowerTab(request.name)))
     throw fault('invalid', '첫 마디 길이는 PowerTab 파일을 처음 열 때만 지정할 수 있습니다.')
+  if (request.gpEncoding !== undefined && (request.op !== 'import' || typeof request.name !== 'string' ||
+      !gpBinaryFile(request.name) || !gpTextEncodings.has(request.gpEncoding)))
+    throw fault('invalid', 'GP3·4·5 파일을 열 때 목록에서 문자셋을 고르세요.')
   if (request.op === 'record-diagnostic') {
     if (Object.keys(request).some(key => !['op', 'event', 'outcome', 'reason'].includes(key))) {
       throw fault('invalid', 'Unexpected Studio diagnostic fields')
@@ -486,7 +496,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     { parts, ...storedSheet(sheet), ...storedSounds(trackSounds(projection.tracks)), changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
   return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi, ...storedSheet(sheet),
-    source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...imported, ...projection }
+    source: projectSource(info, original), ...imported, ...projection }
 }
 
 // Waveform summaries of the audio files a Cubase project's clips name. A file

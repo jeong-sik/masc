@@ -1,7 +1,7 @@
 import { basename, extname } from 'node:path'
 import { importDawproject } from './dawproject.mjs'
 import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
-import { isPowerTab, powerTabCopy, scoreExtensions, scoreSource } from './studio-web/score-formats.mjs'
+import { defaultGpEncoding, gpBinaryFile, isPowerTab, powerTabCopy, scoreExtensions, scoreSource } from './studio-web/score-formats.mjs'
 import { scorePerformance } from './score-performance.mjs'
 import { mixPath } from './score-mix.mjs'
 import { decodeExpression, expressionPath } from './score-expression.mjs'
@@ -31,7 +31,7 @@ export async function importedNotation({ kind, sourceName, firstBar }, original,
     ...(firstBar === undefined ? {} : { firstBar }) }
 }
 
-export async function importBacking(name, original, { firstBar } = {}) {
+export async function importBacking(name, original, { firstBar, gpEncoding = defaultGpEncoding } = {}) {
   const extension = extname(name).toLowerCase()
   if (firstBar !== undefined && !isPowerTab(name)) throw new Error('PowerTab에서만 첫 마디 길이를 선택할 수 있습니다.')
   if (extension === '.dawproject') return importDawproject(name, original)
@@ -45,15 +45,15 @@ export async function importBacking(name, original, { firstBar } = {}) {
   }
   if (!scoreExtensions.includes(extension))
     throw new Error('Choose a Guitar Pro, PowerTab 1.7, MusicXML, AlphaTex, Standard MIDI or DAWproject file')
-  const { score, midi, bars, gpBytes, warnings } = await playImportedScore(name, original, { firstBar })
+  const { score, midi, bars, gpBytes, warnings } = await playImportedScore(name, original, { firstBar, gpEncoding })
   return { kind: 'gp', title: score.title || basename(name, extname(name)), bytes: exportMidiSource(midi),
-    trackNames: score.tracks.map(track => track.name), bars,
+    trackNames: score.tracks.map(track => track.name), bars, ...(gpBinaryFile(name) && { gpEncoding }),
     ...(gpBytes ? { gpBytes, warnings, firstBar } : {}) }
 }
 
 // TAB positions in a new MIDI copy must follow the same shifted, repeated
 // attacks and port assignments as the backing generated on import.
-export async function playImportedScore(name, original, { firstBar, ...options } = {}) {
+export async function playImportedScore(name, original, { firstBar, gpEncoding, ...options } = {}) {
   if (isPowerTab(name)) {
     const { engine, score, bytes, warnings } = await powerTab(original, firstBar)
     // The converter already reopened and checked these exact GP bytes.
@@ -66,7 +66,7 @@ export async function playImportedScore(name, original, { firstBar, ...options }
   const { playScore } = await import('./score-midi.mjs')
   const source = ['.xml', '.musicxml', '.mxl'].includes(extension)
     ? await (await import('./musicxml-source.mjs')).musicXmlSource(original)
-    : { bytes: scoreSource(name, original) }
+    : { bytes: scoreSource(name, original, { gpEncoding }) }
   let sound
   if (extension === '.gp' && original[0] === 0x50 && original[1] === 0x4b) {
     const { withScoreFiles } = await import('./score-archive.mjs')

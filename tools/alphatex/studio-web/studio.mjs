@@ -15,9 +15,10 @@ import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
-import { isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { GpBinarySource, gpBinaryFile, isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
 import { choosePowerTabBar } from './powertab-dialog.mjs'
 import { readStudioScore } from './gp-staff-input.mjs'
+import { openGpText } from './gp-text.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
@@ -102,6 +103,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
+        <button data-el="gpTextCopy" aria-haspopup="dialog" hidden>원본 문자셋 바꿔 다시 가져오기</button>
         <button data-el="scoreFromProject" aria-haspopup="dialog" hidden>연주를 악보로 옮기기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
         <button data-el="exportWave" aria-haspopup="dialog" hidden>오디오 내보내기</button>
@@ -221,7 +223,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
+  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport, textImport
   // Only beat copies can travel between projects opened by this Studio.
   // Closing the workspace releases its clipboard without a storage write.
   const gpClipboard = {}
@@ -1399,6 +1401,7 @@ export function mountStudio(host, bridge) {
     write(ui.name, song.title)
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
+    ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)
     ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
     ui.gpEditor.hidden = !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden)
     ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden
@@ -1527,8 +1530,9 @@ export function mountStudio(host, bridge) {
     const file = notationFile(song)
     if (song.kind === 'gp' && file) {
       try {
-        const input = scoreSource(file.name, decode(file.data))
-        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
+        const input = scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding })
+        if (input instanceof GpBinarySource) score = input.read(bridge.notationEngine).score
+        else score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
           : scoreArchive && gpArchive(song)
             ? readStudioScore(bridge.notationEngine, scoreArchive, input, new bridge.notationEngine.Settings())
             : bridge.score(input)
@@ -2063,6 +2067,18 @@ export function mountStudio(host, bridge) {
     if (missed) void catchUp()
   })
   listen(ui.cprImport, pickFile)
+  async function importGpText(name, bytes, previous) {
+    if (!active()) return
+    stop(false)
+    notePlayer.stop()
+    textImport = openGpText(host.firstElementChild, {
+      engine: bridge.notationEngine, signal: fileLifetime.signal, name, bytes, previous,
+      accept: gpEncoding => open({ op: 'import', name, data: bridge.encode(bytes), gpEncoding }, { signal: fileLifetime.signal }),
+    })
+    await textImport.closed
+    textImport = null
+  }
+  listen(ui.gpTextCopy, () => operation(() => importGpText(song.source.name, decode(song.source.data), song.source)))
   ui.file.onchange = () => {
     const file = ui.file.files[0]
     ui.file.value = ''
@@ -2092,6 +2108,7 @@ export function mountStudio(host, bridge) {
         try {
           const bytes = new Uint8Array(await file.arrayBuffer())
           if (!active()) return
+          if (bridge.notationEngine && gpBinaryFile(file.name)) return importGpText(file.name, bytes)
           const command = { op: 'import', name: file.name }
           const powerTab = isPowerTab(file.name)
           if (powerTab) {
@@ -2209,7 +2226,7 @@ export function mountStudio(host, bridge) {
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
       bridge: { ...bridge, arrangements }, zip, clipboard: gpClipboard, project: source ? song : null,
-      bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
+      bytes: scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding }), title: song.title, profile: ui.profile.value,
       position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },
       closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },
@@ -2418,6 +2435,7 @@ export function mountStudio(host, bridge) {
     proposals?.close()
     inputs.destroy()
     waveExport?.destroy()
+    textImport?.destroy()
     tabImport?.destroy()
     bridge.signal.removeEventListener('abort', closeImports)
     closeImports()

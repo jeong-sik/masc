@@ -45,6 +45,25 @@ function setup() {
 const archive = () => new Blob(['zip'], { type: 'application/zip' })
 const result = path => ({ path, outputs: [path + '.gp'], warnings: [] })
 
+it('applies text choices only to selected binary GP files and invalidates a ZIP made with a different choice', async () => {
+  const { get, pick, start, ext } = setup()
+  pick([file('part.GP4'), file('modern.gp')])
+  expect(get('textChoice').hidden).toBe(false)
+  const original = start()
+  expect(original.gpEncoding).toBe('windows-1252')
+  original.resolve({ blob: archive(), results: [result('part'), result('modern')] })
+  await Promise.resolve()
+  expect(get('download').disabled).toBe(false)
+  get('gpEncoding').value = 'euc-kr'
+  get('gpEncoding').dispatchEvent(new Event('change'))
+  expect(get('download').disabled).toBe(true)
+  expect(start().gpEncoding).toBe('euc-kr')
+  get('cancel').click()
+  ext('.gp4').click()
+  expect(get('textChoice').hidden).toBe(true)
+  expect(start().gpEncoding).toBeUndefined()
+})
+
 it('filters a directory by depth, extension and individual file, then passes only the chosen File objects', () => {
   const { host, get, ext, pick, target, start } = setup()
   expect(get('run').disabled).toBe(true)

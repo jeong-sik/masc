@@ -1,4 +1,5 @@
-import { airLabel, clearPicture, connectionMs, follow, paintFrame, programmeClock } from "./frame.mjs";
+import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
+import { paintFrame } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
 
 (() => {
@@ -40,10 +41,11 @@ import { scenePicker } from "./sources.mjs";
     const frame = clock?.at(now);
     if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
     let scene = null;
-    if (frame && !failedPreview) {
+    const { source, mix } = picker.current;
+    if (frame && mix.layers.length && !failedPreview) {
       try {
-        scene = picker.current.select(frame);
-        if (scene) paintFrame(preview, scene.plate, frame, motion.matches);
+        scene = source.select(frame);
+        if (scene) paintFrame(preview, scene, frame, mix, motion.matches, t);
       } catch {
         failedPreview = true;
         scene = null;
@@ -51,7 +53,8 @@ import { scenePicker } from "./sources.mjs";
     }
     if (!scene) clearPicture(preview);
     picker.describe(scene);
-    $("preview-error").hidden = !frame || !!scene;
+    $("empty-layers").hidden = mix.layers.length > 0;
+    $("preview-error").hidden = !frame || !!scene || !mix.layers.length;
     if (previewReady !== !!scene) {
       previewReady = !!scene;
       clip.ready(previewReady);
@@ -63,15 +66,17 @@ import { scenePicker } from "./sources.mjs";
     const frame = clock.at(now);
     let scene;
     try {
-      scene = choice.select(frame);
+      scene = choice.source.select(frame);
       if (!scene) return false;
-      paintFrame(output, scene.plate, frame, motion.matches);
+      paintFrame(output, scene, frame, choice.mix, motion.matches, t);
     } catch {
       return false;
     }
     const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
-    const label = mode + " · " + scene.label;
+    const label = choice.mix.background ? mode + " · " + scene.label : mode + t(" · Background off", " · 배경 끔");
     if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
+    const layers = choice.mix.layers.map(layer => layer.label(t)).join(" · ");
+    if ($("sending-layers").textContent !== layers) $("sending-layers").textContent = layers;
     return true;
   }
 
@@ -118,11 +123,13 @@ import { scenePicker } from "./sources.mjs";
       : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작"),
       !signal && (busy || !previewReady || !window.WebSocket));
     $("idle").hidden = live;
-    $("take").hidden = !live || signal.scene === picker.current;
-    action($("take"), picker.isAutomatic(picker.current)
+    const sameSource = live && signal.scene.source === picker.current.source;
+    $("take").hidden = !live || (sameSource && signal.scene.mix.key === picker.current.mix.key);
+    action($("take"), sameSource ? t("Apply layers →", "레이어 적용 →") : picker.isAutomatic(picker.current)
       ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →"),
       !previewReady);
     $("sending-scene").hidden = !live;
+    $("sending-layers").hidden = !live;
     $("open-screen").hidden = !live;
   }
 

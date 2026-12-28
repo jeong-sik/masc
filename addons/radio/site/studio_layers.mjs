@@ -27,7 +27,11 @@ const captions = Object.freeze({
 function selection(layers) {
   // Edits replace the selection. A publisher retaining the previous value
   // keeps exactly the same layer order until the operator takes the preview.
-  return Object.freeze({ layers: Object.freeze(layers), key: layers.map(l => l.id).join(",") });
+  return Object.freeze({
+    layers: Object.freeze(layers),
+    background: layers.includes(background),
+    key: layers.map(layer => layer.id).join(","),
+  });
 }
 
 export const defaults = selection([background, logo, captions]);

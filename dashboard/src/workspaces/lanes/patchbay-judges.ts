@@ -127,7 +127,7 @@ export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
     const row = rows.current.get(id)
     if (!details.current || !row) return
     details.current.open = true
-    const target = row.querySelector<HTMLElement>(control) ?? row
+    const target = row.querySelector<HTMLElement>(control === 'textarea' ? 'textarea, .pb-judge-text' : 'select') ?? row
     target.focus()
     target.scrollIntoView({ block: 'nearest' })
   }
@@ -184,7 +184,7 @@ export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
                 </div>
                 ${editable
                   ? judgeInstructions(judge, change)
-                  : html`<p className="pb-judge-text">${judge.instructions}</p>`}
+                  : html`<p className="pb-judge-text" tabIndex=${-1}>${judge.instructions}</p>`}
               </div>
             `
           })}

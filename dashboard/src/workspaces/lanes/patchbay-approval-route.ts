@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
   humanFilterLabel, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
@@ -16,6 +17,7 @@ import {
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
+import { ShellPart } from '../../shell/shell-part'
 import type { GateJudgeLane } from '../../types/gate'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, SETTINGS_READS } from '../settings/runtime-settings'
@@ -135,6 +137,32 @@ function gateLabel(route: Route, available: boolean) {
 // the Judge and share the Settings screen's refresh and session boundaries.
 const READING_KEY = 'approval.judge_reads_instructions_and_results'
 const EFFECT_PROMPT = 'judge.effect'
+const preview = createPreloadableLazy(async () => (await import('../runtime/prompts-tab')).SavedPromptPreview)
+
+// Opening the rack or looking at a verdict must not fetch the prompt catalog.
+function JudgeTemplate({ href }: { readonly href: string }) {
+  const [shown, show] = useState(false)
+  const id = useId()
+  return html`
+    <div className="pb-template-control">
+      <h4>공용 판정 지시문</h4>
+      <p>이 지시문은 같은 Judge를 쓰는 모든 패치에 적용됩니다.</p>
+      <div className="pb-route-links">
+        <button type="button" className="pb-btn" aria-expanded=${shown} aria-controls=${id}
+          onClick=${() => show(!shown)}>${shown ? '본문 닫기' : '본문 보기'}</button>
+        <a href=${href}>${EFFECT_PROMPT} 열기</a>
+      </div>
+    </div>
+    <div id=${id} className="pb-route-template" hidden=${!shown}>
+      ${shown && html`
+        <p>저장된 템플릿입니다. 서버가 호출마다 요청자와 목적지 등으로 빈칸을 채웁니다.</p>
+        <${ShellPart} name="판정 프롬프트" onFail=${() => show(false)}>
+          <${preview.Component} promptKey=${EFFECT_PROMPT} />
+        <//>
+      `}
+    </div>
+  `
+}
 
 function JudgeInputs() {
   const epoch = sessionEpoch.value
@@ -305,11 +333,7 @@ export function PatchbayApprovalRoute(props: Props) {
                 </div>
                 <${JudgeInputs} />
               `}
-              <div>
-                <h4>공용 판정 지시문</h4>
-                <p>이 지시문은 같은 Judge를 쓰는 모든 패치에 적용됩니다.</p>
-                <a href=${promptLink}>${EFFECT_PROMPT} 열기</a>
-              </div>
+              <${JudgeTemplate} href=${promptLink} />
             </div>
           `}
           ${viewing !== 'rules' && (judge || route.kind === 'manual') && lastReview(route.recent, keepers, props.isAdmin, refreshing)}

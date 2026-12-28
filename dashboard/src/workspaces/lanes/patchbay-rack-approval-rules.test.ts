@@ -183,9 +183,13 @@ describe('outside_text removal on the rack', () => {
 
   it('allows a failed read to recover, with only member destinations and no account slots for a member', async () => {
     const settings = vi.spyOn(runtimeSettings, 'loadRuntimeSettings').mockResolvedValue({ kind: 'absent' })
+    const recent = { partial: false, byKeeper: new Map<string, ScopedDecision>([
+      [rule.keeper, { tool: 'member-post', source: 'auto_judge', decision: 'reject', resolvedAt: 1_800_000_000,
+        evidence: { slot: 'private-slot', reason: 'operator-only reason' } }],
+    ]) }
     const approvalRoute = vi.fn<ReadRoute>()
       .mockResolvedValueOnce(err({ kind: 'network', status: null, code: null, message: 'offline', retryable: true }))
-      .mockResolvedValue(ok({ mode: 'auto_judge', lane, recent: null }))
+      .mockResolvedValue(ok({ mode: 'auto_judge', lane, recent }))
     const transport = { ...makeMockTransport([]), approvalRoute }
     await mountRack(withRules([rule]), { transport, isAdmin: false, canWrite: false })
     const panel = await openRoute(/승인 Gate/)
@@ -198,6 +202,9 @@ describe('outside_text removal on the rack', () => {
     await openRoute(/공용 Judge/)
     expect(approvalRoute.mock.calls[1]![1]).toBe(false)
     expect(settings).not.toHaveBeenCalled()
+    expect(panel.getByText('member-post')).toBeDefined()
+    expect(panel.queryByText('private-slot')).toBeNull()
+    expect(panel.queryByText('operator-only reason')).toBeNull()
     expect(panel.queryByRole('list')).toBeNull()
     expect(panel.queryByRole('link', { name: '모델 설정' })).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()
@@ -230,6 +237,8 @@ describe('outside_text removal on the rack', () => {
     expect(local.queryByRole('button', { name: /first/ })).toBeNull()
     await click(local.getByRole('button', { name: /패치 Judge.*review/ }))
     expect(q('pb-judges')!.querySelector('details')?.open).toBe(true)
+    await click(local.getByRole('button', { name: /전용 지시문/ }))
+    expect(document.activeElement).toBe(within(q('pb-judges')!).getByText(bound.instructions))
     expect(transport.savePatch).not.toHaveBeenCalled()
     await startEditing(container)
     await click(local.getByRole('button', { name: /b-1/ }))

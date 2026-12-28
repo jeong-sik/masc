@@ -69,7 +69,7 @@ interface Props {
   readonly refreshToken?: number
   readonly onShowRules?: () => void
   readonly editsRules?: boolean
-  readonly replyAction?: (cable: PatchbayCable) => (() => void) | undefined
+  readonly replyAction?: (cable: PatchbayCable) => { readonly draft: boolean; readonly open: () => void } | undefined
   readonly routeRef?: Ref<HTMLElement>
 }
 
@@ -332,10 +332,12 @@ export function PatchbayApprovalRoute(props: Props) {
               <div className="pb-route-history">
                 <h4>별도 경로 · 채널 답변 → 채널로 답장</h4>
                 ${replies.map(({ keeper, cable }) => {
-                  const open = props.replyAction?.(cable)
+                  const reply = props.replyAction?.(cable)
                   return html`<div key=${cable.id} className="pb-route-reply">
                     <p>${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}</p>
-                    ${open && html`<button type="button" className="pb-btn" onClick=${open}>이 답장 케이블 보기</button>`}
+                    ${reply && html`<button type="button" className="pb-btn" onClick=${reply.open}>
+                      ${reply.draft ? '초안의 답장 케이블 보기' : '이 답장 케이블 보기'}
+                    </button>`}
                   </div>`
                 })}
                 <p>이 케이블은 턴의 마지막 답장을 보냅니다. 위 규칙은 도구를 호출할 때 적용됩니다.</p>

@@ -69,6 +69,7 @@ import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
+  cableSignature,
   describeCableFlow,
   extractJackModuleKey,
   filterPatchByGoal,
@@ -80,6 +81,7 @@ import {
   type PanelMemberKind,
   type PatchbayAddonPort,
   type PatchbayCable,
+  type FlowSummaryChip,
   type PatchbayGroup,
   type PatchbayJudge,
   type PatchbayPatch,
@@ -588,7 +590,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     startNew: moves.startNew,
     closePopover: menu.close,
     onRefused: setNotice,
-    onConnected: (patchId) => { if (guiding) setGuideAt(sceneOf(patchId)) },
+    onConnected: (patchId) => {
+      if (guiding) setGuideAt(sceneOf(patchId))
+      if (tracing) setTraceAt(null)
+    },
   })
   const wizard = useWizardWiring({
     rack: {
@@ -694,14 +699,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
     else inspectorFocus.current = id
     selectCable(id)
   }
-  const showReply = (saved: PatchbayCable) => visibleCables.some(cable =>
-    cable.id === saved.id && cable.fromJack === saved.fromJack && cable.toJack === saved.toJack)
-    ? () => {
+  const showReply = (saved: PatchbayCable) => {
+    const cable = visibleCables.find(candidate =>
+      candidate.id === saved.id && candidate.fromJack === saved.fromJack && candidate.toJack === saved.toJack)
+    if (!cable) return undefined
+    return {
+      draft: cableSignature(cable) !== cableSignature(saved),
+      open: () => {
         closeGuide()
         setTraceAt(null)
         showCableInspector(saved.id)
-      }
-    : undefined
+      },
+    }
+  }
   const naming = namingSteps({
     forms, draft, takenPatchIds, edit, putAwayBars: exits.putAwayBars, onRefused: setNotice,
   })
@@ -925,6 +935,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [tracing, wiring.savedCables, visibleCables, groupNameById, utilById])
   const outsideTrace = tracing && selectedCableId !== null && !traceChoices.some(cable => cable.id === selectedCableId)
   const selected = outsideTrace ? null : highlight.selectedCable
+  // An explicit selection of a draft wire opens its editor. A scope change by
+  // itself only closes the now-hidden record and cancels the read.
+  const leaveTraceFor = (id: string) => {
+    if (tracing && !traceChoices.some(cable => cable.id === id)) setTraceAt(null)
+  }
+  const toggleRackCable = (id: string) => {
+    leaveTraceFor(id)
+    menu.close()
+    focus.disarm()
+    focus.toggleCable(id)
+  }
   const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
   useLayoutEffect(() => {
     if (outsideTrace) {
@@ -1178,6 +1199,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
         status=${statusInput}
         nowSec=${nowSec}
         focus=${focus}
+        onPinFlow=${(flow: FlowSummaryChip) => {
+          leaveTraceFor(flow.primaryCableId)
+          focus.pinFlow(flow.id, flow.primaryCableId)
+        }}
         showsAll=${showAllFlows}
         onShowAll=${setShowAllFlows}
         record=${inspectedCable !== null ? formatCableRecordKo(inspectedCable, nowSec) : null}
@@ -1386,10 +1411,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   setNotice(null)
                   pushShellToast(`${what}. 저장 버튼으로 반영할 수 있습니다.`, 'success')
                 }}
-                onSelectCable=${(id: string) => {
-                  menu.close()
-                  focus.toggleCable(id)
-                }}
+                onSelectCable=${toggleRackCable}
               />
             `}
             ${rackView === 'diagram' && html`
@@ -1460,11 +1482,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   selectedCableId,
                   groups,
                 })}
-                onSelectCable=${(id: string) => {
-                  menu.close()
-                  focus.disarm()
-                  focus.toggleCable(id)
-                }}
+                onSelectCable=${toggleRackCable}
                 onHoverCable=${focus.setHoveredCableId}
               />
             </div>
@@ -1522,6 +1540,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   cables: visibleCables,
                   state: dirty || preset !== null ? 'draft' : draft.enabled ? 'enabled' : 'off',
                   inspect: (id: string) => {
+                    leaveTraceFor(id)
                     if (rackView === 'diagram') showRackView('shelf')
                     dropCable()
                     selectCable(id)

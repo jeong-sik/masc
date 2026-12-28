@@ -18,12 +18,14 @@ import { keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
   blankRackSnapshot,
+  connectByDrag,
   container,
   makeMockTransport,
   mountListening,
   mountRack,
   patchbayChanged,
   setUpRack,
+  startEditing,
 } from './patchbay-rack.test-fixture'
 import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
@@ -54,6 +56,22 @@ describe('the signals of a saved cable', () => {
     await act(async () => { fireEvent.click(rack.getByTestId(`pb-goal-chip-${outsideGoal}`)) })
     expect(read.mock.calls[1]![5]?.aborted).toBe(true)
     expect(rack.queryByTestId('pb-cable-passages')).toBeNull()
+  })
+
+  it('opens the new draft cable for editing if a wire is connected while tracing', async () => {
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>(() => new Promise(() => {}))
+    const snapshot = makeFixtureSnapshot()
+    await mountRack(snapshot, { transport: { ...makeMockTransport([]), cablePassages: read } })
+    const rack = within(container)
+    const trace = rack.getByRole('button', { name: '신호 추적' })
+    await act(async () => { fireEvent.click(trace) })
+    const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
+    await act(async () => { fireEvent.change(picker, { target: { value: snapshot.patches[0]!.cables[0]!.id } }) })
+    await startEditing(container)
+    await connectByDrag()
+    expect(read.mock.calls[0]![5]?.aborted).toBe(true)
+    expect(trace.getAttribute('aria-expanded')).toBe('false')
+    expect(within(rack.getByTestId('patchbay-cable-strip')).getByTestId('pb-cable-gate-kind')).toHaveProperty('disabled', false)
   })
 
   it('lights a cable from the turn that took its row until a read says the turn ended', async () => {

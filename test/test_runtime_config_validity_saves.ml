@@ -176,10 +176,11 @@ let test_runtime_toml_parses_optional_media_table () =
     exercises the public getter surface after [init_default] to ensure the
     atomic reads return consistent, repeatable values. *)
 let test_runtime_atomic_getters_are_consistent_after_init () =
-  let path = Filename.concat (repo_root ()) "config/runtime.toml" in
-  match Runtime.init_default ~config_path:path with
-  | Error msg -> failf "repo runtime.toml should init: %s" msg
-  | Ok () ->
+  (* The file shipped to new workspaces has no default to publish. *)
+  with_temp_runtime_toml (scoped_context_config ~http:true ()) (fun path ->
+    with_config_runtimes ~label:"configured workspace" path @@ fun _ ->
+    check bool "the configured runtime keeps its parsed source" true
+      (Option.is_some (Runtime.source_config ()));
     let default1 = Runtime.get_default_runtime () in
     let default2 = Runtime.get_default_runtime () in
     check
@@ -194,7 +195,7 @@ let test_runtime_atomic_getters_are_consistent_after_init () =
       true
       (match Runtime.get_default_runtime () with
        | Some rt -> Option.is_some (Runtime.get_runtime_by_id rt.id)
-       | None -> false)
+       | None -> false))
 
 (* [edit_config_text] exists so a caller does not have to load runtime.toml
    itself: loading outside the lock and then committing loses any write that

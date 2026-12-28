@@ -26,6 +26,12 @@ SPOKEN = """s.kind='voice' AND s.status='finished' AND s.start_seq>0 AND s.start
 # The start survives a catalogue edit. Only matching credits identify a current recording.
 PLAYED_TRACK = "s.kind='track' AND s.status IN ('playing','finished') AND s.start_seq>0 AND s.started_at IS NOT NULL"
 MATCHING_TRACK = "LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title"
+LINKS = "LEFT JOIN recording_links l ON l.track_id=t.id"
+# A listener may see the cover for the same recording on another service.
+LINKED_VIDEO = """CASE WHEN t.source='youtube' THEN t.id ELSE
+        (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
+         WHERE o.recording_key=l.recording_key AND y.source='youtube')
+    END"""
 # A station interlude has its own title but no catalogue credit.
 AIRING = f"LEFT JOIN track_air_credits c ON c.segment_id=s.id {MATCHING_TRACK}"
 CREDIT = "COALESCE(c.title, s.title) AS song_title, c.artist AS performer, t.id AS recording_id"
@@ -58,13 +64,13 @@ def airings(path: Path, channel: str, since: float) -> list[dict]:
         )]
 
 
-def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
+def lines(path: Path, channel: str, programme: str, since: float, covers: dict[str, str]) -> list[dict]:
     """One airing in the order it aired: speech to play, and the songs between."""
     with archive(path) as db:
         rows = db.execute(
             f"""SELECT s.id, s.kind, s.speaker_name, s.is_panel, s.text, {CREDIT}, s.started_at,
-                       s.ends_at - s.started_at AS duration
-                  FROM segments s {AIRING}
+                       s.ends_at - s.started_at AS duration, {LINKED_VIDEO} AS video
+                  FROM segments s {AIRING} {LINKS}
                  WHERE s.channel=:channel AND s.programme_key=:programme AND s.started_at >= :since
                    AND (({PLAYED_TRACK}) OR ({SPOKEN}))
                  ORDER BY s.start_seq""",
@@ -75,13 +81,17 @@ def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
         tracks = [row["recording_id"] for row in rows if row["recording_id"]]
         songs = {track["id"]: public_track({**track, "video": None}) for track in db.execute(
             "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(tracks),))}
-    return [{
-        "id": row["id"], "kind": row["kind"], "title": row["song_title"],
-        "started_at": row["started_at"], "duration": row["duration"],
-        **({"speaker": row["speaker_name"], "is_panel": bool(row["is_panel"]), "text": row["text"],
-            "audio_url": f"/replays/voice/{row['id']}.mp3"} if row["kind"] == "voice"
-           else {"performer": row["performer"], "track": songs.get(row["recording_id"])}),
-    } for row in rows]
+    def item(row: sqlite3.Row) -> dict:
+        entry = {"id": row["id"], "kind": row["kind"], "title": row["song_title"],
+                 "started_at": row["started_at"], "duration": row["duration"]}
+        if row["kind"] == "voice":
+            return {**entry, "speaker": row["speaker_name"], "is_panel": bool(row["is_panel"]),
+                    "text": row["text"], "audio_url": f"/replays/voice/{row['id']}.mp3"}
+        cover = covers.get(row["video"])
+        return {**entry, "performer": row["performer"], "track": songs.get(row["recording_id"]),
+                **({"cover": cover} if cover else {})}
+
+    return [item(row) for row in rows]
 
 
 def recording(db: sqlite3.Connection, segment: str, since: float) -> tuple[str, str] | None:

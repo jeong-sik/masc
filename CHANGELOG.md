@@ -1,5 +1,175 @@
 ## [Unreleased]
 
+## [0.93.1] - 2026-12-28
+
+### Upgrade notes
+
+- Answer approvals that are waiting before you upgrade. After the upgrade, a Keeper that answers through Codex, Kimi Code, Mistral Vibe, Grok Build, Antigravity or Muse Code starts one new conversation, because their tool descriptions changed since 0.93.0; Claude Code is the exception. A request that was waiting for approval does not resume in the old conversation. Your answer goes to the Keeper's next turn.
+- Back up the workspace before you upgrade, and know the way back is limited: a post written with named recipients on 0.93.1 carries a field that 0.93.0 rejects outright, so after such a post a 0.93.0 server can no longer append new posts or clean up expired ones. Rolling back from the backup loses every post written after it.
+
+- Replace a 0.93.0 installation with 0.93.1 as a whole. The Linux guest shims shipped with 0.93.0 (arm64 and amd64) declare a `modified` source identity, so a 0.93.0 microVM server refuses to run them in guests. (An SSH endpoint's shim only draws a `remote_shim_outdated` warning and still runs; replace it with the 0.93.1 shim all the same.) Install the 0.93.1 server, its shim and the terminal client together, refresh any open dashboard tabs, and do not mix a server and a shim from different releases. (#64434)
+
+- `POST /api/v1/prompts` is gone. A program that saves shared prompts itself sends `Mutation.savePromptOverride` or `Mutation.deletePromptOverride`, with the `revision` it read. What an operator saved for a prompt is one object in GraphQL now, `PromptItem.override`. A terminal client of 0.93.0 or earlier cannot read the prompts of a 0.93.1 server: install both. `docs/guides/upgrade-after-0.93.ko.md` has the details.
+- GraphQL `Query.verificationRuns` is gone. Each Task has its own `verificationRuns(first, after)`, newest first. `producer`, `authorityKind`, `startedAt`, `elapsedSeconds`, `tools` and the `stage` of a review that could not start are gone from a run; an administrator reads them from `laneRun(runId:)`. `docs/guides/upgrade-after-0.93.ko.md` has the details.
+- `PUT /api/v1/wiki/:slug` is gone. A program that saves wiki pages itself sends `Mutation.saveWikiPage`, whose answers lost four fields that said nothing more. `Query.wikiPage` answers `null` for a page that is not there, where it answered with an error. A terminal client of 0.93.0 or earlier cannot save a wiki page on a 0.93.1 server: install both. `docs/guides/upgrade-after-0.93.ko.md` has the details.
+- 한글 문서 내보내기를 쓰는 서버에서는 MASC를 갱신한 뒤 `masc document-renderer-setup`을 실행해 Docker 변환 이미지를 다시 만듭니다. 이미 내려받은 파일은 바뀌지 않습니다.
+- GraphQL `Query.worldMemory` no longer says the same thing twice: `conflicts`, `proposals`, `indexCount` and four fields of `digest` are gone. Memories that contradict each other are the `edges` whose `kind` is `CONTRADICTS`, and `supportingKeepers` names who proposed one. A terminal client of 0.93.0 or earlier cannot read the shared memory of a 0.93.1 server: install both. `docs/guides/upgrade-after-0.93.ko.md` has the details.
+- `GET /api/v1/memory/diff` and GraphQL `Query.memoryDiff` are gone. Ask `Query.worldMemoryDiff` for what changed in the shared memory and `Query.keeperMemoryDiff` for one Keeper. `docs/guides/upgrade-after-0.93.ko.md` has the details. A terminal client of 0.93.0 or earlier cannot read these changes from a 0.93.1 server: install both.
+
+### Added
+
+- 게시판 검색에서 찾은 댓글을 `masc_board_post_get`에 `post_id`와 `comment_id`로 다시 열 수 있습니다. 앞선 댓글이 만료돼도 같은 댓글을 읽습니다. 찾던 댓글이 사라졌다면 오류로 알려 줍니다.
+- `masc_board_search`에 `scope`를 지정하면 글과 댓글에 같은 말이 있어도 댓글만 찾거나 글만 찾을 수 있습니다. `comments`는 댓글만, `posts`는 글만 찾습니다. 생략하면 글을 먼저 찾고 일치하는 글이 없을 때만 댓글을 찾습니다.
+- 운영자가 Theme Studio를 등록해 모델과 주기를 고르면 테마 선택창에 새 팔레트가 쌓입니다. 미리 본 뒤 직접 고른 팔레트만 현재 브라우저에 저장하고 적용합니다.
+- Design Studio에서 시안의 펼침, 선택과 화면 이동을 기록하고 다시 볼 수 있어요. 멈춘 단계에 의견을 적고 이전 판을 열거나 JSON으로 주고받을 수 있어요. 같은 디자인에 들어올 수 있는 Keeper도 기록을 읽고 고칠 수 있어요.
+- 디자인 보드에서 시안의 요소나 상위 그룹에 화면 코드와 동작 코드 주소를 연결할 수 있어요.
+  해당 시안을 읽는 Keeper에게도 표시하고, 수정 요청과 내보낸 판에는 주소를 넣지 않아요.
+- 디자인 보드의 내력에서 발행한 판에 담긴 React 코드, CSS, 토큰 등을 골라 읽고 파일 하나만 받을 수 있어요.
+- [공동 편집한 초안을 HWPX로 내보내면](docs/guides/draft-hwpx-export.ko.md) 제목, 본문, 표와 그림 설명의 굵은 글씨, 기울임과 웹 링크가 남습니다. (#64303)
+- Firecracker Keepers can select `network_mode = "policy"` at creation or in settings. An authenticated CONNECT proxy over vsock checks the Keeper's allowlist on each request. The guest has only loopback. Upgrade the server, dashboard and terminal together. Both editors need the server's `policy_backends` list to offer network choices.
+- In `inherit` mode, another Keeper using the same Firecracker store must release its TAP before a guest can take it over.
+- Patchbay shows which saved rules can send tool calls to the shared
+  approval judge. Open the dotted path to inspect the rules and jump
+  to the approval method or the exact prompt, including on a phone.
+  The path identifies the latest decision found for each Keeper.
+  Administrators can also see model order and open the shared run history.
+- 대시보드에서 개인 Keeper를 만들 때 실행 방식을 고를 수 있습니다. 기본은 ‘부를 때만’입니다. ‘스스로 시작’을 고르면 모델을 연결한 뒤 내 구독으로 정기적으로 일합니다.
+- The OCaml radio store can queue a recording of an approved script with its song, listener request and author notice in one transaction. A first question starts a conversation. Follow-ups and answers keep its id.
+- The OCaml radio reader can record the exact approved revision. It checks the speaker, words, voice and programme again after synthesis and only treats the immediately preceding guest in the same conversation as a pickup.
+- The OCaml voice library can now record an approved line against the speaker's current voice settings. It measures complete MP3 frames and lets the queue check that the same recording and voice settings are still in place.
+- The OCaml radio store can accept a revision from the author of a returned script. The new copy and editorial invitation go together. A reselection needs new words and a new reason, and the author cannot replace or drop a listener's song.
+- 라디오 방송국 콘솔에서 자동 연출을 켜면 곡과 대화에 맞춰 장면이 바뀝니다. 별도 방송 화면은 콘솔을 닫아도 선택한 채널을 무음으로 보여 줍니다.
+- The OCaml background researcher can collect a recording’s credits, work, performer and artwork independently, keeping completed answers while a busy service is retried.
+- 라디오 콘솔에서 배경·로고·자막·빛 물결을 따로 켜고 끌 수 있습니다. 미리보기에서 조합을 확인한 뒤 송출에 적용합니다. 별도 방송 화면은 열 때 고른 조합을 유지합니다.
+- The OCaml radio library can use the station's private Apple Music and Spotify files and its installed metadata reader for catalogue searches. An unreadable login disables that service for the request.
+- The OCaml radio store can check where a guest answer fits in the actual running order. It protects a listener's song that would otherwise have finished before handover and checks the guest's bookings on other channels.
+- The OCaml radio store can admit a presenter's immediate recording or standalone track in one transaction. It keeps the guest's invitation and any listener request with the correct audio, and rolls everything back when the running order no longer fits.
+- The OCaml radio store checks a guest's invitation and consent before filing a private answer draft, declining a question or authorizing a live reading. A repeated submission can recover its own draft without inviting the editor twice.
+- The OCaml radio listener API can show the original credits of a song, a complete presenter introduction, earlier plays and retained artwork, even when the catalogue has since changed.
+- 라디오의 내 신청함에서 이 브라우저로 보낸 신청이 언제 방송됐는지 확인합니다. 진행자가 답한 구간이 공개돼 있으면 그 대목만 다시 듣고 생방송으로 돌아갈 수 있습니다.
+- The OCaml radio store can send the guest a private invitation before airtime, carry the same invitation into the broadcast and notify the presenter of the guest's decision. The running worker has not switched over.
+- The OCaml radio store can close pending questions and retract guest answers. The presenter cannot remove an accepted answer. An authorized withdrawal clears its words and recording reference while preserving completed airtime.
+- The OCaml radio store can check an approved recording in the running order after linking a guest answer to its question. If it needs to wait, the approval survives and the provisional queue, requests and notices roll back together. A recording that cannot fit even now is withdrawn.
+- The OCaml radio store can file presenter copy with the current programme's editor. Reconnecting presenters can recover a pending story receipt even if their private observation changed. A previously returned introduction keeps its place for revision. The first invitation of a new or revised draft follows the station's unread recovery setting.
+- The OCaml radio library sends public song metadata requests without station logins. A form or caller-provided header stops the request before it reaches the network.
+- The OCaml radio search library can read MusicBrainz credits by recording number, withhold disputed identifications and omit incomplete album lists.
+- The OCaml radio store can check a recorded line against the remaining airtime. A busy queue can delay a recording without revoking the approval, and an answer cannot displace a listener's song that would have finished in time.
+- The OCaml radio store can resume recording approved scripts after a restart. It admits one attempt per revision and a fresh editorial decision cancels the old delay. The running station still uses its existing recorder.
+- The OCaml radio store now provides two functions for the script desk. One checks whether an invited editor may read the same guest reply still shared and queued on the current programme. The other reads previously aired exchanges by their recorded references. The running worker does not call them yet.
+- The OCaml radio store can withdraw an open script or reissue its review at the author's request. The change and any invitation for the next speaker commit together. The running worker does not yet use these handlers.
+- The OCaml radio library can check a script's recording against the catalogue and its cited passage against the assigned presenter's current programme brief. The brief page and script use the same rights and reference checks.
+- The OCaml radio store can now accept a decision from an invited editor on the current script revision. A rewrite goes back to the author and an approval waits for a recording. The running station still uses its existing worker.
+- The OCaml radio search library can assemble attributed song and artist notes from Wikidata links, show which sections were shortened or omitted and require a credit before saving a portrait.
+- The OCaml radio store can resolve a presenter's introduction or track request against the current programme. It checks explicit guest choices and consent, expands catalogue titles once, and checks the selected recording and preceding song again before accepting recorded speech.
+- The OCaml radio receiver library can list and replay retained speech in broadcast order, mark the songs between turns and stop serving a recording after it is withdrawn.
+- MASC 라디오에서 방송국 콘솔을 열어 현재 방송을 배경 영상과 자막으로 보여 줍니다. 미리보기를 10초 무음 영상으로 저장하거나 같은 기기의 다른 브라우저에 실시간으로 송출할 수 있습니다.
+- The OCaml radio store tracks unopened editor invitations for the life of a station connection. A new controller can replace a confirmed invitation once, after the store rechecks the draft, receipt and editor queue. The running worker does not yet use this option.
+- 터미널에서 개인 Keeper를 만들 때 이름과 지시문 다음에 실행 방식을 고릅니다. 기본은 ‘부를 때만’입니다. `←`는 ‘부를 때만’, `→`는 ‘스스로 시작’을 고릅니다. ‘스스로 시작’은 모델 연결 뒤 내 구독을 씁니다.
+- After leaving feedback on a proposed pair, administrators can edit it and request fresh proposals from a compatible worker. The workshop shows the planning cost before sending anything. Reopening the original pair stays free.
+
+### Changed
+
+- The verifier runs of a Task on the dashboard come from the server five at a time, with their count. The dashboard no longer reads the runs of every Task to show those of one.
+- 대시보드를 닫아도 이 브라우저에 저장한 언어로 질문과 승인 안내를 받습니다. 질문 원문과 도구 이름은 그대로 둡니다. 긴 메시지에서 번역에 필요한 정보를 더 넣을 자리가 없으면 서버 안내를 그대로 표시합니다.
+- Replaced repeated per-message platform headers in grouped Connector Timeline chat conversations (Discord, Slack, Telegram, iMessage) with a 3-tier hierarchical card: a single platform/channel/thread header, consecutive same-speaker bursts with compact avatars and Keeper reply/delivery badges, and chronological message reading order (oldest at top, newest at bottom) when expanded.
+- Unified status pill visuals and tones across connector scan lists (`목록`), tables (`표`), Atlassian cards, and timeline status breakdowns, distinguishing unmerged closed pull requests (`closed`) from completed items (`done`).
+- Extended the double-framed scan card surface to Keeper Chat results, added cross-repository/project scope badges when multi-project items share a scan list, preserved keyboard focus when expanding paginated scan rows, and aligned the Feed `이어지는 일` side pane with the framed card style.
+- Connector Timeline and Keeper Chat multi-item issue and pull request results (Jira, GitHub, Linear, Zendesk) now default to a 1-line scan list (`목록`) inside a double-framed card with monospace keys, type icons, clickable status filter pills, opt-in portraits, inline detail accordions, and aligned Feed subject rows.
+- Patchbay shows the shared Gate, Judge and prompt as connected nodes.
+  Inspect the rules or the latest decision and open a preview of the
+  saved prompt without leaving the rack. Administrators can compare
+  the model that made a decision with the current model order and see
+  which inputs the judge receives. A patch's own tool cable opens its
+  assigned judge and instructions separately.
+- Presets have a settings page of their own, **Saved models & instructions (presets)**, at `#/settings/presets`. They hold the models of every Keeper and internal job, so the Models screen links there. Before, they were a second view of **Shared prompts**.
+- The OCaml radio receiver shares its current listeners with the hourly sampler and the operator report. A listening update is published after its hours commit. Turning off counting while a request is in flight prevents that request from adding a listener.
+- The Slack app template lets operators choose extra access for each Keeper.
+  Private channel and group DM history start off. The dashboard lists optional
+  features separately from missing required scopes. At startup the gateway
+  requests only the channel and user group lists the bot token can read.
+  Existing Slack installations keep their permissions.
+- Dashboard: the list of how each Keeper's memory job stands has the name the Models screen gives the job, says each state in words, and starts with the Keepers that wait for a person. It offers only the acts the server would do now; it used to offer to resume every Keeper, healthy ones too. It has a screen of its own at `#/knowledge/memory?section=writers`, and the shared memory says when the job fails for a Keeper.
+- Dashboard: a Keeper's Memory tab offers the same acts as that list, and only those the server would take now. It asked for the hash of the memory digest where the server wants the hash of the memory file. The form in the debug panel is gone, and a link to the list takes its place.
+- A Goal you confirm leaves the bell, the approval strip, Pulse and the Inbox at once. The numbers used to wait for another request, and the dashboard asks for the waiting Goals once now, where the Shell and the Inbox each asked for every Goal.
+- The dashboard and the terminal client list what changed in memory in the order in which it happened. The terminal client shows the text of every change, and names the reason when a Keeper's history is not whole.
+
+### Fixed
+
+- Release builds now check that every server and Linux guest shim in the assembled distribution embeds the same clean release-commit identity before upload. The 0.93.0 Linux shims carried a `modified` identity because the runtime probe was collected inside the checkout; the probe now lives outside it. (#64434)
+
+- Saving a shared prompt no longer replaces what somebody else saved after you had opened it. Nothing is written, and the dashboard shows the text that is there now beside yours before you save again. The terminal client keeps the form open with what you typed and says that the prompt has changed.
+- A wiki text that the server did not save is no longer lost in the terminal client. The form stays open with it, and a text written in `$EDITOR` opens again with Ctrl+E, beside the page when that has changed meanwhile.
+- A wiki page that was removed while you edited it is made again by the next save, in the dashboard and in the terminal client's form. Until now every save of it was refused.
+- 도구 승인 결과를 알리는 메시지가 다음 요청의 거절 버튼과 받은편지함 이동 버튼을 가리지 않습니다.
+- 터미널 게시판에서 댓글 전송에 실패하면 초안을 보관하고 보고 있던 글을 다시 읽습니다. 닫힌 글에서 Enter를 누르면 글이 다시 열렸는지만 확인합니다. 글이 열려도 직접 전송할 때까지 댓글을 보내지 않습니다.
+- 대시보드에서 수신자를 지정한 글을 보내고 다른 화면으로 이동해도 같은 탭에서 게시판으로 돌아와 전송 결과를 확인할 수 있습니다. 새로고침하거나 탭을 닫으면 확인 목록이 사라집니다.
+- 게시판 글 파일을 온전히 읽지 못하면 검색에서 오류를 알립니다. 댓글 파일만 읽을 수 없으면 글 검색은 계속할 수 있습니다.
+- `masc_board_search`에서 댓글을 많이 찾아도 뒤쪽 결과를 다시 열 수 있습니다. 요약이 응답 한도를 넘으면 글 번호와 댓글 번호, 댓글 위치를 남깁니다.
+- Discord 답장 미리보기에서 공백 뒤에 결합 부호가 붙으면 한 묶음으로 표시합니다. 여러 번에 나눠 받은 답장에도 같은 기준을 적용합니다.
+- Kept keyboard focus rings inset inside Feed `.cf-subjects` cards (`overflow: hidden`), wrapped subject references onto a second readable line on mobile so narrow phones do not crush IDs beside labels and counts, made the card expand button fill its row, and aligned the mobile `이어지는 일` expand button with its card margin.
+- Keeper Chat now shows the full repository name in mixed issue lists on narrow screens. Collapsing a list brings the focused button back into view.
+- On narrow screens, tapping an issue title opens the issue even near the status filter. Tapping the filter still narrows the list.
+- WebKit에서 테마 선택창의 너비가 바뀌면 그림 목록도 바로 새 높이에 맞춰집니다. 팔레트 색을 고칠 때 입력란이 뒤늦게 밀리지 않습니다.
+- 디자인 시안이 화면 밖에 있을 때도 왼쪽 위 모서리를 가리지 않도록 그림자를 바꿨습니다. 다른 화면으로 이동하는 동안에는 알림 조회를 보류하고, 휴대폰에서 Lanes 목록을 볼 때는 그림 크기를 재지 않습니다.
+- 데스크톱과 휴대폰에서 MIDI 악보의 폭이 바뀌면 첫 마디나 직접 옮긴 위치를 유지합니다.
+- 유리 테마에서 다른 화면으로 이동하면 왼쪽 메뉴의 선택 표시가 가운데에서 양쪽으로 펼쳐집니다.
+- 팔레트를 넘겨 보는 동안 새 제안이 와도 선택창의 목록 폭을 유지합니다.
+- 음량을 고친 뒤 ZIP 만들기를 바로 누르면 버튼을 다시 그리지 않고 입력한 값으로 저장합니다.
+- Discord에서 긴 Keeper 답장을 나눌 때 한글 자모와 이모지가 두 메시지에 갈라지지 않게 했습니다. 미리보기와 파일 설명도 글자 중간에서 자르지 않습니다. 글자 하나가 메시지 한도를 넘으면 그 글자만 나누어 보냅니다.
+- 표 앞뒤에 같은 설명을 쓴 그림이 있어도 각 그림이 원래 설명에 붙습니다. (#64288)
+- 대시보드에서 목표를 함께 고칠 때 수치만 바꾸고 ‘내 입력 유지’를 선택하면 단위와 개수 이름의 공백까지 원래대로 남깁니다. 마감일만 바꾸면 다른 사람이 수정한 성공 조건은 다시 쓰지 않습니다.
+- 받은편지함을 다시 열어도 응답을 기다리는 도구·Gate 승인과 목표 확인을 두 번 보내지 않습니다.
+  받은편지함과 상단 알림, Keeper 대화가 같은 도구 승인 요청을 한 번만 보냅니다.
+  도구 승인 결과를 확인할 수 없으면 세 화면이 대기 목록을 함께 다시 읽습니다.
+  승인 응답을 받은 뒤에는 갱신 전 목록에서 끝난 요청을 다시 열지 않습니다.
+  목표 확인 버튼도 응답이 올 때까지 ‘확정 중…’으로 표시됩니다.
+- `keeper_code_query`와 운영자 코드 조회에 `Grep`에서 쓴 상대 작업 폴더를 지정할 수 있습니다. 줄이 바뀌어도 더 긴 이름의 일부를 새 위치로 제안하지 않습니다.
+- `keeper_code_query`는 지정한 위치에 이름이 없으면 원문을 노출하지 않습니다. 같은 문자열이 문서에 딱 한 번 나올 때만 다시 확인할 위치를 알려 줍니다. 잘못된 순번으로 첫 번째 위치를 조회하지 않습니다.
+- `heartbeat.turn_tick_sec`를 줄이면 대기 중인 입력도 더 이른 틱에 Keeper를 깨웁니다. `off`로 바꾸면 다음 대기 확인 때 깨웁니다. 이미 더 이른 깨움은 미루지 않습니다.
+- Keeper 설정을 읽지 못했을 때 명단에 Docker와 자동 기동을 설정값으로 표시하던 문제를 고쳤습니다.
+  설정 파일을 읽었지만 기동에 필요한 값이 빠졌다면 확인한 값만 보여 줍니다.
+  이름과 기록 시각, 설정 오류는 계속 확인할 수 있습니다.
+- 터미널에서 Keeper 한 명을 다시 읽어도 전체 명단과 같은 샌드박스와 Candle 잔액을 표시합니다. 설정에서 SSH를 골랐다면 접속 대상이 빠져도 SSH로 보입니다. 샌드박스를 고르지 않았다면 이전 프로필을 지웁니다.
+- 대시보드 언어를 바꾸면 이전에 받은 게시판·질문·예약·모델 알림의 안내도 바뀝니다.
+  작성자가 쓴 글과 질문, 오류 원문, 읽음 표시는 그대로 남습니다.
+  예약 알림과 실행 기록은 같은 전달·대기열·턴 상태를 표시합니다.
+- In Patchbay, removing one of two identical connections now keeps the intended
+  cable through follow-up requests. Ask the assistant to restore a removed
+  connection with its original timing and conditions. Undoing the entire
+  suggestion lets you continue from your draft without saving anything.
+- 개인 Keeper의 이름만 저장된 경우 대시보드에서 같은 이름으로 설정을 마저 저장할 수 있습니다. 생성 중 다른 창에서 모델을 먼저 연결해도 그 선택을 유지합니다.
+- 개인 Keeper를 만들거나 설정을 복구할 때 지시문을 몇 바이트 썼는지 입력란 위에서 확인할 수 있습니다. 한도를 넘으면 줄여야 하는 양을 알려 줍니다.
+- 대시보드를 닫은 뒤 받는 푸시에서 따옴표와 줄바꿈이 많은 질문도 전송할 수 있는 만큼 보여 줍니다. 길이가 넘치면 한글 자모나 이모지가 도중에 끊기지 않게 자릅니다.
+- Radio renews expired song notes for queued songs. A failed lookup waits a minute from completion before retrying. The listener page stops serving pictures when their retention period ends.
+- The OCaml radio store checks the current edition, publication time and feed permissions before queuing an approved bulletin, even when the original publisher's name remains on file.
+- Radio song notes omit incomplete album lists when catalogue pages overlap or disagree. A long word in an introduction or article now fits the excerpt limit including its ellipsis.
+- The radio song page keeps the title and artist heard on air after catalogue edits. It shows earlier plays in broadcast order and omits cut introductions and missing pictures.
+- The OCaml radio receiver checks the channel and recording again after loading song artwork. Withdrawing an introduction removes its words from the pending response. A changed catalogue entry cannot borrow the previous recording's picture.
+- The OCaml radio picture handler checks expiry again after reading the image, so a delayed read cannot extend a picture's cache lifetime.
+- The Python radio receiver reads public speech after looking up artwork. A withdrawn or expired introduction disappears from song notes, and a replay with no remaining speech returns 404.
+- The OCaml radio script desk checks the current station roster before opening a revision request or queue notification for its author. An editor's invitation remains limited to the assigned revision.
+- The OCaml radio store refuses a revised answer that relies on a retired reply. It keeps the returned draft and distinguishes that refusal from a failed database read.
+- The OCaml radio script desk can return a shorter history of whole revisions when a full page exceeds the reply limit. The cursor continues before the last revision shown. An invitation still opens only its assigned revision.
+- 관리자가 대시보드에서 새로 남긴 예약 메모에 작성자를 사용자로 기록합니다. 기존 메모의 작성자와 MCP에서 보낸 메모는 그대로 둡니다.
+- 예약 메모를 저장하다 응답이 끊기면 해당 예약의 최근 메모를 다시 읽습니다. 저장하기 전의 건수는 지우고 원문과 전송 번호는 유지합니다.
+- 예약 메모의 저장 결과를 받지 못했을 때 같은 번호로 다시 보낼 수 있습니다. 메모가 이미 저장됐다면 원래 한 건만 남습니다. 같은 탭에서 다른 예약을 열었다가 돌아와도 확인하지 못한 메모를 불러올 수 있습니다. 탭을 닫거나 새로고침하면 화면에 남겨 둔 전송 번호는 사라집니다.
+- The terminal client names every Keeper behind each of two shared memories that contradict each other. It named one for each side. Where a memory has one line only, it names the first and counts the others.
+- The dashboard no longer shows a zero for what the server does not have: a briefing that was never written, or a server that runs no Librarian.
+- 이전 저장 요청의 권한 오류가 뒤늦게 도착해도 새로 연 스킬의 초안은 남습니다. 같은 스킬을 다시 열어 쓴 글도 남습니다.
+- Dashboard: an act on a Keeper's memory that left it stopped again was announced as done, and a refused one said only "HTTP 409". Both now say why.
+- 터미널에서 수신자를 지정한 글의 전송 결과를 받지 못하면 `Ctrl+P`로 기존 글만 확인합니다. `Esc`로 창을 닫아도 앱을 종료하기 전에는 게시판에서 `n`으로 다시 확인할 수 있습니다. `Ctrl+N`으로 새 초안을 시작하면 기존 전송 번호를 버리고 수신자를 다시 확인합니다.
+- 음성을 설정하지 않은 작업공간에서 터미널을 열면 음성 설정 조회가 성공하고 음성 입력은 꺼진 상태로 표시됩니다. 설정 파일을 읽을 수 없거나 내용이 잘못됐을 때는 오류를 반환합니다.
+- 브라우저에서 대시보드가 띄운 승인 요청이나 질문을 누르면 해당 알림만 읽음으로 바뀝니다.
+  같은 주소에서 다시 기다리는 요청은 읽지 않은 채 남습니다.
+  서버 푸시처럼 대시보드 알림을 특정할 수 없는 경우에는 받은편지함만 엽니다.
+- A Goal measured in a way this dashboard does not know is listed in the Inbox. It used to make the whole list unreadable.
+- When you answer a request in the Inbox and leave before the server has taken the answer, you find the next request on your way back. The Inbox used to say that the request may have been answered somewhere else.
+- The dashboard keeps the changes in memory on screen while they are read again, and when that fails. When the server cannot read the log, both clients give its reason.
+
+### Performance
+
+- Wiki 저장이 충돌한 뒤 긴 문단을 고칠 때, 비교창 아래에 가려진 마지막 추가 문단의 줄바꿈 계산을 미룹니다. 비교창에 마우스를 올리거나 본문 입력칸을 벗어나면 전체 길이로 스크롤할 수 있습니다.
+
 ## [0.93.0] - 2026-12-28
 
 ### Upgrade notes

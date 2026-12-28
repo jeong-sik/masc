@@ -36,7 +36,7 @@ let change_name change =
       Printf.sprintf "question %s of %s: %s" ask_id keeper_name (String.concat "|" prompts)
     | Waiting.Held_tool_call { approval_id; keeper_name; tool_name } ->
       Printf.sprintf "tool call %s of %s: %s" approval_id keeper_name tool_name
-    | Waiting.Gate_request { approval_id; keeper_name; tool_name } ->
+    | Waiting.Gate_request { approval_id; keeper_name; tool_name; _ } ->
       Printf.sprintf "gate request %s of %s: %s" approval_id keeper_name tool_name
     | Waiting.Goal_confirmation { goal_id; title } -> Printf.sprintf "goal %s: %s" goal_id title
   in
@@ -226,6 +226,65 @@ let test_a_gate_request_is_told_when_no_judge_takes_it () =
   in
   expect "a review goes by the tool whose call it holds"
     (Printf.sprintf "began gate request %s of asker: WebSearch" held)
+;;
+
+(* The approver changes while an existing request is queued. The observer
+   can see a stopped worker directly after the manual wait, without ever
+   seeing a running worker. The same Inbox address must sound again. *)
+let test_gate_wait_changes_at_the_same_address () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  let set_lane mode = ignore (Keeper_gate_mode.set config ~actor:"operator" mode |> ok Fun.id) in
+  set_lane Keeper_gate_mode.Manual;
+  let id = submit ~base_path "filesystem_write" in
+  let pending =
+    match Queue.get_pending_entry_for_workspace ~base_path ~id
+          |> ok Keeper_approval_queue_result.storage_error_to_string with
+    | Some entry -> entry
+    | None -> fail "missing queued request"
+  in
+  let initial =
+    match Waiting.current ~config Waiting.Gate_requests |> ok Fun.id with
+    | [ Waiting.Gate_request { approval_id; reason = Queued; _ } as item ] when String.equal id approval_id ->
+      Waiting.notice item
+    | _ -> fail "expected a single manual wait"
+  in
+  let told = Eio.Stream.create max_int in
+  Eio.Switch.run @@ fun sw ->
+  Waiting.install ~sw ~config ~tellers:[ Eio.Stream.add told ];
+  let take () = Eio.Time.with_timeout_exn clock signal_wait_s (fun () -> Eio.Stream.take told) in
+  set_lane Keeper_gate_mode.Auto_judge;
+  let private_detail = "private worker detail" in
+  let stored =
+    Queue.mark_summary_attempt_pre_worker_unavailable
+      ~base_path ~id ~input_hash:pending.input_hash ~sequence:pending.sequence
+      ~reason_code:Keeper_approval_queue_rules_types.Summary_pre_worker_auto_judge_unavailable
+      ~operator_detail:private_detail
+    |> ok Keeper_approval_queue_result.exact_attempt_error_to_string
+  in
+  check bool "the worker could not start" true stored;
+  let blocked =
+    match take () with
+    | Waiting.Began (Waiting.Gate_request { approval_id; reason = Blocked; _ } as item)
+      when String.equal id approval_id -> Waiting.notice item
+    | change -> failf "expected a replacement notice, got %s" (change_name change)
+  in
+  check string "open the original request" initial.path blocked.path;
+  check string "replace the same notification" initial.topic blocked.topic;
+  check bool "explain the new reason" true (not (String.equal initial.body blocked.body));
+  check bool "worker details stay off the notification" false
+    (String_util.contains_substring (blocked.title ^ blocked.body) private_detail);
+  Sse.broadcast ~about:Sse_about.Workspace (`Assoc [ "type", `String "gate_mode_changed" ]);
+  (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take told)) with
+   | Error `Timeout -> ()
+   | Ok change -> failf "unchanged wait produced %s" (change_name change));
+  ignore
+    (Queue.resolve_with_policy ~base_path ~id
+       ~decision:(Keeper_approval_queue_rules_types.Decision.Reject "test finished")
+       ~source:Keeper_approval_queue_rules_types.Human_operator ()
+     |> ok Queue.resolve_error_to_string);
+  match take () with
+  | Waiting.Ended item -> check string "withdraw the replacement" blocked.topic (Waiting.notice item).topic
+  | change -> failf "expected the notice to end, got %s" (change_name change)
 ;;
 
 let set_phase config (goal : Goal_store.goal) phase =
@@ -475,7 +534,8 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
   check string "a Gate request" (inbox ^ "one?source=channel_gate")
     (opened
        (Waiting.Gate_request
-          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call" }));
+          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call"
+          ; reason = Queued }));
   check string "a Goal" (inbox ^ "one?source=goal_confirmation")
     (opened (Waiting.Goal_confirmation { goal_id = "one"; title = "Ship it" }))
 ;;
@@ -510,6 +570,8 @@ let () =
             test_a_held_tool_call_is_told_until_it_is_decided
         ; test_case "a Gate request no judge takes" `Quick
             test_a_gate_request_is_told_when_no_judge_takes_it
+        ; test_case "a blocked judge replaces a manual notice at the same address" `Quick
+            test_gate_wait_changes_at_the_same_address
         ; test_case "a Goal, while it awaits confirmation" `Quick
             test_a_goal_is_told_while_it_awaits_confirmation
         ; test_case "the dashboard's rows say which waits are pushed" `Quick

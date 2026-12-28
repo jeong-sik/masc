@@ -40,7 +40,9 @@ val read :
   request -> (Yojson.Safe.t, Radio_store_command.trouble) result
 (** The authenticated reader, current roster, delivery, history and
     additional material share one read transaction. [load] supplies
-    the effective roster including temporary channels. *)
+    the effective roster including temporary channels. Measure whole
+    revisions with their continuation cursor. An editor invitation
+    still gives no access to earlier revisions. *)
 
 val pending :
   Radio_store_database.t -> channel:string -> host:string ->

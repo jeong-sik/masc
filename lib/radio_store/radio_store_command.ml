@@ -18,6 +18,17 @@ let delivery ~grant ~requested =
 let read db work =
   Result.join (failed (Database.snapshot db (fun reading -> Ok (work reading))))
 
+(* The extracted rule retains the longest whole suffix that fits.
+   Feed it the reverse order for pages that keep the first rows.
+   Measure each candidate with its own cursor and surrounding fields. *)
+let prefix ~fits ~render rows =
+  let show omitted kept =
+    let continued = if omitted = 0 then None else List.nth_opt kept 0 in
+    render ~continued (List.rev kept) in
+  let omitted, kept =
+    Radio_audience_laws.page (fun omitted kept -> fits (show omitted kept)) (List.rev rows) in
+  show omitted kept
+
 let in_one_piece db ~now work =
   Result.join
     (failed

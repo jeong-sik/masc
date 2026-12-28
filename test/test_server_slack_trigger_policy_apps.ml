@@ -496,9 +496,9 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
-  (* Even a stale label for the DM cannot turn it into a named channel. *)
+  (* A local label stays with its DM, without changing the reply address. *)
   Keeper_connector_names.remember_slack_channels ~base_dir:base ~team_id:"TAPP"
-    [ "C900", "engineering"; "D900", "stale-label" ];
+    [ "C900", "engineering"; "D900", "direct-inbox" ];
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let reached = ref [] in
   let candidates = ref [] in
@@ -536,8 +536,10 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.Direct_message ~ts:"1710000900.000002";
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.App_home_messages ~ts:"1710000900.000003";
   check (list (triple string (option string) (option string)))
-    "both direct surfaces carry the app's workspace without a channel name"
-    [ ("luna", None, Some "engineering"); ("luna", Some "TAPP", None); ("luna", Some "TAPP", None) ]
+    "both direct surfaces retain the workspace and the local label"
+    [ "luna", None, Some "engineering"
+    ; "luna", Some "TAPP", Some "direct-inbox"
+    ; "luna", Some "TAPP", Some "direct-inbox" ]
     (List.rev !reached);
   (match List.rev !candidates with
    | [ Some _; None; None ] -> ()

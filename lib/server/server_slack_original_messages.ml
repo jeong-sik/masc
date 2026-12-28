@@ -42,34 +42,37 @@ let remember_channel_name = function
 let prepare_channel_name ~writer ~conversation ~base_dir
     ~(app : Server_slack_gateway_app.gateway_app) ~channel_id ~read =
   let module Channels = Keeper_slack_channel_names in
-  match conversation with
-  | Some (Gw.Direct_message | Gw.App_home_messages) -> Unchanged None
-  | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
-    (* Capture this opening before a lookup can yield. A guest may use
-       the app's own label but never reads the workspace or calls Slack. *)
-    let team_id = app.team_id in
-    let directory = Channels.for_app ~keeper_name:app.keeper_name ~team_id in
-    let remember name =
-      Option.iter (fun book -> Channels.remember book ~channel_id ~name) directory
-    in
-    match writer, Option.bind directory (fun book -> Channels.lookup book ~channel_id) with
-    | Server_slack_keeper_queue_entry.Guest_message, known -> Unchanged known
-    | Owner_message, (Some _ as known) -> Unchanged known
-    | Owner_message, None ->
-      match Keeper_connector_names.recall_slack_channel ~base_dir ~team_id:(Some team_id) ~channel_id with
-      | Some name -> Learned (name, fun () -> remember name)
-      | None ->
-        let label (info : Slack_rest_client.conversation_info_ok) =
-          if String.equal info.channel_id channel_id && info.is_im <> Some true
-          then Option.bind info.channel_name Keeper_connector_names.sanitize_display_name
-          else None
-        in
-        match Option.bind (read ()) label with
-        | None -> Unchanged None
-        | Some name ->
-          Learned (name, fun () ->
-            Keeper_connector_names.remember_slack_channels ~base_dir ~team_id [ channel_id, name ];
-            remember name)
+  (* Capture this opening before a lookup can yield. A guest may use
+     the app's own label but never reads the workspace or calls Slack. *)
+  let team_id = app.team_id in
+  let directory = Channels.for_app ~keeper_name:app.keeper_name ~team_id in
+  let remember name =
+    Option.iter (fun book -> Channels.remember book ~channel_id ~name) directory
+  in
+  let from_slack () =
+    (* A DM may already have a local label, but conversations.info has
+       no channel name to add for it. Do not infer the kind from an ID. *)
+    match conversation with
+    | Some (Gw.Direct_message | Gw.App_home_messages) -> None
+    | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
+      Option.bind (read ()) (fun (info : Slack_rest_client.conversation_info_ok) ->
+        if String.equal info.channel_id channel_id && info.is_im <> Some true
+        then Option.bind info.channel_name Keeper_connector_names.sanitize_display_name
+        else None)
+  in
+  match writer, Option.bind directory (fun book -> Channels.lookup book ~channel_id) with
+  | Server_slack_keeper_queue_entry.Guest_message, known -> Unchanged known
+  | Owner_message, (Some _ as known) -> Unchanged known
+  | Owner_message, None ->
+    match Keeper_connector_names.recall_slack_channel ~base_dir ~team_id:(Some team_id) ~channel_id with
+    | Some name -> Learned (name, fun () -> remember name)
+    | None ->
+      match from_slack () with
+      | None -> Unchanged None
+      | Some name ->
+        Learned (name, fun () ->
+          Keeper_connector_names.remember_slack_channels ~base_dir ~team_id [ channel_id, name ];
+          remember name)
 ;;
 
 let resolve_channel_name ~writer ~conversation ~clock ~base_dir

@@ -21,7 +21,7 @@ val prepare_channel_name :
   base_dir:string -> app:Server_slack_gateway_app.gateway_app -> channel_id:string ->
   read:(unit -> Slack_rest_client.conversation_info_ok option) -> channel_label
 (** Only an unnamed channel on an owner's message or reaction needs [read].
-    A one-to-one DM or app Home conversation has no channel name. *)
+    A one-to-one DM or app Home can keep a local label without a Slack read. *)
 
 val remember_channel_name : channel_label -> string option
 (** Commit the label after checking the original registration. No Slack I/O. *)

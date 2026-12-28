@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, Maximize, Minimize, PanelRight, X } from 'lucide-react'
 import { addonAsks, addonAskKey, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache, RETAINED_VALUE_NOTE } from '../../core/resource-cache'
@@ -10,6 +11,7 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { addonSettingsPath, entityPath, ROUTE } from '../../routes/paths'
+import { isMobileViewport } from '../../shell/shell-state'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
@@ -95,7 +97,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
   `
 }
 
-function Results({ target }: { target: StudyTarget }) {
+function Results({ target, pinned }: { target: StudyTarget; pinned: boolean }) {
   const key = studyCacheKey(target)
   const observation = resourceCache.observeKeepingLastValue<StudySnapshot>(key)
   const read = observation.value
@@ -151,7 +153,7 @@ function Results({ target }: { target: StudyTarget }) {
     ${read.kind === 'value' && read.refreshError && html`
       <p className="study-error" role="alert">${RETAINED_VALUE_NOTE} · ${read.refreshError.message}</p>`}
     ${read.kind === 'value'
-      ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy}
+      ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${() => { if (!pinned) closeStudy() }}
         onHistory=${showHistory} history=${read.data.extent === 'all' ? 'ready' : read.refreshError ? 'failed' : 'loading'} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : read.kind === 'absent' && target.askId !== null
@@ -169,29 +171,63 @@ function Results({ target }: { target: StudyTarget }) {
 
 export function StudyDialog() {
   const panel = studyWindow.value
+  const [pinned, setPinned] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const mobile = isMobileViewport.value
   const label = useId()
   const titleRef = useRef<HTMLHeadingElement>(null)
   const previous = useRef(panel)
   useLayoutEffect(() => {
-    // The overlay handles first focus and remembers the opener. Subsequent
-    // rounds replace the button that was focused inside the same dialog.
-    if (panel && previous.current !== panel) titleRef.current?.focus()
+    // An answer can be recorded after the operator resumed writing elsewhere.
+    const active = document.activeElement
+    if (panel && previous.current !== panel &&
+        (active === document.body || titleRef.current?.closest('[role="dialog"]')?.contains(active))) {
+      titleRef.current?.focus()
+    }
     previous.current = panel
   }, [panel])
   if (!panel || !canManageWorkspaceContent(authSession.value)) return null
   const title = panel.kind === 'question' ? panel.ask.title : panel.target.title
+  const study = panel.kind === 'feedback' || !!panel.ask.study
+  const layout = !study ? 'modal' : mobile ? 'sheet' : focused ? 'focus' : pinned ? 'sidebar' : 'drawer'
+  const modal = layout !== 'drawer' && layout !== 'sidebar'
+  const pinLabel = pinned ? '고정 풀기' : '사이드바에 고정'
+  const focusLabel = focused ? '작업 화면으로' : '집중 모드'
+  const sheetLabel = expanded ? '퀴즈 줄이기' : '퀴즈 크게 보기'
   return html`
-    <${DialogOverlay} labelledBy=${label} initialFocusRef=${titleRef} overlayClass="study-overlay" panelClass="study-panel ap-card" onClose=${closeStudy}>
+    <${DialogOverlay} labelledBy=${label} initialFocusRef=${titleRef} modal=${modal}
+      overlayClass=${`study-overlay study-${layout}${layout === 'sheet' && expanded ? ' study-expanded' : ''}`}
+      panelClass="study-panel ap-card" onClose=${closeStudy}>
       <header className="study-line">
         <h2 id=${label} ref=${titleRef} tabIndex=${-1} className="ap-card-title">${title}${panel.kind === 'feedback' ? ' · 풀이' : ''}</h2>
-        ${(panel.kind === 'feedback' || panel.ask.study) && html`<${StudyLandscape} />`}
-        <button type="button" className="btn-ghost" onClick=${closeStudy}>닫기</button>
+        ${study && html`<${StudyLandscape} />`}
+        ${study && html`<div className="study-placement">
+          ${mobile ? html`
+            <button type="button" className="btn-ghost" aria-label=${sheetLabel} title=${sheetLabel}
+              aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>
+              <${expanded ? ChevronDown : ChevronUp} aria-hidden="true" size=${18} />
+            </button>
+          ` : html`
+            ${!focused && html`<button type="button" className="btn-ghost" aria-label=${pinLabel} title=${pinLabel}
+              aria-pressed=${pinned} onClick=${() => setPinned(!pinned)}>
+              <${PanelRight} aria-hidden="true" size=${16} />${pinned ? '고정 해제' : '고정'}
+            </button>`}
+            <button type="button" className="btn-ghost" aria-label=${focusLabel} title=${focusLabel}
+              aria-pressed=${focused} onClick=${() => setFocused(!focused)}>
+              <${focused ? Minimize : Maximize} aria-hidden="true" size=${16} />${focused ? '돌아가기' : '집중'}
+            </button>
+          `}
+        </div>`}
+        <button type="button" className="btn-ghost" aria-label="닫기" title="닫기" onClick=${closeStudy}>
+          ${study ? html`<${X} size=${18} aria-hidden="true" />` : '닫기'}
+        </button>
       </header>
       ${panel.kind === 'question'
         ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
         : html`<div className="study-scroll" role="region" aria-label="풀이와 복습" tabIndex=${0}
             key=${JSON.stringify([panel.target.declarationId, panel.target.askId])}>
-            <${Results} target=${panel.target} />
+            <${Results} target=${panel.target} pinned=${layout === 'sidebar'} />
           </div>`}
     <//>
   `

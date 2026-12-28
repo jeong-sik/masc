@@ -9,6 +9,9 @@ import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 
 interface DialogOverlayProps {
+  /** A side panel leaves the underlying workspace editable. Changing this
+   * in place keeps its fields, selection and pending reads mounted. */
+  modal?: boolean
   labelledBy: string
   describedBy?: string
   onClose: () => void
@@ -36,7 +39,7 @@ const ParentPanel = createContext<RefObject<HTMLElement | null> | null>(null)
 const dialogs: { panel: HTMLElement; parent: HTMLElement | null; opener: HTMLElement | null }[] = []
 let previousOverflow = ''
 
-function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement) {
+function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement, origin: HTMLElement | null) {
   if (!dialogs.length) {
     previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -45,8 +48,7 @@ function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial:
   // parent underneath it and preserve the original external return target.
   const childIndex = dialogs.findIndex(dialog => dialog.parent === panel)
   const child = dialogs[childIndex]
-  const opener = child ? child.opener : deepestActiveElement()
-  const entry = { panel, parent, opener: opener instanceof HTMLElement ? opener : null }
+  const entry = { panel, parent, opener: child ? child.opener : origin }
   if (child) {
     child.opener = initial
     dialogs.splice(childIndex, 0, entry)
@@ -66,12 +68,15 @@ function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial:
 
     const parent = dialogs.at(-1)?.panel
     if (!parent) document.body.style.overflow = previousOverflow
+    // Switching back to a side panel is not a dismissal.
+    if (panel.isConnected && !panel.hasAttribute('aria-modal')) return
     if (entry.opener?.isConnected && (!parent || parent.contains(entry.opener))) entry.opener.focus()
     if (parent && !parent.contains(document.activeElement)) parent.focus()
   }
 }
 
 export function DialogOverlay({
+  modal = true,
   labelledBy,
   describedBy,
   onClose,
@@ -82,6 +87,7 @@ export function DialogOverlay({
 }: DialogOverlayProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const parentPanel = useContext(ParentPanel)
+  const opener = useRef<HTMLElement | null>(null)
 
   // closed→open transition on mount. Without this dance the dialog
   // mounts at `open` and the consumer's transition has no `from` state.
@@ -105,10 +111,17 @@ export function DialogOverlay({
   useEffect(() => {
     const panel = panelRef.current
     if (!panel) return
-    const unregister = registerDialog(panel, parentPanel?.current ?? null, getInitialFocus() ?? panel)
+    const active = deepestActiveElement()
+    const alreadyInside = panel.contains(active)
+    if (!alreadyInside && active instanceof HTMLElement) opener.current = active
+    const initial = getInitialFocus() ?? panel
+    const unregister = modal ? registerDialog(panel, parentPanel?.current ?? null, initial, opener.current) : null
+    if (!modal && !alreadyInside && !dialogs.length) initial.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (dialogs.at(-1)?.panel !== panel || !isDismissEscape(event)) return
+      if (!isDismissEscape(event)) return
       const target = event.target instanceof Element ? event.target : document.activeElement
+      // Escape in another editor belongs to that editor.
+      if (modal ? dialogs.at(-1)?.panel !== panel : dialogs.length > 0 || !panel.contains(target)) return
       const owner = target?.closest('[role="dialog"][aria-modal="true"], dialog[open]')
       if (owner && owner !== panel) return
       event.preventDefault()
@@ -117,15 +130,19 @@ export function DialogOverlay({
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      unregister()
+      if (unregister) unregister()
+      else if (!panel.isConnected && document.activeElement === document.body && !dialogs.length) {
+        opener.current?.focus()
+      }
     }
-  }, [parentPanel])
+  }, [parentPanel, modal])
 
   // Capture the return target above before the scope moves focus inside.
   useFocusScope({
+    active: modal,
     containerRef: panelRef,
     restoreFocus: false,
-    initialFocus: () => dialogs.at(-1)?.panel === panelRef.current
+    initialFocus: () => dialogs.at(-1)?.panel === panelRef.current && !panelRef.current?.contains(deepestActiveElement())
       ? initialFocusRef?.current ?? panelRef.current
       : null,
   })
@@ -137,27 +154,27 @@ export function DialogOverlay({
   return html`
     <div
       className=${overlayCls}
-      data-dialog-overlay=""
+      data-dialog-overlay=${modal ? '' : undefined}
       data-state=${state}
-      onPointerDown=${(event: PointerEvent) => {
+      onPointerDown=${modal ? (event: PointerEvent) => {
         backdrop.onPointerDown(event)
         // Outside clicks may be declined while saving. Keep focus in the
         // dialog from the initial press, even if no click follows.
         if (event.target === event.currentTarget) event.preventDefault()
-      }}
-      onClick=${backdrop.onClick}
+      } : undefined}
+      onClick=${modal ? backdrop.onClick : undefined}
     >
       <div
         ref=${panelRef}
         className=${panelCls}
         role="dialog"
-        aria-modal="true"
+        aria-modal=${modal ? 'true' : undefined}
         aria-labelledby=${labelledBy}
         aria-describedby=${describedBy}
         tabIndex=${-1}
         data-state=${state}
       >
-        <${ParentPanel.Provider} value=${panelRef}>${children}<//>
+        <${ParentPanel.Provider} value=${modal ? panelRef : parentPanel}>${children}<//>
       </div>
     </div>
   `

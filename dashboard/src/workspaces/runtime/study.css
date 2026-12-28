@@ -12,7 +12,9 @@
   font-size: var(--fs-13);
 }
 
+.study-bar[hidden] { display: none; }
 .study-bar :is(button, a) { flex: none; }
+.study-resume.btn-ghost { align-self: flex-end; flex: none; margin-inline-end: var(--sp-2); }
 .study-intro { flex: 1; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .study-intro b { margin-inline-end: var(--sp-2); color: var(--fg-1); font-family: var(--look-heading, inherit); }
 .study-bar a.btn-primary { text-decoration: none; }
@@ -43,6 +45,76 @@
   font-size: var(--fs-14);
   overflow-wrap: anywhere;
 }
+
+/* The ordinary workspace keeps its full width under a floating drawer.
+   A pinned panel participates in the same row, beside the existing stage. */
+.study-space { display: contents; }
+.study-space:has(> :is(.study-drawer, .study-sidebar)) {
+  display: flex;
+  flex: 1 1 0%;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.study-overlay:is(.study-drawer, .study-sidebar) {
+  --study-width: min(48vw, clamp(25rem, 34vw, 31rem));
+  inset: 0 0 0 auto;
+  width: var(--study-width);
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
+.study-overlay.study-drawer {
+  position: absolute;
+  z-index: var(--z-overlay);
+}
+.study-overlay.study-sidebar {
+  position: relative;
+  flex: 0 0 var(--study-width);
+  z-index: var(--z-sticky);
+}
+:is(.study-drawer, .study-sidebar) .study-panel.ap-card {
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-4);
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+}
+.study-sidebar .study-panel.ap-card { box-shadow: none; }
+.study-placement { display: flex; gap: var(--sp-1); flex: none; margin-inline-start: auto; }
+.study-panel > header:has(.study-placement) {
+  flex-wrap: nowrap;
+  & h2 { min-width: 0; }
+  & button { flex: none; padding-inline: var(--sp-2); }
+}
+.study-placement button[aria-pressed=true] {
+  color: var(--cta-fg);
+  background: var(--cta-bg);
+  border-color: var(--cta-bg);
+}
+
+/* Leave a glimpse of the current task above the sheet. On short screens
+   give that space back to the choices, including when the keyboard is up. */
+.ap-shell[data-mobile=true] .study-overlay.study-sheet {
+  padding: max(env(safe-area-inset-top), clamp(var(--sp-3), 100dvh - 34rem, 10dvh))
+    env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  align-items: end;
+}
+.ap-shell[data-mobile=true] .study-overlay.study-sheet.study-expanded {
+  padding-top: env(safe-area-inset-top);
+}
+.ap-shell[data-mobile=true] .study-sheet .study-panel.ap-card {
+  width: 100%;
+  height: 100%;
+  padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-bottom: none;
+}
+.study-sheet.study-expanded .study-panel.ap-card { border-radius: 0; }
+.study-sheet .study-panel > header { gap: var(--sp-1); }
+.study-overlay:not(.study-modal) .study-panel > .study-scroll { min-height: min(10rem, 32dvh); }
+.study-overlay:not(.study-modal) .study-steps { flex-wrap: nowrap; overflow-x: auto; }
+.study-overlay:not(.study-modal) .study-steps button { flex: none; }
 
 .study-control, .study-setup, .study-invite {
   display: grid;

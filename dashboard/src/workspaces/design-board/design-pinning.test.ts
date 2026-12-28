@@ -15,6 +15,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Draft, Shot } from './design-answers'
 import { DesignBoard } from './design-board'
+import * as pictures from './design-pictures'
 
 const originalFetch = globalThis.fetch
 const shot = (n: number): readonly Shot[] =>
@@ -212,6 +213,9 @@ it('keeps a group move separate from the original pin and discards a cancelled c
   const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: '제안 남기기' })
   expect(submit().disabled).toBe(true)
   fireEvent.keyDown(grip(), { key: 'ArrowDown' })
+  expect(submit().disabled).toBe(false)
+  fireEvent.keyDown(grip(), { key: 'ArrowUp' })
+  expect(submit().disabled).toBe(true)
   fireEvent.click(screen.getByRole('checkbox', { name: '이 부품 재사용' }))
   fireEvent.input(screen.getByLabelText('직접 쓰기'), { target: { value: '여백을 두세요' } })
   await press('제안 취소')
@@ -285,6 +289,18 @@ it('never uses a replacement picture to explain a saved or unverified note', asy
 })
 
 it('reads the picture behind a shuffled choice, highlights its parents and keeps the memo at the original point', async () => {
+  const open = pictures.openShelf
+  const lookups = vi.fn()
+  vi.spyOn(pictures, 'openShelf').mockImplementation((line, decode): pictures.Shelf => {
+    const shelf = open(line, decode)
+    return {
+      ...shelf,
+      picture(sha) {
+        lookups(sha)
+        return shelf.picture(sha)
+      },
+    }
+  })
   const readings: unknown[] = []
   between = async (_, body) => {
     if (kindOf(body) !== 'inspect') return undefined
@@ -304,6 +320,8 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   expect(area.textContent).toContain('#FAFAFA')
   expect(area.textContent).toContain('11.46∶1')
   const width = box()?.style.width
+  expect(lookups).toHaveBeenCalledWith(shot(4)[0]!.picture)
+  lookups.mockClear()
   await press('화면')
   expect(area.textContent).toContain('#FAFAFA')
   expect(area.textContent).not.toContain('system-ui')
@@ -312,6 +330,7 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   expect(readings).toHaveLength(1)
   expect(sentPins()).toHaveLength(0)
   await press('느린빵')
+  expect(lookups).not.toHaveBeenCalled()
   await press('더 크게')
   await press('남긴 말: 더 크게')
   await screen.findByRole('region', { name: '요소 속성' })
@@ -325,27 +344,62 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   await screen.findByRole('region', { name: '요소 속성' })
   const pin = screen.getByRole('button', { name: /핀. 화살표/ })
   const sheet = pin.parentElement!
-  let top = -100
-  sheet.getBoundingClientRect = () => new DOMRect(100, top, 195, 450)
+  let offset = 0
+  sheet.getBoundingClientRect = () => new DOMRect(100, -100 - offset, 195, 450)
   const stage = pin.closest<HTMLElement>('.db-stage')!
   stage.getBoundingClientRect = () => new DOMRect(0, 0, 415, 225)
-  Object.defineProperties(stage, { clientWidth: { value: 400 }, clientHeight: { value: 210 } })
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 }, clientHeight: { value: 210 },
+    scrollTop: { get: () => offset }, scrollHeight: { value: 250 },
+    scrollBy: { value: ({ top }: ScrollToOptions) => { offset = Math.min(40, offset + (top ?? 0)) } },
+  })
   pin.getBoundingClientRect = () => new DOMRect(178, 138, 44, 44)
-  const follow = vi.fn(() => { top = Math.max(-140, top - 20) })
-  pin.scrollIntoView = follow
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => { frames.set(++id, fn); return id })
+  const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(key => { frames.delete(key) })
+  const step = (time: number) => {
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const callback of pending) callback(time)
+  }
   pin.setPointerCapture = vi.fn()
   const start = { pointerId: 7, button: 0, clientX: 200, clientY: 160 }
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientX: 240 })
+  expect(frames.size).toBe(0)
+  fireEvent.pointerMove(pin, { ...start, clientY: 200 })
+  for (let i = 0; i <= 6; i++) step(i * 1000 / 60)
+  const at60Hz = offset
+  // The grip is 12px beyond the edge, so 100ms of motion at 360px/s.
+  expect(Math.abs(at60Hz - 36)).toBeLessThanOrEqual(1)
   fireEvent.pointerCancel(pin, start)
+  expect(frames.size).toBe(0)
   fireEvent.pointerUp(pin, { ...start, clientX: 240 })
+  // A pointer far outside the window and a stalled frame must not
+  // propel the view all the way to the end.
+  offset = 0
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, { ...start, clientY: 500 })
+  step(0)
+  step(1000)
+  expect(Math.abs(offset - 36)).toBeLessThanOrEqual(1)
+  fireEvent(pin, new PointerEvent('lostpointercapture', { bubbles: true, pointerId: start.pointerId }))
+  expect(frames.size).toBe(0)
+  offset = 0
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientY: 180 })
   fireEvent.pointerUp(pin, { ...start, pointerId: 8, clientY: 190 })
-  expect(follow).not.toHaveBeenCalled()
+  expect(frames.size).toBe(0)
   fireEvent.pointerMove(pin, { ...start, clientY: 200 })
-  // Keeping the pointer still at the edge scrolls until the sheet stops.
-  await waitFor(() => expect(top).toBe(-140))
+  for (let i = 0; i <= 12; i++) step(i * 1000 / 120)
+  expect(Math.abs(offset - at60Hz)).toBeLessThanOrEqual(1)
+  step(120)
+  step(140)
+  expect(offset).toBe(40)
+  expect(frames.size).toBe(0)
+  request.mockRestore()
+  cancel.mockRestore()
   expect(readings).toHaveLength(1)
   fireEvent.pointerUp(pin, { ...start, clientX: 205, clientY: 170 })
   await waitFor(() => expect(readings).toMatchObject([

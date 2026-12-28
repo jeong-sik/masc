@@ -65,9 +65,14 @@ async function dragProposal(page, size, grip, shift) {
     }
   } else {
     await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x + shift.x, y + shift.y, { steps: 4 })
-    await page.mouse.up()
+    const finish = size === 'desktop' && await observeGesture(grip)
+    try {
+      await page.mouse.down()
+      await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
+    } finally {
+      await page.mouse.up()
+      if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
+    }
   }
 }
 
@@ -190,7 +195,7 @@ async function dragToEdge({ page, pin, shot, inspections }) {
     const size = sheet.height / height
     return {
       x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
-      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height,
+      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height, started: performance.now(),
     }
   }, { y: inspections.at(-1).y, height: shot.height })
   assert(Math.abs(start.size - 2) < 0.01)
@@ -199,17 +204,22 @@ async function dragToEdge({ page, pin, shot, inspections }) {
   await page.mouse.down()
   try {
     await page.mouse.move(start.x, start.bottom)
-    const end = await page.waitForFunction(({ top, offset, size, height }) => {
+    const end = await page.waitForFunction(({ top, offset, size, height, started }) => {
       const button = document.querySelector('.db-stage button[data-in-hand]')
       const sheet = button.parentElement.getBoundingClientRect()
       const scrolled = button.closest('.db-stage').scrollTop - top
       const y = Math.round((button.getBoundingClientRect().top - sheet.top - offset) / size)
-      return scrolled > 0 && y === height - 1 && { y, scrolled }
-    }, start)
+      return scrolled > 0 && y === height - 1 && { y, scrolled, elapsed: performance.now() - started }
+    }, start, { timeout: 10_000 })
     shown = await end.jsonValue()
     await end.dispose()
     assert.equal(inspections.length, count)
   } catch (error) {
+    console.error('DESIGN_EDGE', start, await pin.evaluateAll(([button]) => button && ({
+      top: button.closest('.db-stage').scrollTop,
+      sheet: button.parentElement.getBoundingClientRect().toJSON(),
+      handle: button.getBoundingClientRect().toJSON(),
+    })))
     await page.mouse.up()
     throw error
   }
@@ -398,7 +408,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await properties.getByRole('button', { name: '코드 연결' }).waitFor()
-  await press('본문')
+  const selectParent = size === 'desktop' && await observeGesture(properties)
+  try {
+    await press('본문')
+  } finally {
+    if (selectParent) console.info('DESIGN_PARENT', JSON.stringify(await selectParent()))
+  }
   await press('코드 연결')
   assert.equal(await dialog.getByLabel('화면 코드', { exact: true }).inputValue(), '')
   await dialog.getByRole('button', { name: '닫기' }).click()

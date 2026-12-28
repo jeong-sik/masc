@@ -452,7 +452,7 @@ describe('confirming a proven Goal', () => {
     expect(confirmations).toHaveLength(2)
   })
 
-  it('opens the next request when the person comes back to an Inbox they left before the answer', async () => {
+  it.each(['after', 'before'] as const)('opens the next request when the person comes back %s confirmation', async (when) => {
     const answer = gate()
     const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
     serve(goals, () => {
@@ -463,10 +463,11 @@ describe('confirming a proven Goal', () => {
     fireEvent.click(left.row('Goal a')!)
     left.press()
     left.view.unmount()
-    await act(async () => answer.open())
-    const back = await openInbox(1)
+    if (when === 'after') await act(async () => answer.open())
+    const back = await openInbox(when === 'after' ? 1 : 2)
+    if (when === 'before') await act(async () => answer.open())
+    await waitFor(() => expect(back.detail().textContent).toContain('Rows of b counted'))
     expect(back.over()).toBeNull()
-    expect(back.detail().textContent).toContain('Rows of b counted')
   })
 
   it('is not called over while its answer is on the way, though a list read has it completed by then', async () => {

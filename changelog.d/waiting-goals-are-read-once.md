@@ -5,3 +5,4 @@
 ### Fixed
 
 - A Goal measured in a way this dashboard does not know is listed in the Inbox. It used to make the whole list unreadable.
+- When you answer a request in the Inbox and leave before the server has taken the answer, you find the next request on your way back. The Inbox used to say that the request may have been answered somewhere else.

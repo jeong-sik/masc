@@ -129,6 +129,12 @@ try {
           await page.waitForFunction(() => window.burst?.frames[7] && window.receipt.series.at(-1) === 8)
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
           const end = await sample()
+          // Selection and Ctrl+C have their own input events.
+          const times = await page.evaluate(() => window.burst)
+          for (const events of ['key', 'editing', 'starts', 'frames']) {
+            assert.equal(times[events].length, 8)
+            assert.ok(times[events].every(Number.isFinite))
+          }
           const ms = name => +((end[name] - start[name]) * 1000).toFixed(1)
           const layout = ms('LayoutDuration')
           const style = ms('RecalcStyleDuration')
@@ -171,9 +177,9 @@ try {
           })
           assert.ok(copied)
           await retry.click()
-          const state = await page.evaluate(() => ({
-            request: window.receipt.submission, bytes: window.receipt.bytes, times: window.burst,
-          }))
+          const state = { times, ...await page.evaluate(() => ({
+            request: window.receipt.submission, bytes: window.receipt.bytes,
+          })) }
           assert.deepEqual(errors, [])
           assert.equal(state.times.focused, true)
           assert.equal(state.times.fallback, false)
@@ -181,10 +187,6 @@ try {
           assert.equal(workers, inline ? 0 : 1)
           assert.equal(state.times.jobs === 0, inline)
           assert.deepEqual(state.request, { matched: true, version: 9, hash: 'other' })
-          for (const events of ['key', 'editing', 'starts', 'frames']) {
-            assert.equal(state.times[events].length, 8)
-            assert.ok(state.times[events].every(Number.isFinite))
-          }
           const series = await page.evaluate(() => window.receipt.series)
           console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode, round, series, scroll, copied, browser: browser.version(), workers, layout, style, script, ...state }))
         } catch (error) {

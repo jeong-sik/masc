@@ -57,12 +57,16 @@ let page ~change_file ~state ~file:_ = with_notes state (fun notes ->
     (Option.is_none (ok (Notes.image ~url (full ^ "x"))));
   ok (Notes.keep ~picture notes address (`String picture.key) ~at:100.);
   Eio_mock.Backend.run_full (fun env -> Eio.Switch.run (fun connection ->
-    let clock = ref 100. and warnings = ref [] in
-    let service = Pictures.create ~mono:env#mono_clock ~now:(fun () -> !clock)
+    let clock = ref (100., 100.) and warnings = ref [] in
+    let now () =
+      let opened, completed = !clock in
+      clock := (completed, completed);
+      opened in
+    let service = Pictures.create ~mono:env#mono_clock ~now
         ~warn:(fun reason -> warnings := reason :: !warnings) (Some notes) in
     let path = ["notes"; "pictures"; picture.key] in
-    let read now =
-      clock := now;
+    let read ?completed opened =
+      clock := (opened, Option.value ~default:opened completed);
       match Pictures.page service path with
       | Server.Shown get ->
         get { Server.path; query = (fun _ -> None); client = "listener"; range = None; connection }
@@ -78,6 +82,18 @@ let page ~change_file ~state ~file:_ = with_notes state (fun notes ->
     let expires = 100. +. Notes.lifetime in
     Alcotest.(check string) "never cache past the answer" "public, max-age=1"
       (List.assoc "Cache-Control" (read (expires -. 1.5)).headers);
+    let late = read ~completed:expires (expires -. 1.) in
+    Alcotest.(check int) "expired during the read" 404 late.status;
+    Alcotest.(check bool) "no picture cache on a miss" false
+      (List.mem_assoc "Cache-Control" late.headers);
+    let slow = read ~completed:(expires -. 1.5) (expires -. 80.) in
+    Alcotest.(check int) "still available after a slow read" 200 slow.status;
+    Alcotest.(check string) "cache only the whole seconds left at completion" "public, max-age=1"
+      (List.assoc "Cache-Control" slow.headers);
+    let earlier = read ~completed:(expires -. 20.) (expires -. 0.5) in
+    Alcotest.(check int) "still available after a clock reversal" 200 earlier.status;
+    Alcotest.(check string) "clock reversal cannot extend the answer" "public, max-age=0"
+      (List.assoc "Cache-Control" earlier.headers);
     Alcotest.(check int) "unavailable at expiry without sweeping" 404 (read expires).status;
     Alcotest.(check bool) "answer expires with its picture" true (Option.is_none (answer notes address ~now:expires));
     Alcotest.(check int) "missing is not a storage failure" 0 (List.length !warnings);

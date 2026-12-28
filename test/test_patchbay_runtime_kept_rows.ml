@@ -465,10 +465,11 @@ let test_recovered_submissions_resolve_their_own_handoffs
       |> Result.get_ok |> ignore)
   in
   if missed_verdict then decide ();
-  with_installed_runtime ~config (fun () ->
-      ignore (create_one ~created_by:"coordinator" config "Independent work" : string));
-  Alcotest.(check int) "an unrelated Task is delivered while history is unavailable"
-    1 (List.length (queued_events ~config "watcher"));
+  if ledger_unavailable then (
+    with_installed_runtime ~config (fun () ->
+        ignore (create_one ~created_by:"coordinator" config "Independent work" : string));
+    Alcotest.(check int) "an unrelated Task is delivered while history is unavailable"
+      1 (List.length (queued_events ~config "watcher")));
   Alcotest.(check bool) "submissions use distinct identities" true
     (not (String.equal first final));
   let pending () =

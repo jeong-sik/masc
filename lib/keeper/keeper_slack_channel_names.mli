@@ -19,13 +19,15 @@ val for_app : keeper_name:string -> team_id:string -> directory option
 
 val learn :
   directory ->
+  conversation_types:Slack_rest_client.conversation_type list ->
   fetch_page:
     (types:Slack_rest_client.conversation_type ->
     cursor:string option ->
     (Slack_rest_client.users_conversations_ok, Slack_rest_client.error) result) ->
   unit
-(** Read public then private channels, keeping each page's names as it
-    comes. A failure or repeated cursor stops only the affected type. *)
+(** Read just the channel types this opening can list, keeping each
+    page's names as it comes. A failure or repeated cursor stops only
+    the affected type. *)
 
 val remember : directory -> channel_id:string -> name:string -> unit
 (** A channel the Keeper's app passed it a message from. *)

@@ -36,6 +36,7 @@ let type_name = function
 
 let sangsu = "sangsu-channel-names"
 let luna = "luna-channel-names"
+let conversation_types = Slack_rest_client.[ Public_channel; Private_channel ]
 
 let render ~keeper_name text =
   Slack_wire_text.render
@@ -62,7 +63,7 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
     in
     Slack_rest_client.parse_users_conversations_response ~status:200 ~body
   in
-  Channels.learn first ~fetch_page;
+  Channels.learn first ~conversation_types ~fetch_page;
   let _, _, private_after_cursor =
     Slack_rest_client.build_users_conversations_request ~token:"xoxb-test"
       ~types:Slack_rest_client.Private_channel ~cursor:(Some "dGVhbTpDMkRFVg==")
@@ -90,7 +91,7 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
   check string "until a message reaches that app's bot from the channel" "#general"
     (render ~keeper_name:luna "<#C1GENERAL>");
   with_app sangsu "T1" @@ fun reopened ->
-  Channels.learn reopened ~fetch_page:(fun ~types:_ ~cursor:_ ->
+  Channels.learn reopened ~conversation_types ~fetch_page:(fun ~types:_ ~cursor:_ ->
     Slack_rest_client.parse_users_conversations_response ~status:200
       ~body:(ok_page ~channels:[ ("C3DEV", "dev") ] ~next_cursor:""));
   check (list (option string)) "a reopened app keeps only what its token reads now"
@@ -109,7 +110,7 @@ let test_late_page_cannot_repopulate_a_replaced_app () =
     ~finally:(fun () -> Channels.close old; Option.iter Channels.close !replacement)
   @@ fun () ->
   Channels.remember old ~channel_id ~name:"old";
-  Channels.learn old ~fetch_page:(fun ~types ~cursor:_ ->
+  Channels.learn old ~conversation_types ~fetch_page:(fun ~types ~cursor:_ ->
     (match types with
      | Slack_rest_client.Public_channel ->
        let next = Channels.open_app ~keeper_name ~team_id:"T2" in
@@ -137,7 +138,7 @@ let test_a_cursor_cycle_ends_only_its_own_list () =
   Eio_main.run @@ fun _env ->
   with_app luna "T1" @@ fun book ->
   let requests = ref [] in
-  Channels.learn book ~fetch_page:(fun ~types ~cursor ->
+  Channels.learn book ~conversation_types ~fetch_page:(fun ~types ~cursor ->
     let key = type_name types, cursor in
     if List.mem key !requests then fail "the same page was requested twice";
     requests := key :: !requests;

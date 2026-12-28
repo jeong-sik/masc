@@ -180,7 +180,7 @@ let learn_channel_names ~sw ~clock ~keeper_name ~team_id ~bot_token =
        would fail the app's switch and close its socket over a list of
        names. *)
     try
-      Keeper_slack_channel_names.learn app ~fetch_page:(fun ~types ~cursor ->
+      Keeper_slack_channel_names.learn app ~conversation_types:Slack_rest_client.[ Public_channel; Private_channel ] ~fetch_page:(fun ~types ~cursor ->
         Slack_rest_client.users_conversations ~clock ~token:bot_token ~types ~cursor ())
     with
     | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled

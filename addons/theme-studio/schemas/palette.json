@@ -6,32 +6,22 @@
   "required": ["id", "name", "base", "background", "panel", "text", "accent", "action"],
   "properties": {
     "id": {
-      "type": "string", "minLength": 1, "maxLength": 40,
-      "description": "Lowercase ASCII letters, digits and hyphens. The first character is a letter or digit."
+      "type": "string",
+      "description": "1 to 40 lowercase ASCII letters, digits and hyphens. The first character is a letter or digit."
     },
     "name": {
-      "type": "string", "minLength": 1, "maxLength": 60,
-      "description": "A short plain display name without Unicode control or format characters."
+      "type": "string",
+      "description": "A plain display name of 1 to 60 characters. Use letters, digits, spaces, dashes or middle dots."
     },
     "base": {
       "type": "string",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": ["dark", "glass", "cult", "btop", "stitch", "najeon", "city", "samguk", "lodge", "dusk"],
-          "description": "Use light text, accent and action colours on dark surfaces."
-        },
-        {
-          "type": "string",
-          "enum": ["light", "machine", "ink", "news", "metro", "quiet"],
-          "description": "Use dark text, accent and action colours on light surfaces."
-        }
-      ]
+      "description": "The base supplies the artwork. Its group determines whether the surfaces are dark or light.",
+      "enum": ["dark", "light", "glass", "cult", "btop", "machine", "ink", "news", "metro", "stitch", "najeon", "city", "samguk", "lodge", "quiet", "dusk"]
     },
-    "background": {"type": "string", "minLength": 7, "maxLength": 7, "description": "Page surface in #RRGGBB."},
-    "panel": {"type": "string", "minLength": 7, "maxLength": 7, "description": "Panel surface in #RRGGBB."},
-    "text": {"type": "string", "minLength": 7, "maxLength": 7, "description": "At least 7:1 against both surfaces."},
-    "accent": {"type": "string", "minLength": 7, "maxLength": 7, "description": "At least 4.5:1 against both surfaces."},
-    "action": {"type": "string", "minLength": 7, "maxLength": 7, "description": "At least 4.5:1 against both surfaces."}
+    "background": {"type": "string", "description": "Page surface in #RRGGBB."},
+    "panel": {"type": "string", "description": "Panel surface in #RRGGBB."},
+    "text": {"type": "string", "description": "At least 7:1 against both surfaces."},
+    "accent": {"type": "string", "description": "At least 4.5:1 against both surfaces."},
+    "action": {"type": "string", "description": "At least 4.5:1 against both surfaces."}
   }
 }

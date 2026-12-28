@@ -4151,13 +4151,15 @@ let project_board_text ~model_projection result =
   | Error error -> Alcotest.fail error.Agent_core.Types.message
   | Ok output -> output.Agent_core.Types.content
 
-let search_delivered_to_model ~model_projection ~compact ~query ~limit =
+let search_delivered_to_model ~model_projection ~scope ~compact ~query ~limit =
   let result =
     Board_tool.handle_tool
       ~reader:Masc_board_handlers.Board_access.Operator
       ~result_boundary:(Tool_output.Projected_for_model model_projection)
       "masc_board_search"
-      (make_args ["query", `String query; "limit", `Int limit; "compact", `Bool compact])
+      (make_args
+         [ "query", `String query; "scope", `String scope
+         ; "limit", `Int limit; "compact", `Bool compact ])
   in
   Alcotest.(check bool) "the search succeeded" true (Tool_result.is_success result);
   Alcotest.(check bool) "the response fits this caller before projection" true
@@ -4182,7 +4184,7 @@ let test_large_post_search_preserves_a_closed_post () =
   let post_id = Board.Post_id.to_string post.id in
   ignore (close_and_marker ~closed_by:author post_id);
   List.iter (fun compact ->
-    let delivered = search_delivered_to_model
+    let delivered = search_delivered_to_model ~scope:"posts"
         ~model_projection:Tool_output.default_model_projection ~compact ~query ~limit:1 in
     let id =
       match String.split_on_char '\n' delivered
@@ -4218,14 +4220,16 @@ let test_large_comment_search_reopens_every_match () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
   let author = "search-writer" in
+  let limit = 100 and query = "needleword" in
+  (* The same query also matches the post. Automatic search would stop there. *)
+  let content = query ^ " " ^ String.make 69 't' in
   let post =
-    match Board_dispatch.create_post ~author ~content:(String.make 80 't')
+    match Board_dispatch.create_post ~author ~content
             ~post_kind:Board.Human_post () with
     | Ok post -> post
     | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
   in
   let post_id = Board.Post_id.to_string post.id in
-  let limit = 100 and query = "needleword" in
   let ending = "원문에만 남는 결정" in
   for index = 1 to limit do
     let body = Printf.sprintf "%s-%03d %s %s" query index (String.make 65 'z') ending in
@@ -4234,7 +4238,8 @@ let test_large_comment_search_reopens_every_match () =
   let marker = close_and_marker ~closed_by:author post_id in
   let ids = thread_comment_ids post_id |> Array.of_list in
   let check model_projection compact =
-    let text = search_delivered_to_model ~model_projection ~compact ~query ~limit in
+    let text = search_delivered_to_model ~model_projection ~scope:"comments"
+        ~compact ~query ~limit in
     let positions =
       String.split_on_char '\n' text
       |> List.filter (String.starts_with ~prefix:post_id)
@@ -4270,6 +4275,9 @@ let test_large_comment_search_reopens_every_match () =
   List.iter (fun compact ->
     let wide = check Tool_output.agent_core_model_projection compact in
     let narrow = check Tool_output.default_model_projection compact in
+    let inline = check Tool_output.bounded_inline_model_projection compact in
+    Alcotest.(check bool) "a caller without separate storage can use the same result"
+      true (String.equal narrow inline);
     let measurement = Printf.sprintf
         "100 replies compact=%b, bytes wide=%d narrow=%d"
         compact (String.length wide) (String.length narrow) in

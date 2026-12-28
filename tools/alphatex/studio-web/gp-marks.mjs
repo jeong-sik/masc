@@ -104,24 +104,41 @@ export function setMark(pos, key, value) {
 }
 
 const quarterTone = 25
-export function pitchCurve(place, arm) {
-  const propertyValue = suffix => Number(arm ? attr(one(place.pulse, 'Whammy'), suffix[0].toLowerCase() + suffix.slice(1))
-    : textOf(property(place.head, 'Bend' + suffix), 'Float'))
+const endPercent = 100
+const curveFields = ['start', 'peak', 'end', 'from', 'to']
+
+// The editor fixes the two endpoints at the start and end of the note.
+// Refuse a different time span when copying, before any offsets are lost.
+export function pitchCurve(place, arm, { exact = false } = {}) {
   if (arm ? !one(place.pulse, 'Whammy') : !property(place.head, 'Bended')) return null
+  const propertyValue = suffix => {
+    const raw = arm ? attr(one(place.pulse, 'Whammy'), suffix[0].toLowerCase() + suffix.slice(1))
+      : textOf(property(place.head, 'Bend' + suffix), 'Float')
+    if (exact && !raw.trim()) throw new Error('음높이 곡선에서 위치와 높이를 모두 확인할 수 없습니다.')
+    return Number(raw)
+  }
+  if (exact && (propertyValue('OriginOffset') !== 0 || propertyValue('DestinationOffset') !== endPercent))
+    throw new Error('음의 일부에 걸친 곡선은 다른 창으로 옮길 수 없습니다.')
   return { start: propertyValue('OriginValue') / quarterTone,
     peak: propertyValue('MiddleValue') / quarterTone, end: propertyValue('DestinationValue') / quarterTone,
     from: propertyValue('MiddleOffset1'), to: propertyValue('MiddleOffset2') }
 }
+export function checkPitchCurve(curve, arm) {
+  if (!curve || typeof curve !== 'object' || Array.isArray(curve) || Object.keys(curve).length !== curveFields.length ||
+      !curveFields.every(key => Object.hasOwn(curve, key)))
+    throw new Error('음높이 곡선의 위치와 높이를 확인하세요.')
+  for (const n of [curve.start, curve.peak, curve.end]) integer(n, arm ? -12 : 0, 12, '¼음')
+  if (!Number.isFinite(curve.from) || !Number.isFinite(curve.to) ||
+      curve.from < 0 || curve.to < curve.from || curve.to > endPercent)
+    throw new Error('곡선의 두 위치는 0%에서 100% 사이에서 순서대로 지정하세요.')
+}
+
 export function setPitchCurve(pos, arm, curve) {
   return (tree, score) => {
     const { head, pulse } = gpPlace(tree, score, pos, arm ? 'beat' : 'note')
     if (arm ? !pulse : !head || !property(head, 'String')) throw new Error('지판에서 연주할 음표를 고르세요.')
-    if (curve) {
-      for (const n of [curve.start, curve.peak, curve.end]) integer(n, arm ? -12 : 0, 12, '¼음')
-      integer(curve.from, 0, 100, '처음 위치')
-      integer(curve.to, curve.from, 100, '끝 위치')
-    }
-    const values = { OriginOffset: 0, MiddleOffset1: curve?.from, MiddleOffset2: curve?.to, DestinationOffset: 100,
+    if (curve !== null) checkPitchCurve(curve, arm)
+    const values = { OriginOffset: 0, MiddleOffset1: curve?.from, MiddleOffset2: curve?.to, DestinationOffset: endPercent,
       OriginValue: curve && curve.start * quarterTone, MiddleValue: curve && curve.peak * quarterTone,
       DestinationValue: curve && curve.end * quarterTone }
     if (arm) {

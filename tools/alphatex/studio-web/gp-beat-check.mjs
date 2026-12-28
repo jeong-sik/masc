@@ -33,6 +33,7 @@ export function fileReference(node, allowed) {
 // An unresolved GPIF link can disappear in the model, then acquire a
 // different target on the next read if we move its beat.
 const connectedSlideFlags = 1 | 2 // GPIF shift and legato slides
+export const slideNeedsTarget = flags => (Number(flags) & connectedSlideFlags) !== 0
 export function inspectNote(note, head, item) {
   const tied = one(head, 'Tie')
   if (!note.isPercussion && Number(textOf(head, 'InstrumentArticulation')) !== 0)
@@ -42,7 +43,7 @@ export function inspectNote(note, head, item) {
       || attr(tied, 'origin') === 'true' && !note.tieDestination
       || one(property(head, 'HopoOrigin'), 'Enable') && !note.hammerPullDestination
       || one(property(head, 'HopoDestination'), 'Enable') && !note.hammerPullOrigin
-      || (Number(textOf(property(head, 'Slide'), 'Flags')) & connectedSlideFlags) && !note.slideTarget)
+      || slideNeedsTarget(textOf(property(head, 'Slide'), 'Flags')) && !note.slideTarget)
     problem(item, '음표의 연결을 확인할 수 없습니다. 붙임줄이나 연결 주법을 확인하세요.')
 }
 

@@ -284,7 +284,9 @@ async function readDocument(page, main) {
   const iframe = main.locator('.kn-artifact-frame')
   await iframe.waitFor(wait)
   assert.equal(await iframe.getAttribute('sandbox'), '')
-  const action = iframe.contentFrame().locator('.masc-action')
+  const card = iframe.contentFrame().locator('.masc-card')
+  const action = card.locator('.masc-action')
+  const heading = card.locator('h2')
   await action.waitFor(wait)
   const frame = await (await iframe.elementHandle()).contentFrame()
   // A theme change replaces srcdoc. Read each state in the document where
@@ -325,9 +327,10 @@ async function readDocument(page, main) {
         sample.remove()
       }
     })
-    // Dismissing a picture tile can leave the pointer over the document link.
-    // Exercise both states explicitly, including on a touch-capable viewport.
-    await page.locator('.dl-trigger').hover(wait)
+    // In full Chromium a jump straight to the parent can leave the
+    // sandbox's last hovered element active. Cross the link's edge
+    // inside its own document, including on a touch-capable viewport.
+    await heading.hover(wait)
     const actual = await readSurface(fill, false)
     assert.notEqual(actual.action, 'rgba(0, 0, 0, 0)')
     assert.notEqual(actual.text, actual.action)
@@ -338,8 +341,10 @@ async function readDocument(page, main) {
     const hovered = await readSurface(fill, true)
     assert.notEqual(hover, surface.action)
     assert.deepEqual(hovered, { ...surface, action: hover })
-    await page.locator('.dl-trigger').hover(wait)
+    await heading.hover(wait)
     assert.deepEqual(await readSurface(fill, false), surface, 'Leaving the link restores the selected fill')
+    await page.locator('.dl-trigger').hover(wait)
+    assert.deepEqual(await readSurface(fill, false), surface, 'Returning to the dashboard keeps the selected fill')
     return { ...actual, hover: hovered.action }
   }
 }

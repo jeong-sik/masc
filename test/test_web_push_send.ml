@@ -321,9 +321,9 @@ let test_display_arguments () =
     (fun (reason, phase) ->
       check_notice (Waiting.Gate_request { approval_id; keeper_name; tool_name; reason })
         (`Assoc (("phase", `String phase) :: tool)))
-    [ Keeper_gate_person.Queued, "queued"
-    ; Keeper_gate_person.Human_required, "human_required"
-    ; Keeper_gate_person.Blocked, "blocked"
+    [ Masc.Keeper_gate_person.Queued, "queued"
+    ; Masc.Keeper_gate_person.Human_required, "human_required"
+    ; Masc.Keeper_gate_person.Blocked, "blocked"
     ];
   check_notice (Waiting.Goal_confirmation { goal_id = "goal"; title = "요약" }) `Null
 ;;

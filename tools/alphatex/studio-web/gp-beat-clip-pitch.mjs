@@ -5,9 +5,9 @@ import { field, integer, one, property, setProperty, textOf } from './gp-tree.mj
 import { pitch, rhythm } from './gp-voice-assist-check.mjs'
 import { quarterLength } from './musicxml-note.mjs'
 
-const beatKeys = [...rhythm, 'playbackStart', 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap', 'slap', 'pop']
+const beatKeys = [...rhythm, 'playbackStart', 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap']
 const noteKeys = [...pitch, 'isStringed', 'isPiano', 'realValueWithoutHarmonic', 'displayValueWithoutBend',
-  'isTrill', 'trillValue', 'harmonicValue', 'hasBend', 'isLeftHandTapped', 'showStringNumber']
+  'isTrill', 'trillValue', 'harmonicValue', 'hasBend', 'isLeftHandTapped']
 const kitKeys = ['elementType', 'staffLine', 'outputMidiNumber', 'noteHeadDefault',
   'noteHeadHalf', 'noteHeadWhole', 'techniqueSymbol', 'techniqueSymbolPlacement']
 const read = (source, keys) => Object.fromEntries(keys.map(key => [key, source[key]]))

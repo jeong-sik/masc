@@ -9,6 +9,7 @@ import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
+import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { addTrack } from '../../../../tools/alphatex/studio-web/gp-track-add.mjs'
 
 const deps = { engine, zip }
@@ -90,6 +91,62 @@ it('reconstructs dots, rests, tuplets, dynamics and attacks from values alone', 
   expect(beats[3].dots).toBe(1)
 })
 
+it('restores markings on the intended chord head and beat, leaving the next beat free of effects', () => {
+  const source = guitar(':2 (3.1 2.2) 0.3')
+  const head = { ...at(), note: 1 }
+  for (const [name, value] of [
+    ['Staccato', true], ['Accent', '4'], ['Vibrato', 'Wide'], ['LeftFingering', 'I'],
+    ['RightFingering', 'A'], ['ShowStringNumber', true], ['PickStroke', 'Up'], ['VibratoWTremBar', 'Slight'],
+  ]) source.edit(setMark(head, name, value))
+  const target = guitar(':1 r'), original = target.current.bytes
+  const text = copy(source)
+  const plan = receive(text, target)
+  expect(plan.description).toContain('왼손 운지')
+  expect(plan.description).toContain('피킹')
+  expect(target.canUndo).toBe(false)
+  target.edit(plan.change)
+  const [chord, next] = bars(target)[0].voices[0].beats
+  const before = bars(source)[0].voices[0].beats[0]
+  for (const key of ['pickStroke', 'vibrato']) {
+    expect(chord[key]).toBe(before[key])
+    expect(chord[key]).not.toBe(next[key])
+  }
+  for (const key of ['isStaccato', 'accentuated', 'leftHandFinger', 'rightHandFinger', 'showStringNumber', 'vibrato']) {
+    expect(chord.notes[1][key]).toBe(before.notes[1][key])
+    expect(chord.notes[1][key]).not.toBe(chord.notes[0][key])
+  }
+  expect(copy(target)).toBe(text)
+  target.undo()
+  expect(target.current.bytes).toEqual(original)
+})
+
+it('keeps each attack independent, and refuses a string-only mark on a keyboard', () => {
+  const source = guitar(':2 0.1 0.1')
+  const keys = open('\\staff {score} \\tuning piano \\instrument 0 :1 r')
+  const saved = keys.current
+  source.edit(setMark(at(), 'Accent', '16'))
+  source.edit(setMark(at(0, 1), 'Accent', '8'))
+  source.edit(setMark(at(0, 1), 'PickStroke', 'Down'))
+  expect(() => receive(copy(source), keys)).toThrow(/피킹/)
+  expect(keys.current).toBe(saved)
+  expect(keys.canUndo).toBe(false)
+  source.undo()
+  keys.edit(receive(copy(source), keys).change)
+  const notes = bars(keys)[0].voices[0].beats.map(beat => beat.notes[0])
+  expect(notes.map(n => n.accentuated)).toEqual([engine.model.AccentuationType.Tenuto, engine.model.AccentuationType.Normal])
+  expect(notes.map(n => n.realValue)).toEqual([64, 64])
+})
+
+it('rejects a compound accent instead of keeping only the last flag the score reader reports', () => {
+  const source = guitar(':1 0.1')
+  source.edit((tree, score) => {
+    field(gpPlace(tree, score, at(), 'note').head, 'Accent', 4 | 8)
+  })
+  const before = source.current
+  expect(() => copy(source)).toThrow(/주법|강세/)
+  expect(source.current).toBe(before)
+})
+
 it('maps a drum to the local kit by its audible MIDI key and refuses melodic destinations', () => {
   const make = () => {
     const a = guitar(':1 r')
@@ -116,6 +173,13 @@ it('refuses forged input, split links and unsupported playing techniques without
   const before = target.current
   for (const change of [
     x => { x.version++ }, x => { x.xml = '<!DOCTYPE GPIF>' },
+    x => { x.bars[0].beats[0].marks.PickStroke = 'Sideways' },
+    x => { x.bars[0].beats[0].marks.Slapped = 'true' },
+    x => { x.bars[0].beats[0].marks.LeftFingering = 'P' },
+    x => { x.bars[0].beats[0].notes[0].marks = null },
+    x => { x.bars[0].beats[0].notes[0].marks.Accent = '12' },
+    x => { x.bars[0].beats[0].notes[0].marks.Vibrato = ['Wide'] },
+    x => { x.bars[0].beats[0].notes[0].marks.RightFingering = '<text/>' },
     x => { x.bars[0].beats[0].path = 'artist' }, x => { x.bars[0].denominator = 7 },
     x => { x.bars[0].beats[0].duration = 13 }, x => { x.bars[0].beats[0].notes[0].fret++ },
     x => { x.bars[0].beats[0].notes[0].from = true }, x => { x.bars[0].beats[0].notes[0].to = true },

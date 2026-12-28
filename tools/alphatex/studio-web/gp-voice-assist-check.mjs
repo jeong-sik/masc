@@ -2,10 +2,11 @@ import { noteLinks } from './gp-transpose-fingering.mjs'
 
 export const rhythm = ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'graceType',
   'playbackDuration', 'text', 'chordId', 'brushType', 'pickStroke', 'dynamics',
-  'isLegatoOrigin', 'isLegatoDestination']
+  'isLegatoOrigin', 'isLegatoDestination', 'slap', 'pop', 'vibrato', 'crescendo', 'fade', 'wahPedal']
 export const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', 'harmonicType',
   'slideInType', 'slideOutType', 'isHammerPullOrigin', 'isTieOrigin', 'isTieDestination',
-  'isDead', 'isStaccato', 'isLetRing', 'isPalmMute']
+  'isDead', 'isStaccato', 'isLetRing', 'isPalmMute', 'isGhost', 'accentuated', 'vibrato',
+  'ornament', 'leftHandFinger', 'rightHandFinger', 'showStringNumber']
 
 // alphaTab uses NaN for an absent string, fret or drum articulation.
 // Compare each field by value so two missing fields agree, but a change

@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import periodRead from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
+import worldRead from '../src/__generated__/MemoryTabWorldMemoryQuery.graphql.ts'
+import { ROUTE } from '../src/routes/paths.ts'
+import { graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
+import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+
+function memoryLog() {
+  const changes = [
+    ['09:10', '모임 장소는 도서관입니다.'],
+    ['10:20', '금요일에는 회의가 없습니다.'],
+    ['11:45', '회의록은 모두가 읽을 수 있습니다.'],
+    ['11:50', '이전 장소 안내를 철회했습니다.'],
+  ].map(([clock, claim], index) => claimChange({
+    at: '2026-12-01T' + clock + ':00Z', seq: index + 1, actor: 'mist', claim, claimId: 'c' + index,
+    kind: index === 3 ? 'RETRACTED' : 'ADDED', summary: index === 3 ? '철회' : '추가',
+  }))
+  const log = fakeWorldLog(changes, '2026-12-02T08:00:00Z')
+  const third = changes[2]
+  // A schema-level reply with a missing time. Selecting the period on the server is a separate test.
+  log.recordedAt = change => change.seq === third.seq ? null : change.recordedAt
+  const claims = changes.filter(change => change.kind === 'ADDED').map(({ claimId, claim }) =>
+    ({ claimId, claim, supportingKeepers: ['mist'] }))
+  return { log, claims }
+}
+
+async function readEntries(entries) {
+  return entries.evaluateAll(rows => rows.map(row => {
+    const summary = row.querySelector('summary')
+    const bounds = summary.getBoundingClientRect()
+    return {
+      number: row.querySelector('.kn-sub-id').textContent,
+      dateTime: row.querySelector('time')?.dateTime ?? null, open: row.open,
+      left: bounds.left, right: bounds.right, width: bounds.width, height: bounds.height,
+      overflow: summary.scrollWidth - summary.clientWidth,
+    }
+  }))
+}
+
+export async function checkMemoryBrush({ page, origin, size, directory, capture }) {
+  const { log, claims } = memoryLog()
+  const measurements = { size, viewport: page.viewportSize(), requests: [], states: [] }
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const request = route.request()
+    const init = { body: request.postData() }
+    const query = parseGraphqlRequest(request.url(), init)
+    if (query?.op === worldRead.params.name) {
+      return route.fulfill({ json: worldMemoryGraphqlBody({ claims }) })
+    }
+    if (query?.op !== periodRead.params.name) return route.fallback()
+    const body = JSON.stringify({
+      operationName: query.op, variables: query.vars, query: graphqlText(request.url(), init) ?? periodRead.params.text,
+    })
+    const response = await log.answer(request.url(), { body }).json()
+    measurements.requests.push({ variables: query.vars, faults: log.faults.slice(),
+      times: response.data?.worldMemoryDiff.changes.map(({ recordedAt }) => recordedAt) })
+    return route.fulfill({ json: response })
+  })
+  try {
+    await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
+    await page.getByRole('button', { name: '관계와 상세', exact: true }).click()
+    await page.getByTestId('mg-tab-categories').click()
+    await page.getByRole('tab', { name: /^바뀐 기억/ }).click()
+    const changes = page.getByRole('region', { name: '시간별 기억 변화' })
+    const entries = changes.getByTestId('memory-diff-entry')
+    const third = entries.filter({ hasText: claims[2].claim })
+    const first = entries.filter({ hasText: claims[0].claim })
+    await third.locator('summary').click()
+    await third.locator('.mg-diff-text').waitFor()
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    const record = async (stage, numbers) => {
+      await changes.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await capture(page, size + '-memory-' + stage)
+      const rows = await readEntries(entries)
+      const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+      measurements.states.push({ stage, rows, pageOverflow })
+      assert.deepEqual(rows.map(row => row.number), numbers)
+      const unknown = rows.find(row => row.number === '#3')
+      assert.equal(unknown.dateTime, null)
+      assert(unknown.open)
+      assert(rows.every(row => row.number === '#3' || row.dateTime !== null))
+      assert(rows.every(row => row.width > 0 && row.height > 0))
+    }
+    await record('before', ['#1', '#2', '#3'])
+    const over = page.locator('.uplot-host').filter({ has: page.getByRole('heading', { name: /기억이 늘고 준 흐름/ }) }).locator('.u-over')
+    await over.waitFor()
+    await over.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const bounds = await over.boundingBox()
+    assert(bounds && bounds.width > 0 && bounds.height > 0)
+    const y = bounds.y + bounds.height / 2
+    const from = bounds.x + bounds.width * 0.42
+    const to = bounds.x + bounds.width * 0.58
+    measurements.drag = { bounds, from, to, y }
+    await page.mouse.move(from, y)
+    await page.mouse.down()
+    await page.mouse.move(to, y, { steps: 8 })
+    await page.mouse.up()
+    await page.getByTestId('uplot-brush-active').waitFor()
+    await first.waitFor({ state: 'detached' })
+    await capture(page, size + '-memory-chart')
+    await record('selected', ['#2', '#3'])
+    const clear = changes.getByRole('button', { name: '필터 해제', exact: true })
+    await clear.click()
+    await first.waitFor()
+    await page.getByTestId('uplot-brush-active').waitFor({ state: 'detached' })
+    await record('cleared', ['#1', '#2', '#3'])
+    assert.deepEqual(log.faults, [])
+    assert(measurements.requests.length > 0)
+    assert(measurements.requests.every(r => r.times[2] === null))
+    assert(measurements.states.every(s => s.pageOverflow === 0))
+    console.info('Measured memory selection', JSON.stringify(measurements))
+  } finally {
+    await writeFile(join(directory, size + '-memory.json'), JSON.stringify(measurements, null, 2))
+  }
+}

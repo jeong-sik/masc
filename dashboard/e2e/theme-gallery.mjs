@@ -24,6 +24,7 @@ import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
+import { checkMemoryBrush } from './theme-memory-brush.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -123,9 +124,15 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, journey) {
-  const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+const viewports = {
+  desktop: { width: 1440, height: 900 },
+  phone: { width: 390, height: 844 },
+  compact: { width: 320, height: 720 },
+}
+
+async function scenario(origin, size, journey) {
+  const mobile = size !== 'desktop'
+  const viewport = viewports[size]
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   try {
@@ -143,6 +150,7 @@ async function scenario(origin, mobile, journey) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
+    if (journey === 'memory') return await checkMemoryBrush({ page, origin, size, directory, capture })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
@@ -301,10 +309,11 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'choices', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  for (const journey of ['memory', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'choices', 'gallery']) {
+    const sizes = journey === 'memory' ? Object.keys(viewports) : journey === 'flows' ? ['desktop'] : ['desktop', 'phone']
+    for (const size of sizes) {
       try {
-        await scenario(origin, mobile, journey)
+        await scenario(origin, size, journey)
       } catch (error) {
         errors.push(error instanceof Error ? error.stack : String(error))
       }

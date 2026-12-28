@@ -20,13 +20,13 @@ function publicLink(value: string) {
 export function ImplementationLink({ value }: { value: string }) {
   const link = publicLink(value)
   if (!link) return html`<span role="alert">구현 주소를 열 수 없습니다.</span>`
-  return html`<a className="db-implementation" href=${link.href} title=${link.href} target="_blank" rel="noopener noreferrer">
+  return html`<a href=${link.href} title=${link.href} target="_blank" rel="noopener noreferrer">
     구현 화면 · ${link.host} ↗
   </a>`
 }
 
-export function ImplementationEditor({ board, design, draft, onClose }: {
-  board: Board; design: string; draft: Draft; onClose(): void
+export function ImplementationEditor({ board, design, draft, hidden, onClose }: {
+  board: Board; design: string; draft: Draft; hidden: boolean; onClose(): void
 }) {
   const [previous] = useState(draft.implementation)
   const [input, setInput] = useState(previous ?? '')
@@ -68,7 +68,7 @@ export function ImplementationEditor({ board, design, draft, onClose }: {
   }
 
   return html`
-    <form ref=${form} className="db-hand db-reference" aria-label="구현 링크 편집" onSubmit=${(event: FormEvent) => {
+    <form ref=${form} hidden=${hidden} className="db-hand db-reference" aria-label="구현 링크 편집" onSubmit=${(event: FormEvent) => {
       event.preventDefault()
       if (canSave) void save(link.href)
     }}>

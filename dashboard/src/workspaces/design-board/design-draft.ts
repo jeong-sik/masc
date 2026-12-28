@@ -87,7 +87,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         <h1>${versionName(design, draft.n)}</h1>
         ${(alternatives.length > 0 || reference?.image) && html`
           <label>비교
-            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null} value=${image ? 'reference' : before?.n ?? ''}
+            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null || open === 'implementation'}
+              value=${image ? 'reference' : before?.n ?? ''}
               onChange=${({ currentTarget: { value } }: ChangeEvent<HTMLSelectElement>) =>
                 compare(value === 'reference' ? value : value === '' ? null : Number(value), frame)}>
               <option value="">이 시안만 보기</option>
@@ -117,8 +118,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
-      ${pinning.pointed === null && open === 'implementation' && html`
+      ${open === 'implementation' && html`
         <${ImplementationEditor} board=${board} design=${design.design} draft=${draft}
+          hidden=${pinning.pointed !== null}
           onClose=${() => setOpen(current => current === 'implementation' ? null : current)} />`}
       ${pinning.pointed === null && open === 'reference' && html`
         <${ReferenceEditor} reference=${reference}

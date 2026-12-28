@@ -14,11 +14,6 @@
   line-height: 1.25;
 }
 
-.db-versions .db-implementation {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
 .db-versions label {
   min-width: 0;
   font-size: var(--fs-14);
@@ -127,6 +122,10 @@
   color: var(--db-ink);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.db-reference[hidden] {
+  display: none;
 }
 
 .db-reference input[type="url"] {

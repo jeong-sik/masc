@@ -131,6 +131,22 @@ it('shares a link on just the named draft without fetching, pinning or sending i
   expect([messages, uploads, studio.answers]).toEqual([[], [], []])
 })
 
+it('keeps an unsubmitted address while looking at a pin on the same draft', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  const comparison = screen.getByRole<HTMLSelectElement>('combobox', { name: '비교할 버전' })
+  expect(comparison.disabled).toBe(true)
+  await press('남긴 말: ' + pin.say)
+  expect(screen.queryByRole('form', { name: '구현 링크 편집' })).toBeNull()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '구현 화면 주소' }).value).toBe(original)
+  expect(studio.calls.some(action => action.kind === 'implementation')).toBe(false)
+  await press('닫기')
+  expect(comparison.disabled).toBe(false)
+  expect(implementation()).toBeNull()
+})
+
 it('keeps a reopened implementation draft when the first save is acknowledged', async () => {
   let acknowledge!: () => void
   const receipt = new Promise<void>(resolve => { acknowledge = resolve })

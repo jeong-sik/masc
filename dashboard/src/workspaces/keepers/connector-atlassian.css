@@ -88,6 +88,11 @@
   color: light-dark(oklch(0.36 0.14 302), var(--stalled-fg));
   background: light-dark(oklch(0.92 0.055 302), color-mix(in oklch, var(--stalled-fg) 20%, var(--bg-1)));
 }
+.ca-status[data-category="closed"] {
+  border-color: transparent;
+  color: light-dark(oklch(0.40 0.145 24), var(--err-fg));
+  background: light-dark(oklch(0.93 0.055 24), color-mix(in oklch, var(--err-fg) 18%, var(--bg-1)));
+}
 .ca-status[data-category="warn"] {
   border-color: transparent;
   color: light-dark(oklch(0.38 0.115 72), var(--warn-fg));

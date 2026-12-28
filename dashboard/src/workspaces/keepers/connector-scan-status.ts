@@ -1,9 +1,9 @@
 import {
-  CircleAlert, CircleCheck, CircleCheckBig, CircleDashed, CircleDot, GitMerge,
+  CircleAlert, CircleCheck, CircleCheckBig, CircleDashed, CircleDot, CircleX, GitMerge,
 } from 'lucide-react'
 import type { ConnectorItem } from './connector-model'
 
-export type ScanStatusCategory = 'done' | 'resolved' | 'progress' | 'merged' | 'warn' | 'open'
+export type ScanStatusCategory = 'done' | 'resolved' | 'progress' | 'merged' | 'closed' | 'warn' | 'open'
 
 const RESOLVED_STATUS = /^(resolved|해결됨|해결|verified|qa|review|검토)$/i
 const DONE_STATUS = /^(closed|done|완료|approved|승인됨?)$/i
@@ -16,6 +16,7 @@ const statusIcons: Readonly<Record<ScanStatusCategory, typeof CircleCheck>> = {
   resolved: CircleCheckBig,
   progress: CircleDot,
   merged: GitMerge,
+  closed: CircleX,
   warn: CircleAlert,
   open: CircleDashed,
 }
@@ -23,6 +24,7 @@ const statusIcons: Readonly<Record<ScanStatusCategory, typeof CircleCheck>> = {
 export function statusCategoryOf(item: ConnectorItem): ScanStatusCategory {
   const status = item.metadata.status?.trim().toLowerCase() ?? ''
   if (status === 'merged' || status === '병합됨') return 'merged'
+  if (item.kind === 'pull_request' && (status === 'closed' || status === '닫힘')) return 'closed'
   if (RESOLVED_STATUS.test(status)) return 'resolved'
   if (WARN_STATUS.test(status)) return 'warn'
   if (DONE_STATUS.test(status)) return 'done'
@@ -33,6 +35,20 @@ export function statusCategoryOf(item: ConnectorItem): ScanStatusCategory {
   if (category === 'indeterminate') return 'progress'
   if (category === 'new') return 'open'
   return 'open'
+}
+
+export function breakdownToneOf(
+  category: ScanStatusCategory,
+): 'ok' | 'resolved' | 'active' | 'merged' | 'error' | 'warn' | 'quiet' {
+  switch (category) {
+    case 'done': return 'ok'
+    case 'resolved': return 'resolved'
+    case 'progress': return 'active'
+    case 'merged': return 'merged'
+    case 'closed': return 'error'
+    case 'warn': return 'warn'
+    case 'open': return 'quiet'
+  }
 }
 
 export interface StatusVisual {

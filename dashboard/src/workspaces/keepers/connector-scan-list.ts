@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type Ref } from 'react'
 import {
   ExternalLink, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft,
 } from 'lucide-react'
@@ -64,13 +64,41 @@ function primaryPerson(item: ConnectorItem): ConnectorPerson | undefined {
     ?? item.people?.[0]
 }
 
-function codeColumnCh(items: readonly ConnectorItem[]): number {
-  let longest = 6
+function codeColumnCh(items: readonly ConnectorItem[], showScope: boolean): number {
+  let longestCode = 6
+  let longestScope = 0
   for (const item of items) {
-    const length = (item.code?.length ?? 0) + 1
-    if (length > longest) longest = length
+    const codeLen = (item.code?.length ?? 0) + 1
+    if (codeLen > longestCode) longestCode = codeLen
+    if (showScope) {
+      const scopeLen = itemScope(item)?.length ?? 0
+      if (scopeLen > longestScope) longestScope = scopeLen
+    }
   }
-  return Math.min(longest, 14)
+  const code = Math.min(longestCode, 14)
+  return showScope ? Math.min(code + longestScope + 4, 26) : code
+}
+
+export function itemScope(item: ConnectorItem): string | undefined {
+  const raw = item.metadata.project ?? item.metadata.space
+  if (!raw) return undefined
+  const code = item.code
+  if (code && code.toLowerCase().startsWith(raw.toLowerCase() + '-')) return undefined
+  return raw
+}
+
+export function hasMultipleScopes(items: readonly ConnectorItem[]): boolean {
+  const scopes = new Set<string>()
+  for (const item of items) {
+    const scope = itemScope(item)
+    if (scope) scopes.add(scope)
+    if (scopes.size > 1) return true
+  }
+  return false
+}
+
+function focusRevealedRow(button: HTMLButtonElement | null) {
+  button?.focus({ preventScroll: true })
 }
 
 function ScanDetail({ item, service }: { readonly item: ConnectorItem; readonly service: Service }) {
@@ -121,13 +149,16 @@ function ScanDetail({ item, service }: { readonly item: ConnectorItem; readonly 
   `
 }
 
-function ScanRow({ item, service, hasAnyDiff, hasAnyPerson, activeStatus, onToggleStatus }: {
+function ScanRow({ item, service, scope, hasAnyScope, hasAnyDiff, hasAnyPerson, activeStatus, onToggleStatus, toggleRef }: {
   readonly item: ConnectorItem
   readonly service: Service
+  readonly scope?: string
+  readonly hasAnyScope: boolean
   readonly hasAnyDiff: boolean
   readonly hasAnyPerson: boolean
   readonly activeStatus?: string
   readonly onToggleStatus?: (status: string) => void
+  readonly toggleRef?: Ref<HTMLButtonElement>
 }) {
   const [open, setOpen] = useState(false)
   const code = item.code ?? ''
@@ -145,16 +176,21 @@ function ScanRow({ item, service, hasAnyDiff, hasAnyPerson, activeStatus, onTogg
         data-has-diff=${hasAnyDiff || undefined}
         data-has-person=${hasAnyPerson || undefined}>
         <button
+          ref=${toggleRef}
           type="button"
           className="cr-scan-toggle"
+          data-has-scope=${hasAnyScope || undefined}
           aria-expanded=${open}
-          aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')}
+          aria-label=${(scope ? scope + ' · ' : '') + item.title + (open ? ' 접기' : ' 여기서 보기')}
           onClick=${() => setOpen(!open)}
         >
           <span className="cr-scan-type" data-type=${mark.tone} title=${mark.label} aria-hidden="true">
             <${mark.icon} size=${15} />
           </span>
-          <span className="cr-scan-code">${code}</span>
+          <span className="cr-scan-id">
+            <span className="cr-scan-code">${code}</span>
+            ${scope && html`<span className="cr-scan-scope" title=${scope}><bdi>${scope}</bdi></span>`}
+          </span>
           <span className="cr-scan-title" title=${summary}><bdi>${summary}</bdi></span>
         </button>
         ${(added || deleted) && html`
@@ -196,11 +232,12 @@ function ScanRow({ item, service, hasAnyDiff, hasAnyPerson, activeStatus, onTogg
 export interface ScanListProps {
   readonly items: readonly ConnectorItem[]
   readonly service: Service
+  readonly showScope?: boolean
   readonly activeStatus?: string
   readonly onToggleStatus?: (status: string) => void
 }
 
-export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanListProps) {
+export function ScanList({ items, service, showScope, activeStatus, onToggleStatus }: ScanListProps) {
   const occurrences = new Map<string, number>()
   const rows = items.map(item => {
     const identity = JSON.stringify(item.href
@@ -210,29 +247,37 @@ export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanL
     return { item, key: JSON.stringify([service, identity, occurrence]) }
   })
   const scope = JSON.stringify([service, activeStatus, rows.map(row => row.key)])
-  const [preview, setPreview] = useState({ scope, visible: SCAN_PREVIEW_ROWS })
-  if (preview.scope !== scope) setPreview({ scope, visible: SCAN_PREVIEW_ROWS })
+  type FocusTarget = number | 'more' | null
+  const [preview, setPreview] = useState<{ scope: string; visible: number; focus: FocusTarget }>({
+    scope, visible: SCAN_PREVIEW_ROWS, focus: null,
+  })
+  if (preview.scope !== scope) setPreview({ scope, visible: SCAN_PREVIEW_ROWS, focus: null })
   const visible = preview.scope === scope ? preview.visible : SCAN_PREVIEW_ROWS
+  const focus = preview.scope === scope ? preview.focus : null
   const shown = rows.slice(0, visible)
+  const hasAnyScope = showScope ?? hasMultipleScopes(items)
   const hasAnyDiff = items.some(item =>
     item.kind === 'pull_request' && Boolean(item.metadata.added || item.metadata.deleted))
   const hasAnyPerson = items.some(item => Boolean(primaryPerson(item)))
-  const codeCh = codeColumnCh(items)
+  const codeCh = codeColumnCh(items, hasAnyScope)
   return html`
     <div className="cr-scan-card" style=${{ '--cr-code-col': `${codeCh}ch` }}>
       ${items.length === 0
         ? html`<p className="cr-scan-empty">조건에 맞는 항목이 없습니다.</p>`
         : html`
           <ul className="cr-scan-list">
-            ${shown.map(({ item, key }) => html`
+            ${shown.map(({ item, key }, index) => html`
               <${ScanRow}
                 key=${key}
                 item=${item}
                 service=${service}
+                scope=${hasAnyScope ? itemScope(item) : undefined}
+                hasAnyScope=${hasAnyScope}
                 hasAnyDiff=${hasAnyDiff}
                 hasAnyPerson=${hasAnyPerson}
                 activeStatus=${activeStatus}
                 onToggleStatus=${onToggleStatus}
+                toggleRef=${focus === index ? focusRevealedRow : undefined}
               />
             `)}
           </ul>
@@ -241,11 +286,12 @@ export function ScanList({ items, service, activeStatus, onToggleStatus }: ScanL
     ${items.length > SCAN_PREVIEW_ROWS && html`
       <div className="connector-controls cr-scan-controls">
         ${items.length > visible && html`<button type="button" className="btn-ghost"
-          onClick=${() => setPreview({ scope, visible: visible + SCAN_PREVIEW_ROWS })}>${items.length - visible <= SCAN_PREVIEW_ROWS
+          ref=${focus === 'more' ? focusRevealedRow : undefined}
+          onClick=${() => setPreview({ scope, visible: visible + SCAN_PREVIEW_ROWS, focus: visible })}>${items.length - visible <= SCAN_PREVIEW_ROWS
             ? `나머지 ${items.length - visible}건 보기`
             : `${SCAN_PREVIEW_ROWS}건 더 보기 · ${items.length - visible}건 남음`}</button>`}
         ${visible > SCAN_PREVIEW_ROWS && html`<button type="button" className="btn-ghost"
-          onClick=${() => setPreview({ scope, visible: SCAN_PREVIEW_ROWS })}>접기</button>`}
+          onClick=${() => setPreview({ scope, visible: SCAN_PREVIEW_ROWS, focus: 'more' })}>접기</button>`}
       </div>
     `}
   `

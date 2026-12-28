@@ -6,7 +6,8 @@ import { statusTone } from './connector-operation-views'
 import { CurrentPhotos, useResultPhotos } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension, type Service } from './connector-model'
 import { filterByGroup, groupName, missingValue, ResultTable, type Group } from './connector-item-table'
-import { isScannableList, ScanList } from './connector-scan-list'
+import { hasMultipleScopes, isScannableList, ScanList } from './connector-scan-list'
+import { breakdownToneOf, statusCategoryOf } from './connector-scan-status'
 
 export const scanChoice = { value: 'scan', label: '목록', icon: html`<${Rows3} size=${14} aria-hidden="true" />` }
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
@@ -62,6 +63,11 @@ function StatusBreakdown({ items, service, inspect }: {
         const onlyPulls = items.every(item => item.metadata.status !== value || item.kind === 'pull_request')
         return onlyPulls ? 'error' : 'quiet'
       }
+    }
+    if (field === 'status' && value !== undefined) {
+      const sample = items.find(item =>
+        (item.kind === 'issue' || item.kind === 'pull_request') && item.metadata.status === value)
+      if (sample) return breakdownToneOf(statusCategoryOf(sample))
     }
     return statusTone(value)
   }
@@ -140,6 +146,7 @@ export function ConnectorItemViews({ items, service, children, selection, inTime
   }
   const scanFilter = view.kind === 'scan' ? view.filter : undefined
   const scanItems = scanFilter ? filterByGroup(items, scanFilter) : items
+  const multiScope = useMemo(() => hasMultipleScopes(items), [items])
   const controls = multiple || !!photos.button
   const hasStatus = fields.includes('status') || fields.includes('level')
   const options = [
@@ -166,7 +173,7 @@ export function ConnectorItemViews({ items, service, children, selection, inTime
           <button type="button" className="btn-ghost" ref=${clearRef} aria-describedby=${scanSummary} onClick=${clearScan}>필터 해제</button>
         </div>
       `}
-      <${ScanList} items=${scanItems} service=${service}
+      <${ScanList} items=${scanItems} service=${service} showScope=${multiScope}
         activeStatus=${scanFilter?.field === 'status' ? scanFilter.value : undefined}
         onToggleStatus=${toggleScanStatus} />
     `}

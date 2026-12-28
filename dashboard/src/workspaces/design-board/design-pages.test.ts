@@ -89,6 +89,7 @@ it('loads only the visible round and drops hidden requests when a search replace
   vi.stubGlobal('IntersectionObserver', class {
     constructor(tell: typeof notify) { notify = tell }
     observe(card: Element) { cards.add(card) }
+    unobserve(card: Element) { cards.delete(card) }
     disconnect() { cards.clear() }
   })
   onTestFinished(() => { vi.unstubAllGlobals() })

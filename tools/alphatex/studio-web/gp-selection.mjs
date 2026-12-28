@@ -1,6 +1,7 @@
 import { copyWritten, deleteWritten, moveWritten, pasteWritten } from './gp-range.mjs'
 import { fillWritten, writtenCapacity } from './gp-capacity.mjs'
 import { maxCopies, pasteParts } from './gp-paste-options.mjs'
+import { writeLabel } from './studio-labels.mjs'
 
 export function selectedBars({ bar, anchor = bar }) {
   return { first: Math.min(bar, anchor), last: Math.max(bar, anchor) }
@@ -24,9 +25,10 @@ const labels = {
 }
 export function beatCount(node, score, pos) {
   const info = writtenCapacity(score, pos)
-  node.dataset.meter = info.status
-  node.textContent = info.usedText + ' / ' + info.capacityText + '박 · ' + labels[info.status]
-  node.title = '4분음표를 한 박으로 셉니다. ' + (info.reason || '성부의 박자와 구간 편집')
+  if (node.dataset.meter !== info.status) node.dataset.meter = info.status
+  writeLabel(node, info.usedText + ' / ' + info.capacityText + '박 · ' + labels[info.status])
+  const title = '4분음표를 한 박으로 셉니다. ' + (info.reason || '성부의 박자와 구간 편집')
+  if (node.title !== title) node.title = title
 }
 
 const rows = (first, length) => ({ unit: 'bars', anchor: first, bar: first + length - 1, beat: 0, note: 0 })

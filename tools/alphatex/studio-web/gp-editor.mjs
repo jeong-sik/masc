@@ -1,4 +1,5 @@
 import { openGpArchive } from './gp-archive.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { openGpPrint } from './gp-print.mjs'
 import { openMidiOutput } from './gp-midi-output.mjs'
 import { downloadBlob } from './score-download.mjs'
@@ -66,7 +67,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const clearedHint = '선택을 해제했습니다. Enter로 마지막 위치를 다시 선택할 수 있습니다.'
   const report = (text, error = false, previous) => {
     if (!active() || previous && previous !== ui.message.textContent) return
-    ui.message.textContent = text
+    writeLabel(ui.message, text)
     ui.message.classList.toggle('is-error', error)
   }
   function pick(move) {
@@ -101,10 +102,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     changed({ string, fret, digits }) {
       if (!active()) return
       const typing = ui.entry.classList.contains('is-entering')
-      ui.entry.hidden = !string
+      if (ui.entry.hidden !== !string) ui.entry.hidden = !string
       ui.entry.classList.toggle('is-entering', !!digits)
-      ui.entry.textContent = string ? string + '번 줄 · ' +
-        (digits ? digits + '…' : fret === null ? '빈 줄' : fret + '프렛') : ''
+      writeLabel(ui.entry, string ? string + '번 줄 · ' +
+        (digits ? digits + '…' : fret === null ? '빈 줄' : fret + '프렛') : '')
       if (typing !== !!digits) updateInstrument()
     },
   })
@@ -192,8 +193,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function refresh() {
     // A harmony edit changes the revision without replacing score.
     headerRevision = archive.current.id
-    ui.title.textContent = archive.current.score.title || title
-    ui.dirty.textContent = archive.dirty ? '편집 중' : ''
+    writeLabel(ui.title, archive.current.score.title || title)
+    writeLabel(ui.dirty, archive.dirty ? '편집 중' : '')
     ui.undo.disabled = !archive.canUndo || pending
     ui.redo.disabled = !archive.canRedo || pending
     ui.midiOut.disabled = pending
@@ -229,7 +230,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     const range = selected() && (pos.bar !== pos.anchor || isBeatRange(pos))
     const label = !selected() ? '선택 없음' : range ? passageName(pos) : '구간 선택'
     if (ui.span.getAttribute('aria-pressed') !== String(range)) ui.span.setAttribute('aria-pressed', range)
-    if (ui.span.textContent !== label) ui.span.textContent = label
+    writeLabel(ui.span, label)
     ui.span.setAttribute('aria-label', selected() ? '마디 구간 편집' : '마지막 위치 다시 선택')
     ui.span.title = selected() ? '' : '마지막 위치 다시 선택 · Enter'
     ui.clearSelection.disabled = ui.meter.disabled = ui.repeat.disabled = !selected()

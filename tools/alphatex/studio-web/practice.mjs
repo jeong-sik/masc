@@ -1,3 +1,5 @@
+import { writeLabel } from './studio-labels.mjs'
+
 // The score tempo stays in the song. These controls only change the way it plays.
 const fullSpeed = 100
 const maxSpeed = 300
@@ -56,7 +58,7 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
       custom.remove()
       ui.speed.value = preset.value
     } else {
-      custom.textContent = fixedBpm === undefined ? percent + '%' : fixedBpm + ' BPM'
+      writeLabel(custom, fixedBpm === undefined ? percent + '%' : fixedBpm + ' BPM')
       custom.value = fixedBpm === undefined ? String(percent / fullSpeed) : 'fixed'
       if (!custom.parentElement) ui.speed.append(custom)
       ui.speed.value = custom.value
@@ -66,18 +68,18 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
   function stopped() {
     if (!active) return
     select({ speed: active.from })
-    summary.textContent = '연습 대기'
+    writeLabel(summary, '연습 대기')
     field('status').value = active.from + '% → ' + active.plan.target + '%'
   }
   function reset() {
     active = null
     select(manual)
     field('rate').value = manual.speed
-    field('status').value = ''
-    field('run').textContent = '연습 시작'
-    field('cancel').disabled = true
-    summary.textContent = '연습'
-    error.textContent = ''
+    if (field('status').value) field('status').value = ''
+    writeLabel(field('run'), '연습 시작')
+    if (!field('cancel').disabled) field('cancel').disabled = true
+    writeLabel(summary, '연습')
+    writeLabel(error, '')
   }
   function applyManual(value) {
     manual = value
@@ -123,7 +125,7 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
     const plan = { target, step: number('step'), repetitions: number('times') }
     active = { from, plan, range: null }
     field('cancel').disabled = false
-    field('run').textContent = '처음부터'
+    writeLabel(field('run'), '처음부터')
     stopped()
     try {
       start()
@@ -161,7 +163,7 @@ export function practiceControls(ui, { adjust, start, fail, embedded = false }) 
       select({ speed: percent })
       const status = percent === active.plan.target ? '목표 도달'
         : pass === 0 ? '중간부터' : pass + '/' + active.plan.repetitions + '회'
-      summary.textContent = '연습 · ' + status
+      writeLabel(summary, '연습 · ' + status)
       field('status').value = percent + '% · ' + status + ' → ' + active.plan.target + '%'
     },
   }

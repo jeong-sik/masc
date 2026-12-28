@@ -80,7 +80,7 @@
 }
 .pb-route-detail p, .pb-route-order ol { margin: 0; }
 .pb-route-order, .pb-route-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.pb-route-order ol { padding-inline-start: 1.5em; min-width: 0; }
+.pb-route-order ol { list-style: decimal; padding-inline-start: 1.5em; min-width: 0; }
 .pb-route-history { border-block-start: 1px solid var(--pb-hairline); padding-top: 8px; }
 .pb-route-decision { display: flex; flex-wrap: wrap; gap: 3px 12px; align-items: baseline; margin-top: 5px; }
 .pb-route-decision time { color: var(--pb-muted); font-variant-numeric: tabular-nums; }
@@ -92,6 +92,8 @@
   .pb-route summary { flex-direction: column; align-items: stretch; gap: 6px; }
   .pb-route-line { gap: 5px; }
   .pb-route-source { flex: 1; }
-  .pb-route-target { flex: 1.2; min-width: 0; }
+  .pb-route-target { flex: 1.2; min-width: min(50%, 10.5em); }
   .pb-route-wire { flex-basis: 16px; }
+  .pb-route-detail { max-height: none; overflow: visible; }
+  .pb-route-links a { display: inline-flex; align-items: center; min-height: 44px; }
 }

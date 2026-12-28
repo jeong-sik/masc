@@ -1,6 +1,6 @@
 /** A saved rule can ask the workspace Gate for a decision. This path has
  *  no jacks, cable ID, passage count or place in the editable document. */
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ApprovalRoute } from '../../api/dashboard-gate-read'
 import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useFollowedReads } from '../../core/followed-reads'
@@ -78,35 +78,39 @@ function reviewRoute({ mode, lane, recent }: ApprovalRoute): Route {
 
 function useRoute({ state, read, refreshToken }: Props) {
   const epoch = sessionEpoch.value
-  const [revision, reload] = useReducer((n: number) => n + 1, 0)
-  const [answer, setAnswer] = useState<Route>({ kind: 'loading' })
+  const [policy, reload] = useReducer((n: number) => n + 1, 0)
+  const [history, refreshHistory] = useReducer((n: number) => n + 1, 0)
+  // Keep the prompt and model links mounted while refreshing just the queue.
+  // A policy, session or patch refresh invalidates the entire answer immediately.
+  const request = useMemo(() => ({ state, read, epoch, policy, refreshToken }), [state, read, epoch, policy, refreshToken])
+  const [answer, setAnswer] = useState<{ request: typeof request; history: number; route: Route } | null>(null)
   const details = useRef<HTMLDetailsElement>(null)
   const historyChanged = useRef(false)
   useFollowedReads(POLICY_READS, () => reload())
   // A collapsed path need not read the queue on every decision.
   useFollowedReads(HISTORY_READS, () => {
-    if (details.current?.open) reload()
+    if (details.current?.open) refreshHistory()
     else historyChanged.current = true
   })
   const onToggle = () => {
-    if (details.current?.open && historyChanged.current) reload()
+    if (details.current?.open && historyChanged.current) refreshHistory()
   }
   useEffect(() => {
     historyChanged.current = false
-    setAnswer({ kind: 'loading' })
-    if (state !== 'enabled') return
+    if (request.state !== 'enabled') return
     const controller = new AbortController()
-    const accept = (next: Route) => {
-      if (!controller.signal.aborted && isEpochCurrent(epoch)) setAnswer(next)
+    const accept = (route: Route) => {
+      if (!controller.signal.aborted && isEpochCurrent(request.epoch)) setAnswer({ request, history, route })
     }
-    void read(controller.signal).then(
+    void request.read(controller.signal).then(
       result => accept(result.ok ? reviewRoute(result.value) : { kind: 'failed' }),
       () => accept({ kind: 'failed' }),
     )
     return () => controller.abort()
-  }, [state, read, epoch, revision, refreshToken])
-  const route: Route = state === 'enabled' ? answer : { kind: state }
-  return { route, reload, details, onToggle }
+  }, [request, history])
+  const current = answer?.request === request ? answer : null
+  const route: Route = state === 'enabled' ? current?.route ?? { kind: 'loading' } : { kind: state }
+  return { route, reload, details, onToggle, refreshing: current !== null && current.history !== history }
 }
 
 function destination(route: Route, available: boolean): string {
@@ -120,7 +124,7 @@ function destination(route: Route, available: boolean): string {
   }
 }
 
-function lastReview(recent: ApprovalRoute['recent'], keepers: string[]) {
+function lastReview(recent: ApprovalRoute['recent'], keepers: string[], refreshing: boolean) {
   if (recent === null) return html`<p>최근 승인 기록을 읽지 못했습니다.</p>`
   const rows = keepers.flatMap(keeper => {
     const entry = recent.byKeeper.get(keeper)
@@ -134,15 +138,15 @@ function lastReview(recent: ApprovalRoute['recent'], keepers: string[]) {
   })
   if (!rows.length) return html`<p>불러온 기록에 이 Keeper의 외부 글 승인 결과가 없습니다.</p>`
   return html`
-    <div className="pb-route-history">
-      <span>Keeper별 최근 외부 글 승인 · 다른 패치 포함${recent.partial && ' · 일부 기록'}</span>
+    <div className="pb-route-history" aria-busy=${refreshing}>
+      <span>Keeper별 최근 외부 글 승인 · 다른 패치 포함${recent.partial && ' · 일부 기록'}${refreshing && ' · 갱신 중'}</span>
       ${rows}
     </div>
   `
 }
 
 export function PatchbayApprovalRoute(props: Props) {
-  const { route, reload, details, onToggle } = useRoute(props)
+  const { route, reload, details, onToggle, refreshing } = useRoute(props)
   const sources = route.kind === 'unreadable' ? [] : props.sources
   const keepers = [...new Set(sources.map(({ rule }) => rule.keeper))]
   const judge = route.kind === 'judge'
@@ -185,7 +189,7 @@ export function PatchbayApprovalRoute(props: Props) {
           `}
           ${props.isAdmin && lane?.status === 'unavailable' && html`<p role="alert">${lane.reason}</p>`}
         `}
-        ${(judge || route.kind === 'manual') && lastReview(route.recent, keepers)}
+        ${(judge || route.kind === 'manual') && lastReview(route.recent, keepers, refreshing)}
         <div className="pb-route-links">
           <a href=${`#${ROUTE.workInbox}`}>${props.isAdmin ? '승인 방식' : '승인 · 질문'}</a>
           ${judge && html`<a href=${`#${ROUTE.settingsPrompts}?prompt=judge.effect`}>판정 프롬프트 · judge.effect</a>`}

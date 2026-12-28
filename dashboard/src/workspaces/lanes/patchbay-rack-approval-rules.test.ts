@@ -134,7 +134,7 @@ describe('outside_text removal on the rack', () => {
     expect(route()?.querySelector('summary')?.textContent).toContain(lane.lane_id)
   })
 
-  it('keeps a late judge response out of a manual route after a Gate policy change', async () => {
+  it('keeps focus during a queue refresh but drops a late judge response when the policy changes', async () => {
     const listeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
       listeners.add(listener)
@@ -142,18 +142,25 @@ describe('outside_text removal on the rack', () => {
     })
     let release!: () => void
     const pending = new Promise<void>(resolve => { release = resolve })
+    const notice = (topic: 'gate_queue' | 'gate_policy') => act(async () => {
+      for (const listen of listeners) listen({
+        ...patchbayChanged(),
+        data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic },
+      })
+    })
     const approvalRoute = vi.fn<ReadRoute>()
+      .mockResolvedValueOnce(ok({ mode: 'auto_judge', lane, recent: null }))
       .mockImplementationOnce(async () => { await pending; return ok({ mode: 'auto_judge', lane, recent: null }) })
       .mockResolvedValue(ok({ mode: 'manual', lane, recent: null }))
     await mountRack(withRules([rule]), { transport: { ...makeMockTransport([]), approvalRoute } })
     const panel = await openRoute()
-    await act(async () => {
-      for (const listen of listeners) listen({
-        ...patchbayChanged(),
-        data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_policy' },
-      })
-    })
-    await waitFor(() => expect(approvalRoute.mock.calls[0]![0].aborted).toBe(true))
+    const prompt = panel.getByRole('link', { name: /judge\.effect/ })
+    prompt.focus()
+    await notice('gate_queue')
+    await waitFor(() => expect(approvalRoute).toHaveBeenCalledTimes(2))
+    expect(document.activeElement).toBe(prompt)
+    await notice('gate_policy')
+    await waitFor(() => expect(approvalRoute.mock.calls[1]![0].aborted).toBe(true))
     await act(async () => { release() })
     expect(panel.getAllByRole('link').map(el => el.getAttribute('href'))).toEqual(['#/work/inbox'])
     expect(panel.queryByRole('button')).toBeNull()

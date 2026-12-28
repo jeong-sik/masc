@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
-import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 const keeper = 'dawn'
+const channel = { mappingId: 'C0123456789', name: 'sandbox' }
 const address = moduleAddrKey({ kind: 'keeper', name: keeper })
 const laneId = 'hitl_auto_judge'
 const slots = ['example.first-high', 'example.second']
@@ -30,13 +31,13 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
     cables: [{
       id: 'called', fromJack: outJack(address, 'owner_mention'), toJack: inJack(address, 'inbox'),
-      fromJackProduced: true, wake: 'NOW', whenFilter: 'channel:C0123456789', excludeActor: false,
+      fromJackProduced: true, wake: 'NOW', whenFilter: 'channel:' + channel.mappingId, excludeActor: false,
       gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
     }],
   }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
-    const op = graphqlOperation(req.url(), { body: req.postData() })
+    const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
     const answer = data => route.fulfill({ json: { data } })
     if (op === 'PatchbayRelayQuery') {
       const response = await route.fetch()
@@ -46,6 +47,9 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
         outsideTextWriters: rule.writers, outsideTextEffects: rule.ask,
       })
       return route.fulfill({ response, json })
+    }
+    if (op === 'GateSlackAppChannelsReadQuery' && vars.keeper === keeper) {
+      return answer({ gateSlackAppChannels: [channel] })
     }
     if (op === 'DashboardGateQuery') return answer(gqlDashboardGateData({
       hitl: gqlDashboardGateHitl({
@@ -68,8 +72,12 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await page.getByTestId('lanes-view-patchbay').click()
   const surface = page.getByTestId('pb-approval-route')
   const trigger = surface.locator('summary')
+  await page.getByTestId('pb-flow-chip-1').filter({ hasText: '#' + channel.name }).waitFor()
   await trigger.getByText(laneId, { exact: true }).waitFor()
-  if (size === 'phone') await resizeDashboard(page, { width: 320, height: 720 })
+  if (size === 'phone') {
+    await resizeDashboard(page, { width: 320, height: 720 })
+    await trigger.scrollIntoViewIfNeeded()
+  }
   await capture(page, size + '-approval-route')
   if (size === 'phone') await trigger.tap()
   else await trigger.press('Enter')
@@ -78,8 +86,14 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   const overflow = await surface.evaluate(root => [root, root.querySelector('summary'), root.querySelector('.pb-route-detail')]
     .some(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().right > innerWidth))
   assert.equal(overflow, false, 'The approval path must fit the viewport')
+  if (size === 'phone') await trigger.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await capture(page, size + '-approval-route-open')
-  await surface.locator('a[href*="judge.effect"]').click()
+  const link = surface.locator('a[href*="judge.effect"]')
+  if (size === 'phone') {
+    await link.scrollIntoViewIfNeeded()
+    await capture(page, size + '-approval-route-links')
+    await link.tap()
+  } else await link.click()
   const editor = page.getByTestId('prompt-detail').locator('textarea')
   await editor.waitFor()
   assert.equal(await editor.inputValue(), instruction, 'The judge link must open its own prompt')

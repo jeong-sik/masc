@@ -29,9 +29,12 @@ max_reply_bytes = 65536
 [interface]
 binding_schema = '''{
   "type": "object", "additionalProperties": false,
-  "required": ["sources"],
+  "required": ["sources", "records"],
   "properties": {
     "sources": {"type": "array", "maxItems": 0,
+      "items": {"type": "object", "properties": {}, "additionalProperties": false}},
+    "records": {"type": "array", "maxItems": 0,
+      "description": "빈 목록을 유지합니다. 운영자만 요청하며 작업 기록은 읽지 않습니다.",
       "items": {"type": "object", "properties": {}, "additionalProperties": false}}
   }
 }'''

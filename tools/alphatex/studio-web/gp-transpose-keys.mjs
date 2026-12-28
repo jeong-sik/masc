@@ -1,6 +1,6 @@
 import { scaleOf, tonics } from './harmony.mjs'
 import { concertSignature, signatureFor } from './gp-concert-key.mjs'
-import { children, field, integer, one } from './gp-tree.mjs'
+import { children, field, integer, one, sameGpXml } from './gp-tree.mjs'
 
 const octave = 12
 const maxMidi = 127
@@ -130,7 +130,7 @@ function verifyParts(score, original, first, keys) {
 
 function sameMarks(a, b) {
   const source = children(a, 'Key'), target = children(b, 'Key')
-  return source.length === target.length && source.every((mark, i) => mark.isEqualNode(target[i]))
+  return source.length === target.length && source.every((mark, i) => sameGpXml(mark, target[i]))
 }
 
 export function planKeys(tree, score, { first, last }, step) {

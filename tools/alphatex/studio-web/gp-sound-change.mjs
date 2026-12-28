@@ -1,4 +1,4 @@
-import { attr, child, children, field, integer, one } from './gp-tree.mjs'
+import { attr, child, children, field, integer, one, sameGpXml } from './gp-tree.mjs'
 import { cdata, newSound, soundChanges, soundId, soundReference } from './gp-track.mjs'
 import { byTime, fromGpifPoints, stepped, writtenBars } from '../score-mix.mjs'
 
@@ -83,7 +83,7 @@ function independentSound({ part, definitions, defaultSound }, value, bank) {
   const key = soundId(created), existing = definitions.get(key)
   if (existing) {
     created.remove()
-    if (existing === defaultSound || !existing.isEqualNode(created))
+    if (existing === defaultSound || !sameGpXml(existing, created))
       throw new Error('새 MIDI 음색의 식별자가 기존 음색과 겹칩니다.')
   }
   return key

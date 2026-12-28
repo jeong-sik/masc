@@ -26,9 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from models import SegmentKind, SignalKind, TrackSource  # noqa: E402
+from models import RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
 import search  # noqa: E402
 from store import RadioStore  # noqa: E402
+from store_panel import ListenerReceipt, ListenerSubmission  # noqa: E402
 import test_radio_asks_in_ocaml as asks  # noqa: E402
 import test_radio_searches_in_ocaml as searches  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
@@ -461,6 +462,87 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 status, _ = await self.sends(both, "/request", {"query": "night", "submission_id": value})
                 self.assertEqual(status, 400)
             self.assertEqual(self.same_rows(both)[:2], [[], []])
+            self.assertEqual(await self.woken(both), 0)
+
+    async def test_only_a_proof_for_this_channel_returns_a_receipt(self) -> None:
+        path = "/request/status"
+        proof = "d" * 32
+        body = {"channel": "main", "submission_ids": [proof]}
+        async with self.stations() as both:
+            self.assertEqual(await self.sends(both, path, body), (200, {"channel": "main", "items": [None]}))
+            sent = {"query": "news", "submission_id": proof, "listener": "Sam", "note": "Private"}
+            self.assertEqual((await self.sends(both, "/request", sent))[0], 201)
+            before = self.same_rows(both)
+            receipt = {"query": "news", "created_at": pages.NOW, "state": "received", "kind": None,
+                       "started_at": None, "ended_at": None, "replay": None}
+            self.assertEqual(await self.sends(both, path, body), (200, {"channel": "main", "items": [receipt]}))
+            for channel in ("night", "books"):
+                self.assertEqual(await self.sends(both, path, {**body, "channel": channel}),
+                                 (200, {"channel": channel, "items": [None]}))
+            for channel in ("", None, "shut", "absent"):
+                self.assertEqual((await self.sends(both, path, {**body, "channel": channel}))[0], 400)
+            for proofs in ([], None, proof, [None], ["X" * 32], [proof, proof * 2], [proof] * 101):
+                self.assertEqual((await self.sends(both, path, {**body, "submission_ids": proofs}))[0], 400)
+            for invalid in ({"submission_ids": [proof]}, {**body, "listener": "Sam"}):
+                self.assertEqual((await self.sends(both, path, invalid))[0], 400)
+            other = [pages.JSON, ("Origin", "https://somewhere.else")]
+            self.assertEqual((await both.both("POST", path, other, json.dumps(body).encode())).status, 403)
+            self.assertEqual(self.same_rows(both), before)
+            self.assertEqual(await self.woken(both), 1)
+
+    async def test_receipts_follow_linked_pieces_only_and_distinguish_an_early_cut(self) -> None:
+        created = pages.NOW - 100
+
+        def prepare(store: RadioStore) -> None:
+            def submit(char: str) -> str:
+                post = ListenerSubmission("night", "Lee", "Song", "Private", None)
+                result = store.submit_listener_request(post, submission_id=char * 32, accepting=True, now=created)
+                assert isinstance(result, ListenerReceipt)
+                request = result.row["id"]
+                assert isinstance(request, str)
+                return request
+
+            def queue(char: str, kind: SegmentKind) -> str:
+                request = submit(char)
+                segment = store.enqueue_segment(channel="night", kind=kind, duration=5, speaker="ben",
+                                                text="words", track_id=pages.LOCAL if kind == SegmentKind.TRACK else None,
+                                                now=created)
+                store.attach_listener_request(request, segment)
+                return segment["id"]
+
+            store.update_listener_request(submit("0"), status=RequestStatus.REPLIED, now=created)
+            store.update_listener_request(submit("1"), status=RequestStatus.DISMISSED, now=created)
+            store.finish_segment(queue("2", SegmentKind.TRACK), status=SegmentStatus.CANCELLED, now=created)
+            song = queue("3", SegmentKind.TRACK)
+            store.start_segment(song, now=created + 1)
+            store.finish_segment(song, now=created + 6)
+            cut = queue("4", SegmentKind.VOICE)
+            store.start_segment(cut, now=created + 9, until=created + 10)
+            store.finish_segment(cut, now=created + 10)
+            store.start_segment(queue("5", SegmentKind.TRACK), now=pages.NOW - 1)
+            queue("6", SegmentKind.VOICE)
+            unrelated = store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=5, now=created)
+            store.update_listener_request(submit("7"), status=RequestStatus.PENDING,
+                                          reply_segment_id=unrelated["id"], now=created)
+
+        async with self.stations(prepare=prepare) as both:
+            before = self.same_rows(both)
+            data = {"submission_ids": [char * 32 for char in "62073415f"], "channel": "night"}
+            outcome = await self.sends(both, "/request/status", data)
+            entry = {"query": "Song", "created_at": created, "kind": None,
+                     "started_at": None, "ended_at": None, "replay": None}
+            self.assertEqual(outcome, (200, {"channel": "night", "items": [
+                {**entry, "state": "queued", "kind": "voice"},
+                {**entry, "state": "received"},
+                {**entry, "state": "replied"},
+                {**entry, "state": "unknown"},
+                {**entry, "state": "finished", "kind": "track", "started_at": created + 1, "ended_at": created + 6},
+                {**entry, "state": "interrupted", "kind": "voice", "started_at": created + 9, "ended_at": created + 10},
+                {**entry, "state": "dismissed"},
+                {**entry, "state": "playing", "kind": "track", "started_at": pages.NOW - 1},
+                None,
+            ]}))
+            self.assertEqual(self.same_rows(both), before)
             self.assertEqual(await self.woken(both), 0)
 
     async def test_a_failed_notification_rolls_back_the_request(self) -> None:

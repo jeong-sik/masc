@@ -11,9 +11,10 @@ let prepare submission ~confirmed_targets ~ttl_hours (post : post) =
   | Some action ->
     (* Every variable input to a keyed send belongs in the receipt.
        Attachments and automation have separate publication effects. *)
-    match post.visibility, post.post_kind, confirmed_targets with
-    | Direct, Human_post, Some (_ :: _ as targets)
-      when ttl_hours = Limits.default_ttl_hours && Option.is_none post.meta_json
+    match confirmed_targets with
+    | Some (_ :: _ as targets)
+      when supports_direct_submission post
+        && ttl_hours = Limits.default_ttl_hours && Option.is_none post.meta_json
         && Option.is_none post.thread_id && Option.is_none post.origin
         && List.is_empty post.attachment_ids ->
       let receipt =
@@ -21,8 +22,7 @@ let prepare submission ~confirmed_targets ~ttl_hours (post : post) =
           ~body:post.body ~hearth:post.hearth ~targets
       in
       Ok (Keyed (post, action, receipt))
-    | (Direct | Internal | Public | Unlisted),
-      (Human_post | Automation_post | System_post), _ ->
+    | Some _ | None ->
       Error (Validation_error "Only a confirmed Direct text post can carry a submission.")
 
 type decision = Append of post | Existing of post

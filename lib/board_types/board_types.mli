@@ -225,6 +225,9 @@ type post = {
       Empty when absent on read. *)
 }
 
+val supports_direct_submission : post -> bool
+(** Only a human Direct post with recorded targets can carry a send receipt. *)
+
 val record_author_change : post -> post
 (** Give a new identity to the author's change, even if the text and
     open/closed state have returned to a value a reader saw earlier. *)

@@ -118,6 +118,13 @@ let after_edit base =
   check string "recovery preserves edits" edited stored.post.body;
   invalid (send ~body:edited (Send.Publish id));
   let fields = Yojson.Safe.Util.to_assoc (Board.post_to_yojson stored.post) in
+  let refuses_receipt (other : Board.post) =
+    check bool "another kind of post cannot claim this send" true
+      (Option.is_none (Board.post_of_yojson (Board.post_to_yojson other)))
+  in
+  refuses_receipt { stored.post with visibility = Board.Internal };
+  refuses_receipt { stored.post with post_kind = Board.Automation_post };
+  refuses_receipt { stored.post with audience = None };
   let rejects value =
     check bool "invalid receipt refuses the row" true
       (Option.is_none (Board.post_of_yojson (`Assoc (("direct_submission", value) ::

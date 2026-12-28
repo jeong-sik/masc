@@ -172,7 +172,19 @@ type creation =
 
 type publication =
   | Workspace_post of string list
-  | Direct_post of string list
+  | Direct_post of string list * Board.Direct_submission.t option
+
+let direct_submission = function
+  | None -> Ok None
+  | Some (raw, mode) ->
+      let+ id =
+        Board.Direct_submission.of_string raw
+        |> Result.map_error (fun _ -> "The Direct submission id must be a UUIDv7.")
+      in
+      Some
+        (match mode with
+         | `Publish -> Board.Direct_submission.Publish id
+         | `Recover -> Board.Direct_submission.Recover id)
 
 let rec reader_ids acc = function
   | [] -> Ok (List.rev acc)
@@ -190,23 +202,29 @@ let create_post (auth : Graphql_board.authorized) ~title ~body ~hearth publicati
             Board_tool_attachment.promote_uploads ~reader:auth.reader
               ~base_path:auth.base_path uploads
           in
-          Board.Internal, None, ids
-      | Direct_post names ->
+          Board.Internal, None, None, ids
+      | Direct_post (names, submission) ->
           let+ targets = reader_ids [] names in
-          Board.Direct, Some targets, []
+          Board.Direct, Some targets, submission, []
     in
     match prepare publication with
     | Error detail -> Not_created detail
-    | Ok (visibility, confirmed_direct_targets, attachment_ids) -> (
+    | Ok (visibility, confirmed_direct_targets, submission, attachment_ids) -> (
         match
-          Board_dispatch.create_post_with_unresolved ?confirmed_direct_targets
+          Board_dispatch.create_post_with_unresolved ?confirmed_direct_targets ?submission
             ~author:auth.actor ~title
             ~body ~content:body ~post_kind:Board.Human_post
             ~visibility
             ~ttl_hours:Board.Limits.default_ttl_hours
             ?hearth:(String_util.option_trim hearth) ~attachment_ids ()
         with
-        | Ok (creation : Board.post_creation) -> Created creation.post
+        | Ok (creation : Board.post_creation) ->
+            (match creation.publication with
+             | Board.Published -> Created creation.post
+             | Board.Recovered ->
+                 if Masc_board_handlers.Board_access.can_read ~reader:auth.reader creation.post
+                 then Created creation.post
+                 else Not_created "This Direct post is unavailable.")
         | Error failure -> (
             let detail =
               match Failure.cause failure with
@@ -216,7 +234,18 @@ let create_post (auth : Graphql_board.authorized) ~title ~body ~hearth publicati
             match
               (Failure.committed failure, Failure.effect_disposition failure)
             with
-            | None, Failure_effect.Proven_pre_effect -> Not_created detail
+            | None, Failure_effect.Proven_pre_effect ->
+                (* A failed lookup says nothing about the earlier write. *)
+                (match submission, Failure.cause failure with
+                 | Some (Board.Direct_submission.Recover _),
+                   (Failure.Board_error (Board.Io_error _ | Board.Recipient_lookup_failed _)
+                   | Failure.Raised _) -> Unconfirmed detail
+                 | (None | Some (Board.Direct_submission.Publish _)), _
+                 | Some (Board.Direct_submission.Recover _),
+                   Failure.Board_error (Board.Invalid_id _ | Board.Post_not_found _
+                     | Board.Comment_not_found _ | Board.Validation_error _
+                     | Board.Already_voted _ | Board.Already_exists _ | Board.Unauthorized _) ->
+                     Not_created detail)
             | Some (_ : Board.post_creation), _
             | ( None
               , ( Failure_effect.Proven_post_effect
@@ -433,19 +462,39 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
        | Unconfirmed detail -> creation_as_unconfirmed detail
        | Not_created detail -> creation_as_failed detail)
   in
+  let submission_mode =
+    Arg.enum "BoardDirectSubmissionMode"
+      ~values:[
+        Schema.enum_value "PUBLISH" ~value:`Publish;
+        Schema.enum_value "RECOVER" ~value:`Recover;
+      ]
+  in
+  let submission_input =
+    Arg.obj "BoardDirectSubmissionInput"
+      ~coerce:(fun id mode -> (id, mode))
+      ~fields:Arg.[
+        arg "id" ~typ:(non_null string);
+        arg "mode" ~typ:(non_null submission_mode);
+      ]
+  in
   [ mutation "createDirectBoardPost" ~typ:creation_result_typ
       ~input:
         (Arg.obj "CreateDirectBoardPostInput"
-           ~coerce:(fun body targets hearth title -> (body, targets, hearth, title))
+           ~coerce:(fun body targets hearth submission title ->
+             (body, targets, hearth, submission, title))
            ~fields:
              Arg.
                [ arg "body" ~typ:(non_null string)
                ; arg "confirmedTargets" ~typ:(non_null (list (non_null string)))
                ; arg "hearth" ~typ:string
+               ; arg "submission" ~typ:submission_input
                ; arg "title" ~typ:(non_null string)
                ])
-      (fun auth (body, targets, hearth, title) ->
-        publish auth ~body ~hearth ~title (Direct_post targets))
+      (fun auth (body, targets, hearth, submission, title) ->
+        match direct_submission submission with
+        | Error reason -> Ok (creation_as_failed reason)
+        | Ok submission ->
+            publish auth ~body ~hearth ~title (Direct_post (targets, submission)))
   ; mutation "createBoardPost" ~typ:creation_result_typ
       ~input:
         (Arg.obj "CreateBoardPostInput"

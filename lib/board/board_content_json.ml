@@ -689,13 +689,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
              , visibility_of_string vis_str
              , post_kind_opt )
            with
-           | Ok id, Some author, Some visibility, Some post_kind
-             when Option.is_none s.p_direct_submission
-                  || (match visibility, post_kind with
-                      | Direct, Human_post -> true
-                      | Direct, (Automation_post | System_post)
-                      | (Internal | Public | Unlisted),
-                        (Human_post | Automation_post | System_post) -> false) ->
+           | Ok id, Some author, Some visibility, Some post_kind ->
               let post =
                 { id
                 ; author
@@ -722,7 +716,8 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
                 ; attachment_ids
                 }
               in
-              if Option.equal
+              if (Option.is_none post.direct_submission || supports_direct_submission post)
+                 && Option.equal
                    String.equal
                    classification_reason
                    (post_classification_reason post)

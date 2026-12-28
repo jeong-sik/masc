@@ -14,3 +14,11 @@ val read : design:string -> string -> (t, string) result
 (** Of the bytes of the tar. Every file that its list names is in it, as long as
     the list says. An [Error] goes on after a word for it: "the tar cannot be
     read: [it breaks off]". *)
+
+type member = { path : string; offset : int; contents : string }
+
+val index : design:string -> string -> (member list, string) result
+(** The same files as [read], with the start of each file's contents in the tar. *)
+
+val is_text : string -> bool
+(** Whether the contents can be shown as plain text. *)

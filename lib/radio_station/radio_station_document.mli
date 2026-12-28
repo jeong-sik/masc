@@ -8,6 +8,11 @@
 
 val to_json : Radio_station_config.t -> Yojson.Safe.t
 
+val for_a_listener :
+  Radio_station_config.t -> Radio_station_config.programme Radio_schedule_laws.show -> first:int -> past:int ->
+  (string * Yojson.Safe.t) list
+(** The public credits, also part of the editorial identity of a script. *)
+
 val delivery : Radio_station_config.delivery -> string
 (** The value of [script_delivery] in both the revision and the operator reply. *)
 

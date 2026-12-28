@@ -62,6 +62,12 @@ val booking_key : Radio_store_shifts.kept -> (string, string) result
 (** Key of a scheduled booking. A commitment can close without the
     microphone opening. Never attribute other programmes by time alone. *)
 
+val position :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float ->
+  string -> (Radio_shifts_laws.position, string) result
+(** The same microphone, roster and outstanding cover as {!require_authority}.
+    The playout needs this when a guest or newsreader is about to be heard. *)
+
 val key : t -> (string option, string) result
 (** The name of this programme for whatever is made for it. Another presenter or
     another booking is another programme. None between two programmes and on a

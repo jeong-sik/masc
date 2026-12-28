@@ -1,0 +1,29 @@
+(** Presenters submit to this programme's editor inside the queue
+    writer that checked their connection and their view of the show. *)
+
+type desk = {
+  actions : Radio_store_script_actions.desk;
+  outputs : string list;
+  limits : bool; (** Whether the station limits repeat plays on this channel. *)
+  origin : Radio_store_copy.song -> (Radio_store_copy.offer option, string) result;
+  follow : Radio_store_copy.presenter -> reply:string -> (unit, Radio_store_command.trouble) result;
+  music : Radio_store_copy.song -> reserve:bool -> planned:bool -> (unit, Radio_store_command.trouble) result;
+  (** Check the guest turn on every new pick. When [reserve] is true,
+      check the next song and rotation. When [planned] is true check
+      the music breaks still in review or queued in this show. *)
+}
+
+type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
+
+val present :
+  Radio_store_database.writing -> Radio_store_clock.context -> desk:desk ->
+  installation:string -> author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->
+  mark_effect:(unit -> unit) -> fits:(Yojson.Safe.t -> bool) ->
+  words:string -> reflection:Radio_store_copy.reflection option -> Radio_store_copy.presenter ->
+  (outcome, Radio_store_command.trouble) result
+(** Supply the authenticated presenter and a checked proposal, including
+    permission to quote, the invitation and any report. Recheck the
+    channel, assignment, source of the music and previous exchange in
+    the writer. [No_review] leaves live microphone checks to the caller.
+    [Repeated] is the existing receipt. Wake the sender on [Filed] after
+    commit. Propagate all failures to [Command.in_one_piece]. *)

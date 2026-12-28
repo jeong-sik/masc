@@ -108,6 +108,12 @@ val add :
 (** Read a previous receipt before considering a new admission. Only [Added]
     calls for a notification in the same transaction. *)
 
+val claimable :
+  Radio_store_database.t -> string -> channel:string -> ?song:string -> unit ->
+  (kept, Radio_store_command.trouble) result
+(** Like [check] before taking a reservation. Keep an ordinary refusal
+    distinct from an unreadable request. *)
+
 val check :
   Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result
 (** Whether a piece with this song, or without one, may answer the request. *)

@@ -1,0 +1,158 @@
+module Actions = Radio_store_script_actions
+module Clock = Radio_store_clock
+module Command = Radio_store_command
+module Config = Radio_station.Config
+module Copy = Radio_store_copy
+module Database = Radio_store_database
+module Form = Radio_store_script_form
+module Laws = Radio_scripts_laws
+module Pages = Radio_store_script_pages
+module Presenters = Radio_store_presenters
+module Programme = Radio_store_script_programme
+module Receipts = Radio_store_script_receipts
+module Requests = Radio_store_requests
+module Script = Radio_store_script
+module Track = Radio_station.Track
+
+open Result.Syntax
+
+type desk = {
+  actions : Actions.desk;
+  outputs : string list;
+  limits : bool;
+  origin : Copy.song -> (Copy.offer option, string) result;
+  follow : Copy.presenter -> reply:string -> (unit, Command.trouble) result;
+  music : Copy.song -> reserve:bool -> planned:bool -> (unit, Command.trouble) result;
+}
+
+type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
+
+let invalid reason = Command.refused "invalid_input" reason
+
+let request db (desk : desk) ~channel (about : Copy.presenter) =
+  match about.request with
+  | None -> Ok ()
+  | Some id ->
+    let song = Option.map (fun (s : Copy.song) -> Track.to_string s.recording.track) about.song in
+    let* _ = Requests.claimable db id ~channel ?song () in
+    let* held = Command.failed (Script.requests_kept db ~channel ~request:id ()) in
+    let rec free = function
+      | [] -> Ok ()
+      | other :: rest ->
+        let* current = Command.failed (desk.actions.inputs.current other) in
+        if current then invalid "Another draft is already answering this listener" else free rest in
+    free held
+
+let music db (ctx : Clock.context) desk ~scripted ~planned (about : Copy.presenter) =
+  match about.song with
+  | None -> Ok ()
+  | Some song ->
+    let station = ctx.station in
+    let choice = Laws.asks_permission scripted (Config.music_choice_required station)
+        (Option.is_some about.request) in
+    if choice && Option.is_none song.station_music then
+      Command.refused "station_music_choice_required" "Say whether the station may substitute a recording"
+    else
+      let* live = Command.failed (Radio_store_mode.on_air db) in
+      let reserve = Laws.check_reservation desk.limits station.one_song_ahead live in
+      desk.music song ~reserve ~planned
+
+let check_note db ctx ~current ~author = function
+  | None -> Ok ()
+  | Some (note : Copy.reflection) ->
+    let* current = Command.failed (Radio_store_aircheck.heard db ctx ~current ~host:author note.heard) in
+    if current then Ok ()
+    else Command.refused "stale_self_review" "Choose one of your own recently completed lines"
+
+let first writer ~installation ~author (ctx : Clock.context) desk (programme : Programme.t) copy ~mark_effect =
+  let db = Database.reading writer and at = ctx.at and channel = ctx.place.channel.id in
+  let* id = Database.fresh_id writer in
+  mark_effect ();
+  let* draft = Script.add writer ~id ~channel ~author ~programme:programme.id ~context:programme.context copy ~at in
+  let* usable = desk.actions.inputs.usable draft in
+  if not usable then Error "The submitted copy lost its turn inside the writer"
+  else
+    let* editor = Script.for_the_editor db draft in
+    let* () =
+      if not editor then Ok ()
+      else
+        let+ (_ : string) = Script.invite_first writer ~installation ~station:ctx.station
+            ~current:desk.actions.current_settings draft ~at in
+        () in
+    (* A bulletin can have the editor's attention while this is the
+       first answer to an outstanding call for the presenter. *)
+    let* pending = Script.outstanding db ~channel ~programme:programme.id () in
+    let* () = match List.find_opt Script.is_presenters pending with
+      | Some front when String.equal front.script.sc_id id -> desk.actions.retire writer front pending
+      | None | Some _ -> Ok () in
+    let* saved = Script.find db id in
+    Option.to_result saved ~none:"The submitted script disappeared"
+
+let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
+    (about : Copy.presenter) ~reflection ~words =
+  let copy = Copy.Presents { about; words; reflection } in
+  let db = Database.reading writer and channel = ctx.place.channel.id in
+  let* assigned = Command.failed (Programme.assigned db ctx ~outputs:desk.outputs ~reader:false author) in
+  if not assigned then Command.refused "not_authorized" "This programme cannot accept a draft from this presenter"
+  else
+    let* programme = Command.failed (Programme.of_context ctx) in
+    let* prior = Command.failed (Receipts.find db ~usable:desk.actions.inputs.usable
+        ~channel ~author ~programme:programme.id ~except:None copy) in
+    let page = Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal in
+    match prior with
+    | Pending kept -> Result.map (fun result -> Repeated result) (page kept)
+    | Awaiting_revision ->
+      Command.refused "pending_script" "Revise the returned introduction with drop_track and new consent"
+    | New ->
+      let* () = match about.continues with None -> Ok () | Some reply -> desk.follow about ~reply in
+      let* () = check_note db ctx ~current:desk.actions.current_settings ~author reflection in
+      let* () = music db ctx desk ~scripted ~planned about in
+      let* () = request db desk ~channel about in
+      let* kept = Command.failed (first writer ~installation ~author ctx desk programme copy ~mark_effect) in
+      Result.map (fun result -> Filed result) (page kept)
+
+let credit db desk (about : Copy.presenter) =
+  match about.song with
+  | None -> Ok about
+  | Some song ->
+    let* track = Command.failed (Copy.in_catalog db song.recording) in
+    if Option.is_none track then invalid "This recording is no longer in the verified catalogue"
+    else
+      let* offer = Command.failed (desk.origin { song with offer = None }) in
+      Ok { about with song = Some { song with offer } }
+
+let present writer (ctx : Clock.context) ~desk ~installation ~author ~delivery ~consent ~mark_effect ~fits
+    ~words ~reflection (about : Copy.presenter) =
+  let db = Database.reading writer and station = ctx.station in
+  let scripted = delivery = Config.Scripted in
+  let by = Some author in
+  let* () = Presenters.require_participant station ~by in
+  let* () = Presenters.require_authority db station ctx.place.channel ~by ~at:ctx.at in
+  let* _ = Command.failed (Radio_store_instant.exact "script submission" ctx.at) in
+  let planned, review = match ctx.place.on_air.show with
+    | Some show -> show.sh_about.review_music_breaks, show.sh_about.review_panel_sources
+    | None -> false, false in
+  let question = Option.is_some about.invites in
+  let needs_report = Laws.needs_report review question (Option.is_some about.thread) in
+  let has_note = Option.is_some (Option.bind about.song (fun song -> song.note)) in
+  if not consent then invalid "Explicit consent is required for spoken audio"
+  else if not (desk.actions.current_settings && ctx.place.channel.air.ch_enabled && Option.is_some ctx.programme) then
+    Command.refused "queue_changed" "Read the current station and programme again"
+  else if needs_report <> Option.is_some about.report then
+    invalid "Give a sourced report only for a new question in a programme that checks its sources"
+  else if planned && Option.is_some about.song && not (Laws.planned_break scripted has_note question) then
+    invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
+  else if not scripted && (has_note || Option.is_some reflection || Option.is_some about.excerpt) then
+    invalid "Notes, excerpts and personal observations belong to scripted delivery"
+  else
+    let* about = credit db desk about in
+    let offered = Option.is_some (Option.bind about.song (fun song -> song.offer)) in
+    let draft = Copy.Presents { about; words; reflection } in
+    let* words = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason })
+        (Form.spoken draft words) in
+    let* about = Command.failed (Receipts.prepare db ctx ~author ~words ~reflection about) in
+    match Laws.destination_for scripted offered (Option.is_some about.report) (Option.is_some about.repeats) with
+    | Microphone -> Ok No_review
+    | Needs_script -> Command.refused "review_required" "An offered recording needs independent review"
+    | Editor -> submit writer ctx ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
+        about ~reflection ~words

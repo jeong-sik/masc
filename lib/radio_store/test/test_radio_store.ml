@@ -813,6 +813,8 @@ let () =
         case "article language and excerpts count whole characters" Radio_credit_cases.article;
         case "only keep a photograph with reusable credits and an allowed address" Radio_credit_cases.photograph ];
       "note pictures", [
+        case "withdraw speech during a failed replay cover lookup" (fun ~state ~file:_ ->
+          using state (Radio_replay_cases.withdraw ~state ~change_file));
         case "the listener keeps the aired title with and without a notes shelf" (fun ~state ~file:_ ->
           using state (Radio_picture_cases.playlist ~directory:state));
         case "a failed answer write rolls back its picture" (Radio_picture_cases.rollback ~change_file);

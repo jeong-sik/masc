@@ -1442,6 +1442,9 @@ let search ~reader ~scope ~query ~limit =
   let store = backend () in
   let limit = max 1 limit in
   let posts () =
+    (* A retained row cannot establish the order or completeness of the
+       matches after the post source failed to load. *)
+    let+ () = require_readable_sources store ~include_comments:false in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Board.search_posts store ~predicate:(fun (_ : Board.post) -> true) ~limit:max_int
       |> List.to_seq
@@ -1470,14 +1473,15 @@ let search ~reader ~scope ~query ~limit =
       Board_core_persist.maybe_sweep store;
       comments ()
   | Posts_only ->
-      let+ () = require_readable_sources store ~include_comments:false in
-      (match posts () with
-       | [], _ -> Nowhere
-       | posts, more -> In_posts { posts; more })
+      let+ (posts, more) = posts () in
+      (match posts with
+       | [] -> Nowhere
+       | _ :: _ -> In_posts { posts; more })
   | Posts_then_comments ->
-      match posts () with
-      | [], _ -> comments ()
-      | posts, more -> Ok (In_posts { posts; more })
+      let* (posts, more) = posts () in
+      match posts with
+      | [] -> comments ()
+      | _ :: _ -> Ok (In_posts { posts; more })
 
 let flush () =
   match Atomic.get backend_state with

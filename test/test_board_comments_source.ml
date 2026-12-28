@@ -534,10 +534,17 @@ let test_search_requires_readable_posts base_path =
   with_started_store base_path (fun restarted ->
     let reader = Masc_board_handlers.Board_access.Operator in
     let path = Board.persist_path restarted in
+    Alcotest.(check bool) "the post matched before the failed reload" true
+      (String_util.contains_substring (Tool_result.message (search_board ~reader "parent"))
+         (Board.Post_id.to_string post.id));
     let damaged = Fs_compat.load_file path ^ "{invalid-post}\n" in
     Out_channel.with_open_bin path (fun out -> output_string out damaged);
     Alcotest.(check bool) "the post source refused a row" true
       (Result.is_error (Rows.load_persisted_posts restarted));
+    check_runtime_failure "automatic search cannot rely on the earlier hit"
+      (search_board ~reader "parent");
+    check_runtime_failure "posts-only search cannot rely on the earlier hit"
+      (search_board ~reader ~scope:"posts" "parent");
     check_runtime_failure "posts cannot report a miss from partial rows"
       (search_board ~reader ~scope:"posts" "unwritten");
     check_runtime_failure "a complete reply file needs the original post"

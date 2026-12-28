@@ -493,9 +493,9 @@ val search :
     comments on readable posts even when the posts also match. Hits that hold
     the whole query in one piece come first, and each group is newest first.
     There are at most [limit] hits (1 when [limit] is less), and [more] says
-    whether others were left out. A comment search needs both sources to be
-    readable so that its offsets identify the original comments. [Posts_only]
-    needs only the posts source. *)
+    whether others were left out. Every search requires readable posts.
+    Searching comment text additionally requires readable comments so the
+    offsets identify the original replies. *)
 
 (** {1 Comments} *)
 

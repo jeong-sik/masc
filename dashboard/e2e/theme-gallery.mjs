@@ -9,7 +9,7 @@ import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
-import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { graphqlOperation, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion, followGlassLink } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
@@ -51,6 +51,124 @@ const errors = []
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   return page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+}
+
+// A separate receipt on this manual branch. Count requests issued by the
+// built dashboard, including any that fail before reaching the fixture.
+async function checkNotificationDeparture(page, origin, size) {
+  const feed = 'ScheduledAutomationPageQuery'
+  const cacheLifetime = 15_000 // NOTIFICATION_FEED_TTL_MS in notifications/feed.ts
+  const burstDelay = 1_500 // NOTIFICATION_SSE_DEBOUNCE_MS in notifications/install.ts
+  const start = Date.now()
+  const requests = []
+  const steps = []
+  const lifecycleKey = 'test:notification-navigation'
+  let phase = 'initial'
+  const stamp = () => Date.now() - start
+  const isFeed = request => {
+    if (new URL(request.url()).pathname !== '/graphql') return false
+    const read = parseGraphqlRequest(request.url(), { body: request.postData() })
+    return read?.op === feed && read.vars.activeOnly === true && read.vars.payloadTarget == null
+  }
+  const record = request => {
+    if (isFeed(request)) requests.push({ phase, at: stamp(), method: request.method() })
+  }
+  page.on('request', record)
+  const note = name => {
+    const row = { name, at: stamp(), count: requests.length }
+    steps.push(row)
+    console.info('SCHEDULE_STEP', size, JSON.stringify(row))
+  }
+  const waitForRead = async (action, timeout) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(result => isFeed(result.request()), { timeout }), action(),
+    ])
+    assert(response.ok(), 'The schedule feed must return a successful response')
+    const body = await response.json()
+    assert(body.data.scheduledAutomation, 'The response must contain the schedule page')
+    note(phase + '-response')
+  }
+  const sleepInDocument = ms => page.evaluate(delay =>
+    new Promise(resolve => setTimeout(resolve, delay)), ms)
+  const readLifecycle = () => page.evaluate(key =>
+    JSON.parse(sessionStorage.getItem(key) ?? '[]'), lifecycleKey)
+  const notify = () => fixtures.notifyDataset({ dataset: 'dashboard_observation', topic: 'scheduled_automation' })
+  await page.addInitScript(key => {
+    if (window !== window.top || location.protocol !== 'http:') return
+    for (const type of ['beforeunload', 'pagehide', 'pageshow', 'keydown']) {
+      window.addEventListener(type, event => {
+        const events = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+        events.push({ type, trusted: event.isTrusted, persisted: event.persisted, time: Date.now() })
+        sessionStorage.setItem(key, JSON.stringify(events))
+      })
+    }
+  }, lifecycleKey)
+  try {
+    await Promise.all([
+      page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/v1/auth/events' && response.ok()),
+      waitForRead(() => page.goto(origin + '/dashboard/#' + ROUTE.lanes)),
+    ])
+    const ready = page.getByTestId('lanes-spotlight-card-dawn')
+    await ready.waitFor()
+    assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(size === 'phone'))
+
+    // Positive control: the same frame in an active tab reads the feed.
+    // Let the real cache expire so it cannot hide an unwanted request.
+    await sleepInDocument(cacheLifetime + burstDelay)
+    phase = 'active'
+    await waitForRead(notify, 4 * burstDelay)
+    await sleepInDocument(cacheLifetime + burstDelay)
+    assert.deepEqual(requests.map(row => row.phase), ['initial', 'active'])
+    note('cache-expired')
+
+    // Model the interval between hiding the old document and restoring
+    // it. Keep its stream and timers running, even after a trusted key.
+    phase = 'away'
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('beforeunload'))
+      window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }))
+    })
+    note('pagehide')
+    notify()
+    notify()
+    await page.keyboard.press('Shift')
+    await sleepInDocument(2 * burstDelay)
+    note('two-schedule-events-and-key-while-away')
+    assert.equal(requests.length, 2, 'No schedule request while the document is away')
+
+    // No fresh event is sent here. Require the next read well before the
+    // first one-minute periodic refresh, even if the fixture goes quiet.
+    phase = 'restored'
+    await waitForRead(() => page.evaluate(() => {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+    }), 4 * burstDelay)
+    await sleepInDocument(2 * burstDelay)
+    note('after-second-pageshow')
+    assert.deepEqual(requests.map(row => row.phase), ['initial', 'active', 'restored'])
+    await capture(page, size + '-notification-restored')
+
+    // Exercise a real navigation as well. Record native lifecycle events
+    // separately so the replay above is never reported as a bfcache hit.
+    phase = 'reload'
+    await waitForRead(() => page.reload())
+    await ready.waitFor()
+    await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key) ?? '[]')
+      .filter(entry => entry.type === 'pageshow' && entry.trusted).length >= 2, lifecycleKey)
+    const events = await readLifecycle()
+    assert(events.some(event => event.type === 'pagehide' && event.trusted))
+    assert.deepEqual(events.filter(event => !event.trusted && event.persisted).map(event => event.type),
+      ['pagehide', 'pageshow', 'pageshow'])
+    assert.deepEqual(requests.map(row => row.phase), ['initial', 'active', 'restored', 'reload'])
+    note('native-reload-complete')
+    const evidence = { feed, size, cacheLifetime, burstDelay, steps, requests, events }
+    await writeFile(join(directory, size + '-notification-navigation.json'), JSON.stringify(evidence, null, 2))
+    console.info('SCHEDULE_NAVIGATION', JSON.stringify(evidence))
+  } finally {
+    console.info('SCHEDULE_REQUESTS', size, JSON.stringify(requests))
+    page.off('request', record)
+  }
 }
 
 // The app marks the shell on window blur. Clearing an animation on blur and
@@ -191,6 +309,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'notification-navigation') return await checkNotificationDeparture(page, origin, size)
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -401,6 +520,7 @@ try {
     }
   }
   for (const journey of [
+    'notification-navigation',
     'approval-notice',
     'approval-route',
     'palette-studio',

@@ -1094,7 +1094,9 @@ let validate_stores_cmd =
    - [Runtime_config_commit.validate_config_text], the rest of the save check. Its checks
      that compare the text with the file a save replaces find nothing here,
      because that file is this text;
-   - boot's runtime initialisation, refused when it would leave an exact-output
+   - boot's runtime initialisation. A workspace waiting for its first model
+     passes here, after the save checks. A running model configuration is
+     refused when it would leave an exact-output
      slot out for a missing body deadline, or go past an account, a step of an
      order, a job that is on or a media seat, or a service table nobody reads:
      the states /health reports as degraded;
@@ -1120,6 +1122,37 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
     (match degradation.emptied_lane_ids with
      | [] -> ""
      | lane_ids -> "; lanes left with no slot: " ^ String.concat ", " lane_ids)
+;;
+
+let check_loaded_runtime path =
+  let* () =
+    let degradation = Runtime.exact_slot_degradation () in
+    match degradation.Runtime_config_error.gaps with
+    | [] -> Ok ()
+    | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
+  in
+  let* () =
+    match
+      List.filter
+        (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called)
+        (Runtime.accounts_passed_over ())
+    with
+    | [] -> Ok ()
+    | _ :: _ as faults ->
+      Error
+        (Runtime_config_error.to_diagnostic_text
+           ~config_path:path
+           (Accounts_unusable (List.map Runtime_account_admission.by_provider_id faults)))
+  in
+  let* () =
+    match Runtime.steps_passed_over () with
+    | [] -> Ok ()
+    | _ :: _ as refusals ->
+      Error
+        (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
+  in
+  Server_runtime_bootstrap.check_exact_output_registry ();
+  Ok ()
 ;;
 
 let judge_runtime_config ~base_path path =
@@ -1169,35 +1202,15 @@ let judge_runtime_config ~base_path path =
         (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
         (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime_config_commit.validate_config_text ~runtime_config_path:path source_text in
-      let* () = Runtime.init_default_degraded_observation observation in
-      let* () =
-        let degradation = Runtime.exact_slot_degradation () in
-        match degradation.Runtime_config_error.gaps with
-        | [] -> Ok ()
-        | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
-      in
-      let* () =
-        match
-          List.filter
-            (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called)
-            (Runtime.accounts_passed_over ())
-        with
-        | [] -> Ok ()
-        | _ :: _ as faults ->
-          Error
-            (Runtime_config_error.to_diagnostic_text
-               ~config_path:path
-               (Accounts_unusable (List.map Runtime_account_admission.by_provider_id faults)))
-      in
-      let* () =
-        match Runtime.steps_passed_over () with
-        | [] -> Ok ()
-        | _ :: _ as refusals ->
-          Error
-            (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
-      in
-      Server_runtime_bootstrap.check_exact_output_registry ();
-      Ok ()
+      (* Server boot waits for a first model without publishing a registry.
+         A bad configuration also enters setup, but still blocks an upgrade. *)
+      match Runtime.start observation with
+      | Ok () -> check_loaded_runtime path
+      | Error (Runtime_startup_state.No_model as reason) ->
+        Printf.printf "%s\n%!" (Runtime_startup_state.message reason);
+        Ok ()
+      | Error (Config_invalid { detail } | Config_unreadable { detail }) -> Error detail
+      | Error (Config_missing as reason) -> Error (Runtime_startup_state.message reason)
     with
     | Env_config_core.Config_error detail -> Error detail
   in

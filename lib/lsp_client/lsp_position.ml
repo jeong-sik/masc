@@ -16,19 +16,36 @@ let line_of_document (document : Lsp_questions.document) ~line_index =
          (line_index + 1))
 ;;
 
-(* Finding which column a name sits in is not parsing — the language server
-   still decides what the name means. RFC §3.4 rejects deriving the position
-   from a pattern; this derives it from the literal name the caller named. *)
+(* Advance by one byte, including overlapping starts. String.find_all
+   skips overlaps, which would make "aa" look unique in "aaa". *)
 let columns_of ~line ~symbol =
-  let needle = String.length symbol in
+  let find = String.find_first ~sub:symbol in
   let rec scan from acc =
-    if from + needle > String.length line
-    then List.rev acc
-    else if String.equal (String.sub line from needle) symbol
-    then scan (from + 1) (from :: acc)
-    else scan (from + 1) acc
+    match find ~start:from line with
+    | None -> List.rev acc
+    | Some at -> scan (at + 1) (at :: acc)
   in
-  if needle = 0 then [] else scan 0 []
+  if String.equal symbol "" then [] else scan 0 []
+;;
+
+let unique_literal_line ~text ~symbol =
+  if String.equal symbol "" || String.contains symbol '\n'
+     || not (String.is_valid_utf_8 symbol && String.is_valid_utf_8 text)
+  then None
+  else
+    let find = String.find_first ~sub:symbol in
+    match find text with
+    | None -> None
+    | Some at ->
+      match find ~start:(at + 1) text with
+      | Some _ -> None
+      | None ->
+        let rec line_number start number =
+          match String.index_from_opt text start '\n' with
+          | Some next when next < at -> line_number (next + 1) (number + 1)
+          | None | Some _ -> number
+        in
+        Some (line_number 0 1)
 ;;
 
 let column_of ~line ~symbol ~occurrence ~line_number =
@@ -37,13 +54,7 @@ let column_of ~line ~symbol ~occurrence ~line_number =
   else if not (String.is_valid_utf_8 symbol) then
     Error "symbol is not valid UTF-8"
   else match columns_of ~line ~symbol with
-  | [] ->
-    Error
-      (Printf.sprintf
-         "%S is not on line %d, which reads: %s"
-         symbol
-         line_number
-         (String.trim line))
+  | [] -> Error (Printf.sprintf "%S is not on line %d" symbol line_number)
   | columns ->
     (match List.nth_opt columns (occurrence - 1) with
      | Some column ->

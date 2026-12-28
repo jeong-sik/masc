@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { checkInteraction } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
+import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
@@ -106,6 +107,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')
+    await checkMidiScore(page, app, directory)
+    assert.equal(imports.length, 0)
     const el = key => app.locator('[data-el="' + key + '"]')
     const tab = key => app.locator('[data-tab="' + key + '"]')
     const text = ['E','B','G','D','A','E'].map((label, index) =>

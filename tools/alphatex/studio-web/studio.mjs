@@ -13,6 +13,8 @@ import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, ke
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
+import { openMidiScore } from './midi-score.mjs'
+import { currentMidiScore } from './midi-score-source.mjs'
 import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
@@ -82,6 +84,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
+          <button data-el="midiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
           <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
           <button data-el="batch" aria-haspopup="dialog" hidden>여러 악보 변환</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button>
@@ -93,6 +96,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
+        <button data-el="scoreFromProject" aria-haspopup="dialog" hidden>연주를 악보로 옮기기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
         <button data-el="exportWave" aria-haspopup="dialog" hidden>WAV 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
@@ -105,6 +109,7 @@ export function mountStudio(host, bridge) {
         <form data-el="startForm"><label>곡 이름<input data-el="startTitle" type="text" placeholder="Untitled"></label>
           <button class="ms-primary" type="submit">새 MIDI 곡</button><button data-el="startGuitar" type="submit">새 기타 악보</button></form>
         <button data-el="startImport">파일에서 열기</button>
+        <button data-el="startMidiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
       </div>
       <section class="ms-start-library"><h3>저장한 프로젝트</h3><p data-el="recentStatus" role="status" hidden></p>
         <div data-el="recent"></div><button data-el="retryLibrary" hidden>목록 다시 불러오기</button></section>
@@ -236,6 +241,9 @@ export function mountStudio(host, bridge) {
   }
   let disposed = false, libraryRequest = null, initialOpen = null
   const active = () => !disposed && !bridge.signal.aborted
+  const canTranscribe = !!(bridge.notationEngine && bridge.drawScore && bridge.loadScoreArchive)
+  let midiScore
+  ui.midiScore.hidden = ui.startMidiScore.hidden = !canTranscribe
   const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
   const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal, bridge.keeperAccess)
   const samples = compositionAudition(bridge, {
@@ -362,7 +370,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function beforeUnload(e) {
-    if (song && (dirty() || gpEditor?.dirty())) {
+    if (song && dirty() || gpEditor?.dirty()) {
       e.preventDefault()
       e.returnValue = ''
     }
@@ -1384,6 +1392,7 @@ export function mountStudio(host, bridge) {
     ui.original.hidden = !audio && !song.source
     ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
     ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
+    ui.scoreFromProject.hidden = !canTranscribe || ui.exportGp.hidden
     ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
@@ -1655,7 +1664,8 @@ export function mountStudio(host, bridge) {
     render()
     const id = ++owner
     const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
-      ui.reload, ui.export, ui.exportGp, ui.exportWave, ui.gpEditor, ui.addTrack]
+      ui.reload, ui.export, ui.exportGp, ui.exportWave, ui.gpEditor, ui.addTrack,
+      ui.midiScore, ui.startMidiScore, ui.scoreFromProject]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1879,6 +1889,37 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.import, pickFile)
   listen(ui.startImport, pickFile)
+  for (const trigger of [ui.midiScore, ui.startMidiScore, ui.scoreFromProject]) {
+    listen(trigger, () => operation(async () => {
+      if (!canTranscribe || midiScore || gpEditor) return
+      const project = song && !inspecting && !ui.scoreFromProject.hidden ? { song, draft } : null
+      ui.libraryMenu.open = false
+      stop(false)
+      notePlayer.stop()
+      samples.stop()
+      ui.inputTools.open = false
+      const zip = await bridge.loadScoreArchive()
+      if (!active()) return
+      midiScore = openMidiScore(host.firstElementChild, {
+        bridge, current: project && (() => currentMidiScore(project.song, project.draft)),
+        edit(file) {
+          if (!active() || gpEditor) return
+          gpEditor = showGpEditor(host.firstElementChild, {
+            ...file, bridge: { ...bridge, arrangements }, zip, project: null, sourceOnly: false,
+            saved() { void library() },
+            closed() { gpEditor = null; if (active()) midiScore?.focus() },
+          })
+        },
+        closed() {
+          midiScore = null
+          if (!active()) return
+          const menu = trigger.closest('details')
+          const button = menu ? menu.querySelector('summary') : trigger
+          button.focus()
+        },
+      })
+    }))
+  }
   function readTab(source, name) {
     if (!active() || tabImport) return
     stop(false)
@@ -2295,6 +2336,7 @@ export function mountStudio(host, bridge) {
     waveEditor?.repaint()
     cubaseView?.repaint()
     drawScore()
+    midiScore?.repaint()
     gpEditor?.repaint()
   }
   // A second tab can replace the colours of the same palette. A contrast
@@ -2334,6 +2376,7 @@ export function mountStudio(host, bridge) {
     tabImport?.destroy()
     batch?.destroy()
     gpEditor?.destroy()
+    midiScore?.destroy()
     printing.destroy()
     notation.destroy()
     owner++

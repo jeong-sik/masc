@@ -61,7 +61,7 @@ export function checkVoices(score, { changes, mark }) {
         for (let slot = 0; slot < Math.max(expected.length, actual.length); slot++) {
           const mapping = slot === change?.copy ? copies : originals
           const where = (bar.index + 1) + '마디 ' + (slot + 1) + '성부'
-          checkVoice(expected[slot], actual[slot], mapping, mark, where, slot === change?.retimed)
+          checkVoice(expected[slot], actual[slot], mapping, mark, where, change?.retimed?.has(slot))
         }
       }
     }

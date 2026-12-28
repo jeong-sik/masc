@@ -33,9 +33,61 @@ function mount(archive, writeText = vi.fn().mockResolvedValue(undefined)) {
     field('incoming').value = text
     field('incoming').dispatchEvent(new Event('input'))
   }
-  return { action, field, paste, writeText, readText, commit, output: () => box.querySelector('output'),
+  return { box, action, field, paste, writeText, readText, commit, output: () => box.querySelector('output'),
     select(next) { pos = next; draw(box) } }
 }
+
+it('allows an explicit track assignment, invalidates a stale mapping and applies both voices only once', async () => {
+  const pair = (a, b) => openGpArchive('\\track "Local A" \\instrument 25 :1 ' + a +
+    ' \\track "Local B" \\instrument 25 :1 ' + b, deps)
+  const source = pair('0.1', '0.6'), target = pair('0.3', '0.2')
+  const before = target.current
+  const { box, action, writeText, readText } = mount(source)
+  expect(action('parts').disabled).toBe(true)
+  box.querySelector('[data-copy-track="0"]').click()
+  expect(box.querySelector('[data-copy-all]').indeterminate).toBe(true)
+  await action('parts').onclick()
+  expect(JSON.parse(writeText.mock.calls[0][0]).tracks.map(row => row.number)).toEqual([1])
+  box.querySelector('[data-copy-track="1"]').click()
+  expect(box.querySelector('[data-copy-all]').checked).toBe(true)
+  await action('parts').onclick()
+  const text = writeText.mock.calls[1][0]
+  expect(text).not.toContain('Local')
+  expect(readText).not.toHaveBeenCalled()
+  const receiver = mount(target)
+  receiver.paste(text)
+  receiver.action('review').click()
+  const apply = receiver.action('apply')
+  expect(apply.disabled, receiver.output().textContent).toBe(false)
+  const sendTo = (source, index, notify = true) => {
+    const menu = receiver.box.querySelector('[data-receive-track="' + source + '"]')
+    menu.value = String(index)
+    if (notify) menu.dispatchEvent(new Event('change'))
+  }
+  sendTo(1, 1, false)
+  apply.click()
+  expect(target.current).toBe(before)
+  expect(apply.disabled).toBe(true)
+  receiver.action('review').click()
+  expect(receiver.output().classList.contains('is-error')).toBe(true)
+  sendTo(2, 0)
+  receiver.action('review').click()
+  expect(apply.disabled, receiver.output().textContent).toBe(false)
+  expect(receiver.output().textContent).toMatch(/1 → 2번 트랙/)
+  sendTo(1, 0)
+  expect(apply.disabled).toBe(true)
+  sendTo(1, 1)
+  receiver.action('review').click()
+  apply.click()
+  expect(receiver.commit).toHaveBeenCalledOnce()
+  expect(receiver.box.querySelector('[data-receive-track]')).toBeNull()
+  expect(target.current.score.tracks.map(t => t.staves[0].bars[0].voices[0].beats[0].notes[0].realValue))
+    .toEqual([40, 64])
+  target.undo()
+  expect(target.current.bytes).toEqual(before.bytes)
+  expect(target.canUndo).toBe(false)
+  expect(source.canUndo).toBe(false)
+})
 
 it('writes only on request, never reads the system clipboard, and allows manual copying after refusal', async () => {
   const source = guitar(':1 0.1')

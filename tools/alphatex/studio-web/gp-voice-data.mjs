@@ -8,6 +8,7 @@ import { writtenDuration } from './gp-beat-check.mjs'
 // parsing it or expanding a beat into score objects and GPIF rows.
 export const maxPassageText = 1024 * 1024
 export const format = 'masc.gp.voice'
+export const partsFormat = 'masc.gp.parts'
 export const version = 1
 const lengths = new Set(Object.keys(durations).map(writtenDuration))
 export const dynamics = ['PPP', 'PP', 'P', 'MP', 'MF', 'F', 'FF', 'FFF']
@@ -57,7 +58,7 @@ function checkChord(beat, data, ties) {
   return next
 }
 
-function check(data) {
+function voice(data) {
   fields(data, ['format', 'version', 'unit', 'tuning', 'capo', 'drums', 'bars'])
   if (data.format !== format || data.version !== version || !['beats', 'bars'].includes(data.unit))
     throw new Error('이 창에서 읽을 수 있는 Studio 악보 조각을 붙여넣으세요.')
@@ -84,6 +85,39 @@ function check(data) {
     }
   }
   if (ties.size) throw new Error('붙임줄의 마지막 음까지 함께 복사하세요.')
+  return data
+}
+
+function check(data) {
+  if (data?.format !== partsFormat) return voice(data)
+  fields(data, ['format', 'version', 'length', 'tracks'])
+  if (data.version !== version) throw new Error('여러 트랙을 복사한 버전을 확인하세요.')
+  integer(data.length, 1, Number.MAX_SAFE_INTEGER, '마디 수')
+  list(data.tracks, 1)
+  let previous = 0
+  const meters = new Map()
+  for (const track of data.tracks) {
+    fields(track, ['number', 'runs'])
+    previous = integer(track.number, previous + 1, Number.MAX_SAFE_INTEGER, '보내는 트랙 번호')
+    list(track.runs, 1)
+    const ends = new Map()
+    for (const run of track.runs) {
+      fields(run, ['staff', 'voice', 'offset', 'passage'])
+      integer(run.staff, 0, Number.MAX_SAFE_INTEGER, '보표')
+      integer(run.voice, 0, 3, '성부')
+      const key = run.staff + '/' + run.voice
+      const passage = voice(run.passage)
+      if (passage.unit !== 'bars') throw new Error('여러 트랙은 마디 단위로만 옮길 수 있습니다.')
+      integer(run.offset, ends.get(key) ?? 0, data.length - passage.bars.length, '성부별 시작 마디')
+      ends.set(key, run.offset + passage.bars.length)
+      for (const [i, bar] of passage.bars.entries()) {
+        const at = run.offset + i, other = meters.get(at)
+        if (other && (bar.numerator !== other.numerator || bar.denominator !== other.denominator))
+          throw new Error('복사한 성부 사이의 박자표가 다릅니다.')
+        meters.set(at, bar)
+      }
+    }
+  }
   return data
 }
 

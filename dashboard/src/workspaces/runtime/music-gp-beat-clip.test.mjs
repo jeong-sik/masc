@@ -4,7 +4,7 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
-import { copyBeats, cutBeats, maxBeatCopies, pasteBeats } from '../../../../tools/alphatex/studio-web/gp-beat-clip.mjs'
+import { copyBeats, cutBeats, maxBeatCopies, pasteBeats, pasteVoiceParts } from '../../../../tools/alphatex/studio-web/gp-beat-clip.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { setBeatText } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
@@ -25,6 +25,29 @@ const pitches = (archive, pos) => beats(archive, pos).map(b => b.notes.map(n => 
 const played = (archive, track) => midiSourcePattern(importMidiSource(archive.performance().bytes)).notes
   .filter(n => n.track === track).map(n => n.pitch).sort((a, b) => a - b)
 const replace = { mode: 'replace' }
+
+it('checks two voices in the same measure together and refuses overlapping or incomplete edits', () => {
+  const treble = guitar(':2 0.1 r'), bass = guitar(':1 0.6')
+  const target = guitar(':1 r | :1 0.2')
+  const before = target.current
+  const first = { block: copyBeats(treble.current, at(), at(1)), pos: at() }
+  const third = { block: copyBeats(bass.current, at(), at()), pos: at(0, 0, 0, 2) }
+  expect(() => target.edit(pasteVoiceParts([first, first]))).toThrow()
+  expect(() => target.edit(pasteVoiceParts([first, { ...third, pos: at(0, 2) }]))).toThrow()
+  expect(target.current).toBe(before)
+  expect(target.canUndo).toBe(false)
+  const accept = target.prepare(pasteVoiceParts([first, third]))
+  expect(target.current).toBe(before)
+  accept()
+  const reopened = reopen(target)
+  expect(pitches(reopened)).toEqual([[64], []])
+  expect(pitches(reopened, third.pos)).toEqual([[40]])
+  expect(pitches(reopened, at(0, 1))).toEqual([[59]])
+  expect(played(reopened, 0)).toEqual([40, 59, 64])
+  target.undo()
+  expect(target.current.bytes).toEqual(before.bytes)
+  expect(target.canUndo).toBe(false)
+})
 
 it('cuts a cross-bar passage to equal rests, then repeats the original attacks over existing beats', () => {
   const archive = guitar(':4 0.1 (0.1 0.2) | :8 1.1 r r r \\track "Other" \\instrument 25 :4 0.6 | 2.6')

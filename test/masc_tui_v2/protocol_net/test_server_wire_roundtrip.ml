@@ -3160,7 +3160,9 @@ let test_declared_keepers_roster_roundtrip () =
        ~observed_at
        (gql_roster_envelope ~owner:"owner" ~name:"imp" ~total:1 [ imp ])
    with
-  | Ok (Wire_keepers_roster.Declared_only d, None) ->
+  | Ok (Wire_keepers_roster.Declared_only (d, extras), None) ->
+      Alcotest.(check bool) "a declaration has no observed sandbox" true
+        (Option.is_none extras.sandbox_profile);
       Alcotest.(check (pair string (list string)))
         "a named read answers the declaration row" ("imp", [ "runtime"; "sandbox" ])
         (words d)

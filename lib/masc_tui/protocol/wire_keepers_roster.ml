@@ -142,8 +142,8 @@ type keeper_row_extras = {
 
 type named_roster_row =
   | Listed of keeper_summary * keeper_row_extras
-  | Unreadable of unreadable_keeper
-  | Declared_only of declared_keeper
+  | Unreadable of unreadable_keeper * keeper_row_extras
+  | Declared_only of declared_keeper * keeper_row_extras
   | Not_listed
 
 let keeper_health_of_string raw =
@@ -284,10 +284,6 @@ let decode_gql_keeper_summary ~observed_at ~name
   let* context = decode_gql_context_reading ~observed_at row.context in
   let obs_opt = Wire_keeper_diagnostics.parse_lane_observation_opt row.runtime_lane_observation_json in
   let total_turns = Wire_keeper_diagnostics.decode_lane_turn_count_from_obs ~observed_at obs_opt in
-  (* Validate recentTurns strictly so a malformed pulse fails roster decode;
-     actual 24h sparklines and sums are projected from [turn_pulses] against
-     current wall time at render/selector time (Issue #54536). *)
-  let* _pulse = Wire_turn_pulse.decode_gql_turn_pulse row.recent_turns in
   let company =
     match classify_company_single ~group name with
     | Some c -> c
@@ -321,28 +317,64 @@ let preparation_requirement_of_gql = function
   | Keepers_roster_graphql_t.Req_sandbox_check -> Sandbox_check_required
   | Keepers_roster_graphql_t.Req_declaration_invalid -> Declaration_invalid
 
+let sandbox_profile_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "microvm" -> Profile_microvm
+  | "remote_ssh" | "ssh" -> Profile_remote_ssh
+  | "docker" -> Profile_docker
+  | other -> Profile_other other
+
+let parse_candle_balance_milli_opt raw_opt =
+  Option.bind raw_opt (fun s -> int_of_string_opt (String.trim s))
+
+(* A named refresh replaces the row. Keep exactly the metadata exposed
+   by a full read, including the profile declared on an unreadable row. *)
+let member_extras (member : Keepers_roster_graphql_t.keeper_roster_member) =
+  let* name = gql_require_nonblank ~field:"name" member.member_name in
+  let profile (meta : Keepers_roster_graphql_t.keeper_brief_meta) =
+    Option.map sandbox_profile_of_string (gql_nonblank_opt meta.sandbox_profile)
+  in
+  let fields ?sandbox_profile ?pulse ?diagnostics balance =
+    Ok (name, { sandbox_profile; balance_milli = parse_candle_balance_milli_opt balance;
+                pulse; diagnostics })
+  in
+  match member.observation with
+  | Keepers_roster_graphql_t.KeeperRosterReady r ->
+      let* pulse = Wire_turn_pulse.decode_gql_turn_pulse r.recent_turns in
+      fields ?sandbox_profile:(profile r.meta) ?pulse
+        ?diagnostics:(Wire_keeper_diagnostics.extract_gql_keeper_diagnostics r)
+        r.ready_candle_balance_milli
+  | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
+      fields d.declared_candle_balance_milli
+  | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
+      fields ?sandbox_profile:(Option.bind u.persisted_meta profile)
+        u.unreadable_candle_balance_milli
+
 let decode_gql_roster_member ~observed_at
     (member : Keepers_roster_graphql_t.keeper_roster_member) =
-  let* name = gql_require_nonblank ~field:"name" member.member_name in
-  match member.observation with
-  | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
-      let requirements =
-        List.map preparation_requirement_of_gql d.preparation_requirements
-      in
-      Ok
-        (Roster_declared
-           {
-             name;
-             requirements;
-             boot_refusal = Option.bind d.declared_boot_refusal gql_nonblank_opt;
-           })
-  | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
-      Ok
-        (Roster_unreadable
-           { name; reason = u.effective_meta_error.error_message })
-  | Keepers_roster_graphql_t.KeeperRosterReady r ->
-      let* summary = decode_gql_keeper_summary ~observed_at ~name r in
-      Ok (Roster_keeper summary)
+  let* ((name, _) as extras) = member_extras member in
+  let* row =
+    match member.observation with
+    | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
+        let requirements =
+          List.map preparation_requirement_of_gql d.preparation_requirements
+        in
+        Ok
+          (Roster_declared
+             {
+               name;
+               requirements;
+               boot_refusal = Option.bind d.declared_boot_refusal gql_nonblank_opt;
+             })
+    | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
+        Ok
+          (Roster_unreadable
+             { name; reason = u.effective_meta_error.error_message })
+    | Keepers_roster_graphql_t.KeeperRosterReady r ->
+        let* summary = decode_gql_keeper_summary ~observed_at ~name r in
+        Ok (Roster_keeper summary)
+  in
+  Ok (row, extras)
 
 let decode_keepers_roster_root json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -356,10 +388,7 @@ let decode_keepers_roster_root json =
   | Yojson.Json_error msg ->
       Error ("keepers GraphQL JSON error: " ^ msg)
 
-let roster_of_page ~observed_at (page : Keepers_roster_graphql_t.keeper_roster_page) =
-  let* rows =
-    decode_list "members" (decode_gql_roster_member ~observed_at) page.members
-  in
+let roster_of_rows rows =
   let keepers =
     List.filter_map
       (function
@@ -381,18 +410,7 @@ let roster_of_page ~observed_at (page : Keepers_roster_graphql_t.keeper_roster_p
         | Roster_keeper _ | Roster_unreadable _ -> None)
       rows
   in
-  Ok ({ keepers; unreadable; declared } : keepers_roster)
-
-let decode_keepers_roster ~observed_at json =
-  let* root = decode_keepers_roster_root json in
-  roster_of_page ~observed_at root.keepers
-
-let sandbox_profile_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "microvm" -> Profile_microvm
-  | "remote_ssh" | "ssh" -> Profile_remote_ssh
-  | "docker" -> Profile_docker
-  | other -> Profile_other other
+  ({ keepers; unreadable; declared } : keepers_roster)
 
 let decode_gql_candle_observation_opt
     (candle : Keepers_roster_graphql_t.keeper_candle_observation option) =
@@ -417,76 +435,44 @@ let decode_gql_candle_observation_opt
         (Some
            (Candle_ready { issued_milli; burned_milli; circulating_milli }))
 
-let parse_candle_balance_milli_opt raw_opt =
-  Option.bind raw_opt (fun s -> int_of_string_opt (String.trim s))
-
-let roster_extras_of_page (page : Keepers_roster_graphql_t.keeper_roster_page) =
+let roster_extras (page : Keepers_roster_graphql_t.keeper_roster_page) rows =
   let* candle_summary = decode_gql_candle_observation_opt page.candle in
-  let profiles = ref [] in
-  let balances = ref [] in
-  let pulses = ref [] in
-  let diagnostics = ref [] in
-  let add_balance name milli =
-    Option.iter
-      (fun b -> balances := (name, b) :: !balances)
-      (parse_candle_balance_milli_opt milli)
+  let collect field =
+    List.filter_map
+      (fun (name, extras) -> Option.map (fun value -> name, value) (field extras))
+      rows
   in
-  let add_profile name profile =
-    Option.iter
-      (fun p -> profiles := (name, sandbox_profile_of_string p) :: !profiles)
-      (gql_nonblank_opt profile)
-  in
-  let add name = function
-    | Keepers_roster_graphql_t.KeeperRosterReady r ->
-        add_profile name r.meta.sandbox_profile;
-        add_balance name r.ready_candle_balance_milli;
-        (* A malformed pulse fails [decode_keepers_roster], so it never
-           reaches here in production. *)
-        (match Wire_turn_pulse.decode_gql_turn_pulse r.recent_turns with
-        | Ok (Some pulse) -> pulses := (name, pulse) :: !pulses
-        | Ok None | Error _ -> ());
-        Option.iter
-          (fun diag -> diagnostics := (name, diag) :: !diagnostics)
-          (Wire_keeper_diagnostics.extract_gql_keeper_diagnostics r)
-    | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
-        add_balance name d.declared_candle_balance_milli
-    | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
-        (* An invalid current declaration can still have stored metadata. *)
-        Option.iter
-          (fun (meta : Keepers_roster_graphql_t.keeper_brief_meta) ->
-            add_profile name meta.sandbox_profile)
-          u.persisted_meta;
-        add_balance name u.unreadable_candle_balance_milli
-  in
-  List.iter
-    (fun (member : Keepers_roster_graphql_t.keeper_roster_member) ->
-      Option.iter
-        (fun name -> add name member.observation)
-        (gql_nonblank_opt member.member_name))
-    page.members;
   Ok
     {
-      sandbox_profiles = List.rev !profiles;
-      candle_balances_milli = List.rev !balances;
+      sandbox_profiles = collect (fun ex -> ex.sandbox_profile);
+      candle_balances_milli = collect (fun ex -> ex.balance_milli);
       candle_summary;
-      turn_pulses = List.rev !pulses;
-      diagnostics = List.rev !diagnostics;
+      turn_pulses = collect (fun ex -> ex.pulse);
+      diagnostics = collect (fun ex -> ex.diagnostics);
       roster_total = Some page.total;
       roster_truncated = page.truncated;
     }
 
 let decode_keepers_roster_extras json =
   let* root = decode_keepers_roster_root json in
-  roster_extras_of_page root.keepers
+  let* rows = decode_list "members" member_extras root.keepers.members in
+  roster_extras root.keepers rows
 
 let decode_keepers_roster_snapshot ~observed_at json =
   let* root = decode_keepers_roster_root json in
   let page = root.keepers in
-  let* roster = roster_of_page ~observed_at page in
+  let* members =
+    decode_list "members" (decode_gql_roster_member ~observed_at) page.members
+  in
+  let rows, extras = List.split members in
   Ok
-    ( roster,
-      Result.to_option (roster_extras_of_page page),
+    ( roster_of_rows rows,
+      Result.to_option (roster_extras page extras),
       gql_nonblank_opt page.observer_instance_id )
+
+let decode_keepers_roster ~observed_at json =
+  let* roster, _, _ = decode_keepers_roster_snapshot ~observed_at json in
+  Ok roster
 
 let roster_observer_instance_id json =
   match decode_keepers_roster_root json with
@@ -516,39 +502,14 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
     let* row =
       match (page.total, page.members) with
       | 0, [] -> Ok Not_listed
-      | 1, [ item ] -> (
-          let* decoded = decode_gql_roster_member ~observed_at item in
-          match (decoded, item.observation) with
-          | Roster_keeper k, Keepers_roster_graphql_t.KeeperRosterReady r
-            when String.equal k.name keeper ->
-              let* pulse = Wire_turn_pulse.decode_gql_turn_pulse r.recent_turns in
-              let sandbox_profile =
-                Option.map sandbox_profile_of_string
-                  (gql_nonblank_opt r.meta.sandbox_profile)
-              in
-              Ok
-                (Listed
-                   ( k,
-                     {
-                       sandbox_profile;
-                       balance_milli =
-                         parse_candle_balance_milli_opt
-                           r.ready_candle_balance_milli;
-                       pulse;
-                       diagnostics = Wire_keeper_diagnostics.extract_gql_keeper_diagnostics r;
-                     } ))
-          | Roster_unreadable u, Keepers_roster_graphql_t.KeeperRosterUnreadable _
-            when String.equal u.name keeper ->
-              Ok (Unreadable u)
-          | Roster_declared d, Keepers_roster_graphql_t.KeeperRosterDeclared _
-            when String.equal d.name keeper ->
-              Ok (Declared_only d)
-          | ( (Roster_keeper _ | Roster_unreadable _ | Roster_declared _),
-              Keepers_roster_graphql_t.(
-                KeeperRosterReady _
-                | KeeperRosterDeclared _
-                | KeeperRosterUnreadable _) ) ->
-              Error "Keeper row identity mismatch")
+      | 1, [ item ] ->
+          let* row, (member_name, extras) = decode_gql_roster_member ~observed_at item in
+          if not (String.equal member_name keeper) then Error "Keeper row identity mismatch"
+          else
+            (match row with
+             | Roster_keeper k -> Ok (Listed (k, extras))
+             | Roster_unreadable u -> Ok (Unreadable (u, extras))
+             | Roster_declared d -> Ok (Declared_only (d, extras)))
       | _, _ -> Error "Expected one Keeper row or confirmed absence"
     in
     Ok (row, candle)

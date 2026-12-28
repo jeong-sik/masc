@@ -226,7 +226,13 @@ let test_roster_keeps_declared_keepers_apart () =
                  keeper = "imp";
                  observer_instance_id = "roster-owner";
                  started_at = t1;
-                 result = Ok (Wire_keepers_roster.Declared_only (imp [ Wire_keepers_roster.Declaration_invalid ]), None);
+                 result =
+                   Ok
+                     ( Wire_keepers_roster.Declared_only
+                         ( imp [ Wire_keepers_roster.Declaration_invalid ],
+                           { sandbox_profile = None; balance_milli = None;
+                             pulse = None; diagnostics = None } ),
+                       None );
                };
          })
   in

@@ -395,15 +395,19 @@ let keeper_record ?(phase = "") ?recent_turns ?candle_balance_milli name runtime
           ] )
     ]
 
-let unreadable_record name message =
+let unreadable_record ?profile ?balance name message =
   `Assoc
     [ "name", `String name
     ; ( "observation"
       , `Assoc
           [ "__typename", `String "KeeperRosterUnreadable"
           ; "effectiveMetaError", `Assoc [ "message", `String message ]
-          ; "persistedMeta", `Null
-          ; "candleBalanceMilli", `Null
+          ; ("persistedMeta", match profile with
+             | None -> `Null
+             | Some value -> `Assoc [ "sandboxProfile", `String value ])
+          ; ("candleBalanceMilli", match balance with
+             | None -> `Null
+             | Some n -> `String (Int.to_string n))
           ] )
     ]
 
@@ -585,6 +589,50 @@ let test_named_row_updates_extras_and_supply () =
     (match m.fleet.candle_summary_fallback with
      | Some (Wire_keepers_roster.Candle_ready s) -> Some s.circulating_milli
      | None | Some (Candle_off | Candle_disabled _) -> None)
+
+let test_named_row_metadata_tracks_the_observation () =
+  let t n = Clock.Mono.after_ms t0 n in
+  let candle = ready_candle 20 in
+  let initial =
+    roster_body ~candle ~total:2
+      [ keeper_record ~candle_balance_milli:9 "alpha" "old"; keeper_record "beta" "other" ]
+  in
+  let named at item m =
+    let body = roster_body ~name:"alpha" ~candle ~total:1 [ item ] in
+    let next, cmds = receive m (row_response (t at) body) in
+    Alcotest.(check (list string)) "one row settles the change" [] (roster_requests cmds);
+    next
+  in
+  let check_row label profile amount (m : Model.t) =
+    let sandbox keeper =
+      Option.map Wire_keepers_roster.sandbox_profile_label
+        (Fleet_roster.sandbox_profile_of ~keeper m.fleet)
+    in
+    Alcotest.(check (option string)) (label ^ " profile") profile (sandbox "alpha");
+    Alcotest.(check (option int)) (label ^ " balance") amount (balance "alpha" m);
+    Alcotest.(check (option string)) "other row unchanged" (Some "microvm") (sandbox "beta")
+  in
+  let m, _ = receive (on_workspace Nav.Pulse) (roster_response t0 initial) in
+  let ssh = unreadable_record ~profile:"remote_ssh" ~balance:7 "alpha" "missing target" in
+  let m = named 2 ssh m in
+  check_row "unreadable with a profile" (Some "remote_ssh") (Some 7) m;
+  let m, _ = receive m (roster_response (t 1) initial) in
+  check_row "older roster replays the newer row" (Some "remote_ssh") (Some 7) m;
+  let m = named 3 (unreadable_record "alpha" "missing profile") m in
+  check_row "missing values clear" None None m;
+  let declared =
+    `Assoc
+      [ "name", `String "alpha"
+      ; "observation", `Assoc
+          [ "__typename", `String "KeeperRosterDeclared"
+          ; "preparationRequirements", `List []
+          ; "bootRefusal", `Null
+          ; "candleBalanceMilli", `String "5" ] ]
+  in
+  let m = named 4 declared m in
+  check_row "declared only" None (Some 5) m;
+  let m = named 5 (keeper_record "alpha" "new") m in
+  check_row "repaired" (Some "microvm") None m
 
 let test_gate_candle_projection_changes () =
   let t n = Clock.Mono.after_ms t0 n in
@@ -2283,6 +2331,8 @@ let () =
           Alcotest.test_case "turns start before the first Observer or roster reply" `Quick
             test_turns_arrive_before_the_first_observer;
           Alcotest.test_case "row extras and workspace Candle follow request order" `Quick test_named_row_updates_extras_and_supply;
+          Alcotest.test_case "a named refresh keeps only the supplied profile and balance" `Quick
+            test_named_row_metadata_tracks_the_observation;
           Alcotest.test_case "older administrator answers cannot restore balances" `Quick test_gate_candle_projection_changes;
           Alcotest.test_case "legacy full answers only retain supplied balances" `Quick test_unscoped_gate_uses_only_the_balances_it_supplies;
           Alcotest.test_case "missing rows recover the fleet count" `Quick test_missing_members_wait_for_full;

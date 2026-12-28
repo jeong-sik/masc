@@ -154,8 +154,8 @@ type keeper_row_extras = {
 
 type named_roster_row =
   | Listed of keeper_summary * keeper_row_extras
-  | Unreadable of unreadable_keeper
-  | Declared_only of declared_keeper
+  | Unreadable of unreadable_keeper * keeper_row_extras
+  | Declared_only of declared_keeper * keeper_row_extras
   | Not_listed
 
 val classify_company_single : group:string option -> string -> string option
@@ -193,5 +193,5 @@ val roster_observer_instance_id : Yojson.Safe.t -> string option
 val decode_named_roster_row :
   keeper:string -> observer_instance_id:string -> observed_at:Clock.Mono.t -> Yojson.Safe.t ->
   (named_roster_row * candle_observation option, string) result
-(** The requested row and the workspace-wide Candle observation on the same
-    response. A missing Candle projection conveys no Gate balance access. *)
+(** Every present row carries the same extras as in the full roster.
+    A missing Candle projection conveys no Gate balance access. *)

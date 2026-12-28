@@ -71,6 +71,7 @@ export function shell(host) {
         <nav data-gp="tabs" aria-label="기보 도구"></nav>
         <section data-gp="tools"></section>
         <section data-gp="compose" aria-label="마디별 작곡 도우미" hidden></section>
+        <section data-gp="instrument" aria-label="기보 악기 입력" hidden></section>
         <section data-gp="mix" aria-label="믹서와 마스터링" hidden></section>
         <section data-gp="practice" aria-label="선택 구간 연습" hidden></section>
       </aside>

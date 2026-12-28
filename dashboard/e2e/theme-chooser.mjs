@@ -5,18 +5,25 @@ import { checkLanesControls, waitForColours } from './theme-inspection.mjs'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
 
-// The centre can be reachable while a label or focus ring is clipped.
+// Home and End can move focus before the list scrolls. Keep the original
+// target and wait for its bounds and hit test without scrolling it in code.
 async function checkFocus(dialog, id) {
-  const state = await focusedChoice(dialog).evaluate(button => {
-    const rect = button.getBoundingClientRect()
-    const heading = button.closest('[role=dialog]').querySelector('.dl-heading').getBoundingClientRect()
-    const list = button.closest('.dl-gallery-body').getBoundingClientRect()
-    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-    const visible = rect.top >= Math.max(heading.bottom, list.top) && rect.bottom <= list.bottom
-      && rect.left >= list.left && rect.right <= list.right
-    return { id: button.dataset.themeOption, reachable: button.contains(hit), visible }
-  })
-  assert.deepEqual(state, { id, reachable: true, visible: true })
+  const target = await focusedChoice(dialog).elementHandle()
+  try {
+    assert.equal(await target.getAttribute('data-theme-option'), id)
+    const ready = await dialog.page().waitForFunction(button => {
+      if (document.activeElement !== button) throw new Error('Focus left ' + button.dataset.themeOption)
+      const rect = button.getBoundingClientRect()
+      const heading = button.closest('[role=dialog]').querySelector('.dl-heading').getBoundingClientRect()
+      const list = button.closest('.dl-gallery-body').getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return rect.top >= Math.max(heading.bottom, list.top) && rect.bottom <= list.bottom
+        && rect.left >= list.left && rect.right <= list.right && button.contains(hit)
+    }, target)
+    await ready.dispose()
+  } finally {
+    await target.dispose()
+  }
 }
 
 async function checkClosed(page, dialog, id) {

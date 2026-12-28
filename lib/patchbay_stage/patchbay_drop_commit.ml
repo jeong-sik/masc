@@ -346,7 +346,7 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
                 (Patchbay_drop_intake.Invalid_answer
                    {
                      field_id = "wake_mode";
-                     detail = "expected steer, now, at_tick, or carry";
+                     detail = "expected one of " ^ String.concat ", " FC.wake_mode_names;
                    }))
     in
     Result.bind wake_res (fun wake ->

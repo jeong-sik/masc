@@ -864,8 +864,8 @@ let parse_cable idx entries =
                               Error
                                 (Invalid_schema
                                    (Printf.sprintf
-                                      "%s.wake: unknown wake mode '%s' (expected steer|now|at_tick|carry)"
-                                      ctx w_raw)))
+                                      "%s.wake: unknown wake mode '%s' (expected %s)"
+                                      ctx w_raw (String.concat "|" Patchbay_first_class.wake_mode_names))))
                     in
                     let filter_res =
                       match when_s with

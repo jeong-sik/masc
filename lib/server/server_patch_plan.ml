@@ -291,8 +291,8 @@ let cable_schema sources = all_fields [
   "sources", sources;
   "from", string_schema; "to", string_schema;
   "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal"];
-  "wake", `Assoc ["type", `String "string"; "enum", `List (List.map
-    (fun mode -> `String (FC.wake_mode_to_string mode)) [FC.Wake_now; Wake_at_tick; Wake_carry; Wake_steer])];
+  "wake", `Assoc ["type", `String "string";
+                  "enum", `List (List.map (fun name -> `String name) FC.wake_mode_names)];
   "exclude_actor", `Assoc ["type", `String "boolean"];
   "gate", `Assoc ["type", `List [`String "string"; `String "null"];
                   "description", `String "Test at delivery, e.g. group_has_idle:<group> or approval_clear. A closed gate skips this signal without queuing it. Use null for no gate."]

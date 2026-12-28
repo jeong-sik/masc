@@ -21,12 +21,12 @@ import {
   formatUndeliveredKo,
   parseInJack,
   parseOutJack,
+  wakeModeText,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
-import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'

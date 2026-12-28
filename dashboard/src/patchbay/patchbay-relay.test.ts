@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ok } from '../lib/result'
 import { resetAuthStateForTests } from '../core/auth'
 import { resourceCache } from '../core/resource-cache'
-import { renderPatchToml, type PatchbayGroupCheck } from './patchbay-model'
+import { renderPatchToml, wakeOptionsFor, type PatchbayGroupCheck } from './patchbay-model'
 import { defaultPatchbayTransport } from './patchbay-relay'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
@@ -670,6 +670,37 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(utilities).toContainEqual({ id: 'combine', kind: 'fusion_final', preset: 'team', min_answered: 1,
       instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
     expect((await view('Incomplete')).ok).toBe(false)
+  })
+
+  it('keeps each delivery mode on a direct add-on cable when a draft is written back, and refuses unknown wire values', async () => {
+    const route = { fromJack: 'addon:show/live.out.return', toJack: 'keeper:host.in.inbox' }
+    const offered = wakeOptionsFor(route).map(option => option.mode)
+    const reply = (modes: readonly string[]) => new Response(JSON.stringify({ data: { patchbayDraft: {
+      __typename: 'PatchbayDraftView',
+      patch: {
+        id: 'show', name: 'Show', description: '', enabled: false,
+        authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
+        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
+        utilities: [], outsideText: [], judges: [], walks: [],
+        cables: modes.map((wake, i) => ({
+          id: `delivery-${i}`, ...route, wake, fromJackProduced: true, whenFilter: 'any',
+          excludeActor: false, gate: null, review: null, judge: null, passage: null, lastFiredAt: null, lastSubjectKey: null,
+        })),
+      },
+    } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => reply(offered))
+      .mockImplementationOnce(async () => reply(['UNDISCLOSED']))
+      .mockImplementationOnce(async () => reply(['now']))
+    const view = (name: string) => defaultPatchbayTransport.viewDraft!('show', `[patch]\nname = "${name}"\n`, new AbortController().signal)
+    const result = await view('Show')
+    if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a checked draft')
+    const { cables } = parseToml(renderPatchToml(result.value.patch))
+    expect(cables).toEqual(offered.map((mode, i) => expect.objectContaining({ id: `delivery-${i}`, wake: mode.toLowerCase() })))
+    for (const label of ['Future mode', 'TOML spelling in a GraphQL response']) {
+      const refused = await view(label)
+      expect(refused.ok ? 'accepted' : refused.error.kind).toBe('decode')
+    }
   })
 
   it('fetches Query.patchbayDraft and decodes PatchbayDraftView, PatchValidationFailure, and unknown union fail-closed', async () => {

@@ -20,7 +20,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { SpotlightActor } from './lanes-model'
-import type { PatchbayMemberStatus, PatchbayWakeMode } from '../../patchbay/patchbay-model'
+import type { PatchbayMemberStatus } from '../../patchbay/patchbay-model'
 
 /** The parts of a Lanes list Keeper card the rack's card shows. */
 export type KeeperNow = Pick<
@@ -96,20 +96,6 @@ export function listTellsTurn(facts: KeeperCardFacts): boolean {
     case 'unread':
     case 'untold':
       return false
-  }
-}
-
-/** The words `WAKE_OPTIONS` gives each wake mode; a mode added to the type is a compile error here. */
-export function wakeModeText(mode: PatchbayWakeMode): string {
-  switch (mode) {
-    case 'STEER':
-      return '진행 중인 턴에 알림'
-    case 'NOW':
-      return '즉시 깨움'
-    case 'AT_TICK':
-      return '주기마다 모아서'
-    case 'CARRY':
-      return '다음 턴에 동봉'
   }
 }
 

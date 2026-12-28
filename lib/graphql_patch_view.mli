@@ -9,15 +9,6 @@ type utility_kind =
 
 val utility_kind_name : utility_kind -> string
 
-type wake_mode =
-  | Wake_steer
-  | Wake_now
-  | Wake_at_tick
-  | Wake_carry
-[@@deriving enumerate]
-
-val wake_mode_name : wake_mode -> string
-
 type lane_archetype =
   | Lane_goal
   | Lane_pipeline
@@ -52,7 +43,7 @@ type cable_view = {
   from_jack : Patchbay_first_class.out_jack;
   from_jack_produced : bool;
   to_jack : Patchbay_first_class.in_jack;
-  cable_wake : wake_mode;
+  cable_wake : Patchbay_first_class.wake_mode;
   when_filter : string;
   cable_exclude_actor : bool;
   cable_gate : string option;

@@ -27,6 +27,7 @@ import patchbayGroupFragment, {
 import patchbayPatchFragment, {
   type PatchbayRelayPatch_patch$data,
   type PatchbayRelayPatch_patch$key,
+  type PatchbayWakeMode as RelayWakeMode,
 } from '../__generated__/PatchbayRelayPatch_patch.graphql'
 import type {
   PatchbayRelayQuery,
@@ -57,6 +58,7 @@ import {
   type DockTarget,
   type DockTargetsOutcome,
 } from './patchbay-dock'
+import { WAKE_OPTIONS } from './patchbay-model'
 import type {
   LaneArchetype,
   PatchbayAddonPort,
@@ -817,8 +819,11 @@ function mapLayout(layout: NonNullable<PatchbayRelayPatch_patch$data['layout']>)
   }
 }
 
-function mapWakeMode(raw: string): PatchbayWakeMode {
-  if (raw === 'NOW' || raw === 'STEER' || raw === 'AT_TICK' || raw === 'CARRY') return raw
+function mapWakeMode(raw: RelayWakeMode): PatchbayWakeMode {
+  // This assignment checks every editor mode against Relay. Returning raw
+  // checks that the editor handles every known value added to the schema.
+  const options: readonly { mode: Exclude<RelayWakeMode, '%future added value'> }[] = WAKE_OPTIONS
+  if (raw !== '%future added value' && options.some(option => option.mode === raw)) return raw
   throw new Error(`Unknown PatchbayWakeMode: ${raw}`)
 }
 

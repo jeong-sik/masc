@@ -5,7 +5,7 @@ import { parseEffectFilter, sameEffectFilter } from '../../../patchbay/patchbay-
 import { hasGate, sameGate } from '../../../patchbay/patchbay-gate'
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
-  rejectReasonCode, WAKE_OPTIONS, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  rejectReasonCode, wakeModeText, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { boundEvent, groupNames } from './lane-events'
 
@@ -113,7 +113,7 @@ export function lineRefusal(
 }
 
 export function wakeLabel(cable: PatchbayCable): string {
-  return WAKE_OPTIONS.find((option) => option.mode === cable.wake)?.label ?? cable.wake
+  return wakeModeText(cable.wake)
 }
 
 /** The settings copied to a new Keeper cable, including who may receive it. */

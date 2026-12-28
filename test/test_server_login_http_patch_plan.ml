@@ -107,10 +107,12 @@ let permissions () =
     Alcotest.(check int) "knowing a Runtime id grants no call" 403
       (ask other (changing ~csrf:(csrf_of t other) ()) (request `Null)).status)
 
-let call tools key input =
+let tool tools key =
   match List.find_opt (fun (t : Tool.dynamic_tool) -> String.equal t.name key) tools with
   | None -> Alcotest.failf "missing tool %s" key
-  | Some tool -> tool.call ~call_id:"test" input
+  | Some tool -> tool
+
+let call tools key input = (tool tools key).call ~call_id:"test" input
 
 let connection source target =
   `Assoc ["from", `String source; "to", `String target;
@@ -297,6 +299,47 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
 
 let expect label success (result : Tool.dynamic_tool_result) =
   if result.success <> success then Alcotest.failf "%s: %s" label result.content
+
+(* A named add-on output into a Keeper inbox supports every delivery mode.
+   Submit what the tool actually offers and read the resulting TOML back. *)
+let delivery_modes () =
+  let module F = Patchbay_first_class in
+  let module Jacks = Masc.Patchbay_offered_in_jacks in
+  let module Offered = Masc.Patchbay_offered_jacks in
+  let module Plan = Server_patch_plan in
+  let source = "addon:show/live.out.return" and target = "keeper:host.in.inbox" in
+  let jack = get_ok (F.parse_out_jack source) and inbox = get_ok (F.parse_in_jack target) in
+  let at address =
+    if F.equal_module_addr address jack.owner then
+      Some {Jacks.in_jacks = []; in_jack_forms = []; out_jacks = [{Offered.jack; produced = true}]}
+    else if F.equal_module_addr address inbox.target then
+      Some {Jacks.in_jacks = [{Jacks.in_jack = inbox; authority = F.port_authority inbox.port}];
+            in_jack_forms = []; out_jacks = []}
+    else None
+  in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = []; finished_goals = []} in
+  let check patch = P.parse_toml ~id:patch_id (P.to_toml_string patch)
+    |> Result.map_error P.parse_error_to_string in
+  let turn ~prompt:_ ~tools =
+    let choices = (tool tools "patchbay_propose").input_schema
+      |> U.member "properties" |> U.member "add" |> U.member "items" |> U.member "properties"
+      |> U.member "wake" |> U.member "enum" |> U.to_list in
+    let route wake =
+      let fields = U.to_assoc (connection source target) |> List.remove_assoc "wake" in
+      `Assoc (("wake", wake) :: fields)
+    in
+    expect "unknown delivery cannot default to immediate" false (propose tools [route (`String "unknown")]);
+    expect "every advertised delivery is usable" true (propose tools (List.map route choices));
+    Ok "done"
+  in
+  let initial = get_ok (P.parse_toml ~id:patch_id draft) in
+  match get_ok (Plan.ask ~read ~check ~turn ~plan:instruction (Plan.start initial)) with
+  | Proposed {proposal; _} ->
+      let modes = List.map (fun (c : Patchbay_signal.cable) -> c.wake) proposal.draft.cables in
+      let sorted values = List.sort Stdlib.compare values in
+      Alcotest.(check bool) "the checked draft carries each delivery mode once" true
+        (List.equal F.equal_wake_mode (sorted F.all_of_wake_mode) (sorted modes))
+  | Replied _ | Restored _ -> Alcotest.fail "the tool did not produce a draft"
 
 let protected_route () =
   let module Plan = Server_patch_plan in
@@ -978,6 +1021,7 @@ let interrupted_preview cause () =
 
 let suites =
   [ "Patch plan", [
+      Alcotest.test_case "tool offers all delivery modes on a direct add-on cable" `Quick delivery_modes;
       Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
       Alcotest.test_case "plan with the current panel ports without disclosing seat instructions" `Quick local_panels;

@@ -6,11 +6,16 @@ module BL = Patchbay_bay_layout
 (* ------------------------------------------------------------------------- *)
 
 let wake_options =
-  [
-    { Patchbay_drop_intake.key = "now"; label = "즉시 깨우기 (now)" };
-    { Patchbay_drop_intake.key = "at_tick"; label = "다음 틱에 묶어 깨우기 (at_tick)" };
-    { Patchbay_drop_intake.key = "carry"; label = "다음 턴에 전달 (carry)" };
-  ]
+  let option mode =
+    let key = FC.wake_mode_to_string mode in
+    let choice label = Some { Patchbay_drop_intake.key; label = Printf.sprintf "%s (%s)" label key } in
+    match mode with
+    | FC.Wake_steer -> None (* Requires a direct add-on output to a Keeper inbox. *)
+    | Wake_now -> choice "즉시 깨우기"
+    | Wake_at_tick -> choice "다음 틱에 묶어 깨우기"
+    | Wake_carry -> choice "다음 턴에 전달"
+  in
+  List.filter_map option FC.all_of_wake_mode
 
 let feedback_questions ~default_wake =
   [

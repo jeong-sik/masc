@@ -2,7 +2,7 @@ import type { PlanLine } from '../../api/patchbay-plan-wire'
 import { html } from '../../lib/html'
 import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
 import {
-  describeCableFlow, humanFilterLabel, humanGateLabel, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch,
+  describeCableFlow, humanFilterLabel, humanGateLabel, wakeModeText, type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 
 // Let a port move to the next line before breaking the name in two.
@@ -30,7 +30,6 @@ export function ConnectionChanges(props: {
   const previous = props.before.utilities === props.patch.utilities ? current : byId(props.before)
   const rows = (operation: 'add' | 'remove', changes: readonly PatchbayCable[]) => changes.map((cable) => {
     const utilities = operation === 'add' ? current : previous
-    const wake = WAKE_OPTIONS.find((option) => option.mode === cable.wake)
     const name = operation === 'add' ? '추가' : '제거'
     const flow = describeCableFlow(cable, props.groups, utilities)
     const pick = props.pick
@@ -45,7 +44,7 @@ export function ConnectionChanges(props: {
         ` : html`<span className="pb-plan-operation">${name}</span>`}
         <div>
           <strong>${flow}</strong>
-          <div>${[wake?.label ?? cable.wake, humanFilterLabel(cable.whenFilter),
+          <div>${[wakeModeText(cable.wake), humanFilterLabel(cable.whenFilter),
             cable.excludeActor ? '행위자 제외' : null,
             cable.gate !== null ? humanGateLabel(cable.gate, props.groups) : null,
             cable.review ? `검토 ${cable.review}` : null,

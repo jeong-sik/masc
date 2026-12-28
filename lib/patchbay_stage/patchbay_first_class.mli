@@ -257,7 +257,11 @@ type wake_mode =
   | Wake_at_tick
   | Wake_carry
 
+val all_of_wake_mode : wake_mode list
 val wake_mode_to_string : wake_mode -> string
+val wake_mode_names : string list
+(** Exact TOML spellings of [all_of_wake_mode], for tool inputs and diagnostics. *)
+
 val wake_mode_of_string : string -> wake_mode option
 val equal_wake_mode : wake_mode -> wake_mode -> bool
 

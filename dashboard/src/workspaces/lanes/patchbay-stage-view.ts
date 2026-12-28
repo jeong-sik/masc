@@ -18,7 +18,7 @@ import {
 } from 'react'
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
-import { preventRepeatedEnter } from '../../lib/keyboard'
+import { isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
 import { portLabelOn, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
@@ -844,7 +844,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     onMouseLeave=${() => props.onHoverCable?.(null)}
                     onClick=${() => props.onSelectCable(wire.cableId)}
                     onKeyDown=${(e: ReactKeyboardEvent<SVGGElement>) => {
-                      if (e.key !== 'Enter' && e.key !== ' ') return
+                      if (!isUnmodifiedKeyDown(e) || (e.key !== 'Enter' && e.key !== ' ')) return
                       e.preventDefault()
                       props.onSelectCable(wire.cableId)
                     }}

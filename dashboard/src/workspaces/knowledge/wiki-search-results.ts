@@ -75,7 +75,7 @@ function WikiSearchResultRow(props: {
       onClick=${() => props.onSelectPage(hit.page.slug)}
     >
       <div className="kn-row-top">
-        <span className="kn-row-title">${hit.page.title}</span>
+        <span className="kn-row-title" title=${hit.page.title}>${hit.page.title}</span>
         <span className="kn-badge kn-badge--info">${mapWikiSearchTier(hit.matchTier)}</span>
       </div>
       <div className="kn-row-meta">

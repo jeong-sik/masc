@@ -187,7 +187,6 @@
 .kp-files-hover {
   margin: var(--sp-2) 0 0;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .kp-files-locations {

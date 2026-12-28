@@ -53,7 +53,7 @@ export function BoardPostChain(props: {
               <div key=${post.postId} className="kn-card-row">
                 <button type="button" className="kn-row-btn" onClick=${() => props.onOpen(post)}>
                   <span className="kn-row-top">
-                    <span className="kn-row-title">${post.title}</span>
+                    <span className="kn-row-title" title=${post.title}>${post.title}</span>
                     <span className="kn-badge kn-badge--idle">대체됨</span>
                   </span>
                   <span className="kn-row-meta mono">${post.postId}</span>

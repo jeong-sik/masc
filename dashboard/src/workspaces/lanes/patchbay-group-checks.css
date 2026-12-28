@@ -29,7 +29,6 @@
   align-items: baseline;
   gap: 0 var(--sp-3);
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .pb-group-check-name,
@@ -51,7 +50,6 @@
 
 .pb-group-checks-note {
   margin: 0;
-  overflow-wrap: anywhere;
 }
 
 .pb-group-check-note {

@@ -17,6 +17,7 @@
   padding: var(--sp-5);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-bottom: 4.5rem;
   border-radius: 22px;
   outline: none;
   background: var(--lk-card);

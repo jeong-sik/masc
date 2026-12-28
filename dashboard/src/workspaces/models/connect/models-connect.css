@@ -31,7 +31,7 @@
   cursor: pointer;
 }
 .mdl-way-head:hover { background: var(--button-ghost-bg); }
-.mdl-way-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+.mdl-way-head:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-way-head > .ap-icon { flex: none; color: var(--fg-3); transition: transform var(--t-fast) var(--ease); }
 .mdl-way[data-open="true"] > .mdl-way-head > .ap-icon { transform: rotate(180deg); }
 .mdl-way-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -86,7 +86,7 @@
 .mdl-result { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); line-height: 1.5; }
 /* These take the focus when what had it is gone. */
 :is(.mdl-result, .mdl-connect-list):focus { outline: none; }
-:is(.mdl-result, .mdl-connect-list):focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+:is(.mdl-result, .mdl-connect-list):focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-result-head { font-weight: 600; }
 .mdl-verdict { display: flex; align-items: center; gap: var(--sp-2); }
 .mdl-verdict[data-tone="ok"] { color: var(--ok-fg); }

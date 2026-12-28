@@ -319,6 +319,7 @@
 .qo-obs-clock {
   color: var(--fg-3);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .qo-wchip-spent {
@@ -390,8 +391,8 @@
 }
 .qo-account:hover { text-decoration: underline; text-underline-offset: 2px; }
 .qo-limit-window { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 8.5rem; flex-shrink: 0; }
-.qo-limit-left { color: var(--fg-1); text-align: end; font-weight: 600; white-space: nowrap; }
-.qo-limit-reset { color: var(--fg-3); font-size: var(--fs-11); text-align: end; white-space: nowrap; }
+.qo-limit-left { color: var(--fg-1); text-align: end; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qo-limit-reset { color: var(--fg-3); font-size: var(--fs-11); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 
 .qo-meter { display: block; height: 8px; border-radius: 4px; background: var(--qo-track); overflow: hidden; }
 .qo-meter-fill { display: block; height: 100%; border-radius: 4px; background: var(--qo-meter); }

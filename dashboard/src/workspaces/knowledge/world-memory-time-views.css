@@ -402,7 +402,6 @@
   color: var(--fg-2);
   font-size: .75rem;
   word-break: keep-all;
-  overflow-wrap: anywhere;
 }
 
 .wt-kind-legend {
@@ -433,7 +432,7 @@
 .wt-slice-reading > .wc-chosen { margin-block-start: 0; }
 .wt-slice-reading .wc-entry { display: flex; flex-direction: column; gap: 0.55rem; padding-block: 0.8rem 1rem; }
 .wt-slice-reading .wc-entry::before, .wt-slice-reading .wc-entries::before { display: none; }
-.wt-slice-reading .wc-entry-title { font-size: clamp(1.08rem, 2.25cqi, 1.45rem); word-break: keep-all; overflow-wrap: anywhere; }
+.wt-slice-reading .wc-entry-title { font-size: clamp(1.08rem, 2.25cqi, 1.45rem); word-break: keep-all; }
 .wt-slice-reading .wc-entry-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.15rem 0.65rem; }
 .wt-slice-reading .wc-link { text-decoration: underline; text-underline-offset: 0.22em; }
 .wt-slice-periods { display: grid; }
@@ -482,7 +481,7 @@
   .wt-changes button { grid-template-columns: 4.4rem minmax(0, 1fr); }
   .wt-change-meta { grid-column: 2; }
   .wt-slices-stage { height: clamp(11rem, 58cqi, 15rem); }
-  .wt-slice-order { font-size: min(26px, calc(24px * var(--ui-scale, 1))); }
+  .wt-slice-order { font-size: min(24px, calc(22px * var(--ui-scale, 1))); }
 }
 
 @media (pointer: coarse) {

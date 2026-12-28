@@ -83,7 +83,6 @@
   font-size: var(--fs-13);
   font-weight: 700;
   color: var(--fg-1);
-  overflow-wrap: anywhere;
 }
 
 /* Each card is as tall as what it says: a short card does not stretch to the tallest one in its row. */

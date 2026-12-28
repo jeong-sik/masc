@@ -988,7 +988,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               }}
             >
               <div className="kn-row-top">
-                <span className="kn-row-title">${mobile && unsavedEdits.has(a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
+                <span className="kn-row-title" title=${a.title}>${mobile && unsavedEdits.has(a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
                 <div className="kn-row-badges">
                   ${isChecked && html`
                     <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>

@@ -36,6 +36,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { useBackdropPress } from '../../lib/backdrop-press'
+import { isDismissEscape } from '../../lib/keyboard'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 
 export type HwpEditFormat = 'hwp' | 'hwpx'
@@ -220,7 +221,7 @@ export function HwpEditorModal({
   // Close on Escape (ignored while a save is in progress).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (isDismissEscape(event)) {
         event.preventDefault()
         if (savingRef.current) return
         onCloseRef.current()

@@ -198,8 +198,8 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
       />`}
       <header className="qpeek-head">
         <div>
-          <h2 className="qpeek-title">${props.title}</h2>
-          ${props.subtitle && html`<div className="qpeek-sub">${props.subtitle}</div>`}
+          <h2 className="qpeek-title" title=${props.title}>${props.title}</h2>
+          ${props.subtitle && html`<div className="qpeek-sub" title=${typeof props.subtitle === 'string' ? props.subtitle : undefined}>${props.subtitle}</div>`}
         </div>
         <div className="qpeek-actions">
           ${props.headerActions}

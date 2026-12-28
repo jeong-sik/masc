@@ -200,7 +200,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 /* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
 .mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--dialog-overlay-bg); }
 .mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
-.mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
+.mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
 .mdl-dialog :is(h2, p, ul, ol) { margin: 0; }
 .mdl-dialog :is(ul, ol) { padding: 0; list-style: none; }
 .mdl-replace { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-3); align-items: center; }

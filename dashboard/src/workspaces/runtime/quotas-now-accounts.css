@@ -23,6 +23,7 @@
 }
 .qo-now-count {
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
   white-space: nowrap;
 }
@@ -72,12 +73,14 @@ summary.qo-now-group-head { cursor: pointer; }
   list-style: none;
 }
 .qo-now-acct-line:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 .qo-now-acct[data-kbd-active="true"] > .qo-now-acct-body > .qo-now-acct-line {
   background: var(--selection-bg);
   border-radius: var(--radius-sm);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: var(--focus-ring);
 }
 /* A flex summary loses the browser's disclosure mark: draw one, so the row

@@ -1151,7 +1151,7 @@ export function GoalsTab(props: GoalsTabProps) {
                         onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, t.id))}
                       >
                         <div className="wk-row-top">
-                          <span className="wk-row-title">${t.title}</span>
+                          <span className="wk-row-title" title=${t.title}>${t.title}</span>
                           <span className="wk-badge">${TASK_STATUS_COPY[t.status].ko}</span>
                         </div>
                         <div className="wk-row-meta">

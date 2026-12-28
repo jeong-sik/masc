@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import {
   type ComponentType,
   type RefObject,
@@ -969,7 +970,7 @@ export function DocumentPageViewerModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (isDismissEscape(event)) {
         event.preventDefault()
         onClose()
       }

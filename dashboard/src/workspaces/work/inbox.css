@@ -5,6 +5,10 @@
   display: none;
 }
 
+.wk-inbox-shell .md-detail {
+  scroll-padding-top: 3.5rem;
+}
+
 /* It tells of the whole item, so it stays in view wherever the reader is in it. */
 .wk-over {
   position: sticky;

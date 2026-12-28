@@ -98,7 +98,6 @@
   color: var(--fg-1);
   font-size: var(--fs-12);
   font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 .ln-flow[data-enabled="false"] .ln-flow-name { color: var(--fg-2); }
@@ -224,7 +223,6 @@
   color: var(--fg-1);
   font-size: var(--fs-11);
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 /* A Keeper's station is a button of its own. It is drawn over the row's pane, so a click on it opens the
@@ -267,7 +265,6 @@ button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline;
   color: var(--fg-3);
   font-size: var(--fs-10);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
 .ln-flow-side[data-state="warm"] { color: var(--fg-2); }
@@ -280,7 +277,6 @@ button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline;
 .ln-flow-missing {
   color: var(--warn-fg);
   font-size: var(--fs-11);
-  overflow-wrap: anywhere;
 }
 
 /* Wakes a cable sent that are still in the receiving Keeper's queue. The colour of work under way, not of a
@@ -288,7 +284,6 @@ button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline;
 .ln-flow-queued {
   color: var(--info-fg, var(--fg-1));
   font-size: var(--fs-10);
-  overflow-wrap: anywhere;
 }
 
 .ln-flows-off > summary {

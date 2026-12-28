@@ -827,7 +827,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                   }}
                 >
                   <div className="kn-row-top">
-                    <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
+                    <span className="kn-row-title" title=${p.title}>${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
                     <span className="kn-badge">${wikiSourceLabel(p.source)}</span>
                   </div>
                   <div className="kn-row-meta">

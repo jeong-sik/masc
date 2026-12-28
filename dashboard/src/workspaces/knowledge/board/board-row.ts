@@ -51,7 +51,7 @@ export function BoardRow(props: {
     >
       <div className="kn-row-top">
         ${post.visibility === 'DIRECT' && html`<span className="kn-badge kn-badge--info">수신자 지정</span>`}
-        <span className="kn-row-title">${post.pinned ? '📌 ' : ''}${post.title}</span>
+        <span className="kn-row-title" title=${post.title}>${post.pinned ? '📌 ' : ''}${post.title}</span>
         ${post.hearth && html`<span className="kn-badge">#${post.hearth}</span>`}
       </div>
       <div className="kn-row-meta">

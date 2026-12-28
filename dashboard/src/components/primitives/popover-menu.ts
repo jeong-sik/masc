@@ -331,8 +331,8 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
                   <span className="pm-item-main">
                     ${item.icon}
                     <span className="pm-item-text">
-                      <span className="pm-item-label">${item.label}</span>
-                      ${item.description && html`<span className="pm-item-desc">${item.description}</span>`}
+                      <span className="pm-item-label" title=${item.label}>${item.label}</span>
+                      ${item.description && html`<span className="pm-item-desc" title=${item.description}>${item.description}</span>`}
                     </span>
                   </span>
                   ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}

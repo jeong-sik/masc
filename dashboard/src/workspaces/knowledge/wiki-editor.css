@@ -113,6 +113,7 @@
   gap: var(--sp-1);
   max-height: 240px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 0;
 }
 
@@ -634,7 +635,6 @@
   background: var(--bg-2);
   color: var(--fg-2);
   font-size: var(--fs-12);
-  overflow-wrap: anywhere;
 }
 
 .kn-draft-comment-text {
@@ -642,8 +642,6 @@
   font-size: var(--fs-12);
   color: var(--fg-1);
   white-space: pre-wrap;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
 }
 
 .kn-draft-proposal {
@@ -723,7 +721,6 @@
   color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
-  overflow-wrap: anywhere;
   user-select: all;
 }
 

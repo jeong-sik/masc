@@ -27,7 +27,8 @@
 }
 
 .hem-dialog:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--focus-ring), var(--shadow-3);
 }
 
@@ -83,6 +84,7 @@
 .hem-page-meta {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-fg-muted);
   flex: none;
 }
@@ -117,7 +119,8 @@
 }
 
 .hem-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
 

@@ -401,5 +401,6 @@
 
 .up-preview-ts {
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
 }

@@ -44,7 +44,7 @@ import {
   type ViewProvenance,
 } from '../core/observer'
 import { apiMutate } from '../core/transport'
-import { focusNavigationControl } from '../lib/keyboard'
+import { focusNavigationControl, isDismissEscape } from '../lib/keyboard'
 import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
@@ -814,7 +814,7 @@ export function TopBar(): ReactElement {
         <details ref=${addonShortcuts} className="ap-addon-menu" data-testid="addon-instance-menu"
           onKeyDown=${(event: ReactKeyboardEvent) => {
             if (event.code === 'KeyJ' || event.code === 'KeyK') event.stopPropagation()
-            if (event.key === 'Escape' && addonShortcuts.current?.open) {
+            if (isDismissEscape(event) && addonShortcuts.current?.open) {
               event.stopPropagation()
               closeShortcuts()
             }

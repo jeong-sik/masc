@@ -411,8 +411,8 @@ let editing invited latest s =
   | Cancelled -> false
 
 (** val review_turn :
-    bool -> bool -> bool -> script -> string option -> string option -> string
-    option **)
+    bool -> bool -> bool -> script -> string option -> string option ->
+    string option **)
 
 let review_turn invited latest live s stored shared =
   match stored with

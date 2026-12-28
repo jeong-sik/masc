@@ -73,16 +73,23 @@ let item covers : Archive.item -> Yojson.Safe.t = function
               "track", optional Song.public played.song ] @ cover)
 
 let lines t programme (channel : Config.channel) =
-  let* items, credits = read t (fun db now -> Archive.lines db ~channel:channel.id ~programme ~now) in
-  match items with
-  | [] -> Ok Reply.nothing_here
-  | _ :: _ ->
-    let covers = match t.notes, credits with
-      | None, _ | Some _, [] -> []
-      | Some shelf, _ :: _ ->
+  let read_lines () =
+    read t (fun db now -> Archive.lines db ~channel:channel.id ~programme ~now) in
+  let* items, credits = read_lines () in
+  let* items, covers = match t.notes, credits with
+    | None, _ | Some _, [] -> Ok (items, [])
+    | Some shelf, _ :: _ ->
+      let covers =
         match Song_page.covers shelf ~now:(t.now ()) ~path:Pictures.path credits with
         | Ok found -> found
         | Error why -> t.warn why; [] in
+      (* Cover lookup uses a different store. Recheck the archive after
+         that I/O so expired or withdrawn speech cannot reach the reply. *)
+      let+ current, current_credits = read_lines () in
+      current, (if current_credits = credits then covers else []) in
+  match items with
+  | [] -> Ok Reply.nothing_here
+  | _ :: _ ->
     Ok (Reply.json (`Assoc [ "channel", text channel.id; "items", `List (List.map (item covers) items) ]))
 
 let list_page t respond (asked : Server.asked) =

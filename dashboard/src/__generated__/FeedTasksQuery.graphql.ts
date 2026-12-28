@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5c8407bfd7c78b72c7d63840b02d6ce4>>
- * @relayHash 71f9314bf8e2ae1458113761d24cb30e
+ * @generated SignedSource<<c7b427a7587849f8be7dadb1ef4c3b6e>>
+ * @relayHash 9df5116bde8951c529a10a571d4c695e
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,9 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID cf2ef3f604143f65f8b902d1988dad038dce7335cc3de73e79ad3dc3900be19a
+// @relayRequestID 7a8a41b1cee8c3b4cad9c80465158d6c7ab5419a676cee61195585b23d710c32
 
 import { ConcreteRequest } from 'relay-runtime';
-export type TaskRejectionDelivery = "AWAITING_DELIVERY" | "DELIVERED" | "%future added value";
 export type FeedTasksQuery$variables = Record<PropertyKey, never>;
 export type FeedTasksQuery$data = {
   readonly tasks: {
@@ -24,6 +23,7 @@ export type FeedTasksQuery$data = {
       readonly lifecycle: {
         readonly __typename: "TaskAwaitingVerification";
         readonly assigneeName: string;
+        readonly verificationId: string;
       } | {
         readonly __typename: "TaskCancelled";
         readonly cancelledBy: string;
@@ -48,7 +48,7 @@ export type FeedTasksQuery$data = {
       readonly title: string;
       readonly unansweredRejection: {
         readonly committedAt: string;
-        readonly delivery: TaskRejectionDelivery;
+        readonly verificationId: string;
       } | null | undefined;
     }>;
   } | {
@@ -91,16 +91,24 @@ v3 = {
   "name": "lastTransitionAt",
   "storageKey": null
 },
-v4 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "assigneeName",
-    "storageKey": null
-  }
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "assigneeName",
+  "storageKey": null
+},
+v5 = [
+  (v4/*:: as any*/)
 ],
-v5 = {
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "verificationId",
+  "storageKey": null
+},
+v7 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -125,25 +133,28 @@ v5 = {
     },
     {
       "kind": "InlineFragment",
-      "selections": (v4/*:: as any*/),
+      "selections": (v5/*:: as any*/),
       "type": "TaskClaimed",
       "abstractKey": null
     },
     {
       "kind": "InlineFragment",
-      "selections": (v4/*:: as any*/),
+      "selections": (v5/*:: as any*/),
       "type": "TaskInProgress",
       "abstractKey": null
     },
     {
       "kind": "InlineFragment",
-      "selections": (v4/*:: as any*/),
+      "selections": [
+        (v4/*:: as any*/),
+        (v6/*:: as any*/)
+      ],
       "type": "TaskAwaitingVerification",
       "abstractKey": null
     },
     {
       "kind": "InlineFragment",
-      "selections": (v4/*:: as any*/),
+      "selections": (v5/*:: as any*/),
       "type": "TaskDone",
       "abstractKey": null
     },
@@ -164,7 +175,7 @@ v5 = {
   ],
   "storageKey": null
 },
-v6 = {
+v8 = {
   "alias": null,
   "args": null,
   "concreteType": "TaskUnansweredRejection",
@@ -172,24 +183,18 @@ v6 = {
   "name": "unansweredRejection",
   "plural": false,
   "selections": [
+    (v6/*:: as any*/),
     {
       "alias": null,
       "args": null,
       "kind": "ScalarField",
       "name": "committedAt",
       "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "delivery",
-      "storageKey": null
     }
   ],
   "storageKey": null
 },
-v7 = {
+v9 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -233,8 +238,8 @@ return {
                   (v1/*:: as any*/),
                   (v2/*:: as any*/),
                   (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  (v6/*:: as any*/)
+                  (v7/*:: as any*/),
+                  (v8/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -242,7 +247,7 @@ return {
             "type": "TasksSnapshot",
             "abstractKey": null
           },
-          (v7/*:: as any*/)
+          (v9/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -279,8 +284,8 @@ return {
                   (v1/*:: as any*/),
                   (v2/*:: as any*/),
                   (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  (v6/*:: as any*/),
+                  (v7/*:: as any*/),
+                  (v8/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -295,23 +300,23 @@ return {
             "type": "TasksSnapshot",
             "abstractKey": null
           },
-          (v7/*:: as any*/)
+          (v9/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "71f9314bf8e2ae1458113761d24cb30e",
-    "id": "cf2ef3f604143f65f8b902d1988dad038dce7335cc3de73e79ad3dc3900be19a",
+    "cacheID": "9df5116bde8951c529a10a571d4c695e",
+    "id": "7a8a41b1cee8c3b4cad9c80465158d6c7ab5419a676cee61195585b23d710c32",
     "metadata": {},
     "name": "FeedTasksQuery",
     "operationKind": "query",
-    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n            verificationId\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          verificationId\n          committedAt\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "3620c1104390778afb5504177e8588e8";
+(node as any).hash = "f8ba83eedcb2745edc7cf39c2a250c89";
 
 export default node;

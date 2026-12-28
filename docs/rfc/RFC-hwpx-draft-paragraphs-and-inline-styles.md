@@ -22,6 +22,15 @@
 2. 공백을 뺀 제목이 있으면 첫 문단을 건너뛴다. 블록 하나마다 현재 문단의 번호를 기록한다. 표라면 표 문단이 맞는지 확인하고 뒤의 빈 문단도 건너뛴다.
 3. 문단 구조나 개수가 예상과 다르면 변환을 거절한다. 음수나 표의 번호에 그림을 넣지 않는다. 입력 문서에 없는 대체 위치를 고르지 않는다.
 
+## 그림은 본문과 함께 움직인다
+
+문단이 맞아도 [기본값](https://github.com/edwardkim/rhwp/blob/v0.9.1/src/document_core/commands/object_ops/picture.rs#L1961-L1989)은 종이 기준 왼쪽 위다.
+`insert-picture`가 반환한 구역·문단이 요청과 맞는지 확인한다.
+응답의 그림 번호로 `set-picture`에서 `treatAsChar`를 켠다.
+이때 [그림 크기에 맞춰 줄을 다시 배치](https://github.com/edwardkim/rhwp/blob/v0.9.1/src/document_core/commands/object_ops/picture.rs#L538-L621)한다.
+각 그림마다 편집 호출이 한 번 더 든다. 번호가 없으면 저장을 거절한다.
+세 그림의 색을 다르게 지정하고 다시 렌더링한 쪽에서 위아래 순서와 겹침을 확인한다.
+
 ## 인라인은 마지막 저장 뒤에 적용한다
 
 다음 단계에서 본문과 셀에 공통으로 적용한다. 초안에서 쓰는 Markdown 파서가 강조와 웹 링크의 범위를 정한다.

@@ -431,6 +431,23 @@ let a_message_slack_does_not_give_opens_no_turn () =
   check (pair int int) "nothing is kept" (0, 0) (rig.kept ())
 ;;
 
+let the_profile_has_to_name_the_reactor () =
+  let wrong = ref true in
+  let profile_id requested = if !wrong then "U0MEMBER1" else requested in
+  Rig.with_rig ~profile_id @@ fun rig ->
+  let user_id = "U0ADMIN1" in
+  let event = reaction ~user_id () in
+  check string "another account on the same team cannot establish the reactor" "retryable"
+    (react ~read:(fun () -> fail "an unidentified reactor read the thread") rig event);
+  check (pair int int) "no attention or wake" (0, 0) (rig.kept ());
+  check (option string) "no borrowed name" None (rig.remembered user_id);
+  wrong := false;
+  check string "redelivery checks the corrected account immediately" "durable" (react rig event);
+  check int "one admitted turn" 1 !(rig.turns);
+  check (option string) "the reactor's own name" (Some (Rig.display_name user_id))
+    (rig.remembered user_id)
+;;
+
 let cases =
   [ test_case "asked in the message's thread" `Quick the_keeper_is_asked_in_the_message_s_thread
   ; test_case "joins the thread, from the log" `Quick
@@ -448,6 +465,7 @@ let cases =
   ; test_case "replacement while reading the reaction target" `Quick
       a_registration_change_during_the_read_drops_the_reaction
   ; test_case "only a person the Keeper answers" `Quick only_a_person_the_keeper_answers_opens_a_turn
+  ; test_case "the returned account must be the reactor" `Quick the_profile_has_to_name_the_reactor
   ; test_case "a guest" `Quick a_guest_s_reaction_is_not_taken
   ; test_case "a message Slack does not give" `Quick a_message_slack_does_not_give_opens_no_turn
   ]

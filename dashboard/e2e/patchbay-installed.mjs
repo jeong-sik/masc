@@ -154,6 +154,19 @@ async function directBoard(csrfToken) {
   }
   const full=post.getByText(label,{exact:true})
   const compact=list.getByTitle(label,{exact:true})
+  // The list supplies a temporary heading before the full post arrives.
+  // Only the loaded post carries its number. Measure it after that transition.
+  const confirmedPost=async (name,expected)=>{
+    begin(name+'-loading')
+    const reference=post.locator('.kn-board-reference code')
+    await reference.waitFor()
+    const id=await reference.getAttribute('title')
+    assert.ok(id)
+    if(expected!==undefined)assert.equal(id,expected)
+    begin(name+'-loaded')
+    passed(name+'-number-loaded')
+    return id
+  }
   assert.equal(calls.roster,0)
   if(phase==='preset'){
     begin('choose')
@@ -177,12 +190,12 @@ async function directBoard(csrfToken) {
     assert.equal(await compact.innerText(),personal)
     await list.getByText(title,{exact:true}).click()
     await post.getByText(title,{exact:true}).waitFor()
+    const id=await confirmedPost('saved')
     begin('detail-after-save')
     const detail=await layout(full,'detail-after-save')
     checkBox(detail)
     checkBox(row)
-    const id=await post.locator('.kn-board-reference code').getAttribute('title')
-    assert.ok(id)
+    assert.equal(await post.locator('.kn-board-reference code').getAttribute('title'),id)
     await post.getByRole('textbox').fill(note)
     await button(post,'댓글 등록').click()
     await post.getByText(note,{exact:true}).waitFor()
@@ -199,6 +212,7 @@ async function directBoard(csrfToken) {
     assert.deepEqual(current,original)
     receipt.directProof=current
     await list.getByText(title,{exact:true}).click()
+    await confirmedPost('restarted',original.postId)
     await post.getByText(note,{exact:true}).waitFor()
     const lookup=button(post,'내 Keeper 이름 확인')
     await lookup.waitFor()
@@ -223,15 +237,23 @@ async function directBoard(csrfToken) {
     await named.waitFor()
     assert.equal(await named.innerText(),second.keeperId)
     const otherRow=await layout(named,'second-row')
+    begin('verify-second-row')
     checkBox(otherRow)
+    begin('open-terminal-row')
+    assert.equal(await list.getByText(sent.title,{exact:true}).count(),1)
     await list.getByText(sent.title,{exact:true}).click()
+    await confirmedPost('terminal',sent.postId)
+    assert.equal(await post.getByRole('heading',{name:sent.title,exact:true}).count(),1)
+    begin('terminal-detail')
     const receiptBox=await layout(post.getByText(other,{exact:true}),'from-terminal')
+    begin('read-terminal-detail')
     assert.equal(await post.locator('.kn-board-reference code').getAttribute('title'),sent.postId)
     receipt.terminalLink={postId:sent.postId,recipient:second.engineName}
     checkBox(receiptBox)
     passed('same-saved-name-from-terminal')
     await button(page,'게시글 목록').click()
     await list.getByText(title,{exact:true}).click()
+    await confirmedPost('return',original.postId)
     await full.waitFor()
     assert.deepEqual(calls,{preview:0,direct:0,regular:0,replies:0,files:0,errors:0,limited:0,roster:1})
     passed('one-lookup-across-reopening')
@@ -568,6 +590,15 @@ try {
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage.startsWith('direct-')) {
+    receipt.failure.timeout = error?.name === 'TimeoutError'
+    receipt.failure.assertion = error?.name === 'AssertionError'
+    receipt.failure.type = error?.name === 'TypeError'
+    receipt.failure.reference = error?.name === 'ReferenceError'
+    receipt.failure.detail = await page.locator('.kn-board-reference code').count()
+    receipt.failure.badges = await page.locator('.kn-board-reader').count()
+    await capture('direct-at-failure')
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

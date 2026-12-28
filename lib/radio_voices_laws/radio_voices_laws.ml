@@ -103,5 +103,5 @@ let selected language profile numbers =
 
 (** val audible : bool -> bool -> bool **)
 
-let audible current measured =
-  (&&) current measured
+let audible =
+  (&&)

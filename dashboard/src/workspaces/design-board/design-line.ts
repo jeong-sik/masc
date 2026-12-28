@@ -5,7 +5,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
-import { readers, type Facet, type Piece, type Results, type Word } from './design-answers'
+import { readers, type ElementSources, type Facet, type Piece, type Results, type Word } from './design-answers'
 
 export interface MixAmendEntry {
   readonly name: string
@@ -36,6 +36,7 @@ export interface Readings {
   readonly picture: { readonly sha: string; readonly from?: number }
   readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
   readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
+  readonly element_sources: { readonly design: string; readonly draft: number; readonly mark: string }
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
   readonly mix_preview: MixFields
@@ -53,6 +54,9 @@ export interface Acts {
   readonly unpin: { readonly design: string; readonly id: number }
   readonly implementation: { readonly design: string; readonly draft: number; readonly previous?: string; readonly url: string }
   readonly unlink_implementation: { readonly design: string; readonly draft: number; readonly previous: string }
+  readonly set_element_sources: Readings['inspect'] & {
+    readonly mark: string; readonly revision: number; readonly next: ElementSources
+  }
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
   readonly mix_apply: MixFields

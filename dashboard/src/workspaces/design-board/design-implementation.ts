@@ -8,9 +8,9 @@ import type { Draft } from './design-answers'
 import type { Board } from './design-board'
 import { troubleIn } from './design-store'
 
-const MAX_LINK = 2048
+export const MAX_LINK = 2048
 
-function publicLink(value: string) {
+export function publicLink(value: string) {
   if (!isHttpUrl(value) || value.includes('\\')) return null
   const link = parseUrl(value)
   if (!link || link.username || link.password || !link.hostname || link.href.length > MAX_LINK) return null

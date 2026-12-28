@@ -23,6 +23,9 @@ let tables = [
   "CREATE TABLE IF NOT EXISTS draft_links (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, draft INTEGER NOT NULL, \
    url TEXT, at REAL NOT NULL) STRICT";
   "CREATE INDEX IF NOT EXISTS draft_links_of ON draft_links(design, draft, seq)";
+  "CREATE TABLE IF NOT EXISTS element_sources (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, draft INTEGER NOT NULL, \
+   mark TEXT NOT NULL, view_url TEXT, behavior_url TEXT, at REAL NOT NULL) STRICT";
+  "CREATE INDEX IF NOT EXISTS element_sources_of ON element_sources(design, draft, mark, seq)";
   "CREATE TABLE IF NOT EXISTS drawings (seq INTEGER PRIMARY KEY, what TEXT NOT NULL, made_by TEXT NOT NULL, \
    drawn TEXT NOT NULL, at REAL NOT NULL, UNIQUE (what, made_by)) STRICT";
   "CREATE TABLE IF NOT EXISTS rounds (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \

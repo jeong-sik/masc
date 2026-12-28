@@ -182,17 +182,17 @@ let place ~facts ~x ~y =
     Shape.(closed (let+ mark = may "mark" text and+ say = need "say" any_text in mark, say))
 
 (* Only the measured boxes, never a draft's source, style rules or arbitrary attributes. *)
-let inspection : Yojson.Safe.t Shape.t = Shape.(
+let inspection : (string list * Yojson.Safe.t) Shape.t = Shape.(
     let length = checked (fun value -> if value >= 0. then Ok value else Error "must not be negative") number in
     let font = closed (
         let+ _ = need "family" text and+ _ = need "size" length and+ _ = need "weight" length
         and+ _ = may "style" text and+ _ = may "ink" text in ()) in
     let measured = closed (
-        let+ _ = need "mark" text and+ _ = need "tag" text and+ _ = need "label" any_text
+        let+ mark = need "mark" text and+ _ = need "tag" text and+ _ = need "label" any_text
         and+ _ = may "part" text and+ _ = need "x" number and+ _ = need "y" number
         and+ _ = need "width" length and+ _ = need "height" length
-        and+ _ = may "fill" text and+ _ = may "font" font in ()) in
-    closed (let+ _, sent = as_sent (need "path" (many measured)) in `Assoc sent))
+        and+ _ = may "fill" text and+ _ = may "font" font in mark) in
+    closed (let+ marks, sent = as_sent (need "path" (many measured)) in marks, `Assoc sent))
 
 let inspect ~facts ~x ~y =
   question Reading "inspect" [ "facts", string facts; "x", `Int x; "y", `Int y ] inspection

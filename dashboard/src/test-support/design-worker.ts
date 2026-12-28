@@ -1,4 +1,5 @@
-import type { Answer, Card, Draft, Facet, Piece, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Card, Draft, ElementSources, Facet, Piece, Pin, Release, Round, Shot, SourceSnapshot } from '../workspaces/design-board/design-answers'
+import { isRecord } from '../lib/type-guards'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -99,6 +100,8 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   pinTarget?: (shot: Shot, x: number, y: number) => Pick<Pin, 'mark' | 'on'>
 }) {
   const calls: Readonly<Record<string, unknown>>[] = []
+  const sources = new Map<string, SourceSnapshot>()
+  let revision = 0
   const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
   /** What the host kept and the worker has not read yet. */
   const kept = new Map<string, readonly Submission[]>()
@@ -155,6 +158,26 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
         if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
         return { path: [] }
+      }
+      case 'element_sources':
+      case 'set_element_sources': {
+        const key = JSON.stringify([action.design, action.draft, action.mark])
+        const previous: SourceSnapshot = sources.get(key) ?? { revision: 0 }
+        if (action.kind === 'element_sources') return previous
+        const links = (value: unknown): ElementSources => {
+          if (!isRecord(value)) throw new Refused('코드 주소가 없습니다.')
+          const { view, behavior } = value
+          if ((view !== undefined && typeof view !== 'string') || (behavior !== undefined && typeof behavior !== 'string')) {
+            throw new Refused('주소를 읽을 수 없습니다.')
+          }
+          return { view, behavior }
+        }
+        const next = links(action.next)
+        if (next.view === previous.view && next.behavior === previous.behavior) return previous
+        if (action.revision !== previous.revision) throw new Refused('구현 링크가 바뀌었습니다.')
+        const saved = { ...next, revision: ++revision }
+        sources.set(key, saved)
+        return saved
       }
       case 'pin': {
         const one = designOf(action.design)

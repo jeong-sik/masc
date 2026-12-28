@@ -1104,9 +1104,10 @@ let guest_route review preparing submit =
 let guest_options invited aside mixer share note submit =
   (&&)
     ((&&) ((||) invited (negb ((||) ((||) aside share) note)))
-      ((||) (negb aside) mixer)) ((||) (negb note) submit)
+      ((||) (negb aside) mixer))
+    ((||) (negb note) submit)
 
 (** val shared_reply : bool -> bool -> bool **)
 
-let shared_reply preparing share =
-  (&&) preparing share
+let shared_reply =
+  (&&)

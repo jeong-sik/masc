@@ -66,10 +66,9 @@ let recording_in ~now ~keep row (kept : Piece.kept) =
     let whole = Aired.in_full ~finished:(turn.pc_status = Radio_panel_laws.Finished)
         ~seconds:planned ~started ~ended in
     let recent = Instant.parts started >= Piece.oldest ~now in
-    let recorded = turn.pc_sort = Radio_panel_laws.Voice && turn.pc_recorded &&
-                   turn.pc_order > 0 && Result.is_ok (Text.sha256 turn.pc_id) in
-    let named = Result.is_ok (Text.sha256 programme) in
-    let replay = Laws.replayable whole recent recorded named (not (Json.is_blank words)) news in
+    let recorded = turn.pc_sort = Radio_panel_laws.Voice && turn.pc_recorded && turn.pc_order > 0 in
+    let scheduled = Option.is_some turn.pc_programme in
+    let replay = Laws.replayable whole recent recorded scheduled (not (Json.is_blank words)) news in
     if keep replay turn then
       let take =
         { segment = turn.pc_id; channel = turn.pc_channel; programme; position = turn.pc_order;
@@ -86,7 +85,12 @@ let speech ~now ~keep row =
   | None -> Ok None
   | Some kept -> recording_in ~now ~keep row kept
 
-let unchanged replay _ = replay
+(* A public URL requires two routable ids. The introduction on a
+   song page has no such URL and is identified by the station's
+   explicit link from the song to the spoken piece. *)
+let addressable replay (turn : Radio_panel_laws.piece) =
+  replay && Result.is_ok (Text.sha256 turn.pc_id) &&
+  Option.fold ~none:false ~some:(fun key -> Result.is_ok (Text.sha256 key)) turn.pc_programme
 
 let one db ~now ~keep from args =
   let* rows = Database.rows db ("SELECT " ^ columns ^ " FROM " ^ from) args (speech ~now ~keep) in
@@ -94,7 +98,7 @@ let one db ~now ~keep from args =
 
 let recording db ~now segment =
   let* _ = Instant.exact "replay" now in
-  one db ~now ~keep:unchanged "segments s WHERE s.id=?" [ Db.text segment ]
+  one db ~now ~keep:addressable "segments s WHERE s.id=?" [ Db.text segment ]
 
 let introduction db ~now (song : Cards.airing) =
   let keep replay (turn : Radio_panel_laws.piece) =
@@ -127,7 +131,7 @@ let programmes db ~now ~channel =
   let* _ = Instant.exact "replay list" now in
   Database.snapshot db (fun db ->
     let read row =
-      let+ take = speech ~now ~keep:unchanged row in
+      let+ take = speech ~now ~keep:addressable row in
       Option.map (fun t -> t.programme, t.position, t.started, t.seconds) take in
     let* heard = Database.rows db
         ("SELECT " ^ columns ^ " FROM segments s \
@@ -163,7 +167,7 @@ let item ~now row =
       let+ credit, song = History.read_track row width in
       Some (Laws.Music { piece; at; credit; song })
     | Radio_panel_laws.Voice, Some _ ->
-      let+ heard = recording_in ~now ~keep:unchanged row piece in
+      let+ heard = recording_in ~now ~keep:addressable row piece in
       Option.map (fun take -> Laws.Speech take) heard
     | (Radio_panel_laws.Track | Voice), None | Spot, _ -> Ok None
 
@@ -184,3 +188,13 @@ let lines db ~now ~channel ~programme =
       | [] -> Ok []
       | _ :: _ -> Cards.airings db songs in
     items, covers)
+
+(* A read can spend time behind other requests or in the cover
+   store. Apply the very same horizon again to the response. *)
+let retained ~now items =
+  let* _ = Instant.exact "replay response" now in
+  let oldest = Piece.oldest ~now in
+  let keep : item -> bool = function
+    | Laws.Speech take -> Instant.parts take.started >= oldest
+    | Laws.Music marker -> Instant.parts marker.at >= oldest in
+  Ok (Laws.episode (List.filter keep items))

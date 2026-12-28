@@ -73,8 +73,9 @@ let item covers : Archive.item -> Yojson.Safe.t = function
               "track", optional Song.public played.song ] @ cover)
 
 let lines t programme (channel : Config.channel) =
+  let first = t.now () in
   let read_lines () =
-    read t (fun db now -> Archive.lines db ~channel:channel.id ~programme ~now) in
+    read t (fun db now -> Archive.lines db ~channel:channel.id ~programme ~now:(Float.max first now)) in
   let* items, credits = read_lines () in
   let* items, covers = match t.notes, credits with
     | None, _ | Some _, [] -> Ok (items, [])
@@ -87,6 +88,7 @@ let lines t programme (channel : Config.channel) =
          that I/O so expired or withdrawn speech cannot reach the reply. *)
       let+ current, current_credits = read_lines () in
       current, (if current_credits = credits then covers else []) in
+  let* items = Archive.retained ~now:(Float.max first (t.now ())) items in
   match items with
   | [] -> Ok Reply.nothing_here
   | _ :: _ ->

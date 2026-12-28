@@ -45,6 +45,10 @@ val lines :
 (** Retain the markers for songs that separated spoken turns. Read
     the cover identities from that same station snapshot. *)
 
+val retained : now:float -> item list -> (item list, string) result
+(** Drop expired speech and music markers at response time. An
+    episode without any retained speech becomes empty. *)
+
 val recording : t -> now:float -> string -> (take option, string) result
 (** Repeat this check after accessing the voice file. The caller must
     separately check the current channel configuration. *)

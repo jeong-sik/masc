@@ -923,8 +923,9 @@ let ok ~tool_name ~start_time data =
   Tool_result.make_ok ~tool_name ~start_time ~data ()
 ;;
 
-let workflow_error ~tool_name ~start_time message =
+let workflow_error ?effect_disposition ~tool_name ~start_time message =
   Tool_result.make_err
+    ?effect_disposition
     ~tool_name
     ~class_:Tool_result.Workflow_rejection
     ~start_time
@@ -951,14 +952,15 @@ let refused_before_effect ~tool_name ~start_time ~class_ message =
     message
 ;;
 
-let refusal_result ~tool_name ~start_time = function
-  | Refusal message -> workflow_error ~tool_name ~start_time message
+let refusal_result ?effect_disposition ~tool_name ~start_time = function
+  | Refusal message -> workflow_error ?effect_disposition ~tool_name ~start_time message
   | Policy_refusal message ->
     refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Policy_rejection message
   | Authorization_unread message ->
     refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
   | Typed_refusal { kind; message; facts } ->
     Tool_result.make_err
+      ?effect_disposition
       ~tool_name
       ~class_:Tool_result.Workflow_rejection
       ~start_time
@@ -2026,6 +2028,11 @@ let note_submission args =
    argument contract while the store owns identity and ordering. The author is
    the caller by the same rule as [scheduled_by] on create. *)
 let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
+  (* Only refusals that precede the append can retire the first send.
+     A storage failure may follow a write, even on an HTTP error response. *)
+  let reject =
+    refusal_result ~effect_disposition:Tool_result.Proven_pre_effect ~tool_name ~start_time
+  in
   match
     let* schedule_id = plain (required_string args "schedule_id") in
     let* body = plain (required_string args "body") in
@@ -2040,16 +2047,14 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
     if String.equal body stored then Ok (schedule_id, body, author, submission_id)
     else Error (Refusal "schedule note body contains characters that cannot be recorded unchanged")
   with
-  | Error refusal -> refusal_result ~tool_name ~start_time refusal
+  | Error refusal -> reject refusal
   | Ok (schedule_id, body, author, submission_id) ->
     (match Schedule_store.read_state_result ctx.config with
      | Error err -> schedule_read_runtime_error ~tool_name ~start_time err
      | Ok state ->
        (match Schedule_store.find_schedule state ~schedule_id with
         | None ->
-          refusal_result
-            ~tool_name
-            ~start_time
+          reject
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some stored ->
           (match
@@ -2063,7 +2068,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
              in
              check_note_target args stored
            with
-           | Error refusal -> refusal_result ~tool_name ~start_time refusal
+           | Error refusal -> reject refusal
            | Ok () ->
              let author_id = author.Schedule_domain.id in
              let author_kind = author.kind in
@@ -2102,11 +2107,9 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                            ~allow_unregistered_for_admin:false
                            concurrent
                        with
-                       | Error refusal -> refusal_result ~tool_name ~start_time refusal
+                       | Error refusal -> reject refusal
                        | Ok () ->
-                         refusal_result
-                           ~tool_name
-                           ~start_time
+                         reject
                            (Refusal
                               (Printf.sprintf
                                  "schedule %s was not in the ledger when this call looked \
@@ -2114,12 +2117,10 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                                   the call again."
                                  schedule_id)))
                     | None ->
-                      refusal_result
-                        ~tool_name
-                        ~start_time
+                      reject
                         (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)))
               | Error (Schedule_store.Stale_instance _) ->
-                refusal_result ~tool_name ~start_time note_target_changed
+                reject note_target_changed
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
@@ -2136,8 +2137,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                    | Schedule_store.Running_attempt_superseded _) as err) ->
                 workflow_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
               | Ok Schedule_store.Note_submission_conflict ->
-                workflow_error ~tool_name ~start_time
-                  "submission_id already belongs to a different schedule or note body"
+                reject (Refusal "submission_id already belongs to a different schedule or note body")
               | Ok (Schedule_store.Recorded_note (note, note_count)) ->
                 ok ~tool_name ~start_time
                   (`Assoc

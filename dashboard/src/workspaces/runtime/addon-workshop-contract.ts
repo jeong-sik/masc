@@ -19,6 +19,9 @@ const bounded = (x: unknown) => isRecord(x) && x.type === 'string' && x.minLengt
 
 export const briefSchema = 'masc.lane.workshop.brief.v1'
 export const followKind = 'workshop_followup_v1'
+export const replanKind = 'workshop_replan_v1'
+export const replanScope = 'external_review_planning'
+export const replanSchema = 'masc.lane.workshop.replan.v1'
 export const operations = ['revise', 'resume', 'reopen', 'show_plans', 'stop'] as const
 export type Operation = typeof operations[number]
 export function offersBrief(raw: unknown) {
@@ -35,6 +38,17 @@ export function offersControls(raw: unknown, scope: string) {
     && bounded(fields.run) && bounded(fields.note) && isRecord(fields.expected_seq)
     && fields.expected_seq.type === 'integer' && fields.expected_seq.minimum === 1
     && options(fields.confirm, ['decline', 'confirm_action', scope])
+}
+
+/** A separate variant keeps older follow-up forms usable and prevents
+ * production consent from ever doubling as permission to send feedback. */
+export function replanLimit(raw: unknown): number | undefined {
+  const f = object(raw, ['kind', 'run', 'expected_seq', 'confirm', 'note'])
+  if (!f || !fixed(f.kind, replanKind) || !bounded(f.run) || !isRecord(f.note)
+    || !bounded(f.note) || !count(f.note.maxLength) || !isRecord(f.expected_seq)
+    || f.expected_seq.type !== 'integer' || f.expected_seq.minimum !== 1
+    || !options(f.confirm, ['decline', replanScope])) return
+  return f.note.maxLength
 }
 
 export interface Brief {
@@ -144,6 +158,7 @@ export interface Controls {
   sequence: number
   operations: Operation[]
   canCompare?: boolean
+  replanRevision?: string
   noteLimit: number
   inConversation: boolean
 }

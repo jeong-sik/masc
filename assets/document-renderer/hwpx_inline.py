@@ -43,7 +43,7 @@ def parse_run(value: object, links: tuple[Link, ...]) -> Run:
     raise ValueError("invalid HWPX text run")
 
 
-def prepare(scaffold: dict[str, object]) -> tuple[dict[str, object], tuple[Target, ...]]:
+def prepare(scaffold: dict[str, object]) -> tuple[dict[str, object], tuple[str, ...], tuple[Target, ...]]:
     """Give rhwp plain text derived from the runs, with no second text source."""
     targets: list[Target] = []
 
@@ -59,24 +59,32 @@ def prepare(scaffold: dict[str, object]) -> tuple[dict[str, object], tuple[Targe
         targets.append(Target(index, cell, runs))
         return "".join(run.text for run in runs)
 
+    title = scaffold.get("title", "")
+    # XML 1.0 Char. Reject invalid controls before trimming: Python treats
+    # some of them as whitespace while the editor leaves them in the title.
+    if not isinstance(title, str) or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", title):
+        raise ValueError("invalid HWPX title")
     raw = scaffold.get("blocks")
     if not isinstance(raw, list) or not raw:
         raise ValueError("missing HWPX blocks")
     blocks: list[dict[str, object]] = []
+    kinds: list[str] = []
     for index, block in enumerate(raw):
         match block:
             case {"type": "table", "rows": list(rows)}:
+                kinds.append("table")
                 cells: list[list[str]] = []
                 for r, row in enumerate(rows):
                     if not isinstance(row, list):
                         raise ValueError("invalid HWPX table row")
                     cells.append([text(item, index, (r, c)) for c, item in enumerate(row)])
                 blocks.append({**block, "rows": cells})
-            case {"type": "heading" | "paragraph", "text": value}:
+            case {"type": ("heading" | "paragraph") as kind, "text": value}:
+                kinds.append(kind)
                 blocks.append({**block, "text": text(value, index)})
             case _:
                 raise ValueError("invalid HWPX draft block")
-    return {**scaffold, "blocks": blocks}, tuple(targets)
+    return {**scaffold, "title": title.strip(), "blocks": blocks}, tuple(kinds), tuple(targets)
 
 
 def children(parent: xml.Element, name: str) -> list[xml.Element]:

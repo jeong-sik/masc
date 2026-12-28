@@ -492,7 +492,7 @@ def build_ods_from_tables(tables: list[dict], ods_path: str) -> None:
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
-def hwpx_block_positions(hwpx_path: str, title: str, kinds: tuple[str, ...]) -> tuple[int, ...]:
+def hwpx_block_positions(hwpx_path: str, has_title: bool, kinds: tuple[str, ...]) -> tuple[int, ...]:
     """Map scaffold blocks to section paragraphs before editing the document."""
     try:
         with zipfile.ZipFile(hwpx_path, "r") as zf:
@@ -503,7 +503,7 @@ def hwpx_block_positions(hwpx_path: str, title: str, kinds: tuple[str, ...]) -> 
 
     # rhwp scaffold trims the title and emits a separate empty paragraph
     # after each table. Paragraphs in a table cell are not section positions.
-    cursor = int(bool(title.strip()))
+    cursor = int(has_title)
     positions: list[int] = []
     for kind in kinds:
         if cursor >= len(paragraphs):
@@ -648,19 +648,17 @@ def handle_export(fmt: str, payload: bytes) -> None:
             pictures = spec.get("pictures", []) if isinstance(spec, dict) else []
             if not isinstance(scaffold, dict):
                 fail_refusal("corrupt", "hwpx.json missing scaffold object")
-            title = scaffold.get("title", "")
-            if not isinstance(title, str) or not isinstance(pictures, list):
-                fail_refusal("corrupt", "invalid title or pictures in hwpx.json")
+            if not isinstance(pictures, list):
+                fail_refusal("corrupt", "invalid pictures in hwpx.json")
             try:
-                scaffold, targets = hwpx_inline.prepare(scaffold)
+                scaffold, kinds, targets = hwpx_inline.prepare(scaffold)
             except ValueError as exc:
                 fail_refusal("corrupt", str(exc))
             scaffold_path = os.path.join(workdir, "scaffold.json")
             with open(scaffold_path, "w", encoding="utf-8") as fh:
                 json.dump(scaffold, fh, ensure_ascii=False)
             run_cmd(["rhwp", "scaffold", scaffold_path, "-o", out_path, "--json"], cwd=workdir)
-            kinds = tuple(block["type"] for block in scaffold["blocks"])
-            positions = hwpx_block_positions(out_path, title, kinds)
+            positions = hwpx_block_positions(out_path, bool(scaffold["title"]), kinds)
             # Alternate two files so each picture doesn't leave a full copy
             # of the document on the renderer's tmpfs.
             inserted = os.path.join(workdir, "inserted.hwpx")

@@ -95,7 +95,7 @@ class WorkerTests(unittest.TestCase):
     def test_images_count_top_level_paragraphs_including_table_separators(self) -> None:
         path = self.hwpx("제목", "표 앞", "table", "", "table", "", "같음", "같음")
         blocks = ("paragraph", "table", "table", "paragraph", "paragraph")
-        positions = WORKER["hwpx_block_positions"](path, "제목", blocks)
+        positions = WORKER["hwpx_block_positions"](path, True, blocks)
         self.assertEqual(positions, (1, 2, 4, 6, 7))
         self.assertEqual(WORKER["hwpx_picture_position"](positions, blocks, 4), 7)
         for block in (True, -1, 2, 5):
@@ -105,10 +105,18 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(failure.exception.code, 2)
 
     def test_whitespace_title_has_no_paragraph(self) -> None:
+        spec = {"title": "　", "blocks": [
+            {"type": "paragraph", "text": ""}, {"type": "heading", "text": "뒤", "level": 1},
+        ]}
+        scaffold, kinds, _ = INLINE["prepare"](spec)
+        self.assertEqual(scaffold["title"], "")
         positions = WORKER["hwpx_block_positions"](
-            self.hwpx("", "뒤"), "　", ("paragraph", "heading")
+            self.hwpx("", "뒤"), bool(scaffold["title"]), kinds
         )
         self.assertEqual(positions, (0, 1))
+        for invalid in ({}, {"blocks": [{}]}, {**spec, "title": "\x1c"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                INLINE["prepare"](invalid)
 
     def test_picture_control_must_match_the_requested_paragraph(self) -> None:
         control = WORKER["hwpx_picture_control"]
@@ -128,7 +136,7 @@ class WorkerTests(unittest.TestCase):
         for content in (("table", "글"), ("table", "글", ""), ("글", "", "글"), ("table", "", "글", "추가")):
             with self.subTest(content=content), self.assertRaises(SystemExit) as failure:
                 with contextlib.redirect_stderr(io.StringIO()):
-                    WORKER["hwpx_block_positions"](self.hwpx(*content), "", ("table", "paragraph"))
+                    WORKER["hwpx_block_positions"](self.hwpx(*content), False, ("table", "paragraph"))
             self.assertEqual(failure.exception.code, 2)
 
     def test_a_cell_cannot_break_its_table(self) -> None:
@@ -172,7 +180,8 @@ class WorkerTests(unittest.TestCase):
         formatted = {"runs": [bold("한글\t1\u2007234\n"), italic("큰"), italic("길")], "links": [url]}
         row = ["원문", {"runs": [bold("같음")], "links": []}]
         spec = {"blocks": [{"type": "paragraph", "text": formatted}, {"type": "table", "rows": [row]}]}
-        plain, targets = INLINE["prepare"](spec)
+        plain, kinds, targets = INLINE["prepare"](spec)
+        self.assertEqual(kinds, ("paragraph", "table"))
         self.assertEqual(plain["blocks"], [
             {"type": "paragraph", "text": "한글\t1\u2007234\n큰길"},
             {"type": "table", "rows": [["원문", "같음"]]},

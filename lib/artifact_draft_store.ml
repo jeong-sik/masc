@@ -1548,15 +1548,9 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            step scaffold_rev count pictures_rev rest)
     in
     let* scaffold_blocks, pictures = step [] 0 [] blocks in
-    let title_fields =
-      let trimmed = String.trim title in
-      if String.equal trimmed "" then [] else [ "title", `String trimmed ]
-    in
     let scaffold_json =
       `Assoc
-        (("version", `String "1")
-         :: title_fields
-         @ [ "blocks", `List scaffold_blocks ])
+        [ "version", `String "1"; "title", `String title; "blocks", `List scaffold_blocks ]
     in
     let spec_json =
       `Assoc [ "scaffold", scaffold_json; "pictures", `List pictures ]

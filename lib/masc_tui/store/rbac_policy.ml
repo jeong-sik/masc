@@ -184,6 +184,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_task_create _
   | Cmd.Post_task_transition _
   | Cmd.Post_board_create _
+  | Cmd.Post_board_direct _
   | Cmd.Post_board_comment _
   | Cmd.Post_board_author _
   | Cmd.Post_board_vote _

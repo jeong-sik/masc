@@ -119,6 +119,47 @@ async function checkPersonalBar(page, personal, size, capture) {
   await remove.waitFor()
 }
 
+async function checkPersonalCreation({ page, size, visit, capture }) {
+  await visit(ROUTE.keepers + '?scope=personal', '[data-testid=ma-create-keeper-btn]')
+  const open = page.getByTestId('ma-create-keeper-btn')
+  const modal = page.getByTestId('ma-create-keeper-modal')
+  const onDemand = modal.getByRole('radio', { name: '부를 때만' })
+  const autonomous = modal.getByRole('radio', { name: '스스로 시작' })
+  const path = '**/api/v1/auth/keepers'
+  const attempted = []
+  const refuse = route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    attempted.push(route.request().postDataJSON())
+    return route.fulfill({ status: 409, json: { error: 'A different definition exists' } })
+  }
+  await page.route(path, refuse)
+  try {
+    await open.click()
+    await modal.getByLabel('개인 Keeper 이름').fill('heron')
+    assert(await onDemand.isChecked())
+    await onDemand.press('ArrowRight')
+    assert(await autonomous.isChecked())
+    assert(await autonomous.evaluate(node => node === document.activeElement))
+    await modal.getByLabel('개별 지시문').fill('일지를 정리합니다.')
+    assert(await modal.locator('.kp-create-fields').evaluate(box => box.scrollWidth <= box.clientWidth))
+    await capture(page, size + '-personal-activation')
+    await modal.getByTestId('ma-create-keeper-submit').press('Enter')
+    await modal.getByTestId('ma-create-keeper-error').waitFor()
+    assert.deepEqual(attempted, [{
+      keeper_id: 'heron', activation_mode: 'autonomous', instructions: '일지를 정리합니다.',
+    }])
+    assert(await autonomous.isChecked())
+    await page.keyboard.press('Escape')
+    await modal.waitFor({ state: 'detached' })
+    await open.click()
+    assert(await onDemand.isChecked(), 'A new form must not inherit automatic turns')
+    await page.keyboard.press('Escape')
+    await modal.waitFor({ state: 'detached' })
+  } finally {
+    await page.unroute(path, refuse)
+  }
+}
+
 export async function checkConversations({ page, mobile, size, visit, choose, capture }) {
   // An explicit picture starts at the Keeper the user opened, even while
   // the server sends the same transcript and the dashboard stays unchanged.
@@ -280,6 +321,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   await inspectCheckpointCleanup(page, mobile, () => capture(page, size + '-checkpoint'))
   await kept()
 
+  await checkPersonalCreation({ page, size, visit, capture })
   // A personal Keeper with the same name uses a separate set of records.
   await visit(address + '?scope=personal', '[data-testid=ma-turn-failed]')
   const personal = page.getByTestId('ma-keeper-chat')

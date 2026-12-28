@@ -1,0 +1,28 @@
+type action = [
+  | First <json name="PUBLISH">
+  | Check <json name="RECOVER">
+] <ocaml repr="classic">
+
+type client = {
+  client_tag <json name="clientTag"> : string nullable;
+}
+
+type submission = {
+  id : string;
+  mode : action;
+  targets : string list;
+}
+
+type mutation_input = {
+  id : string;
+  sent <json name="submission"> : submission;
+  device : client nullable;
+}
+
+type receipt = {
+  posted : bool;
+}
+
+type mutation_root = {
+  send : receipt;
+}

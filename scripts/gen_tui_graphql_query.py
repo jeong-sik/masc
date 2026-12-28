@@ -27,8 +27,9 @@ A record [mutation_root] with exactly one field declares a mutation. The record
 [confirm_goal <json name="confirmGoal">] the document is
 [mutation Tui<Name>Mutation($input: ConfirmGoalInput!)
 { confirmGoal(input: $input) { ... } }]. The members of the input object follow
-the rules of query variables below, and [post_body] takes each as a labelled
-argument and returns the JSON body of [POST /graphql]. [<name>_mutation_root]
+the rules of query variables below. Mutations can also nest ATD records of
+those fields. [post_body] takes a typed record for each nested argument and
+returns the JSON body of [POST /graphql]. [<name>_mutation_root]
 and [<name>_mutation_input] declare one more mutation in the file. A file with
 a mutation needs no [query_root].
 
@@ -643,7 +644,28 @@ def parse_variables(
             f"{atd_path}: '{variables_type}' are the arguments of one root field, "
             f"but '{root_type}' has {len(root.fields)}"
         )
+    check_input_fields(defs, target, record, ())
+    return record.fields
+
+
+def check_input_fields(
+    defs: dict[str, RecordDef | SumDef],
+    target: Target,
+    record: RecordDef,
+    parents: tuple[str, ...],
+) -> None:
+    atd_path = target.atd
+    variables_type = record.name
+    if variables_type in parents:
+        path = " -> ".join((*parents, variables_type))
+        raise ValueError(f"{atd_path}: recursive input record: {path}")
+    if not record.fields or record.fragment:
+        raise ValueError(f"{atd_path}: expected a nonempty input record '{variables_type}'")
     for field in record.fields:
+        if field.args or field.wire_name == SPREAD:
+            raise ValueError(
+                f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a selection, not an input"
+            )
         if field.is_list and field.optional:
             raise ValueError(
                 f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a nullable list; "
@@ -654,7 +676,10 @@ def parse_variables(
                 f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a list of "
                 f"'{field.base_type}'; only 'string list' is supported"
             )
-        if (
+        nested = defs.get(field.base_type)
+        if target.kind is Kind.MUTATION and isinstance(nested, RecordDef):
+            check_input_fields(defs, target, nested, (*parents, variables_type))
+        elif (
             field.base_type not in VARIABLE_SCALARS
             and enum_variable(defs, field) is None
         ):
@@ -663,7 +688,6 @@ def parse_variables(
                 f"'{field.base_type}'; expected one of {sorted(VARIABLE_SCALARS)} "
                 "or an ATD enum of plain constructors"
             )
-    return record.fields
 
 
 def request_declarations(
@@ -677,7 +701,7 @@ def request_declarations(
         return result, ""
     labels: list[str] = []
     for v in variables:
-        if enum_variable(defs, v) is not None:
+        if isinstance(defs.get(v.base_type), RecordDef) or enum_variable(defs, v) is not None:
             base = f"{types_module}.{v.base_type}"
         elif v.is_list:
             base = f"{v.base_type} list"
@@ -689,9 +713,41 @@ def request_declarations(
     return " -> ".join([*labels, result]), f" {params}"
 
 
+def record_entry(
+    variable: Field,
+    record: RecordDef,
+    defs: dict[str, RecordDef | SumDef],
+    types_module: str,
+    *,
+    filter_none: bool,
+) -> str:
+    """Scope the record's labels to this pair, even if the parent uses them too."""
+    names = "; ".join(field.ocaml_name for field in record.fields)
+    pattern = f"({{ {types_module}.{names} }} : {types_module}.{record.name})"
+    nested = variables_object(record.fields, defs, types_module).strip()
+    nested = nested.replace("\n", "\n        ")
+    wire = ocaml_string_literal(variable.wire_name)
+    pair = f"({wire},\n              {nested})"
+    if variable.optional:
+        return (
+            f"          Option.map\n"
+            f"            (fun {pattern} ->\n"
+            f"              {pair})\n"
+            f"            {variable.ocaml_name};"
+        )
+    wrap = "Some " if filter_none else ""
+    return (
+        f"          {wrap}(let {pattern} = {variable.ocaml_name} in\n"
+        f"            {pair});"
+    )
+
+
 def variable_entry(
     variable: Field, defs: dict[str, RecordDef | SumDef], types_module: str
 ) -> str:
+    nested = defs.get(variable.base_type)
+    if isinstance(nested, RecordDef):
+        return record_entry(variable, nested, defs, types_module, filter_none=False)
     wire = ocaml_string_literal(variable.wire_name)
     enum = enum_variable(defs, variable)
     if enum is None and variable.is_list:
@@ -718,6 +774,9 @@ def variable_entry(
 def optional_aware_variable_entry(
     variable: Field, defs: dict[str, RecordDef | SumDef], types_module: str
 ) -> str:
+    nested = defs.get(variable.base_type)
+    if isinstance(nested, RecordDef):
+        return record_entry(variable, nested, defs, types_module, filter_none=True)
     wire = ocaml_string_literal(variable.wire_name)
     enum = enum_variable(defs, variable)
     if variable.optional:

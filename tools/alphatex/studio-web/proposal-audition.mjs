@@ -1,55 +1,32 @@
-import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
+import { scoreBarIndex } from './score-bar-index.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
 import { performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { plainly } from './note-midi.mjs'
 
 export function selectionBar(song, tick, horizon) {
-  if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isFinite(tick))
-    return null
-  const at = Math.max(0, Math.min(horizon - 1, Math.floor(tick)))
-  // Guitar Pro's playback sequence includes pickups and repeated score bars.
-  const occurrence = song.bars?.findLast(bar => bar.tick <= at && at < bar.end)
-  if (occurrence)
-    return { startTick: occurrence.tick, endTick: occurrence.end, bar: occurrence.index + 1 }
-  const segments = meterSegments(song.meters)
-  // A legal SMF time signature can put a bar line between addressable ticks.
-  // In that case the existing song still plays, but this range cannot be sent.
-  try {
-    const { start, end } = barSpan(at, segments, song.ppq)
-    return { startTick: start, endTick: end, bar: barAt(at, segments, song.ppq).bar }
-  } catch { return null }
+  return scoreBarIndex(song, horizon)?.byTick(tick)?.measure ?? null
+}
+
+function selectedRange(first, last) {
+  if (!first?.measure || !last?.measure || first.section !== last.section) return null
+  return { startTick: first.measure.startTick, endTick: last.measure.endTick,
+    firstBar: first.measure.bar, lastBar: last.measure.bar }
 }
 
 export function selectionSpan(song, anchorTick, focusTick, horizon) {
-  const first = selectionBar(song, Math.min(anchorTick, focusTick), horizon)
-  const last = selectionBar(song, Math.max(anchorTick, focusTick), horizon)
-  if (!first || !last) return null
-  return { startTick: first.startTick, endTick: last.endTick, firstBar: first.bar, lastBar: last.bar }
+  const timeline = scoreBarIndex(song, horizon)
+  if (!timeline) return null
+  return selectedRange(timeline.byTick(Math.min(anchorTick, focusTick)), timeline.byTick(Math.max(anchorTick, focusTick)))
 }
 
-// Bars [first, last], counted from 1 under the song's time signatures, as a
-// selection; null past the song's end or across a bar line between ticks.
-// For songs without Guitar Pro score bars.
+// Numbered jumps are for songs without repeated GP visits. Missing bars
+// cannot be included even when the two endpoints are both addressable.
 export function barsSelection(song, first, last, horizon) {
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first) return null
   try {
-    const segments = meterSegments(song.meters)
-    let bar = 1, startTick
-    for (const [i, segment] of segments.entries()) {
-      const until = Math.min(horizon, segments[i + 1]?.tick ?? horizon)
-      if (until <= segment.tick) break
-      const size = song.ppq * 4 * segment.numerator / segment.denominator
-      const count = Math.ceil((until - segment.tick) / size)
-      if (!Number.isSafeInteger(size) && (count > 1 || !segments[i + 1])) return null
-      if (bar <= first && first < bar + count) startTick = segment.tick + (first - bar) * size
-      if (last < bar + count) {
-        const { end } = barSpan(segment.tick + (last - bar) * size, segments, song.ppq)
-        return { startTick, endTick: end, firstBar: first, lastBar: last }
-      }
-      bar += count
-    }
+    const timeline = scoreBarIndex(song, horizon)
+    return timeline ? selectedRange(timeline.byNumber(first), timeline.byNumber(last)) : null
   } catch { return null }
-  return null
 }
 
 // `failed` hears of a sound that broke off after it had begun.

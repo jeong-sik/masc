@@ -11,14 +11,13 @@
   background: var(--bg-1);
 }
 .ms-collaboration:not(:has(details[open]:not([hidden]))) {
-  display: flex;
-  flex-wrap: wrap;
-}
-.ms-collaboration:not(:has(details[open]:not([hidden]))) > :not(:has(> [hidden])) {
-  flex: 1 1 auto;
+  display: grid;
+  /* The keyboard and fretboard use inline-size containment. Flex auto
+     sizing gives their summaries almost no room beside a long title. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
 .ms-collaboration > div:has(> details[hidden]) { display: none }
-.ms-collaboration summary { white-space: normal }
+.ms-collaboration summary { white-space: normal; overflow-wrap: anywhere; word-break: keep-all }
 .ms-score-tools {
   display: flex;
   align-items: center;
@@ -74,10 +73,13 @@
 }
 .ms-note-palette { display: flex; align-items: stretch; gap: 2px; margin-inline-start: auto }
 .music-studio .ms-note-palette button {
-  font: normal 22px/1 'MASC Bravura';
-  padding: 4px 2px 1px;
+  /* Bravura draws the flags above the notehead. Keep both the ink and
+     WebKit's hit area inside the button, including on a wrapped row. */
+  font: normal 20px/1 'MASC Bravura';
+  padding: .75em 2px 0;
   min-width: 30px;
-  height: 29px;
+  height: 1.9em;
+  overflow: hidden;
   background-color: transparent;
   border-color: transparent;
 }
@@ -98,6 +100,11 @@
 @container (max-width: 480px) {
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
   .ms-score-tools .ms-tuning > div { display: grid }
-  .ms-note-palette { margin-inline-start: 0 }
-  .music-studio .ms-note-palette button { min-width: 26px }
+  .ms-note-palette { margin-inline-start: 0; flex: auto }
+  .music-studio .ms-note-palette button {
+    flex: 1 1 var(--mobile-touch-target-min, 44px);
+    min-width: 26px;
+    height: var(--mobile-touch-target-min, 44px);
+    font-size: 22px;
+  }
 }

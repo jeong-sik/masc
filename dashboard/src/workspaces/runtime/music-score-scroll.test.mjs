@@ -1,0 +1,264 @@
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { scorePages } from '../../../../tools/alphatex/studio-web/score-bars.mjs'
+import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
+import { scorePage, stringY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
+
+const bars = 64, ticks = 1920
+const note = (index, duration = 480) => ({
+  id: 'n' + index, tick: index * ticks, pitch: 64, duration, velocity: 90,
+})
+const range = startTick => ({ startTick, endTick: startTick + ticks })
+const part = notes => {
+  const track = { id: 'guitar', channel: 0, program: 27, notes }
+  const fretboard = scoreFretboard(undefined, track)
+  return { track, fretboard, instrument: fretboard.instrument }
+}
+
+function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
+  const song = { id: 'song', ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  let state = {
+    song, ...part(notes), pages: scorePages(song, bars * ticks, 12), sections: [],
+    profile: 'score-tab', step: 240, tick: 0, scale: 1, picked: new Set(), writable: true,
+  }
+  const host = document.createElement('div')
+  let capture
+  Object.defineProperties(host, {
+    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, value: 320 },
+    scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
+    setPointerCapture: { value(id) { capture = id } },
+    hasPointerCapture: { value(id) { return capture === id } },
+    releasePointerCapture: { value() { capture = undefined } },
+  })
+  document.body.append(host)
+  function draw(change) {
+    state = { ...state, ...change }
+    surface.draw(state)
+  }
+  const actions = {
+    pickAt: vi.fn(({ ids, tick, startTick }) => {
+      surface.position(tick, true)
+      draw({ picked: new Set(ids), tick, range: range(startTick), entry: null })
+    }),
+    clearSelection: vi.fn(() => draw({ picked: new Set(), range: null, entry: null })),
+    select: vi.fn(ids => draw({ picked: new Set(ids), entry: null })),
+    selectRange: vi.fn(start => draw({ range: range(start), entry: null, picked: new Set() })),
+    seek: vi.fn(tick => { surface.position(tick, true); draw({ tick }) }),
+    place: vi.fn(entry => draw({ picked: new Set(), entry })),
+    preview: vi.fn(), move: vi.fn(), insert: vi.fn(), message: vi.fn(), command: vi.fn(),
+  }
+  const surface = scoreSurface(host, actions)
+  onTestFinished(() => {
+    surface.destroy()
+    host.remove()
+  })
+  draw({})
+  const hit = (index, part = 'staff') => host.querySelector('[data-part=' + part + '][data-note-id=n' + index + '] .ms-sheet-hit')
+  const center = node => ({
+    x: state.scale * (Number(node.getAttribute('x')) + Number(node.getAttribute('width')) / 2) - host.scrollLeft,
+    y: state.scale * (Number(node.getAttribute('y')) + Number(node.getAttribute('height')) / 2) - host.scrollTop,
+  })
+  const pointer = (target, type, { x, y }, extra) => target.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: x, clientY: y, ...extra,
+  }))
+  const click = (target, at = center(target), extra) => {
+    pointer(target, 'pointerdown', at, extra)
+    pointer(host, 'pointerup', at, extra)
+  }
+  const press = key => host.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const scroll = y => {
+    host.scrollTop = y
+    host.dispatchEvent(new Event('scroll'))
+  }
+  return { host, actions, surface, draw, hit, press, pointer, center, click, scroll, initial: state }
+}
+
+it('reveals newly visible rows on a height change and paints only the last width after layout', () => {
+  const deliveries = new Set(), frames = new Map()
+  let serial = 0
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify) { this.notify = notify }
+    observe() { deliveries.add(this.notify) }
+    disconnect() { deliveries.delete(this.notify) }
+  })
+  vi.stubGlobal('requestAnimationFrame', callback => {
+    frames.set(++serial, callback)
+    return serial
+  })
+  vi.stubGlobal('cancelAnimationFrame', id => frames.delete(id))
+  onTestFinished(() => vi.unstubAllGlobals())
+  const { host, surface, hit } = editor()
+  const notify = () => { for (const deliver of deliveries) deliver() }
+  const paper = () => host.querySelector('svg')
+  const first = paper()
+  expect(hit(63)).toBeNull()
+  host.clientHeight = Number(first.getAttribute('height'))
+  notify()
+  expect(hit(63)).toBeTruthy()
+  expect(paper()).toBe(first)
+  expect(frames.size).toBe(0)
+  host.clientHeight = 320
+  notify()
+  expect(hit(63)).toBeNull()
+  host.clientWidth = 450
+  notify()
+  host.clientWidth = 640
+  notify()
+  expect(frames.size).toBe(1)
+  expect(paper()).toBe(first)
+  const [paint] = frames.values()
+  frames.clear()
+  paint()
+  expect(paper()).not.toBe(first)
+  expect(hit(0)).toBeTruthy()
+  notify()
+  expect(frames.size).toBe(0)
+  host.clientWidth = 410
+  notify()
+  surface.destroy()
+  expect(frames.size).toBe(0)
+  expect(deliveries.size).toBe(0)
+})
+
+it('scrolls past bar 12, keeps the clicked head and range in place, and restores them after a trip to bar 64', () => {
+  const { host, actions, hit, center, click, press, scroll } = editor()
+  const sheet = host.querySelector('.ms-sheet')
+  const end = Number(sheet.getAttribute('height')) - host.clientHeight
+  expect(hit(12)).toBeNull()
+  for (let y = host.clientHeight; y <= end && !hit(12); y += host.clientHeight) scroll(y)
+  const target = hit(12)
+  expect(target).toBeTruthy()
+  scroll(host.scrollTop + center(target).y - 36)
+  const position = host.scrollTop, point = center(target)
+  click(target)
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['n12'], startTick: 12 * ticks, tick: 12 * ticks })
+  expect(host.scrollTop).toBe(position)
+  expect(host.querySelector('.ms-sheet')).toBe(sheet)
+  expect(hit(12)).toBe(target)
+  expect(hit(12, 'tab').closest('.is-picked')).toBeTruthy()
+  expect(host.querySelector('[data-bar="13"].is-selected')).toBeTruthy()
+  scroll(position - 200)
+  const adjacent = [...host.querySelectorAll('[data-part=staff]')].map(n => n.dataset.noteId)
+  expect(adjacent[adjacent.indexOf('n12') - 1]).toBe('n11')
+  expect(hit(12)).toBe(target)
+  scroll(end)
+  expect(hit(63)).toBeTruthy()
+  expect(hit(12)).toBeNull()
+  scroll(position)
+  expect(center(hit(12))).toEqual(point)
+  expect(hit(12).closest('.is-picked')).toBeTruthy()
+  expect(host.querySelector('[data-bar="13"].is-selected')).toBeTruthy()
+  const restored = hit(12)
+  press('Escape')
+  expect(actions.clearSelection).toHaveBeenCalledOnce()
+  expect(host.querySelector('.is-picked, .is-selected')).toBeNull()
+  expect(hit(12)).toBe(restored)
+  expect(host.scrollTop).toBe(position)
+  expect(actions.seek).not.toHaveBeenCalled()
+  expect(host.querySelector('.ms-sheet')).toBe(sheet)
+})
+
+it('colors a shared stem for all its notes, a slash for any of them, and clears the last modifier pick', () => {
+  const { host, hit, click, actions, draw } = editor([note(0), { ...note(0), id: 'n1', pitch: 67 }])
+  const stem = () => host.querySelector('g.is-picked:not(.ms-sheet-note) > line')
+  const lower = hit(0), upper = hit(1)
+  click(lower)
+  expect(stem()).toBeNull()
+  click(upper, undefined, { ctrlKey: true })
+  expect(actions.select).toHaveBeenCalledWith(['n0', 'n1'])
+  expect(stem()).toBeTruthy()
+  click(lower, undefined, { ctrlKey: true })
+  expect(stem()).toBeNull()
+  expect(upper.closest('.is-picked')).toBeTruthy()
+  click(upper, undefined, { ctrlKey: true })
+  expect(actions.clearSelection).toHaveBeenCalledOnce()
+  expect(host.querySelector('.is-picked, .is-selected')).toBeNull()
+  draw({ profile: 'slash' })
+  const slash = host.querySelector('[data-part=slash]')
+  draw({ picked: new Set(['n1']) })
+  expect(slash.classList.contains('is-picked')).toBe(true)
+  draw({ picked: new Set() })
+  expect(slash.classList.contains('is-picked')).toBe(false)
+})
+
+it('keeps a tied continuation under the pointer while a separate playback seek follows the attack', () => {
+  const { host, surface, actions, click, press } = editor([note(0, bars * ticks)])
+  press('PageDown')
+  expect(host.scrollTop).toBe(host.clientHeight)
+  press('PageUp')
+  expect(host.scrollTop).toBe(0)
+  press('End')
+  const bottom = host.scrollTop
+  const tie = [...host.querySelectorAll('[data-part=staff] .ms-sheet-hit')].at(-1)
+  click(tie)
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['n0'], startTick: (bars - 1) * ticks, tick: 0 })
+  expect(host.querySelector('[data-bar="64"].is-selected')).toBeTruthy()
+  expect(host.scrollTop).toBe(bottom)
+  expect(tie.closest('.is-picked')).toBeTruthy()
+  surface.position(0, true)
+  expect(host.querySelector('[data-bar="1"]')).toBeTruthy()
+  expect(host.scrollTop).toBeLessThan(host.clientHeight)
+  surface.position((bars - 1) * ticks, false)
+  expect(host.querySelector('[data-bar="64"]')).toBeNull()
+  surface.position((bars - 1) * ticks, true)
+  expect(host.querySelector('[data-bar="64"].is-selected')).toBeTruthy()
+  press('Home')
+  expect(host.scrollTop).toBe(0)
+})
+
+it('cancels digits and drags before clearing a selection, and treats a blank margin differently from a TAB cell', () => {
+  const { host, actions, initial, hit, center, pointer, click, press } = editor()
+  const tab = hit(0, 'tab')
+  click(tab)
+  press('2')
+  expect(actions.preview).toHaveBeenCalledWith({ tick: 0, pitch: 66 })
+  press('Escape')
+  expect(actions.clearSelection).not.toHaveBeenCalled()
+  expect(host.querySelector('.ms-sheet-cell')).toBeNull()
+  press('9')
+  press('9')
+  press('Escape')
+  expect(actions.message).toHaveBeenCalledOnce()
+  expect(actions.clearSelection).not.toHaveBeenCalled()
+  const from = center(tab)
+  pointer(tab, 'pointerdown', from)
+  pointer(host, 'pointermove', { ...from, y: from.y + 16 })
+  press('Escape')
+  pointer(host, 'pointerup', { ...from, y: from.y + 16 })
+  expect(actions.move).not.toHaveBeenCalled()
+  expect(actions.clearSelection).not.toHaveBeenCalled()
+  expect(tab.closest('.is-picked')).toBeTruthy()
+  click(host.querySelector('svg'), { x: 1, y: from.y })
+  expect(actions.clearSelection).toHaveBeenCalledOnce()
+  expect(actions.place).not.toHaveBeenCalled()
+  expect(host.querySelector('.is-picked, .is-selected')).toBeNull()
+  click(tab)
+  const row = scorePage({ ...initial, bars: initial.pages.bars(0) }, host.clientWidth).rows[0]
+  click(host, { x: xAt(row.bars[0], 480), y: stringY(row, 1) })
+  expect(actions.place).toHaveBeenLastCalledWith({ tick: 480, pitch: 64, string: 1 })
+  expect(host.querySelector('.is-picked')).toBeNull()
+  expect(host.querySelector('.ms-sheet-cell')).toBeTruthy()
+  press('ArrowRight')
+  expect(actions.place).toHaveBeenLastCalledWith({ tick: 720, pitch: 64, string: 1 })
+  press('ArrowLeft')
+  press('4')
+  press('Enter')
+  expect(actions.insert).toHaveBeenCalledWith({ tick: 480, pitch: 68, string: 1 })
+})
+
+it('keeps drag pitch at double zoom and invalidates geometry for edited notes and undo', () => {
+  const { actions, host, initial, hit, center, draw, pointer } = editor()
+  draw({ scale: 2 })
+  const head = hit(0), from = center(head)
+  const to = { ...from, y: from.y - 10 }
+  pointer(head, 'pointerdown', from)
+  pointer(host, 'pointermove', to)
+  pointer(host, 'pointerup', to)
+  expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 0, pitch: 1 })
+  const before = host.querySelector('.ms-sheet')
+  draw(part([{ ...note(0), pitch: 65 }]))
+  expect(host.querySelector('.ms-sheet')).not.toBe(before)
+  expect(center(hit(0))).toEqual(to)
+  draw({ ...initial, scale: 2 })
+  expect(center(hit(0))).toEqual(from)
+})

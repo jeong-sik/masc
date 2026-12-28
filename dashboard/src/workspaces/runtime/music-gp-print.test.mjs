@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { readStudioScore, studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { openGpPrint } from '../../../../tools/alphatex/studio-web/gp-print.mjs'
 
 const fontUrl = '/dashboard/assets/Bravura.woff2'
@@ -24,13 +26,16 @@ function fixture(count) {
   score.title = 'Study'
   score.masterBars[0].isRepeatStart = true
   score.masterBars[1].repeatCount = 2
-  const bytes = new engine.exporter.Gp7Exporter().export(score)
-  const current = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  const bytes = studioGp(engine, zip, score)
+  // Print the score read back from the file. The editable XML tree is
+  // covered by the archive tests in a case-sensitive XML DOM.
+  const current = readStudioScore(engine, zip, bytes, new engine.Settings())
+  expect(current.tracks[1].staves[0].isStringed).toBe(false)
   current.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].isStaccato = true
   return current
 }
 
-function editor(count = 2, { profile = 'score', prepare } = {}) {
+function editor(count = 2, { profile = 'score', prepare, tracks, selection } = {}) {
   const score = fixture(count)
   prepare?.(score)
   const before = snapshot(score)
@@ -38,7 +43,7 @@ function editor(count = 2, { profile = 'score', prepare } = {}) {
   document.body.append(host)
   const closed = vi.fn(), lifetime = new AbortController()
   const bridge = { signal: lifetime.signal, scoreFontUrl: fontUrl, notationEngine: engine }
-  const panel = openGpPrint(host, { bridge, score, profile, track: 0, title: 'Original', closed })
+  const panel = openGpPrint(host, { bridge, score, profile, track: 0, tracks, selection, title: 'Original', closed })
   onTestFinished(() => {
     panel.destroy()
     host.remove()
@@ -284,4 +289,164 @@ it('releases a pending raster page on close before the image decoder finishes', 
   await nextFrame()
   expect(click).not.toHaveBeenCalled()
   expect(revoke.mock.calls.filter(([released]) => released === url)).toHaveLength(1)
+})
+
+it('uses the visible parts and custom line breaks for both preview and the browser print job', async () => {
+  const { score, before, field, press, change, preview } = editor(8, {
+    tracks: [0, 1], selection: { first: 1, last: 6 },
+    prepare(score) { score.music = '작곡자' },
+  })
+  const print = printer()
+  change('paper', 'A3')
+  change('staff', 5)
+  change('layout', 'custom')
+  change('barsPerRow', 3)
+  change('breakAfter', '3')
+  change('keepAfter', '6')
+  press('separateMargins')
+  change('marginLeft', 18)
+  change('marginRight', 7)
+  change('font', 'serif')
+  change('textScale', 125)
+  change('header', '%TITLE% · %MUSIC%')
+  const first = await preview()
+  expect(first.dataset.tracks).toBe('0 1')
+  expect(first.getAttribute('width')).toBe('297mm')
+  const heading = first.querySelector('[data-page-text=header]')
+  expect(heading.textContent).toBe('Study · 작곡자')
+  expect(Number(heading.getAttribute('x'))).toBeCloseTo(Number(first.getAttribute('viewBox').split(' ')[2]) * 18 / 297)
+  expect(Number(heading.getAttribute('font-size'))).toBe(15)
+  press('print')
+  await vi.waitFor(() => expect(print).toHaveBeenCalledOnce())
+  const rows = [...batch().querySelectorAll('[data-first-bar]')]
+  expect(rows.map(row => [Number(row.dataset.firstBar), Number(row.dataset.lastBar)]))
+    .toEqual([[2, 3], [4, 5], [6, 7]])
+  for (const svg of batch().children)
+    expect(svg.querySelector('[data-page-text=header]').textContent).toBe(heading.textContent)
+  window.dispatchEvent(new Event('afterprint'))
+  change('keepAfter', '3')
+  await nextFrame()
+  expect(field('svg').disabled).toBe(true)
+  expect(field('preview').children.length).toBe(0)
+  change('keepAfter', '')
+  press('current')
+  expect((await preview()).dataset.tracks).toBe('0')
+  expect(snapshot(score)).toEqual(before)
+})
+
+it('selects a page in a horizontal strip and grid and downloads precisely the selected SVG', async () => {
+  const { press, field, change, preview } = editor(10)
+  change('layout', '1')
+  change('orientation', 'landscape')
+  change('paper', 'A5')
+  change('staff', 10)
+  press('all')
+  await preview()
+  press('next')
+  const second = await preview()
+  const pages = field('preview')
+  const selected = () => pages.querySelector('[aria-current=page] svg')
+  change('view', 'row')
+  expect(bars(selected())).toEqual(bars(second))
+  expect(pages.querySelectorAll('svg').length).toBeGreaterThan(1)
+  expect(pages.querySelectorAll('button').length).toBeGreaterThan(2)
+  change('view', 'grid')
+  expect(bars(selected())).toEqual(bars(second))
+  const buttons = pages.querySelectorAll('button')
+  buttons[buttons.length - 1].click()
+  const last = selected()
+  expect(bars(last).at(-1)).toBe(10)
+  expect(field('next').disabled).toBe(true)
+  const { click, create } = downloads()
+  press('svg')
+  await vi.waitFor(() => expect(click).toHaveBeenCalledOnce())
+  const page = new DOMParser().parseFromString(await create.mock.calls[0][0].text(), 'image/svg+xml')
+  expect(bars(page)).toEqual(bars(last))
+  expect(glyphs(page)).toEqual(glyphs(last))
+  expect(page.querySelector('[data-page-text=number]').textContent)
+    .toBe(last.querySelector('[data-page-text=number]').textContent)
+  change('view', 'page')
+  expect(bars(await preview())).toEqual(bars(last))
+})
+
+it('keeps the selected system during layout edits and ignores a former grid viewport after it closes', async () => {
+  const { press, field, change, preview } = editor(10)
+  change('layout', '1')
+  change('paper', 'A5')
+  change('orientation', 'landscape')
+  change('staff', 10)
+  press('all')
+  await preview()
+  const changes = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback) { changes.push(callback) }
+    observe() {}
+    disconnect() {}
+  })
+  change('view', 'grid')
+  const host = field('preview')
+  const old = [...host.querySelectorAll('button')].at(-1)
+  expect(old.querySelector('svg')).toBeNull()
+  changes[0]([{ target: old, isIntersecting: true }])
+  expect(bars(old).at(-1)).toBe(10)
+  changes[0]([{ target: old, isIntersecting: false }])
+  expect(old.querySelector('svg')).toBeNull()
+  host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  const first = bars(old)[0]
+  change('header', '쪽 %PAGE%')
+  await nextFrame()
+  const selected = host.querySelector('[aria-current=page]')
+  expect(bars(selected)).toContain(first)
+  expect(selected.querySelector('[data-page-text=header]').textContent).toContain('쪽')
+  change('view', 'page')
+  const current = host.firstElementChild
+  changes[0]([{ target: old, isIntersecting: true }])
+  expect(host.firstElementChild).toBe(current)
+  expect(bars(current)).toContain(first)
+})
+
+it('inserts a credit token where the cursor is and allows hiding the automatic page number', async () => {
+  const { press, field, change, preview } = editor(2, { tracks: [1], prepare(score) { score.artist = '연주자' } })
+  change('header', 'A / B')
+  field('header').setSelectionRange(0, 1)
+  change('token', '%ARTIST%')
+  press('addHeader')
+  press('pageNumbers')
+  const page = await preview()
+  expect(page.querySelector('[data-page-text=header]').textContent).toBe('연주자 / B')
+  expect(page.querySelector('[data-page-text=number]')).toBeNull()
+  expect(page.dataset.tracks).toBe('1')
+})
+
+it('prints a TAB part alongside a standard staff and places full part names on selected systems', async () => {
+  const { press, field, change, preview, score, before } = editor(2, { tracks: [0, 1] })
+  change('paper', 'A3')
+  change('staff', 5)
+  change('layout', '1')
+  change('trackNames', 'all')
+  const part = index => field('tracks').querySelector('[data-gp-print-profile="' + index + '"]')
+  const guitar = value => {
+    part(0).value = value
+    part(0).dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  guitar('tab')
+  const page = await preview()
+  const rows = page.querySelectorAll('[data-first-bar]')
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(glyphs(row)).toContain(symbols.SixStringTabClef)
+    expect(glyphs(row).filter(code => code === symbols.NoteheadBlack)).toHaveLength(1)
+    expect(row.textContent).toContain('Guitar')
+    expect(row.textContent).toContain('Keyboard')
+  }
+  change('trackNames', 'first')
+  const first = (await preview()).querySelectorAll('[data-first-bar]')
+  expect(first[0].textContent).toContain('Keyboard')
+  expect(first[1].textContent).not.toContain('Keyboard')
+  press('current')
+  expect(part(1).disabled).toBe(true)
+  expect(glyphs(await preview())).not.toContain(symbols.NoteheadBlack)
+  guitar('')
+  expect(glyphs(await preview())).not.toContain(symbols.SixStringTabClef)
+  expect(snapshot(score)).toEqual(before)
 })

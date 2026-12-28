@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
+import { gpBinaryFixture } from '../../tools/alphatex/test/gp-binary-fixture.mjs'
+import { checkKoreanCopy } from './theme-music-gp-text.mjs'
 
 async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -14,7 +16,7 @@ async function download(page, button) {
   return { report, files }
 }
 
-// Exercise the actual Music bridge and ZIP reader. Both inputs are local
+// Exercise the actual Music bridge and ZIP reader. All inputs are local
 // fixtures. The open Studio project and its revision must stay unchanged.
 export async function checkBatch(page, app, directory, source) {
   const el = name => app.locator('[data-el="' + name + '"]')
@@ -30,26 +32,30 @@ export async function checkBatch(page, app, directory, source) {
     await mkdir(nested)
     await writeFile(join(folder, 'Original.gp'), original)
     await writeFile(join(nested, 'Local.atex'), one)
+    await writeFile(join(nested, 'Korean.gp4'), gpBinaryFixture(4))
     await writeFile(join(nested, 'missing.gp3'), Buffer.from([0]))
     await writeFile(join(nested, 'ignore.txt'), 'not a score')
     await el('libraryMenu').locator('summary').click()
     await el('batch').click()
     await ui('folder').setInputFiles(folder)
-    await ui('selected').filter({ hasText: '3' }).waitFor()
+    await ui('selected').filter({ hasText: '4' }).waitFor()
     assert.equal(await ui('unsupported').textContent(), '1')
     await ui('recursive').uncheck()
     assert.equal(await ui('selected').textContent(), '1')
+    assert(await ui('gpEncoding').isHidden())
     await ui('recursive').check()
+    await ui('gpEncoding').selectOption('euc-kr')
     await ui('run').click()
     await ui('download').waitFor()
-    assert.equal(await ui('succeeded').textContent(), '2')
+    assert.equal(await ui('succeeded').textContent(), '3')
     assert.equal(await ui('failed').textContent(), '1')
     const { report, files } = await download(page, ui('download'))
     const root = basename(folder)
     assert.equal(report.target, 'gp')
-    assert.equal(report.results.length, 3)
+    assert.equal(report.results.length, 4)
     assert.deepEqual(report.results.filter(row => row.error).map(row => row.path), [root + '/parts/missing.gp3'])
     assert(original.equals(files[root + '/Original.gp']))
+    checkKoreanCopy(files[root + '/parts/Korean.gp'])
     const reopened = engine.importer.ScoreLoader.loadScoreFromBytes(files[root + '/parts/Local.gp'], new engine.Settings())
     assert.equal(reopened.title, 'Batch')
     assert.equal(reopened.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].fret, 0)

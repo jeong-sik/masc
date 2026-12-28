@@ -146,6 +146,41 @@ function notesOf(field: (id: string) => HTMLInputElement) {
     roll.dispatchEvent(new PointerEvent(type, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, clientX, clientY })) }
 }
 
+it('clears one picked note and its range before a blank click can write, including after another render', async () => {
+  const song = savedSong(midiSourceFromTracks([track(2, 'Bass', 60)], { ppq: 480 }))
+  const { host, field, previews } = await studio(song.open(), 'Bass', song.reply)
+  const { roll, pointer } = notesOf(field)
+  const tool = (name: string) => host.querySelector<HTMLButtonElement>('[data-tool=' + name + ']')!
+  const click = (x: number) => {
+    pointer('pointerdown', x, 150)
+    pointer('pointerup', x, 150)
+  }
+  click(68)
+  expect(field('delete').disabled).toBe(false)
+  click(510)
+  expect(field('delete').disabled).toBe(true)
+  expect(tool('clear').disabled).toBe(true)
+  expect(tool('pick').disabled).toBe(true)
+  expect(host.querySelector<HTMLElement>('.ms-lane-selection')!.hidden).toBe(true)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+  expect(field('undo').disabled).toBe(true)
+  await vi.waitFor(() => expect(previews).toHaveLength(1))
+  const mute = () => field('tracks').querySelector<HTMLButtonElement>('[aria-label="Bass 음소거"]')!
+  mute().click()
+  expect(tool('pick').disabled).toBe(true)
+  mute().click()
+  expect(tool('pick').disabled).toBe(true)
+  click(68)
+  expect(field('velocity').value).toBe('90')
+  await vi.waitFor(() => expect(previews).toHaveLength(2))
+  tool('clear').click()
+  expect(field('delete').disabled).toBe(true)
+  click(510)
+  expect(field('undo').disabled).toBe(false)
+  field('undo').click()
+  expect(field('undo').disabled).toBe(true)
+})
+
 it('plays, mutes and edits an opened song without asking the host again', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
   const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

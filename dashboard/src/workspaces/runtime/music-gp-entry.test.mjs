@@ -141,6 +141,48 @@ it('cancels pending digits on Escape, blur and outside selection, and ignores st
   expect(entry.state().digits).toBe('')
 })
 
+it.each(['score', 'numbered', 'slash'])('discards the leading digit when a guitar has only %s notation', notation => {
+  const { archive, key, entry, beats, position } = editor(':4 0.1 r r r ' +
+    '\\track "Hidden" \\staff {' + notation + '} \\instrument 25 :4 0.1 r r r')
+  const before = archive.current
+  expect(before.score.tracks[1].staves[0]).toMatchObject({ isStringed: true, showTablature: false })
+  expect(key('1')).toBe(true)
+  // Change the focused staff without a blur or explicit cancellation.
+  position().track = 1
+  expect(key('6')).toBe(false)
+  expect(entry.state()).toEqual({ string: null, strings: 0, fret: null, digits: '' })
+  expect(key('ArrowDown')).toBe(false)
+  expect(key('Enter')).toBe(false)
+  position().track = 0
+  expect(key('2')).toBe(true)
+  expect(entry.state().digits).toBe('2')
+  expect(archive.current).toBe(before)
+  vi.runOnlyPendingTimers()
+  expect(beats()[0].notes[0].fret).toBe(2)
+  expect(archive.current.score.tracks[1].staves[0].bars[0].voices[0].beats[0].notes[0].fret).toBe(0)
+  archive.undo()
+  expect(archive.current.bytes).toEqual(before.bytes)
+  expect(archive.dirty).toBe(false)
+})
+
+it('blocks the hidden guitar under a mixed TAB filter and drops a draft before switching back', () => {
+  let profile = 'tab'
+  const { archive, key, entry, position, select } = editor(
+    ':4 0.1 r r r \\track "Other" \\staff {score} \\instrument 25 :4 0.2 r r r',
+    { profile: () => profile })
+  select({ track: 1 })
+  expect(key('9')).toBe(false)
+  expect(entry.state().string).toBeNull()
+  select({ track: 0 })
+  key('5')
+  profile = 'score'
+  expect(entry.state().digits).toBe('')
+  profile = 'tab'
+  vi.runOnlyPendingTimers()
+  expect(archive.dirty).toBe(false)
+  expect(position()).toEqual(at)
+})
+
 it('uses the guitar capo and last fret, rejecting invalid changes without consuming redo', () => {
   const { archive, key, entry, heard, errors } = editor()
   archive.edit((tree, score) => {

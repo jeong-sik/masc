@@ -1,5 +1,7 @@
 import { expressionMessage, expressionEvent } from './midi-expression.mjs'
 
+export const midiPortCount = 128
+
 // Studio's page plays the bytes this module writes, so nothing here needs Node
 // or a package.
 const utf8 = text => new TextEncoder().encode(text)
@@ -32,9 +34,9 @@ const integer = (value, name, min = 0, max = Number.MAX_SAFE_INTEGER) => {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Invalid ${name}`)
   return value
 }
-const channelBytes = bytes => {
+export const channelBytes = bytes => {
   if (!Array.isArray(bytes) || !bytes.length) throw new Error('Invalid MIDI channel message')
-  bytes.forEach(byte => integer(byte, 'MIDI byte', 0, 255))
+  for (const byte of bytes) integer(byte, 'MIDI byte', 0, 255)
   const status = bytes[0]
   if (status < 0x80 || status >= 0xf0 || bytes.length !== ([0xc0, 0xd0].includes(status & 0xf0) ? 2 : 3)
       || bytes.slice(1).some(byte => byte >= 128)) throw new Error('Invalid MIDI channel message')
@@ -134,7 +136,7 @@ function trackEvents(data, track) {
         ended = true
       }
       if (type === 0x21) {
-        if (bytes.length !== 1 || bytes[0] >= 128) throw new Error('Invalid MIDI port meta event')
+        if (bytes.length !== 1 || bytes[0] >= midiPortCount) throw new Error('Invalid MIDI port meta event')
         port = bytes[0]
       }
     } else if (status === 0xf0 || status === 0xf7) {

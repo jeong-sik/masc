@@ -10,6 +10,7 @@ import { readScore } from '../score-reader.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { exportMidiSource, midiSourceFromEvents, importMidiSource, midiSourcePattern } from '../midi-source.mjs'
 import { loadSubstituted } from './helpers/substituted-module.mjs'
+import { powerTabFixture } from './powertab-fixture.mjs'
 
 async function editor(t, root, project, positions = new Map(), owners = {}, columns = 80) {
   const played = [], process = new EventEmitter()
@@ -229,6 +230,25 @@ test('an unavailable triplet at the source PPQ retains the last exact input leng
   const saved = await studioCommand(root, { op: 'open', id: project.id })
   assert.deepEqual(saved.tracks[0].notes.map(n => [n.tick, n.duration]), [[0,1001],[1001,1001]])
   assert.equal(positions.get(project.id).tick, 2002)
+})
+
+test('the Studio score worker receives the GP notation while the PTB download keeps its own bytes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-ptb-score-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = { name: 'Exercise.ptb', data: Buffer.from(powerTabFixture()).toString('base64') }
+  const project = await studioCommand(root, { op: 'import', ...file })
+  const jobs = []
+  const ui = await editor(t, root, project, new Map(), {
+    async studioWorker(job) { jobs.push(job); return { lines: ['Guitar'] } },
+  })
+  ui.press('q', 'q')
+  await ui.done
+  const job = jobs.find(j => j.kind === 'score')
+  assert.equal(job.sourceName, 'Exercise.gp')
+  const { score } = readScore(Buffer.from(job.source, 'base64'))
+  const note = score.tracks[job.track].staves[0].bars[job.bar].voices[0].beats[0].notes[0]
+  assert.deepEqual([note.string, note.fret, note.realValue], [6, 0, 64])
+  assert.deepEqual(await studioCommand(root, { op: 'export', id: project.id, format: 'original' }), file)
 })
 
 test('rhythm entry leaves Guitar Pro notes intact while an added part accepts step input', async t => {

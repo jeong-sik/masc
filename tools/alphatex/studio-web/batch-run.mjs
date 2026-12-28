@@ -47,13 +47,27 @@ async function read(file, limit) {
   catch { throw new Error('선택한 파일을 읽지 못했습니다. 파일 위치와 읽기 권한을 확인하세요.') }
 }
 
-async function convert(job, names, { target, signal, engine, zip, limit }) {
+// A pickup decision belongs to one source. Reuse its bytes but never
+// carry the answer over to the next score in the folder.
+async function selectedCopy(input, path, chooseFirstBar, signal) {
+  try { return convertScore(input) }
+  catch (error) {
+    if (error.code !== 'PTB_FIRST_BAR' || !chooseFirstBar) throw error
+    const { message, usedTicks, fullTicks } = error
+    const firstBar = await chooseFirstBar({ path, message, usedTicks, fullTicks })
+    active(signal)
+    if (firstBar == null) throw new Error('첫 마디 길이를 선택하지 않아 이 파일을 건너뛰었습니다.')
+    return convertScore({ ...input, firstBar })
+  }
+}
+
+async function convert(job, names, { target, signal, engine, zip, limit, chooseFirstBar, gpEncoding }) {
   const { path, file } = job
   try {
     if (job.error) throw new Error(job.error)
     const bytes = await read(file, limit)
     active(signal)
-    const { files, warnings } = convertScore({ name: file.name, bytes, target, engine, zip })
+    const { files, warnings } = await selectedCopy({ name: file.name, bytes, target, engine, zip, gpEncoding }, path, chooseFirstBar, signal)
     const outputs = files.map(({ suffix }) => names.output(job, suffix))
     return { result: { path, outputs, warnings }, files }
   } catch (error) {
@@ -62,7 +76,7 @@ async function convert(job, names, { target, signal, engine, zip, limit }) {
   }
 }
 
-export async function convertBatch({ files, signal, target, progress }, bridge) {
+export async function convertBatch({ files, signal, target, progress, chooseFirstBar, gpEncoding }, bridge) {
   active(signal)
   const engine = bridge.notationEngine
   const limit = new engine.Settings().importer.maxDecodingBufferSize
@@ -70,7 +84,7 @@ export async function convertBatch({ files, signal, target, progress }, bridge) 
   const zip = await bridge.loadScoreArchive()
   active(signal)
   const archive = bundle(zip), results = []
-  const options = { engine, zip, limit, target, signal }
+  const options = { engine, zip, limit, target, signal, chooseFirstBar, gpEncoding }
   const total = names.entries.length
   const show = path => progress({ completed: results.length, total, path })
   try {

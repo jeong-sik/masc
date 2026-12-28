@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkInteraction } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
@@ -38,7 +39,12 @@ function project({ name, data }) {
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
-export async function checkStudioPage(parent, { prefix, url, serveScore, directory }) {
+export async function checkStudioPage(parent, options) {
+  await studioSession(parent, options)
+  await studioSession(parent, options, checkInteraction)
+}
+
+async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
@@ -93,6 +99,11 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
       return route.fulfill({ status: 400 })
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
+    if (exercise) {
+      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory)
+      assert.deepEqual(errors, [])
+      return
+    }
     const app = page.locator('.rt-music-studio .music-studio')
     const el = key => app.locator('[data-el="' + key + '"]')
     const tab = key => app.locator('[data-tab="' + key + '"]')

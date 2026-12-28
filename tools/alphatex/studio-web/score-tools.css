@@ -11,14 +11,13 @@
   background: var(--bg-1);
 }
 .ms-collaboration:not(:has(details[open]:not([hidden]))) {
-  display: flex;
-  flex-wrap: wrap;
-}
-.ms-collaboration:not(:has(details[open]:not([hidden]))) > :not(:has(> [hidden])) {
-  flex: 1 1 auto;
+  display: grid;
+  /* The keyboard and fretboard use inline-size containment. Flex auto
+     sizing gives their summaries almost no room beside a long title. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
 .ms-collaboration > div:has(> details[hidden]) { display: none }
-.ms-collaboration summary { white-space: normal }
+.ms-collaboration summary { white-space: normal; overflow-wrap: anywhere; word-break: keep-all }
 .ms-score-tools {
   display: flex;
   align-items: center;

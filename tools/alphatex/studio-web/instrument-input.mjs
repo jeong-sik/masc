@@ -1,6 +1,6 @@
 import { scoreFretboard } from './score-fingering.mjs'
 import { drumChannel } from './harmony.mjs'
-import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
+import { blackKey, drumNames, pitchName, write } from './piano-roll.mjs'
 import { midiDevice } from './instrument-input-midi.mjs'
 import { microphoneTuner } from './instrument-input-tuner.mjs'
 import { chordPanel } from './chord-panel.mjs'
@@ -118,6 +118,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       ui[id].setAttribute('aria-pressed', String(id === mode))
       ui[id].disabled = id !== 'listen' && !editable()
     }
+    if (!host.open) return
     const picked = new Set(state?.picked.size ? state.track.notes.filter(n => state.picked.has(n.id)).map(n => n.pitch) : [])
     for (const key of ui.keys.querySelectorAll('button')) {
       const pitch = Number(key.dataset.keyPitch)
@@ -127,9 +128,12 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       else key.removeAttribute('aria-pressed')
     }
   }
-  function clear() {
+  function resetChord() {
     chord.clear()
     report('')
+  }
+  function clear() {
+    resetChord()
     redraw()
   }
   function insert(notes) {
@@ -169,10 +173,13 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
   const diagram = chordPanel(ui.diagram, { active, preview, insertChord, previewChord, velocity })
   const midi = midiDevice(ui.midi, { active, strike, insert, clear, report })
   const tuner = microphoneTuner(ui.tuner, active)
-  function selectMode(id) {
-    mode = id
+  function cancel() {
     midi.cancel()
     clear()
+  }
+  function selectMode(id) {
+    mode = id
+    cancel()
   }
   for (const id of modes) ui[id].onclick = () => selectMode(id)
   ui.clear.onclick = clear
@@ -203,16 +210,16 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     }
     if (!state) return diagram(null)
     const changed = !previous || previous.song.id !== state.song.id || previous.track.id !== state.track.id
-    if (changed || !editable()) selectMode('listen')
-    else if (!samePoint(previous, state)) {
+    if (changed || !editable()) mode = 'listen'
+    if (changed || !editable() || !samePoint(previous, state)) {
       midi.cancel()
-      clear()
+      resetChord()
     }
     const { track, song } = state
     const lead = [...state.picked].at(-1)
     const before = point
     point = (lead && track.notes.find(n => n.id === lead)) ?? state.entry ?? { tick: state.tick }
-    ui.point.textContent = '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박'
+    write(ui.point, '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박')
     const drums = track.channel === drumChannel
     const base = Number(ui.octave.value)
     const outside = point.pitch < base || point.pitch >= base + 2 * octave
@@ -237,7 +244,10 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     redraw()
   }
   const visibility = () => { if (document.hidden) stop() }
-  const toggle = () => { if (!host.open) stop() }
+  const toggle = () => {
+    if (!host.open) stop()
+    else if (state) redraw()
+  }
   host.addEventListener('toggle', toggle)
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pagehide', stop)

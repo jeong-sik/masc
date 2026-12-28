@@ -35,27 +35,92 @@ let fail ~now ~owned ~context err (m : Model.t) =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
-let prompt ~now ~modal_submission_id ~key ~cleared result (m : Model.t) =
+(* The submission's form stays open with the text and [notice]. *)
+let not_written ~now ~owned ?(edit = Fun.id) notice (m : Model.t) =
+  let m =
+    match m.inline_modal with
+    | Some modal when owned ->
+        {
+          m with
+          inline_modal =
+            Some
+              {
+                (edit modal) with
+                submitting = false;
+                error = Some (Say.resolve m.lang notice);
+              };
+        }
+    | Some _ | None -> m
+  in
+  Model.with_toast ~now ~level:Model.Toast_warning notice m
+
+let prompt_written write =
+  let key = Wire_prompts.write_key write in
+  match write with
+  | Wire_prompts.Save _ ->
+      Say.make ~ko:("프롬프트 오버라이드 저장 완료: " ^ key)
+        ~en:("Prompt override saved: " ^ key)
+  | Wire_prompts.Clear _ ->
+      Say.make ~ko:("프롬프트 오버라이드 해제 완료: " ^ key)
+        ~en:("Prompt override cleared: " ^ key)
+
+let prompt_moved write (now_there : Wire_prompts.prompt_item option) =
+  let key = Wire_prompts.write_key write in
+  match write, now_there with
+  | Wire_prompts.Save _, Some _ ->
+      Say.make
+        ~ko:
+          ("그사이 바뀌어 저장하지 않았습니다. 다시 저장하면 지금 글을 바꿉니다: " ^ key)
+        ~en:
+          ("Not saved: the prompt changed meanwhile. Save again to replace it: "
+         ^ key)
+  | Wire_prompts.Save _, None ->
+      Say.make
+        ~ko:("이제 없는 프롬프트라 저장하지 않았습니다: " ^ key)
+        ~en:("Not saved: the prompt is no longer there: " ^ key)
+  | Wire_prompts.Clear _, (Some _ | None) ->
+      Say.make
+        ~ko:("그사이 바뀌어 해제하지 않았습니다. 지금 글을 확인하십시오: " ^ key)
+        ~en:("Not cleared: the prompt changed meanwhile. Check it first: " ^ key)
+
+let prompt_refused write reason =
+  let key = Wire_prompts.write_key write in
+  let reason = Chat_secrets.scrub_secrets_in_text reason in
+  match write with
+  | Wire_prompts.Save _ ->
+      Say.make
+        ~ko:(Printf.sprintf "저장하지 않았습니다 (%s): %s" key reason)
+        ~en:(Printf.sprintf "Not saved (%s): %s" key reason)
+  | Wire_prompts.Clear _ ->
+      Say.make
+        ~ko:(Printf.sprintf "해제하지 않았습니다 (%s): %s" key reason)
+        ~en:(Printf.sprintf "Not cleared (%s): %s" key reason)
+
+let prompt ~now ~modal_submission_id ~write result (m : Model.t) =
+  let key = Wire_prompts.write_key write in
   let owned = owns_form ~modal_submission_id (Nav.Prompt_override_form { key }) m in
   match result with
   | Error err ->
       let context = Say.make ~ko:("프롬프트 오버라이드: " ^ key) ~en:("Prompt override: " ^ key) in
       fail ~now ~owned ~context err m
-  | Ok () ->
+  | Ok outcome ->
       let runtime =
         { m.runtime with prompts_catalog = Observed.invalidate m.runtime.prompts_catalog }
       in
-      let toast =
-        if cleared then
-          Say.make ~ko:("프롬프트 오버라이드 해제 완료: " ^ key)
-            ~en:("Prompt override cleared: " ^ key)
-        else
-          Say.make ~ko:("프롬프트 오버라이드 저장 완료: " ^ key)
-            ~en:("Prompt override saved: " ^ key)
+      let m = { m with runtime } in
+      let m =
+        match outcome with
+        | Wire_prompts.Written ->
+            close_form ~owned m
+            |> Model.with_toast ~now ~level:Model.Toast_success (prompt_written write)
+        | Wire_prompts.Moved now_there ->
+            not_written ~now ~owned
+              ~edit:(fun modal -> { modal with prompt_as_read = now_there })
+              (prompt_moved write now_there) m
+        | Wire_prompts.Refused reason ->
+            not_written ~now ~owned (prompt_refused write reason) m
       in
-      ( close_form ~owned { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success toast
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ] )
+      (m, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ])
 
 let skill_feedback ~reference (outcome : Wire_skills.skill_editor_outcome) =
   let level, ko, en =

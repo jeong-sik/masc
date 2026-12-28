@@ -187,7 +187,7 @@ related: ["exact-lane-walks-one-slot-list"]
 - 재시작: 메모리라서 비어 있다.
 - fact 변경: claim 이 바뀌면 `claim_sha256` 이 달라 다른 `fact_ref` 다. 바닥 기억과 좁힌 자리는 pass 마다 지금의 `new_facts` 에 든 것만 남긴다.
 - prompt 변경: `request` 가 지금도 메모리를 비우고 깨운다(큐레이터 파일 800~815행).
-- 운영자 요청: 지금은 운영자가 직접 부르는 길이 없다. `request` 를 부르는 곳은 prompt override 하나다(`lib/server/server_prompt_override_mutation.ml` 49행). 길을 낼지는 §10 D3 이다.
+- 운영자 요청: 지금은 운영자가 직접 부르는 길이 없다. `request` 를 부르는 곳은 prompt override 하나다(`lib/prompt_override_write.ml` 의 `refresh_curator`). 길을 낼지는 §10 D3 이다.
 
 **pass 도중에 온 계기.** 계기는 기억의 세대를 바꾼다. pass 는 시작할 때 세대를 읽고, 그 세대가 그대로일 때만 바닥 기억, 좁힌 자리, 기다리는 fact, 크기를 적는다. 도중에 세대가 바뀌었으면 그 pass 가 들은 것은 적지 않는다.
 

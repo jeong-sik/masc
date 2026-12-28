@@ -148,13 +148,17 @@ let delete_skill (form : Form.t) ~reference =
           };
       ] )
 
-let override_prompt form ~key =
+let override_prompt (form : Form.t) =
+  let* prompt =
+    Option.to_result form.modal.prompt_as_read
+      ~none:"The prompt was not read. Refresh Prompts and reopen the form."
+  in
   Form.post_numbered form (fun modal_submission_id ->
       Cmd.Post_prompt_override
         {
           modal_submission_id = Some modal_submission_id;
-          key;
-          value = Some (Form.raw_text form "value");
+          write =
+            Wire_prompts.Save { prompt; value = Form.raw_text form "value" };
         })
 
 let create_preset form =

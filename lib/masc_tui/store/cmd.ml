@@ -569,8 +569,7 @@ type post_request =
     }
   | Post_skills_refresh
   | Post_prompt_override of {
-      key : string;
-      value : string option;
+      write : Wire_prompts.write;
       modal_submission_id : int option;
     }
   | Post_preset_save of { name : string; description : string }
@@ -983,7 +982,8 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _ -> "/graphql"
+  | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _
+  | Post_prompt_override _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1085,7 +1085,6 @@ let post_request_path = function
   | Post_skill_editor_preview _ -> Wire_skills.skill_editor_preview_path
   | Post_skill_editor_save _ -> Wire_skills.skill_editor_save_path
   | Post_skills_refresh -> Wire_skills.skills_refresh_path
-  | Post_prompt_override _ -> Wire_prompts.prompts_path
   | Post_preset_save _ -> Wire_presets.presets_path
   | Post_preset_create _ -> Wire_presets.preset_create_path
   | Post_preset_restore _ -> Wire_presets.preset_restore_path
@@ -1439,10 +1438,7 @@ let post_request_body = function
   | Post_skill_editor_save { reference_json; source_text; _ } ->
       Wire_skills.encode_skill_preview_or_save_body ~reference_json ~source_text
   | Post_skills_refresh -> `Assoc []
-  | Post_prompt_override { key; value = Some value; _ } ->
-      Wire_prompts.encode_prompt_set ~key ~value
-  | Post_prompt_override { key; value = None; _ } ->
-      Wire_prompts.encode_prompt_clear ~key
+  | Post_prompt_override { write; _ } -> Wire_prompts.write_body write
   | Post_preset_save { name; description }
   | Post_preset_create { name; description } ->
       Wire_presets.encode_preset_save ~name ~description

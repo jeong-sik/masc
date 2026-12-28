@@ -9,6 +9,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
 import { PromptsTab } from './prompts-tab'
 import { decodePresetShow } from './presets-wire'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
@@ -22,22 +23,22 @@ async function flushUi(ms = 25): Promise<void> {
 }
 
 function prompt(key: string, effective: string, source: 'FILE' | 'OVERRIDE' = 'FILE') {
+  const revision = `${source} ${effective}`
   return {
+    id: `prompt:${key}`,
     key,
-    overrideDefaultMoved: false,
     category: 'keeper',
     operatorSurface: 'PRIMARY',
     authoringIssues: [],
     description: `${key} 설명`,
     effective,
-    fileValue: effective,
-    overrideValue: source === 'OVERRIDE' ? effective : null,
-    filePath: '/workspace/.masc/config/prompts/keeper.md',
-    fileExists: true,
     source,
-    hasOverride: source === 'OVERRIDE',
-    charCount: effective.length,
-    requiredFile: false,
+    fileValue: effective,
+    filePath: '/workspace/.masc/config/prompts/keeper.md',
+    override: source === 'OVERRIDE'
+      ? { id: `text:${key}`, key, value: effective, heldBackReason: null, defaultMoved: false, revision }
+      : null,
+    revision,
     templateVariables: [],
   }
 }
@@ -123,6 +124,7 @@ interface Post { readonly url: string; readonly body: unknown }
 
 interface Serve {
   readonly answer: (url: string, body: unknown) => Response | Promise<Response>
+  /** The shared prompts; `null` when they cannot be read. */
   readonly catalog?: unknown
   readonly unreadable?: readonly unknown[]
   readonly showOf?: (name: string) => Response | Promise<Response>
@@ -146,8 +148,8 @@ function serve(options: Serve | Serve['answer']) {
     }
     const op = graphqlOperation(url, init)
     if (op === 'PromptsTabCatalogQuery') {
-      reads.push('/api/v1/prompts')
-      return jsonResponse({ data: { prompts: catalog } })
+      reads.push(op)
+      return catalog === null ? jsonResponse({}, 500) : jsonResponse({ data: { prompts: catalog } })
     }
     if (op === 'PresetsPanelListingQuery') {
       reads.push('/api/v1/presets')
@@ -165,7 +167,7 @@ function serve(options: Serve | Serve['answer']) {
   return { posts, reads: (url: string) => reads.filter(r => r === url).length }
 }
 
-/** Over `serve`: once a write was sent, every read of `url` fails with no answer. */
+/** Over `serve`: once a write was sent, every read of `url` fails with no answer. A read by operation is named by it. */
 function failReadsAfterWrite(url: string) {
   const served = globalThis.fetch
   let wrote = false
@@ -178,7 +180,7 @@ function failReadsAfterWrite(url: string) {
       : undefined
     const matches =
       raw === url
-      || (url === '/api/v1/prompts' && op === 'PromptsTabCatalogQuery')
+      || url === op
       || (url === '/api/v1/presets' && op === 'PresetsPanelListingQuery')
       || (presetShowName !== undefined && url === `/api/v1/presets/show?name=${encodeURIComponent(presetShowName)}`)
     if (wrote && matches) throw new TypeError('Failed to fetch')
@@ -229,7 +231,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
   }
   const mount = () => {
-    render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+    renderInShell(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
     click('[data-section="presets"]')
   }
   const open = async (name: string) => {
@@ -405,7 +407,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   })
 
   it('says it cannot tell what a restore clears while the prompt catalog is unread', async () => {
-    serve({ answer: () => jsonResponse({}), catalog: { unexpected: true } })
+    serve({ answer: () => jsonResponse({}), catalog: null })
     await open('default')
     expect(container.querySelector('[data-testid="preset-clears-unknown"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="preset-clears"]')).toBeNull()
@@ -414,12 +416,12 @@ describe('Runtime → Prompts → 프리셋', () => {
   it('reads the list, the preset on screen and the prompt catalog again on refresh, and the preset when its row is clicked again', async () => {
     const server = serve(() => jsonResponse({}))
     await open('default')
-    const before = [server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('/api/v1/prompts')]
+    const before = [server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('PromptsTabCatalogQuery')]
     const refresh = Array.from(container.querySelectorAll<HTMLButtonElement>('.refresh-btn'))
       .find(b => b.closest('.wka-card')?.querySelector('[aria-label="프리셋 목록"]') != null)
     expect(refresh).toBeDefined()
     refresh!.click()
-    await vi.waitFor(() => expect([server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('/api/v1/prompts')]
+    await vi.waitFor(() => expect([server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('PromptsTabCatalogQuery')]
       .every((n, i) => n > before[i]!)).toBe(true))
     const showReads = server.reads(SHOW_DEFAULT)
     await pick('default')
@@ -428,7 +430,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('names the Prompts view drafts the restore leaves, in its confirm', async () => {
     serve(() => jsonResponse({}))
-    render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+    renderInShell(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
     await pick('keeper.worldview')
     const area = container.querySelector<HTMLTextAreaElement>('textarea')!
     area.value = '<world>unsaved</world>'
@@ -491,7 +493,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('says in the success toast when the prompt catalog read after a restore fails', async () => {
     serve(() => jsonResponse(restored('default')))
-    failReadsAfterWrite('/api/v1/prompts')
+    failReadsAfterWrite('PromptsTabCatalogQuery')
     await open('default')
     click('[data-testid="preset-restore"]')
     await flushUi()
@@ -529,7 +531,7 @@ describe('Runtime → Prompts → 프리셋', () => {
       'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
     ])
     expect(server.posts).toEqual([])
-    const catalogReads = server.reads('/api/v1/prompts')
+    const catalogReads = server.reads('PromptsTabCatalogQuery')
     const showReads = server.reads(SHOW_DEFAULT)
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
@@ -539,7 +541,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(report).toContain('keeper TOML not found')
     expect(report).toContain('일부만 복원했습니다')
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
-    await vi.waitFor(() => expect(server.reads('/api/v1/prompts')).toBe(catalogReads + 1))
+    await vi.waitFor(() => expect(server.reads('PromptsTabCatalogQuery')).toBe(catalogReads + 1))
     await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThan(showReads))
     await pick('night')
     expect(container.querySelector('[data-testid="preset-restore-report"]')?.textContent).toContain('default')

@@ -17,6 +17,8 @@ type node_type =
   | Published_artifact_node
   | Keeper_node
   | Keeper_turn_node
+  | Prompt_item_node
+  | Prompt_override_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -38,6 +40,8 @@ let type_name = function
   | Published_artifact_node -> "PublishedArtifact"
   | Keeper_node -> "Keeper"
   | Keeper_turn_node -> "KeeperTurn"
+  | Prompt_item_node -> "PromptItem"
+  | Prompt_override_node -> "PromptOverride"
 
 module Keeper_group_ref = struct
   type t =
@@ -77,6 +81,10 @@ type lane_addon_ask = { declaration_id : string; ask_id : string }
 type lane_addon = Ask of lane_addon_ask
 type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
 
+type prompt =
+  | Item of string
+  | Override of string
+
 type node_ref =
   | Goal of string
   | Mcp_client of string
@@ -94,6 +102,7 @@ type node_ref =
   | Published_artifact of string
   | Keeper of Keeper_id.Keeper_name.t
   | Keeper_turn of keeper_turn
+  | Prompt of prompt
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -114,6 +123,8 @@ let type_of_ref = function
   | Published_artifact _ -> Published_artifact_node
   | Keeper _ -> Keeper_node
   | Keeper_turn _ -> Keeper_turn_node
+  | Prompt (Item _) -> Prompt_item_node
+  | Prompt (Override _) -> Prompt_override_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -138,7 +149,8 @@ let field_of_ref = function
   | Keeper_tool_approval id
   | Wiki_page id
   | Repository id
-  | Published_artifact id -> id
+  | Published_artifact id
+  | Prompt (Item id | Override id) -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -205,6 +217,8 @@ let ref_of_field node_type field =
           Option.map
             (fun turn_ref -> Keeper_turn { keeper_name; turn_ref })
             (Ids.Turn_ref.of_string turn_ref))
+  | Prompt_item_node -> Some (Prompt (Item field))
+  | Prompt_override_node -> Some (Prompt (Override field))
 
 let node_type_of_name name =
   List.find_opt
@@ -230,7 +244,7 @@ let decode_goal id =
       ( Mcp_client _ | Task _ | Verification_run _ | Keeper_group _
       | Goal_verification_review_run _ | Keeper_tool_approval _ | Wiki_page _
       | Board _ | Keeper_ask _ | Lane_addon _ | Attachment _ | Repository _
-      | Published_artifact _ | Keeper _ | Keeper_turn _ )
+      | Published_artifact _ | Keeper _ | Keeper_turn _ | Prompt _ )
   | None ->
       None
 
@@ -241,6 +255,17 @@ let decode_board id =
       ( Goal _ | Mcp_client _ | Task _ | Verification_run _ | Keeper_group _
       | Goal_verification_review_run _ | Keeper_tool_approval _ | Wiki_page _
       | Keeper_ask _ | Lane_addon _ | Attachment _ | Repository _
+      | Published_artifact _ | Keeper _ | Keeper_turn _ | Prompt _ )
+  | None ->
+      None
+
+let decode_prompt id =
+  match decode id with
+  | Some (Prompt prompt) -> Some prompt
+  | Some
+      ( Goal _ | Mcp_client _ | Task _ | Verification_run _ | Keeper_group _
+      | Goal_verification_review_run _ | Keeper_tool_approval _ | Wiki_page _
+      | Board _ | Keeper_ask _ | Lane_addon _ | Attachment _ | Repository _
       | Published_artifact _ | Keeper _ | Keeper_turn _ )
   | None ->
       None

@@ -5,10 +5,10 @@
 let operation_name = "TuiPromptsQuery"
 
 let query =
-  "query TuiPromptsQuery {\n  prompts {\n    prompts {\n      key\n      category\n      operatorSurface\n      description\n      effective\n      fileValue\n      overrideValue\n      filePath\n      source\n      hasOverride\n      overrideDefaultMoved\n      charCount\n      templateVariables\n    }\n    heldBack {\n      key\n      bytes\n      reason\n    }\n  }\n}\n"
+  "query TuiPromptsQuery {\n  prompts {\n    prompts {\n      ...fields_prompt_item\n    }\n    heldBack {\n      ...fields_prompt_override\n    }\n  }\n}\n\nfragment fields_prompt_override on PromptOverride {\n  id\n  key\n  value\n  heldBackReason\n  defaultMoved\n  revision\n}\n\nfragment fields_prompt_item on PromptItem {\n  id\n  key\n  category\n  operatorSurface\n  description\n  effective\n  source\n  override {\n    ...fields_prompt_override\n  }\n  revision\n  templateVariables\n}\n"
 
 let compact_query =
-  "query TuiPromptsQuery{prompts{prompts{key category operatorSurface description effective fileValue overrideValue filePath source hasOverride overrideDefaultMoved charCount templateVariables}heldBack{key bytes reason}}}"
+  "query TuiPromptsQuery{prompts{prompts{...fields_prompt_item}heldBack{...fields_prompt_override}}}fragment fields_prompt_override on PromptOverride{id key value heldBackReason defaultMoved revision}fragment fields_prompt_item on PromptItem{id key category operatorSurface description effective source override{...fields_prompt_override}revision templateVariables}"
 
 let get_path =
-  "/graphql?query=query%20TuiPromptsQuery%7Bprompts%7Bprompts%7Bkey%20category%20operatorSurface%20description%20effective%20fileValue%20overrideValue%20filePath%20source%20hasOverride%20overrideDefaultMoved%20charCount%20templateVariables%7DheldBack%7Bkey%20bytes%20reason%7D%7D%7D"
+  "/graphql?query=query%20TuiPromptsQuery%7Bprompts%7Bprompts%7B...fields_prompt_item%7DheldBack%7B...fields_prompt_override%7D%7D%7Dfragment%20fields_prompt_override%20on%20PromptOverride%7Bid%20key%20value%20heldBackReason%20defaultMoved%20revision%7Dfragment%20fields_prompt_item%20on%20PromptItem%7Bid%20key%20category%20operatorSurface%20description%20effective%20source%20override%7B...fields_prompt_override%7Drevision%20templateVariables%7D"

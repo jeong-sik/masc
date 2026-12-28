@@ -27,6 +27,8 @@ type node_type =
   | Published_artifact_node
   | Keeper_node
   | Keeper_turn_node
+  | Prompt_item_node
+  | Prompt_override_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -66,6 +68,12 @@ type lane_addon = Ask of lane_addon_ask
     Keeper's turn log does. *)
 type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
 
+(** A prompt, or the text an operator saved for one, each by the prompt's key.
+    A saved text can outlive the prompt. *)
+type prompt =
+  | Item of string
+  | Override of string
+
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
     branch before it compiles. *)
@@ -90,6 +98,7 @@ type node_ref =
   | Keeper of Keeper_id.Keeper_name.t
       (** A Keeper is named by its name (RFC every-entity-is-a-node §3.5). *)
   | Keeper_turn of keeper_turn
+  | Prompt of prompt
 
 val type_of_ref : node_ref -> node_type
 
@@ -125,6 +134,10 @@ val decode_goal : string -> string option
 
 val decode_board : string -> board option
 (** {!decode} for an input that names a Board object and nothing else. *)
+
+val decode_prompt : string -> prompt option
+(** {!decode} for an input that names a prompt or a saved text and nothing
+    else. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the

@@ -1418,6 +1418,8 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Keeper_node -> "{ keepers { __typename } }"
     | Graphql_node_ref.Keeper_turn_node ->
         "{ connectorTurns(first: 1) { __typename } }"
+    | Graphql_node_ref.Prompt_item_node
+    | Graphql_node_ref.Prompt_override_node -> "{ prompts { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -1469,6 +1471,10 @@ let test_node_answers_like_its_root () =
           { keeper_name = "no-such-keeper"
           ; turn_ref = Ids.Turn_ref.make ~trace_id:"no-such-trace" ~absolute_turn:1
           }
+    | Graphql_node_ref.Prompt_item_node ->
+        Graphql_node_ref.(Prompt (Item "no.such.prompt"))
+    | Graphql_node_ref.Prompt_override_node ->
+        Graphql_node_ref.(Prompt (Override "no.such.prompt"))
   in
   let forbidden_messages json =
     List.filter_map

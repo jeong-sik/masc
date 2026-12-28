@@ -47,7 +47,7 @@ let request k m =
 let preview m =
   let pending, ticket, action, vars = request enter m in
   match action with
-  | D.Publish _ -> Alcotest.fail "Enter must never publish a Direct post"
+  | D.Publish _ | D.Recover _ -> Alcotest.fail "Enter must only preview readers"
   | D.Preview draft ->
       let open Yojson.Safe.Util in
       Alcotest.(check string) "preview title" draft.title (vars |> member "title" |> to_string);
@@ -69,11 +69,31 @@ let reviewed ?(names = ["alice"; "bob"]) m =
   | Ok result -> answer ticket (Ok result) pending
   | Error detail -> Alcotest.fail detail
 
+let submission_id fields =
+  let open Yojson.Safe.Util in
+  fields |> member "submission" |> member "id" |> to_string
+
+let input_for ~mode (submission : D.submission) variables =
+  let open Yojson.Safe.Util in
+  let input = member "input" variables in
+  Alcotest.(check string) "submission id on the wire" submission.id (submission_id input);
+  Alcotest.(check string) "Direct action on the wire" mode
+    (input |> member "submission" |> member "mode" |> to_string);
+  input
+
 let send m =
   let pending, ticket, action, variables = request (ctrl "p") m in
   match action with
-  | D.Preview _ -> Alcotest.fail "confirmation issued another preview"
-  | D.Publish _ -> pending, ticket, Yojson.Safe.Util.member "input" variables
+  | D.Preview _ | D.Recover _ -> Alcotest.fail "confirmation did not publish"
+  | D.Publish submission -> pending, ticket, input_for ~mode:"PUBLISH" submission variables
+
+let receipt ticket result m =
+  let next, commands =
+    reply (Msg.Reply_board_direct { modal_submission_id = ticket; result }) m
+  in
+  Alcotest.(check bool) "no automatic submission on a reply" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
+  next, commands
 
 let test_confirm () =
   let initial = start (workspace ()) in
@@ -88,33 +108,29 @@ let test_confirm () =
   Alcotest.(check (list string)) "checked names" ["alice"; "bob"]
     (fields |> member "confirmedTargets" |> to_list |> List.map to_string);
   let once = no_write "do not send twice" (ctrl "p") pending in
-  let next, _ = reply (Msg.Reply_board_direct
-      { modal_submission_id = ticket; result = Ok (D.Created "p-stock") }) once in
-  Alcotest.(check bool) "saved post closes its draft" true (Option.is_none next.inline_modal)
+  let next, _ = receipt ticket (Ok (D.Created "p-stock")) once in
+  Alcotest.(check bool) "saved post closes its draft" true (Option.is_none next.inline_modal);
+  let _, _, another = start next |> paste " again" |> reviewed |> send in
+  Alcotest.(check bool) "deliberately sending the same post again uses a new id" false
+    (String.equal (submission_id fields) (submission_id another))
 
-let test_uncertain () =
+let test_refused () =
   let original = start (workspace ()) |> reviewed in
-  let pending, ticket, _ = send original in
-  List.iter (fun (result, should_read) ->
-    let next, commands =
-      reply (Msg.Reply_board_direct { modal_submission_id = ticket; result }) pending
-    in
-    let feed_reads = List.filter (function
-      | Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
-      | _ -> false) commands in
-    Alcotest.(check int) "one read only after an uncertain write"
-      (if should_read then 1 else 0) (List.length feed_reads);
-    Alcotest.(check bool) "never resend on a reply" false
-      (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
+  let pending, ticket, fields = send original in
+  List.iter (fun result ->
+    let next, commands = receipt ticket result pending in
+    Alcotest.(check bool) "no read after a proven refusal" false
+      (List.exists (function Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
+                   | _ -> false) commands);
     let held = no_write "confirm again before retry" (ctrl "p") next in
-    let _, _, draft = preview held in
-    Alcotest.(check string) "retained the body" body draft.body)
-    [ Ok (D.Refused "readers changed"), false
-    ; Error (Msg.Http_error { status = 403; body = ""; api_error = None }), false
-    ; Error (Msg.Transport Health.Connect_refused), false
-    ; Ok (D.Unconfirmed "readback failed"), true
-    ; Error (Msg.Http_error { status = 504; body = ""; api_error = None }), true
-    ; Error (Msg.Decode_error "lost"), true ]
+    let _, _, revised = paste " again" held |> reviewed |> send in
+    Alcotest.(check string) "retained the editable body" (body ^ " again")
+      Yojson.Safe.Util.(member "body" revised |> to_string);
+    Alcotest.(check bool) "a new submission for the edit" false
+      (String.equal (submission_id fields) (submission_id revised)))
+    [ Ok (D.Refused "readers changed")
+    ; Error (Msg.Http_error { status = 403; body = ""; api_error = None })
+    ; Error (Msg.Transport Health.Connect_refused) ]
 
 let test_late () =
   let pending, first, draft = start (workspace ()) |> preview in
@@ -196,7 +212,7 @@ let suites =
   let quick name = Alcotest.test_case name `Quick in
   [ "board_direct",
     [ quick "confirm the draft once and invalidate on edit" test_confirm
-    ; quick "keep text on refusal and read back on uncertainty" test_uncertain
+    ; quick "keep text editable after a refused publication" test_refused
     ; quick "reject empty, late and previous-session replies" test_late
     ; quick "scroll and send the full list of recipients" test_all_readers
     ; quick "choose a Keeper without a runtime before the list changes" test_personal_address

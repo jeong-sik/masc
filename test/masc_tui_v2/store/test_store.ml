@@ -23,6 +23,7 @@ let () =
        ; Test_store_board_author.suites
        ; Test_store_board_copy.suites
        ; Test_store_board_direct.suites
+       ; Test_store_board_recovery.suites
        ; Test_store_knowledge.suites
        ; Test_store_knowledge_tabs.suites
        ; Test_store_skills_and_addons.suites

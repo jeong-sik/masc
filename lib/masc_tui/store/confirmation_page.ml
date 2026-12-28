@@ -85,12 +85,31 @@ let reader_rows ~lang ~width (checked : Wire_board.Direct.checked) =
   @ rows `Text checked.draft.title
   @ rows `Text checked.draft.body
 
+let submission_rows ~lang ~width (modal : Model.inline_modal_state) =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  if modal.submitting then
+    wrap ~width `Waiting
+      (say ~ko:"응답을 기다립니다. 닫아도 글쓰기에서 다시 확인할 수 있습니다."
+         ~en:"Waiting for the server. Reopen New post to check after closing.")
+  else
+    let reason =
+      match modal.error with
+      | Some detail -> detail
+      | None -> say ~ko:"게시 여부를 확인하지 못했습니다." ~en:"Post not confirmed."
+    in
+    wrap ~width `Warning
+      (say ~ko:"[Ctrl+P]는 게시 여부만 확인합니다. [Ctrl+N]으로 새 초안을 열어 게시하면 중복될 수 있습니다."
+         ~en:"[Ctrl+P] only checks this post. [Ctrl+N] starts a new draft. Posting it may create a duplicate.")
+    @ wrap ~width `Broken reason
+
 let lay_out ~lang ~overlay (modal : Model.inline_modal_state) =
   let w = Inline_card.width overlay in
   let width = (Inline_card.text ~w ~h:3).w in
   let rows =
     match modal.board_draft with
-    | Model.Direct_review checked -> reader_rows ~lang ~width checked
+    | Model.Direct_review (Model.Confirm_readers checked) -> reader_rows ~lang ~width checked
+    | Model.Direct_review (Model.Check_submission submission) ->
+        submission_rows ~lang ~width modal @ reader_rows ~lang ~width submission.checked
     | Model.Workspace_post _ | Model.Attachment_conflict _ | Model.Direct_draft ->
         goal_rows ~lang ~width modal
   in

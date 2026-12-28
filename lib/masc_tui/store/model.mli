@@ -161,13 +161,30 @@ type modal_form_field = {
   secret : bool;
 }
 
+type direct_review =
+  | Confirm_readers of Wire_board.Direct.checked
+  | Check_submission of Wire_board.Direct.submission
+
+type direct_status =
+  | Publishing_direct of int
+  | Recovering_direct of int
+  | Unconfirmed_direct of Say.t
+  | Refused_direct of Say.t
+
+type direct_attempt = {
+  submission : Wire_board.Direct.submission;
+  status : direct_status;
+  draft_fields : modal_form_field list;
+  draft_focus : int;
+}
+
 type board_draft =
   | Workspace_post of Drafts.board_attachments
   | Attachment_conflict of Drafts.board_attachments
       (** The author asked for Direct after attaching a file. Enter must
           not publish the draft to the workspace in that case. *)
   | Direct_draft
-  | Direct_review of Wire_board.Direct.checked
+  | Direct_review of direct_review
 
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
@@ -332,9 +349,9 @@ type t = {
           the screen again. *)
   drafts : Drafts.t;
   chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
-  (** The identity under which these messages were written survives a health
-      probe. Only [auth_session] grants access. A restart changes the instance,
-      not the workspace. *)
+  (** The owner of chat drafts and unresolved Direct posts survives a
+      health probe. Only [auth_session] grants access. A server restart
+      can change the instance within the same workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
@@ -348,6 +365,9 @@ type t = {
   personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
+  direct_attempt : direct_attempt option;
+  (** The author's single outstanding Direct post survives closing the
+      editor. A refused first send restores the editable fields once. *)
   image_inspector : image_inspector_state option;
   discord_replies : Discord_reply_store.t;
   ask_modal : ask_modal option;
@@ -389,6 +409,13 @@ val next_modal_submission_id : t -> int * t
 val modal_mark_submitting_with_id : inline_modal_state -> t -> int * t
 (** Mint a fresh submission id via {!next_modal_submission_id} and mark the
     modal submitting with that exact [submission_id] and cleared error. *)
+
+val interrupt_direct : direct_attempt -> direct_attempt
+(** Release the ticket of a request that can no longer receive its reply. *)
+
+val resume_direct : inline_modal_state -> t -> t * inline_modal_state
+(** Restore the original fields and the status of the last Direct submission
+    into the Board post form. Only a proven refusal resumes editing. *)
 
 val equal_breakpoint : breakpoint -> breakpoint -> bool
 

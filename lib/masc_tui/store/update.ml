@@ -1022,6 +1022,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         work = clear_work_reads after.work |> Work_store.detach_harness;
         nav;
         inline_modal;
+        direct_attempt = Option.map Model.interrupt_direct after.direct_attempt;
         ask_modal;
         config = Config_store.clear_in_flight after.config;
         knowledge;

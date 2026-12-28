@@ -147,11 +147,28 @@ type modal_form_field = {
   secret : bool;
 }
 
+type direct_review =
+  | Confirm_readers of Wire_board.Direct.checked
+  | Check_submission of Wire_board.Direct.submission
+
+type direct_status =
+  | Publishing_direct of int
+  | Recovering_direct of int
+  | Unconfirmed_direct of Say.t
+  | Refused_direct of Say.t
+
+type direct_attempt = {
+  submission : Wire_board.Direct.submission;
+  status : direct_status;
+  draft_fields : modal_form_field list;
+  draft_focus : int;
+}
+
 type board_draft =
   | Workspace_post of Drafts.board_attachments
   | Attachment_conflict of Drafts.board_attachments
   | Direct_draft
-  | Direct_review of Wire_board.Direct.checked
+  | Direct_review of direct_review
 
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
@@ -300,9 +317,9 @@ type t = {
   unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
   chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
-  (** The identity under which these messages were written survives a health
-      probe. Only [auth_session] grants access. A restart changes the instance,
-      not the workspace. *)
+  (** The owner of chat drafts and unresolved Direct posts survives a
+      health probe. Only [auth_session] grants access. A server restart
+      can change the instance within the same workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
@@ -316,6 +333,7 @@ type t = {
   personal_memory : Personal_memory_store.t;
   palette : palette_state;
   inline_modal : inline_modal_state option;
+  direct_attempt : direct_attempt option;
   image_inspector : image_inspector_state option;
   discord_replies : Discord_reply_store.t;
   ask_modal : ask_modal option;
@@ -359,6 +377,34 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             error = None;
           };
     } )
+
+let interrupt_direct attempt =
+  match attempt.status with
+  | Publishing_direct _ | Recovering_direct _ ->
+      let reason =
+        Say.make ~ko:"연결이 끊겨 게시 여부를 확인하지 못했습니다."
+          ~en:"The connection was interrupted before the post was confirmed."
+      in
+      { attempt with status = Unconfirmed_direct reason }
+  | Unconfirmed_direct _ | Refused_direct _ -> attempt
+
+let resume_direct (modal : inline_modal_state) m =
+  match m.direct_attempt with
+  | None -> m, modal
+  | Some { submission; status; draft_fields; draft_focus } ->
+      let modal =
+        { modal with fields = draft_fields; active_field = draft_focus;
+                     board_draft = Direct_review (Check_submission submission) }
+      in
+      let stopped reason =
+        { modal with submitting = false; error = Some (Say.resolve m.lang reason) }
+      in
+      match status with
+      | Publishing_direct submission_id | Recovering_direct submission_id ->
+          m, { modal with submitting = true; submission_id; error = None }
+      | Unconfirmed_direct reason -> m, stopped reason
+      | Refused_direct reason ->
+          { m with direct_attempt = None }, { (stopped reason) with board_draft = Direct_draft }
 
 let equal_breakpoint = Masc_tui_ui.Layout.equal_breakpoint
 let equal_composer_mode = Masc_tui_ui.Composer.equal_mode
@@ -497,6 +543,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     personal_memory = Personal_memory_store.empty;
     palette = { mode = Palette_commands; query = ""; selected = 0 };
     inline_modal = None;
+    direct_attempt = None;
     image_inspector = None;
     discord_replies = Discord_reply_store.empty;
     ask_modal = None;

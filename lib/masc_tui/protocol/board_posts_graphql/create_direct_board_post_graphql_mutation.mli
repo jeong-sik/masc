@@ -11,6 +11,6 @@ val mutation : string
 val compact_mutation : string
 (** Single-line whitespace-compacted mutation used on [POST /graphql]. *)
 
-val post_body : body:string -> confirmed_targets:string list -> hearth:string option -> title:string -> Yojson.Safe.t
+val post_body : body:string -> confirmed_targets:string list -> hearth:string option -> submission:Board_posts_graphql_t.board_direct_submission_input -> title:string -> Yojson.Safe.t
 (** JSON body of [POST /graphql];
     the labelled arguments are the members of the mutation's input object. *)

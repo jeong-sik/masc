@@ -292,6 +292,9 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       m with
       nav;
       inline_modal;
+      direct_attempt =
+        (if Rbac_policy.can_access_inline_action session Nav.Board_new_post
+         then m.direct_attempt else None);
       ask_modal;
       config;
       infra;
@@ -399,6 +402,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   let personal_keepers = Personal_keepers_store.purge m.personal_keepers in
   {
     m with
+    direct_attempt = None;
     fleet;
     work;
     knowledge;
@@ -538,7 +542,16 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
         sidebar_focused = false;
       }
     in
-    let next = { base with nav; inline_modal = None; ask_modal = None } in
+    (* A failed probe hides the form. Only the original sender can reopen
+       it after the workspace and credentials have been checked again. *)
+    let direct_attempt =
+      match next_session with
+      | Rbac.Auth_unavailable _ when Option.is_some m.chat_origin ->
+          Option.map Model.interrupt_direct m.direct_attempt
+      | Rbac.Auth_unavailable _ | Rbac.Signed_out _ | Rbac.Probing_health
+      | Rbac.Probing_identity _ | Rbac.Signed_in _ -> None
+    in
+    let next = { base with nav; inline_modal = None; direct_attempt; ask_modal = None } in
     let next =
       match server_starting with
       | Some _ -> next

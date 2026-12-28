@@ -350,10 +350,21 @@ type direct_post_result = [
   | RefusedDirect <json name="BoardWriteFailed"> of board_write_failure
 ] <ocaml repr="classic">
 
+type board_direct_submission_mode = [
+  | PublishDirect <json name="PUBLISH">
+  | RecoverDirect <json name="RECOVER">
+] <ocaml repr="classic">
+
+type board_direct_submission_input = {
+  id : string;
+  mode : board_direct_submission_mode;
+}
+
 type create_direct_board_post_mutation_input = {
   body : string;
   confirmed_targets <json name="confirmedTargets"> : string list;
   hearth : string nullable;
+  submission : board_direct_submission_input;
   title : string;
 }
 

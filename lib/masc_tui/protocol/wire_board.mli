@@ -183,13 +183,19 @@ val decode_author_change :
 module Direct : sig
   type draft = { title : string; body : string; hearth : string option }
   type checked = private { draft : draft; targets : string list }
-  type request = Preview of draft | Publish of checked
+  type submission = private { id : string; checked : checked }
+  type request = Preview of draft | Publish of submission | Recover of submission
   type preview = Readers of checked | Unavailable of string
   type receipt = Created of string | Unconfirmed of string | Refused of string
 
+  val new_submission : checked -> submission
+  (** Allocate one UUIDv7 when the author confirms a new post. [Recover]
+      reuses that submission, including its original text and readers. *)
+
   val post_body : request -> Yojson.Safe.t
-  (** Both calls use the body of POST /graphql. Only a response for a
+  (** All calls use the body of POST /graphql. Only a response for a
       particular draft can supply the readers to publish it to. *)
+
   val decode_preview : draft -> Yojson.Safe.t -> (preview, string) result
   val decode_receipt : Yojson.Safe.t -> (receipt, string) result
 end

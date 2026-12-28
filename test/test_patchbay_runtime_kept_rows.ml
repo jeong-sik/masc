@@ -446,14 +446,22 @@ let test_recovered_submissions_resolve_their_own_handoffs
         let first =
           resubmit config ~producer ~task_id ~handoff_context:(handoff first_ref)
         in
-        let final = resubmit config ~producer ~task_id ~handoff_context:(handoff final_ref) in
+        let final =
+          resubmit config ~producer ~task_id ~reason:"Rechecked source\xFF"
+            ~handoff_context:(handoff final_ref)
+        in
         let stale_decision =
           Workspace_task.commit_verdict_r config ~task_id ~verification_id:first
             ~verdict:Masc_domain.Verdict_approved
             ~authority:(Masc_domain.System_llm_agent { agent_run_id = "stale-judge" }) ()
         in
-        Alcotest.(check bool) "a superseded submission cannot be approved" true
-          (Result.is_error stale_decision);
+        (match stale_decision with
+         | Error (Masc_domain.Task (Masc_domain.Task_error.VerificationSuperseded
+                    { requested; current; _ })) ->
+             Alcotest.(check (pair string string)) "the old verdict was superseded"
+               (first, final) (requested, current)
+         | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+         | Ok _ -> Alcotest.fail "a superseded submission was approved");
         first, final)
   in
   let decide () =
@@ -561,6 +569,8 @@ let test_recovered_submissions_resolve_their_own_handoffs
          (submission |> member "supersedes_verification_id" |> to_string);
        Alcotest.(check string) "the verdict notes are valid UTF-8"
          "Reviewed evidence\xEF\xBF\xBD" (verdict |> member "notes" |> to_string);
+       Alcotest.(check string) "the submission reason is valid UTF-8"
+         "Rechecked source\xEF\xBF\xBD" (submission |> member "reason" |> to_string);
        check_handoff final_ref submission
    | _ -> Alcotest.fail "expected the corrected submission and its verdict");
   Alcotest.(check bool) "another Task cannot match this verification" true

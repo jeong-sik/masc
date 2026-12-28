@@ -168,6 +168,7 @@ let perform_task_transition
   : executed_transition Masc_domain.masc_result
   =
   let notes = Safe_ops.sanitize_text_utf8 notes in
+  let reason = Safe_ops.sanitize_text_utf8 reason in
   let agent_name, action, actor_kind =
     match request with
     | Agent_action { agent_name; action } -> agent_name, action, Agent

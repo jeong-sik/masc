@@ -253,11 +253,11 @@ let task_moved result =
 (* [producer] submits [task_id], which it holds in progress, for
    verification, through the backlog's own writes. Returns the verification
    it opened. *)
-let resubmit ?handoff_context config ~producer ~task_id =
+let resubmit ?reason ?handoff_context config ~producer ~task_id =
   task_moved
     (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
        ~action:Masc_domain.Submit_for_verification
-       ~notes:"note:committed-output" ?handoff_context
+       ~notes:"note:committed-output" ?reason ?handoff_context
        ~prepare_verification_request:
          (Masc.Verification_protocol.prepare_submit_request ~config)
        ());

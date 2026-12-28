@@ -11,8 +11,8 @@ const samePoints = (a, b) => a.length === b.length && a.every(({ tick, seconds }
   tick === b[i].tick && seconds === b[i].seconds)
 const sameSound = (a, b) => Object.keys(a).every(key => a[key] === b[key])
 
-export function backingTrack(ui, { player, adjust, state, fail, archive }) {
-  const { panel, field, paint, read } = backingControls(ui)
+export function backingTrack(ui, { player, adjust, state, fail, archive, pane }) {
+  const { panel, field, paint, read } = backingControls(ui, pane)
   const summary = panel.querySelector('summary'), error = panel.querySelector('[role=alert]')
   const bar = field('bar'), seconds = field('seconds')
   const file = field('file'), volume = field('volume'), mute = field('mute')
@@ -34,6 +34,7 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     field('redo').disabled = !ahead.length
     field('embedded').hidden = field('extract').hidden = !original?.backingTrack
     field('gp').hidden = !original || !!original.backingTrack
+    field('embed').disabled = field('saveSettings').disabled = !bound
     const section = panel.querySelector('section')
     section.hidden = !recording
     section.inert = !!pending
@@ -85,13 +86,17 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     wave.update(recording)
   }
 
+  function source(take, points) {
+    return { clip: take.processed, points, ...playbackOptions(take.settings, take.duration) }
+  }
   function connect(next, clock) {
-    const points = alignmentOf(clock, next.markers, next.duration)
+    const markers = clock.measures ? clock.measures(next.markers) : next.markers
+    const points = alignmentOf(clock, markers, next.duration)
     const changed = !bound || next.processed !== recording.processed || !samePoints(points, bound)
       || !sameSound(recording.settings, next.settings)
-    if (changed) player.setBacking({ clip: next.processed, points, ...playbackOptions(next.settings, next.duration) })
+    if (changed) player.setBacking(source(next, points))
     bound = points
-    recording = { ...next, timing: clock.timing, maxTick: clock.maxTick }
+    recording = { ...next, markers, timing: clock.timing, maxTick: clock.maxTick }
     if (changed) adjust()
     error.textContent = ''
     status()
@@ -165,16 +170,23 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
 
   function position() {
     if (!recording) return
-    const clock = state()
-    if (clock.timing !== recording.timing || clock.maxTick !== recording.maxTick) {
-      try { connect(recording, clock) }
-      catch (problem) {
-        recording = { ...recording, timing: clock.timing, maxTick: clock.maxTick }
-        if (bound) {
-          detach(true)
-          status()
-          report(new Error('반주를 멈췄습니다. ' + problem.message + ' 동기화점을 수정하세요.'))
+    let clock
+    try {
+      clock = state()
+      if (clock.timing !== recording.timing || clock.maxTick !== recording.maxTick) {
+        const selected = recording.markers.findIndex(p => p.bar === bar.valueAsNumber && p.seconds === seconds.valueAsNumber)
+        connect(recording, clock)
+        if (clock.measures) {
+          drawMarkers()
+          if (selected >= 0) bar.value = recording.markers[selected].bar
         }
+      }
+    } catch (problem) {
+      recording = { ...recording, timing: clock?.timing, maxTick: clock?.maxTick }
+      if (bound) {
+        detach(true)
+        status()
+        report(new Error('반주를 멈췄습니다. ' + problem.message + ' 동기화점을 수정하거나 초기화하세요.'))
       }
     }
     wave.position(bound ? player.backingTime : null)
@@ -247,9 +259,11 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     marker(bar.valueAsNumber, seconds.valueAsNumber)
   }
   field('current').onclick = () => {
-    const index = playingBar(state())
-    if (!index) return report(new Error('현재 마디를 확인할 수 없습니다.'))
-    bar.value = index
+    try {
+      const index = playingBar(state())
+      if (!index) throw new Error('현재 마디를 확인할 수 없습니다.')
+      bar.value = index
+    } catch (problem) { report(problem) }
   }
   field('sound').onsubmit = event => { event.preventDefault(); return edit({ settings: read(recording) }) }
   field('dry').onclick = () => edit({ settings: originalSound(recording.duration) })
@@ -315,7 +329,18 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
       projectId = id
       projectSource = source
     },
-    source(score) { original = score; status() },
+    source(score) {
+      if (pane && original !== score && pending) {
+        pending = null
+        report(new Error('악보가 바뀌어 진행 중인 반주 작업을 취소했습니다.'))
+      }
+      original = score
+      status()
+    },
+    mix() {
+      if (!bound || pending || muted || !volume.valueAsNumber) return null
+      return { name: recording.name, source: source(recording, bound), volume: volume.valueAsNumber / 100 }
+    },
     destroy() { original = projectSource = null; clear(); wave.destroy(); panel.remove() },
   }
 }

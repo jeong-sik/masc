@@ -67,6 +67,9 @@ it('edits through the GP inspector, auditions the solo track and saves an indepe
     const ui = key => host.querySelector('[data-gp="' + key + '"]')
     const action = key => host.querySelector('[data-gp-action="' + key + '"]')
     host.querySelector('[data-panel=track]').click()
+    ui('profile').value = 'tab'
+    ui('profile').dispatchEvent(new Event('change'))
+    field('trackNumbered').click()
     for (const [key, value] of Object.entries({ trackName: '리드 & <앞>', trackShortName: 'Ld',
       trackColor: '#185a93', trackState: 'Solo', trackVolume: 12, trackBalance: 0, trackProgram: 27 })) {
       field(key).value = value
@@ -74,6 +77,15 @@ it('edits through the GP inspector, auditions the solo track and saves an indepe
     }
     expect(action('duplicateTrack').disabled).toBe(true)
     action('setTrack').click()
+    expect(ui('profile').value).toBe('score-tab')
+    expect(shown.at(-1).staves[0].showNumbered).toBe(true)
+    ui('profile').value = 'tab'
+    ui('profile').dispatchEvent(new Event('change'))
+    ui('undo').click()
+    expect(ui('profile').value).toBe('score-tab')
+    expect(field('trackNumbered').checked).toBe(false)
+    ui('redo').click()
+    expect(field('trackNumbered').checked).toBe(true)
     expect(shown.at(-1)).toMatchObject({ name: '리드 & <앞>', shortName: 'Ld', color: { r: 24, g: 90, b: 147 },
       playbackInfo: { isSolo: true, volume: 12, balance: 0, program: 27 } })
     ui('play').click()
@@ -84,8 +96,11 @@ it('edits through the GP inspector, auditions the solo track and saves an indepe
     action('duplicateTrack').click()
     expect(ui('track').value).toBe('2')
     expect(shown.at(-1).name).toBe('두 번째 리드')
+    ui('profile').value = 'tab'
+    ui('profile').dispatchEvent(new Event('change'))
     field('trackProgram').value = '28'
     action('setTrack').click()
+    expect(ui('profile').value).toBe('tab')
     ui('undo').click()
     expect(shown.at(-1).playbackInfo.program).toBe(27)
     ui('redo').click()
@@ -94,6 +109,7 @@ it('edits through the GP inspector, auditions the solo track and saves an indepe
     expect(saved[0].op).toBe('import')
     const result = open(saved[0].data)
     expect(result.current.score.tracks.map(t => t.playbackInfo.program)).toEqual([27, 33, 28])
+    expect(result.current.score.tracks.map(t => t.staves[0].showNumbered)).toEqual([true, false, true])
     expect(new Set(heard(result).notes.map(n => n.track))).toEqual(new Set([0, 1, 2]))
     expect(new Set(heard(result, true).notes.map(n => n.track))).toEqual(new Set([0, 2]))
     const bass = midi(result.performance({ listen: true, part: 1 }).bytes)

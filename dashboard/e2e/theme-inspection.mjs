@@ -147,3 +147,12 @@ export async function checkButton(button) {
   })
   assert.equal(alpha, 255, 'The illustration must not show through a button label')
 }
+
+export async function resizeDashboard(page, viewport) {
+  await page.setViewportSize(viewport)
+  await page.waitForFunction(({ width, height }) => {
+    const shell = document.querySelector('.ap-shell')
+    return innerWidth === width && innerHeight === height
+      && shell?.clientWidth === width && shell.clientHeight === height
+  }, viewport)
+}

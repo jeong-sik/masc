@@ -1,6 +1,8 @@
-import { keepTies, relocateEvents, writtenBeats } from './gp-continuity.mjs'
-import { copyHarmony } from './gp-harmony-edit.mjs'
+import { keepTies } from './gp-continuity.mjs'
+import { alignVoices, anotherBar, editMeasure } from './gp-range.mjs'
 import { attr, child, field, gpPlace, integer, one, refs, textOf } from './gp-tree.mjs'
+
+export { alignVoices, anotherBar, editMeasure }
 
 export const durations = { Whole: '온음표', Half: '2분', Quarter: '4분', Eighth: '8분',
   '16th': '16분', '32nd': '32분', '64th': '64분', '128th': '128분', '256th': '256분' }
@@ -13,7 +15,7 @@ export function rhythmicValue(rhythm) {
     denominator: Number(attr(tuplet, 'den') || 1),
   }
 }
-function writeRhythm(rhythm, { duration, dots = 0, numerator = 1, denominator = 1 }) {
+export function writeRhythm(rhythm, { duration, dots = 0, numerator = 1, denominator = 1 }) {
   if (!Object.hasOwn(durations, duration)) throw new Error('음표 길이를 선택하세요.')
   integer(dots, 0, 3, '점 개수')
   integer(numerator, 1, 64, '잇단음표 개수')
@@ -40,24 +42,6 @@ export function rest(tree, value) {
 export function freeVoice({ voices, line }, pos) {
   if (!line) return pos.voice
   return [0, 1, 2, 3].find(slot => !voices.includes(slot))
-}
-
-// The GP reader chains each voice to the same numbered slot in the
-// following measure, including through empty measures. Change the width
-// of the staff once, preserving holes and every occupied slot.
-export function alignVoices(tree, staffSlot) {
-  const rows = tree.masters.map(master => {
-    const bar = tree.at(master, 'Bars', staffSlot)
-    return { master, slots: refs(bar, 'Voices') }
-  })
-  const width = rows.reduce((n, row) => Math.max(n, row.slots.findLastIndex(id => id !== '-1') + 1), 1)
-  for (const { master, slots } of rows) {
-    if (slots.length === width) continue
-    const measure = tree.at(master, 'Bars', staffSlot, true)
-    if (!measure) throw new Error('이 보표의 마디를 찾을 수 없습니다.')
-    while (slots.length < width) slots.push('-1')
-    tree.setLinks(measure, 'Voices', slots.slice(0, width))
-  }
 }
 
 export function editBeat(pos, op, value) {
@@ -106,46 +90,5 @@ export function editBeat(pos, op, value) {
       } else ids.splice(i === undefined ? ids.length : i + 1, 0, op === 'insert' ? rest(tree, value) : ids[i])
       tree.setLinks(line, 'Beats', ids)
     } else throw new Error('편집할 박을 선택하세요.')
-  }
-}
-
-// A bar reference has a single staff. A voice also belongs to one bar.
-// Clone both when duplicating a measure, while beats still use copy-on-write.
-export function anotherBar(tree, id, blank) {
-  if (id === '-1') return id
-  const bar = tree.create('Bars', tree.row('Bars', id))
-  if (blank) {
-    for (const tag of ['SimileMark', 'XProperties']) one(bar, tag)?.remove()
-    tree.setLinks(bar, 'Voices', Array(Math.max(1, refs(bar, 'Voices').length)).fill('-1'))
-  } else tree.setLinks(bar, 'Voices', refs(bar, 'Voices').map(voiceId =>
-    voiceId === '-1' ? voiceId : attr(tree.create('Voices', tree.row('Voices', voiceId)), 'id')))
-  return attr(bar, 'id')
-}
-
-export function editMeasure(index, op) {
-  return (tree, score) => {
-    const current = tree.masters[index]
-    if (!current) throw new Error('편집할 마디를 선택하세요.')
-    if (op === 'remove' || op === 'duplicate') keepTies(writtenBeats(score, index))
-    if (op === 'remove') {
-      if (tree.masters.length === 1) throw new Error('마지막 한 마디는 지울 수 없습니다.')
-      current.remove()
-      relocateEvents(tree, index, -1)
-      if (index === 0) one(one(tree.root, 'MasterTrack'), 'Anacrusis')?.remove()
-    } else if (op === 'insert' || op === 'duplicate') {
-      keepTies(writtenBeats(score, 0, index))
-      const copy = current.cloneNode(true)
-      for (const key of ['Repeat', 'AlternateEndings', 'Directions', 'Section', 'DoubleBar']) one(copy, key)?.remove()
-      if (op === 'insert') one(copy, 'Fermatas')?.remove()
-      tree.setLinks(copy, 'Bars', refs(copy, 'Bars').map(id => anotherBar(tree, id, op === 'insert')))
-      current.after(copy)
-      if (op === 'duplicate') copyHarmony(tree, current, tree, copy)
-      relocateEvents(tree, index + 1, 1)
-    } else throw new Error('마디 편집 방법을 선택하세요.')
-    return ({ score }) => {
-      const length = tree.masters.length + (op === 'remove' ? -1 : 1)
-      if (score.masterBars.length !== length || score.tracks.some(t => t.staves.some(s => s.bars.length !== length)))
-        throw new Error('다시 연 파일에서 보표마다 마디 수가 다릅니다.')
-    }
   }
 }

@@ -4,27 +4,52 @@ import { sourceEditsFor } from './score-draft.mjs'
 import { checkedClock, clockForEdit, scoreTick } from '../studio-clock.mjs'
 import { checkedSections, emptySheet, keepStaves } from '../studio-sheet.mjs'
 import { selectionBar } from './proposal-audition.mjs'
+import { scoreBarIndex } from './score-bar-index.mjs'
 
-// Display just a page of the score, even for very long recordings. Ranges
-// are always absolute, including distinct occurrences of the same GP bar.
+// Index rests and repeated occurrences without allocating a row per bar.
+export function scorePages(song, horizon, perPage) {
+  if (!Number.isSafeInteger(perPage) || perPage < 1) return null
+  const timeline = scoreBarIndex(song, horizon)
+  if (!timeline) return null
+  const { count, incomplete, byIndex } = timeline
+  function indexAt(tick) {
+    const location = timeline.byTick(tick)
+    return location ? Math.floor(location.index / perPage) : null
+  }
+  function bars(index) {
+    const result = [], start = index * perPage
+    for (let i = start; i < Math.min(start + perPage, count); i++) {
+      const bar = byIndex(i)
+      if (incomplete) {
+        // Check across page boundaries too. A hidden interval cannot be
+        // part of a tie between two adjacent systems on the screen.
+        if (bar.startTick !== (i ? byIndex(i - 1).endTick : 0)) bar.breakBefore = true
+        if (bar.endTick < (i + 1 < count ? byIndex(i + 1).startTick : horizon)) bar.breakAfter = true
+      }
+      result.push(bar)
+    }
+    return result
+  }
+  // Only complete pages strictly inside one run have repeating geometry.
+  const length = Math.ceil(count / perPage)
+  const cuts = new Set([0, length - 1, length])
+  for (const first of timeline.starts) {
+    // A fresh accidental on the far side of a gap can change the width
+    // of the first system even when the same note is held for many pages.
+    if (incomplete && first % perPage === 0) cuts.add(first / perPage + 1)
+    if (!first) continue
+    const page = Math.floor((first - 1) / perPage)
+    cuts.add(page)
+    cuts.add(page + 1)
+  }
+  return { length, cuts, incomplete, indexAt, bars }
+}
+
 export function pageOf(song, at, horizon, count) {
-  const current = selectionBar(song, at, horizon)
-  if (!current) return []
-  let start = current.startTick
-  const index = song.bars?.length ? song.bars.findIndex(b => b.tick === start) : -1
-  for (let i = (index < 0 ? current.bar - 1 : index) % count; i > 0 && start > 0; --i) {
-    const previous = selectionBar(song, start - 1, horizon)
-    if (!previous || previous.startTick >= start) break
-    start = previous.startTick
-  }
-  const bars = []
-  while (start < horizon && bars.length < count) {
-    const bar = selectionBar(song, start, horizon)
-    if (!bar || bar.endTick <= start) break
-    bars.push(bar)
-    start = bar.endTick
-  }
-  return bars
+  const pages = scorePages(song, horizon, count)
+  if (!pages) return []
+  const index = pages.indexAt(at)
+  return index === null ? [] : pages.bars(index)
 }
 
 // A save can be undone too. Use the timing of the current draft even if

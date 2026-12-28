@@ -1,0 +1,86 @@
+// The same track list sits below a score and above the piano roll. Match
+// the direction of the grip to its edge. The list scrolls independently.
+export function trackPanel(ui, repaint) {
+  const { tracks, toggleTracks: toggle, trackSize: grip, document: area } = ui
+  tracks.id = 'ms-tracks-' + crypto.randomUUID()
+  for (const control of [toggle, grip]) control.setAttribute('aria-controls', tracks.id)
+  const direction = () => area.classList.contains('is-scoring') ? -1 : 1
+  let drag, requested, offset = 0
+  function sizes() {
+    const row = tracks.firstElementChild?.offsetHeight ?? 0
+    return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.floor(area.clientHeight / 2))) }
+  }
+  function layout() {
+    const { row, limit } = sizes()
+    grip.hidden = tracks.hidden || !row || limit <= row
+    if (grip.hidden) return
+    if (requested !== undefined)
+      tracks.style.maxHeight = Math.min(Math.max(requested, row), limit) + 'px'
+    const height = tracks.clientHeight
+    grip.setAttribute('aria-valuemin', String(row))
+    grip.setAttribute('aria-valuemax', String(limit))
+    grip.setAttribute('aria-valuenow', String(Math.min(limit, height)))
+    grip.setAttribute('aria-valuetext', '트랙 ' + Math.floor(height / row) + '개 표시')
+  }
+  function size(height) {
+    requested = height
+    if (height === undefined) tracks.style.removeProperty('max-height')
+    layout()
+  }
+  grip.onpointerdown = event => {
+    if (event.button !== 0 || drag) return
+    drag = { id: event.pointerId, from: event.clientY, height: tracks.clientHeight, requested }
+    grip.setPointerCapture(event.pointerId)
+  }
+  grip.onpointermove = event => {
+    if (drag?.id === event.pointerId) size(drag.height + direction() * (event.clientY - drag.from))
+  }
+  grip.onpointerup = grip.onlostpointercapture = event => {
+    if (drag?.id === event.pointerId) drag = null
+  }
+  grip.onpointercancel = event => {
+    if (drag?.id !== event.pointerId) return
+    size(drag.requested)
+    drag = null
+  }
+  grip.ondblclick = () => size(undefined)
+  grip.onkeydown = event => {
+    const { row, limit } = sizes()
+    switch (event.key) {
+      case 'ArrowUp': size(tracks.clientHeight - direction() * row); break
+      case 'ArrowDown': size(tracks.clientHeight + direction() * row); break
+      case 'Home': size(row); break
+      case 'End': size(limit); break
+      case 'Enter': size(undefined); break
+      default: return
+    }
+    event.preventDefault()
+  }
+  function expand(open) {
+    if (!open) offset = tracks.scrollTop
+    tracks.hidden = !open
+    toggle.setAttribute('aria-expanded', String(open))
+    toggle.title = open ? '트랙 목록 접기' : '트랙 목록 펼치기'
+    layout()
+    if (open) {
+      tracks.scrollTop = offset
+      repaint()
+    }
+  }
+  toggle.onclick = () => expand(tracks.hidden)
+  const observer = new ResizeObserver(layout)
+  observer.observe(area)
+  observer.observe(tracks)
+  return {
+    layout,
+    reset() {
+      offset = 0
+      tracks.scrollTop = 0
+    },
+    revealLast() {
+      if (tracks.hidden) expand(true)
+      tracks.scrollTop = tracks.scrollHeight
+    },
+    close() { observer.disconnect() },
+  }
+}

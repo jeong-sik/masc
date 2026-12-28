@@ -1,4 +1,5 @@
 import { scoreExtensions } from './score-formats.mjs'
+import { gpTextOptions } from './gp-text.mjs'
 
 const formats = new Map([
   ['gp', ['Guitar Pro (.gp)', '기존 GP는 첨부 파일까지 그대로 복사합니다. 다른 악보는 GP로 변환합니다.']],
@@ -68,6 +69,7 @@ export function batchPanel() {
         </section>
         <div class="ms-batch-format">
           <label>변환 형식<select data-batch="target"></select></label>
+          <label data-batch="textChoice" hidden>GP3·4·5 문자셋<select data-batch="gpEncoding"></select></label>
           <p data-batch="format"></p>
         </div>
       </fieldset>
@@ -103,6 +105,7 @@ export function batchPanel() {
     return field
   })
   for (const [value, [name]] of formats) add(ui.target, 'option', name).value = value
+  gpTextOptions(ui.gpEncoding)
   ui.target.value = 'gp'
   const describe = () => { ui.format.textContent = formats.get(ui.target.value)[1] }
   return { dialog, ui, filters, describe }

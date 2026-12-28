@@ -1,16 +1,29 @@
 @import './score-surface.css';
 @import './score-tools.css';
+@import './midi-score.css';
 @import './composition.css';
+@import './song-comparison.css';
 @import './score-coach.css';
 @import './instrument-input.css';
 @import './practice.css';
 @import './backing-track.css';
 @import './score-print.css';
 @import './gp-editor.css';
+@import './gp-design.css';
+@import './gp-palette.css';
+@import './gp-transport.css';
+@import './gp-overview.css';
+@import './gp-workspace.css';
+@import './gp-chord.css';
+@import './gp-scale.css';
+@import './gp-mixer.css';
+@import './gp-practice.css';
+@import './line-input.css';
 @import './gp-print.css';
 @import './wave-export.css';
 @import './ascii-import.css';
 @import './batch-dialog.css';
+@import './powertab-dialog.css';
 
 .wk-music > div:last-child { display:flex; flex:1 0 auto; min-height:0; min-width:0 }
 .music-studio {
@@ -34,6 +47,26 @@
 .music-studio label {display:inline-flex;align-items:center;gap:5px;color:var(--fg-3);font-size:12px}
 .music-studio button.ms-primary {background:var(--button-primary-bg);border-color:var(--button-primary-bg);color:var(--button-primary-fg);font-weight:650}
 .music-studio button.ms-primary:hover:not(:disabled){background:var(--button-primary-bg-hover)}
+.music-studio .ms-gp-text {
+  box-sizing:border-box; width:min(28rem,94vw); max-height:90dvh; overflow:auto;
+  padding:18px; margin:auto; color:var(--fg-1); background:var(--bg-1);
+  border:1px solid var(--line-2); border-radius:9px; box-shadow:var(--shadow-2);
+  font-size:13px; line-height:1.5; overflow-wrap:anywhere;
+}
+.ms-gp-text[open] {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.ms-gp-text::backdrop {background:color-mix(in srgb,var(--bg-0) 65%,transparent)}
+.ms-gp-text h2 {font-size:16px}
+.ms-gp-text p,.ms-gp-text dt,.ms-gp-text bdi {color:var(--fg-2)}
+.music-studio .ms-gp-text label {display:grid;color:var(--fg-1)}
+.ms-gp-text dl {
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;
+  margin:0;padding:12px;background:var(--bg-2);border-radius:5px;
+}
+.ms-gp-text :is(ol,dd) {margin:0}
+.ms-gp-text ol {max-height:25dvh;overflow:auto;padding-inline-start:2em}
+.ms-gp-text output {color:var(--err-fg)}
+.ms-gp-text output:empty {display:none}
+.ms-gp-text footer {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
 .ms-appbar,.ms-transport {flex:none;flex-wrap:wrap}
 .ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
@@ -76,7 +109,7 @@
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}
 .ms-start-library button {border:0;text-align:left;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overflow-anchor:none}
 .ms-transport {min-height:49px;gap:12px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
 .ms-controls,.ms-group,.ms-view-tabs {gap:1px}
 .ms-controls button {background:var(--bg-1);height:30px}
@@ -99,12 +132,23 @@
 .ms-arr-title {display:flex;align-items:center;gap:7px;border-right:1px solid var(--line-2);padding:0 8px 0 11px}
 .ms-arr-title h3 {font-size:12px;letter-spacing:.01em}
 .ms-arr-title [data-el=count] {color:var(--fg-3);font:11px var(--font-mono,monospace)}
+.ms-arr-title [data-el=toggleTracks] {min-height:24px;padding:0 5px;font:inherit}
+.ms-arr-title [aria-expanded]::before {content:'▾';display:inline-block;margin-right:5px}
+.ms-arr-title [aria-expanded=false]::before {transform:rotate(-90deg)}
+.ms-arrangement [data-el=trackSize] {
+  grid-column:1/-1;display:grid;place-items:center;height:10px;
+  background:var(--bg-2);cursor:ns-resize;touch-action:none;user-select:none
+}
+.ms-arrangement [data-el=trackSize]::before {content:'';height:3px;width:44px;border-radius:3px;background:var(--fg-3)}
+.ms-arrangement [data-el=trackSize]:is(:hover,:focus-visible,:active)::before {background:var(--brass-1)}
+.ms-document.is-scoring [data-el=trackSize] {order:-1}
+.ms-document.is-scoring .ms-add > div {top:auto;bottom:calc(100% + 4px)}
 .ms-add {margin-left:auto}
 .ms-add summary {min-height:21px;width:23px;padding:0;font-size:15px}
 .ms-add > div {left:0;right:auto}
 .ms-arr-ruler {min-width:0;overflow:hidden;border-bottom:1px solid var(--line-1)}
 .ms-arr-ruler canvas,.ms-track-lane canvas {width:100%;height:100%;display:block;cursor:crosshair}
-.ms-arr-rows {grid-column:1/-1;overflow-y:auto;min-height:70px;max-height:clamp(105px,24dvh,235px);scrollbar-width:thin}
+.ms-arr-rows {grid-column:1/-1;overflow-y:auto;min-height:35px;max-height:clamp(105px,24dvh,235px);scrollbar-width:thin;overflow-anchor:none}
 .ms-track-row {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);height:35px;border-bottom:1px solid var(--line-1)}
 .ms-track-info {display:flex;align-items:center;gap:3px;border-left:3px solid var(--track);border-right:1px solid var(--line-2);background:var(--bg-2);padding:0 6px}
 .ms-track-info button {min-height:21px;border:1px solid var(--line-2);border-radius:2px;padding:1px 4px;background:var(--bg-1);color:var(--fg-2);font:10px var(--font-mono, monospace)}

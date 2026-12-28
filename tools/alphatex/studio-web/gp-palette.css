@@ -1,0 +1,165 @@
+.ms-gp-palette {
+  --gp-tool-size:34px;
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:7px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  touch-action:pan-y pinch-zoom;
+  user-select:none;
+  -webkit-user-select:none;
+  background:var(--bg-1);
+  color:var(--fg-1);
+  border-inline-end:1px solid var(--line-1);
+}
+.ms-gp-palette-set { flex:none; min-width:0 }
+.ms-gp-palette-set > :first-child {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin:0 2px 4px;
+  font:600 11px/1.3 var(--font-sans, sans-serif);
+  color:var(--fg-2);
+}
+.ms-gp-palette-set > :first-child::before {
+  content:"";
+  order:1;
+  flex:1;
+  border-top:1px solid var(--line-2);
+}
+.ms-gp-palette-set small {
+  order:2;
+  font:inherit;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.ms-gp-palette-set small:empty { display:none }
+.ms-gp-palette-set.is-range small { color:var(--brass-1) }
+.ms-gp-palette-set > :last-child {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  grid-auto-rows:var(--gp-tool-size);
+  gap:2px;
+}
+.music-studio .ms-gp-palette button {
+  position:relative;
+  display:grid;
+  grid-template:minmax(0,1fr) / minmax(0,1fr);
+  place-items:center;
+  min-height:0;
+  min-width:0;
+  padding:0;
+  border:1px solid transparent;
+  border-radius:5px;
+  background:transparent;
+  font-size:12px;
+  letter-spacing:0;
+  line-height:1.1;
+  touch-action:manipulation;
+}
+.music-studio .ms-gp-palette button.is-voice {
+  background:var(--bg-3);
+  font:650 14px/1 var(--font-mono,monospace);
+}
+.music-studio .ms-gp-palette button.is-technique {
+  font:italic 700 13px/1 Georgia, serif;
+  white-space:pre-line;
+}
+.ms-gp-palette button > svg {
+  display:block;
+  width:100%;
+  height:100%;
+  max-width:34px;
+  max-height:34px;
+  fill:currentColor;
+  cursor:inherit;
+  pointer-events:none;
+}
+.ms-gp-palette svg text { font-family:'MASC Bravura'; font-weight:400; font-style:normal }
+.music-studio .ms-gp-palette button[aria-pressed=true] {
+  color:var(--brass-1);
+  background:var(--selection-bg);
+  border-color:var(--selection-border);
+}
+.music-studio .ms-gp-palette button[aria-pressed=true]:hover:not(:disabled) {
+  background:var(--brass-soft);
+  border-color:var(--brass-border);
+}
+.music-studio .ms-gp-palette button.is-voice[aria-pressed=true] {
+  color:var(--button-primary-fg);
+  background:var(--button-primary-bg);
+  border-color:var(--button-primary-bg);
+}
+.music-studio .ms-gp-palette button.is-voice[aria-pressed=true]:hover:not(:disabled) {
+  background:var(--button-primary-bg-hover);
+}
+.music-studio .ms-gp-palette button[aria-pressed=mixed] { border-color:var(--brass-border); border-style:dashed }
+.ms-gp-palette button[aria-pressed=mixed]::after {
+  content:"";
+  position:absolute;
+  inset-inline:35%;
+  bottom:0;
+  border-bottom:2px solid var(--brass-1);
+}
+.music-studio .ms-gp-palette button:focus-visible { z-index:1; outline:2px solid var(--focus); outline-offset:-2px }
+.music-studio .ms-gp-palette button:active:not(:disabled) { background:var(--brass-soft); color:var(--brass-1) }
+@media (pointer:coarse) {
+  .ms-gp-palette { --gp-tool-size:42px }
+}
+.ms-gp-palette.is-horizontal {
+  container:gp-palette / size;
+  flex-direction:row;
+  gap:6px;
+  padding:3px 5px;
+  block-size:5.375rem;
+  overflow-y:hidden;
+  touch-action:pan-x pinch-zoom;
+  border-inline-end:0;
+  border-bottom:1px solid var(--line-1);
+}
+.ms-gp-palette.is-horizontal .ms-gp-palette-set {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  padding-inline-end:6px;
+  border-inline-end:1px solid var(--line-2);
+}
+.ms-gp-palette.is-horizontal .ms-gp-palette-set > :first-child { display:none }
+.ms-gp-palette.is-horizontal .ms-gp-palette-set.is-range::before {
+  content:"구간";
+  writing-mode:vertical-rl;
+  text-orientation:upright;
+  color:var(--brass-1);
+  font:600 11px/1 var(--font-sans,sans-serif);
+}
+.ms-gp-palette.is-horizontal .ms-gp-palette-set > :last-child {
+  --gp-palette-rows:1;
+  block-size:min(100%,var(--gp-tool-size));
+  grid-template-columns:none;
+  grid-auto-flow:column;
+  grid-auto-columns:var(--gp-tool-size);
+  grid-template-rows:repeat(var(--gp-palette-rows),minmax(0,1fr));
+}
+@container gp-palette (height >= 66px) {
+  .ms-gp-palette.is-horizontal .ms-gp-palette-set > :last-child {
+    --gp-palette-rows:2;
+    block-size:100%;
+  }
+}
+@media (forced-colors:active) {
+  .music-studio .ms-gp-palette button { border-color:ButtonText }
+  .music-studio .ms-gp-palette button:disabled { color:GrayText; border-color:GrayText; opacity:1 }
+  .music-studio .ms-gp-palette button[aria-pressed=true] {
+    background:Highlight;
+    color:HighlightText;
+    border-color:Highlight;
+    forced-color-adjust:none;
+  }
+  .music-studio .ms-gp-palette button[aria-pressed=mixed] { border:2px dashed Highlight }
+  .music-studio .ms-gp-palette button:focus-visible { outline-color:Highlight; outline-offset:0 }
+}

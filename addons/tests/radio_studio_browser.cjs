@@ -70,6 +70,11 @@ async function clip(page) {
   await page.click("[data-layer=logo]");
   await page.click("[data-layer=background]");
   await page.click("#record");
+  // Edit midway through the same recording, then decode both halves.
+  const started = await page.evaluate(() => performance.now());
+  await page.waitForFunction(start => performance.now() - start >= 5000, started);
+  await page.click("[data-layer=captions]");
+  assert.equal(await page.isVisible("#save"), false);
   await page.waitForSelector("#save:visible", { timeout: 25000 });
   const data = await page.evaluate(async () => {
     const url = document.getElementById("save").href;
@@ -79,9 +84,10 @@ async function clip(page) {
     document.body.append(video);
     await video.play();
     const stream = video.captureStream();
-    const frame = () => new Promise((resolve, reject) => {
+    const frame = after => new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("No decoded video frame")), 5000);
-      video.requestVideoFrameCallback((_, meta) => {
+      video.requestVideoFrameCallback(function sample(_, meta) {
+        if (meta.mediaTime < after) return video.requestVideoFrameCallback(sample);
         clearTimeout(timeout);
         const copy = document.createElement("canvas");
         copy.width = 160;
@@ -90,8 +96,8 @@ async function clip(page) {
         resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL(), layers: window.examinePicture(copy) });
       });
     });
-    const a = await frame();
-    const b = await frame();
+    const a = await frame(0.5);
+    const b = await frame(2);
     const out = {
       w: video.videoWidth, h: video.videoHeight,
       audioTracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length,
@@ -101,7 +107,9 @@ async function clip(page) {
     // A live WebM need not carry a duration. Decode through the last picture
     // to catch exports that stopped immediately after the first few frames.
     video.playbackRate = 4;
-    await new Promise((resolve, reject) => {
+    const last = await frame(7);
+    out.layers.push(last.layers);
+    if (!video.ended) await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Clip did not finish")), 15000);
       video.onended = () => { clearTimeout(timeout); resolve(); };
       video.onerror = () => { clearTimeout(timeout); reject(new Error("Clip could not be decoded")); };
@@ -116,7 +124,7 @@ async function clip(page) {
   assert.equal(data.videoTracks, 1);
   assert.equal(data.w, 960);
   assert.equal(data.h, 540);
-  assert.deepEqual(data.layers, ["wave,captions", "wave,captions"]);
+  assert.deepEqual(data.layers, ["wave,captions", "wave,captions", "wave"]);
   assert(data.advancing, JSON.stringify(data));
   assert(data.seconds >= 9 && data.seconds <= 11, JSON.stringify(data));
   const pending = page.waitForEvent("download");

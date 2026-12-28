@@ -26,6 +26,46 @@ async function picture(page, id, expected) {
     window.examinePicture(document.getElementById(id)) === expected, [id, expected]);
 }
 
+// Hold one real JPEG at the encoder boundary. Inspect the very first send
+// after the take, including the case where a slow viewer skips that frame.
+async function cutWhileEncoding(page) {
+  await page.evaluate(() => {
+    const output = document.getElementById("output");
+    const encode = output.toBlob;
+    output.toBlob = (accept, ...args) => {
+      delete output.toBlob;
+      encode.call(output, jpeg => { window.held = { jpeg, accept }; }, ...args);
+    };
+  });
+  await page.waitForFunction(() => !!window.held);
+  await page.click("#take");
+  await page.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (payload) {
+      if (payload instanceof Blob) {
+        WebSocket.prototype.send = send;
+        window.firstSent = payload;
+      }
+      return send.call(this, payload);
+    };
+    window.held.accept(window.held.jpeg);
+  });
+  await page.waitForFunction(() => !!window.firstSent);
+  const pair = await page.evaluate(async () => {
+    const samples = [];
+    for (const jpeg of [window.held.jpeg, window.firstSent]) {
+      const image = await createImageBitmap(jpeg);
+      samples.push(window.examinePicture(image));
+      image.close();
+    }
+    delete window.firstSent;
+    delete window.held;
+    return samples;
+  });
+  assert.deepEqual(pair, ["captions", "wave"]);
+  return pair;
+}
+
 async function mixLayers({ desk, page, capture, received, track }) {
   const toggle = id => page.click("[data-layer=" + id + "]");
   const preview = layers => picture(page, "preview", layers);
@@ -79,6 +119,12 @@ async function mixLayers({ desk, page, capture, received, track }) {
   // Open a screen with a different mix from both the sender and the next
   // preview. A later console reset or channel change must not retune it.
   await toggle("wave");
+  await toggle("captions");
+  await preview("wave");
+  report.cutDuringEncode = await cutWhileEncoding(page);
+  await incoming("wave");
+  await toggle("captions");
+  await preview("wave,captions");
   const opened = desk.waitForEvent("page");
   await page.click("#program-screen");
   const screen = await opened;
@@ -133,15 +179,30 @@ async function checkScreenLinks({ desk, origin, reads, preparePictures }) {
       assert.equal(await screen.getAttribute("#picture", "aria-label"), null);
       assert.equal(await screen.locator("#notice a").count(), 0);
     }
-    await screen.route("**/studio/wave.mjs", route => route.abort(), { times: 1 });
-    await screen.goto(url + "&layers=wave");
-    await screen.waitForSelector("#notice a");
-    assert.equal(reads(), before);
+    const empty = route => route.fulfill({ body: "", contentType: "application/javascript" });
+    for (const broken of [route => route.abort(), empty]) {
+      await screen.route("**/studio/wave.mjs", broken, { times: 1 });
+      await screen.goto(url + "&layers=wave");
+      await screen.getByRole("status").filter({ hasText: "빛 물결" }).waitFor();
+      assert(await screen.isVisible("#notice a"));
+      assert.equal(reads(), before);
+    }
     await screen.click("#notice a");
     await screen.waitForSelector("#picture[aria-label]");
     await screen.evaluate(examinePicture);
     await picture(screen, "picture", "wave");
     assert(reads() > before);
+    let directorRequests = 0;
+    await screen.route("**/studio/auto/director.mjs", route => {
+      directorRequests++;
+      return route.abort();
+    });
+    await screen.goto(url + "&layers=logo");
+    await screen.waitForSelector("#picture[aria-label]");
+    await screen.evaluate(examinePicture);
+    await picture(screen, "picture", "logo");
+    assert.equal(directorRequests, 0);
+    await screen.unroute("**/studio/auto/director.mjs");
     await screen.goto(url);
     await screen.waitForSelector("#picture[aria-label]");
     await preparePictures(screen);

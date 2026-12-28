@@ -263,6 +263,9 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await manual.goto(origin + "/studio?ch=main");
     await manual.waitForSelector("#auto-toggle:visible:disabled");
     assert.equal(await manual.isVisible("#program-screen"), false);
+    await manual.click("[data-layer=background]");
+    assert(await manual.isVisible("#program-screen"));
+    await manual.click("#restore-layers");
     await manual.click("[data-scene=tide]");
     await manual.click("#toggle");
     await manual.waitForSelector("body[data-sending]");
@@ -283,6 +286,13 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await manual.waitForSelector("#preview-error:visible");
     assert(await manual.isDisabled("#toggle"));
     assert(await manual.isDisabled("#record"));
+    await manual.click("[data-layer=background]");
+    await manual.click("[data-layer=captions]");
+    await manual.evaluate(examinePicture);
+    assert.equal(await manual.evaluate(() => window.examinePicture(document.getElementById("preview"))), "logo");
+    assert(await manual.isEnabled("#toggle"));
+    await manual.click("#restore-layers");
+    await manual.waitForSelector("#preview-error:visible");
     await manual.click("[data-scene=rain]");
     await manual.waitForSelector("#toggle:enabled");
     await manual.close();

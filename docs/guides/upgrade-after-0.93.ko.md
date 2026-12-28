@@ -48,7 +48,8 @@ Keeper 기억은 `__typename`으로 추가, 수정, 철회를 구별합니다.
 | 공유 기억의 `payloadJson`, `afterJson`, `currentLifecycle` | 없습니다 |
 | 공유 기억의 `recordedAt`(날짜 문자열) | `recordedAt`(유닉스 시간, 초 단위). 시각을 모르면 `null`입니다 |
 | Keeper 기억의 `text`, `firstSeenUnix` | `claim`, `firstSeen` |
-| 고치거나 철회한 Keeper 기억의 `atUnix`, `removedAtRev`, `dropReason` | `recordedAt`, `atRev`, `reason` |
+| 수정한 Keeper 기억의 `atUnix` | `KeeperMemoryDiffUpdatedFact`의 `recordedAt`. `atRev`와 `relation`은 그대로입니다 |
+| 철회한 Keeper 기억의 `atUnix`, `removedAtRev`, `dropReason` | `KeeperMemoryDiffRetractedFact`의 `recordedAt`, `atRev`, `reason` |
 | Keeper 기억의 `retrievalCount`, `heat` | `retrieval`의 `count`, `heat`. `retrieval`은 `null`일 수 있습니다 |
 | Keeper 기억의 `lastSeenUnix`, `lastRetrievedAtUnix` | 없습니다 |
 | 추가된 기억의 `addedAtRev`, `atUnix` | 없습니다. 처음 적힌 때는 `fact.firstSeen`입니다 |

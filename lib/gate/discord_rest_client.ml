@@ -560,29 +560,12 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
          request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body
            ~request_id:(next_request_id "send") parse_response)
 
-(* Scan by index so cutting a long response never makes a copy of everything
-   after the cut. *)
-let chunks text ~limit =
-  let size = String.length text in
-  let next start =
-    if start >= size then None
-    else
-      let stop =
-        if limit <= 0 then size else String_util.utf8_offset ~from:start text ~chars:limit
-      in
-      let part =
-        if start = 0 && stop = size then text else String.sub text start (stop - start)
-      in
-      Some (part, stop)
-  in
-  Seq.unfold next 0
-;;
+let chunks = Discord_wire.Text.chunks
 
-(* Truncate content to Discord's message_content_limit for PATCH edits,
-   on a codepoint boundary so the result is valid UTF-8.
-   Discord rejects messages exceeding 2000 Unicode scalar units. *)
 let truncate_to_limit content =
-  String_util.utf8_char_prefix ~max_chars:message_content_limit content
+  match chunks content ~limit:message_content_limit () with
+  | Seq.Nil -> ""
+  | Seq.Cons (first, _) -> first
 
 let build_edit_request ~token ~channel_id ~message_id ~content () =
   let url =
@@ -792,7 +775,8 @@ let embed_description_limit = 4096
 
 let fit_embed_text ~limit text =
   if limit <= 0 then ""
-  else String_util.to_string (String_util.utf8_truncate ~max_chars:limit ~suffix:"…" text)
+  else if String_util.utf8_offset text ~chars:limit = String.length text then text
+  else Discord_wire.Text.prefix ~limit:(limit - 1) text ^ "…"
 
 let validate_embeds embeds =
   let length = String_util.utf8_length in

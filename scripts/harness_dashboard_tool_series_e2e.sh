@@ -2,6 +2,43 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${1:-}" == --help ]]; then
+  echo "Usage: scripts/harness_dashboard_tool_series_e2e.sh [recording.json ...]"
+  echo "Run one Chromium with a fresh context for each 24h tool series recording."
+  exit 0
+fi
+
+# Admit the whole batch before starting pnpm, Vite or a browser.
+gate="${HOME:-}/.local/bin/agent-check"
+script="$ROOT_DIR/scripts/harness_dashboard_tool_series_e2e.sh"
+if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && ( -e "$gate" || -L "$gate" ) ]]; then
+  if [[ ! -f "$gate" || ! -x "$gate" ]]; then
+    echo "agent-check unavailable, deferring browser checks" >&2
+    exit 75
+  fi
+  if [[ "${_MASC_TOOL_SERIES_CHILD:-}" != "$script" ]]; then
+    export _MASC_TOOL_SERIES_CHILD="$script"
+    exec "$gate" -- "$script" "$@"
+  fi
+fi
+unset _MASC_TOOL_SERIES_CHILD
+
+# pnpm --dir changes the working directory. Resolve the caller's filenames first.
+if [[ "${1:-}" == -- ]]; then shift; fi
+if [[ $# -gt 0 && -n "${TOOL_SERIES_RECORDED_JSON:-}" ]]; then
+  echo "Pass recording files or TOOL_SERIES_RECORDED_JSON, not both" >&2
+  exit 64
+fi
+recordings=()
+for file in "$@"; do
+  if [[ ! -f "$file" || ! -r "$file" ]]; then
+    echo "Cannot read a tool series recording" >&2
+    exit 66
+  fi
+  if [[ "$file" != /* ]]; then file="$PWD/$file"; fi
+  recordings+=("$file")
+done
+
 # shellcheck source=scripts/harness/lib/dashboard_dev_server.sh
 source "${ROOT_DIR}/scripts/harness/lib/dashboard_dev_server.sh"
 DASHBOARD_DIR="${ROOT_DIR}/dashboard"
@@ -22,6 +59,6 @@ MASC_DASHBOARD_PROXY_TARGET="${PROXY_TARGET}" \
   harness_dashboard_dev_server_start "${DASHBOARD_DIR}" "${HOST}" "${PORT}" "${APP_URL}" "${SERVER_LOG}"
 TOOL_SERIES_APP_URL="${APP_URL}" \
 TOOL_SERIES_ARTIFACT_DIR="${ARTIFACT_DIR}" \
-  pnpm --dir "${DASHBOARD_DIR}" exec node e2e/tool-series.mjs
+  pnpm --dir "${DASHBOARD_DIR}" exec node e2e/tool-series.mjs ${recordings[@]+"${recordings[@]}"}
 
 printf 'tool series panel Playwright E2E passed\n'

@@ -124,33 +124,61 @@ def recording(fetch: Fetch, isrc: str) -> dict:
             "people": people(relations) if artist else []}
 
 
-def albums(fetch: Fetch, artist: str) -> list[dict]:
-    """Studio albums, oldest first. A list cut short would pass for the whole work, so
-    an artist with more than MAX_ALBUM_PAGES pages of releases gets none."""
-    groups: list[dict] = []
+def albums(fetch: Fetch, artist: str) -> list[dict[str, str | int]]:
+    """Show the dated studio albums only after accounting for every release group."""
+    total: int | None = None
+    seen: set[str] = set()
+    studio: list[tuple[str, str]] = []
     for _ in range(MAX_ALBUM_PAGES):
+        offset = len(seen)
         page = _ask(fetch, f"{MUSICBRAINZ}/release-group", artist=artist, type="album",
-                    limit=MUSICBRAINZ_PAGE, offset=len(groups), fmt="json")
-        groups += page["release-groups"]
-        if len(groups) >= page["release-group-count"]:
-            break
-        if not page["release-groups"]:
+                    limit=MUSICBRAINZ_PAGE, offset=offset, fmt="json")
+        count = page.get("release-group-count")
+        start = page.get("release-group-offset", offset)
+        rows = page.get("release-groups")
+        if type(count) is not int or type(start) is not int or not isinstance(rows, list):
+            raise ValueError("Invalid release group page")
+        if start != offset or len(rows) > MUSICBRAINZ_PAGE or offset + len(rows) > count:
             return []
-    else:
-        return []
-    studio = [one for one in groups if one.get("primary-type") == "Album" and not one.get("secondary-types")
-              and re.match(r"\d{4}", one.get("first-release-date") or "")]
-    return [{"title": one["title"], "year": int(one["first-release-date"][:4])}
-            for one in sorted(studio, key=lambda one: one["first-release-date"])]
+        if total is not None and count != total:
+            return []
+        total = count
+        # The server counts live and undated releases too. Check their identities
+        # before filtering so an overlap cannot stand in for a missing album.
+        for row in rows:
+            match row:
+                case {"id": str(group)} if MUSICBRAINZ_ID.fullmatch(group) and group not in seen:
+                    seen.add(group)
+                case _:
+                    return []
+            if row.get("primary-type") != "Album" or row.get("secondary-types"):
+                continue
+            date = row.get("first-release-date")
+            if isinstance(date, str) and re.match(r"[0-9]{4}", date):
+                title = row.get("title")
+                if not isinstance(title, str):
+                    raise ValueError("Missing album title")
+                studio.append((date, title))
+        if len(seen) == total:
+            return [{"title": title, "year": int(date[:4])}
+                    for date, title in sorted(studio, key=lambda pair: pair[0])]
+        if not rows:
+            return []
+    return []
 
 
 def _cut(text: str, limit: int) -> str:
     """At most `limit` letters, ending with a whole sentence where there is one."""
+    if limit <= 0:
+        return ""
     line = " ".join(text.split())
     if len(line) <= limit:
         return line
     ends = [found.end() for found in SENTENCE_END.finditer(line) if found.end() <= limit]
-    return line[:ends[-1]] if ends else line[:limit].rsplit(" ", 1)[0] + "…"
+    if ends:
+        return line[:ends[-1]]
+    boundary = line.rfind(" ", 0, limit)
+    return line[:boundary if boundary > 0 else limit - 1] + "…"
 
 
 def opening(text: str, limit: int = ABOUT_LETTERS) -> str:

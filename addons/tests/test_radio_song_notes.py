@@ -298,6 +298,10 @@ class SongNotesLookupTests(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 self.assertEqual(collect({**complete, **change}), [])
+        with self.assertRaises(ValueError):
+            collect({**complete, "release-group-count": "2"})
+        with self.assertRaises(ValueError):
+            collect({**complete, "release-groups": [{**second, "title": None}]})
 
     def test_the_opening_ends_with_a_whole_sentence(self):
         self.assertEqual(song_sources.opening("One.  Two.\nThree.", 40), "One. Two.")

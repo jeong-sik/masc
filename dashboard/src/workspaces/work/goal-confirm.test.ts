@@ -460,6 +460,26 @@ describe('confirming a proven Goal', () => {
     await waitFor(() => expect(inbox.detail().textContent).toContain('Rows of b counted'))
   })
 
+  it('shows that this Goal is being confirmed after a return, then allows a retry on refusal', async () => {
+    const answer = gate()
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a'))]
+    const confirmations = serve(goals, () => ({ __typename: 'GoalConfirmationFailed', detail: 'read it again' }), {
+      hold: (operation) => operation === 'GoalConfirmMutation' ? answer.opened : null,
+    })
+    const left = await openInbox(1)
+    await act(async () => left.press())
+    left.view.unmount()
+    const back = await openInbox(1)
+    const pending = within(back.detail()).getByRole('button', { name: '확정 중…' })
+    expect(pending).toMatchObject({ disabled: true })
+    fireEvent.click(pending)
+    expect(confirmations).toHaveLength(1)
+    await act(async () => answer.open())
+    await waitFor(() => expect(back.button().disabled).toBe(false))
+    expect(back.detail().textContent).toContain('Rows of a counted')
+    expect(back.over()).toBeNull()
+  })
+
   it('cannot be given for a Goal that somebody else confirmed, whose proof stays until the person goes on', async () => {
     const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
     serve(goals, () => ({}))

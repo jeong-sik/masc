@@ -3,7 +3,8 @@ import { expect, it, onTestFinished } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
-import { gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { children, gpPlace, one, setProperty } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { trackTools } from '../../../../tools/alphatex/studio-web/gp-track-panel.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { moveTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
@@ -30,6 +31,54 @@ function panel(editor, pos) {
     action: name => host.querySelector('[data-gp-action="' + name + '"]'),
   }
 }
+
+it('edits the written reference and track identity without changing the sounding pitches', () => {
+  const editor = open()
+  editor.edit(setMeasure(at(0), { key: -2, minor: false }))
+  const before = editor.current
+  const { field, action } = panel(editor, at(0))
+  const first = score => score.tracks[0].staves[0].bars[0]
+  const sound = score => first(score).voices[0].beats.flatMap(b => b.notes.map(n => [n.realValue, n.string, n.fret]))
+  field('trackName').value = 'Written in C'
+  field('trackPitch').value = '10'
+  field('trackOctave').value = '3'
+  field('trackOctave').dispatchEvent(new Event('change', { bubbles: true }))
+  expect(action('duplicateTrack').disabled).toBe(true)
+  expect(editor.current).toBe(before)
+  action('setTrack').click()
+  const { score } = saved(editor).current
+  expect(score.tracks[0].name).toBe('Written in C')
+  expect(first(score).keySignature).toBe(0)
+  expect(first(score).voices[0].beats[0].notes[0].displayValueWithoutBend).toBe(66)
+  expect(sound(score)).toEqual(sound(before.score))
+  expect(score.tracks[1].staves[0].displayTranspositionPitch).toBe(before.score.tracks[1].staves[0].displayTranspositionPitch)
+  editor.undo()
+  const restored = editor.current.score
+  expect(restored.tracks[0].name).toBe(before.score.tracks[0].name)
+  expect(first(restored).keySignature).toBe(-2)
+  expect(sound(restored)).toEqual(sound(before.score))
+})
+
+it('can follow the capo with a uniform tuning but makes no suggestion for Drop D or drums', () => {
+  const editor = open()
+  editor.edit(tree => {
+    const part = tree.row('Tracks', tree.order[0])
+    setProperty(children(one(part, 'Staves'), 'Staff')[0], 'CapoFret', 'Fret', 2)
+  })
+  const { field, action } = panel(editor, at(0))
+  action('trackTuningPitch').click()
+  expect(field('trackPitch').value).toBe('2')
+  expect(field('trackOctave').value).toBe('3')
+  expect(action('duplicateTrack').disabled).toBe(true)
+  action('setTrack').click()
+  const stave = saved(editor).current.score.tracks[0].staves[0]
+  expect(stave.displayTranspositionPitch).toBe(-10)
+  expect(stave.bars[0].voices[0].beats[0].notes[0]).toMatchObject({ realValue: 66, fret: 0, displayValueWithoutBend: 76 })
+  const drop = open('\\tuning E4 B3 G3 D3 A2 D2 :1 0.1')
+  expect(panel(drop, at(0)).action('trackTuningPitch')).toBeNull()
+  const kit = open('\\instrument percussion :1 38')
+  expect(panel(kit, at(0)).field('trackPitch')).toBeNull()
+})
 
 it('applies notation, identity and mix together from the inspector and restores them in one undo', () => {
   const editor = open(), before = editor.current.bytes.slice()

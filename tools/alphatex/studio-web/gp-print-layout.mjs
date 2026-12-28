@@ -1,4 +1,5 @@
 import { renderWithBreaks } from './gp-print-breaks.mjs'
+import { concertPlan } from './gp-concert.mjs'
 import { appendScales, drawScales } from './gp-print-scales.mjs'
 import { printEdge as edge, printStyle, printTrackNames } from './gp-print-style.mjs'
 import { paperPage, scorePrintFont } from './score-print-page.mjs'
@@ -67,7 +68,7 @@ function beginAt(part, first) {
   part.systemsLayout = offset ? [size - offset] : []
 }
 
-function renderSystems(engine, score, options, settings, lineWidth) {
+function renderSystems(engine, score, options, settings, lineWidth, tree) {
   const { tracks, first, last, layout, barNumbers } = options
   settings.core.engine = 'svg'
   settings.core.useWorkers = false
@@ -86,6 +87,7 @@ function renderSystems(engine, score, options, settings, lineWidth) {
   }
   settings.notation.elements.set(engine.NotationElement.BarNumber, barNumbers)
   const copy = printCopy(engine, score, settings, options)
+  if (options.concert) concertPlan({ tree, score }, tracks, first, last)?.(copy, engine)
   if (layout === 'source' && first > 1) beginAt(tracks.length === 1 ? copy.tracks[tracks[0]] : copy, first)
   return renderWithBreaks(engine, copy, settings, options, () => renderRows(engine, copy, tracks, settings, lineWidth))
 }
@@ -151,7 +153,7 @@ export function gpPrintLayout(engine, score, options, tree) {
   const settings = new engine.Settings()
   const style = printStyle(engine, score, options, settings)
   const { left, top, text, lineWidth, available } = style
-  const rows = renderSystems(engine, score, options, settings, lineWidth)
+  const rows = renderSystems(engine, score, options, settings, lineWidth, tree)
   const pages = [[]]
   let y = 0, reduced = false
   for (const system of systemsOf(rows, first, last)) {

@@ -4,6 +4,7 @@ import { addTrack, trackKinds, trackNotations } from './gp-track-add.mjs'
 import { moveTrack, removeTrack } from './gp-track-order.mjs'
 import { allowedNotation, notationBits } from './gp-track-views.mjs'
 import { instrumentOptions } from './instruments.mjs'
+import { pitchControls } from './gp-pitch-panel.mjs'
 
 function add(parent, tag, text) {
   const node = document.createElement(tag)
@@ -172,6 +173,7 @@ export function trackTools(context) {
   shortName.placeholder = '이름에서 자동 생성'
   const color = control(label, 'trackColor', '트랙 색', 'color', current.color)
   const notation = notationControls(form, place.staff.track, current.notation)
+  const pitch = pitchControls(form, context)
 
   const mix = group(form, '연주 설정')
   const state = control(mix, 'trackState', '재생', 'select')
@@ -195,6 +197,8 @@ export function trackTools(context) {
     const patch = {}
     const flags = notation()
     if (flags !== undefined) patch.notation = flags
+    const transpose = pitch()
+    if (transpose !== undefined) patch.transpose = transpose
     for (const [key, node] of Object.entries(controls)) {
       const value = typeof current[key] === 'number' ? (node.value === '' ? NaN : Number(node.value)) : node.value
       if (value !== current[key]) patch[key] = value

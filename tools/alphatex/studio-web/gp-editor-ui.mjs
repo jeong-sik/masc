@@ -27,6 +27,7 @@ export function shell(host) {
       <select data-gp="zoom" aria-label="악보 확대율"></select>
       <button data-gp="focus" aria-pressed="false">악보만</button>
       <button data-gp="finishDesign" hidden>조판 마치기</button>
+      <button data-gp="written" hidden title="악기별 기보로 돌아갑니다" aria-label="콘서트 톤 끄기" aria-pressed="true">콘서트 톤 ×</button>
       <button data-gp="play">처음부터 재생</button>
       <div class="ms-gp-transport" data-gp="transport"></div>
       <button data-gp="repeat">마디 반복</button>

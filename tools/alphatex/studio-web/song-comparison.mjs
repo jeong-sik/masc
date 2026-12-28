@@ -1,4 +1,5 @@
 import { makeOption } from './gp-option.mjs'
+import { writeLabel } from './studio-labels.mjs'
 import { compareReferences } from './song-comparison-matches.mjs'
 
 export { comparePassage } from './song-comparison-matches.mjs'
@@ -79,7 +80,7 @@ export function comparisonPanel(host, actions, onEvidence = () => {}) {
     clear.hidden = picked.hidden = !choices.size
     clear.disabled = blocked
     for (const button of picked.querySelectorAll('button')) button.disabled = blocked
-    start.textContent = choices.size ? '담은 ' + choices.size + '곡 비교' : '선택 구간과 비교'
+    writeLabel(start, choices.size ? '담은 ' + choices.size + '곡 비교' : '선택 구간과 비교')
     start.disabled = blocked || !!request || pending || !choices.size && !library.has(reference.value)
     cancel.hidden = !request
     here.hidden = there.hidden = stop.hidden = !selected

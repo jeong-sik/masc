@@ -162,6 +162,10 @@ export async function checkInteraction(page, app, directory) {
     compose.push(result)
   }
   console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
+  for (const row of compose) {
+    assert.deepEqual(row.composer, { elements: 0, labels: 0 })
+    assert.deepEqual([row.source, row.paper, row.lanes], [0, 0, 0])
+  }
   await summary.click()
   await paper.focus()
   await page.keyboard.press('Escape')

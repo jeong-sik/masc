@@ -150,6 +150,8 @@ class ReceiverWatch:
 
     def __init__(self, root: Path):
         self.root = root
+        # Only the station's HTTP listeners can supply this, never a relay report.
+        self.local_page: str | None = None
         # The report, the page this worker serves, and this package's digest
         # for the modules the report names (None when they could not be read).
         self.last: tuple[Report, str, str | None] | None = None
@@ -177,7 +179,11 @@ class ReceiverWatch:
                     LOG.warning("Cannot read the radio package to compare a receiver report: %s", exc)
         self.last = (report, page, own)
 
-    def fields(self, now: float) -> dict[str, Match | int]:
+    def fields(self, now: float) -> dict[str, str | int]:
+        page = {"receiver_url": self.local_page} if self.local_page is not None else {}
+        return {**page, **self._relay_fields(now)}
+
+    def _relay_fields(self, now: float) -> dict[str, Match | int]:
         if self.last is None:
             return {"receiver_site": "unseen", "receiver_code": "unseen"}
         report, page, own = self.last

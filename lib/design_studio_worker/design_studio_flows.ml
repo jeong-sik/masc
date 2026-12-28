@@ -10,7 +10,7 @@ type result_of_press = Open | Close | Check | Uncheck | Go of { destination : in
 type step = { target : target; label : string; result : result_of_press; comment : string option }
 type t = { design : string; draft : int; frame : string; name : string; steps : step list }
 type save = { previous : int; flow : t }
-type outcome = Saved of int | Changed of int | No_frame of int | Denied
+type outcome = Saved of int | Changed of int | No_frame of int | Denied | Too_large
 
 let format = "masc.design-flow/v1"
 
@@ -88,7 +88,10 @@ let missing db flow =
       | Open | Close | Check | Uncheck -> None) flow.steps in
   check (List.sort_uniq Int.compare (flow.draft :: next))
 
-let save store ~keeper ~now { previous; flow } =
+let file revision body : Yojson.Safe.t =
+  `Assoc [ "revision", `Int revision; "flow", body ]
+
+let save store ~keeper ~now ~fits { previous; flow } =
   Store.write store (fun db ->
       let* allowed = match keeper with
         | None -> Ok true
@@ -114,11 +117,15 @@ let save store ~keeper ~now { previous; flow } =
           then Ok (Saved current)
           else if previous <> current then Ok (Changed current)
           else
-            let revision = current + 1 in
-            let+ () = Store.add db
-                "INSERT INTO flows(design, draft, name, revision, body, keeper, at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-                (args @ [ Store.number revision; Store.json (json flow); Store.text_or_null keeper; Store.real now ]) in
-            Saved revision)
+            let revision = current + 1 and contents = json flow in
+            (* The read reply has a larger envelope than the save request.
+               Do not commit a file the board can never open again. *)
+            if not (fits (file revision contents)) then Ok Too_large
+            else
+              let+ () = Store.add db
+                  "INSERT INTO flows(design, draft, name, revision, body, keeper, at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                  (args @ [ Store.number revision; Store.json contents; Store.text_or_null keeper; Store.real now ]) in
+              Saved revision)
 
 let index db ~design ~draft =
   let+ entries = Store.rows db
@@ -134,7 +141,7 @@ let version ~design ~draft row =
   let* revision = Store.number_at row 1 in
   let* flow = Store.json_at body row 2 in
   if flow.design <> design || flow.draft <> draft || flow.name <> name then Error "flow address mismatch"
-  else Ok (`Assoc [ "revision", `Int revision; "flow", json flow ] : Yojson.Safe.t)
+  else Ok (file revision (json flow))
 
 let revision db ~design ~draft ~name number =
   Store.first db

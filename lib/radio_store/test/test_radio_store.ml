@@ -670,7 +670,9 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap;
                   case "a reminder follows a break across clips and restart" test_break_reminder ];
-      "catalogue", [ station "a failed video rolls back both search pages" Radio_catalog_cases.rollback ];
+      "catalogue", [ station "a failed video rolls back both search pages" Radio_catalog_cases.rollback;
+                     station "a country change during search prevents registration" Radio_catalog_cases.market;
+                     station "the writer rechecks the caller after a handover" Radio_catalog_cases.handover ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ];
       "assignments", [

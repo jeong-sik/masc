@@ -17,7 +17,7 @@ let pages = [ "https://music.apple.com/kr/song/1220001001"; "forest" ]
 
 (* Only service replies are supplied here. Page selection, registration
    and subsequent reads all use the station's actual database. *)
-let services () =
+let services ?(on_response = Fun.id) () =
   let send (request : Services.request) =
     let body = match Uri.path (Uri.of_string request.url) with
       | "/lookup" ->
@@ -25,6 +25,7 @@ let services () =
       | "/search" ->
         {|{"results":[{"trackId":1220001002,"artistName":"Example B","trackName":"Forest","trackTimeMillis":194000}]}|}
       | path -> Alcotest.failf "unexpected request to %s" path in
+    on_response ();
     Ok { Services.status = 200; body } in
   let video _ ~seconds:_ =
     Ok {|{"id":"otherShow01","title":"Forest","channel":"Example C","duration":183,"artist":"Example C","track":"Forest"}|} in
@@ -64,3 +65,39 @@ let rollback db = Eio_mock.Backend.run_full (fun _ ->
   List.iter (fun (row : Tracks.kept) ->
     Alcotest.(check (option string)) "original caller" by row.added_by;
     Alcotest.(check (float 0.)) "writer's timestamp" 102. row.added_at) rows)
+
+let market db = Eio_mock.Backend.run_full (fun _ ->
+  (* Another writer can commit a change while the services are still answering. *)
+  let on_response () = write db (fun writer -> Database.set_meta writer "country" "JP") in
+  let batch = ok (Find.collect db (services ~on_response ()) ~by station Find.All ~most:3 pages) in
+  check_empty db;
+  let authorize reading ~by:_ ~at:_ =
+    let country = ok (Database.meta reading "country") |> require "committed country" in
+    Ok { station with country } in
+  refused "station_changed" (Find.publish batch ~now:(fun () -> 110.) ~authorize);
+  check_empty db)
+
+let handover db = Eio_mock.Backend.run_full (fun _ ->
+  let batch = ok (Find.collect db (services ()) ~by station Find.All ~most:3 pages) in
+  check_empty db;
+  let clock = ref 119. in
+  let held, acquired = Eio.Promise.create () in
+  let waiting, started = Eio.Promise.create () in
+  let replace () = write db (fun writer ->
+    Eio.Promise.resolve acquired ();
+    Eio.Promise.await waiting;
+    clock := 120.;
+    Database.set_meta writer "presenter" "sangsu") in
+  let publish () =
+    Eio.Promise.await held;
+    let authorize reading ~by:caller ~at =
+      Alcotest.(check (option string)) "the request still belongs to rin" by caller;
+      Alcotest.(check (float 0.)) "time after acquiring the writer" 120. at;
+      let presenter = ok (Database.meta reading "presenter") in
+      Alcotest.(check (option string)) "new presenter committed" (Some "sangsu") presenter;
+      if presenter = caller then Ok station
+      else Command.refused "not_presenter" "The show changed during the search" in
+    Eio.Promise.resolve started ();
+    refused "not_presenter" (Find.publish batch ~now:(fun () -> !clock) ~authorize) in
+  Eio.Fiber.both replace publish;
+  check_empty db)

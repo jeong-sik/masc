@@ -1810,11 +1810,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await view.findByTestId('ma-keepers-empty')
     const open = () => fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     const submit = () => fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
-    const choice = (name: string) => view.getByRole<HTMLInputElement>('radio', { name })
+    const choice = (name: string) => view.getByRole('radio', { name }) as HTMLInputElement
     open()
     expect(choice('부를 때만').checked).toBe(true)
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'heron' } })
-    const model = view.getByLabelText<HTMLSelectElement>('처음에 쓸 모델')
+    const model = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     await waitFor(() => expect(Array.from(model.options, option => option.value)).toContain('rt-claude-sonnet'))
     fireEvent.change(model, { target: { value: 'rt-claude-sonnet' } })
     fireEvent.click(choice('스스로 시작'))

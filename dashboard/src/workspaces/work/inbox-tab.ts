@@ -1063,6 +1063,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     canRead: canReadMember,
     waiting: entries,
     listed: filter === 'audit' ? null : filteredEntries,
+    isCurrent: entry => current[entry.kind],
     view: `${requestedFilter} ${normalizedSearch}`,
     linkedKey,
     isLinkInView: requestedFilter === 'all' || requestedFilter === linkedSource,
@@ -1815,6 +1816,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               canConfirm=${canDecideInboxEntry(selectedEntry, session) && !isOver}
               visible=${detailVisible}
               disabled=${actionDisabled}
+              confirming=${isDeciding}
               onSend=${() => begin(selectedEntry.key)}
               onAnswer=${(refusal: string | null) => goalAnswered(selectedEntry.key, selectedEntry.goal.title, refusal)}
             >

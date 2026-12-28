@@ -36,6 +36,7 @@ let gates: string[]
 let decisionRoutes: Map<string, string | null>
 let gateReads: number
 let answerRead: (rows: unknown) => Response | Promise<Response>
+let answerGateRead: typeof answerRead
 let answerDecision: (url: string, body: Record<string, unknown>) => Response | Promise<Response>
 let decided: unknown[]
 let clock: ReturnType<typeof stillClock>
@@ -111,6 +112,7 @@ beforeEach(() => {
   decisionRoutes = new Map()
   gateReads = 0
   answerRead = json
+  answerGateRead = json
   answerDecision = (url, body) => url === '/api/v1/dashboard/gate/resolve'
     ? gateReceipt(body.id, body.decision)
     : json({ settled: true })
@@ -131,7 +133,7 @@ beforeEach(() => {
     }
     if (isDashboardGateRead(url)) {
       gateReads += 1
-      return json({
+      return answerGateRead({
         data: gqlDashboardGateData({
           approvalQueue: {
             __typename: 'DashboardGateApprovalQueueReady',
@@ -343,6 +345,81 @@ describe('what the Inbox says of a decision', () => {
     await answer({ error: 'not now' }, 503)
     expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('not now')])).toEqual([['error', true]])
     expect(document.querySelector('.md-detail [role="alert"]')).toBeNull()
+  })
+})
+
+describe.each(['tool', 'gate'] as const)('a %s decision across Inbox visits', kind => {
+  function queue(...names: string[]) {
+    tools = kind === 'tool' ? names : []
+    gates = kind === 'gate' ? names : []
+  }
+  const receipt = () => kind === 'tool' ? { settled: true } : gateReceipt('build', 'approve').json()
+  const decision = () => kind === 'tool' ? 'build' : expect.objectContaining({ id: 'build', decision: 'approve' })
+
+  async function leaveWhileSending() {
+    queue('build', 'test')
+    const view = await openInbox()
+    const answer = holdDecision()
+    await press(approve())
+    expect(decided).toEqual([decision()])
+    view.unmount()
+    return answer
+  }
+
+  it('does not take a missing row for a receipt', async () => {
+    const answer = await leaveWhileSending()
+    queue('test')
+    await openInbox()
+    await reread()
+    expect(rows()).toEqual(['test'])
+    expect(heading()).toBe('build')
+    expect(approve()).toMatchObject({ disabled: true })
+    expect(over()).toBeNull()
+    await answer(await receipt())
+    expect(heading()).toBe('test')
+    expect(decided).toEqual([decision()])
+  })
+
+  it('does not pick a stale first row after its receipt arrived while the Inbox was closed', async () => {
+    const answer = await leaveWhileSending()
+    queue('test')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const read = vi.fn(async (payload: unknown) => {
+      await held
+      return json(payload)
+    })
+    if (kind === 'tool') answerRead = read
+    else answerGateRead = read
+    await answer(await receipt())
+    expect(read).toHaveBeenCalled()
+    await openInbox()
+    try {
+      expect(heading()).not.toBe('build')
+    } finally {
+      await act(async () => { release() })
+    }
+    await vi.waitFor(() => expect(rows()).toEqual(['test']))
+    expect(heading()).toBe('test')
+    expect(approve()).toMatchObject({ disabled: false })
+    expect(over()).toBeNull()
+    expect(decided).toEqual([decision()])
+  })
+
+  it('allows a new attempt on the same request after the server refuses the first', async () => {
+    const answer = await leaveWhileSending()
+    await openInbox()
+    expect(approve()).toMatchObject({ disabled: true })
+    await answer({ error: 'decision rejected' }, 400)
+    expect(heading()).toBe('build')
+    expect(approve()).toMatchObject({ disabled: false })
+    const retry = holdDecision()
+    await press(approve())
+    expect(decided).toEqual([decision(), decision()])
+    queue('test')
+    await retry(await receipt())
+    expect(heading()).toBe('test')
+    expect(over()).toBeNull()
   })
 })
 

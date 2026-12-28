@@ -148,6 +148,8 @@ export interface GoalConfirmProps {
   readonly visible: boolean
   /** Whether the button waits: for a decision on its way, or for a list that is late or could not be read again. */
   readonly disabled: boolean
+  /** The Inbox owns this decision even when a different instance sent it. */
+  readonly confirming?: boolean
   readonly onSend: () => void
   /** A confirmation, a refusal, or a missing answer. The reader can be elsewhere by then. */
   readonly onAnswer: (refusal: string | null) => void
@@ -160,12 +162,13 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
   readonly verdict: GoalConfirmProof_verdict$key
 }) {
   const verdict = useFragment(verdictFragment, props.verdict)
-  const [confirm, confirming] = useMutation<GoalConfirmMutation>(confirmMutation, (environment, config) =>
+  const [confirm, confirmingHere] = useMutation<GoalConfirmMutation>(confirmMutation, (environment, config) =>
     commitMutation<GoalConfirmMutation>(environment, {
       ...config,
       cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
     }),
   )
+  const confirming = props.confirming ?? confirmingHere
   const evidence = evidenceText(verdict.evidence)
   const decide = useSettledDecision(`${props.visible} ${verdict.requestId}`)
 

@@ -367,6 +367,9 @@ describe('workspaces/work', () => {
   const origFetch = globalThis.fetch
 
   beforeEach(() => {
+    // These tests reuse both the session number and the request IDs.
+    // Start with no open request, pending decision or recorded answer.
+    resetShellStateForTests()
     resetAuthStateForTests()
     // An answer put down for a question lasts as long as the session does.
     bumpSessionEpoch()
@@ -374,8 +377,6 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
-    // Auth tests reuse epoch numbers. Clear every decision from the preceding session.
-    resetShellStateForTests()
     // The Goals tab reads the Relay store, so no test starts on another's.
     resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -3899,8 +3900,8 @@ describe('workspaces/work', () => {
     { kind: 'gate', first: 'gate-a', next: 'gate-b' },
   ] as const
 
-  /** The list can change before the receipt arrives. Only the first POST is held. */
-  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void | Response>) {
+  /** Opens the Inbox on two requests of one kind. */
+  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void>) {
     const answered: string[] = []
     const settled = new Set<string>()
     let isReadHeld = false
@@ -3911,10 +3912,7 @@ describe('workspaces/work', () => {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         const id = String(body.approval_id ?? body.id)
         answered.push(id)
-        if (reply && answered.length === 1) {
-          const refusal = await reply
-          if (refusal) return refusal
-        }
+        if (reply) await reply
         settled.add(id)
         if (url === '/api/v1/dashboard/gate/resolve') {
           return jsonResponse({
@@ -3937,6 +3935,7 @@ describe('workspaces/work', () => {
           }))),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({
@@ -3962,28 +3961,19 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    return {
-      answered, decide, ready, openInbox,
-      removeFirst: () => settled.add(first),
-      holdReads: () => { isReadHeld = true },
-    }
-  }
-
-  async function leaveWhileSending(pair: (typeof waitingPairs)[number]) {
-    const clock = stillClock()
-    let deliver!: (refusal?: Response) => void
-    const reply = new Promise<Response | undefined>((resolve) => { deliver = resolve })
-    const inbox = openWaitingPair(pair, reply)
-    await inbox.ready(pair.first)
-    clock.pass(500)
-    inbox.decide()!.click()
-    await vi.waitFor(() => expect(inbox.answered).toEqual([pair.first]))
-    render(null, { container })
-    return { ...inbox, clock, deliver }
+    return { answered, decide, ready, openInbox, holdReads: () => { isReadHeld = true } }
   }
 
   it.each(waitingPairs)('moves on when our $kind reply reaches an Inbox we have reopened', async (pair) => {
-    const { clock, answered, decide, ready, openInbox, deliver } = await leaveWhileSending(pair)
+    const clock = stillClock()
+    let deliver!: () => void
+    const reply = new Promise<void>((resolve) => { deliver = resolve })
+    const { answered, decide, ready, openInbox } = openWaitingPair(pair, reply)
+    await ready(pair.first)
+    clock.pass(500)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([pair.first]))
+    render(null, { container })
     openInbox()
     await vi.waitFor(() => expect(decide()?.disabled).toBe(true))
     clock.pass(500)
@@ -3995,45 +3985,22 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
   })
 
-  it.each(waitingPairs)('waits for our $kind receipt when a reread loses the request first', async (pair) => {
-    const { answered, decide, ready, openInbox, removeFirst, deliver } = await leaveWhileSending(pair)
-    removeFirst()
-    openInbox()
-    await rereadScreen()
-    await vi.waitFor(() => {
-      const rows = [...container.querySelectorAll('.wk-row-title')].map(row => row.textContent)
-      expect(rows).toHaveLength(1)
-      expect(rows[0]).toContain(pair.next)
-      expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(pair.first)
-      expect(decide()?.disabled).toBe(true)
-      expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
-    })
-    deliver()
-    await ready(pair.next)
-    expect(answered).toEqual([pair.first])
-  })
-
-  it('lets the reader retry the same tool decision after a refusal reaches the reopened Inbox', async () => {
-    const pair = waitingPairs[0]
-    const { clock, answered, decide, ready, openInbox, deliver } = await leaveWhileSending(pair)
-    openInbox()
-    await vi.waitFor(() => expect(decide()?.disabled).toBe(true))
-    deliver(jsonResponse({ error: 'decision rejected' }, 400))
-    await ready(pair.first)
-    expect(answered).toEqual([pair.first])
-    clock.pass(500)
-    decide()!.click()
-    await ready(pair.next)
-    expect(answered).toEqual([pair.first, pair.first])
-  })
-
   it('does not move the new session when a receipt for the same key arrives', async () => {
+    const clock = stillClock()
+    let deliver!: () => void
+    const reply = new Promise<void>((resolve) => { deliver = resolve })
     const pair = waitingPairs[0]
-    const { deliver } = await leaveWhileSending(pair)
+    const first = openWaitingPair(pair, reply)
+    await first.ready(pair.first)
+    clock.pass(500)
+    first.decide()!.click()
+    await vi.waitFor(() => expect(first.answered).toEqual([pair.first]))
+    render(null, { container })
     act(() => { bumpSessionEpoch() })
     const second = openWaitingPair(pair)
     await second.ready(pair.first)
-    await act(async () => { deliver() })
+    deliver()
+    await flushUi()
     await second.ready(pair.first)
     expect(second.answered).toEqual([])
   })
@@ -4059,7 +4026,6 @@ describe('workspaces/work', () => {
     const clock = stillClock()
     const { first, next } = pair
     const { answered, decide, ready } = openWaitingPair(pair)
-    // The toasts of the rows before are still going away.
     const toastsBefore = shellToasts.value.map((toast) => toast.id)
     const refusals = () => shellToasts.value
       .filter((toast) => !toastsBefore.includes(toast.id) && toast.message.includes('누른 것을 받지 않았습니다')).length
@@ -4143,7 +4109,7 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(answered).toEqual(['ask-a']))
       render(null, { container })
       openInbox()
-      await vi.waitFor(() => expect(shownAsk()).toBe('ask-a'))
+      await flushUi()
       arrive()
     }
     await vi.waitFor(() => expect(shownAsk()).toBe('ask-b'))

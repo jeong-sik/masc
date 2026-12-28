@@ -5117,6 +5117,7 @@
        ; The operator quiz case loads its declaration and runs its worker:
        ; the built masc-addon-worker, which the rule after
        ; test_lane_addon_native_runtime copies beside the test.
+       ../docs/examples/lane-addons/theme-studio.toml
        ../docs/examples/lane-addons/operator-quiz.toml masc-addon-worker)
  (libraries
   alcotest

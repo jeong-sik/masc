@@ -1,0 +1,11 @@
+# Copying this example creates no model order or schedule.
+# The model job for this installation is morning-room/palette.
+id = "morning-room"
+run_id = "gallery"
+operator_authority = true
+package = "theme-studio"
+
+[binding]
+sources = []
+# Empty record grants keep model requests private without reading any records.
+records = []

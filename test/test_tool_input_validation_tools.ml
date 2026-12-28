@@ -433,6 +433,7 @@ let test_validate_args_masc_board_post_get_accepts_comment_cursor () =
           (Yojson.Safe.to_string (Tool_result.data result)))
     [ "comment_tail", [ "comment_tail", `Int 5 ]
     ; "comment_tail 0 (body only)", [ "comment_tail", `Int 0 ]
+    ; "comment_id", [ "comment_id", `String ("c-" ^ String.make 32 'a') ]
     ; ( "after_comment_id"
       , [ "after_comment_id", `String ("c-" ^ String.make 32 'a'); "comment_limit", `Int 10 ] )
     ];

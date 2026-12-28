@@ -331,7 +331,7 @@ let join_search_hits ~max_bytes ~header ~full ~one_line ~reference hits =
     let note _ count =
       Printf.sprintf
         "(뒤의 %d개는 번호만 표시합니다. masc_board_post_get에 post_id를 넘기세요. \
-         comment_offset이 있으면 함께 넘기세요.)"
+         댓글 끝의 대괄호에서 첫 ID를 골라 comment_id로 함께 넘기세요.)"
         count
     in
     match search_prefix ~max_bytes ~header:row_header ~separator:"\n" ~note
@@ -349,8 +349,8 @@ let join_search_hits ~max_bytes ~header ~full ~one_line ~reference hits =
       let note shown shortened =
         Printf.sprintf
           "(본문은 앞의 %d개만 실었습니다. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였습니다. \
-           본문은 post_id로 masc_board_post_get을 호출해 읽으세요. 줄에 comment_offset이 있으면 \
-           함께 넘기세요.)"
+           본문은 post_id로 masc_board_post_get을 호출해 읽으세요. 댓글 끝의 대괄호에서 첫 ID를 골라 \
+           comment_id로 함께 넘기세요.)"
           shown shortened
       in
       match search_prefix ~max_bytes ~header ~separator:"\n---\n" ~note

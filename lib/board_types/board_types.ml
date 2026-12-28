@@ -521,11 +521,18 @@ module Limits = struct
 end
 
 module Comment_page = struct
+  type anchor = Exact | After
+
+  let anchor_name = function
+    | Exact -> "comment_id"
+    | After -> "after_comment_id"
+  ;;
+
   type start =
     | From_offset of int
     | Latest
     | Tail
-    | After_comment of Comment_id.t
+    | By_id of anchor * Comment_id.t
 
   type request =
     { start : start
@@ -536,7 +543,7 @@ module Comment_page = struct
     | Comment_offset
     | Comment_limit
     | Comment_tail
-    | After_comment_id
+    | Id_argument of anchor
 
   type request_error =
     | Arguments_not_an_object
@@ -548,7 +555,7 @@ module Comment_page = struct
         { argument : argument
         ; given : string
         }
-    | Not_a_comment_id of string
+    | Not_a_comment_id of anchor * string
     | Negative_offset of int
     | Limit_out_of_bounds of int
     | Tail_out_of_bounds of int
@@ -561,14 +568,15 @@ module Comment_page = struct
     | Comment_offset -> "comment_offset"
     | Comment_limit -> "comment_limit"
     | Comment_tail -> "comment_tail"
-    | After_comment_id -> "after_comment_id"
+    | Id_argument anchor -> anchor_name anchor
   ;;
 
   (* Every argument a request reads, by the name a call spells. A page
      selection that travels beside its bytes (a verifier's source cursor) is
      these members of the call and no others. *)
   let argument_names =
-    List.map argument_name [Comment_offset; Comment_limit; Comment_tail; After_comment_id]
+    List.map argument_name
+      [ Comment_offset; Comment_limit; Comment_tail; Id_argument After; Id_argument Exact ]
   ;;
 
   let integer_argument (fields : (string * Yojson.Safe.t) list) argument =
@@ -582,16 +590,16 @@ module Comment_page = struct
 
   (* The id is parsed here, where the call arrives, so a read never looks up
      an id the store could not have minted. *)
-  let comment_id_argument (fields : (string * Yojson.Safe.t) list) =
-    match List.assoc_opt (argument_name After_comment_id) fields with
+  let comment_id_argument (fields : (string * Yojson.Safe.t) list) anchor =
+    match List.assoc_opt (anchor_name anchor) fields with
     | None -> Ok None
     | Some (`String raw) ->
       (match Comment_id.of_string raw with
        | Ok comment_id -> Ok (Some comment_id)
-       | Error _ -> Error (Not_a_comment_id raw))
+       | Error _ -> Error (Not_a_comment_id (anchor, raw)))
     | Some ((`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as value)
       ->
-      Error (Not_a_string { argument = After_comment_id; given = Json_util.kind_name value })
+      Error (Not_a_string { argument = Id_argument anchor; given = Json_util.kind_name value })
   ;;
 
   let bounded_limit = function
@@ -603,14 +611,8 @@ module Comment_page = struct
 
   let conflict given conflicts_with = Error (Conflicting_arguments { given; conflicts_with })
 
-  (* Each of comment_offset, comment_tail and after_comment_id says where the
-     page starts, so two of them in one call name two pages. The call is
-     refused rather than one of them winning: a winner the caller did not
-     pick reads a page it did not ask for. comment_tail is also the page's
-     size, so comment_limit beside it is a second size. With none of them the
-     read starts at the newest comment: a caller that does not know the
-     thread yet wants its tail, and comment_offset=0 is how it asks for the
-     head. *)
+  (* The starting point is unique. A tail count and an exact comment also
+     fix the page size. An unnamed start keeps the newest comments. *)
   let request_of_args (args : Yojson.Safe.t) =
     match args with
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -620,12 +622,18 @@ module Comment_page = struct
       let* offset = integer_argument fields Comment_offset in
       let* limit = integer_argument fields Comment_limit in
       let* tail = integer_argument fields Comment_tail in
-      let* after = comment_id_argument fields in
-      (match tail, after, offset, limit with
-       | Some _, Some _, _, _ -> conflict Comment_tail After_comment_id
-       | Some _, None, Some _, _ -> conflict Comment_tail Comment_offset
-       | Some _, None, None, Some _ -> conflict Comment_tail Comment_limit
-       | Some count, None, None, None ->
+      let* after = comment_id_argument fields After in
+      let* exact = comment_id_argument fields Exact in
+      (match exact, tail, after, offset, limit with
+       | Some _, Some _, _, _, _ -> conflict (Id_argument Exact) Comment_tail
+       | Some _, None, Some _, _, _ -> conflict (Id_argument Exact) (Id_argument After)
+       | Some _, None, None, Some _, _ -> conflict (Id_argument Exact) Comment_offset
+       | Some _, None, None, None, Some _ -> conflict (Id_argument Exact) Comment_limit
+       | Some id, None, None, None, None -> Ok { start = By_id (Exact, id); limit = 1 }
+       | None, Some _, Some _, _, _ -> conflict Comment_tail (Id_argument After)
+       | None, Some _, None, Some _, _ -> conflict Comment_tail Comment_offset
+       | None, Some _, None, None, Some _ -> conflict Comment_tail Comment_limit
+       | None, Some count, None, None, None ->
          (* 0 asks for the post body with no comments: the [Latest] page is
             then empty and the body still travels (task-1820 D2 rows). A count
             of 1 or more names the end of the thread: [Tail]. *)
@@ -634,15 +642,15 @@ module Comment_page = struct
          else if count = 0
          then Ok { start = Latest; limit = count }
          else Ok { start = Tail; limit = count }
-       | None, Some _, Some _, _ -> conflict After_comment_id Comment_offset
-       | None, Some comment_id, None, limit ->
+       | None, None, Some _, Some _, _ -> conflict (Id_argument After) Comment_offset
+       | None, None, Some comment_id, None, limit ->
          let* limit = bounded_limit limit in
-         Ok { start = After_comment comment_id; limit }
-       | None, None, Some offset, _ when offset < 0 -> Error (Negative_offset offset)
-       | None, None, Some offset, limit ->
+         Ok { start = By_id (After, comment_id); limit }
+       | None, None, None, Some offset, _ when offset < 0 -> Error (Negative_offset offset)
+       | None, None, None, Some offset, limit ->
          let* limit = bounded_limit limit in
          Ok { start = From_offset offset; limit }
-       | None, None, None, limit ->
+       | None, None, None, None, limit ->
          let* limit = bounded_limit limit in
          Ok { start = Latest; limit })
   ;;
@@ -653,10 +661,11 @@ module Comment_page = struct
       Printf.sprintf "%s must be an integer (got %s)" (argument_name argument) given
     | Not_a_string { argument; given } ->
       Printf.sprintf "%s must be a string (got %s)" (argument_name argument) given
-    | Not_a_comment_id raw ->
+    | Not_a_comment_id (anchor, raw) ->
       Printf.sprintf
-        "after_comment_id %S is not a comment id; expected %s, the id a thread \
+        "%s %S is not a comment id. Expected %s, the id a thread \
          page prints beside each comment"
+        (anchor_name anchor)
         raw
         Comment_id.accepted_format
     | Negative_offset offset ->
@@ -677,8 +686,12 @@ module Comment_page = struct
         (argument_name given)
         (argument_name conflicts_with)
         (match conflicts_with with
-         | Comment_limit -> "comment_tail is already the number of comments to read."
-         | Comment_offset | Comment_tail | After_comment_id ->
+         | Comment_limit ->
+           (match given with
+            | Comment_tail -> "comment_tail is already the number of comments to read."
+            | Id_argument Exact -> "comment_id selects exactly one comment."
+            | Id_argument After | Comment_offset | Comment_limit -> "Send only one page size.")
+         | Comment_offset | Comment_tail | Id_argument _ ->
            "each one says where the page starts. Send only one of them.")
   ;;
 
@@ -696,7 +709,8 @@ module Comment_page = struct
         ; total : int
         }
     | Comment_not_found of
-        { comment_id : Comment_id.t
+        { anchor : anchor
+        ; comment_id : Comment_id.t
         ; total : int
         }
 
@@ -758,14 +772,12 @@ module Comment_page = struct
     | From_offset offset when offset > total ->
       Offset_out_of_range { requested = offset; total }
     | From_offset offset -> forward offset
-    (* The anchor's own position is resolved on this read, so a sweep that
-       moved it still starts the page right after it. The newest comment
-       anchors an empty end page, which is how a reader learns nothing new
-       arrived. *)
-    | After_comment wanted ->
+    (* Expiry can shift the whole thread between a search and a read.
+       Resolve the id against this read before selecting one item or its successors. *)
+    | By_id (anchor, wanted) ->
       (match List.find_index (is_wanted wanted) items with
-       | Some index -> forward (index + 1)
-       | None -> Comment_not_found { comment_id = wanted; total })
+       | Some index -> forward (match anchor with Exact -> index | After -> index + 1)
+       | None -> Comment_not_found { anchor; comment_id = wanted; total })
     (* The page ends at the thread's end and grows backwards, so a page the
        budget cuts keeps the newest comments and names where it starts. *)
     | Latest | Tail ->
@@ -784,11 +796,14 @@ module Comment_page = struct
     && (match a.start, b.start with
         | (Latest | Tail), (Latest | Tail) -> true
         | From_offset x, From_offset y -> Int.equal x y
-        | After_comment x, After_comment y ->
+        | By_id (Exact, x), By_id (Exact, y)
+        | By_id (After, x), By_id (After, y) ->
           String.equal (Comment_id.to_string x) (Comment_id.to_string y)
-        | (Latest | Tail), (From_offset _ | After_comment _)
-        | From_offset _, (Latest | Tail | After_comment _)
-        | After_comment _, (Latest | Tail | From_offset _) -> false)
+        | By_id (Exact, _), By_id (After, _)
+        | By_id (After, _), By_id (Exact, _)
+        | (Latest | Tail), (From_offset _ | By_id _)
+        | From_offset _, (Latest | Tail | By_id _)
+        | By_id _, (Latest | Tail | From_offset _) -> false)
   ;;
 
   module Position = struct

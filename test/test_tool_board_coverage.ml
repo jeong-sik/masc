@@ -2830,6 +2830,28 @@ let test_post_get_reads_after_a_seen_comment () =
     read_page ~result_boundary:Tool_output.Sent_to_client ~label post_id args
   in
   let after_fifth = read ~label:"after the fifth" [ "after_comment_id", `String (id_at 4) ] in
+  let exact = [ "comment_id", `String (id_at 4) ] in
+  let fifth = read ~label:"the fifth only" exact in
+  check_page ~label:"the fifth only" fifth ~offset:4 ~returned:1 ~total:12 ~next_offset:(Some 5);
+  Alcotest.(check bool) "the named comment has neither neighbour" true
+    (contains fifth.body (id_at 4)
+     && not (contains fifth.body (id_at 3)) && not (contains fifth.body (id_at 5)));
+  List.iter
+    (fun (field, value) ->
+       check_get_rejected ~label:("exact beside " ^ field) post_id ((field, value) :: exact)
+         ("comment_id cannot be sent with " ^ field))
+    [ "after_comment_id", `String (id_at 4)
+    ; "comment_offset", `Int 4
+    ; "comment_limit", `Int 1
+    ; "comment_tail", `Int 1
+    ];
+  check_get_rejected ~label:"a non-string comment id" post_id
+    [ "comment_id", `Null ] "comment_id must be a string";
+  check_get_rejected ~label:"a malformed comment id" post_id
+    [ "comment_id", `String "c-placeholder" ] "comment_id \"c-placeholder\" is not a comment id";
+  let another_post = create_post_with_comments ~count:1 in
+  check_get_rejected ~label:"another thread cannot supply a comment" another_post exact
+    "names no comment of";
   check_page
     ~label:"after the fifth"
     after_fifth
@@ -3403,11 +3425,20 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
     ~total:comment_count
     ~next_offset:(Some page_limit);
   let store = Board_dispatch.backend () in
-  let oldest =
+  let oldest, target, neighbour =
     match Board_dispatch.get_post_and_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-    | Ok (_, oldest :: _) -> oldest
-    | Ok (_, []) | Error _ -> Alcotest.fail "the thread has no comment to expire"
+    | Ok (_, oldest :: target :: neighbour :: _) -> oldest, target, neighbour
+    | Ok (_, _) | Error _ -> Alcotest.fail "the thread has no comments to compare"
   in
+  let target_id = Board.Comment_id.to_string target.id in
+  let found =
+    dispatch_result "masc_board_search"
+      (make_args [ "query", `String target.content; "scope", `String "comments" ])
+  in
+  Alcotest.(check bool) "the search hit identifies this thread and its second comment" true
+    (Tool_result.is_success found
+     && contains (Tool_result.message found) post_id
+     && contains (Tool_result.message found) target_id);
   let comment_key = Board.Comment_id.to_string oldest.Board.id in
   (* Expired at epoch + 1s, then swept, the way the sweeper finds it. *)
   Hashtbl.replace store.Board.comments comment_key { oldest with Board.expires_at = 1.0 };
@@ -3418,6 +3449,21 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
     (Board.Rewrites.equal store.Board.rewrites_due
        (Board.Rewrites.of_list [ Posts; Comments ]));
   let remaining = comment_count - 1 in
+  let read ~label args =
+    read_page ~result_boundary:Tool_output.Sent_to_client ~label post_id args
+  in
+  let by_position = read ~label:"old position" [ "comment_offset", `Int 1; "comment_limit", `Int 1 ] in
+  let neighbour_id = Board.Comment_id.to_string neighbour.id in
+  Alcotest.(check bool) "the old position would now open a different reply" true
+    (contains by_position.body neighbour_id && not (contains by_position.body target_id));
+  let by_id = read ~label:"search hit" [ "comment_id", `String target_id ] in
+  check_page ~label:"the hit moved to the front" by_id
+    ~offset:0 ~returned:1 ~total:remaining ~next_offset:(Some 1);
+  Alcotest.(check bool) "the search id still opens only the original reply" true
+    (contains by_id.body target_id && contains by_id.body target.content
+     && not (contains by_id.body neighbour_id));
+  check_get_rejected ~label:"the expired comment has no substitute" post_id
+    [ "comment_id", `String comment_key ] "names no comment of";
   let next =
     read_page
       ~result_boundary:Tool_output.Sent_to_client
@@ -4262,7 +4308,7 @@ let test_large_comment_search_reopens_every_match () =
       Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator
         ~result_boundary:(Tool_output.Projected_for_model model_projection)
         "masc_board_post_get"
-        (post_get_args post_id ["comment_offset", `Int earliest; "comment_limit", `Int 1])
+        (post_get_args post_id ["comment_id", `String ids.(earliest)])
     in
     Alcotest.(check bool) "the oldest reply opens" true (Tool_result.is_success result);
     let body = project_board_text ~model_projection result in
@@ -4407,7 +4453,10 @@ let test_search_reads_a_reply_despite_a_matching_post () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
   let post_id = create_post_with_comments ~count:2 in
-  let reply_id = add_comment_id ~post_id "산책 탭을 오른쪽으로 옮겼어요" in
+  let parent_text = "먼저 확인할 내용" in
+  let parent_id = add_comment_id ~post_id parent_text in
+  let reply_text = "산책 탭을 오른쪽으로 옮겼어요" in
+  let reply_id = add_comment_id ~post_id ~parent_id reply_text in
   let other =
     dispatch_result "masc_board_post"
       (make_args ["content", `String "산책 기록 탭"; "author", `String "search-writer"])
@@ -4425,6 +4474,19 @@ let test_search_reads_a_reply_despite_a_matching_post () =
       let response = find ["scope", `String "comments"; "compact", `Bool compact] in
       Alcotest.(check bool) "the reply belongs to the original thread" true
         (contains response post_id && contains response reply_id && not (contains response other_id));
+      let shown_id, shown_parent =
+        match List.rev (String.split_on_char '[' response) with
+        | details :: _ ->
+          Scanf.sscanf details "%[^,], reply to %[^,]," (fun id parent -> id, parent)
+        | [] -> Alcotest.fail "the search returned no reply"
+      in
+      Alcotest.(check (pair string string)) "the first id names the reply, the second its parent"
+        (reply_id, parent_id) (shown_id, shown_parent);
+      let exact = read_page ~result_boundary:official_client_lane ~label:"exact reply"
+          post_id ["comment_id", `String shown_id] in
+      Alcotest.(check int) "only the reply was requested" 1 exact.returned;
+      Alcotest.(check bool) "the hit opens the reply without the parent body" true
+        (contains exact.body reply_text && not (contains exact.body parent_text));
       let offset =
         match Str.split (Str.regexp_string "comment_offset=") response with
         | [_; rest] -> Scanf.sscanf rest "%d" Fun.id

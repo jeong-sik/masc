@@ -1024,7 +1024,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const [instructions, setInstructions] = useState('')
   const [activation, setActivation] = useState<PersonalKeeperActivation>('on_demand')
   const instructionBytes = utf8ByteLength(instructions)
-  const tooLong = instructionBytes > PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES
+  const excessBytes = instructionBytes - PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES
+  const tooLong = excessBytes > 0
+  const size = instructionBytes.toLocaleString(currentUiLang())
+  const limit = PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES.toLocaleString(currentUiLang())
   const [runtimeId, setRuntimeId] = useState('')
   const firstModel = listed ? null : offeredRuntime(props.menu, runtimeId)
   const menuRef = useRef(props.menu)
@@ -1234,12 +1237,26 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </fieldset>
 
           <label className="kp-kv-box kp-personal-instructions">
-            <span className="kp-kv-k">${resolveCopy({ ko: '개별 지시문 (선택)', en: 'Instructions (optional)' })}</span>
+            <span className="kp-kv-k flex flex-wrap items-baseline justify-between gap-x-2">
+              <span>${resolveCopy({ ko: '개별 지시문 (선택)', en: 'Instructions (optional)' })}</span>
+              <span id=${`${id}-instructions-size`} className="tnum" data-testid="ma-instructions-size">
+                ${resolveCopy({ ko: `${size} / ${limit}바이트`, en: `${size} / ${limit} bytes` })}
+              </span>
+            </span>
+            ${tooLong && html`
+              <span id=${`${id}-instructions-error`} className="kp-instructions-error" role="alert">
+                ${resolveCopy({
+                  ko: `지시문을 ${excessBytes.toLocaleString('ko')}바이트 이상 줄여 주세요.`,
+                  en: `Shorten the instructions by at least ${excessBytes.toLocaleString('en')} ${excessBytes === 1 ? 'byte' : 'bytes'}.`,
+                })}
+              </span>
+            `}
             <textarea
               className="kp-textarea"
               rows=${3}
               aria-label=${resolveCopy({ ko: '개별 지시문', en: 'Instructions' })}
-              aria-describedby=${`${id}-instructions-hint`}
+              aria-describedby=${`${id}-instructions-size ${id}-instructions-hint`}
+              aria-errormessage=${tooLong ? `${id}-instructions-error` : undefined}
               aria-invalid=${tooLong || undefined}
               disabled=${busy}
               value=${instructions}
@@ -1249,14 +1266,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               }}
             />
             <span id=${`${id}-instructions-hint`} className="kp-roster-sub">
-              ${tooLong
-                ? resolveCopy({ ko: '지시문을 줄여 주세요.', en: 'Shorten the instructions.' })
-                : resolveCopy({ ko: '만든 뒤에는 바꿀 수 없습니다.', en: 'Instructions are fixed at creation.' })}
               ${resolveCopy({
-                ko: '개인 대화에는 Claude Code가 필요합니다. 다른 계정을 보호하기 위해 서버가 Codex 실행을 막습니다.',
-                en: 'Personal chat requires Claude Code. The server blocks Codex here to protect other accounts.',
+                ko: '지시문은 첫 대화부터 적용되며 저장 후 바꿀 수 없습니다. 계정 보호를 위해 개인 대화에는 Claude Code만 씁니다.',
+                en: 'Instructions apply from the first conversation and cannot be changed later. Personal chat only uses Claude Code to protect other accounts.',
               })}
-              ${instructionBytes} / ${PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES} B
             </span>
           </label>
 

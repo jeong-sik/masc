@@ -151,11 +151,12 @@ let python_project fixture =
   save (Filename.concat fixture.root "pyproject.toml") "[project]\nname = \"fixture\"\n";
   save (Filename.concat fixture.root "a.py") source
 
-let call ?(question = "definition") ?(line = 3) ?(symbol = "run") ?occurrence path =
+let call ?(question = "definition") ?(line = 3) ?(symbol = "run") ?occurrence ?cwd path =
   `Assoc
     ([ "question", `String question; "path", `String path; "line", `Int line
      ; "symbol", `String symbol ]
-     @ Option.fold ~none:[] ~some:(fun n -> [ "occurrence", `Int n ]) occurrence)
+     @ Option.fold ~none:[] ~some:(fun n -> [ "occurrence", `Int n ]) occurrence
+     @ Option.fold ~none:[] ~some:(fun dir -> [ "cwd", `String dir ]) cwd)
 
 (* The Gate as a recorder: every input it is shown, and whether it lets the
    session run. *)
@@ -234,6 +235,30 @@ let test_three_spellings_reach_one_file () =
      | inputs -> failf "%s: the Gate was asked %d times" spelling (List.length inputs));
     assert_server_gone spelling fixture)
     [ "relative", "a.py"; "endpoint", a_py; "host", Filename.concat fixture.host_root "a.py" ]
+
+let test_search_directory_selects_the_document () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let dir = Filename.concat fixture.root "src" in
+  Unix.mkdir dir 0o700;
+  let target = Filename.concat dir "a.py" in
+  save target source;
+  let args = call ~cwd:" src " " a.py " in
+  let shown, authorize = gate ~allow:true in
+  let answer = answer_of (ask fixture clock ~authorize args) in
+  check_locations "the nested file wins over the root's namesake"
+    [ location ~path:"src/a.py" ~inside:true ] answer;
+  (match !shown with
+   | [ input ] ->
+     check string "authorized file" target (Yojson.Safe.Util.to_string (member "document" input));
+     check bool "replay keeps the caller's directory" true
+       (Code_query.call_of_gate_input input = Ok args)
+   | inputs -> failf "the Gate was asked %d times" (List.length inputs));
+  let root_file = Filename.concat fixture.root "a.py" in
+  check_locations "an absolute path is not prefixed again"
+    [ location ~path:"a.py" ~inside:true ]
+    (answer_of (ask fixture clock ~authorize (call ~cwd:"src" root_file)));
+  assert_server_gone "search directory" fixture
 
 (* The outline is asked with the path alone: no line or name to place, the
    Gate shown the call as given, and the answer's lines counted from 1 as
@@ -428,6 +453,7 @@ let test_refusals_come_before_the_gate () =
   Unix.mkdir loose 0o700;
   save (Filename.concat loose "a.py") source;
   Unix.symlink (Filename.concat loose "a.py") (Filename.concat fixture.root "escape.py");
+  Unix.symlink loose (Filename.concat fixture.root "linked");
   let caller = Tool_result.Workflow_rejection and policy = Tool_result.Policy_rejection in
   List.iter (fun (what, args, class_, needle) ->
     let shown, authorize = gate ~allow:true in
@@ -450,6 +476,10 @@ let test_refusals_come_before_the_gate () =
     ; "a link in the tree to a file outside it", call "escape.py", policy
     , "path_resolves_outside_sandbox"
     ; "a relative path that climbs out", call "../loose/a.py", caller, "path_jail_violation"
+    ; "cwd cannot climb out", call ~cwd:"../loose" "a.py", caller, "path_jail_violation"
+    ; "a symlinked cwd cannot cross the boundary", call ~cwd:"linked" "a.py", policy
+    , "path_resolves_outside_sandbox"
+    ; "an absolute cwd", call ~cwd:loose "a.py", caller, "cwd"
     ; "a path outside the Keeper", call (Filename.concat loose "a.py"), caller
     , "path_jail_violation" ]
 
@@ -512,6 +542,9 @@ let test_a_stale_position_requires_a_new_question () =
     member "literal_candidate" (failure_data execution)
   in
   let stale = call ~line:1 "a.py" in
+  save file "private_source_line\n\ndef runner():\n    pass\n";
+  check bool "a fragment of a longer name is not a suggested position" true
+    (refused stale = `Null);
   save file "private_source_line\n\ndef run():\n    pass\n";
   let candidate = refused stale in
   let line = Yojson.Safe.Util.to_int (member "line" candidate) in
@@ -692,6 +725,14 @@ let test_the_operators_route_asks_in_the_sandbox () =
      check_locations "answered with no Gate asked" [ location ~path:"a.py" ~inside:true ]
        (answer_of execution)
    | Error message -> fail message);
+  let dir = Filename.concat fixture.root "src" in
+  Unix.mkdir dir 0o700;
+  save (Filename.concat dir "a.py") source;
+  (match route (asked @ [ "cwd", "src" ]) with
+   | Ok execution ->
+     check_locations "the operator reaches the same nested file"
+       [ location ~path:"src/a.py" ~inside:true ] (answer_of execution)
+   | Error message -> fail message);
   (match route (asked @ [ "occurrence", "first" ]) with
    | Error message ->
      check bool ("a word for a number is refused by the route -- got: " ^ message) true
@@ -791,6 +832,10 @@ instructions = "Answer the operator's language server questions."
   let code, text = status_of asked in
   check int ("a well-formed question for an unreachable guest answers 503 -- got: " ^ text) 503 code;
   check bool "and names the sandbox" true (contains ~sub:"sandbox is not reachable" text);
+  List.iter (fun param ->
+    let code, _ = status_of (asked @ [ param ]) in
+    check int "bad location is refused before guest lookup" 400 code)
+    [ "cwd", " "; "cwd", "/outside"; "endpoint", "other" ];
   let code, text = status_of (with_param "line" "three") in
   check int ("a malformed line is refused with 400 before the guest -- got: " ^ text) 400 code;
   check bool "and names the line" true (contains ~sub:"line must be a whole number" text);
@@ -950,6 +995,8 @@ let () =
     Alcotest.run ~argv:[| program |] "keeper code query in sandbox"
       [ "path", [ test_case "relative, endpoint and host spellings reach one file" `Quick
                     test_three_spellings_reach_one_file
+                ; test_case "search directory selects the document" `Quick
+                    test_search_directory_selects_the_document
                 ; test_case "the outline is asked with the path alone" `Quick
                     test_the_outline_is_asked_with_the_path_alone
                 ; test_case "an answer is placed inside or outside the tree" `Quick

@@ -8,6 +8,7 @@ import type { CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { channelText, type ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
+import { timeAfterDelivery } from './patchbay-passage-turn'
 import { RunOrder, runInput } from './patchbay-run-order'
 import { approvalSummary, callSummary, TurnEvents, useTurnCalls, type Turn } from './patchbay-turn-events'
 
@@ -15,9 +16,9 @@ const queueReads = ['gate_queue'] as const
 
 // A passage can fan out to many recipients. The time distinguishes lines of
 // the same event in this list only. A turn is always read by its own ref.
-export function passageChoice(line: CablePassageLine, attempt: string | null = null) {
+export function passageChoice(line: CablePassageLine, attempt: string | null = null, followUp: string | null = null) {
   if (!line.event) return null
-  return { event: line.event.ref, keeper: line.keeperName, at: line.at, kind: line.outcome.kind, attempt }
+  return { event: line.event.ref, keeper: line.keeperName, at: line.at, kind: line.outcome.kind, attempt, followUp }
 }
 
 type PassageChoice = NonNullable<ReturnType<typeof passageChoice>>
@@ -59,7 +60,7 @@ export function RunTrace(props: TraceProps) {
           </label>
         `}
       </header>
-      ${line && html`<${Recipient} key=${index} ...${props} line=${line} />`}
+      ${line && html`<${Recipient} key=${JSON.stringify([choice.keeper, choice.at, choice.kind])} ...${props} line=${line} />`}
     </section>
   `
 }
@@ -92,7 +93,7 @@ function Recipient(props: RecipientProps) {
   `
 }
 
-function RunAttempt({ line, from, label, names, read, turn }: RecipientProps & { readonly turn?: Turn }) {
+function RunAttempt({ line, from, label, names, read, turn, choice, choose }: RecipientProps & { readonly turn?: Turn }) {
   const [gate, setGate] = useState<TurnApprovals | null>()
   const [version, refresh] = useReducer((v: number) => v + 1, 0)
   const keeper = line.keeperName
@@ -111,6 +112,7 @@ function RunAttempt({ line, from, label, names, read, turn }: RecipientProps & {
   const calls = useTurnCalls(read, keeper, closed)
 
   const source = runInput(from, label)
+  const elapsed = turn && timeAfterDelivery(line.at, turn.start)
   const delivered = line.outcome.kind === 'delivered'
   const held = line.outcome.kind === 'already_held'
   const tools = new Set([...(calls?.entries ?? []), ...(gate?.rows ?? [])].map(row => row.tool))
@@ -123,7 +125,8 @@ function RunAttempt({ line, from, label, names, read, turn }: RecipientProps & {
       condition: { value: line.outcome.kind === 'undelivered' ? undeliveredText(line.outcome.reason)
         : held ? '이미 받은 사건' : '통과', tone: delivered ? 'ok' : 'wait' },
       delivery: { value: delivered ? keeper ?? '수신자 미확인' : held ? '중복 전달 없음' : '전달 안 됨' },
-      start: turn ? { value: formatTimeHms(turn.start) } : { value: status, tone: 'unknown' },
+      start: turn ? { value: [formatTimeHms(turn.start), elapsed && `전달 ${elapsed}`].filter(Boolean).join(' · ') }
+        : { value: status, tone: 'unknown' },
       request: turn ? { value: [...tools].join(' · ') || (gate === undefined || (closed && calls === undefined) ? '조회 중' : '확인된 도구 없음') } : empty,
       approval: turn ? approvalSummary(gate) : empty,
       result: !turn ? empty : closed ? callSummary(calls) : { value: '턴 종료 후 조회', tone: 'wait' },
@@ -131,6 +134,9 @@ function RunAttempt({ line, from, label, names, read, turn }: RecipientProps & {
         ? { value: `${formatTimeHms(closed.end)} · ${turnOutcomeLabel(closed.outcome)}` }
         : { value: '진행 중', tone: 'wait' },
     }} />
-    ${turn && keeper && html`<${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read} />`}
+    ${turn && keeper && html`
+      <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}
+        selected=${choice.followUp} onSelect=${(ref: string) => choose(passageChoice(line, turn.ref, ref))} />
+    `}
   `
 }

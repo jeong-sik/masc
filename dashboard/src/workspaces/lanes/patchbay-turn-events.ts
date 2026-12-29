@@ -94,16 +94,17 @@ function callNotes(calls: TurnCalls | null | undefined, scope: string) {
   `
 }
 
-export function TurnEvents({ gate, calls, turn, read, keeper }: {
+export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect }: {
   readonly gate?: TurnApprovals | null
   readonly calls?: TurnCalls | null
   readonly turn: Turn
   readonly keeper: string
   readonly read: PassageEvidence
+  readonly selected: string | null
+  readonly onSelect: (ref: string) => void
 }) {
   const { byRef, incomplete } = continuations(gate)
-  const [choice, select] = useState<string | null>(null)
-  const next = choice === null ? (byRef.size === 1 ? byRef.values().next().value : undefined) : byRef.get(choice)
+  const next = selected === null ? (byRef.size === 1 ? byRef.values().next().value : undefined) : byRef.get(selected)
   const attempt = next?.attempt
   const nextCalls = useTurnCalls(read, keeper, attempt)
   const records: Entry[] = [
@@ -132,7 +133,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper }: {
       ${byRef.size > 0 && (!next || byRef.size > 1) && html`
         <label>판정을 받은 후속 턴
           <select className="pb-dsl-select" value=${attempt?.ref ?? ''}
-            onChange=${(e: ChangeEvent<HTMLSelectElement>) => select(e.currentTarget.value)}>
+            onChange=${(e: ChangeEvent<HTMLSelectElement>) => onSelect(e.currentTarget.value)}>
             ${!next && html`<option value="" disabled>후속 턴 선택</option>`}
             ${[...byRef.values()].map(({ attempt, decisions }, index) => html`
               <option key=${attempt.ref} value=${attempt.ref}>
@@ -144,6 +145,9 @@ export function TurnEvents({ gate, calls, turn, read, keeper }: {
       `}
       ${attempt && html`<span>후속 턴 · ${callSummary(nextCalls).value}</span>`}
     </header>
+    ${gate && selected !== null && !next && html`
+      <p role="status">선택한 후속 턴을 현재 기록에서 확인할 수 없습니다.</p>
+    `}
     <ol className="pb-run-events" aria-label="승인과 도구의 시간순 기록">
       ${records.map(({ at, kind, tool, label, href, linked }, i) => html`
         <li key=${href ?? i} data-follow-up=${linked || undefined}>
@@ -163,6 +167,9 @@ export function TurnEvents({ gate, calls, turn, read, keeper }: {
       </p>
     `}
     ${incomplete && html`<p role="note">최근에 읽은 턴만 확인해 일부 후속 턴이 빠질 수 있습니다.</p>`}
+    ${selected === null && byRef.size === 0 && gate?.rows.some(row => row.kind === 'decided') && html`
+      <p role="note">확인된 후속 턴이 없습니다. 판정을 받은 턴이 끝난 뒤 다시 불러오면 결과를 볼 수 있습니다.</p>
+    `}
     ${callNotes(calls, '수신 턴')}
     ${callNotes(nextCalls, '후속 턴')}
   `

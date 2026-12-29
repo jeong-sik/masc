@@ -4,6 +4,11 @@ import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 
+export function timeAfterDelivery(receivedAt: number, start: number): string | null {
+  if (start < receivedAt) return null
+  return `${(start - receivedAt).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초 후`
+}
+
 function attemptTime(at: number) {
   return html`<time dateTime=${unixSecondsToDate(at).toISOString()}>${formatDateTimeKo(at, true)}</time>`
 }
@@ -34,13 +39,12 @@ export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailPro
   if (!history) return queued ? null : html`<span role="note">턴 기록 미확인</span>`
   const { attempts, boundary, running, keeper } = history
   const firstStart = attempts[0]?.start ?? running?.start ?? null
+  const elapsed = firstStart === null ? null : timeAfterDelivery(receivedAt, firstStart)
   const unreadable = boundary === 'READ_ERROR'
   if (firstStart === null && boundary === 'LOG_START' && queued) return null
   return html`
     <div className="pb-passage-attempts">
-      ${firstStart !== null && firstStart >= receivedAt && html`
-        <span>확인된 첫 시작 · 접수 ${(firstStart - receivedAt).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초 후</span>
-      `}
+      ${elapsed && html`<span>확인된 첫 시작 · 접수 ${elapsed}</span>`}
       ${attempts.length > 0 && html`
         <ol aria-label="신호를 받은 턴">
           ${attempts.map(attempt => attemptLink(keeper, attempt))}

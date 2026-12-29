@@ -137,13 +137,14 @@ describe('following a saved Keeper input to its own turn', () => {
       entries: [{ at: selected.start + 1, tool: selected.ref === last.ref ? 'last-only' : 'read', outcome: 'succeeded' as const }],
       gap: false, reversed: false, truncated: false,
     }))
-    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue({
+    let retained = [first, last]
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockImplementation(async () => ({
       queueRead: true, partial: false, windowMinutes: 60,
-      rows: [ [first, last], [last] ].map((attempts, i) => ({
+      rows: [retained, [last]].map((attempts, i) => ({
         id: 'decision-' + i, tool: 'review', at: at + 17 + i, kind: 'decided', decision: 'approve', source: 'auto_judge',
         continuation: { keeper, running: null, boundary: 'LOG_START', attempts },
       } as const)),
-    })
+    }))
     await mountRack(snapshot(), { transport: { ...makeMockTransport([]), cablePassages: read, passageEvidence: { calls, approvals } } })
     const rack = within(container)
     await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
@@ -162,6 +163,18 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(calls.mock.calls[1]![2].aborted).toBe(true)
     expect(trace.queryByText('last-only')).toBeNull()
     expect(approvals).toHaveBeenCalledTimes(1)
+    const refresh = async () => {
+      await press(rack.getByTestId('pb-cable-passages-reread'))
+      return within(await rack.findByRole('region', { name: '실행 기록' }))
+    }
+    const again = await refresh()
+    expect(await again.findByRole('combobox')).toHaveProperty('value', first.ref)
+    retained = [last]
+    const missing = await refresh()
+    expect(await missing.findByRole('status')).toBeTruthy()
+    expect(missing.getByRole('combobox')).toHaveProperty('value', '')
+    expect(missing.queryByRole('link')).toBeNull()
+    expect(calls.mock.calls.filter(args => args[1].ref === last.ref)).toHaveLength(1)
   })
 
   it('reads one recipient, retires that read on a change, and never synthesizes results on a failed or withheld read', async () => {

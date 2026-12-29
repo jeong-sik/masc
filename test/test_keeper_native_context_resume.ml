@@ -40,13 +40,41 @@ let final_reply =
   {|{"id":"context-final","model":"native-context-model","choices":[{"index":0,"message":{"role":"assistant","content":"context saved"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
 
 (* Where the restarted call's history is read back to, and the first message it
-   then holds. *)
+   then holds. [repacked] stores the call's checkpoint again as one open turn
+   before the restart reads it. *)
 type reads =
   { from : int
   ; first_message : int
+  ; repacked : bool
   }
 
-let reads_whole = { from = 0; first_message = 0 }
+let reads_whole = { from = 0; first_message = 0; repacked = false }
+
+(* A head can close other turns over the same messages: its content and so its
+   reference stay. Retained while the session has no canonical to follow, the
+   call's checkpoint has no closed turn to read back to, and its seed has. *)
+let repack_call_checkpoint ~root ~session_dir =
+  let module Store = Keeper_checkpoint_store in
+  let reference =
+    match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
+          |> require "read the cut call" with
+    | Keeper_native_call.Active call -> call.checkpoint
+    | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ ->
+      fail "the restart lost its Active call" in
+  let snapshot = Store.load_retained_exact_snapshot ~session_dir ~reference
+    |> require "read the call's checkpoint" in
+  let canonical = Store.agent_core_checkpoint_path ~session_dir ~session_id in
+  let aside = canonical ^ ".aside" in
+  Unix.rename canonical aside;
+  let retained =
+    Fun.protect ~finally:(fun () -> Unix.rename aside canonical) (fun () ->
+      Store.retain_exact_snapshot ~session_dir snapshot
+      |> Store.require_confirmed_installation |> require "retain it as one open turn") in
+  check bool "the same content keeps its reference" true
+    (Keeper_checkpoint_ref.equal reference retained);
+  let tail = Store.load_retained_tail ~session_dir ~reference ~from:tail_first_message
+    |> require "read its end" in
+  check int "it has no closed turn to read back to" 0 tail.base.base_messages
 
 let run_phase ?(reads = reads_whole) ~child root =
   Eio_main.run @@ fun env ->
@@ -91,6 +119,7 @@ let run_phase ?(reads = reads_whole) ~child root =
     let binding : Native.binding =
       {base_path=root; keeper_name; operation_id;
        execution_digest=operation.execution_digest; session_dir; session_id} in
+    if reads.repacked then repack_call_checkpoint ~root ~session_dir;
     let admission = Native.load ~binding ~from:(fun () -> reads.from)
       |> require "load native admission" in
     let context, history, input = match child, admission with
@@ -694,10 +723,13 @@ let () = match Array.to_list Sys.argv with
        test_case "resumed tool and hook changes reach durable checkpoint"
         `Quick (test_active_context_restart reads_whole);
        test_case "a restarted call goes on from the end of its history" `Quick
-         (test_active_context_restart {from=tail_first_message; first_message=tail_first_message});
+         (test_active_context_restart
+            {from=tail_first_message; first_message=tail_first_message; repacked=false});
+       test_case "a restarted call whose seed starts elsewhere holds its whole history" `Quick
+         (test_active_context_restart {from=tail_first_message; first_message=0; repacked=true});
        test_case "a restarted call read back from past its end holds its last closed turn" `Quick
          (test_active_context_restart
-            {from=2 * List.length closed_history; first_message=tail_first_message});
+            {from=2 * List.length closed_history; first_message=tail_first_message; repacked=false});
        test_case "first input checkpoint precedes native terminal settlement"
          `Quick (test_native_input_checkpoint_order ~uncertain_consume:false);
        test_case "uncertain input consumption never rolls retained state back"

@@ -721,6 +721,22 @@ val load_agent_core_exact_snapshot :
   session_id:string ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result
 
+(** {!load_agent_core_exact_snapshot} for the end of the canonical: the
+    messages from the latest closed-turn boundary at or before [from] on. The
+    reference is the whole history's, since the head names the chain over
+    every message. The messages before the boundary are not read, so nothing
+    is said about whether they are stored. The turn's kept proof is not
+    touched. *)
+val load_agent_core_exact_tail_snapshot :
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (exact_tail_snapshot, checkpoint_ref_load_error) result
+
+(** The snapshot as one of a whole history: [Some] when its base is message
+    0, so no message is missing from it. *)
+val whole_of_exact_tail_snapshot : exact_tail_snapshot -> exact_checkpoint_snapshot option
+
 (** Read the canonical content digest under the session lock. Pass the
     [head_digest] from [Saved] as [saved_head_digest]. An unchanged head
     skips object reads, so damage to the objects alone goes unseen. If the

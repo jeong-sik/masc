@@ -198,6 +198,44 @@ let with_agent_core_exact_snapshot ~session_dir ~session_id f =
 let load_agent_core_exact_snapshot ~session_dir ~session_id =
   with_agent_core_exact_snapshot ~session_dir ~session_id Fun.id
 
+(* No summary of the canonical is published: the bundles before the base are
+   not read, so this reading has not seen every object the head names. *)
+let load_agent_core_exact_tail_snapshot ~session_dir ~session_id ~from =
+  match Keeper_id.Trace_id.of_string session_id with
+  | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
+  | Ok expected_session_id ->
+    let read session_dir =
+      let canonical_path =
+        agent_core_checkpoint_path
+          ~session_dir
+          ~session_id:(Keeper_id.Trace_id.to_string expected_session_id)
+      in
+      match load_canonical_bytes_strict canonical_path with
+      | Error error -> Error (Ref_read_failed error)
+      | Ok None -> Error Ref_not_found
+      | Ok (Some ((_ : File_version_cache.version), head_bytes)) ->
+        tail_of_head_bytes ~session_dir ~expected_session_id ~from head_bytes
+        |> Result.map (fun ((tail : Keeper_checkpoint_store_load.tail), tail_reference) ->
+          let proof =
+            Keeper_checkpoint_store_proofs.with_kept_encoding ~canonical_path tail.proof
+          in
+          { tail = Keeper_checkpoint_store_load.tail_of_read tail.checkpoint proof
+          ; tail_reference
+          ; tail_proof = Some proof
+          })
+    in
+    (match with_session_lock ~session_dir read with
+     | Ok result -> result
+     | Error detail -> Error (Ref_lock_failed detail))
+
+let whole_of_exact_tail_snapshot { tail; tail_reference; tail_proof } =
+  if tail.base.base_messages = 0
+  then
+    Some
+      ({ checkpoint = tail.checkpoint; reference = tail_reference; proof = tail_proof }
+       : exact_checkpoint_snapshot)
+  else None
+
 (* A closed turn's stored chain can survive a change to its bundle reference
    or message count. Trust the chain only for the exact bytes we wrote.
    A legitimate repacking can still have the same verified content. *)

@@ -35,12 +35,11 @@ val goes_on : t -> bool
 (** Whether the turn goes on from what an earlier run left: every case but
     {!Admitted_input}. *)
 
-val history : t -> Keeper_turn_history.t option
-(** The history the turn goes on from: whole, or its end for a {!Native_call}.
-    An official client keeps its own, so its continuation has none. *)
-
 val admitted : t -> Keeper_turn_start.admitted option
-(** {!history} with the System a native call recorded. *)
+(** The history the turn goes on from, with the System a native call recorded.
+    An official client keeps its own, so its continuation has none. The turn's
+    start may read more of it ({!Keeper_turn_start.of_admitted}), so what the
+    turn holds is its {!Keeper_run_context.run_context}'s. *)
 
 val official_client :
   t -> Keeper_semantic_execution.official_client_checkpoint option

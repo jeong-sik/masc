@@ -189,6 +189,23 @@ val snapshot_error_to_string : snapshot_error -> string
 val exact_snapshot :
   expected_session_id:Keeper_id.Trace_id.t -> t -> (snapshot, snapshot_error) result
 
+(** The canonical history as stored, read back to [from] by the rules of
+    {!load}, with the reference of the whole history its head names. The
+    turn's kept proof is not touched. *)
+val load_snapshot :
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (snapshot, Keeper_checkpoint_store.checkpoint_ref_load_error) result
+
+(** {!load_snapshot} from the last closed turn that can start a tail: the
+    shortest end that has the history's reference and context, and that
+    {!retain} keeps the whole history from. *)
+val load_last_turn_snapshot :
+  session_dir:string ->
+  session_id:string ->
+  (snapshot, Keeper_checkpoint_store.checkpoint_ref_load_error) result
+
 val snapshot_reference : snapshot -> Keeper_checkpoint_ref.t
 
 (** The snapshot's history: a tail's checkpoint holds only the messages from
@@ -208,6 +225,43 @@ val save_over_snapshot :
   snapshot ->
   Agent_core.Checkpoint.t ->
   Keeper_checkpoint_store.checkpoint_installation
+
+(** A history as {!install_over_snapshot} stored it. An end keeps the
+    reference of the whole history that was stored, so that more of the same
+    history can be read. *)
+type installed =
+  | Installed_whole of Agent_core.Checkpoint.t
+  | Installed_end of
+      { tail : Keeper_checkpoint_store.tail
+      ; reference : Keeper_checkpoint_ref.t
+      }
+
+val installed_history : installed -> t
+
+(** {!save_over_snapshot}, confirmed durable, and the history it stored.
+    [Error] is the installation when it is not confirmed. *)
+val install_over_snapshot :
+  keeper_name:string ->
+  session_dir:string ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  snapshot ->
+  Agent_core.Checkpoint.t ->
+  (installed, Keeper_checkpoint_store.checkpoint_installation) result
+
+type reread_error =
+  | Installed_unread of Keeper_checkpoint_store.checkpoint_ref_load_error
+  | Installed_replaced of Keeper_checkpoint_ref.t
+      (** The canonical is another checkpoint now, this one. *)
+
+val reread_error_to_string : reread_error -> string
+
+(** The installed history of [reference], read again back to [from]
+    ({!load_snapshot}). *)
+val reread_installed :
+  session_dir:string ->
+  reference:Keeper_checkpoint_ref.t ->
+  from:int ->
+  (installed, reread_error) result
 
 (** Retain the snapshot's head for as long as a semantic execution names it.
     A tail's head is planned over the canonical, so it names the whole

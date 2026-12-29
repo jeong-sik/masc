@@ -916,7 +916,8 @@ let test_a_turn_on_another_client_does_not_end_the_wait () =
              ~keeper_name
              ~operation_id:(operation_id "kmsg-receipt-resume")
              ~session_dir:""
-             ~session_id:"")
+             ~session_id:""
+             ~from:(fun () -> fail "an official client keeps its own history"))
       in
       check (option string) ("the request goes on in its own conversation after " ^ turn)
         (Some "resume-session")
@@ -1118,6 +1119,7 @@ let test_every_approval_wait_gets_its_answer () =
       | Some _ ->
         (match
            Keeper_direct_gate_continuation.load ~config ~meta ~operation_id:id ~session_dir:""
+             ~from:(fun () -> fail "an official client keeps its own history")
          with
          | Ok (Some admission) ->
            (* The end of a client turn, as [finish_run] writes it. *)

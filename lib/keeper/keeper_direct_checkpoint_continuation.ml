@@ -4,10 +4,11 @@ module Checkpoint = Keeper_checkpoint_store
 module Snapshot = Keeper_repetition_snapshot
 module Semantic = Keeper_semantic_execution
 module Native = Keeper_official_client_session_store
+module Continued = Keeper_continued_history
 
-type authority = Agent_core of Agent_core.Checkpoint.t | Official_client of Semantic.official_client_checkpoint
+type authority = Agent_core of Keeper_turn_history.installed | Official_client of Semantic.official_client_checkpoint
 type admission = { authority : authority; observed : Semantic.gate_checkpoint }
-let checkpoint admission = match admission.authority with Agent_core checkpoint -> Some checkpoint | Official_client _ -> None
+let installed admission = match admission.authority with Agent_core installed -> Some installed | Official_client _ -> None
 let official_client admission = match admission.authority with Official_client checkpoint -> Some checkpoint | Agent_core _ -> None
 let official_client_original_turn admission = match admission.observed with
   | Semantic.Official_client checkpoint -> Some checkpoint | Semantic.Agent_core _ -> None
@@ -33,7 +34,13 @@ let validate_scope ~operation_id context =
       (Keeper_execution_scope_id.direct_operation operation_id) -> Ok frame
   | Some _ | None -> Error "checkpoint does not own the original direct operation"
 
-let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
+let refusal = function
+  | Continued.Current_unavailable _ -> "current canonical checkpoint is unavailable"
+  | Continued.Stopped_at_unavailable _ -> "original cooperative checkpoint is unavailable or invalid"
+  | Continued.Not_continued -> "current history does not retain the original input and completed effects"
+  | Continued.Scope_unrestored error -> Snapshot.error_to_string error
+
+let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
   let* pending = Owner.direct_checkpoint ~base_path ~keeper_name ~operation_id |> owner in
   match pending with
   | None -> Ok None
@@ -50,33 +57,17 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
   | Some (Semantic.Agent_core observed) ->
     let original_session_dir = Filename.concat (Filename.dirname session_dir)
       (Keeper_id.Trace_id.to_string observed.trace_id) in
-    let unavailable result =
-      Result.map_error (fun _ -> "original cooperative checkpoint is unavailable or invalid") result in
     let* original = Checkpoint.load_retained_exact_head ~session_dir:original_session_dir ~reference:observed
-      |> unavailable in
-    let* source = validate_scope ~operation_id original.Checkpoint.retained_context in
-    let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
-      |> Result.map_error (fun _ -> "current canonical checkpoint is unavailable") in
-    let checkpoint = Checkpoint.exact_snapshot_checkpoint current in
-    let* continues = Checkpoint.continues_retained ~session_dir current
-        ~retained_session_dir:original_session_dir original |> unavailable in
-    let* () =
-      if continues then Ok ()
-      else Error "current history does not retain the original input and completed effects" in
-    let* target = Keeper_repetition_scope.load checkpoint.context |> Result.map_error Snapshot.error_to_string in
-    let* frame = Snapshot.restore_scope ~scope:(Keeper_execution_scope_id.direct_operation operation_id)
-      ~source ~target |> Result.map_error Snapshot.error_to_string in
-    let context = Agent_core.Context.copy checkpoint.context ~eio:true in
-    Keeper_repetition_scope.save context frame;
+      |> Result.map_error (fun error -> refusal (Continued.Stopped_at_unavailable error)) in
+    let* scope = validate_scope ~operation_id original.Checkpoint.retained_context in
+    let* continued = Continued.read ~session_dir ~session_id ~from ~operation_id
+        ~stopped_in:original_session_dir ~stopped_at:original ~scope
+      |> Result.map_error refusal in
     (* Newer user steering remains in canonical history. Restore execution
        ownership without appending the original input or replaying tool calls. *)
-    let checkpoint = { checkpoint with Agent_core.Checkpoint.context } in
-    let* () = Checkpoint.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source:current
-        ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
-      |> Checkpoint.require_confirmed_installation
-      |> Result.map ignore
+    let* installed = Continued.install ~keeper_name ~session_dir ~adds:[] continued
       |> Result.map_error (fun _ -> "cooperative continuation admission is not durably confirmed") in
-    Ok (Some { authority = Agent_core checkpoint; observed = Semantic.Agent_core observed })
+    Ok (Some { authority = Agent_core installed; observed = Semantic.Agent_core observed })
 
 let consume ~base_path ~keeper_name ~operation_id admission =
   Owner.resume_direct_checkpoint ~base_path ~keeper_name ~operation_id
@@ -88,13 +79,14 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~histor
      proof, so it names what the canonical holds. *)
   let* produced = Keeper_turn_history.exact_snapshot ~expected_session_id history
     |> Result.map_error (fun _ -> "producer returned an invalid cooperative checkpoint") in
-  let* snapshot = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
+  let* snapshot = Keeper_turn_history.load_last_turn_snapshot ~session_dir ~session_id
     |> Result.map_error (fun _ -> "cooperative checkpoint is unavailable or invalid") in
-  let* () = if Keeper_checkpoint_ref.equal (Keeper_turn_history.snapshot_reference produced)
-      (Checkpoint.exact_snapshot_reference snapshot) then Ok ()
+  let reference = Keeper_turn_history.snapshot_reference snapshot in
+  let* () = if Keeper_checkpoint_ref.equal (Keeper_turn_history.snapshot_reference produced) reference then Ok ()
     else Error "canonical checkpoint is not the checkpoint returned by this turn" in
-  let* _ = validate_scope ~operation_id (Checkpoint.exact_snapshot_checkpoint snapshot).context in
-  let* () = Checkpoint.retain_exact_snapshot ~session_dir snapshot
+  let canonical = Keeper_turn_history.checkpoint (Keeper_turn_history.snapshot_history snapshot) in
+  let* _ = validate_scope ~operation_id canonical.Agent_core.Checkpoint.context in
+  let* () = Keeper_turn_history.retain ~session_dir snapshot
     |> Checkpoint.require_confirmed_installation
     |> Result.map ignore
     |> Result.map_error (fun _ -> "cooperative checkpoint retention is not durably confirmed") in
@@ -102,7 +94,7 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~histor
   match operation with
   | None -> Error "direct operation disappeared before cooperative deferral"
   | Some operation -> Owner.defer_direct_checkpoint ~base_path ~keeper_name ~operation_id
-      ~execution_digest:operation.execution_digest ~checkpoint:(Semantic.Agent_core (Checkpoint.exact_snapshot_reference snapshot))
+      ~execution_digest:operation.execution_digest ~checkpoint:(Semantic.Agent_core reference)
       ~receipt_waits
       |> owner |> Result.map (fun _ -> ())
 

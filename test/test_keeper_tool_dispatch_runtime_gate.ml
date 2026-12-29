@@ -191,9 +191,15 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
         Keeper_repetition_snapshot.admit frame (Keeper_repetition_snapshot.Fresh (Keeper_execution_scope_id.direct_operation other))
           |> require "old canonical scope" else frame in
       Masc.Keeper_repetition_scope.save context saved_frame;
+      (* A turn can read the history from a message that names its turn on. *)
+      let names_turn turn (message : Agent_core.Types.message) =
+        { message with metadata =
+            [ Masc.Keeper_turn_ref_metadata.canonical_key
+            , `String (Printf.sprintf "%s#%d" session_id turn) ] } in
+      let newer_message = names_turn 2 (Agent_core.Types.user_msg "Independent newer user context") in
       let original = Masc.Keeper_context_runtime.checkpoint_of_context ctx_work in
       let original = {original with Agent_core.Checkpoint.session_id; context;
-        messages=[Agent_core.Types.user_msg "Finish the original research";
+        messages=[names_turn 1 (Agent_core.Types.user_msg "Finish the original research");
           Agent_core.Types.assistant_msg "Earlier completed effect receipt remains available"]} in
       Checkpoint.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes
         ~history_retained:(history_retained ()) ~session_dir original |> require "original checkpoint" |> ignore;
@@ -300,7 +306,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
         Gate.reconcile ~config ~meta |> require "reconcile after the replacement";
         check bool "the decision releases the request although its conversation is replaced" true
           (Option.is_some (Masc.Keeper_owner.claim_next_operation owner |> require "claim the decided request"));
-        (match Gate.load ~config ~meta ~operation_id ~session_dir with
+        (match Gate.load ~config ~meta ~operation_id ~session_dir ~from:(fun () -> 0) with
          | Error (Gate.Next_turn_goes_on (Gate.Conversation_elsewhere _)) -> ()
          | Error (Gate.Next_turn_goes_on (Gate.Could_not_go_on why) | Gate.Wait_unreadable why) -> fail why
          | Error (Gate.Decision_unusable _) -> fail "the replaced conversation cost the request its decision"
@@ -324,7 +330,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
       let intermediate = if retention_rollover then List.init 20 (fun offset ->
         Agent_core.Types.user_msg ("Independent history " ^ string_of_int (offset + 1))) else [] in
       let newer = {original with Agent_core.Checkpoint.messages=original.messages @ intermediate @
-        [Agent_core.Types.user_msg "Independent newer user context"];
+        [newer_message];
         turn_count=original.turn_count + (if retention_rollover then 21 else 1);
         context=newer_context; created_at=original.created_at +. 21.} in
       (match Checkpoint.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes
@@ -418,7 +424,8 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
       check bool "same operation and complete original input" true
         (Keeper_chat_operation.Operation_id.equal operation_id claimed.operation_id && claimed.input=Some canonical);
       let load_admission () =
-        match Gate.load ~config ~meta ~operation_id ~session_dir with
+        match Gate.load ~config ~meta ~operation_id ~session_dir
+                ~from:(fun () -> List.length original.messages) with
         | Ok (Some value) -> value
         | Ok None -> fail "missing Gate admission"
         | Error
@@ -487,9 +494,27 @@ tools-support = false
          check bool "frozen candidate suffix survives approval" true
            (expected.next_runtime_id :: expected.later_runtime_ids = actual.next_runtime_id :: actual.later_runtime_ids)
        | None, Some _ | Some _, None -> fail "simultaneous Gate/runtime obligation lost");
-      let checkpoint = match Gate.checkpoint admission with Some value -> value | None -> original in
+      let history = match Gate.installed admission with
+        | Some installed ->
+          (* The outcome of an approval that the host does not act on is put
+             into the whole history. Otherwise the request goes on from where
+             it stopped, unless the message there names no turn. *)
+          let whole = one_shot || retention_rollover || (match decision with
+            | Keeper_approval_queue_rules_types.Decision.Reject _ -> true
+            | Keeper_approval_queue_rules_types.Decision.Approve -> false) in
+          let history = Masc.Keeper_turn_history.installed_history installed in
+          check int "the first message the request goes on with"
+            (if whole then 0 else List.length original.messages)
+            (Masc.Keeper_turn_history.first_message history);
+          let stored = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
+            |> require "history stored for the request" |> Checkpoint.exact_snapshot_messages in
+          check bool "the stored history keeps the original messages" true
+            (List.take (List.length original.messages) stored = original.messages);
+          history
+        | None -> Masc.Keeper_turn_history.Full original in
+      let checkpoint = Masc.Keeper_turn_history.checkpoint history in
       if not native then check bool "newer history survives" true
-        (List.mem (Agent_core.Types.user_msg "Independent newer user context") checkpoint.messages);
+        (List.mem newer_message checkpoint.messages);
       let native_replay_delivery = ref None in
       let checkpoint = match decision with
         | Keeper_approval_queue_rules_types.Decision.Reject _ -> checkpoint
@@ -533,7 +558,7 @@ tools-support = false
             let identity, message = Masc.Keeper_gate_replay.approval_input evidence |> require "evidence identity" in
             if native then checkpoint else
             Masc.Keeper_approval_input_checkpoint.admit ~keeper_name:meta.name ~session_dir ~identity ~message
-              (Masc.Keeper_turn_history.Full checkpoint) |> require "durable model evidence" in
+              history |> require "durable model evidence" in
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =

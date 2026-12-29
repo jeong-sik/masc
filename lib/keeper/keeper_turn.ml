@@ -562,10 +562,10 @@ let handle_keeper_msg_admitted
              ?on_gate_evidence_admitted:
                (Option.bind approval (fun admission ->
                   Option.map
-                    (fun (_ : Agent_core.Checkpoint.t) checkpoint ->
+                    (fun (_ : Keeper_turn_history.installed) checkpoint ->
                        Gate.discharge ~config ~keeper_name:meta.name ~operation_id
                          ~user_message:message ~checkpoint admission)
-                    (Gate.checkpoint admission)))
+                    (Gate.installed admission)))
              ~runtime_id:execution.runtime_id
              ~max_context:execution.max_context
              ?model_choice

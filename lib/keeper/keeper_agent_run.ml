@@ -356,10 +356,10 @@ let run_turn
   | Error e ->
     Keeper_agent_result.not_dispatched e
   | Ok ctx ->
-  let ctx = match admitted with
-    | None -> ctx
-    | Some admitted ->
-      let history = Keeper_turn_start.admitted_history admitted in
+  (* A continuation sends its checkpoint as it was stored. *)
+  let ctx = match admitted, ctx.Keeper_run_context.loaded_history with
+    | None, (Some _ | None) | Some _, None -> ctx
+    | Some _, Some history ->
       let checkpoint = Keeper_turn_history.checkpoint history in
       { ctx with Keeper_run_context.ctx_work =
           Keeper_context_runtime.context_of_turn_history history

@@ -21,6 +21,10 @@ type run_context =
   ; session_dir : string
   ; session : Keeper_types.session_context
   ; saved_history : saved_history
+  ; loaded_history : Keeper_turn_history.t option
+        (** The history the turn starts from as it was read, before this turn's
+            System and later turns were put on it. [None] when no history was
+            loaded. *)
   ; system : Keeper_turn_system.t
         (** The System every request of the turn sends, with the amendments
             its end context carries. *)

@@ -115,6 +115,21 @@ val load_agent_core_exact_snapshot :
    checkpoint_ref_load_error)
   result
 
+(** {!load_agent_core_exact_snapshot} for the end of the canonical: the
+    messages from the latest closed-turn boundary at or before [from] on. The
+    reference is the whole history's, since the head names the chain over
+    every message. The messages before the boundary are not read, so nothing
+    is said about whether they are stored. *)
+val load_agent_core_exact_tail_snapshot :
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (exact_tail_snapshot, checkpoint_ref_load_error) result
+
+(** The snapshot as one of a whole history: [Some] when its base is message
+    0, so no message is missing from it. *)
+val whole_of_exact_tail_snapshot : exact_tail_snapshot -> exact_checkpoint_snapshot option
+
 type canonical_history_boundary =
   { closed_messages : int
   ; open_messages : int

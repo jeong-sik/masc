@@ -12,6 +12,8 @@ module Store = Keeper_checkpoint_store
 module History = Keeper_turn_history
 module Reach = Keeper_history_reach
 module Start = Keeper_turn_start
+module Continued = Keeper_continued_history
+module Repetition = Keeper_repetition_snapshot
 module Ledger = Keeper_model_input_ledger
 module Host = Keeper_official_client_host
 module Front = Model_input_front.Stored
@@ -599,15 +601,18 @@ let sent_to_a_client world (start : Start.t) ~adds ~capacity_bytes =
    result. The line before its end, 240, is inside the call's atom. A history
    read from there has no atom on that line, so its capacity cut lands past the
    call, where the whole history's lands at 120 and leaves the call in. *)
+let ends_inside_an_atom = [ 100; 236; 241 ]
+
+let history_that_ends_inside_an_atom =
+  List.take 236 history
+  @ [ asks ~turn:3 "question 3"; says "turn 3 step 1"; says "turn 3 step 2"; calls [ "c"; "d" ]
+    ; answers "c"
+    ]
+;;
+
 let test_a_turn_that_ends_inside_an_atom_starts_at_its_call =
-  let turn_ends = [ 100; 236; 241 ] in
-  let history =
-    List.take 236 history
-    @ [ asks ~turn:3 "question 3"; says "turn 3 step 1"; says "turn 3 step 2"; calls [ "c"; "d" ]
-      ; answers "c"
-      ]
-  in
-  with_world ~history ~turn_ends
+  let history = history_that_ends_inside_an_atom in
+  with_world ~history ~turn_ends:ends_inside_an_atom
   @@ fun world _ ->
   check int "the line before the turn's end is inside the atom" 240
     (Reach.from (Reach.read ~config:world.config ~keeper_name ~trace_id));
@@ -670,15 +675,16 @@ let test_a_tail_that_cannot_tell_gives_way_to_the_whole_history =
 
 (* --- the history of a call that a stop cut ------------------------------ *)
 
-(* The end of the history from message 240 on, judged against the canonical in
-   [session_dir]: every save of the call goes over that one. *)
-let judge_cut_call world ~session_dir =
+(* The end of the history read back to [from], where a closed turn ends at
+   message [starts_at], judged against the canonical in [session_dir]: every
+   save of the call goes over that one. *)
+let judge_cut_call ?(from = 240) ?(starts_at = 240) world ~session_dir =
   let saved_in = Keeper_types_support.keeper_session_dir world.config trace_id in
-  match History.load ~keeper_name ~session_dir:saved_in ~session_id:trace_id ~from:240 with
+  match History.load ~keeper_name ~session_dir:saved_in ~session_id:trace_id ~from with
   | Error error -> fail (Store.checkpoint_load_error_to_string error)
-  | Ok (History.Full _) -> fail "the history has a closed turn that ends at message 240"
+  | Ok (History.Full _) -> failf "the history has a closed turn that ends at message %d" starts_at
   | Ok (History.Tail tail) ->
-    check int "the tail starts there" 240 tail.base.base_messages;
+    check int "the tail starts there" starts_at tail.base.base_messages;
     Start.judge_cut_call_tail ~config:world.config ~keeper_name ~trace_id
       ~session_dir:(Option.value session_dir ~default:saved_in)
       ~reach:(Reach.read ~config:world.config ~keeper_name ~trace_id)
@@ -698,6 +704,19 @@ let test_a_cut_call_goes_on_from_the_end_of_its_history =
     (judged (judge_cut_call world ~session_dir:None))
 ;;
 
+(* The line before the turn's end is inside its last call, so the end read from
+   there starts too late. Read back to where that says, it stands. *)
+let test_a_cut_call_that_starts_too_late_is_read_from_further_back =
+  with_world ~history:history_that_ends_inside_an_atom ~turn_ends:ends_inside_an_atom
+  @@ fun world _ ->
+  match judge_cut_call world ~starts_at:236 ~session_dir:None with
+  | Start.Starts_too_late { from } ->
+    check string "from there on it stands" "stands"
+      (judged (judge_cut_call world ~from ~starts_at:100 ~session_dir:None))
+  | (Start.Stands | Start.Needs_whole_history _) as other ->
+    failf "an end that starts inside the last call %s" (judged other)
+;;
+
 (* The messages are the same, but no turn closed at message 240. *)
 let test_a_canonical_without_the_closed_turn_needs_the_whole_history =
   with_world
@@ -714,6 +733,238 @@ let test_a_missing_canonical_needs_the_whole_history =
   let session_dir = Filename.concat world.config.base_path "never-saved" in
   check string "nothing holds the messages before the tail" "needs the whole history"
     (judged (judge_cut_call world ~session_dir:(Some session_dir)))
+;;
+
+(* --- the history a stopped request goes on from ------------------------- *)
+
+let operation_id =
+  Keeper_chat_operation.Operation_id.of_string "turn-start-operation" |> Result.get_ok
+;;
+
+let operation_scope = Keeper_execution_scope_id.direct_operation operation_id
+
+let operation_frame =
+  Repetition.admit Repetition.empty (Repetition.Fresh operation_scope)
+  |> Result.map_error Repetition.error_to_string
+  |> unwrap
+;;
+
+let session_dir world = Keeper_types_support.keeper_session_dir world.config trace_id
+
+(* The head a request keeps when it stops at the end of [messages]. *)
+let stops_at world ~turn_count messages =
+  let session_dir = session_dir world in
+  let snapshot =
+    Closed_turns_fixture.checkpoint ~keeper_name ~session_id:trace_id ~turn_count messages
+    |> Store.exact_snapshot_of_value
+         ~expected_session_id:(unwrap (Keeper_id.Trace_id.of_string trace_id))
+    |> Result.map_error Store.checkpoint_ref_load_error_to_string
+    |> unwrap
+  in
+  match Store.require_confirmed_installation (Store.retain_exact_snapshot ~session_dir snapshot) with
+  | Error (_ : Store.checkpoint_installation) -> fail "the head the request stopped at was not kept"
+  | Ok reference ->
+    Store.load_retained_exact_head ~session_dir ~reference
+    |> Result.map_error Store.checkpoint_cas_error_to_string
+    |> unwrap
+;;
+
+let read_on world ~from stopped_at =
+  let session_dir = session_dir world in
+  Continued.read ~session_dir ~session_id:trace_id ~from:(fun () -> from) ~operation_id
+    ~stopped_in:session_dir ~stopped_at ~scope:operation_frame
+;;
+
+let refused = function
+  | Continued.Current_unavailable error ->
+    "the current history is unavailable: " ^ Store.checkpoint_ref_load_error_to_string error
+  | Continued.Stopped_at_unavailable error ->
+    "the head it stopped at is unavailable: " ^ Store.checkpoint_cas_error_to_string error
+  | Continued.Not_continued -> "the current history is another one"
+  | Continued.Scope_unrestored error -> Repetition.error_to_string error
+;;
+
+let stored_messages world =
+  match
+    Store.load_agent_core_exact_snapshot ~session_dir:(session_dir world) ~session_id:trace_id
+  with
+  | Ok snapshot -> Store.exact_snapshot_messages snapshot
+  | Error error -> fail (Store.checkpoint_ref_load_error_to_string error)
+;;
+
+(* The request that stopped at [stopped_at] goes on: the history it holds, and
+   the whole one that is stored. *)
+let goes_on world ~from stopped_at =
+  let before = bodies (stored_messages world) in
+  let continued =
+    match read_on world ~from stopped_at with
+    | Ok continued -> continued
+    | Error refusal -> fail (refused refusal)
+  in
+  let installed =
+    match Continued.install ~keeper_name ~session_dir:(session_dir world) ~adds:[] continued with
+    | Ok installed -> installed
+    | Error (_ : Store.checkpoint_installation) -> fail "the history it goes on from was not stored"
+  in
+  let held = History.installed_history installed in
+  check (list string) "the stored history keeps every message" before
+    (bodies (stored_messages world));
+  check (list string) "the request holds the end of it"
+    (List.drop (History.first_message held) before)
+    (bodies (History.checkpoint held).messages);
+  (match Keeper_repetition_scope.load (History.checkpoint held).context with
+   | Error error -> fail (Repetition.error_to_string error)
+   | Ok frame ->
+     check bool "the request's scope is the active one" true
+       (Option.equal Keeper_execution_scope_id.equal (Some operation_scope)
+          (Repetition.active frame)));
+  installed
+;;
+
+let first_message_held installed = History.first_message (History.installed_history installed)
+
+let start_on world installed =
+  Start.of_admitted ~config:world.config ~meta:world.meta
+    ~base_dir:(Keeper_types_support.session_base_dir_ world.config)
+    ~runtime_id ~model_choice:None (Start.Saved_checkpoint installed)
+;;
+
+let started = function
+  | Ok start -> start
+  | Error error -> fail (Store.checkpoint_load_error_to_string error)
+;;
+
+(* It stopped at message 240, and two more turns closed since. *)
+let test_a_stopped_request_goes_on_from_the_end_of_the_history =
+  with_world
+  @@ fun world _ ->
+  last_request_from 250;
+  let stopped_at = stops_at world ~turn_count:3 (List.take 240 history) in
+  let held = goes_on world ~from:240 stopped_at in
+  check int "it reads the history back to there" 240 (first_message_held held);
+  let tail = started (start_on world held) in
+  check int "its turn starts from what it read" 240 (first_message_read tail);
+  let whole = goes_on world ~from:0 stopped_at in
+  check int "message 0 is the whole history" 0 (first_message_held whole);
+  check string "the first request opens as it does over the whole history"
+    (system_source (started (start_on world whole)))
+    (system_source tail)
+;;
+
+let test_a_history_that_starts_too_late_is_read_from_further_back =
+  let history = history_that_ends_inside_an_atom in
+  with_world ~history ~turn_ends:ends_inside_an_atom
+  @@ fun world _ ->
+  let held = goes_on world ~from:240 (stops_at world ~turn_count:2 (List.take 236 history)) in
+  check int "the last closed turn before the line starts it" 236 (first_message_held held);
+  let start = started (start_on world held) in
+  check int "the turn reads back past the line before the call" 100 (first_message_read start);
+  check (list string) "and holds every message from there on" (bodies (List.drop 100 history))
+    (bodies (History.checkpoint (saved_history start)).messages)
+;;
+
+(* The runtime's last request carried message 50, which the end the request
+   read does not hold. *)
+let test_an_end_that_cannot_tell_gives_way_to_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  let held = goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history)) in
+  last_request_from 50;
+  let start = started (start_on world held) in
+  check int "the turn holds the whole history" 0 (first_message_read start);
+  check (list string) "with every message" (bodies history)
+    (bodies (History.checkpoint (saved_history start)).messages);
+  check string "and its first request opens where the last one did" (runtime_id ^ ", same front")
+    (system_source start)
+;;
+
+(* The places that say where to start were read when the request read its
+   history, and cannot be read when its turn starts. *)
+let test_an_end_that_no_place_vouches_for_gives_way_to_the_whole_history =
+  with_world ~log_trace:None
+  @@ fun world _ ->
+  let held = goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history)) in
+  check int "the request read the end" 240 (first_message_held held);
+  check int "its turn holds the whole history" 0 (first_message_read (started (start_on world held)))
+;;
+
+(* The turn holds only the end, and what it saves is the whole history. *)
+let test_a_turn_that_went_on_saves_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  let held =
+    goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history))
+    |> start_on world |> started |> saved_history
+  in
+  check int "the turn holds the end" 240 (History.first_message held);
+  let checkpoint = History.checkpoint held in
+  let adds = [ calls [ "e" ]; answers "e"; says "the rest of the answer" ] in
+  let save ~turns ~boundary messages =
+    match
+      History.save ~keeper_name ~session_dir:(session_dir world) ~history_retained:0 ~boundary
+        (History.with_checkpoint held
+           { checkpoint with
+             Agent_core.Checkpoint.turn_count = checkpoint.turn_count + turns
+           ; messages = checkpoint.messages @ messages
+           })
+    with
+    | Ok (Store.Saved _) -> ()
+    | Ok (Store.Stale_noop _) -> fail "the turn's save was stale"
+    | Error detail -> fail detail
+  in
+  save ~turns:1 ~boundary:Agent_core.Checkpoint_objects.Turn_continues (List.take 2 adds);
+  check (list string) "a save during the turn keeps every message before the end"
+    (bodies (history @ List.take 2 adds))
+    (bodies (stored_messages world));
+  save ~turns:2 ~boundary:Agent_core.Checkpoint_objects.Turn_closes adds;
+  check (list string) "and so does the save that ends it" (bodies (history @ adds))
+    (bodies (stored_messages world))
+;;
+
+(* Another turn closed after the request stored its history, and the end is not
+   enough: the messages before it are no longer read from what was stored. *)
+let test_a_history_replaced_before_it_is_read_back_is_refused =
+  with_world
+  @@ fun world _ ->
+  let held = goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history)) in
+  last_request_from 50;
+  Closed_turns_fixture.checkpoint ~keeper_name ~session_id:trace_id ~turn_count:6
+    (history @ [ asks ~turn:6 "question 6"; says "answer 6" ])
+  |> Store.save_agent_core_for_keeper ~keeper_name ~session_dir:(session_dir world)
+       ~history_retained:0 ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+  |> Result.map (fun (_ : Store.save_agent_core_outcome) -> ())
+  |> unwrap;
+  match start_on world held with
+  | Error (Store.Store_error _) -> ()
+  | Error error -> fail (Store.checkpoint_load_error_to_string error)
+  | Ok start -> failf "the turn started from message %d" (first_message_read start)
+;;
+
+(* Another build's bytes give other chains for the same messages. The end does
+   not show them, so the whole history is read and the messages decide. *)
+let test_messages_decide_when_the_chain_does_not_show_them =
+  with_world
+  @@ fun world _ ->
+  let stopped_at = stops_at world ~turn_count:3 (List.take 240 history) in
+  let elsewhere = stops_at world ~turn_count:2 (List.take 236 history) in
+  let held =
+    goes_on world ~from:240 { stopped_at with Store.retained_chain = elsewhere.Store.retained_chain }
+  in
+  check int "the request holds the whole history" 0 (first_message_held held)
+;;
+
+let test_a_history_that_does_not_go_on_from_the_request_is_refused =
+  with_world
+  @@ fun world _ ->
+  let stopped_at =
+    stops_at world ~turn_count:3 (List.take 239 history @ [ says "an answer nobody kept" ])
+  in
+  let before = bodies (stored_messages world) in
+  (match read_on world ~from:240 stopped_at with
+   | Error Continued.Not_continued -> ()
+   | Error refusal -> fail (refused refusal)
+   | Ok (_ : Continued.t) -> fail "the request went on from another history");
+  check (list string) "the stored history is as it was" before (bodies (stored_messages world))
 ;;
 
 let check_reads_whole expected world =
@@ -771,10 +1022,30 @@ let () =
     ; ( "the history of a call that a stop cut"
       , [ test_case "is read from its last closed turns" `Quick
             test_a_cut_call_goes_on_from_the_end_of_its_history
+        ; test_case "is read from further back when it starts too late" `Quick
+            test_a_cut_call_that_starts_too_late_is_read_from_further_back
         ; test_case "is whole when the canonical closed no turn there" `Quick
             test_a_canonical_without_the_closed_turn_needs_the_whole_history
         ; test_case "is whole when there is no canonical" `Quick
             test_a_missing_canonical_needs_the_whole_history
+        ] )
+    ; ( "the history a stopped request goes on from"
+      , [ test_case "is read from its last closed turns" `Quick
+            test_a_stopped_request_goes_on_from_the_end_of_the_history
+        ; test_case "is read from further back when it starts too late" `Quick
+            test_a_history_that_starts_too_late_is_read_from_further_back
+        ; test_case "is whole when its end cannot tell" `Quick
+            test_an_end_that_cannot_tell_gives_way_to_the_whole_history
+        ; test_case "is whole when no place vouches for its end" `Quick
+            test_an_end_that_no_place_vouches_for_gives_way_to_the_whole_history
+        ; test_case "is whole in what the turn saves" `Quick
+            test_a_turn_that_went_on_saves_the_whole_history
+        ; test_case "is refused when another turn replaced it" `Quick
+            test_a_history_replaced_before_it_is_read_back_is_refused
+        ; test_case "is whole when the chain does not show where it stopped" `Quick
+            test_messages_decide_when_the_chain_does_not_show_them
+        ; test_case "is refused when it is another history" `Quick
+            test_a_history_that_does_not_go_on_from_the_request_is_refused
         ] )
     ; ( "the whole history"
       , [ test_case "a history without a turn log" `Quick

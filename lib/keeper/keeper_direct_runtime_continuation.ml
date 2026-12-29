@@ -3,14 +3,15 @@ module Owner = Keeper_owner_registry
 module Semantic = Keeper_semantic_execution
 module Checkpoint = Keeper_checkpoint_store
 module Snapshot = Keeper_repetition_snapshot
+module Continued = Keeper_continued_history
 
 type admission =
-  { checkpoint : Agent_core.Checkpoint.t
+  { installed : Keeper_turn_history.installed
   ; observed : Semantic.runtime_retry
   ; lane : Keeper_walk_order.deferred_runtime_lane
   }
 
-let checkpoint admission = admission.checkpoint
+let installed admission = admission.installed
 let lane admission = admission.lane
 let owner_result result = Result.map_error Owner.command_error_to_string result
 
@@ -26,9 +27,10 @@ let validate_scope ~operation_id (checkpoint : Agent_core.Checkpoint.t) =
   validate_scope_of_context ~operation_id checkpoint.context
 
 let load_owned ~operation_id ~session_dir ~session_id =
-  let* snapshot = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
+  let* snapshot = Keeper_turn_history.load_last_turn_snapshot ~session_dir ~session_id
     |> Result.map_error (fun _ -> "direct continuation canonical checkpoint is unavailable or invalid") in
-  let* () = validate_scope ~operation_id (Checkpoint.exact_snapshot_checkpoint snapshot) in
+  let* () = validate_scope ~operation_id
+      (Keeper_turn_history.checkpoint (Keeper_turn_history.snapshot_history snapshot)) in
   Ok snapshot
 
 let has_route ~keeper_name assignment_id =
@@ -154,7 +156,7 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
         | Keeper_walk_rest.Walk_head_serving _ -> None in
       update_wait ~not_before
 
-let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
+let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
   let* pending = Owner.direct_runtime_retry ~base_path ~keeper_name ~operation_id |> owner_result in
   match pending with
   | None -> Ok None
@@ -163,37 +165,32 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
        session root, even if the Keeper has since started another trace. *)
     let original_session_dir = Filename.concat (Filename.dirname session_dir)
       (Keeper_id.Trace_id.to_string observed.checkpoint.trace_id) in
-    let unavailable result = Result.map_error (fun _ -> Printf.sprintf
+    let refusal = function
+      | Continued.Current_unavailable _ -> "current direct runtime checkpoint is unavailable"
+      | Continued.Stopped_at_unavailable _ -> Printf.sprintf
         "original direct runtime checkpoint is unavailable or invalid (operation=%s trace=%s turn=%d sha256=%s); continuation cannot be replayed"
         (Keeper_chat_operation.Operation_id.to_string operation_id)
         (Keeper_id.Trace_id.to_string observed.checkpoint.trace_id)
-        observed.checkpoint.turn_count (Agent_core_sha256.to_hex observed.checkpoint.sha256)) result in
+        observed.checkpoint.turn_count (Agent_core_sha256.to_hex observed.checkpoint.sha256)
+      | Continued.Not_continued -> "current history no longer retains the original direct runtime input and effects"
+      | Continued.Scope_unrestored error -> Snapshot.error_to_string error in
     let* original = Checkpoint.load_retained_exact_head ~session_dir:original_session_dir
-        ~reference:observed.checkpoint |> unavailable in
+        ~reference:observed.checkpoint
+      |> Result.map_error (fun error -> refusal (Continued.Stopped_at_unavailable error)) in
     let original_context = original.Checkpoint.retained_context in
     let* () = validate_scope_of_context ~operation_id original_context in
-    let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
-      |> Result.map_error (fun _ -> "current direct runtime checkpoint is unavailable") in
-    let checkpoint = Checkpoint.exact_snapshot_checkpoint current in
-    let* continues = Checkpoint.continues_retained ~session_dir current
-        ~retained_session_dir:original_session_dir original |> unavailable in
-    let* () =
-      if continues then Ok ()
-      else Error "current history no longer retains the original direct runtime input and effects" in
-    let* source = Keeper_repetition_scope.load original_context
+    let* scope = Keeper_repetition_scope.load original_context
       |> Result.map_error Snapshot.error_to_string in
-    let* target = Keeper_repetition_scope.load checkpoint.context
-      |> Result.map_error Snapshot.error_to_string in
-    let scope = Keeper_execution_scope_id.direct_operation operation_id in
-    let* frame = Snapshot.restore_scope ~scope ~source ~target
-      |> Result.map_error Snapshot.error_to_string in
+    let* continued = Continued.read ~session_dir ~session_id ~from ~operation_id
+        ~stopped_in:original_session_dir ~stopped_at:original ~scope
+      |> Result.map_error refusal in
     (* Restoring the scope and appending a recovery instruction would change
        later turns even if this retry can no longer run. Check before reading
        the old input or installing it in the current conversation. *)
     let* _ = restore_retry ~keeper_name observed in
-    let* messages = match Snapshot.active target with
-      | Some active when Keeper_execution_scope_id.equal active scope -> Ok checkpoint.messages
-      | Some _ | None ->
+    let* adds =
+      if continued.Continued.scope_was_active then Ok []
+      else
         let* operation = Owner.exact_operation ~base_path ~keeper_name operation_id |> owner_result in
         (match Option.bind operation (fun operation -> operation.Keeper_chat_operation.input) with
          | None -> Error "original direct runtime operation input is unavailable"
@@ -206,14 +203,8 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
              "Resume the original direct operation %s below. The preceding history includes its completed tool effects and newer shared work. Preserve those results and continue only the remaining work; do not repeat completed writes, Board posts, or peer requests.\nOriginal admitted input:\n%s"
              (Keeper_chat_operation.Operation_id.to_string operation_id)
              original_request)] in
-           Ok (checkpoint.messages @ [resume])) in
-    let context = Agent_core.Context.copy checkpoint.context ~eio:true in
-    Keeper_repetition_scope.save context frame;
-    let checkpoint = {checkpoint with Agent_core.Checkpoint.context; messages} in
-    let* () = Checkpoint.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source:current
-        ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
-      |> Checkpoint.require_confirmed_installation
-      |> Result.map ignore
+           Ok [resume]) in
+    let* installed = Continued.install ~keeper_name ~session_dir ~adds continued
       |> Result.map_error (fun _ -> "current-history direct runtime admission is not durably confirmed") in
     (* Reading the input and installing the checkpoint can yield. Resolve
        from the durable retry again so a new assignment owns the dispatch. *)
@@ -221,7 +212,7 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
     let lane = restored_lane dispatch_retry
       |> Keeper_walk_order.resumed_runtime_lane ~keeper_name
            ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now:(Time_compat.now ()) in
-    Ok (Some {checkpoint; observed; lane})
+    Ok (Some {installed; observed; lane})
 
 let consume ~base_path ~keeper_name ~operation_id admission =
   Owner.resume_direct_runtime_retry ~base_path ~keeper_name ~operation_id
@@ -287,11 +278,11 @@ let not_before_of_start = function
 let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispatch_snapshot
     (lane : Keeper_walk_order.deferred_runtime_lane) =
   let* snapshot = load_owned ~operation_id ~session_dir ~session_id in
-  let* () = Checkpoint.retain_exact_snapshot ~session_dir snapshot
+  let* () = Keeper_turn_history.retain ~session_dir snapshot
     |> Checkpoint.require_confirmed_installation
     |> Result.map ignore
     |> Result.map_error (fun _ -> "direct runtime checkpoint retention is not durably confirmed") in
-  let checkpoint = Checkpoint.exact_snapshot_reference snapshot in
+  let checkpoint = Keeper_turn_history.snapshot_reference snapshot in
   let start = retry_start ~keeper_name ~now:(Time_compat.now ()) lane in
   let not_before = not_before_of_start start in
   let* continuation = Semantic.runtime_retry ~not_before ~checkpoint ~assignment_id:lane.assignment_id

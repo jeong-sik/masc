@@ -82,6 +82,6 @@ runs:
           exit 0
         fi
         # Each test file has a process and a DOM of its own. Vitest runs as
-        # many files at a time as the runner has cores.
+        # many files at a time as the runner has cores, less one.
         pnpm exec vitest related --run --config vitest.config.ts \
           --passWithNoTests "${changed[@]}"

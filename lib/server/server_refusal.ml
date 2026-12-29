@@ -34,6 +34,7 @@ module Code = struct
     | Artifact_check_conflict
     | Artifact_check_unavailable
     | Artifact_check_commit_uncertain
+    | Artifact_export_in_progress
   [@@deriving enumerate]
 
   type draft =
@@ -374,6 +375,7 @@ module Code = struct
     | Artifact_check_conflict -> "artifact_check_conflict"
     | Artifact_check_unavailable -> "artifact_check_unavailable"
     | Artifact_check_commit_uncertain -> "artifact_check_commit_uncertain"
+    | Artifact_export_in_progress -> "artifact_export_in_progress"
 
   let draft_to_string = function
     | Invalid_draft_open -> "invalid_draft_open"
@@ -701,6 +703,7 @@ module Code = struct
     | Artifact_share_commit_uncertain
     | Artifact_check_unavailable
     | Artifact_check_commit_uncertain -> `Service_unavailable
+    | Artifact_export_in_progress -> `Too_many_requests
 
   let draft_default_status : draft -> Httpun.Status.t = function
     | Invalid_draft_open

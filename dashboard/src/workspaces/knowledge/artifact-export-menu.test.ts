@@ -78,6 +78,7 @@ describe('ArtifactExportMenu', () => {
 
   it.each([
     [422, 'no_table', '표가 없어'],
+    [429, 'artifact_export_in_progress', '앞서 요청한 파일'],
     [503, 'image_missing', 'masc document-renderer-setup'],
     [503, 'artifact_unavailable', 'server words for artifact_unavailable'],
   ])('says why status %i %s gave no file, and can be asked again', async (status, code, said) => {

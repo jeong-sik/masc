@@ -45,6 +45,7 @@ module Code : sig
     | Artifact_check_conflict
     | Artifact_check_unavailable
     | Artifact_check_commit_uncertain
+    | Artifact_export_in_progress  (** The caller already has one export running or waiting. *)
 
   type draft =
     | Invalid_draft_open

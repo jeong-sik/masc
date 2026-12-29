@@ -374,13 +374,38 @@ let export_format_param request =
         ("format must be one of "
          ^ String.concat ", " (List.map Page_export_format.to_string Page_export_format.all)))
 
+let exporting_mu = Stdlib.Mutex.create ()
+let exporting : (string, unit) Hashtbl.t = Hashtbl.create 16
+
+(* One conversion runs at a time for the whole server. With one export per
+   reader, no more requests wait than there are readers, and nobody fills the
+   line alone. *)
+let as_only_export ~actor export =
+  let admitted =
+    Stdlib.Mutex.protect exporting_mu (fun () ->
+      if Hashtbl.mem exporting actor
+      then false
+      else (
+        Hashtbl.add exporting actor ();
+        true))
+  in
+  if not admitted
+  then
+    Export_refused
+      (refusal_response
+         (Server_refusal.make Server_refusal.Code.(Artifact Artifact_export_in_progress)
+            "your previous export has not finished; ask again when it has"))
+  else
+    Fun.protect export ~finally:(fun () ->
+      Stdlib.Mutex.protect exporting_mu (fun () -> Hashtbl.remove exporting actor))
+
 (* A conversion runs a container, so the anonymous reader of a shared link does
    not start one. *)
 let export ?runner ~host_detail ~base_path ~actor ~request () =
   match actor, export_format_param request with
   | None, _ -> Export_private
   | Some _, Error error -> Export_refused (artifact_error error)
-  | Some (_ : string), Ok format ->
+  | Some actor, Ok format ->
     match read_document ~prefix:export_prefix ~host_detail ~base_path ~allow_private:true request with
     | Error response -> Export_refused response
     | Ok `Private -> Export_private
@@ -403,6 +428,7 @@ let export ?runner ~host_detail ~base_path ~actor ~request () =
       in
       let may_read store meta =
         Server_routes_http_routes_attachments.authorize_http_read_meta ~store ~meta in
+      as_only_export ~actor @@ fun () ->
       match
         Server_published_artifact_export.export ?runner ~may_read ~base_path ~format ~page ()
       with

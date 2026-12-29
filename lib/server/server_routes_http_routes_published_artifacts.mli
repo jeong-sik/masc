@@ -43,7 +43,9 @@ val export :
   export_result
 (** [GET /api/v1/published-artifact-exports/<id>?format=<f>&revision=<n>]: one
     revision as a file of a {!Page_export_format.t}, converted from the page a
-    shared link shows. A signed-in reader may export what they may read. *)
+    shared link shows. A signed-in reader may export what they may read, one
+    file at a time: a second request is refused with 429 until the first has its
+    answer. *)
 
 val publish : config:Workspace.config -> actor:string -> body:string -> response
 val set_check : config:Workspace.config -> actor:string -> body:string -> response

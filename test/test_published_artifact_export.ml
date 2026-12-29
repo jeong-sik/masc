@@ -161,7 +161,8 @@ let test_a_picture_the_reader_may_not_open_is_left_out () =
       (sent ~allowed:true, sent ~allowed:false))
 ;;
 
-let test_a_waiting_request_reads_its_input_in_its_turn () =
+(* Two readers ask while one conversion runs at a time. *)
+let test_a_reader_waits_with_one_request_that_reads_in_its_turn () =
   with_base (fun base_path ->
     let digest = Agent_core_sha256.(digest_string png |> to_hex) in
     let id =
@@ -191,18 +192,32 @@ let test_a_waiting_request_reads_its_input_in_its_turn () =
             next.R.resolve_renderer ())
       }
     in
-    let run runner () = ignore (export ~runner ~base_path (id ^ "?format=pdf") : Routes.export_result) in
+    let target = id ^ "?format=pdf" in
+    let exported name actor runner =
+      match export ~actor:(Some actor) ~runner ~base_path target with
+      | Routes.Exported _ -> ()
+      | Routes.Export_private | Routes.Export_refused _ -> Alcotest.fail (name ^ " got no file")
+    in
+    let idle, idle_asked = renderer reply in
+    let check_one_at_a_time name actor =
+      check_refused name (429, "artifact_export_in_progress")
+        (export ~actor:(Some actor) ~runner:idle ~base_path target)
+    in
     Eio.Fiber.all
-      [ run slow
-      ; (fun () -> Eio.Promise.await first_runs; run next ())
+      [ (fun () -> exported "the first reader" "first" slow)
+      ; (fun () -> Eio.Promise.await first_runs; exported "the second reader" "second" next)
       ; (fun () ->
           Eio.Promise.await next_waits;
+          check_one_at_a_time "asking again while one's file is made" "first";
+          check_one_at_a_time "asking again while one waits" "second";
+          Alcotest.(check int) "a refused request starts nothing" 0 (List.length !idle_asked);
           let stored, _ = store_picture ~base_path in
           Alcotest.(check string) "the picture the page names" digest stored;
           Eio.Promise.resolve let_first_end ())
       ];
     Alcotest.(check bool) "a picture stored during the wait is in the document" true
-      (String_util.contains_substring (input_of asked) (media_entry digest)))
+      (String_util.contains_substring (input_of asked) (media_entry digest));
+    exported "the first reader, asking again after the answer" "first" idle)
 ;;
 
 let test_an_input_over_the_limit_starts_no_container () =
@@ -308,8 +323,8 @@ let () =
               test_a_page_and_its_pictures_reach_the_renderer
           ; Alcotest.test_case "a picture the reader may not open is left out" `Quick
               test_a_picture_the_reader_may_not_open_is_left_out
-          ; Alcotest.test_case "a waiting request reads its input in its turn" `Quick
-              test_a_waiting_request_reads_its_input_in_its_turn
+          ; Alcotest.test_case "a reader waits with one request that reads in its turn" `Quick
+              test_a_reader_waits_with_one_request_that_reads_in_its_turn
           ; Alcotest.test_case "an input over the limit starts no container" `Quick
               test_an_input_over_the_limit_starts_no_container
           ; Alcotest.test_case "an older Markdown revision is exported" `Quick

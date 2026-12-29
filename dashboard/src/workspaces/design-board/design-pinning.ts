@@ -219,6 +219,7 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
   onSay: (say: string) => void; onClose: () => void
 }) {
   const [own, setOwn] = useState('')
+  const note = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const stage = document.querySelector<HTMLElement>('.db-stage')
     return () => {
@@ -241,7 +242,10 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
         : cancelPending ? html`
           <div className="db-inspect">
             <span role="status">옮길 요소를 확인하고 있어요. 메모를 먼저 작성할 수 있어요.</span>
-            <button type="button" className="db-key db-soft" onClick=${cancelPending}>이동 취소</button>
+            <button type="button" className="db-key db-soft" onClick=${() => {
+              cancelPending()
+              note.current?.focus({ preventScroll: true })
+            }}>이동 취소</button>
           </div>`
         : html`<${ElementProperties} inspection=${inspection} move=${change ? arrangement?.edit : undefined}>
             ${arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`}
@@ -255,7 +259,7 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
       </div>`}
       <div className="db-say">
         <textarea
-          className="db-words" rows="1" aria-label="직접 쓰기" enterKeyHint="send" value=${own}
+          ref=${note} className="db-words" rows="1" aria-label="직접 쓰기" enterKeyHint="send" value=${own}
           placeholder=${change ? '추가 메모' : hearer === null ? '직접 쓰기' : `${hearer}에게 할 말`}
           onInput=${(event: { currentTarget: HTMLTextAreaElement }) => setOwn(event.currentTarget.value)}
           onKeyDown=${(event: KeyboardEvent) => {

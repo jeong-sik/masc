@@ -176,6 +176,43 @@ it('can select a small element by name and keeps its drawing coordinates distinc
   await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, picked: title!.mark, x: 158, y: 559 }]))
 })
 
+it('browses multiple element choices before confirming one by keyboard or pointer', async () => {
+  const { readings } = await unloadedElements()
+  await press('요소 속성')
+  const list = () => screen.findByRole<HTMLSelectElement>('combobox', { name: '시안 4 요소 선택' })
+  const browse = (select: HTMLSelectElement, mark: string) => {
+    fireEvent.keyDown(select, { key: 'ArrowDown' })
+    fireEvent.change(select, { target: { value: mark } })
+    expect(document.activeElement).toBe(select)
+    expect(select.value).toBe(mark)
+    expect(box()).toBeNull()
+  }
+  const select = await list()
+  select.focus()
+  browse(select, root!.mark)
+  browse(select, title!.mark)
+  fireEvent.keyDown(select, { key: 'Enter', isComposing: true, keyCode: 229 })
+  expect(document.activeElement).toBe(select)
+  fireEvent.keyDown(select, { key: 'Enter' })
+  await screen.findByRole('button', { name: '느린빵', pressed: true })
+  expect(position()).toEqual([title!.x, title!.y])
+  await press('그만두기')
+  const next = await list()
+  next.focus()
+  browse(next, root!.mark)
+  await press('시안 4 속성 보기')
+  expect(position()).toEqual([root!.x, root!.y])
+  await press('그만두기')
+  const again = await list()
+  again.focus()
+  browse(again, root!.mark)
+  fireEvent.pointerDown(again)
+  fireEvent.change(again, { target: { value: title!.mark } })
+  expect(position()).toEqual([title!.x, title!.y])
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+})
+
 it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
   const { page } = await unloadedElements()
   let finish!: (reply: Response) => void
@@ -203,12 +240,17 @@ it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves t
     fireEvent.keyDown(note, { key: 'Enter' })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '남기기' }).disabled).toBe(true)
     expect(sentPins()).toHaveLength(0)
-    if (phase === 'cancelled') await press('이동 취소')
-    else fireEvent.compositionStart(note)
+    if (phase === 'cancelled') {
+      screen.getByRole('button', { name: '이동 취소' }).focus()
+      await press('이동 취소')
+      expect(document.activeElement).toBe(note)
+      expect(note.selectionStart).toBe(2)
+    } else fireEvent.compositionStart(note)
   }
   await act(async () => finish(measured()))
   if (phase === 'cancelled') {
     await screen.findByRole('button', { name: '느린빵', pressed: true })
+    expect(document.activeElement).toBe(note)
     expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
     await press('남기기')
     await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, say: '작성 중인 메모' }]))

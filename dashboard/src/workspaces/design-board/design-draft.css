@@ -137,6 +137,17 @@
   font-size: var(--fs-14);
 }
 
+.db-pick-action {
+  display: flex;
+  min-width: 0;
+  gap: var(--sp-2);
+}
+
+.db-pick-action .db-key {
+  flex: none;
+  white-space: nowrap;
+}
+
 .db-pick-sheet select {
   min-width: 0;
   width: 100%;

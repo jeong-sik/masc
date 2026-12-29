@@ -535,7 +535,10 @@ export async function checkDesignBoard({ page, origin, size, capture, delay }) {
       const sends=()=>studio.calls.filter(a=>a.kind==='pin').length
       assert.equal(sends(),0)
       if(delay==='write')await capture(page,'desktop-design-pending')
-      if(delay==='cancel')await cancel.click()
+      if(delay==='cancel'){
+        await cancel.click()
+        assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart]),[true,1])
+      }
       if(delay==='replace')await page.keyboard.press('Escape')
       blocked.resolve()
       const handle=board.getByRole('button',{name:'선택한 요소 이동'})
@@ -551,6 +554,10 @@ export async function checkDesignBoard({ page, origin, size, capture, delay }) {
         assert.equal(await handle.count(),0)
         assert.deepEqual(await location(),[heading.x,heading.y])
         assert.equal(await input.inputValue(),'아래 두 칸')
+        assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart]),[true,1])
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.insertText('로')
+        assert.equal(await input.inputValue(),'아래로 두 칸')
       }else{
         await handle.waitFor({timeout:5000})
         const before=await input.evaluate(el=>[el===document.activeElement,el.selectionStart,el.value])
@@ -659,6 +666,22 @@ export async function checkDesignBoard({ page, origin, size, capture, delay }) {
   await chooseElement.locator('option[value="' + heading.mark + '"]').waitFor({ state: 'attached' })
   assert.equal(await picker.getByRole('combobox').count(), 1)
   await capture(page, size + '-design-picker')
+  if (size === 'desktop' && page.context().browser().browserType().name() === 'chromium') {
+    // Each arrow changes a closed native select on Linux.
+    await chooseElement.focus()
+    await page.keyboard.press('ArrowDown')
+    assert.deepEqual(await chooseElement.evaluate(el => [document.activeElement === el, el.value]), [true, heading.within])
+    assert.equal(await properties.count(), 0)
+    await page.keyboard.press('ArrowDown')
+    assert.deepEqual(await chooseElement.evaluate(el => [document.activeElement === el, el.value]), [true, heading.mark])
+    await capture(page, 'desktop-design-key-choice')
+    await page.keyboard.press('Enter')
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    await coordinates()
+    assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
+    await press('그만두기')
+    await picker.waitFor()
+  }
   await chooseElement.selectOption(heading.mark)
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()

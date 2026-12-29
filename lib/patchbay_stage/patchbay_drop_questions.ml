@@ -352,13 +352,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context)
                 kind =
                   Patchbay_drop_intake.Q_select_one
                     {
-                      options =
-                        [
-                          { Patchbay_drop_intake.key = "dispatch_one"; label = "구성원 1명 (dispatch_one)" };
-                          { Patchbay_drop_intake.key = "route_owner"; label = "원 작성자 (route_owner)" };
-                          { Patchbay_drop_intake.key = "broadcast"; label = "그룹 전체 (broadcast)" };
-                          { Patchbay_drop_intake.key = "quorum"; label = "k명 합동 (quorum:k)" };
-                        ];
+                      options = Patchbay_port_candidate.group_in_options;
                       default_key = Some "dispatch_one";
                     };
               };

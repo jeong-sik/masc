@@ -82,3 +82,21 @@ export function noteCandidates(notes, start, end) {
   }
   return from === 0 && low === attacks.length ? notes : notes.slice(from * blockSize, low * blockSize)
 }
+
+// Prefer a sounding note or the closest note on the page, even after a
+// move left the attacks out of order. Include held and zero-length notes.
+export function noteInView(notes, first, end, tick) {
+  const at = Math.max(first, Math.min(end - 1, tick))
+  let closest, distance = Infinity
+  for (const note of noteCandidates(notes, first, end)) {
+    const last = note.tick + Math.max(note.duration, 1) - 1
+    if (note.tick >= end || last < first) continue
+    const gap = Math.max(note.tick - at, at - last, 0)
+    if (!gap) return note
+    if (gap < distance) {
+      closest = note
+      distance = gap
+    }
+  }
+  return closest ?? notes[0]
+}

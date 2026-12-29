@@ -229,7 +229,7 @@ export function arrangementView(root, ruler, palette, actions) {
     }
     ctx.globalAlpha = 1
   }
-  const laneLabel = name => name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +
+  const laneLabel = name => name + ' 구간 선택. 위아래로 트랙 이동, 좌우로 마디 이동, Shift+좌우로 선택.' +
     (actions.rangeMenu ? ' Enter로 편곡 요청.' : '')
   function create(track) {
     const row = document.createElement('div')
@@ -292,6 +292,25 @@ export function arrangementView(root, ruler, palette, actions) {
     }
     const number = document.createElement('span')
     number.className = 'ms-track-number'
+    row.onkeydown = event => {
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+          (event.target !== canvas && event.target !== select) || drag) return
+      const index = rows.get(track.id)?.index
+      if (index === undefined) return
+      let to
+      switch (event.key) {
+        case 'ArrowUp': to = index - 1; break
+        case 'ArrowDown': to = index + 1; break
+        case 'Home': to = 0; break
+        case 'End': to = state.tracks.length - 1; break
+        default: return
+      }
+      event.preventDefault()
+      const id = state.tracks[to]?.id
+      if (!id) return
+      if (id !== state.selected) actions.choose(id)
+      if (id === state.selected) rows.get(id)[event.target === canvas ? 'canvas' : 'select'].focus()
+    }
     info.append(number, select, mute, solo)
     lane.append(canvas, selection)
     row.append(info, lane)
@@ -334,7 +353,7 @@ export function arrangementView(root, ruler, palette, actions) {
         if (actions.range) item.canvas.setAttribute('aria-label', laneLabel(t.name))
       }
       if (!item.track || item.track.name !== t.name || item.track.channel !== t.channel)
-        item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
+        item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1) + ' · ↑↓ 트랙 이동 · Home / End 처음과 끝'
       const selected = next.selected === t.id, muted = next.mute.has(t.id), solo = next.solo.has(t.id)
       if (item.selected !== selected) {
         item.select.setAttribute('aria-current', String(selected))

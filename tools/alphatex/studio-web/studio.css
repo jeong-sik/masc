@@ -176,6 +176,8 @@
 .ms-editor-bar {flex-wrap:wrap;gap:4px 10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
 .ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-editor-bar h3::before {content:'';width:3px;height:16px;background:var(--track);flex:none}
+.ms-editor-bar h3 select {min-width:0;max-width:calc(100% - 10px);min-height:25px;padding-block:2px;font:inherit;text-overflow:ellipsis}
+.ms-editor-bar h3 span {overflow:hidden;text-overflow:ellipsis}
 .ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-sound select,.ms-editor-bar > select {min-height:23px;font-size:11px}
 .ms-sound {display:flex;align-items:center;gap:4px 9px}
 .ms-sound select {width:11rem;padding-block:2px}

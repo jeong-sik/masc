@@ -160,6 +160,64 @@ function notesOf(field: (id: string) => HTMLInputElement) {
     roll.dispatchEvent(new PointerEvent(type, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, clientX, clientY })) }
 }
 
+it('chooses by track ID while collapsed and keeps the scrolled page and its register through an edit', async () => {
+  const split = [...track(1, 'Keys', 36).slice(0, 3),
+    ...track(1, 'Keys', 84).slice(1).map(event => ({ ...event, tick: event.tick + 1920 }))]
+  const song = savedSong(midiSourceFromTracks([track(0, 'Keys', 60), split], { ppq: 480 }))
+  const { host, field } = await studio(song.open(), 'Keys', song.reply)
+  const { roll, pointer } = notesOf(field)
+  const menu = host.querySelector<HTMLSelectElement>('[data-el=trackChoice]')!
+  const second = menu.options[1]!
+  expect(menu.hidden).toBe(false)
+  expect(second.text).not.toBe(menu.options[0]!.text)
+  field('toggleTracks').click()
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }))
+  menu.value = second.value
+  menu.dispatchEvent(new Event('change'))
+  expect(field('tracks').hidden).toBe(true)
+  expect(field('seek').valueAsNumber).toBe(0)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  expect(field('pitch').value).toBe('84')
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
+  expect(field('pitch').value).toBe('85')
+  expect(menu.options[1]).toBe(second)
+  field('save').click()
+  await vi.waitFor(() => expect(song.notes()).toEqual([[[0, 60]], [[0, 36], [1920, 85]]]))
+  expect(menu.value).toBe(second.value)
+})
+
+it('moves up and down from track names and lanes without seeking or mixing and keeps lane arrow commands', async () => {
+  const first = track(0, 'Keys', 60)
+  first.at(-1)!.tick = 3840
+  const song = savedSong(midiSourceFromTracks([first, track(1, 'Bass', 45), track(2, 'Lead', 72)], { ppq: 480 }))
+  const { host, field, asked } = await studio(song.open(), 'Keys', song.reply)
+  const menu = host.querySelector<HTMLSelectElement>('[data-el=trackChoice]')!
+  const names = host.querySelectorAll<HTMLButtonElement>('.ms-track-row button[aria-current]')
+  const lanes = host.querySelectorAll<HTMLCanvasElement>('.ms-track-lane canvas')
+  const press = (node: HTMLElement, key: string, shiftKey = false) =>
+    node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, cancelable: true, bubbles: true }))
+  names[0]!.focus()
+  press(names[0]!, 'End')
+  expect(document.activeElement).toBe(names[2])
+  expect(menu.selectedIndex).toBe(2)
+  press(names[2]!, 'ArrowDown')
+  press(names[2]!, 'ArrowUp', true)
+  expect(menu.selectedIndex).toBe(2)
+  lanes[2]!.focus()
+  press(lanes[2]!, 'ArrowUp')
+  expect(document.activeElement).toBe(lanes[1])
+  expect(field('trackName').textContent).toBe('Bass')
+  expect(menu.selectedIndex).toBe(1)
+  press(lanes[1]!, 'Home')
+  expect(document.activeElement).toBe(lanes[0])
+  expect(menu.selectedIndex).toBe(0)
+  expect(asked).toEqual([])
+  expect(field('seek').valueAsNumber).toBe(0)
+  press(lanes[0]!, 'ArrowRight')
+  expect(field('seek').valueAsNumber).toBe(1920)
+})
+
 it('clears one picked note and its range before a blank click can write, including after another render', async () => {
   const song = savedSong(midiSourceFromTracks([track(2, 'Bass', 60)], { ppq: 480 }))
   const { host, field, previews } = await studio(song.open(), 'Bass', song.reply)

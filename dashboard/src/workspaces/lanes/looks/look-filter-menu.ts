@@ -39,8 +39,8 @@ export function LookFilterMenu({ control, children }: { readonly control: Pictur
               onChange=${() => control.change({ ...filters, hideQuiet: !filters.hideQuiet })} />조용한 흐름 숨기기</label>
           </div>
           ${children}
-          <p>${warning ?? '이 브라우저의 내 계정에 저장됩니다.'} 질문은 계속 표시됩니다.
-            ${count > 0 && '배선은 패치베이에서 편집하세요.'}</p>
+          <p>${warning ?? '이 브라우저의 내 계정에 저장됩니다.'}<br />
+            필터는 흐름의 실행에 영향을 주지 않으며 질문은 계속 표시됩니다.</p>
         `}
       <//>
       ${count > 0 && html`

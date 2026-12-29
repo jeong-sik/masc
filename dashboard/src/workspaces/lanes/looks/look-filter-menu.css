@@ -69,7 +69,7 @@
 
 .lk-filter-menu[data-viewport] > .lk-filter-rows {
   flex: 1 1 auto;
-  min-height: 5rem;
+  min-height: var(--btn-h);
   max-height: 17rem;
   overflow-y: auto;
   overscroll-behavior: contain;

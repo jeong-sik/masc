@@ -123,6 +123,8 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
     let timer = Mtime_clock.counter () in
     let elapsed_ms () = Mtime.Span.to_float_ns (Mtime_clock.count timer) /. 1e6 in
     let observed = ref [] in
+    (* Stages run one after another. Only work within a stage can overlap. *)
+    let peak = ref 0 in
     let submit ~stage ~subject ~dependencies requests =
       let requests = Array.of_list requests in
       let jobs = Array.length requests in
@@ -155,6 +157,7 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
       if remaining <= 0. then raise Eio.Time.Timeout;
       let metrics = run ~emit:ignore ~observe_delivery ~model ~deadline_s:remaining env
           ~jobs ~delay:0. ~spacing:0. ~varied:false ~trial dependencies in
+      peak := max !peak metrics.peak_active;
       if metrics.failed > 0 then None
       else
         List.sort (fun a b -> Int64.compare a.ticket b.ticket) !current
@@ -204,6 +207,10 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
       | Harness_error detail -> ["harness_error", str detail]
       | Complete _ | Failed_request | Timed_out -> [] in
     let run_elapsed_ms = elapsed_ms () in
+    let run_finished_at = Eio.Time.now env#clock in
+    let peak_active = match outcome with
+      | Complete _ | Failed_request -> Some !peak
+      | Timed_out | Harness_error _ -> None in
     let observation released_at =
       obj (["run_id", str run_id; "loopback_runtime", str runtime;
                             "batch_released_at", `Float released_at;
@@ -211,6 +218,8 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
                             "case_id", str case.id; "manifest_json_sha256", str case.digest;
                             "trial", int trial; "position", int position; "mode", str (mode_name mode);
                             "arm_id", str id; "input_ready_at", `Float input_ready_at;
+                            "run_finished_at", `Float run_finished_at;
+                            "peak_active", optional int peak_active;
                             "worker_starts", `List (List.rev !starts);
                             "status", str (status outcome); "planned_requests", int (match mode with
                                   | Single_request -> 1 | Serial_forks | Independent_forks -> fork_jobs);

@@ -158,7 +158,7 @@ let make_meta name : Masc.Keeper_meta_contract.keeper_meta =
 
 let minimal_meta : Masc.Keeper_meta_contract.keeper_meta = make_meta "test-keeper"
 
-let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts
+let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts ?work_event_retries
     ?(current_task=Masc.Keeper_world_observation_inputs.No_current_task) ~meta observation =
   let turn_decision =
     Masc.Keeper_world_observation.keeper_cycle_decision ~meta observation
@@ -167,6 +167,7 @@ let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts
     ~turn_decision
     ?workspace_memory
     ?scheduled_wake_prior_attempts
+    ?work_event_retries
     ~current_task
     ~observation
     ()
@@ -688,6 +689,109 @@ let wake_message ?prior_attempts events =
       obs
   in
   user_message
+;;
+
+(* Real log writer, queue identity, world observation and final prompt. A
+   failed turn can already have acted. A second submission of the same Task
+   must not inherit the first submission's turns. *)
+let test_work_event_retries () =
+  Masc_test_deps.init_unified_tool_registry ();
+  init_runtime_default_for_tests ();
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let module R = Masc.Keeper_work_event_retries in
+  let module T = Masc.Keeper_turn_log_turn in
+  let module Recorder = Masc.Keeper_turn_log_recorder in
+  let module Queue = Keeper_event_queue in
+  let base_path = Filename.temp_dir "work-event-retries-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let keepers_dir = Filename.concat base_path "keepers" in
+  let session_dir = Filename.concat base_path "session" in
+  Unix.mkdir session_dir 0o700;
+  let keeper_name = minimal_meta.name in
+  let session_id = Keeper_id.Trace_id.to_string minimal_meta.runtime.trace_id in
+  let place : Recorder.place = { keepers_dir; keeper_name; session_dir; base_path; session_id } in
+  let reference n = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:n in
+  let submission id verification : Queue.stimulus =
+    let event : Queue.patchbay_event =
+      { pe_event_id = id; pe_sentence = "Task task-1 submitted with verification_id " ^ verification
+      ; pe_operator_summary = None; pe_outcome = None; pe_receiver_admitted = true; pe_cue = None }
+    in
+    { post_id = Queue.patchbay_event_post_id event; payload = Patchbay_event event
+    ; urgency = Immediate; arrived_at = 1. }
+  in
+  let first = submission "private-event-1" "vrf-first" in
+  let revised = submission "private-event-2" "vrf-revision" in
+  let closed n rows =
+    let (_ : (unit, string) result) =
+      T.around ~place ~turn_ref:(reference n) ~runtime:"test" ~task:No_task
+        ~stimuli:(List.map T.stimulus rows) ~succeeded:Result.is_ok (fun _ -> Error "failed")
+    in ()
+  in
+  let read ?(max_turns=10) ?(current_turn=reference 9) rows =
+    R.read ~keepers_dir ~keeper_name ~max_turns ~current_turn rows
+  in
+  let earlier retries = R.for_post retries ~post_id:first.post_id in
+  let selections = [first; revised] in
+  let observe row =
+    match WO.pending_board_event_of_stimulus ~base_path ~meta:minimal_meta row with
+    | Ok (Some event) -> event
+    | Ok None | Error _ -> fail "the queue event did not enter the observation"
+  in
+  let prompt retries =
+    build_prompt ~work_event_retries:retries ~meta:minimal_meta
+      {base_observation with pending_board_events = List.map observe selections}
+  in
+  check bool "new work has no retry evidence" true (Option.is_none (earlier (read selections)));
+  closed 1 [first; first];
+  closed 2 [];
+  check bool "a neighbouring turn alone would miss this retry" true
+    (Option.is_none (earlier (read ~max_turns:1 selections)));
+  check bool "no lookback when disabled" true (Option.is_none (earlier (read ~max_turns:0 selections)));
+  check bool "history is limited to this intake" true (Option.is_none (earlier (read [revised])));
+  check bool "a different trace cannot read it" true
+    (Option.is_none (earlier (read ~current_turn:(Ids.Turn_ref.make ~trace_id:"other" ~absolute_turn:9) selections)));
+  check bool "the current admission is excluded" true
+    (Option.is_none (earlier (read ~current_turn:(reference 1) selections)));
+  List.iter (fun n -> closed n [first]) [3; 4; 5; 6; 7; 8];
+  let retries = read selections in
+  (match earlier retries with
+   | Some {attempts; read_incomplete=false} ->
+       check (list int) "one receipt per admission in append order" [1;3;4;5;6;7;8]
+         (List.map (fun (a : R.attempt) -> a.number) attempts);
+       check bool "error stays an error" true
+         (List.for_all (fun (a : R.attempt) -> a.outcome = Masc.Keeper_turn_log.Errored) attempts)
+   | _ -> fail "the earlier turns are missing");
+  check bool "a new verification has no such history" true
+    (Option.is_none (R.for_post retries ~post_id:revised.post_id));
+  let {Masc.Keeper_unified_prompt.world_state; user_message; _} = prompt retries in
+  let event_row verification =
+    match String.split_on_char '\n' world_state |> List.find_opt (contains_sub verification) with
+    | Some row -> row
+    | None -> fail ("missing event row " ^ verification)
+  in
+  let original = event_row "vrf-first" in
+  check bool "the row carries the newest five failed turn numbers" true
+    (contains_sub {|recent_turns="4=errored 5=errored 6=errored 7=errored 8=errored"|} original
+     && contains_sub {|older_matches="2"|} original);
+  check bool "the revision has no earlier attempts" false
+    (contains_sub "recent_turns" (event_row "vrf-revision"));
+  check bool "no raw event identity or durable message is added" false
+    (contains_sub "private-event-1" world_state || contains_sub "recent_turns" user_message);
+  (match Recorder.record_drop ~at:(Time_compat.now ()) ~new_log_id:(Masc.Keeper_turn_log.Log_id.fresh ())
+           place ~after:Fun.id ~ends_conversation:true with
+   | Ok _ -> ()
+   | Error e -> fail (Recorder.not_recorded_to_string e));
+  check bool "history clear fences the work context" true (Option.is_none (earlier (read selections)));
+  let path = Masc.Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  Out_channel.with_open_gen [Open_append; Open_binary; Open_wronly] 0o600 path
+    (fun channel -> Out_channel.output_string channel "bad row\n");
+  let damaged = read [first] in
+  (match earlier damaged with
+   | Some {attempts=[]; read_incomplete=true} -> ()
+   | _ -> fail "an unreadable history was treated as a fresh delivery");
+  check bool "a read failure stays attached to the admitted event only" true
+    (Option.is_none (R.for_post damaged ~post_id:revised.post_id))
 ;;
 
 let test_wake_without_prior_attempts_renders_as_before () =
@@ -1640,6 +1744,7 @@ let () =
           test_case
             "prompt: scheduled wake renders the schedule_id pointer"
             `Quick test_scheduled_wake_renders_schedule_pointer;
+          test_case "work events recall only their own earlier turns" `Quick test_work_event_retries;
           test_case
             "prompt: wake without prior attempts renders as before"
             `Quick test_wake_without_prior_attempts_renders_as_before;

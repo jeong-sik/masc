@@ -377,6 +377,7 @@ val keeper_world_task_cancellations_heading : string
 val keeper_world_task_cancellations_intro : string
 val keeper_world_work_events_heading : string
 val keeper_world_work_events_intro : string
+val keeper_world_work_events_retries : string
 val keeper_world_webhooks_received_intro : string
 val keeper_world_own_recent_actions_heading : string
 val keeper_world_own_recent_actions_intro : string

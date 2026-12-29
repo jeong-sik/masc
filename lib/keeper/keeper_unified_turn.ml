@@ -639,6 +639,13 @@ let run_keeper_cycle
                  (* Every section is written from what the turn has read, so a
                     worker writes them, as it does for each request below. *)
                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                 let work_event_retries =
+                   Keeper_work_event_retries.read
+                     ~keepers_dir:(Workspace.keepers_runtime_dir config)
+                     ~keeper_name:meta.name ~current_turn:preparation_turn_ref
+                     ~max_turns:File_setting.(read own_turns_max)
+                     (Keeper_heartbeat_source_batch.stimuli (Keeper_heartbeat_source_batch.sources turn_input))
+                 in
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
                      ~origin_channel
@@ -649,6 +656,7 @@ let run_keeper_cycle
                      ~shared_storage
                      ~lane_updates
                      ~scheduled_wake_prior_attempts
+                     ~work_event_retries
                      ~continuation
                      ~observation
                      () in

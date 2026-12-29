@@ -965,12 +965,12 @@ let format_scheduled_automation_summary
 (* RFC redelivered-wake-shows-its-prior-attempts D4: a wake the keeper already
    opened a turn for is shown with those turns, newest [max] only. The ledger
    read happens in the caller; this stays a pure rendering of what it found. *)
-let scheduled_wake_redelivery_max_attempts = 5
+let wake_redelivery_max_attempts = 5
 
 let format_scheduled_wake_redelivery ~subject (attempts : Keeper_reaction_ledger.turn_attempt list) =
   let total = List.length attempts in
   let shown =
-    List.filteri (fun index _ -> index >= total - scheduled_wake_redelivery_max_attempts) attempts
+    List.filteri (fun index _ -> index >= total - wake_redelivery_max_attempts) attempts
   in
   let attempt_line (attempt : Keeper_reaction_ledger.turn_attempt) =
     let disposition =
@@ -992,12 +992,12 @@ let format_scheduled_wake_redelivery ~subject (attempts : Keeper_reaction_ledger
       ]
   in
   let older =
-    if total > scheduled_wake_redelivery_max_attempts
+    if total > wake_redelivery_max_attempts
     then
       [ "  "
         ^ render_fragment
             Prompt_names.keeper_world_scheduled_wake_redelivery_older
-            [ "count", string_of_int (total - scheduled_wake_redelivery_max_attempts) ]
+            [ "count", string_of_int (total - wake_redelivery_max_attempts) ]
       ]
     else []
   in
@@ -1257,6 +1257,17 @@ let format_task_cancellation_observations
        ^ "\n")
 ;;
 
+let work_retry_fields (history : Keeper_work_event_retries.evidence) =
+  let omitted = max 0 (List.length history.attempts - wake_redelivery_max_attempts) in
+  let describe (attempt : Keeper_work_event_retries.attempt) =
+    Printf.sprintf "%d=%s" attempt.number (Keeper_turn_log_codec.outcome_token attempt.outcome)
+  in
+  let shown = List.filteri (fun index _ -> index >= omitted) history.attempts in
+  (if shown = [] then [] else ["recent_turns", String.concat " " (List.map describe shown)])
+  @ (if omitted > 0 then ["older_matches", string_of_int omitted] else [])
+  @ (if history.read_incomplete then ["turn_history", "incomplete"] else [])
+;;
+
 (* Events patchbay cables delivered. A row is the event's one sentence, and
    an end that came with words adds them: what a deliberation concluded, or
    the reason a check ended with. The row's post id is not shown: it is the
@@ -1264,7 +1275,7 @@ let format_task_cancellation_observations
    do its work. The sentence names Tasks, Goals and actors as callers gave
    them, and a model or a check wrote the outcome, so both cross the same
    quoting as every other row field. *)
-let format_work_event_observations
+let format_work_event_observations ~retries
     (events : Keeper_world_observation.pending_board_event list) =
   let rows =
     List.filter_map
@@ -1276,7 +1287,9 @@ let format_work_event_observations
              | None -> []
              | Some outcome -> [ "outcome", outcome ]
            in
-           Some (format_prompt_row (("event", sentence) :: outcome) ^ "\n")
+           let history = Keeper_work_event_retries.for_post retries ~post_id:event.post_id in
+           let prior = Option.fold ~none:[] ~some:work_retry_fields history in
+           Some (format_prompt_row (("event", sentence) :: (outcome @ prior)) ^ "\n", Option.is_some history)
          | Keeper_world_observation.Board_post_created _
          | Keeper_world_observation.Board_post_updated _
          | Keeper_world_observation.Board_comment_added _
@@ -1302,7 +1315,10 @@ let format_work_event_observations
        ^ "\n"
        ^ render_fragment Prompt_names.keeper_world_work_events_intro []
        ^ "\n"
-       ^ String.concat "" rows
+       ^ (if List.exists snd rows
+          then render_fragment Prompt_names.keeper_world_work_events_retries [] ^ "\n"
+          else "")
+       ^ String.concat "" (List.map fst rows)
        ^ "\n")
 ;;
 
@@ -2002,6 +2018,7 @@ let prepare_prompt
     ?(shared_storage = Ok [])
     ?(lane_updates = Ok (`List []))
     ?scheduled_wake_prior_attempts
+    ?(work_event_retries = Keeper_work_event_retries.empty)
     ?(continuation = Keeper_turn_log_store.No_rolled_over_turn)
     ~(observation : Keeper_world_observation.world_observation)
     () : prepared_prompt
@@ -2304,7 +2321,7 @@ let prepare_prompt
        the checks it started: one sentence a row about the Work, and beside
        the end of a deliberation or of a check the words it ended with. *)
     | Keeper_context_layers.Work_events ->
-      format_work_event_observations observation.pending_board_events
+      format_work_event_observations ~retries:work_event_retries observation.pending_board_events
     (* Pending message rows are rendered once in exact source order as
        row-level [Head_and_rows] in [prepared_of] below so resumed sessions
        omit already-held mention rows (RFC §3.4). *)
@@ -2492,9 +2509,9 @@ let emit_prompt_metrics
 
 let build_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
-    ?shared_storage ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
+    ?shared_storage ?lane_updates ?scheduled_wake_prior_attempts ?work_event_retries ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?wiki_contents ?shared_storage
-    ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
+    ?lane_updates ?scheduled_wake_prior_attempts ?work_event_retries ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;

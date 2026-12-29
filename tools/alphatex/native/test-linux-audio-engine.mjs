@@ -1,6 +1,6 @@
-// The Linux audio engine after its device ran dry: whatever is heard later is
-// what the file has at that time. A scripted device stands in for ALSA, so
-// this runs on macOS as well.
+// The Linux audio engine on a device that runs dry or tells its position late:
+// whatever is heard is what the files have at that time. A scripted device
+// stands in for ALSA, so this runs on macOS as well.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,17 +20,20 @@ final class AlsaPlayback: @unchecked Sendable {
     enum Trouble { case none, atWait(away: Int), atWrite(away: Int) }
     let rate = 48000.0, channels = 2, period = 512
     let trouble: Trouble, block: Int, done = DispatchSemaphore(value: 0)
+    var late: (Int) -> Int = { _ in 0 } // how much later than it is a block reads
+    var atBlock: (number: Int, run: () -> Void)?
     private(set) var heard = [Float](repeating: 0, count: 40000)
     private var end = 0, writes = 0, away: Int?, spent = false
     init(_ trouble: Trouble, block: Int) { self.trouble = trouble; self.block = block }
     func prepare() throws { end += away ?? 0; away = nil }
     func waitForPeriod() throws -> Room {
         if away != nil { return .broken }
+        if let atBlock, atBlock.number == writes { self.atBlock = nil; atBlock.run() }
         guard end + 2 * period < heard.count else { done.signal(); Thread.sleep(forTimeInterval: 0.001); return .waiting }
         if case .atWait(let frames) = trouble, writes == block, !spent { spent = true; away = frames; return .broken }
         return .ready
     }
-    func nextHostTime() -> UInt64 { UInt64(Double(end) / rate * 1e9) }
+    func nextHostTime() -> UInt64 { UInt64(Double(end + late(writes)) / rate * 1e9) }
     func write(_ samples: UnsafePointer<Float>, frames: Int) throws -> Bool {
         if case .atWrite(let away) = trouble, writes == block, !spent { spent = true; self.away = period + away; return false }
         for frame in 0..<frames { heard[end + frame] = samples[frame * channels] }
@@ -68,6 +71,40 @@ for (name, trouble, silent) in cases {
     }
     precondition(last > 30000 && missing == silent, "\\(name): \\(missing) silent frames up to \\(last)")
 }
+
+// Files that start at a time of the host while the engine runs.
+func arrange(_ playback: AlsaPlayback, _ parts: [(start: Int, values: Range<Int>)]) throws -> [Float] {
+    let engine = AVAudioEngine()
+    engine.outputNode.playback = playback
+    let players = try parts.map { part in
+        let player = AVAudioPlayerNode(), file = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(part.values.count))!
+        engine.attach(player)
+        try connect(engine, player, to: engine.mainMixerNode, format: format)
+        file.frameLength = UInt32(part.values.count)
+        for (frame, number) in part.values.enumerated() { file.floatChannelData![0][frame] = value(number) }
+        player.scheduleBuffer(file)
+        return player
+    }
+    playback.atBlock = (number: 10, run: { for (part, player) in zip(parts, players) { player.play(at: AVAudioTime(hostTime: UInt64(Double(part.start) / 48000 * 1e9))) } })
+    try engine.start()
+    precondition(playback.done.wait(timeout: .now() + 20) == .success, "the engine stopped asking for sound")
+    engine.stop()
+    return playback.heard
+}
+func check(_ heard: [Float], _ name: String, from first: Int, value number: Int, through last: Int) {
+    let begin = heard.firstIndex { $0 != 0 }
+    precondition(begin == first, "\(name): the first sound came at \(begin ?? -1)")
+    for frame in first..<last {
+        precondition(heard[frame] == value(number + frame - first), "\(name): frame \(frame) is \(Int(heard[frame] * 65536) - 1) of the files")
+    }
+}
+// The thread is held up after most readings, by up to 300 frames.
+let held = AlsaPlayback(.none, block: 0)
+held.late = { $0 % 8 == 0 ? 0 : $0 * 37 % 300 }
+check(try arrange(held, [(10000, 0..<7000), (17000, 7000..<20000)]), "two pieces of one file", from: 10000, value: 0, through: 30000)
+// The device stands still from frame 10240 to 11540.
+let missed = AlsaPlayback(.atWait(away: 1300), block: 20)
+check(try arrange(missed, [(10500, 0..<9000)]), "a start that was missed", from: 11540, value: 1040, through: 19500)
 print("LINUX_AUDIO_ENGINE_PASS")
 `)
   const sources = ['Program', 'HostClock', 'AudioFailure', ...['AudioFormat', 'Resampler', 'AudioEngine'].map(name => `linux/${name}`)]

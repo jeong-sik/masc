@@ -1,12 +1,8 @@
-(* The extra system context a turn assembled, captured as text. Until now the
-   turn record kept each block's bytes and digest — how much, never what.
-
-   The properties under test: the text survives the round trip unchanged, the
-   store stays one turn (a capture overwrites, it does not accumulate), an
-   unknown block id is rejected rather than dropped, and "never captured" is a
-   different answer from "captured and malformed". *)
+(* Logical prompt history, including repeated preparations of one turn,
+   exact lookup and the distinction between absent and malformed captures. *)
 
 module Capture = Masc.Keeper_prompt_capture
+module Client_cache = Masc.Keeper_prompt_client_cache
 module Memory = Masc.Keeper_memory_os_types
 module Block_id = Prompt_block_id
 
@@ -44,14 +40,17 @@ let with_workspace f =
   f config
 ;;
 
-let latest_day_file config keeper =
-  let store = Masc.Keeper_types_support.keeper_prompt_capture_store config keeper in
+let latest_store_file store =
   match Dated_jsonl.month_dir_paths_newest_first_result store with
   | Ok (month_dir :: _) ->
     (match Dated_jsonl.day_file_paths_newest_first_result month_dir with
      | Ok (day_path :: _) -> day_path
-     | Ok [] | Error _ -> Alcotest.fail "no prompt-captures day file")
-  | Ok [] | Error _ -> Alcotest.fail "no prompt-captures month dir"
+     | Ok [] | Error _ -> Alcotest.fail "no day file")
+  | Ok [] | Error _ -> Alcotest.fail "no month dir"
+;;
+
+let latest_day_file config keeper =
+  latest_store_file (Masc.Keeper_types_support.keeper_prompt_capture_store config keeper)
 ;;
 
 let read_single_row_json config keeper =
@@ -171,6 +170,12 @@ let test_multi_turn_history_and_read_turn () =
     let recall = Masc.Keeper_memory_digest.compile ~keeper_id:keeper ~revision:1 ~facts:[fact] in
     Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
       ~blocks:[ Block_id.Keeper_instructions, "shared" ] ~assembled:(Some "shared");
+    (* A superseded preparation of the same turn must neither win over the
+       captured recall nor push turn 1 out of the three-turn window. *)
+    Capture.write ~ordinary_memory_ids:(Some []) ~system_prompt:None ~config ~keeper
+      ~trace_id:"trace-a" ~absolute_turn:2
+      ~blocks:[Block_id.Dynamic_context, "prior preparation"]
+      ~assembled:(Some "prior preparation");
     Capture.write ~ordinary_memory_ids:(Some recall.inline_memory_ids) ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
       ~blocks:
         [ Block_id.Keeper_instructions, "shared"
@@ -202,7 +207,7 @@ let test_multi_turn_history_and_read_turn () =
      | Error (Capture.Turn_not_captured missing) ->
        Alcotest.(check bool) "matches requested ref" true (Ids.Turn_ref.equal missing ref_missing)
      | Ok _ | Error _ -> Alcotest.fail "expected Turn_not_captured");
-    match Capture.list_recent ~config ~keeper ~limit:10 with
+    match Capture.list_recent ~config ~keeper ~limit:3 with
     | Error error -> Alcotest.failf "list_recent failed: %s" (Capture.read_error_to_string error)
     | Ok page ->
       Alcotest.(check int) "no skipped rows" 0 page.ip_skipped_rows;
@@ -226,6 +231,96 @@ let test_multi_turn_history_and_read_turn () =
       let index_json = Capture.index_page_to_json page in
       Alcotest.(check string) "index schema" Capture.index_schema
         (Yojson.Safe.Util.(index_json |> member "schema" |> to_string)))
+;;
+
+let test_captured_client_cache () =
+  with_workspace (fun config ->
+    let module R = Masc.Keeper_usage_resolution in
+    let module Metrics = Masc.Keeper_metrics_record in
+    let store = Masc.Keeper_types_support.keeper_metrics_store config keeper in
+    let trace_id = "trace-captured" and runtime_id = "client" and conversation_id = "session-a" in
+    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
+    let captured_at = Time_compat.now () in
+    let read ?(since = captured_at) () =
+      Client_cache.read ~store ~keeper ~turn_ref ~captured_at:since |> Client_cache.to_json
+    in
+    let sample input_tokens cache_read_input_tokens : R.sample =
+      { input_tokens; cache_read_input_tokens; output_tokens = 1
+      ; cache_creation_input_tokens = None; cost_usd = None }
+    in
+    let append ?(at = captured_at) ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
+        ?(trust = "trusted") ?(runtime = runtime_id) ?cursor basis observation =
+      let resolution, _ = R.resolve ~cursor ~basis ~observation:(Some observation) ~observed_at:1. in
+      Dated_jsonl.append_at store ~ts:at
+        (`Assoc (Metrics.fields Turn @
+          [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
+          ; "runtime", `Assoc [ "runtime_id", `String runtime ]
+          ; "usage_trust", `String trust
+          ; "usage_resolution", R.to_json resolution ]))
+    in
+    let basis = R.Conversation_counter { runtime_id; conversation_id; position = Resumed } in
+    let cursor : R.cursor = { runtime_id; conversation_id; cumulative = sample 900 (Some 850) } in
+    let total = sample 1000 (Some 925) in
+    let open Yojson.Safe.Util in
+    let previous_day = captured_at -. Masc_time_constants.day in
+    append ~at:previous_day R.Turn_total (sample 50 (Some 40));
+    Alcotest.(check string) "a prior day cannot supply a new preparation's reading"
+      "unreported" (read () |> member "state" |> to_string);
+    let check_unresolved reason =
+      let reading = read () in
+      Alcotest.(check string) "why this counter cannot supply a denominator"
+        reason (reading |> member "reason" |> to_string);
+      Alcotest.(check bool) "no input count is inferred" true (member "input_tokens" reading = `Null)
+    in
+    append basis total;
+    check_unresolved "baseline_missing";
+    append ~cursor basis (sample 800 (Some 750));
+    check_unresolved "counter_regressed";
+    append R.Turn_total (sample (-1) None);
+    check_unresolved "invalid_observation";
+    append R.Unavailable total;
+    check_unresolved "scope_unavailable";
+    append ~cursor basis total;
+    append ~trace:"other-trace" R.Turn_total (sample 123 (Some 5));
+    append ~name:"other-keeper" R.Turn_total (sample 124 (Some 6));
+    append ~turn:8 R.Turn_total (sample 125 (Some 7));
+    Dated_jsonl.append_at store ~ts:captured_at (`Assoc (Metrics.fields Heartbeat));
+    let reading = read () in
+    Alcotest.(check string) "the reading names its scope"
+      "conversation_delta" (reading |> member "scope" |> to_string);
+    Alcotest.(check int) "only this conversation's incremental input"
+      100 (reading |> member "input_tokens" |> to_int);
+    Alcotest.(check int) "paired reads from the same increment"
+      75 (reading |> member "cache_read_input_tokens" |> to_int);
+    Alcotest.(check int) "settlement after the capture day wins across midnight"
+      75 (read ~since:previous_day () |> member "cache_read_input_tokens" |> to_int);
+    append ~cursor ~runtime:"other-client" basis total;
+    Alcotest.(check string) "a cursor from another client cannot supply this reading"
+      "unreadable" (read () |> member "state" |> to_string);
+    append ~cursor ~trust:"untrusted" basis total;
+    Alcotest.(check string) "a rejected sample does not expose an earlier trusted sample"
+      "unreadable" (read () |> member "state" |> to_string);
+    append R.Per_request (sample 50 (Some 48));
+    Alcotest.(check string) "a request cannot stand in for the client total"
+      "unreported" (read () |> member "state" |> to_string);
+    append R.Turn_total (sample 50 (Some 0));
+    Alcotest.(check int) "explicit zero reads survive"
+      0 (read () |> member "cache_read_input_tokens" |> to_int);
+    append R.Turn_total (sample 50 None);
+    Alcotest.(check string) "absent reads do not borrow a prior result"
+      "unreported" (read () |> member "state" |> to_string);
+    append R.Turn_total (sample 50 (Some 51));
+    Alcotest.(check string) "impossible readings cannot become full hits"
+      "unreadable" (read () |> member "state" |> to_string);
+    (match Fs_compat.save_file_atomic (latest_store_file store) "{broken\n" with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let damaged = Client_cache.read ~store ~keeper ~turn_ref ~captured_at in
+    Alcotest.(check bool) "a damaged ledger is not cached as a missing measurement"
+      false (Client_cache.readable damaged);
+    append ~cursor basis total;
+    Alcotest.(check int) "a later valid row restores the same turn's measurement"
+      75 (read () |> member "cache_read_input_tokens" |> to_int))
 ;;
 
 (* [None] is a turn that assembled no blocks. An empty string would be a block
@@ -597,6 +692,8 @@ let () =
             test_multi_turn_history_and_read_turn
         ; Alcotest.test_case "structural and line-level diff across turns" `Quick
             test_diff_turns_structural_and_line_hunks
+        ; Alcotest.test_case "pair a capture with resolved client usage only" `Quick
+            test_captured_client_cache
         ] )
     ; ( "boundaries"
       , [ Alcotest.test_case "never captured is its own error" `Quick

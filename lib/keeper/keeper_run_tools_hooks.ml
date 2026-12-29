@@ -856,13 +856,9 @@ let assemble_hooks
                 let ctx = extra_system_context_assembly.extra_system_context in
                 let effective_system_prompt = Keeper_context_assembly.effective_system_prompt
                     ~base_text:base_system_prompt extra_system_context_assembly in
-                (* The assembled text exists only here. The turn record keeps
-                   each block's bytes and digest, which answers "how much" but
-                   never "what", so an operator asking what this keeper is being
-                   told had no answer short of the provider's wire log. Capture
-                   overwrites one file per keeper: the blocks are stable turn to
-                   turn, so the turn that just assembled is what the next one
-                   will assemble, and keeping only the last bounds the store. *)
+                (* Capture the logical assembly here. A retry can prepare it
+                   again under the same turn reference. The turn record keeps
+                   the final request's block sizes and digests separately. *)
                 (* Only a request that does not follow this turn's tool results
                    writes the capture. That request carries every block. One
                    that follows tool results carries only the System

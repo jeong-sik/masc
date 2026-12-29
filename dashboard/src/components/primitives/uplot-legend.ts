@@ -7,6 +7,7 @@
 // keeps the width of its widest text, so the series after it stay where they
 // are while the pointer moves.
 
+import { formatSharePercent } from '../../lib/format-metrics'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 /** The legend's name for the time. */
@@ -20,6 +21,7 @@ const VALUE_NUMBER = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }
 /** A series' value as the legend says it: thousands grouped, two decimals
  *  at most and no zero closing them, then the series' unit. */
 export function legendValueText(raw: number, unit: string | undefined): string {
+  if (unit === '%') return formatSharePercent(raw, ' ')
   const number = VALUE_NUMBER.format(raw)
   return unit ? `${number} ${unit}` : number
 }

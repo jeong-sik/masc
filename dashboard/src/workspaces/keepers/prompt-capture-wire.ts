@@ -9,6 +9,7 @@
  */
 
 import { PROMPT_BLOCK_IDS, type PromptBlockId } from '../../api/dashboard-turn-records'
+import { isCount } from '../../lib/type-guards'
 import { Schema } from '../../lib/wire-schema'
 
 export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const
@@ -50,11 +51,29 @@ const PromptBlockSchema = Schema.Struct({
   destination: BlockDestinationSchema,
 })
 
+// The final client's resolved delta is separate from the last request on
+// the turn record. No raw conversation counter is used as a denominator.
+const ClientCacheSchema = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('unreported', 'unreadable') }),
+  Schema.Struct({
+    state: Schema.Literal('unresolved'),
+    reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
+  }),
+  Schema.Struct({
+    state: Schema.Literal('measured'),
+    scope: Schema.Literal('client_turn', 'conversation_delta'),
+    runtime_id: Schema.String,
+    input_tokens: Schema.Int,
+    cache_read_input_tokens: Schema.Int,
+  }),
+)
+
 const PromptCaptureSchema = Schema.Struct({
   schema: Schema.Literal(PROMPT_CAPTURE_SCHEMA),
   keeper: Schema.String,
   turn_ref: Schema.String,
   captured_at: Schema.Number,
+  client_cache: Schema.optional(ClientCacheSchema),
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
   blocks: Schema.Array(PromptBlockSchema),
@@ -231,12 +250,24 @@ const decodeCaptureShape = Schema.decodeUnknownSync(PromptCaptureSchema)
 const decodeIndexShape = Schema.decodeUnknownSync(PromptCaptureIndexPageSchema)
 const decodeDiffShape = Schema.decodeUnknownSync(PromptDiffSchema)
 
+function validateBlocks(entry: PromptCaptureIndexEntry | PromptCapture) {
+  if (!isCount(entry.absolute_turn) || entry.turn_ref !== `${entry.trace_id}#${entry.absolute_turn}`) {
+    throw new Error('prompt-capture: inconsistent turn reference')
+  }
+  const seen = new Set<PromptBlockId>()
+  for (const block of entry.blocks) {
+    if (!isCount(block.bytes) || seen.has(block.id)) throw new Error('prompt-capture: invalid or repeated block')
+    seen.add(block.id)
+  }
+}
+
 /**
  * The server writes a system prompt and its partition together, and refuses
  * a stored capture that has one without the other (`row_of_json`).
  */
 export function decodePromptCapture(input: unknown): PromptCapture {
   const capture = decodeCaptureShape(input)
+  validateBlocks(capture)
   if ((capture.system_prompt === null) !== (capture.system_prompt_partition === null)) {
     throw new Error('prompt-capture: system_prompt and system_prompt_partition must be present together')
   }
@@ -244,7 +275,17 @@ export function decodePromptCapture(input: unknown): PromptCapture {
 }
 
 export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage {
-  return decodeIndexShape(input)
+  const page = decodeIndexShape(input)
+  const turns = new Set<string>()
+  for (const entry of page.entries) {
+    validateBlocks(entry)
+    if (turns.has(entry.turn_ref) || entry.blocks.length !== entry.block_count
+      || entry.total_block_bytes !== entry.blocks.reduce((total, block) => total + block.bytes, 0)) {
+      throw new Error('prompt-captures: inconsistent turn or block totals')
+    }
+    turns.add(entry.turn_ref)
+  }
+  return page
 }
 
 export function decodePromptDiff(input: unknown): PromptDiff {

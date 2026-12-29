@@ -11,7 +11,7 @@
  * - `GET /prompt-diff?from=&to=` computes structural + Hirschberg line-level
  *   hunks between any two captured turns without opening unchanged blobs.
  * - `GET /turn-records?limit=60` enriches
- *   each turn with context-window occupancy, 4-segment prompt cache metrics,
+ *   each turn with context-window occupancy, measured cache reads over inclusive input,
  *   latency, and digest fallback for turns predating prompt capture.
  * - `GET /provider-input?turn_ref=` + `/provider-input/part` inspect the
  *   selected turn's last provider request on demand.
@@ -53,7 +53,8 @@ import {
   type TurnRecordRow,
   type TurnRecordsResponse,
 } from '../../api/dashboard-turn-records'
-import { computePromptCacheSegments } from './keeper-debug-companion'
+import { formatSharePercent } from '../../lib/format-metrics'
+import { TurnCachePanel } from './turn-cache-panel'
 import {
   computeTurnCacheHit,
   formatTurnCacheHitChipLabel,
@@ -131,7 +132,6 @@ interface TimelineTurn {
   readonly indexEntry: PromptCaptureIndexEntry | null
   readonly turnRow: TurnRecordRow | null
   readonly prevCapturedRef: string | null
-  readonly indexDelta: IndexDiffSummary | null
   readonly turnDiffCounts: TurnDiffCounts | null
 }
 
@@ -140,8 +140,13 @@ type TurnLimit = (typeof LIMIT_STEPS)[number]
 
 const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-captures:${limit}`
 const turnRecordsKey = (keeper: string, limit: number) => keeperTurnRecordsCacheKey(keeper, limit)
-const captureKey = (keeper: string, turnRef: string) => `keeper:${keeper}:prompt-capture:${turnRef}`
-const diffKey = (keeper: string, fromRef: string, toRef: string) => `keeper:${keeper}:prompt-diff:${fromRef}->${toRef}`
+// A retry can replace the first-round capture without changing the turn.
+const captureVersion = (entry: PromptCaptureIndexEntry | null) =>
+  entry === null ? '' : `${entry.turn_ref}@${entry.captured_at}`
+const captureKey = (keeper: string, entry: PromptCaptureIndexEntry | null) =>
+  `keeper:${keeper}:prompt-capture:${captureVersion(entry)}`
+const diffKey = (keeper: string, from: PromptCaptureIndexEntry | null, to: PromptCaptureIndexEntry | null) =>
+  `keeper:${keeper}:prompt-diff:${captureVersion(from)}->${captureVersion(to)}`
 const providerKey = (keeper: string, turnRef: string) => `keeper:${keeper}:provider-input:${turnRef}`
 
 function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual') {
@@ -160,18 +165,18 @@ function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manua
   )
 }
 
-function loadCapture(keeper: string, turnRef: string, reason: 'mount' | 'manual') {
+function loadCapture(keeper: string, entry: PromptCaptureIndexEntry, reason: 'mount' | 'manual') {
   return resourceCache.fetch<PromptCapture>(
-    captureKey(keeper, turnRef),
-    (signal) => fetchKeeperPromptCaptureApi(keeper, turnRef, signal),
+    captureKey(keeper, entry),
+    (signal) => fetchKeeperPromptCaptureApi(keeper, entry.turn_ref, signal),
     { ttlMs: 60_000, topics: ['keeper-prompt'], reason },
   )
 }
 
-function loadDiff(keeper: string, fromRef: string, toRef: string, reason: 'mount' | 'manual') {
+function loadDiff(keeper: string, from: PromptCaptureIndexEntry, to: PromptCaptureIndexEntry, reason: 'mount' | 'manual') {
   return resourceCache.fetch<PromptDiff>(
-    diffKey(keeper, fromRef, toRef),
-    (signal) => fetchKeeperPromptDiffApi(keeper, fromRef, toRef, signal),
+    diffKey(keeper, from, to),
+    (signal) => fetchKeeperPromptDiffApi(keeper, from.turn_ref, to.turn_ref, signal),
     { ttlMs: 60_000, topics: ['keeper-prompt'], reason },
   )
 }
@@ -204,16 +209,13 @@ function buildTimeline(
       const ts = pair.indexEntry?.captured_at ?? pair.turnRow!.record.ts
       return { turnRef, traceId, absoluteTurn, ts, ...pair }
     })
-    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
+    .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absoluteTurn - b.absoluteTurn))
 
-  const capturedEntries = ordered.filter((t): t is typeof t & { indexEntry: PromptCaptureIndexEntry } => t.indexEntry !== null)
+  // A Keeper can reset its turn counter. Each trace has its own predecessor.
+  const prior = new Map<string, PromptCaptureIndexEntry>()
   return ordered.map((item) => {
-    const capIdx = capturedEntries.findIndex((c) => c.turnRef === item.turnRef)
-    let prevCaptured: PromptCaptureIndexEntry | null = null
-    if (capIdx >= 0) {
-      const sameTraceOlder = capturedEntries.slice(capIdx + 1).find((c) => c.traceId === item.traceId)
-      prevCaptured = (sameTraceOlder ?? capturedEntries[capIdx + 1])?.indexEntry ?? null
-    }
+    const prevCaptured = item.indexEntry ? prior.get(item.traceId) ?? null : null
+    if (item.indexEntry) prior.set(item.traceId, item.indexEntry)
     const indexDelta =
       item.indexEntry !== null && prevCaptured !== null
         ? compareIndexEntries(prevCaptured, item.indexEntry)
@@ -222,7 +224,7 @@ function buildTimeline(
     const turnDiffCounts: TurnDiffCounts | null =
       indexDelta !== null
         ? { added: indexDelta.added, removed: indexDelta.removed, changed: indexDelta.changed }
-        : recordDiff !== null
+        : item.indexEntry === null && recordDiff !== null
           ? {
               added: recordDiff.added.length,
               removed: recordDiff.removed.length,
@@ -232,10 +234,18 @@ function buildTimeline(
     return {
       ...item,
       prevCapturedRef: prevCaptured?.turn_ref ?? null,
-      indexDelta,
       turnDiffCounts,
     }
-  })
+  }).reverse()
+}
+
+function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
+  return entry.captured_at === body.captured_at && entry.blocks.length === body.blocks.length
+    && entry.blocks.every((block, position) => {
+      const actual = body.blocks[position]
+      return actual?.id === block.id && actual.bytes === block.bytes
+        && actual.sha256 === block.sha256 && actual.destination === block.destination
+    })
 }
 
 function formatShortTime(tsSec: number): string {
@@ -274,6 +284,7 @@ function TurnTimeline({
   compareBaseRef,
   compareBaseMode,
   capturedTurns,
+  indexStatus,
   nextLimit,
   loadingMore,
   onLoadMore,
@@ -285,6 +296,7 @@ function TurnTimeline({
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
   readonly capturedTurns: readonly TimelineTurn[]
+  readonly indexStatus: Observed<PromptCaptureIndexPage>['kind']
   readonly nextLimit: TurnLimit | null
   readonly loadingMore: boolean
   readonly onLoadMore: () => void
@@ -292,6 +304,8 @@ function TurnTimeline({
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
   const timelineRef = useRef<HTMLDivElement>(null)
+  const known = indexStatus === 'value' || indexStatus === 'absent'
+  const count = known ? `${capturedTurns.length}건` : indexStatus === 'loading' ? '확인 중' : '미상'
   const handleKeyDown = (e: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(e) || turns.length === 0) return
     const idx = Math.max(0, turns.findIndex((t) => t.turnRef === selectedTurnRef))
@@ -315,7 +329,7 @@ function TurnTimeline({
     <div className="kpt-timeline-section">
       <div className="kpt-timeline-bar">
         <span className="kpt-timeline-title">
-          턴 타임라인 (${turns.length}턴 · 캡처 ${capturedTurns.length}건)
+          턴 타임라인 (${turns.length}턴 · 캡처 ${count})
           <span className="kpt-note-muted">← 최신 · 이전 턴 →</span>
         </span>
         <div className="kpt-compare-controls">
@@ -340,7 +354,7 @@ function TurnTimeline({
                 value=${compareBaseMode}
                 onChange=${(e: SyntheticEvent) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
               >
-                <option value="auto">자동 (직전 캡처 턴)</option>
+                <option value="auto">자동 (같은 트레이스의 직전 캡처)</option>
                 ${capturedTurns
                   .filter((t) => t.turnRef !== selectedTurnRef)
                   .map((t) => html`
@@ -386,7 +400,7 @@ function TurnTimeline({
                 <span className="kpt-turn-time">${formatShortTime(t.ts)}</span>
               </div>
               <div className="kpt-turn-meta">
-                ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${Math.round(fill)}%</span>`}
+                ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${formatSharePercent(fill)}</span>`}
                 ${cacheHit !== null && html`
                   <span
                     className="kpt-badge"
@@ -398,7 +412,7 @@ function TurnTimeline({
                   </span>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
-                ${t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">캡처 없음</span>`}
+                ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
                 ${isBase && html`<span className="kpt-badge" data-tone="info">비교 기준</span>`}
@@ -418,36 +432,17 @@ function TurnTimeline({
   `
 }
 
-function TurnContextStrip({
-  turnRow,
-  capture,
-}: {
-  readonly turnRow: TurnRecordRow | null
-  readonly capture: PromptCapture | null
-}) {
-  const record = turnRow?.record ?? null
-  if (record === null && capture === null) return null
-
+function TurnContextStrip({ turn, capture }: { readonly turn: TimelineTurn; readonly capture: PromptCapture | null }) {
+  const record = turn.turnRow?.record ?? null
   const ctx = record ? turnContextWindow(record) : null
-  const cacheSegs = computePromptCacheSegments(record)
-  const turnHit = computeTurnCacheHit(record)
-  const displayHitPct = cacheSegs.cacheHitPct ?? turnHit?.hitPct ?? null
-  const cacheKnown = cacheSegs.total !== null
-  const cacheW = cacheKnown && cacheSegs.total > 0 ? cacheSegs.total : 1
-  const segReadW = cacheKnown ? (cacheSegs.cacheRead / cacheW) * 100 : 0
-  const segCreateW = cacheKnown ? (cacheSegs.cacheCreate / cacheW) * 100 : 0
-  const segUncachedW = cacheKnown ? (cacheSegs.uncachedInput / cacheW) * 100 : 0
-  const segOutputW = cacheKnown ? (cacheSegs.output / cacheW) * 100 : 0
-
-  const memoryBlocks: readonly { readonly id: PromptBlockId; readonly bytes: number }[] =
-    capture !== null
-      ? capture.blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.id)).map((b) => ({ id: b.id, bytes: b.bytes }))
-      : record !== null
-        ? record.blocks.filter((b) => MEMORY_BLOCK_IDS.has(b.block)).map((b) => ({ id: b.block, bytes: b.bytes }))
-        : []
+  // The index describes the first-round assembly even while its body loads.
+  // A final tool round can legitimately have a different set of blocks.
+  const memoryBlocks = (turn.indexEntry?.blocks
+    ?? record?.blocks.map(b => ({ id: b.block, bytes: b.bytes }))
+    ?? []).filter(b => MEMORY_BLOCK_IDS.has(b.id))
   const memoryBytes = memoryBlocks.reduce((sum, b) => sum + b.bytes, 0)
   const fillPct = ctx?.percent ?? null
-  const fillTone = contextSeverityTone(fillPct !== null ? Math.round(fillPct) : null)
+  const fillTone = contextSeverityTone(fillPct)
 
   return html`
     <div className="kpt-ctx-strip" data-testid="keeper-prompt-context-strip">
@@ -455,68 +450,39 @@ function TurnContextStrip({
         <div className="kpt-ctx-box">
           <div className="kpt-ctx-head">
             <span>Context Window</span>
-            <span>${fillPct !== null ? `${Math.round(fillPct)}%` : '미상'}</span>
+            <span>${fillPct !== null ? formatSharePercent(fillPct) : '미상'}</span>
           </div>
           ${fillPct !== null && html`
-            <div className="kpt-meter" role="progressbar" aria-label="컨텍스트 윈도우 사용률" aria-valuenow=${Math.round(fillPct)} aria-valuemin="0" aria-valuemax="100">
+            <div className="kpt-meter" role="progressbar" aria-label="컨텍스트 윈도우 사용률" aria-valuenow=${fillPct} aria-valuetext=${formatSharePercent(fillPct)} aria-valuemin="0" aria-valuemax="100">
               <div className="kpt-meter-fill" data-level=${fillTone} style=${{ width: `${Math.min(100, Math.max(0, fillPct))}%` }} />
             </div>
           `}
           <div className="kpt-ctx-sub">
-            <span>입력 ${record.input_tokens?.toLocaleString('en-US') ?? '미상'} / ${ctx?.window?.toLocaleString('en-US') ?? '미상'} tok</span>
+            ${record.usage_scope === 'per_request'
+              ? html`<span>${record.input_provenance === 'context_estimate' ? '추정' : record.input_provenance === 'agent_held_context' ? '세션 보유' : '입력'} ${record.input_tokens?.toLocaleString('en-US') ?? '미상'} / ${ctx?.window?.toLocaleString('en-US') ?? '미상'} tok</span>`
+              : html`<span>${USAGE_SCOPE_LABELS[record.usage_scope]} · 점유율 미상</span>`}
             <span>출력 ${record.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
             ${record.request_latency_ms !== undefined && html`<span>지연 ${Math.round(record.request_latency_ms)}ms</span>`}
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>
-        <div className="kpt-ctx-box">
-          <div className="kpt-ctx-head">
-            <span>Prompt Cache</span>
-            <span
-              className="kpt-badge"
-              data-tone=${displayHitPct !== null ? turnCacheHitPromptBadgeTone(displayHitPct) : 'unchanged'}
-              title=${turnHit ? formatTurnCacheHitTooltip(turnHit) : undefined}
-            >
-              ${displayHitPct !== null
-                ? `Hit ${displayHitPct}%${cacheSegs.cacheHitPct === null && turnHit?.scope === 'turn_total' ? ' · 턴' : ''}`
-                : 'Hit 미상'}
-            </span>
-          </div>
-          ${cacheKnown
-            ? html`
-                <svg className="kp-svg-bar" role="img" viewBox="0 0 100 10" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
-                  <rect x="0" y="0" width="100" height="10" className="kp-seg-bg" />
-                  <rect x="0" y="0" width=${segReadW} height="10" className="kp-seg-cache-read" />
-                  <rect x=${segReadW} y="0" width=${segCreateW} height="10" className="kp-seg-cache-create" />
-                  <rect x=${segReadW + segCreateW} y="0" width=${segUncachedW} height="10" className="kp-seg-uncached" />
-                  <rect x=${segReadW + segCreateW + segUncachedW} y="0" width=${segOutputW} height="10" className="kp-seg-output" />
-                </svg>
-              `
-            : html`<span className="kpt-note-muted">${USAGE_SCOPE_LABELS[record.usage_scope]}</span>`}
-          <div className="kpt-ctx-sub">
-            <span>Read ${cacheSegs.cacheRead?.toLocaleString('en-US') ?? '미상'}</span>
-            <span>Write ${cacheSegs.cacheCreate?.toLocaleString('en-US') ?? '미상'}</span>
-            <span>Uncached ${cacheSegs.uncachedInput?.toLocaleString('en-US') ?? '미상'}</span>
-          </div>
-        </div>
+        <${TurnCachePanel} record=${record} clientCache=${capture?.client_cache} />
       `}
-      ${(capture !== null || record !== null) && html`
-        <div className="kpt-ctx-box">
-          <div className="kpt-ctx-head">
-            <span>회상·기억 블록</span>
-            <span className="kpt-badge" data-tone=${memoryBlocks.length > 0 ? 'info' : 'unchanged'}>
-              ${memoryBlocks.length}개 · ${memoryBytes.toLocaleString('en-US')} B
-            </span>
-          </div>
-          <div className="kpt-ctx-sub">
-            ${memoryBlocks.length === 0
-              ? html`<span>이 턴에 실린 기억 회상 블록 없음</span>`
-              : memoryBlocks.map((b) => html`
-                  <span key=${b.id}>${BLOCK_NAMES[b.id].label} (${b.bytes.toLocaleString('en-US')} B)</span>
-                `)}
-          </div>
+      <div className="kpt-ctx-box">
+        <div className="kpt-ctx-head">
+          <span>회상·기억 블록 · ${turn.indexEntry ? '첫 요청 조립본' : '턴 기록'}</span>
+          <span className="kpt-badge" data-tone=${memoryBlocks.length > 0 ? 'info' : 'unchanged'}>
+            ${memoryBlocks.length}개 · ${memoryBytes.toLocaleString('en-US')} B
+          </span>
         </div>
-      `}
+        <div className="kpt-ctx-sub">
+          ${memoryBlocks.length === 0
+            ? html`<span>이 기록에 회상·기억 블록 없음</span>`
+            : memoryBlocks.map((b) => html`
+                <span key=${b.id}>${BLOCK_NAMES[b.id].label} (${b.bytes.toLocaleString('en-US')} B)</span>
+              `)}
+        </div>
+      </div>
     </div>
   `
 }
@@ -571,8 +537,7 @@ function Flow({ capture, providerObs }: { readonly capture: PromptCapture; reado
           ${box('keeper-prompt-flow-extra', '추가 맥락', capture.assembled === null ? '없음' : formatBytes(capture.assembled_bytes))}
         </div>
       </div>
-      ${arrow}
-      ${box('keeper-prompt-flow-provider', '이 턴의 마지막 Provider 요청', providerSummary(providerObs))}
+      ${box('keeper-prompt-flow-provider', '마지막 Provider 요청 기록', providerSummary(providerObs))}
     </div>
   `
 }
@@ -661,7 +626,7 @@ function Blocks({
                         <strong className="kpt-block-title">${idx + 1}. ${BLOCK_NAMES[b.id].label}</strong>
                         <span className="mono kpt-block-id">${b.id}</span>
                         <span className="kpt-note">
-                          ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${Math.round((b.bytes / total) * 100)}%` : ''}
+                          ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${formatSharePercent((b.bytes / total) * 100)}` : ''}
                         </span>
                         <span data-testid="keeper-prompt-block-destination" className="kpt-note-muted">
                           → ${DESTINATION_LABELS[b.destination]}
@@ -741,7 +706,7 @@ function TurnRecordBlocks({
     <div className="kpt-stack-col" data-testid="keeper-prompt-record-blocks">
       <div className="kpt-filter-row">
         <span className="kpt-note">
-          프롬프트 캡처 이전 턴이라 블록 본문은 저장되지 않았고, Turn Record에 남은 블록 크기·다이제스트 목록을 표시합니다.
+          턴 기록에 남은 블록 크기와 다이제스트를 표시합니다.
         </span>
         <button type="button" className="btn-ghost btn-sm" onClick=${onOpenSystem}>
           System prompt 보기 →
@@ -792,7 +757,7 @@ function TurnRecordBlocks({
                       <strong className="kpt-block-title">${idx + 1}. ${BLOCK_NAMES[b.block].label}</strong>
                       <span className="mono kpt-block-id">${b.block}</span>
                       <span className="kpt-note">
-                        ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${Math.round((b.bytes / total) * 100)}%` : ''}
+                        ${b.bytes.toLocaleString('en-US')} bytes${total > 0 ? ` · ${formatSharePercent((b.bytes / total) * 100)}` : ''}
                       </span>
                       <span className="mono kpt-note-muted" title=${b.digest}>${b.digest.slice(0, 12)}</span>
                       ${change !== undefined && html`
@@ -926,7 +891,7 @@ function PromptDiffView({
       && fallback.changed.length === 0
     return html`
       <div className="kpt-diff-wrap" data-testid="keeper-prompt-diff-fallback">
-        <p className="kpt-note">이 턴에는 프롬프트 본문 캡처가 없어 Turn Record 다이제스트 변화만 표시합니다.</p>
+        <p className="kpt-note">턴 기록에 남은 블록 다이제스트 변화를 표시합니다.</p>
         ${fallback === null
           ? html`<div className="kp-empty">비교할 직전 Turn Record 차이가 없습니다.</div>`
           : html`
@@ -1139,7 +1104,7 @@ function ProviderSystemPromptFallback({
     case 'unreported':
       return html`
         <div className="kp-empty" data-testid="keeper-prompt-system-fallback-absent">
-          이 턴의 프롬프트 캡처와 제공자 요청 기록이 모두 없어 System prompt를 표시할 수 없습니다${providerObs.reason === undefined ? '.' : `: ${providerObs.reason}`}
+          이 턴의 System prompt를 캡처 목록과 제공자 요청에서 확인할 수 없습니다${providerObs.reason === undefined ? '.' : `: ${providerObs.reason}`}
         </div>
       `
     case 'failed':
@@ -1172,7 +1137,7 @@ function ProviderSystemPromptFallback({
       return html`
         <div className="kpt-stack-col">
           <div className="kpt-note">
-            프롬프트 캡처 이전 턴이라 이 턴의 마지막 Provider 요청(#${sysPart.index} System prompt · ${sysPart.bytes.toLocaleString('en-US')} bytes)에서 복원해 표시합니다.
+            캡처 목록에 없어 이 턴의 마지막 Provider 요청(#${sysPart.index} System prompt · ${sysPart.bytes.toLocaleString('en-US')} bytes)에서 복원해 표시합니다.
           </div>
           ${state.text === ''
             ? html`<div className="kp-empty">이 턴의 system prompt가 비어 있습니다.</div>`
@@ -1298,35 +1263,34 @@ export function KeeperPromptView({
     return activeTurn.prevCapturedRef
   }, [activeTurn, compareBaseMode, capturedTurns])
 
-  const activeIndexDelta = useMemo(() => {
-    if (!activeTurn?.indexEntry || !compareBaseRef) return null
-    const baseEntry = capturedTurns.find((t) => t.turnRef === compareBaseRef)?.indexEntry ?? null
-    return baseEntry ? compareIndexEntries(baseEntry, activeTurn.indexEntry) : null
-  }, [activeTurn, compareBaseRef, capturedTurns])
+  const currentEntry = activeTurn?.indexEntry ?? null
+  const baseEntry = capturedTurns.find(t => t.turnRef === compareBaseRef)?.indexEntry ?? null
+  const activeIndexDelta = useMemo(() =>
+    baseEntry && currentEntry ? compareIndexEntries(baseEntry, currentEntry) : null, [baseEntry, currentEntry])
 
-  const captureObs = resourceCache.observe<PromptCapture>(captureKey(keeperName, activeTurnRef ?? '')).value
+  const captureObs = resourceCache.observe<PromptCapture>(captureKey(keeperName, currentEntry)).value
   const providerObs = resourceCache.observe<ProviderInputSnapshot>(providerKey(keeperName, activeTurnRef ?? '')).value
-  const diffObs = resourceCache.observe<PromptDiff>(diffKey(keeperName, compareBaseRef ?? '', activeTurnRef ?? '')).value
+  const diffObs = resourceCache.observe<PromptDiff>(diffKey(keeperName, baseEntry, currentEntry)).value
 
   useEffect(() => {
-    if (activeTurn !== null && activeTurn.indexEntry !== null) {
-      void loadCapture(keeperName, activeTurn.turnRef, 'mount')
-    }
-  }, [keeperName, activeTurn?.turnRef, activeTurn?.indexEntry !== null, epoch])
+    if (currentEntry) void loadCapture(keeperName, currentEntry, 'mount')
+  }, [keeperName, currentEntry, epoch])
 
   useEffect(() => {
-    if (activeTurnRef !== null) {
-      void loadProviderInput(keeperName, activeTurnRef, 'mount')
-    }
+    if (activeTurnRef !== null) void loadProviderInput(keeperName, activeTurnRef, 'mount')
   }, [keeperName, activeTurnRef, epoch])
 
   useEffect(() => {
-    if (view === 'diff' && activeTurn?.indexEntry !== null && compareBaseRef !== null && activeTurnRef !== null) {
-      void loadDiff(keeperName, compareBaseRef, activeTurnRef, 'mount')
+    if (view === 'diff' && currentEntry && baseEntry) {
+      void loadDiff(keeperName, baseEntry, currentEntry, 'mount')
     }
-  }, [keeperName, view, compareBaseRef, activeTurnRef, activeTurn?.indexEntry !== null, epoch])
+  }, [keeperName, view, baseEntry, currentEntry, epoch])
 
-  const capture = activeTurn?.indexEntry !== null && captureObs.kind === 'value' ? captureObs.data : null
+  const captureChanged = currentEntry && captureObs.kind === 'value'
+    && !matchesCapture(currentEntry, captureObs.data)
+  const diffChanged = view === 'diff' && currentEntry && baseEntry && diffObs.kind === 'value'
+    && (diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
+  const capture = currentEntry && !captureChanged && captureObs.kind === 'value' ? captureObs.data : null
 
   const handleRefresh = async () => {
     const [idx, turns] = await Promise.all([
@@ -1341,14 +1305,14 @@ export function KeeperPromptView({
       ?? turnEntries[0]?.record.turn_ref
       ?? null
     if (targetRef !== null) {
-      const hasCapture = idxEntries.some((e) => e.turn_ref === targetRef)
+      const target = idxEntries.find((e) => e.turn_ref === targetRef)
       const tasks: Promise<unknown>[] = [loadProviderInput(keeperName, targetRef, 'manual')]
-      if (hasCapture) {
-        tasks.push(loadCapture(keeperName, targetRef, 'manual'))
+      if (target) {
+        tasks.push(loadCapture(keeperName, target, 'manual'))
         if (view === 'diff' && compareBaseRef !== null && compareBaseRef !== targetRef) {
-          const baseHasCapture = idxEntries.some((e) => e.turn_ref === compareBaseRef)
-          if (baseHasCapture) {
-            tasks.push(loadDiff(keeperName, compareBaseRef, targetRef, 'manual'))
+          const base = idxEntries.find((e) => e.turn_ref === compareBaseRef)
+          if (base) {
+            tasks.push(loadDiff(keeperName, base, target, 'manual'))
           }
         }
       }
@@ -1422,6 +1386,7 @@ export function KeeperPromptView({
             compareBaseRef=${compareBaseRef}
             compareBaseMode=${compareBaseMode}
             capturedTurns=${capturedTurns}
+            indexStatus=${effectiveIndexObs.kind}
             nextLimit=${nextLimit}
             loadingMore=${isLoadingMore}
             onLoadMore=${handleLoadMore}
@@ -1441,19 +1406,23 @@ export function KeeperPromptView({
             `}
           </div>
 
-          <${TurnContextStrip} turnRow=${activeTurn.turnRow} capture=${capture} />
+          <${TurnContextStrip} turn=${activeTurn} capture=${capture} />
 
           ${activeTurn.indexEntry !== null && captureObs.kind === 'loading' && html`<div className="kp-empty">선택한 턴(#${activeTurn.absoluteTurn}) 프롬프트를 불러오는 중…</div>`}
+          ${(captureChanged || diffChanged) && html`
+            <div className="ap-error" role="alert">조회 중 캡처가 바뀌었습니다. 새로고침하면 최신 블록과 비교를 다시 읽습니다.</div>
+          `}
           ${activeTurn.indexEntry !== null && captureObs.kind === 'failed' && html`
             <div className="ap-error" role="alert">프롬프트를 읽지 못했습니다: ${captureObs.error.message}</div>
           `}
-          ${activeTurn.indexEntry === null && html`
+          ${activeTurn.indexEntry === null && (effectiveIndexObs.kind === 'value' || effectiveIndexObs.kind === 'absent') && html`
             <div className="kp-empty" data-testid="keeper-prompt-turn-uncaptured">
-              Turn #${activeTurn.absoluteTurn}은 프롬프트 캡처가 저장되기 전 턴입니다. 컨텍스트 수치, Turn Record 블록 요약·다이제스트 차이, 제공자 요청을 확인할 수 있습니다.
+              현재 목록에서 #${activeTurn.absoluteTurn}의 캡처를 찾지 못했습니다. 턴 기록과 제공자 요청은 별도로 확인할 수 있습니다.
             </div>
           `}
 
           ${capture !== null && html`
+            <p className="kpt-note">첫 요청을 준비할 때 조립한 블록입니다. 비율은 블록 본문의 UTF-8 바이트 기준이며, 실제 전송 내용은 클라이언트에 따라 달라집니다. 캐시 읽기량은 입력 토큰 단위로만 보고됩니다.</p>
             <${Flow} capture=${capture} providerObs=${providerObs} />
             <${Composition} blocks=${capture.blocks} />
           `}
@@ -1499,7 +1468,7 @@ export function KeeperPromptView({
               onOpenProvider=${() => setView('provider')}
             />
           `}
-          ${view === 'diff' && html`
+          ${view === 'diff' && !diffChanged && !captureChanged && html`
             <${PromptDiffView}
               diffObs=${compareBaseRef !== null ? diffObs : null}
               selectedTurn=${activeTurn}
@@ -1511,7 +1480,7 @@ export function KeeperPromptView({
             : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="조립된 추가 맥락 원문" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}
           ${view === 'assembled' && activeTurn.indexEntry === null && html`
             <div className="kp-empty" data-testid="keeper-prompt-assembled-uncaptured">
-              <p>프롬프트 캡처 이전 턴이라 별도 추가 맥락(assembled) 본문은 저장되지 않았습니다.</p>
+              <p>현재 캡처 목록에서 추가 맥락 본문을 확인할 수 없습니다.</p>
               ${providerObs.kind === 'value' && html`
                 <button
                   type="button"

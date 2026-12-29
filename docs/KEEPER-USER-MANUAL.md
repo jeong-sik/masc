@@ -1423,9 +1423,24 @@ absolute turn together — rather than joining nearby timestamps.
   been removed. In the TUI, open **Keepers → Trace → Context → Prompt Blocks**
   (`v` to switch Context views, `<` / `>` to step turns across captured history,
   `Space` to cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`,
-  and `w` to enter `Block Diff` and cycle the comparison turn). A prompt capture
-  records the assembled prompt snapshot and serialization, not the complete
-  provider wire packet or provider acceptance.
+  and `w` to enter `Block Diff` and cycle the comparison turn).
+- **받은 프롬프트 (Received Prompts)** shows the blocks prepared for the first
+  request. When a retry prepares the same turn again, the timeline keeps its
+  latest preparation. Block sizes count UTF-8 bytes. The assembled System
+  prompt and extra context can also contain separators. A resumed client can
+  reuse context it already holds. Use the provider request when available to
+  check what was serialized. The block list alone cannot establish delivery or
+  cache hits for an individual block.
+- **Prompt Cache** divides cache reads by total input tokens. Input already
+  includes reads and writes. Output is separate. For example, reading 186,601
+  of 187,087 input tokens gives 99.74%. The timeline names the scope of this
+  reading. A final request after tool calls can reuse most of its input even
+  when the first request changed substantially. For the selected turn,
+  `client_cache` can also supply the increase in one session's counters
+  (세션 증가분) or the sum for one client turn (클라이언트 턴 합계). Each
+  excludes other attempts. If the client lacks a previous count or a counter
+  goes backwards, the panel explains why a session increase is unavailable.
+  Only a measured zero read with positive input gives 0%.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

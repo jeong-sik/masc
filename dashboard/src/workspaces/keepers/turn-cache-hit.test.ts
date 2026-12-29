@@ -6,6 +6,7 @@ import {
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,
   indexTurnCacheHitsByRef,
+  measuredCacheCounts,
   turnCacheHitPillTone,
 } from './turn-cache-hit'
 
@@ -46,12 +47,13 @@ describe('turn-cache-hit', () => {
       scope: 'per_request',
       cacheRead: 80_000,
       cacheCreate: 10_000,
+      uncachedInput: 10_000,
       inputTokens: 100_000,
       outputTokens: 2_500,
       latencyMs: 1240,
     })
-    expect(formatTurnCacheHitChipLabel(reqHit!)).toBe('Cache 80%')
-    expect(formatTurnCacheHitTooltip(reqHit!)).toContain('80% (단일 요청 기준)')
+    expect(formatTurnCacheHitChipLabel(reqHit!)).toContain('80%')
+    expect(formatTurnCacheHitTooltip(reqHit!)).toContain('80%')
     expect(formatTurnCacheHitTooltip(reqHit!)).toContain('Read 80,000 / Input 100,000')
 
     // Official-client turn_total (Claude Code / Codex) reports weighted cache hit across sub-requests
@@ -66,10 +68,39 @@ describe('turn-cache-hit', () => {
       scope: 'turn_total',
       cacheRead: 150_000,
       cacheCreate: null,
+      uncachedInput: null,
       inputTokens: 200_000,
     })
     expect(formatTurnCacheHitChipLabel(turnTotalHit!)).toBe('Cache 75% · 턴')
-    expect(formatTurnCacheHitTooltip(turnTotalHit!)).toContain('75% (턴 합산 기준)')
+    expect(formatTurnCacheHitTooltip(turnTotalHit!)).toContain('75%')
+  })
+
+  it('keeps partial hits distinct from both endpoints in the timeline and weighted series', () => {
+    const partial = makeRecord({ input_tokens: 187_087, cache_read_input_tokens: 186_601, cache_creation_input_tokens: 0 })
+    const high = makeRecord({ input_tokens: 100_000, cache_read_input_tokens: 99_999, cache_creation_input_tokens: 0 })
+    const low = makeRecord({ input_tokens: 100_000, cache_read_input_tokens: 1 })
+    const full = makeRecord({ input_tokens: 100_000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 })
+    const hit = computeTurnCacheHit(partial)!
+    expect(hit.hitPct).toBeCloseTo(99.74023, 5)
+    expect(hit.uncachedInput).toBe(486)
+    expect(formatTurnCacheHitChipLabel(hit)).toContain('99.74%')
+    expect(formatTurnCacheHitTooltip(computeTurnCacheHit(high)!)).toContain('>99.99%')
+    expect(formatTurnCacheHitChipLabel(computeTurnCacheHit(low)!)).toContain('<0.01%')
+    expect(formatTurnCacheHitChipLabel(computeTurnCacheHit(full)!)).toContain('100%')
+    const series = buildTurnCacheHitSeries([partial, high, full])
+    expect(series.data[1]?.[0]).toBe(hit.hitPct)
+    expect(series.avgHitPct).toBeLessThan(100)
+    expect(series.avgHitPct).toBeGreaterThan(hit.hitPct)
+  })
+
+  it('retains reported zero counts without inventing a ratio or missing writes', () => {
+    const zero = makeRecord({ input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
+    expect(measuredCacheCounts(zero)?.uncachedInput).toBe(0)
+    expect(computeTurnCacheHit(zero)).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ cache_creation_input_tokens: undefined, output_tokens: undefined })))
+      .toMatchObject({ hitPct: 80, cacheCreate: null, uncachedInput: null, outputTokens: null })
+    expect(computeTurnCacheHit(makeRecord({ input_tokens: undefined }))).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ cache_read_input_tokens: 1.5 }))).toBeNull()
   })
 
   it('returns null for cumulative/unavailable scopes, zero input, missing cache_read, or contradictory counts', () => {
@@ -134,16 +165,14 @@ describe('turn-cache-hit', () => {
     expect(mixed.data[1]).toEqual([20, 80, 80])
     expect(mixed.scopeKind).toBe('mixed')
     // (2,000 + 800,000 + 800,000) / (10,000 + 1,000,000 + 1,000,000)
-    // = 79.7015…%, rounded once after aggregation.
-    expect(mixed.avgHitPct).toBe(80)
+    expect(mixed.avgHitPct).toBeCloseTo(79.7014925373, 8)
 
     const rounding = buildTurnCacheHitSeries([
       makeRecord({ absolute_turn: 1, ts: 1_800_000_100, input_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
       makeRecord({ absolute_turn: 2, ts: 1_800_000_200, input_tokens: 8, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
     ])
-    // round(2 / 9 * 100) = 22. Pre-rounding each row to 100% and 13%
-    // would incorrectly produce round((100 * 1 + 13 * 8) / 9) = 23.
-    expect(rounding.avgHitPct).toBe(22)
+    expect(rounding.data[1]).toEqual([100, 12.5])
+    expect(rounding.avgHitPct).toBeCloseTo(22.22222222, 7)
 
     expect(buildTurnCacheHitSeries([
       makeRecord({ usage_scope: 'conversation_cumulative' }),

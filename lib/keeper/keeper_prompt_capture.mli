@@ -39,9 +39,9 @@ type capture =
   ; trace_id : string
   ; absolute_turn : int
   ; blocks : block list
-        (** In assembly order, which is the order they reach the provider. *)
+        (** In logical assembly order, before runtime-specific projection. *)
   ; assembled : string option
-        (** The complete extra system context as sent. [None] when the turn
+        (** The captured extra context before transport. [None] when the turn
             assembled no blocks — distinct from [Some ""], which would be a
             block that rendered to nothing. *)
   ; system_prompt : string option
@@ -217,8 +217,9 @@ val read_turn :
 (** How many turns the capture index lists when the caller names no limit. *)
 val default_index_limit : int
 
-(** List up to [limit] most recent distinct captured turns for [keeper], newest
-    first, without opening any content blob. *)
+(** List up to [limit] distinct captured turns for [keeper], newest first,
+    without opening any content blob. Repeated preparations of a turn
+    contribute only its newest capture and do not displace older turns. *)
 val list_recent :
   config:Workspace.config
   -> keeper:string
@@ -242,7 +243,7 @@ val capture_schema : string
 val diff_schema : string
 
 (** Versioned wire response JSON ([masc.prompt-capture.v1]) with [turn_ref],
-    per-block [sha256], and [destination]. *)
+    per-block [sha256] and [destination]. The HTTP layer adds client usage. *)
 val capture_response_to_json : keeper:string -> capture -> Yojson.Safe.t
 
 (** Versioned index response JSON ([masc.prompt-capture-index.v1]). *)

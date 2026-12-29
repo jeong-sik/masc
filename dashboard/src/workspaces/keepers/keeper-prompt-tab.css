@@ -13,6 +13,7 @@
 .kpt-head-meta {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--fs-12);
@@ -53,12 +54,14 @@
   font-weight: 600;
   color: var(--fg-2);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
 }
 
 .kpt-compare-controls {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
@@ -67,6 +70,7 @@
 }
 
 .kpt-compare-select {
+  max-width: 100%;
   min-height: 32px;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
@@ -235,6 +239,7 @@
 
 .kpt-ctx-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -246,11 +251,29 @@
 
 .kpt-ctx-sub {
   display: flex;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   gap: var(--sp-2);
   font-size: var(--fs-11);
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
+}
+
+.kpt-cache-bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-3);
+}
+
+.kpt-cache-read { fill: var(--ok); }
+.kpt-cache-create { fill: var(--brass-1); }
+.kpt-cache-uncached { fill: var(--info); }
+
+.kpt-client-reading {
+  border-top: 1px solid var(--line-1);
+  padding-top: var(--sp-1);
 }
 
 .kpt-meter {
@@ -299,7 +322,8 @@
 }
 
 .kpt-flow-box {
-  min-width: 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex: 1 1 140px;
 }
 

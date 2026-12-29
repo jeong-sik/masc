@@ -8,7 +8,7 @@
  * Honesty contract (`lib/types/runtime_usage_scope.mli`):
  * - Only measured input can be paired with cache counters. Estimates, held
  *   context and records predating input provenance have no proven denominator.
- * - `per_request`: single-request cache hit (`cache_read / input`).
+ * - `per_request`: the last reported request (`cache_read / input`).
  * - `turn_total`: weighted cache hit across the requests of one official-client
  *   turn (`sum(cache_read) / sum(input)`). Clearly labelled as turn-total scope.
  * - `conversation_cumulative` and `unavailable`: always `null` (never fabricated).
@@ -16,6 +16,8 @@
 
 import type uPlot from 'uplot'
 import type { TurnRecordEntry, TurnRecordRow } from '../../api/dashboard-turn-records'
+import { isCount } from '../../lib/type-guards'
+import { formatSharePercent } from '../../lib/format-metrics'
 import { turnChartWindow } from './turn-chart-window'
 
 export type TurnCacheHitScope = 'per_request' | 'turn_total'
@@ -26,6 +28,7 @@ export interface TurnCacheHitMetric {
   readonly scope: TurnCacheHitScope
   readonly cacheRead: number
   readonly cacheCreate: number | null
+  readonly uncachedInput: number | null
   readonly inputTokens: number
   readonly outputTokens: number | null
   readonly latencyMs: number | null
@@ -36,42 +39,39 @@ export function keeperTurnRecordsCacheKey(keeper: string, limit: number): string
   return `keeper:${keeper}:prompt-turn-records:${limit}`
 }
 
-function finiteNonNegative(v: number | undefined | null): number | null {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
+export function cacheReadPercent(read: number, input: number): number | null {
+  if (!isCount(input) || input === 0 || !isCount(read) || read > input) return null
+  return (read / input) * 100
 }
 
-/** A reported zero input can still be partitioned, but cannot give a percentage. */
-export function measuredCacheCounts(record: TurnRecordEntry) {
-  if (record.input_provenance !== 'measured_request') return null
-  if (record.usage_scope !== 'per_request' && record.usage_scope !== 'turn_total') {
-    return null
-  }
-  const inputTokens = finiteNonNegative(record.input_tokens)
-  const cacheRead = finiteNonNegative(record.cache_read_input_tokens)
-  if (inputTokens === null || cacheRead === null || cacheRead > inputTokens) return null
-  const cacheCreate = finiteNonNegative(record.cache_creation_input_tokens)
-  if (record.cache_creation_input_tokens != null && cacheCreate === null) return null
-  if (cacheCreate !== null && cacheCreate > inputTokens - cacheRead) return null
+/** Input already includes reads and writes. Neither output nor block bytes
+ * belong in this denominator. A measured empty input still has counts. */
+export function measuredCacheCounts(record: TurnRecordEntry | null | undefined) {
+  if (record?.input_provenance !== 'measured_request') return null
+  const scope = record.usage_scope
+  if (scope !== 'per_request' && scope !== 'turn_total') return null
+  const inputTokens = record.input_tokens
+  const cacheRead = record.cache_read_input_tokens
+  const cacheCreate = record.cache_creation_input_tokens ?? null
+  if (!isCount(inputTokens) || !isCount(cacheRead) || cacheRead > inputTokens) return null
+  if (cacheCreate !== null && (!isCount(cacheCreate) || cacheCreate > inputTokens - cacheRead)) return null
 
   return {
-    hitPct: inputTokens > 0 ? Math.round((cacheRead / inputTokens) * 100) : null,
-    scope: record.usage_scope,
+    scope,
     cacheRead,
     cacheCreate,
+    uncachedInput: cacheCreate === null ? null : inputTokens - cacheRead - cacheCreate,
     inputTokens,
-  }
+    outputTokens: isCount(record.output_tokens) ? record.output_tokens : null,
+    latencyMs: isCount(record.request_latency_ms) ? record.request_latency_ms : null,
+  } satisfies Omit<TurnCacheHitMetric, 'hitPct'>
 }
 
 export function computeTurnCacheHit(record: TurnRecordEntry | null | undefined): TurnCacheHitMetric | null {
-  if (!record) return null
-  const counts = measuredCacheCounts(record)
-  if (counts === null || counts.hitPct === null) return null
-  return {
-    ...counts,
-    hitPct: counts.hitPct,
-    outputTokens: finiteNonNegative(record.output_tokens),
-    latencyMs: finiteNonNegative(record.request_latency_ms),
-  }
+  const measured = measuredCacheCounts(record)
+  if (!measured) return null
+  const hitPct = cacheReadPercent(measured.cacheRead, measured.inputTokens)
+  return hitPct === null ? null : { ...measured, hitPct }
 }
 
 export function turnCacheHitPillTone(hitPct: number): 'ok' | 'info' | 'warn' {
@@ -88,17 +88,20 @@ export function turnCacheHitPromptBadgeTone(hitPct: number): 'added' | 'info' | 
 
 /** Short inline pill label distinguishing `turn_total` from `per_request`. */
 export function formatTurnCacheHitChipLabel(metric: TurnCacheHitMetric): string {
-  return metric.scope === 'turn_total' ? `Cache ${metric.hitPct}% · 턴` : `Cache ${metric.hitPct}%`
+  return `Cache ${formatSharePercent(metric.hitPct)} · ${metric.scope === 'turn_total' ? '턴' : '마지막 요청'}`
 }
 
 export function formatTurnCacheHitTooltip(metric: TurnCacheHitMetric): string {
-  const scopeLabel = metric.scope === 'per_request' ? '단일 요청 기준' : '턴 합산 기준'
+  const scopeLabel = metric.scope === 'per_request' ? '마지막 보고 요청' : '클라이언트 턴 합계'
   const parts = [
-    `프롬프트 캐시 히트 ${metric.hitPct}% (${scopeLabel})`,
+    `프롬프트 캐시 읽기 ${formatSharePercent(metric.hitPct)} (${scopeLabel})`,
     `Read ${metric.cacheRead.toLocaleString('en-US')} / Input ${metric.inputTokens.toLocaleString('en-US')}`,
   ]
   if (metric.cacheCreate !== null) {
     parts.push(`Write ${metric.cacheCreate.toLocaleString('en-US')}`)
+  }
+  if (metric.uncachedInput !== null) {
+    parts.push(`Uncached ${metric.uncachedInput.toLocaleString('en-US')}`)
   }
   if (metric.outputTokens !== null) {
     parts.push(`Out ${metric.outputTokens.toLocaleString('en-US')}`)
@@ -163,8 +166,6 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
       : hasPerRequest
         ? 'per_request'
         : 'turn_total'
-  const avgHitPct = weightedInput > 0
-    ? Math.min(100, Math.max(0, Math.round((weightedRead / weightedInput) * 100)))
-    : null
+  const avgHitPct = cacheReadPercent(weightedRead, weightedInput)
   return { data: [xs, ys], avgHitPct, sampleCount, scopeKind }
 }

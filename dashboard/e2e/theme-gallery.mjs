@@ -17,6 +17,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { checkConnectorRecords } from './connector-records.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
+import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
@@ -196,6 +197,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture })
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -414,6 +416,7 @@ try {
   }
   let patchbayFiles
   for (const journey of [
+    'keeper-prompt',
     'world',
     'approval-notice',
     'approval-route',

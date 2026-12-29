@@ -220,6 +220,12 @@ describe('prompt capture wire decoders', () => {
     expect(delta.byBlock.get('dynamic_context')?.status).toBe('changed')
 
     expect(() => decodePromptCaptureIndex(indexPayload({ schema: 'wrong' }))).toThrow()
+    const entry = indexPayload().entries[0]!
+    expect(() => decodePromptCaptureIndex(indexPayload({ entries: [entry, entry] }))).toThrow()
+    expect(() => decodePromptCaptureIndex(indexPayload({ entries: [entry, { ...entry, turn_ref: 'other#8' }] }))).toThrow()
+    expect(() => decodePromptCaptureIndex(indexPayload({
+      entries: [{ ...entry, total_block_bytes: 30 }, indexPayload().entries[1]],
+    }))).toThrow()
     expect(() =>
       decodePromptCaptureIndex(
         indexPayload({

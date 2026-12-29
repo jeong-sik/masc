@@ -751,12 +751,12 @@ let make_inventory_checkpoint ~session_id ~turn_count ~created_at =
 ;;
 
 (* Exercise the actual handlers and HTTP/JSON projection without a listener. *)
-let checkpoint_http_response ~meth ~keeper_name ~body handler =
+let keeper_http_response ~endpoint ~meth ~keeper_name ~body handler =
   let output = Buffer.create 1024 in
   let connection = Httpun.Server_connection.create handler in
   let wire = Printf.sprintf
-      "%s /api/v1/keepers/%s/checkpoints HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n%s"
-      meth keeper_name (String.length body) body in
+      "%s /api/v1/keepers/%s/%s HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n%s"
+      meth keeper_name endpoint (String.length body) body in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
   ignore (Httpun.Server_connection.read_eof connection input ~off:0
             ~len:(Bigstringaf.length input));
@@ -786,6 +786,8 @@ let checkpoint_http_response ~meth ~keeper_name ~body handler =
   status, Yojson.Safe.from_string (response_body lines)
 ;;
 
+let checkpoint_http_response = keeper_http_response ~endpoint:"checkpoints"
+
 let post_checkpoint_fields state ~keeper_name fields =
   let body = Yojson.Safe.to_string (`Assoc fields) in
   checkpoint_http_response ~meth:"POST" ~keeper_name ~body (fun reqd ->
@@ -800,11 +802,78 @@ let post_checkpoint_history state ~keeper_name snapshot_ids =
     ]
 ;;
 
-let get_checkpoint_inventory state ~keeper_name =
-  checkpoint_http_response ~meth:"GET" ~keeper_name ~body:"" (fun reqd ->
+let get_keeper_endpoint state ~keeper_name endpoint =
+  keeper_http_response ~endpoint ~meth:"GET" ~keeper_name ~body:"" (fun reqd ->
     let request = Httpun.Reqd.request reqd in
     let reqd = Http_reqd.of_httpun reqd in
     Server_dashboard_http_keeper_api.handle_keeper_get_subroutes state request request reqd)
+;;
+
+let get_checkpoint_inventory state ~keeper_name =
+  get_keeper_endpoint state ~keeper_name "checkpoints"
+;;
+
+(* The prompt is prepared before the client answers. A read then must not
+   hide settlement until the response cache expires. *)
+let test_prompt_capture_after_settlement () =
+  Adopted_workspace.with_adopted None @@ fun () ->
+  with_temp_dir @@ fun dir ->
+  let module R = Keeper_usage_resolution in
+  let state = Mcp_server.For_testing.create_state ~base_path:dir in
+  let config = Mcp_server.workspace_config state in
+  let keeper_name = "prompt-read" and trace_id = "trace-settle" in
+  let append = Keeper_types_support.append_keeper_metrics config keeper_name in
+  append (`Assoc (Keeper_metrics_record.fields Heartbeat));
+  let prepare text =
+    Keeper_prompt_capture.write ~config ~keeper:keeper_name ~trace_id ~absolute_turn:7
+      ~ordinary_memory_ids:None ~system_prompt:None
+      ~blocks:[Prompt_block_id.Dynamic_context, text] ~assembled:(Some text)
+  in
+  let open Yojson.Safe.Util in
+  let read () =
+    let status, body =
+      get_keeper_endpoint state ~keeper_name "prompt-capture?turn_ref=trace-settle%237"
+    in
+    check int "capture responds successfully" 200 status;
+    body |> member "assembled" |> to_string, body |> member "client_cache"
+  in
+  prepare "첫 준비";
+  check string "reading before settlement" "unreported"
+    (read () |> snd |> member "state" |> to_string);
+  prepare "다시 준비";
+  check string "a new preparation replaces the same turn" "다시 준비" (fst (read ()));
+  let body_read () =
+    let sha256 = Agent_core_sha256.digest_string "다시 준비" in
+    match Tool_blob_store.probe_touch ~sha256 with
+    | Touched mark -> mark.read
+    | Untouched -> false
+    | Ledger_evicted -> fail "blob read evidence lost"
+  in
+  check bool "the new preparation was read from the blob store" true (body_read ());
+  (* The test process keeps marks for two generations. Observe only reads
+     made after the preparation has been cached. *)
+  Tool_blob_store.rotate_touches ();
+  Tool_blob_store.rotate_touches ();
+  append (`Assoc (Keeper_metrics_record.fields Heartbeat));
+  check string "a heartbeat carries no settlement" "unreported"
+    (read () |> snd |> member "state" |> to_string);
+  let observation : R.sample =
+    { input_tokens = 120; cache_read_input_tokens = Some 90; output_tokens = 8
+    ; cache_creation_input_tokens = Some 20; cost_usd = None }
+  in
+  let resolution, _ = R.resolve ~cursor:None ~basis:R.Turn_total
+      ~observation:(Some observation) ~observed_at:1. in
+  append
+    (`Assoc (Keeper_metrics_record.fields Turn @
+      [ "name", `String keeper_name; "trace_id", `String trace_id; "keeper_turn_id", `Int 7
+      ; "runtime", `Assoc [ "runtime_id", `String "test-client" ]
+      ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json resolution ]));
+  let text, usage = read () in
+  check string "settlement preserves the selected preparation" "다시 준비" text;
+  check bool "heartbeat and settlement reuse the hydrated body" false (body_read ());
+  check string "the new reading is a client turn" "client_turn" (usage |> member "scope" |> to_string);
+  check int "inclusive input" 120 (usage |> member "input_tokens" |> to_int);
+  check int "only reads contribute to hits" 90 (usage |> member "cache_read_input_tokens" |> to_int)
 ;;
 
 let test_history_delete_preserves_session_files () =
@@ -2140,6 +2209,9 @@ let () =
             `Quick
             test_clock_groups_accumulate_edges_per_turn
         ] )
+    ; ( "prompt_capture"
+      , [ test_case "same turn reflects preparation and settlement separately"
+            `Quick test_prompt_capture_after_settlement ] )
     ; ( "checkpoint_inventory"
       , [ test_case
             "history deletion preserves canonical and conversation files"

@@ -238,6 +238,78 @@ let recent_direct_conversation_of_messages
   List.filter_map (recent_direct_line ?current_input) messages |> List_util.take_last limit
 ;;
 
+module Executions = Map.Make (String)
+
+(* The dashboard may also show connector conversations. Never carry their
+   lookup handles into a direct prompt, even for the same Keeper. *)
+let delegation_address (row : Keeper_chat_store.chat_message) =
+  let in_dashboard = match row.surface with
+    | Some (Surface_ref.Dashboard _) -> true
+    | Some (Discord _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _) | None -> false
+  in
+  if not in_dashboard || row.role <> Keeper_chat_store.Role.Tool
+     || row.tool_call_name <> Some (Keeper_tool_name.to_string Keeper_delegate)
+  then None
+  else
+    let open Option.Syntax in
+    let* execution = row.execution_id in
+    let* turn = row.turn_ref in
+    Some (Ids.Execution_id.to_string execution, turn)
+;;
+
+(* Resolve one batch after the session boundary and transcript selection.
+   Request ids and tool names can repeat. Even a second damaged ledger row
+   with the same execution id invalidates the join. *)
+let with_delegation_receipts ~config ~keeper_name selected =
+  let execution_ids =
+    List.fold_left (fun ids (_, address) ->
+        match address with
+        | None -> ids
+        | Some (id, _) -> Executions.update id (fun seen -> Some (Option.is_none seen)) ids)
+      Executions.empty selected
+    |> Executions.bindings
+    |> List.filter_map (fun (id, unique) -> if unique then Some id else None)
+  in
+  let reference row =
+    let open Option.Syntax in
+    let* keeper_turn_id = match Safe_ops.json_member_opt "keeper_turn_id" row with
+      | Some (`Int n) -> Some n | _ -> None in
+    let* turn = Keeper_tool_call_log_context.turn_ref_of_ids
+        ~trace_id:(Safe_ops.json_string_opt "trace_id" row) ~keeper_turn_id:(Some keeper_turn_id) in
+    let* receipt = Keeper_own_recent_actions.(delegation_json (delegation_of_row row)) in
+    Some (turn, receipt)
+  in
+  let collect found row =
+    match Safe_ops.json_string_opt "execution_id" row with
+    | None -> Error "no execution identity on selected tool call"
+    | Some id ->
+      Ok (Executions.update id (function None -> Some (reference row) | Some _ -> Some None) found)
+  in
+  let attach found ((line : recent_direct_line), address) =
+    match address with
+    | None -> line
+    | Some (id, turn) ->
+      match Executions.find_opt id found with
+      | Some (Some (observed, receipt)) when Ids.Turn_ref.equal observed turn ->
+        let identity = `Assoc
+            [ "delegation_receipt", receipt
+            ; "status_tool", `String (Keeper_tool_name.to_string Keeper_delegate_status) ] in
+        { line with content = line.content ^ " " ^ Yojson.Safe.to_string identity }
+      | None | Some None | Some (Some _) -> line
+  in
+  match execution_ids with
+  | [] -> List.map fst selected
+  | _ :: _ ->
+    let store = Dated_jsonl.open_store
+        (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
+    match Keeper_tool_call_index.fold_by_execution_ids ~store ~keeper_name ~execution_ids
+            ~init:Executions.empty ~f:collect with
+    | Ok found -> List.map (attach found) selected
+    | Error _ ->
+      Log.Keeper.warn ~keeper_name "recent conversation: delegation receipts unavailable";
+      List.map fst selected
+;;
+
 let collect_recent_direct_conversation
       ?current_input
       ?(limit = default_recent_direct_limit)
@@ -255,7 +327,7 @@ let collect_recent_direct_conversation
       match recent_direct_line ?current_input row with
       | Some line
         when Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at) ->
-        Private_jsonl_scan.Continue (wanted - 1, line :: lines)
+        Private_jsonl_scan.Continue (wanted - 1, (line, delegation_address row) :: lines)
       | Some (_ : recent_direct_line) | None -> Private_jsonl_scan.Continue (wanted, lines))
   in
   match
@@ -270,7 +342,8 @@ let collect_recent_direct_conversation
      | Ok None -> []
      | Ok (Some transcript) ->
        (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:(take conversation) with
-        | Ok (Reached_end (_, lines) | Stopped lines) -> lines
+        | Ok (Reached_end (_, lines) | Stopped lines) ->
+          with_delegation_receipts ~config ~keeper_name:meta.name lines
         (* The dropped read is reported, and the turn goes on without the lines. *)
         | Error (_ : string) -> [])
      | Error (_ : string) -> [])

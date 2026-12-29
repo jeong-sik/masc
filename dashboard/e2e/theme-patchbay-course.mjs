@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parse } from 'smol-toml'
-import { patchbayCoursePath, patchbayRecipePath } from '../src/routes/paths.ts'
+import { patchbayCoursePath, patchbayManualPath, patchbayPracticePath, patchbayRecipePath } from '../src/routes/paths.ts'
 
 /** Navigate through the shell, including a same-tab history move and a full
  * reload. The exercise uses the bundled roster and needs no stubbed trial. */
@@ -27,6 +27,28 @@ export async function checkCourse({ page, size, capture }) {
   await start.waitFor()
   assert.equal(await start.getAttribute('href'), '#' + patchbayCoursePath('14'))
   await show('index')
+  const tools = course.getByRole('link', { name: /도구 성공·실패 실습/ })
+  assert.equal(await tools.getAttribute('href'), '#' + patchbayPracticePath('course-2'))
+  const [guide] = await Promise.all([
+    page.context().waitForEvent('page'), pick(course.getByRole('link', { name: /사용 매뉴얼/ })),
+  ])
+  try {
+    const contents = guide.locator('[data-reading="resources"]')
+    await contents.waitFor()
+    assert.equal(new URL(guide.url()).hash, '#' + patchbayManualPath('resources'))
+    await pick(contents.getByRole('link', { name: '계약 검토와 코드 검수' }))
+    const examples = guide.locator('[data-reading="recipes"]')
+    await examples.waitFor()
+    for (const id of ['01', '55']) {
+      const lesson = examples.getByRole('link', { name: new RegExp('^' + id + ' ') })
+      assert.equal(await lesson.getAttribute('href'), '#' + patchbayCoursePath(id))
+      assert.equal(await lesson.getAttribute('target'), '_blank')
+    }
+    assert.equal(await guide.getByTestId('patchbay-rack-root').count(), 0)
+    await capture(guide, size + '-rack-handbook-recipes')
+  } finally {
+    await guide.close()
+  }
   if (phone) await pick(start)
   else await start.press('Enter')
   const check = button('정답과 해설 확인')

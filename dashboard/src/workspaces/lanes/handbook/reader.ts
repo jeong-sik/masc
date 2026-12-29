@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Mous
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { html } from '../../../lib/html'
 import { isSubmitEnter } from '../../../lib/keyboard'
-import { patchbayManualPath, patchbayPracticePath, type PatchbayPractice } from '../../../routes/paths'
+import { patchbayCoursePath, patchbayManualPath, patchbayPracticePath, type PatchbayPractice } from '../../../routes/paths'
 import { ShellIcon } from '../../../shell/icons'
 import { Rack, Trace } from './approval'
 import { chapters, type Chapter, type Topic } from './chapters'
@@ -29,6 +29,10 @@ function PracticeLinks({ ids }: { readonly ids: readonly PatchbayPractice[] }) {
     `)}
     <span>새 탭에서 실습 · 저장 안 됨</span>
   </div>`
+}
+
+function lesson(label: string, id?: '01' | '55') {
+  return html`<a className="pb-btn" href=${'#' + patchbayCoursePath(id)} target="_blank" rel="noopener noreferrer">${label} ↗</a>`
 }
 
 function TryHere({ topic, choose }: { readonly topic: Topic; readonly choose: Choose }) {
@@ -63,10 +67,17 @@ function TryHere({ topic, choose }: { readonly topic: Topic; readonly choose: Ch
     case 'studio': return html`<${PracticeLinks} ids=${['it-studio']} />`
     case 'tools': return html`<${PracticeLinks} ids=${['course-2']} />`
     case 'toml': return html`<${FileExamples} />`
+    case 'recipes': return html`
+      <div className="pb-book-launch">
+        ${lesson('01 계약 검토 강좌', '01')}${lesson('55 코드 검수 강좌', '55')}${lesson('강좌 전체 보기')}
+        <span>가상 명단 · 새 탭에서 실습</span>
+      </div>
+    `
     case 'resources': return html`
       <${PracticeLinks} ids=${['course-1', 'course-2', 'example', 'it-studio']} />
       <div className="pb-book-launch">
         ${go('rack', '한 가닥 잇기')}${go('approval', '승인 규칙')}${go('judges', '작업 분리')}${go('trace', '신호 추적')}
+        ${lesson('패치베이 강좌')}
       </div>
     `
     case 'overlap': return go('judges', '한 작업만 분리해 보기')

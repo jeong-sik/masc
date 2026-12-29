@@ -67,6 +67,7 @@ export function useRackSignals(input: {
     walkthroughId: sandbox.walkthroughId,
     patchId,
     cables: visibleCables,
+    utilities: draft?.utilities ?? NO_UTILITIES,
     mountedRef: input.mountedRef,
   })
   const observedPatch = practice === null && savedPatch?.enabled && draft?.enabled
@@ -85,7 +86,6 @@ export function useRackSignals(input: {
   }, [observedPatch, cables, nowSec])
   const requestPreview = useRequestPreview({
     preview,
-    patchId,
     cables: visibleCables,
     utilities: draft?.utilities ?? NO_UTILITIES,
     gateContext,

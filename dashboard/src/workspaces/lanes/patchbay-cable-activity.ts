@@ -3,7 +3,7 @@
  * read can cover many events, so we cannot infer counts or downstream edges. */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cableSignature, extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
-import { PULSE_HOP_DURATION_MS, type SignalWave } from './patchbay-signal-flow'
+import { PULSE_HOP_DURATION_MS, type PreviewGateStop, type SignalWave } from './patchbay-signal-flow'
 
 // Projection only. Keep the editor's immutable draft and its in-flight save
 // identity intact, including when a different route reuses a cable ID. Every
@@ -146,6 +146,7 @@ export interface WirePulse {
   readonly delayMs: number
   readonly durationMs: number
   readonly hopIndex: number
+  readonly stop?: PreviewGateStop
 }
 
 export interface CableActivity {
@@ -169,8 +170,8 @@ export function useCableActivity(
     const observedIds = new Set<string>()
     const byCable = new Map<string, readonly WirePulse[]>()
     if (preview) {
-      for (const { cableId, delayMs, durationMs, hopIndex } of preview.hops) {
-        byCable.set(cableId, [{ kind: 'preview', key: `preview-${preview.waveId}`, delayMs, durationMs, hopIndex }])
+      for (const { cableId, delayMs, durationMs, hopIndex, stop } of preview.hops) {
+        byCable.set(cableId, [{ kind: 'preview', key: `preview-${preview.waveId}`, delayMs, durationMs, hopIndex, stop: stop ?? undefined }])
       }
     }
     for (const { cable, batch } of observed.values()) {

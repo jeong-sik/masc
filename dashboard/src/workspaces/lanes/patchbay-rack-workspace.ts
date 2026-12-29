@@ -1,18 +1,21 @@
 import { html } from '../../lib/html'
-import type { PatchbayCable } from '../../patchbay/patchbay-model'
+import { rejectReasonCode, type JackCompatibility, type PatchbayCable } from '../../patchbay/patchbay-model'
 import type { ChangeEvent, Ref } from 'react'
 import './patchbay-rack-workspace.css'
 
 /** The guide points to the same sockets used by click, keyboard and drag. */
 export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, onDrop, onDismiss }: {
   readonly source: string | null
-  readonly receiver: string | null
+  readonly receiver: { readonly label: string; readonly compatibility: JackCompatibility } | null
   readonly cable: PatchbayCable | null
   readonly onFocusJack: (direction: 'out' | 'in') => void
   readonly onInspect: () => void
   readonly onDrop: () => void
   readonly onDismiss: () => void
 }) {
+  const receiverName = receiver?.label ?? (cable === null ? '연결할 수신 잭' : '받는 잭 연결됨')
+  const receiverRefusal = receiver !== null && !receiver.compatibility.ok
+    ? rejectReasonCode(receiver.compatibility.reason) : null
   return html`
     <div className="pb-wiring-guide" role="region" aria-label="한 가닥 잇기">
       <ol className="pb-guide-path">
@@ -22,7 +25,13 @@ export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, o
         </li>
         <li aria-current=${source !== null && cable === null ? 'step' : undefined}>
           <span>받음</span>
-          ${receiver ?? (cable === null ? '연결할 수신 잭' : '받는 잭 연결됨')}
+          <div className="pb-guide-receiver" role="status" aria-atomic="true"
+            data-compat=${receiver === null ? undefined : receiver.compatibility.ok ? 'yes' : 'no'}>
+            <span title=${receiverName}>${receiverName}</span>
+            ${receiver !== null && html`<strong title=${receiverRefusal ?? undefined}>
+              ${receiverRefusal ?? '연결 가능'}
+            </strong>`}
+          </div>
         </li>
         <li aria-current=${cable !== null ? 'step' : undefined}>
           <span>통과 조건</span>

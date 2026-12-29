@@ -7,11 +7,15 @@
 .pb-deck-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "rack" "support";
   gap: var(--sp-2);
   align-items: start;
 }
 
+.pb-deck-layout[data-inspector] { grid-template-areas: "rack" "inspector" "support"; }
+
 .pb-deck-rack {
+  grid-area: rack;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -21,6 +25,15 @@
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 10px;
 }
+
+.pb-deck-support {
+  grid-area: support;
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pb-deck-support:empty { display: none; }
 
 .pb-deck-head,
 .pb-deck-actions,
@@ -51,9 +64,10 @@
 }
 .pb-deck-legend span + span::before { border-block-start: 2px dashed var(--pb-ochre); }
 
-.pb-deck-inspector { min-width: 0; container-type: inline-size; }
+.pb-deck-inspector { grid-area: inspector; min-width: 0; container-type: inline-size; }
 .pb-deck-inspector .pb-cable-strip { margin: 0; }
 .pb-deck-inspector:focus-visible { outline: 2px solid var(--focus); }
+.pb-deck-open-inspector { justify-self: start; }
 .pb-cable-trial {
   flex: 1 1 100%;
   display: grid;
@@ -99,12 +113,26 @@
   overflow-wrap: anywhere;
 }
 .pb-guide-path li[aria-current] { border-color: var(--pb-blue); }
-.pb-guide-path li span { color: var(--pb-ink); font-weight: 650; }
+.pb-guide-path li > span { color: var(--pb-ink); font-weight: 650; }
+
+.pb-guide-receiver {
+  display: grid;
+  min-width: 0;
+  min-block-size: 2lh;
+  align-content: start;
+}
+.pb-guide-receiver > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-guide-receiver[data-compat="yes"] strong { color: var(--pb-green); }
+.pb-guide-receiver[data-compat="no"] strong { color: var(--pb-ochre); }
 .pb-trace-picker label { display: grid; gap: var(--sp-1); font-size: var(--fs-13); }
 .pb-trace-picker select { width: 100%; }
 
 @container (min-width: 1100px) {
-  .pb-deck-layout[data-inspector] { grid-template-columns: minmax(0, 1fr) minmax(296px, 27%); }
+  .pb-deck-layout[data-inspector] {
+    grid-template-columns: minmax(0, 1fr) minmax(296px, 27%);
+    grid-template-rows: min-content auto;
+    grid-template-areas: "rack inspector" "support inspector";
+  }
   .pb-deck-inspector .pb-cable-strip { justify-content: flex-start; }
 }
 

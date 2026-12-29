@@ -208,6 +208,8 @@ function inSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJa
       title=${`받음 · ${name}${reasonText}`}
       onPointerEnter=${() => jacks.onEnterIn(port.jack)}
       onPointerLeave=${() => jacks.onLeaveIn(port.jack)}
+      onFocus=${() => jacks.onEnterIn(port.jack)}
+      onBlur=${() => jacks.onLeaveIn(port.jack)}
       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
         e.stopPropagation()
         jacks.onClickIn(port.jack)

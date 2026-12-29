@@ -107,13 +107,15 @@ describe('the rack of a patch', () => {
     expect(chipState(3)).toBe(drawnState('tool-to-refresh'))
     expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
 
-    // Flow summary chip highlights its chain, swaps Bar 2 in-place to Cable Inspector (still 1 `.pb-bar2`!).
+    // The flow remains reachable while the inspector shows its first cable.
     const firstChip = container.querySelector('[data-testid="pb-flow-chip-1"]') as HTMLButtonElement
     expect(firstChip).not.toBeNull()
+    firstChip.focus()
     await act(async () => {
       fireEvent.click(firstChip)
     })
-    expect(container.querySelectorAll('.pb-bar2')).toHaveLength(1)
+    expect(firstChip.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(firstChip)
     expect(container.querySelector('[data-testid="pb-cable-activity"]')?.textContent).toContain('마지막 통과: task-99 · 12초 전')
     expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')?.classList.contains('pb-cable--dimmed')).toBe(false)
     expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.classList.contains('pb-cable--dimmed')).toBe(true)

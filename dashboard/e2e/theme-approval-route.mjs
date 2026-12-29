@@ -218,6 +218,14 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await capture(page, size + '-cable-trace')
   await page.getByRole('button', { name: '신호 추적', exact: true }).click()
 
+  const wire = page.getByTestId('patchbay-cable-called').getByRole('button')
+  await wire.press('Enter')
+  assert.equal(await wire.getAttribute('aria-pressed'), 'true')
+  assert.ok(await wire.evaluate(el => el === document.activeElement), 'Picking a wire keeps focus on the rack')
+  await page.getByRole('button', { name: '선택한 연결 보기' }).click()
+  const inspector = page.getByRole('complementary', { name: '선택한 연결' })
+  assert.ok(await inspector.evaluate(el => el === document.activeElement), 'Opening the settings brings them into focus')
+
   await page.getByRole('button', { name: '한 가닥 잇기' }).click()
   const start = page.getByTestId('pb-jack-domain:tasks.out.task_submitted')
   const end = page.getByTestId('pb-jack-' + toJack)
@@ -227,6 +235,11 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await guide.getByRole('button', { name: '케이블 내려놓기' }).waitFor()
   await reveal(guide)
   await capture(page, size + '-guided-first-cable')
+  const refused = page.getByTestId('pb-jack-' + patch.cables[1].toJack)
+  await refused.focus()
+  await guide.locator('[role="status"][data-compat="no"]').waitFor()
+  await reveal(guide)
+  await capture(page, size + '-guided-incompatible-jack')
   if (phone) await end.tap()
   else await end.press('Enter')
   const cable = page.getByTestId('patchbay-cable-strip')
@@ -240,4 +253,21 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await cable.locator('[data-result="open"]').waitFor()
   await reveal(cable)
   await capture(page, size + '-guided-cable-open')
+
+  await cable.getByTestId('pb-cable-gate-kind').selectOption('approval_clear')
+  await start.click({ modifiers: ['Shift'] })
+  const rack = page.getByTestId('patchbay-chassis')
+  const stopped = rack.locator('[data-cable-id][data-preview-stop="dynamic"][data-pulsing="false"]')
+  const stopLabel = stopped.locator('.pb-preview-stop')
+  await stopLabel.waitFor()
+  await reveal(rack)
+  assert.ok(await stopLabel.evaluate(element => {
+    const box = element.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth
+  }), 'The stopped wire label must fit the viewport')
+  await capture(page, size + '-rack-preview-stop')
+  await page.getByRole('button', { name: '미리보기 표시 지우기' }).press('Enter')
+  await stopped.waitFor({ state: 'detached' })
+  const rackTitle = page.getByRole('heading', { name: '배선 랙' })
+  assert.ok(await rackTitle.evaluate(el => el === document.activeElement), 'Clearing a stop keeps focus in the rack')
 }

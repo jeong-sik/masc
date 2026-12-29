@@ -416,16 +416,31 @@ describe('PatchbayStageView', () => {
       }),
     )
 
-    await view.rerender({ patch: patchOf('diamond', DIAMOND_CABLES), edited: true, viewDraft })
+    const cables = DIAMOND_CABLES.map((entry) =>
+      entry.id === 'f1' ? { ...entry, toJack: 'keeper:na.in.inbox' } : entry)
+    const layout: PatchbayRackLayout = {
+      ...DIAMOND_LAYOUT,
+      cables: DIAMOND_LAYOUT.cables.map((entry) =>
+        entry.cableId === 'f1' ? { ...entry, toBay: 2 } : entry),
+    }
+    await view.rerender({
+      patch: patchOf('diamond', cables),
+      edited: true,
+      viewDraft,
+      previewStops: new Map([['f1', 'dynamic']]),
+    })
     expect(calls).toHaveLength(2)
     expect(calls[0]!.signal.aborted).toBe(true)
     expect(q('pb-stage')?.getAttribute('data-behind')).toBe('true')
     expect(q('pb-stage-reading')).not.toBeNull()
     expect(cardIds()).toEqual(['domain:tasks', 'keeper:a'])
+    expect(q('pb-stage-wire-f1')).not.toBeNull()
+    expect(q('pb-stage-wire-f1')?.querySelector('.pb-preview-stop')).toBeNull()
 
-    await calls[1]!.answer(ok({ kind: 'viewed', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT) }))
+    await calls[1]!.answer(ok({ kind: 'viewed', patch: patchOf('diamond', cables, layout) }))
     expect(q('pb-stage')?.getAttribute('data-behind')).toBe('false')
     expect(cardIds()).toEqual(['domain:tasks', 'keeper:a', 'keeper:b', 'keeper:na'])
+    expect(q('pb-stage-wire-f1')?.querySelector('.pb-preview-stop')).not.toBeNull()
   })
 
   it('does not show one patch while another is being read', async () => {

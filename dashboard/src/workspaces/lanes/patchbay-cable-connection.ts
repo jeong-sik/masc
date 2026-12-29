@@ -89,6 +89,9 @@ export function useCableConnection(input: CableConnectionInput) {
     }),
     [utilities, cables, isAdmin, owned, peerEnabledPatches],
   )
+  const target = useMemo(() => armedOutJack === null || hoveredInJack === null
+    ? null : { jack: hoveredInJack, compatibility: check(armedOutJack, hoveredInJack) },
+  [armedOutJack, hoveredInJack, check])
 
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
@@ -139,14 +142,13 @@ export function useCableConnection(input: CableConnectionInput) {
   /** The cable in hand, drawn from its jack to the pointer. */
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
-    const compatible = hoveredInJack === null || check(armedOutJack, hoveredInJack).ok
     return {
       fromJack: armedOutJack,
       pointer,
-      snappedInJack: hoveredInJack !== null && compatible ? hoveredInJack : null,
-      compatible,
+      snappedInJack: target?.compatibility.ok ? target.jack : null,
+      compatible: target?.compatibility.ok ?? true,
     }
-  }, [armedOutJack, hoveredInJack, pointer, check])
+  }, [armedOutJack, pointer, target])
 
-  return { begin, check, connect, trackPointer, drag, ghostWire }
+  return { begin, check, connect, trackPointer, drag, ghostWire, target }
 }

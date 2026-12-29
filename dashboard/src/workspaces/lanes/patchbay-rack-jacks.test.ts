@@ -61,6 +61,16 @@ describe('plugging cables on the rack', () => {
     await configure('always_open')
     await click(preview)
     expect(settings.getByRole('status').dataset.result).toBe('open')
+
+    await click(jackEl(OUT_JACK)!)
+    const repeatedReceiver = jackEl(IN_JACK)!
+    await act(async () => { repeatedReceiver.focus() })
+    expect(repeatedReceiver.dataset.compat).toBe('no')
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+    await click(repeatedReceiver)
+    expect(cableCount()).toBe(1)
+    expect(chassisEl().dataset.patching).toBe('true')
+    await click(within(guide).getByRole('button', { name: '케이블 내려놓기' }))
     expect(transport.savePatch).not.toHaveBeenCalled()
     await click(saveButton())
     const [, toml, createOnly] = vi.mocked(transport.savePatch).mock.calls[0]!
@@ -70,6 +80,52 @@ describe('plugging cables on the rack', () => {
     })
   })
 
+  it('holds a downstream preview stop on the wire and keeps selection in the rack', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
+    await mountRack({
+      ...snapshot,
+      patches: [{ ...patch, cables: patch.cables.map(cable =>
+        cable.id === 'gate-to-review' ? { ...cable, gate: 'approval_clear' } : cable) }],
+    })
+    await startEditing(container)
+    const rack = within(container)
+    const stopped = rack.getByTestId('patchbay-cable-gate-to-review')
+    const upstream = rack.getByTestId('patchbay-cable-submit-to-gate')
+    const receivingJack = () => jackEl('group:reviewers.in.dispatch_one')!
+    const previewFromSource = () => act(async () => {
+      fireEvent.click(jackEl('group:builders.out.task_submitted')!, { shiftKey: true })
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await previewFromSource()
+      expect(upstream.getAttribute('data-preview-stop')).toBeNull()
+      expect(stopped.dataset.previewStop).toBe('dynamic')
+      expect(within(stopped).getByTestId('pb-shelf-preview-gate-to-review').dataset.previewStop).toBe('dynamic')
+      expect(receivingJack().dataset.flashing).toBe('false')
+      await act(async () => { await vi.runOnlyPendingTimersAsync() })
+      expect(stopped.dataset.pulsing).toBe('false')
+      expect(stopped.dataset.previewStop).toBe('dynamic')
+
+      const hit = within(stopped).getByRole('button')
+      hit.focus()
+      await act(async () => { fireEvent.keyDown(hit, { key: 'Enter' }) })
+      expect(hit.getAttribute('aria-pressed')).toBe('true')
+      expect(document.activeElement).toBe(hit)
+
+      await act(async () => { fireEvent.click(rack.getByRole('button', { name: '선택한 연결 보기' })) })
+      const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
+      expect(document.activeElement).toBe(inspector)
+      await act(async () => {
+        fireEvent.change(within(inspector).getByTestId('pb-cable-gate-kind'), { target: { value: 'always_open' } })
+      })
+      expect(stopped.getAttribute('data-preview-stop')).toBeNull()
+      await previewFromSource()
+      expect(receivingJack().dataset.flashing).toBe('true')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('marks where the live rack preview stops for an approval-dependent Gate', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!

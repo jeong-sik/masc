@@ -2300,10 +2300,13 @@ let fold_private_file_appended_entries_result path =
   fold_file_appended Direct path ~incomplete_tail:Include_final_line
 ;;
 
+let fold_selected_private_file_appended_entries_result path =
+  fold_file_appended Selected path ~incomplete_tail:Include_final_line
+;;
+
 let fold_selected_private_file_result path ~init ~f =
   let open Result.Syntax in
-  let* read = fold_file_appended Selected path ~incomplete_tail:Include_final_line
-      ~cursor:None ~init ~f in
+  let* read = fold_selected_private_file_appended_entries_result path ~cursor:None ~init ~f in
   match read with
   | Appended ((complete, tail), cursor) ->
     Ok (Option.fold ~none:complete ~some:(f complete) tail, cursor)

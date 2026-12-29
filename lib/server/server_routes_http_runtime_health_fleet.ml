@@ -52,6 +52,9 @@ let queue_owner_lifecycle execution_snapshot ~keeper_name =
     Keeper_event_queue_persistence.Lifecycle_unknown detail
 ;;
 
+(* Bounds recent activity. Integrity always covers the retained ledger. *)
+let recent_reaction_rows_per_keeper = 20
+
 let keeper_reaction_ledger_health_json ~execution_snapshot () =
   match current_server_state_opt () with
   | None -> Keeper_reaction_ledger.unavailable_fleet_summary_json ()
@@ -66,7 +69,7 @@ let keeper_reaction_ledger_health_json ~execution_snapshot () =
       ~base_path:config.base_path
       ~keeper_names
       ~owner_lifecycle:(queue_owner_lifecycle execution_snapshot)
-      ~limit_per_keeper:20
+      ~limit_per_keeper:recent_reaction_rows_per_keeper
 ;;
 
 let unavailable_keeper_owner_json () =

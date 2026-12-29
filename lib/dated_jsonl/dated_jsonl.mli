@@ -600,6 +600,14 @@ val fold_private_file_appended_entries_result :
     captured extent excludes writes still subject to rollback. Also returns
     the unterminated row, if nonblank, outside the accumulator and cursor. *)
 
+val fold_selected_private_file_appended_entries_result :
+  string -> cursor:append_cursor option -> init:'a ->
+  f:('a -> recent_entry -> 'a) ->
+  (('a * recent_entry option) appended_read, read_error) result
+(** As {!fold_private_file_appended_entries_result}, after selecting a dated
+    file. Replacement or disappearance invalidates the selection. A nonblank
+    fragment stays outside both [f] and the returned cursor. *)
+
 val fold_selected_private_file_result :
   string -> init:'a -> f:('a -> recent_entry -> 'a) ->
   ('a * append_cursor, read_error) result

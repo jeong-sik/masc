@@ -656,6 +656,41 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(container.textContent).not.toContain('설치된 패키지 (')
   })
 
+  it('submits a disabled register binding, keeps a refused draft and clears its input when the manifest changes', async () => {
+    const manifest = '/packages/review-join/lane.toml'
+    const register = '/exports/계약 "검토"/register.json'
+    const { writes } = serveCatalogPackages({ id: 'review-join', title: '합의 대조', revision: '0.1.0', manifest_path: manifest })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await view.findByTestId('addon-catalog-create-declaration'))
+    const form = within(await view.findByTestId('addon-create-declaration-panel'))
+    const submit = form.getByTestId<HTMLButtonElement>('addon-create-declaration-submit')
+    const host = form.getByTestId<HTMLInputElement>('addon-create-runs-on-host')
+    const file = form.getByTestId<HTMLTextAreaElement>('addon-create-declaration-toml')
+    fireEvent.click(form.getByLabelText('스냅샷 파일 연결'))
+    const path = form.getByLabelText<HTMLInputElement>('서버의 스냅샷 경로')
+    fireEvent.change(path, { target: { value: 'register.json' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(form.getByLabelText('스냅샷 소스 ID'), { target: { value: 'contracts' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(path, { target: { value: register } })
+    expect(parseToml(file.value).operator_authority).toBeUndefined()
+    fireEvent.click(host)
+    expect(writes).toEqual([])
+    fireEvent.click(submit)
+    await vi.waitFor(() => expect(writes).toHaveLength(1))
+    expect(parseToml(writes[0]!)).toMatchObject({
+      manifest_path: manifest, operator_authority: true, enabled: false,
+      binding: { sources: [{ source_id: 'contracts', kind: 'snapshot_file', path: register }] },
+    })
+    await vi.waitFor(() => expect(submit.disabled).toBe(false))
+    expect(path.value).toBe(register)
+    fireEvent.input(form.getByLabelText('매니페스트 경로'), { target: { value: '/packages/another/lane.toml' } })
+    expect(parseToml(file.value).binding).toEqual({ sources: [] })
+    expect(parseToml(file.value).operator_authority).toBeUndefined()
+    expect(form.queryByLabelText('서버의 스냅샷 경로')).toBeNull()
+  })
+
   it('allows only the file it names to run on this computer', async () => {
     serveCatalogPackages({ manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0' }, carried)
 

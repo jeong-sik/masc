@@ -48,7 +48,7 @@ import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from 
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
-import { RegistrationPreview } from './addon-registration-preview'
+import { RegistrationPreview, SnapshotRegistration } from './addon-registration-preview'
 import { DECLARATION_PATH, declarationWriteMessage, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
@@ -92,10 +92,11 @@ import {
   VST_PHRASE_PACKAGE,
   type DeclarationChoices,
   type DeclarationPackageRef,
+  type InitialSnapshot,
   type CatalogPackage,
   type PackageCatalogPayload,
 } from './addon-catalog'
-import { inputCandidatesOf } from './addon-inputs'
+import { inputCandidatesOf, snapshotPathProblem } from './addon-inputs'
 import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
 import {
@@ -1234,6 +1235,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return 'VST 스냅샷 파일(snapshot.json) 경로를 입력하세요.'
     }
     if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
+    if (!createDraft.tomlEditedByHand && createDraft.source.kind === 'manifest_path' && createDraft.source.snapshot) {
+      const snapshot = createDraft.source.snapshot
+      if (!snapshot.sourceId.trim()) return '파일에 적힌 스냅샷 소스 ID를 입력하세요.'
+      const problem = snapshotPathProblem(snapshot.path)
+      if (problem) return problem
+    }
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
   })()
@@ -2012,6 +2019,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
               />
             </label>
             <small>상대 경로는 선언 파일이 있는 폴더에서 시작합니다. ~는 홈 폴더로 바뀌지 않습니다.</small>
+          `}
+          ${draftSource?.kind === 'manifest_path' && draftSource.manifestPath.trim() && html`
+            <${SnapshotRegistration} value=${draftSource.snapshot} disabled=${createBusy}
+              change=${(snapshot: InitialSnapshot | undefined) => updateCreateDraft(prev =>
+                prev.source.kind === 'manifest_path' && prev.source.manifestPath === draftSource.manifestPath
+                  ? { ...prev, source: { ...prev.source, snapshot } } : prev)} />
           `}
           ${creatingQuiz && !createDraft.tomlEditedByHand && html`
             <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}

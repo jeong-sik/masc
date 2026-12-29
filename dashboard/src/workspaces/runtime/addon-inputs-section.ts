@@ -17,6 +17,7 @@ import {
   parseNonNegativeInt,
   parseRecordPaths,
   RECORD_KINDS,
+  snapshotPathProblem,
   suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
@@ -98,8 +99,8 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
       return { spec: { kind: 'dos_capture' } }
     case 'snapshot_file': {
       const path = draft.path.trim()
-      if (path === '') return { reason: '스냅샷 파일 경로를 적어 주세요.' }
-      if (!path.startsWith('/')) return { reason: 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 합니다.' }
+      const reason = snapshotPathProblem(path)
+      if (reason) return { reason }
       return { spec: { kind: 'snapshot_file', path } }
     }
     case 'browser_document': {

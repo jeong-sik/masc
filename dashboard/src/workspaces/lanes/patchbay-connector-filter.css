@@ -49,5 +49,11 @@
   white-space: normal;
 }
 .pb-slack-mentions > label { flex-wrap: wrap; border: none; padding: 0; cursor: text; }
-.pb-slack-mentions > label input { flex: 1 1 14rem; min-width: 0; max-width: 100%; }
+.pb-connector-filter textarea.pb-dsl-select {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 100%;
+  resize: vertical;
+  cursor: text;
+}
 .pb-slack-mentions .pb-mention-error { color: var(--pb-ink); font-weight: 600; }

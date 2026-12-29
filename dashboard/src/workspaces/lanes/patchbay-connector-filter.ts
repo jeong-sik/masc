@@ -1,11 +1,35 @@
 import { html } from '../../lib/html'
 import { channelWriterLabels, isChannelWriter } from '../../lib/patchbay-channel-writers'
 import { SLACK_GUEST_MEMORY_NOTICE } from '../../lib/slack-guest-access'
-import { NO_CHANNEL_YET, normalizeSlackIdList } from '../../patchbay/patchbay-channel-filter'
+import { NO_CHANNEL_YET } from '../../patchbay/patchbay-channel-filter'
+import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { joinWriterFilter, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
-import { SlackChannelPicker } from './patchbay-channel-picker'
+import { SlackChannelPicker, SlackIdListInput } from './patchbay-channel-picker'
+import { connectorReplies } from './patchbay-guest-path'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import './patchbay-connector-filter.css'
+
+export interface ReplySettings {
+  readonly keeper: string
+  readonly cables: readonly PatchbayCable[]
+  readonly inspect: (id: string) => void
+}
+
+function ReplyLinks({ keeper, cables, inspect }: ReplySettings) {
+  const replies = connectorReplies(cables, [keeper])
+  return html`
+    <div className="pb-connector-filter pb-slack-mentions">
+      <p>답장 케이블에서 손님 포함 여부와 통과 조건, 검토자를 확인하세요.</p>
+      ${replies.length === 0 ? html`<p>이 패치에는 ${keeper}의 답장 케이블이 없습니다.</p>` : html`
+        <div>${replies.map(({ cable }) => html`
+          <button type="button" key=${cable.id} className="pb-btn" onClick=${() => inspect(cable.id)}>
+            답장 설정 열기 · ${cable.id} · ${writerFilterLabel(cable.whenFilter)}
+          </button>
+        `)}</div>
+      `}
+    </div>
+  `
+}
 
 interface Props {
   readonly value: string
@@ -13,12 +37,13 @@ interface Props {
   readonly disabled: boolean
   readonly allowMentions: boolean
   readonly channels: SlackAppChannels | undefined
+  readonly replySettings?: ReplySettings
   readonly onChange: (value: string) => void
 }
 
-export function ConnectorFilter({ value, writers, disabled, onChange, allowMentions, channels }: Props) {
+export function ConnectorFilter({ value, writers, disabled, onChange, allowMentions, channels, replySettings }: Props) {
   const choices = [...new Set(writers.filter(isChannelWriter))]
-  const { selection, filter, mentions, error } = writerDraft(value)
+  const { selection, filter, mentions, error, invalidMembers } = writerDraft(value)
   const guests = filter.kind === 'any' || (filter.kind === 'writer' && filter.writers.includes('guest'))
   const selected = filter.kind === 'writer' ? filter.writers : []
   if (choices.length === 0 || filter.kind === 'unsupported' || selected.some((name) => !choices.includes(name))) {
@@ -69,18 +94,18 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
             channels=${channels} disabled=${disabled || !allowMentions}
             onChange=${(channelFilter: string) => onChange(joinWriterFilter(selection, { ...mentions, channelFilter }))} />
           <label>사람·봇의 Slack 멤버 ID
-            <input type="text" className="pb-dsl-select" placeholder="U012ABC, U034DEF" autoComplete="off"
-              value=${mentions.members}
-              onChange=${(event: { currentTarget: HTMLInputElement }) => onChange(joinWriterFilter(selection, {
-                ...mentions, members: normalizeSlackIdList(event.currentTarget.value),
-              }))} />
+            <${SlackIdListInput} label="사람·봇의 Slack 멤버 ID" placeholder="U012ABC, U034DEF"
+              value=${mentions.members} invalid=${invalidMembers}
+              onChange=${(members: string) => onChange(joinWriterFilter(selection, { ...mentions, members }))} />
           </label>
           <p>Slack 프로필에서 멤버 ID를 복사하세요. 봇도 U로 시작하는 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
           ${error && html`<p className="pb-mention-error" role="status">${error}</p>`}
-          <p>봇 요청은 스레드당 첫 한 건만 받습니다. 채널 종류가 빠진 멘션은 봇의 공개 채널 조회(channels:read) 또는 비공개 채널 조회(groups:read) 권한으로 확인합니다.</p>
-          <p>이 목록을 변경하면 이전 조건으로 대기 중인 답장이 중단됩니다.</p>
+          <p>스레드마다 첫 봇 요청 한 건을 받습니다. 답장이 보류되면 사람이 직접 멘션하거나 봇이 새 스레드에서 요청하세요.</p>
+          <p>채널 종류가 빠진 멘션은 봇의 공개 채널 조회(channels:read) 또는 비공개 채널 조회(groups:read) 권한으로 확인합니다.</p>
+          <p>멤버나 채널을 바꾸면 이 목록으로 대기 중인 답장이 중단됩니다.</p>
         `}
       </fieldset>
+      ${allowMentions && mentions && replySettings && html`<${ReplyLinks} ...${replySettings} />`}
     `}
   `
 }

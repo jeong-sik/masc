@@ -47,8 +47,11 @@ export function chosenChannels(raw: string): readonly string[] {
 
 /** The filter after a press on one channel: it is added, or taken out when it was chosen. */
 export function toggleChannel(raw: string, id: string): string {
-  const chosen = chosenChannels(raw)
-  const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id]
+  // Preserve unedited entries, including malformed and repeated IDs, so
+  // choosing one channel cannot silently drop a different one.
+  const text = typedChannels(raw)
+  const entries = text === '' ? [] : text.split(',')
+  const next = entries.includes(id) ? entries.filter((other) => other !== id) : [...entries, id]
   return `${CHANNEL_FILTER_PREFIX}${next.join(',')}`
 }
 

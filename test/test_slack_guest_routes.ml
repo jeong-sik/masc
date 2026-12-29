@@ -273,7 +273,22 @@ let another_admin_sees_and_ends_a_guest () =
             ]
         ])
       (slack_guests everybodys);
-    let of_the_keeper session = G.list routes (read (Some session)) ~query in
+    let listed state session =
+      let routes = { routes with G.path_state = (fun _ -> state) } in
+      G.list routes (read (Some session)) ~query
+    in
+    let of_the_keeper = listed (G.Path_open
+        { patch_id = "reviewed"; mention_list = true; asks = G.Asks []; reviewed = true }) in
+    let field response name = Yojson.Safe.Util.member name (Yojson.Safe.from_string response.R.body) in
+    let other_view = of_the_keeper other in
+    Alcotest.check json "another operator can navigate to the request patch"
+      (`String "reviewed") (field other_view "editor_patch_id");
+    Alcotest.check json "no invitation path details for another account"
+      `Null (field other_view "guest_path");
+    Alcotest.check json "no stale target when that path is not active"
+      `Null (field (listed (G.Path_off { patch_id = "reviewed" }) other) "editor_patch_id");
+    Alcotest.check json "owners navigate using their full guest path"
+      `Null (field (of_the_keeper t.admin_session) "editor_patch_id");
     let answers = [ of_the_keeper t.admin_session; of_the_keeper other; everybodys ] in
     List.iter
       (fun slack_id ->

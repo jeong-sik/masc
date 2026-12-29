@@ -50,6 +50,8 @@ export type SlackGuestPath =
   | { readonly state: 'unreadable'; readonly files: readonly RefusedPatchFile[] }
 
 export interface SlackGuests {
+  /** An operator's navigation target when another account manages invitations. */
+  readonly editorPatchId?: string
   readonly owner: SlackOwner
   /** Read by the owner alone. */
   readonly guestPath: SlackGuestPath | null
@@ -195,10 +197,13 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
   const owner = decodeOwner(raw.owner)
   const invitations = decodeInvitations(raw.invitations)
   if (!('teamId' in owner) && (raw.grants.length || invitations?.length !== 0)) throw new Error('Missing owner link')
-  // A different MASC account may learn that a registration exists, but
-  // nothing about its guests or routing. Ignore extra fields on that row.
+  // Only the operator's navigation target can accompany this state.
+  // Never decode the registering account's guest or approval data here.
   if (owner.state === 'another') {
-    return { owner, guestPath: null, formerGuests: [], formerGuestCount: 0, grants: [], invitations: [] }
+    const editorPatchId = raw.editor_patch_id === undefined ? undefined : nonEmptyString(raw.editor_patch_id)
+    if (editorPatchId === null) throw new Error('Invalid guest editor patch')
+    return { owner, guestPath: null, formerGuests: [], formerGuestCount: 0, grants: [], invitations: [],
+      ...(editorPatchId === undefined ? {} : { editorPatchId }) }
   }
   const seen = new Set<string>()
   const grants = raw.grants.map((row: unknown) => {

@@ -24,6 +24,11 @@ function parseSelection(raw: string): WriterFilter {
 // an empty selection. A draft can be inspected and corrected before save.
 const MENTIONS = ';slack_mention:'
 
+// Colons separate the two lists. Keep a malformed paste in its own
+// field while editing. Neither ':' nor '%' can pass ID validation.
+const draftField = (text: string) => text.replaceAll('%', '%25').replaceAll(':', '%3A')
+const fieldText = (text: string) => text.replaceAll('%3A', ':').replaceAll('%25', '%')
+
 export interface SlackMentionList {
   readonly channelFilter: string
   readonly members: string
@@ -32,25 +37,28 @@ export interface SlackMentionList {
 export function writerDraft(raw: string) {
   const [selection = '', ...parts] = raw.trim().split(MENTIONS)
   const filter = parseSelection(selection)
-  if (parts.length === 0) return { selection, filter, mentions: null, error: null }
-  const [ids = '', members = '', ...extra] = parts.join(MENTIONS).split(':')
-  const mentions = { channelFilter: CHANNEL_FILTER_PREFIX + ids, members }
+  if (parts.length === 0) return { selection, filter, mentions: null, error: null, invalidMembers: false }
+  const [ids = '', memberIds = '', ...extra] = parts.join(MENTIONS).split(':')
+  const members = fieldText(memberIds)
+  const mentions = { channelFilter: CHANNEL_FILTER_PREFIX + fieldText(ids), members }
   const users = members.split(',')
+  const invalidMembers = !users.every((id) => /^[UW][A-Z0-9]+$/.test(id)) || new Set(users).size !== users.length
   const error = parts.length > 1 || extra.length > 0
     ? 'Slack 멘션 허용 목록 형식을 확인하세요.'
     : filter.kind === 'unsupported' || (filter.kind === 'writer' && !filter.writers.includes('guest'))
       ? '작성자 조건에 손님을 포함하세요.'
       : parseChannelFilter(mentions.channelFilter).kind !== 'these'
         ? '멘션을 받을 Slack 채널을 한 개 이상 고르세요.'
-        : !users.every((id) => /^[UW][A-Z0-9]+$/.test(id)) || new Set(users).size !== users.length
+        : invalidMembers
           ? 'U 또는 W로 시작하는 Slack 멤버 ID를 중복 없이 입력하세요.'
           : null
-  return { selection, filter, mentions, error }
+  return { selection, filter, mentions, error, invalidMembers }
 }
 
 export function joinWriterFilter(selection: string, mentions: SlackMentionList | null): string {
   if (mentions === null) return selection
-  return selection + MENTIONS + mentions.channelFilter.slice(CHANNEL_FILTER_PREFIX.length) + ':' + mentions.members
+  const channels = mentions.channelFilter.slice(CHANNEL_FILTER_PREFIX.length)
+  return selection + MENTIONS + draftField(channels) + ':' + draftField(mentions.members)
 }
 
 export function parseWriterFilter(raw: string): WriterFilter {

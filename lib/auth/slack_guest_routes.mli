@@ -93,7 +93,9 @@ val withdraw :
     allows issue. The list includes the registration's code grants, including held
     revocations, and unused invitation references. [invitations] is [null] when
     the server could not read them. No Slack IDs or invitation data are
-    disclosed to another manager.
+    disclosed to another manager. Another administrator of an Operator
+    Keeper receives only the [editor_patch_id] of an open request path
+    for navigation. No guest path details are sent with it.
 
     The owner also reads [guest_path] ({!path_state}), where an open path says
     what waits for a person in [asks] ([null] for {!Asks_unread}) and whether

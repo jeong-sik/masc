@@ -21,7 +21,7 @@ let with_routes ?now_ms f =
       let routes =
         Server_login_http.slack_guest_routes ~base_path:t.F.base_path t.F.login_routes
           ~installation:(fun _ -> app "A1" "T0TEAM1") in
-      f t { routes with G.codes = Slack_guest_codes.create () }))
+      f t routes))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
@@ -514,7 +514,10 @@ let pending_withdrawal () =
     in
     let withdraw browser invitation_id = code (G.withdraw routes browser ~invitation_id ~query) in
     let engine_name = Result.get_ok (Authz_types.Engine_name.of_string operator_keeper) in
-    let redeem text = Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name text in
+    let redeem text =
+      Result.get_ok
+        (Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name text)
+    in
     let a, first = issue () and b, second = issue () in
     let check = Alcotest.(check int) in
     check "session" 401 (withdraw (request None) a);
@@ -533,6 +536,40 @@ let pending_withdrawal () =
     ignore (Result.get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_user_id link));
     check "suspended" 403 (withdraw (request owner) c);
     Alcotest.(check (list string)) "hidden on suspension" [] (pending ()))
+;;
+
+(* A damaged file of codes stops invitations alone. The owner still sees the
+   guests and takes one off, and is not shown an empty list of invitations. *)
+let unreadable_codes_leave_the_guests_in_reach () =
+  with_routes (fun t routes ->
+    let open Yojson.Safe.Util in
+    ignore (registered t);
+    let owner = Some t.admin_session and query = [ "keeper", operator_keeper ] in
+    let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string "T0TEAM1") in
+    let slack_user_id = Result.get_ok (Authz_types.Slack_user_id.of_string "U0GUEST") in
+    let grant_id = let_in t ~keeper:operator_keeper ~owner:t.admin_user_id ~team_id ~slack_user_id "invited" in
+    let issue () = G.code routes (request owner) ~body:operator_body in
+    let body_of (answer : R.answer) = Yojson.Safe.from_string answer.R.body in
+    let invitation_id = body_of (issue ()) |> member "invitation_id" |> to_string in
+    ignore
+      (Result.get_ok
+         (Authz_local_operator.write_private_file ~base_path:t.F.base_path
+            ~filename:"slack-guest-codes.json" "{}"));
+    let listed () =
+      let answer = G.list routes (read owner) ~query in
+      Alcotest.(check int) "the list still answers" 200 (code answer);
+      body_of answer
+    in
+    Alcotest.check json "the invitations are not known" `Null (listed () |> member "invitations");
+    Alcotest.(check (list string)) "the guest is listed" [ grant_id ]
+      (listed () |> member "grants" |> to_list |> List.map (fun row -> member "grant_id" row |> to_string));
+    let refused = issue () in
+    Alcotest.(check int) "no code" 500 (code refused);
+    Alcotest.(check string) "why" "guest_invitation_not_saved" (body_of refused |> member "code" |> to_string);
+    Alcotest.(check int) "a withdrawal that did not happen is not confirmed" 500
+      (code (G.withdraw routes (request owner) ~invitation_id ~query));
+    Alcotest.(check int) "the guest is taken off" 204
+      (code (G.revoke routes (request owner) ~grant_id ~query)))
 ;;
 
 let method_name = function
@@ -573,7 +610,8 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
       (Some (Authz_types.User_id.to_string t.admin_user_id))
       (Option.map
          (fun (id, _) -> Authz_types.User_id.to_string id)
-         (Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name guest_code));
+         (Result.get_ok
+            (Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name guest_code)));
     List.iter
       (fun (label, cookie, body, status) ->
         Alcotest.(check int) label status (code (taken cookie body)))
@@ -624,6 +662,8 @@ let () =
       ; Alcotest.test_case "only the number before registration" `Quick before_registration_only_the_number_is_told
       ; Alcotest.test_case "name belongs to a single invitation" `Quick names_follow_only_the_current_invitation
       ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
+      ; Alcotest.test_case "unreadable codes leave the guests in reach" `Quick
+          unreadable_codes_leave_the_guests_in_reach
       ; Alcotest.test_case "code scope" `Quick a_person_who_may_change_the_keeper_takes_a_code
       ; Alcotest.test_case "no direct grant endpoint" `Quick the_route_table
       ] ]

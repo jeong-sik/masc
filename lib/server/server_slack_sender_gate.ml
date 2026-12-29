@@ -398,7 +398,9 @@ let not_let_in_to_string = function
    spent, whether or not the grant is then written, and the zone judges
    whether its taker may still change the Keeper. The Keeper's guest path is
    opened before the grant is written, only for an invitation issued under the current registration. [None] leaves the message to the decision.
-   The code itself is never logged. *)
+   That is so for a code whose end could not be saved, too: it lets nobody in
+   now, and the writer is told to check the invitation, not to ask for a new
+   one. The code itself is never logged. *)
 let guest_by_code
   : type paths.
     paths path
@@ -429,11 +431,19 @@ let guest_by_code
   let* engine_name = Result.to_option (Authz_types.Engine_name.of_string keeper_name) in
   let* team_id, slack_user_id = Access.account ~sender_team_id ~sender_user_id:user_id in
   let* author, owner_link =
-    Slack_guest_codes.redeem
-      Server_slack_guest_codes.store
-      ~now:(Ptime_clock.now ())
-      ~engine_name
-      (String.trim text)
+    match
+      Slack_guest_codes.redeem
+        (Slack_guest_codes.in_workspace ~base_path)
+        ~now:(Ptime_clock.now ())
+        ~engine_name
+        (String.trim text)
+    with
+    | Ok redeemed -> redeemed
+    | Error error ->
+      Log.Server.error
+        "Slack guest code not judged keeper=%s user=%s: %s"
+        keeper_name user_id (Slack_guest_codes.storage_error_to_string error);
+      None
   in
   (* A guest code from an older owner registration may no longer create
      the Keeper's guest path, even when the same person owns both. Check

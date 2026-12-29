@@ -181,6 +181,14 @@ let issue_refused status ~code text =
   R.json status [ error_member, `String text; code_member, `String code ]
 ;;
 
+(* Why can name a path of the server (issue #50018), so only its log says it. *)
+let codes_not_kept engine_name error =
+  Log.Auth.error
+    "the Slack guest codes of the Keeper %s: %s"
+    (Engine_name.to_string engine_name)
+    (Slack_guest_codes.storage_error_to_string error)
+;;
+
 let path_refused engine_name refusal =
   match refusal with
   | Not_the_granter -> refused R.Forbidden_403 (not_allowed engine_name)
@@ -356,6 +364,18 @@ let invitation_fields ({ id; issued_at } : Slack_guest_codes.invitation) =
   ; expires_at_ms_member, `Int (issued_ms + lifetime_ms) ]
 ;;
 
+(* [null] when the codes cannot be read: the owner still sees and removes the
+   guests, and no list says that there are no invitations. *)
+let pending_invitations t engine_name ~owner_link ~author =
+  match
+    Slack_guest_codes.pending t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
+  with
+  | Ok pending -> `List (List.map (fun invitation -> `Assoc (invitation_fields invitation)) pending)
+  | Error error ->
+    codes_not_kept engine_name error;
+    `Null
+;;
+
 let list t request ~query =
   match
     acting_on t request ~parse:(fun () ->
@@ -366,7 +386,7 @@ let list t request ~query =
     let former current = former_guests state engine ~current in
     (* Only the count: no Slack ID goes to a manager who is not the owner. *)
     let counted guests = [ former_guest_count_member, `Int (List.length guests) ] in
-    let inactive name more = `Assoc [ state_member, `String name ], [], [], more in
+    let inactive name more = `Assoc [ state_member, `String name ], [], `List [], more in
     let owner, grants, invitations, more =
       match ownership state session.Bs.user_id engine with
       | Unregistered -> inactive "unregistered" (counted (former None))
@@ -380,15 +400,13 @@ let list t request ~query =
                  ; team_member, `String (Slack_team_id.to_string link.team_id)
                  ; slack_user_member, `String (Slack_user_id.to_string link.slack_user_id) ]
         , List.map (listed t engine status) (Authz_slack_guest.guests state ~engine_name:engine)
-        , Slack_guest_codes.pending t.codes ~now:(t.login.R.now ()) ~owner_link:id
-            ~author:session.Bs.user_id ~engine_name:engine
-          |> List.map (fun invitation -> `Assoc (invitation_fields invitation))
+        , pending_invitations t engine ~owner_link:id ~author:session.Bs.user_id
         , counted former
           @ [ former_guests_member, `List (List.map former_guest_fields former)
             ; guest_path_member, path_state_fields (t.path_state engine) ] )
     in
     R.json R.Ok_200
-      ([ "owner", owner; grants_member, `List grants; invitations_member, `List invitations ]
+      ([ "owner", owner; grants_member, `List grants; invitations_member, invitations ]
        @ more)
 ;;
 
@@ -431,9 +449,14 @@ let code t request ~body =
     then Error (changed ())
     else
       Slack_guest_codes.issue t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
-      |> Result.map_error (fun _ ->
-        issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
-          "could not allocate a Slack invitation reference")
+      |> Result.map_error (function
+        | Slack_guest_codes.Reference_refused (_ : Authz_id.error) ->
+          issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
+            "could not allocate a Slack invitation reference"
+        | Slack_guest_codes.Storage error ->
+          codes_not_kept engine_name error;
+          issue_refused R.Internal_error_500 ~code:"guest_invitation_not_saved"
+            "the invitation was not saved; the server log says why")
   in
   match issue () with
   | Error answer -> answer
@@ -451,9 +474,14 @@ let withdraw t request ~invitation_id ~query =
   match as_owner t request ~parse with
   | Error answer -> answer
   | Ok (author, owner_link, engine_name, id) ->
-    if Slack_guest_codes.withdraw t.codes ~now:(t.login.R.now ()) ~author ~owner_link ~engine_name id
-    then R.no_content
-    else refused R.Not_found_404 "the Slack invitation is no longer available"
+    (match
+       Slack_guest_codes.withdraw t.codes ~now:(t.login.R.now ()) ~author ~owner_link ~engine_name id
+     with
+     | Ok true -> R.no_content
+     | Ok false -> refused R.Not_found_404 "the Slack invitation is no longer available"
+     | Error error ->
+       codes_not_kept engine_name error;
+       refused R.Internal_error_500 "the withdrawal was not saved; the server log says why")
 ;;
 
 (* ---- the revocation ---- *)

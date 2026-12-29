@@ -58,7 +58,7 @@ const account = ({ teamId, slackUserId }: { readonly teamId: string; readonly sl
 function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean {
   const ref = code?.invitation
   return guests.owner.state === 'active' && !!ref && ref.expiresAtMs > Date.now()
-    && guests.invitations.some(invitation => invitation.invitationId === ref.invitationId
+    && !!guests.invitations?.some(invitation => invitation.invitationId === ref.invitationId
       && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
@@ -106,7 +106,7 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
       setConfirming(current => {
         if (!current) return null
         const present = current.kind === 'withdraw'
-          ? res.value.invitations.some(i => i.invitationId === current.id)
+          ? !!res.value.invitations?.some(i => i.invitationId === current.id)
           : [...res.value.grants, ...res.value.formerGuests].some(g => g.grantId === current.id)
         return present ? current : null
       })
@@ -151,15 +151,16 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
   // deadline, including all deadlines crossed while this tab was suspended.
   useEffect(() => {
     if (!guests) return
-    const next = guests.invitations.reduce((at, item) => Math.min(at, item.expiresAtMs), code?.expiresAtMs ?? Infinity)
+    const pending = guests.invitations ?? []
+    const next = pending.reduce((at, item) => Math.min(at, item.expiresAtMs), code?.expiresAtMs ?? Infinity)
     if (!Number.isFinite(next)) return
     const timer = setTimeout(() => {
       const now = Math.max(next, Date.now())
       setCode(current => current && current.expiresAtMs > now ? current : null)
       setConfirming(current => current?.kind === 'withdraw'
-        && guests.invitations.some(i => i.invitationId === current.id && i.expiresAtMs <= now) ? null : current)
+        && pending.some(i => i.invitationId === current.id && i.expiresAtMs <= now) ? null : current)
       setRead(current => {
-        if (current.kind !== 'loaded') return current
+        if (current.kind !== 'loaded' || !current.guests.invitations) return current
         const invitations = current.guests.invitations.filter(i => i.expiresAtMs > now)
         return { kind: 'loaded', guests: { ...current.guests, invitations } }
       })
@@ -212,7 +213,7 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
       setCode(res.value)
       const invitation = res.value.invitation
       setRead(current => {
-        if (current.kind !== 'loaded') return current
+        if (current.kind !== 'loaded' || !current.guests.invitations) return current
         const older = current.guests.invitations.filter(i => i.invitationId !== invitation.invitationId)
         return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
       })
@@ -367,7 +368,7 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
 
   // The bot card above says the first step. People left from an earlier bot still show, to be removed.
   if (noBot && (read.kind === 'loading'
-    || (guests !== null && guests.owner.state === 'unregistered' && guests.formerGuestCount === 0 && guests.invitations.length === 0))) return null
+    || (guests !== null && guests.owner.state === 'unregistered' && guests.formerGuestCount === 0 && guests.invitations?.length === 0))) return null
 
   const status = guests ? slackGuestStatus(guests) : null
   const path = guests?.guestPath?.state
@@ -471,7 +472,10 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
         <h4>${words.formerGuests} (${guests.formerGuests.length})</h4>
         <ul className="ap-acct-list">${guests.formerGuests.map(formerRow)}</ul>
       `}
-      ${guests && guests.invitations.length > 0 && html`
+      ${guests && guests.invitations === null && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-invitations-unread">${words.invitationsUnread}</div>
+      `}
+      ${guests?.invitations && guests.invitations.length > 0 && html`
         <details className="ap-advanced">
           <summary>${words.invitations} (${guests.invitations.length})</summary>
           <ul className="ap-acct-list">${guests.invitations.map(invitationRow)}</ul>

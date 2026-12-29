@@ -82,7 +82,30 @@ export function readDesignArea(png, label, clip, dots) {
   return pixels
 }
 
-export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor }) {
+export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor, probe }) {
+  await page.addInitScript(()=>{
+    if(window!==top)return
+    window.trace=[]
+    window.addEventListener('load',e=>{
+      const node=e.target
+      if(!node?.matches?.('.db-near-window > iframe'))return
+      const doc=node.contentDocument,view=node.contentWindow
+      function log(kind){window.trace.push([Math.round(performance.now()),kind,node.parentElement?.style.top,view.scrollY,
+        doc.querySelector('footer')?.hasAttribute('data-db-away')])}
+      log('load')
+      view.addEventListener('scroll',()=>log('scroll'))
+      const move=view.scrollTo.bind(view)
+      view.scrollTo=(...args)=>{move(...args);log('set '+args[0]?.top)}
+    },true)
+    window.framesHere=()=>[...document.querySelectorAll('.db-near-window > iframe')].map(node=>{
+      const doc=node.contentDocument,view=node.contentWindow
+      const {top,bottom}=node.parentElement.getBoundingClientRect()
+      const nav=doc?.querySelector('nav'),footer=doc?.querySelector('footer')
+      return {pos:node.parentElement.style.top,top,bottom,row:view.scrollY,offset:doc?.documentElement?.scrollTop,
+        letter:nav?.getBoundingClientRect().top,away:footer?.hasAttribute('data-db-away'),win:view.innerHeight,
+        overflow:view.getComputedStyle(doc.documentElement).overflow}
+    })
+  })
   const label = `${size}-${journey}`
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
   const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
@@ -120,6 +143,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   const stage = board.locator('.db-stage')
   const drawn = board.locator('figure[data-draft="1"] img.db-page')
   await drawn.evaluate(image => image.decode())
+  if(probe.mode==='original')await page.addStyleTag({content:'.db-stage{scrollbar-gutter:stable;overflow-y:auto}.db-stage[data-zoomed]{overflow:auto}'})
   // The blank page in mobile WebKit still fits a wide desktop viewport.
   // Read the ratio only after the dashboard has applied its viewport meta.
   const dots = await page.evaluate(() => window.devicePixelRatio)
@@ -254,11 +278,22 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       await stage.evaluate((node, share) => { node.scrollTop = share * (node.scrollHeight - node.clientHeight) }, share)
       await settled()
       await covered()
+      if(share===.36&&probe.mode==='reset'){
+        await page.evaluate(()=>{
+          const node=[...document.querySelectorAll('.db-near-window > iframe')].find(node=>node.contentWindow.scrollY>0)
+          if(!node)throw Error('no later window')
+          node.contentWindow.scrollTo({top:0,behavior:'instant'})
+        })
+        await settled()
+      }
+      const before=await page.evaluate(()=>({trace:window.trace.splice(0),frames:window.framesHere()}))
       const view = await stage.boundingBox()
       const fields = apart(await pictured(view.x, view.y, view.width, view.height), 40 * dots)
       const most = fields.at(-1), nearly = fields[Math.floor(fields.length * 0.95)]
       console.info(label, `${Math.round((await middle()).scale * 100)}%, ${Math.round(share * 100)}% down: the colours of ${fields.length} fields are at most ${most} apart, and 95% of them ${nearly}`)
       const aligned = nearly < 8 && most < 48
+      const after=await page.evaluate(()=>({trace:window.trace.splice(0),frames:window.framesHere()}))
+      if(share===.36||!aligned) console.info('NEAR_FRAME '+JSON.stringify({...probe,share,scale:(await middle()).scale,aligned,nearly,most,before,after}))
       // Pair the failure screenshot with its picture at the same scroll offset.
       if (!aligned) await pictureOnly(() => capture(page, label + '-picture'))
       assert(aligned, 'The page must lie on its picture')

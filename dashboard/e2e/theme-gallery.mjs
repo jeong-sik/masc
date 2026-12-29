@@ -151,7 +151,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, example, probe } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -207,7 +207,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
     if (journey === 'patchbay-comparison') return await checkPatchbayComparison({ page, example, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
-    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
+    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor, probe })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
@@ -443,6 +443,16 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey==='design-near-twice'){
+      for(let pair=0;pair<5;pair++){
+        for(const mode of pair===4?["reset"]:pair%2===0?["current","original"]:["original","current"]){
+          console.info('NEAR_RUN '+JSON.stringify({pair,mode}))
+          try{await scenario(origin,false,journey,{probe:{pair,mode}})}
+          catch(e){recordFailure(journey,JSON.stringify({pair,mode}),e)}
+        }
+      }
+    }
+    continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example

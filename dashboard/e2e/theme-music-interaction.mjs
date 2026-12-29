@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
-import { observeGesture } from './studio-gesture.mjs'
+import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
 function project(title = 'Track scroll') {
@@ -253,6 +253,8 @@ export async function checkInteraction(page, app, directory, fonts) {
     const note = notes.nth(index)
     const id = await note.getAttribute('data-note-id')
     const result = await sample(app, () => note.click())
+    assert(await paper.evaluate(node => document.activeElement === node),
+      'After selecting a note from the open composition panel, the keyboard must edit the score')
     assert.equal(await paper.locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
     assert.equal(result.harmony, result.scope)
     assert.equal(await panel.locator('[data-compose=next]').textContent(), (index < 2 ? '2' : '3') + '마디 첫 음')
@@ -261,6 +263,8 @@ export async function checkInteraction(page, app, directory, fonts) {
     compose.push(result)
   }
   console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
+  const focus = await paper.or(summary).evaluateAll(focusTransfers)
+  console.info('MUSIC_FOCUS', JSON.stringify(focus))
   for (const row of compose) {
     assert.deepEqual(row.composer, { elements: 0, labels: 0 })
     assert.deepEqual([row.source, row.paper, row.lanes], [0, 0, 0])

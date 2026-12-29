@@ -1,3 +1,20 @@
+// Switch between real controls on the fully populated page. The measured
+// cost of focus() is diagnostic. Losing keyboard access is a test failure.
+export async function focusTransfers([first, second]) {
+  const pair = document.activeElement === first ? [second, first] : [first, second]
+  const durations = []
+  for (let cycle = 0; cycle < 3; cycle++) {
+    for (const target of pair) {
+      await new Promise(requestAnimationFrame)
+      const start = performance.now()
+      target.focus({ preventScroll: true })
+      durations.push(performance.now() - start)
+      if (document.activeElement !== target) throw new Error('The studio lost keyboard focus')
+    }
+  }
+  return durations
+}
+
 // Measure on the page clock. Propagation is synchronous work between the
 // capture and bubble listeners. rAF samples include the rendering schedule
 // and are not a measurement of when the display presented the pixels.

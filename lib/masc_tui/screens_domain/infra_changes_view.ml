@@ -513,7 +513,11 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                              | PASSING, (MERGEABLE | MERGE_UNKNOWN) -> (
                                  match pr.review with
                                  | CHANGES_REQUESTED -> Theme.Status_attention
-                                 | APPROVED -> Theme.Status_ok
+                                 | APPROVED when pr.head_approved = Some true
+                                                 && pr.head_review = REVIEWED_ON_HEAD
+                                                 && pr.mergeable = MERGEABLE && not pr.draft ->
+                                   Theme.Status_ok
+                                 | APPROVED -> Theme.Status_attention
                                  | WAITING | REVIEW_NONE -> Theme.Status_active)
                              | CHECKS_NONE, (MERGEABLE | MERGE_UNKNOWN) -> (
                                  match pr.review with
@@ -526,7 +530,11 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                              | NOT_REVIEWED_ON_HEAD -> " !head-rev"
                              | REVIEWED_ON_HEAD | REVIEW_HISTORY_INCOMPLETE
                              | HEAD_REVIEW_UNKNOWN ->
-                                 ""
+                               (match pr.review, pr.head_approved with
+                                | APPROVED, Some false -> " !head-approval"
+                                | APPROVED, None -> " ?head-approval"
+                                | APPROVED, Some true
+                                | (WAITING | CHANGES_REQUESTED | REVIEW_NONE), _ -> "")
                            in
                            if not (Model.is_zoomed_active model) then begin
                              (* Split view: default-collapse Open PRs to a crisp 1-line summary

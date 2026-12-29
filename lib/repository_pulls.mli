@@ -98,6 +98,11 @@ type pull_request =
       (** The head commit's object id ([headRefOid]); [None] when the answer
           carried none. *)
   ; reviews : latest_reviews
+  ; opened_by : actor
+      (** GitHub's PR account, separate from the displayed commit author. *)
+  ; writer_verdicts : latest_reviews
+      (** GitHub's latestOpinionatedReviews, restricted to writers. A later
+          comment by the same account leaves its verdict in this connection. *)
   }
 
 type head_review =
@@ -238,6 +243,11 @@ val head_review_of : pull_request -> head_review
     review's commit and the head's object id are compared: who wrote the
     review, what it said and the pull request's comments do not count, and
     a review of an older commit does not either. *)
+
+val head_approved : pull_request -> bool option
+(** Whether the complete review evidence contains a current approval from
+    another GitHub account with write access. [None] means the evidence is
+    incomplete. The branch-wide decision remains a separate condition. *)
 
 val check_state_to_string : check_state -> string
 (** [passing] | [failing] | [running] | [none]. *)

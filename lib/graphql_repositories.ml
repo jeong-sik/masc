@@ -160,6 +160,11 @@ let pull_request_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (v : pull_request_view) ->
             Repository_pulls.head_review_of v.prq_pull)
+      ; Schema.field "headApproved"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : pull_request_view) ->
+            Repository_pulls.head_approved v.prq_pull)
       ]
 
 (* Why GitHub gave no pull request list for a repository. *)

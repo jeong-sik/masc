@@ -82,6 +82,11 @@ function pullColumns(slug: string | null): readonly DataTableColumn<RepoPull>[] 
         <${StateWord} fact=${REVIEW_LABEL[pull.review]} />
         ${pull.headReview === 'not_reviewed_on_head' && (pull.review === 'approved' || pull.review === 'changes_requested')
           && html`<div className="rp-fact-sub rp-nowrap">최신 커밋은 리뷰 전</div>`}
+        ${pull.review === 'approved' && pull.headReview !== 'not_reviewed_on_head' && html`
+          <div className="rp-fact-sub rp-nowrap">
+            ${pull.headApproved === true ? '최신 커밋 승인' : pull.headApproved === false ? '최신 커밋 승인 대기' : '최신 커밋 승인 미확인'}
+          </div>
+        `}
       `,
     },
     {

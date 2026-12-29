@@ -17,17 +17,16 @@
          reviewed on head, and the review
            decision still waits for an
            approval                           Needs Awaiting_approval
+         approved PR with no head approval    Needs Awaiting_approval
+         approval evidence incomplete         Not_listed Head_review_unknown
          reviewed on head, otherwise          Not_listed Reviewed_on_head
          head or review list not read         Not_listed Head_review_unknown
     v}
 
-    {!Repository_pulls.head_review_of} counts a review of any verdict, so a
-    comment, a dismissed approval or a line written by the author puts a pull
-    request in "reviewed on head". The RFC table stops there. This module
-    adds [Awaiting_approval]: when the review decision is still
-    [Review_waiting] (GitHub requires an approval and has none), a reviewed
-    head stays among the pull requests that need work. Without it a head with
-    only comments would drop out of them.
+    {!Repository_pulls.head_review_of} counts any review. On a PR GitHub
+    reports approved, {!Repository_pulls.head_approved} separately checks
+    whether a writer other than the PR author approved the current head.
+    Branches without a review decision keep the review-activity rule.
 
     The RFC names three head-review values. {!Repository_pulls.head_review}
     has a fourth, [Head_review_unknown], for a pull request whose answer

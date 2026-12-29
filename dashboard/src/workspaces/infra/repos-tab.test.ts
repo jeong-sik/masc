@@ -52,6 +52,7 @@ const pull = (number: number, over: Record<string, unknown> = {}) => ({
   keeper: null,
   title: `pull ${number}`,
   headReview: 'NOT_REVIEWED_ON_HEAD',
+  headApproved: false,
   ...over,
 })
 
@@ -478,6 +479,29 @@ describe('settings: Git repositories', () => {
     expect(facts).toContain('로컬 클론 없음')
     expect(facts).toContain('No Git repository at this workspace root')
     expect(pullNumbers()).toEqual(['#13', '#12', '#11'])
+  })
+
+  it('requires a verified current approval for the ready badge and its filter', async () => {
+    const approved = (id: number, headApproved: boolean | null) =>
+      pull(id, { review: 'APPROVED', headReview: 'REVIEWED_ON_HEAD', headApproved })
+    stubServer((url, method) => isPullsQuery(url, method)
+      ? jsonResponse(pullsEnvelope({
+          ...PULLS_DATA,
+          repositories: [{
+            repositoryId: 'alpha', slug: 'acme/alpha',
+            pulls: { __typename: 'PullsRead', observedAt: NOW_SEC, undecodable: 0,
+              pulls: [approved(11, false), approved(12, true), approved(13, null)] },
+          }],
+        }))
+      : undefined)
+    mount()
+    await settled()
+    expect(container.textContent).toContain('최신 커밋 승인 대기')
+    expect(container.textContent).toContain('최신 커밋 승인 미확인')
+    const ready = buttonNamed('병합 준비 1')
+    expect(ready).toBeDefined()
+    ready!.click()
+    await vi.waitFor(() => expect(pullNumbers()).toEqual(['#12']))
   })
 
   it('narrows the pull request table with a count chip and releases it on a second press', async () => {

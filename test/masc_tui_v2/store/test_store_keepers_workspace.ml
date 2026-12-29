@@ -809,6 +809,7 @@ let suites =
                   keeper = None;
                   title = Some (Printf.sprintf "PR %d" n);
                   head_review = REVIEWED_ON_HEAD;
+                  head_approved = None;
                 }
               in
               let mk_pulls_snap prs : Wire_infra.repository_pulls_snapshot =

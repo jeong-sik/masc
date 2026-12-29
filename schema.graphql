@@ -6667,6 +6667,7 @@ type PullRequest {
   keeper: String
   title: String
   headReview: PullHeadReview!
+  headApproved: Boolean
 }
 
 enum PullReviewState {

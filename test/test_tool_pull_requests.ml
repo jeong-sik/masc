@@ -20,6 +20,8 @@ let last_review ~commit login : R.latest_review =
 
 let reviews_of ?(truncated = false) reviews = R.Reviews_read { reviews; truncated }
 let no_reviews = reviews_of []
+let approval = reviews_of
+    [ { R.reviewer = R.Actor_user "someone"; verdict = R.Verdict_approved; commit_oid = Some "head-1" } ]
 let on_head = reviews_of [ last_review ~commit:(Some "head-1") "someone" ]
 let on_older_commit = reviews_of [ last_review ~commit:(Some "head-0") "someone" ]
 let cut_without_head = reviews_of ~truncated:true [ last_review ~commit:(Some "head-0") "someone" ]
@@ -41,6 +43,7 @@ let pull
       ?(mergeable = R.Mergeable)
       ?(head_oid = Some "head-1")
       ?(reviews = no_reviews)
+      ?(writer_verdicts = no_reviews)
       ?(author = None)
       ?(title = Some "title")
       number
@@ -56,6 +59,8 @@ let pull
   ; title
   ; head_oid
   ; reviews
+  ; opened_by = R.Actor_user "author"
+  ; writer_verdicts
   }
 ;;
 
@@ -165,8 +170,14 @@ let placement_cases =
   ; ( "a dismissed review on the head while GitHub waits for an approval"
     , pull ~review:R.Review_waiting ~reviews:dismissed_on_head 16
     , "awaiting_approval" )
-  ; ( "an approved decision closes a reviewed head"
+  ; ( "a comment cannot move the branch approval"
     , pull ~review:R.Review_approved ~reviews:on_head 17
+    , "awaiting_approval" )
+  ; ( "an unread verdict list leaves approval unknown"
+    , pull ~review:R.Review_approved ~reviews:on_head ~writer_verdicts:R.Reviews_not_read 24
+    , "head_review_unknown" )
+  ; ( "a current approval closes a reviewed head"
+    , pull ~review:R.Review_approved ~reviews:on_head ~writer_verdicts:approval 25
     , "reviewed_on_head" )
   ; ( "waiting with no review on the head"
     , pull ~review:R.Review_waiting ~reviews:no_reviews 18
@@ -471,7 +482,7 @@ let test_limit_cuts_after_the_order () =
 let test_a_head_with_only_comments_stays_in_the_default_rows () =
   let pulls =
     [ pull ~review:R.Review_waiting ~reviews:on_head 1
-    ; pull ~review:R.Review_approved ~reviews:on_head 2
+    ; pull ~review:R.Review_approved ~reviews:on_head ~writer_verdicts:approval 2
     ; pull ~review:R.Review_none ~reviews:on_head 3
     ; pull ~review:R.Review_waiting ~reviews:no_reviews 4
     ]
@@ -490,6 +501,7 @@ let test_a_head_with_only_comments_stays_in_the_default_rows () =
    | [ _; waiting ] ->
      check_string "placement" "awaiting_approval" (to_string (member "placement" waiting));
      check_string "review" "waiting" (to_string (member "review" waiting));
+     check_bool "no current approval" false (Yojson.Safe.Util.to_bool (member "head_approved" waiting));
      check_string "head_review" "reviewed_on_head" (to_string (member "head_review" waiting))
    | other -> Alcotest.failf "expected two rows, got %d" (List.length other))
 ;;

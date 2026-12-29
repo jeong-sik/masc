@@ -17,6 +17,7 @@ export interface RepoPull {
   readonly review: PullReview
   readonly mergeable: PullMergeable
   readonly headReview: PullHeadReview
+  readonly headApproved: boolean | null
   readonly author: string | null
   readonly keeper: string | null
   readonly title: string | null
@@ -143,15 +144,13 @@ export interface PullSummary {
   readonly ready: number
 }
 
-/** Nothing left to do before a merge: not a draft, checks passing, mergeable,
- *  and approved on the commit that would merge. An approval of an earlier
- *  commit, or a review history that could not be read whole, is not that:
- *  the row says "최신 커밋은 리뷰 전" and the count must not say otherwise. */
+/** The branch decision, review activity and a current writer approval are separate facts. */
 function isReadyToMerge(pull: RepoPull): boolean {
   return !pull.draft
     && pull.checks === 'passing'
     && pull.review === 'approved'
     && pull.headReview === 'reviewed_on_head'
+    && pull.headApproved === true
     && pull.mergeable === 'mergeable'
 }
 

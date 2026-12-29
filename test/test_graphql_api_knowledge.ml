@@ -473,17 +473,19 @@ let test_repository_pulls_rows () =
     ; title = None
     ; head_oid = Some "head"
     ; reviews
+    ; opened_by = Pulls.Actor_user "author"
+    ; writer_verdicts = reviews
     }
   in
   let review verdict commit_oid : Pulls.latest_review =
-    { reviewer = Pulls.Actor_absent; verdict; commit_oid = Some commit_oid }
+    { reviewer = Pulls.Actor_user "reviewer"; verdict; commit_oid = Some commit_oid }
   in
   let read ~truncated reviews = Pulls.Reviews_read { reviews; truncated } in
   let pulls =
     [ pull ~number:1 ~author:(Some "edgar") ~mergeable:Pulls.Mergeable
         ~reviews:
           (read ~truncated:false
-             [ review (Pulls.Verdict_unrecognized "SOMETHING_NEW") "head" ])
+             [ review Pulls.Verdict_approved "head" ])
     ; pull ~number:2 ~author:(Some "Edgar") ~mergeable:Pulls.Conflicting
         ~reviews:(read ~truncated:false [ review Pulls.Verdict_approved "old" ])
     ; pull ~number:3 ~author:None ~mergeable:Pulls.Mergeable_unknown
@@ -507,7 +509,7 @@ let test_repository_pulls_rows () =
       };
     exec_ok ~config
       "{ repositoryPulls { repositories { pulls { ... on PullsRead { pulls { \
-       number keeper mergeable headReview } } } } } }"
+       number keeper mergeable headReview headApproved } } } } } }"
     |> member "data" |> member "repositoryPulls" |> member "repositories"
     |> index 0 |> member "pulls" |> member "pulls" |> to_list
   in
@@ -533,6 +535,9 @@ let test_repository_pulls_rows () =
         ; "UNKNOWN"
         ]
         (List.map (text "headReview") listed);
+      Alcotest.(check (list (option bool))) "approval on this commit, older, partial and unread"
+        [Some true; Some false; None; None]
+        (List.map (fun row -> row |> member "headApproved" |> to_bool_option) listed);
       Alcotest.(check (list (option string)))
         "no author is a Keeper while the Keeper list is unread"
         [ None; None; None; None ]

@@ -6,8 +6,15 @@
     keeper repeats both. This module reads back the durable tool-call log and
     groups it into turns so the prompt can state it. *)
 
+type delegation =
+  | No_receipt
+  | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
+
 type outcome =
   | Ok_call
+  | Delegate_call of delegation
+      (** A successful invocation says nothing about completion of the
+          delegated work. Only a validated receipt supplies a lookup key. *)
   | Posted_call of
       { post : Keeper_surface_post.posted
       ; recorded_at : string option

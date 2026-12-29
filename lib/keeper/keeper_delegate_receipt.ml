@@ -49,3 +49,24 @@ let of_result ~input ~output =
     ; admission
     }
 ;;
+
+let of_ledger row =
+  let open Option.Syntax in
+  let* fields = object_fields row in
+  let* kind = Keeper_tool_call_row.record_kind_field row |> Result.to_option in
+  let* tool = Safe_ops.json_string_opt "tool" row in
+  if kind <> Keeper_tool_call_row.Tool_call
+     || not (String.equal tool (Keeper_tool_name.to_string Keeper_delegate))
+     || Tool_result.recorded_call_outcome row <> Tool_result.Recorded_succeeded
+     || List.mem_assoc "truncated_to" fields
+  then None
+  else
+    let* output = Safe_ops.json_string_opt "output" row in
+    (* A bounded string preview is never a request. The receipt must then
+       identify its target itself. A retained request must agree with it. *)
+    let input = match List.assoc_opt "input" fields with
+      | Some (`String _) -> None
+      | other -> other
+    in
+    of_result ~input ~output
+;;

@@ -456,6 +456,14 @@ let keeper_world_own_recent_actions_turn_post_row =
   "keeper.world.own_recent_actions.turn_post_row"
 ;;
 
+let keeper_world_own_recent_actions_turn_delegate_row =
+  "keeper.world.own_recent_actions.turn_delegate_row"
+;;
+
+let keeper_world_own_recent_actions_turn_delegate_unconfirmed_row =
+  "keeper.world.own_recent_actions.turn_delegate_unconfirmed_row"
+;;
+
 let keeper_world_own_recent_actions_turn_rejected_row =
   "keeper.world.own_recent_actions.turn_rejected_row"
 ;;

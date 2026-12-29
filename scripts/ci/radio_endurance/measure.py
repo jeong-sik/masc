@@ -19,6 +19,12 @@ from test_radio_web import MultiChannelWebReceiverTests
 import studio_hls
 out = Path(sys.argv[1])
 duration = 300
+full=os.environ.get("PROFILE")=="radio-full"
+width=1920 if full else 1280
+preset='full-hd' if full else 'hd'
+layout='stereo' if full else 'mono'
+def pcm_hash(file):
+    return subprocess.check_output(["ffmpeg","-v","error","-xerror","-nostdin","-threads","1","-i",str(file),"-map","0:a:0","-c:a","pcm_s16le","-f","hash","-hash","sha256","pipe:1"],text=True).strip()
 def save(name,data):
     (out/name).write_text(json.dumps(data,indent=2,allow_nan=False)+"\n")
 def audio(file,hz):
@@ -37,7 +43,7 @@ async def serve(station,client,children):
     pins=[await asyncio.to_thread(audio,f,hz) for f,hz in zip(files,(1000,2000))]
     profile=station.data_dir/"studio-output.toml"
     def write(secondary):
-        raw=f'[channels.main]\nprofile="hd"\napproved_sha256=["{pins[0]}"]\n'
+        raw=f'[channels.main]\nprofile="{preset}"\naudio="{layout}"\napproved_sha256=["{pins[0]}"]\n'
         if secondary: raw+=f'[channels.cinema]\nprofile="studio"\napproved_sha256=["{pins[1]}"]\n'
         fresh=station.data_dir/"next.toml"
         fresh.write_text(raw)
@@ -101,7 +107,7 @@ async def serve(station,client,children):
             latency=1000*(time.monotonic()-started)
             assert row["output"]["playlists"]==mainlinks
             tv,radio=await asyncio.gather(*(playlist(mainlinks[key]) for key in ("tv","radio")))
-            child,folder=processes[1280]
+            child,folder=processes[width]
             assets=[p for p in folder.iterdir() if p.suffix==".m4s"]
             sizes=[]
             for a in assets:
@@ -163,8 +169,13 @@ async def serve(station,client,children):
         node.stdin.write(b"finish\n")
         await node.stdin.drain()
         assert await asyncio.wait_for(node.wait(),22)==0
+        hashes={name:pcm_hash(out/"recording"/name) for name in ("tv.mp4","radio.m4a")}
+        print("Decoded 48 kHz PCM",hashes,flush=True)
+        assert len(set(hashes.values()))==1
+        assert any(k.get("channels")== (2 if full else 1) for k in report["tv"]["streams"])
+        assert any(k.get("width")==width for k in report["tv"]["streams"])
         assert await missing(mainlinks["tv"]) and await missing(mainlinks["radio"])
-        summary={"source":os.environ["SOURCE"],"capture_s":duration,"failures_injected":experiment,
+        summary={"source":os.environ["SOURCE"],"format":preset,"layout":layout,"pcm_hashes":hashes,"capture_s":duration,"failures_injected":experiment,
             "readings":len(rows), "first":rows[0],"last":rows[-1],
             "sampled":{k:stats([r[k] for r in rows if r[k] is not None]) for k in ("status_ms","ack_ms","rss_kib","files","bytes")},
             "removed":not any(folder.exists() for child,folder in processes.values())}

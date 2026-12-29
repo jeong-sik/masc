@@ -22,6 +22,7 @@ on:
           - radio-cuts
           - radio-srt
           - radio-endurance
+          - radio-full
           - radio-paths
           - radio-audio
 
@@ -163,12 +164,13 @@ jobs:
           if-no-files-found: error
 
   radio-endurance:
-    if: inputs.target == 'radio-endurance'
+    if: inputs.target == 'radio-endurance' || inputs.target == 'radio-full'
     name: Five minute dual studio and failure rehearsal
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     env:
       SOURCE: ${{ inputs.candidate_sha }}
+      PROFILE: ${{ inputs.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

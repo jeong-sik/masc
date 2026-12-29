@@ -116,9 +116,10 @@ export function scoreSurface(host, actions) {
     const place = atTick(page, playhead)
     drawing.head.style.display = place ? '' : 'none'
     if (!place) return
-    const { bar, row } = place, x = xAt(bar, playhead)
-    drawing.head.setAttribute('transform', 'translate(' + x + ' ' + row.top + ')')
-    drawing.head.setAttribute('y2', row.bottom - row.top)
+    const { bar, row } = place, height = String(row.bottom - row.top)
+    // The line has a layer of its own, so the score under it is not painted again.
+    drawing.head.style.transform = 'translate(' + xAt(bar, playhead) + 'px,' + row.top + 'px)'
+    if (drawing.head.getAttribute('y2') !== height) drawing.head.setAttribute('y2', height)
   }
   // The staff or the string that the picked note is on, in any system.
   function lineOf(note) {
@@ -218,10 +219,10 @@ export function scoreSurface(host, actions) {
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
           : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter나 화살표로 입력합니다. 마디는 드래그로 고릅니다.')
-      const seen = look()
-      if (changed && (seen.top || seen.left)) host.scrollTop = host.scrollLeft = seen.top = seen.left = 0
     }
     if (drag && (rebuild || next.busy)) cancel()
+    const seen = look(), away = changed && (seen.top || seen.left)
+    if (away) seen.top = seen.left = 0
     state = next
     playhead = state.tick
     const selected = lead() ?? state.entry
@@ -238,6 +239,7 @@ export function scoreSurface(host, actions) {
         const paper = document.createDocumentFragment()
         drawing = paintScore(paper, page, state)
         host.replaceChildren(paper)
+        if (away) host.scrollTop = host.scrollLeft = 0
       }
     } else {
       drawing.pick(state.picked)

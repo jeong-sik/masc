@@ -87,6 +87,8 @@ export const pitchName = (value) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][value % 12] + (Math.floor(value / 12) - 1)
 export const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
 const limit = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+// To take a font the browser first styles all that has changed. The lanes have no text.
+const canvasFont = '10px "SFMono-Regular", Consolas, monospace'
 function paint(canvas, { width, height } = canvas.getBoundingClientRect()) {
   const ratio = devicePixelRatio || 1
   if (!width || !height) return
@@ -98,7 +100,6 @@ function paint(canvas, { width, height } = canvas.getBoundingClientRect()) {
   if (!ctx) return
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
-  ctx.font = '10px "SFMono-Regular", Consolas, monospace'
   return { ctx, width, height }
 }
 function button(text, label, fn) {
@@ -186,6 +187,7 @@ export function arrangementView(root, ruler, palette, actions) {
     const result = paint(rulerCanvas)
     if (!result) return
     const { ctx, width, height } = result
+    ctx.font = canvasFont
     const colors = palette()
     for (const mark of marks(width)) {
       const x = Math.round((mark.tick / state.length) * width) + 0.5
@@ -484,6 +486,7 @@ export function pianoRoll(container, palette, actions) {
     const { ctx, width, height } = result,
       { gutter, bottom, beat, row } = metrics({ width, height })
     if (row <= 0 || beat <= 0) return
+    ctx.font = canvasFont
     painted = { gutter, beat }
     const { ppq, first, high, picked, step, trackIndex } = state
     // A group can move onto the page from either side. Keep the original

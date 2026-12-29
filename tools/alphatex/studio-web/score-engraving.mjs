@@ -342,6 +342,7 @@ export function paintScore(root, page, state) {
   const systems = new Map(), music = group(sheet, 'ms-sheet-systems')
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
+  head.classList.add('ms-sheet-playhead')
   const cursor = group(markers, 'ms-sheet-entry')
   const reach = group(sheet, 'ms-sheet-length')
   let activeRange, picked = new Set()

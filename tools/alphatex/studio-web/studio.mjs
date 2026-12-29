@@ -92,6 +92,9 @@ function beatAt(song, tick) {
   return { start: barStart + Math.floor((tick - barStart) / ticks) * ticks, ticks }
 }
 
+// The slider under the transport is at most 25rem wide.
+const widestSeek = 400
+
 export function mountStudio(host, bridge) {
   host.innerHTML = `
   <section class="music-studio" aria-label="Music Studio">
@@ -435,6 +438,13 @@ export function mountStudio(host, bridge) {
     }
   }
   window.addEventListener('beforeunload', beforeUnload)
+  // Each value has the browser style and lay out the slider again. With every picture of a
+  // song that plays, that took longer than all the rest that moves. The thumb goes on once
+  // it has a pixel to go, and shows the exact place when the music stops.
+  function showSeek() {
+    if (mode === 'playing' && Math.abs(tick - Number(ui.seek.value)) * widestSeek < maxTick) return
+    ui.seek.value = String(tick)
+  }
   function updateTime(value, follow = false) {
     tick = Math.max(0, Math.round(value))
     const beat = meterAt(timing, tick)
@@ -467,7 +477,7 @@ export function mountStudio(host, bridge) {
     arrangement.position(tick)
     notation.position(tick, follow)
     backing.position()
-    ui.seek.value = String(tick)
+    showSeek()
     // The page does not turn under a drag, which would carry its notes along.
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
       first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
@@ -512,6 +522,7 @@ export function mountStudio(host, bridge) {
     const wasPlaying = mode === 'playing'
     mode = next
     ui.play.dataset.mode = mode
+    if (wasPlaying && song) showSeek()
     if (!range && mode !== 'playing' && scoreCursor) {
       lastBar = null
       scoreCursor.hidden = true

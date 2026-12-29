@@ -74,13 +74,14 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
         "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *mux, stdout=asyncio.subprocess.PIPE,
     )
     last = started
-    frames = 0
+    out_us = 0
     try:
         assert process.stdout is not None
         while True:
-            # A stalled writer can still print progress. Require actual
-            # advancing pictures and recheck the owning session even if
-            # the demuxer has already buffered several HLS segments.
+            # Stream copy has no encoded-frame counter on some FFmpeg
+            # builds. Require advancing mux timestamps, not the arrival
+            # of another progress message. Also check the owning session
+            # when the demuxer already buffered several HLS segments.
             try:
                 async with asyncio.timeout(1):
                     line = await process.stdout.readline()
@@ -88,11 +89,11 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
                 line = None
             if line == b"":
                 break
-            if line is not None and line.startswith(b"frame="):
-                position = int(line.split(b"=")[1])
-                if position > frames:
+            if line is not None and line.startswith(b"out_time_us="):
+                value = line.partition(b"=")[2].strip()
+                if value.isdigit() and int(value) > out_us:
                     last = time.monotonic()
-                    frames = position
+                    out_us = int(value)
             if line is None or (line and line.startswith(b"progress=")):
                 if time.monotonic() - last > 12:
                     raise TimeoutError("The relay has stopped advancing")
@@ -101,12 +102,12 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
                     raise RuntimeError("The studio changed publishers")
         async with asyncio.timeout(5):
             code = await process.wait()
-        if code or not seconds or frames < seconds * source["fps"] - 1:
-            raise RuntimeError(f"{protocol.upper()} ended after {frames} frames")
+        if code or not seconds or out_us / 1e6 < seconds - 1 / source["fps"]:
+            raise RuntimeError(f"{protocol.upper()} ended at output timestamp {out_us / 1e6:.3f} s")
     finally:
         await stop(process)
-    # This is a sender count only. It says nothing about decoding at the far end.
-    print(json.dumps({"protocol": protocol, "sent_frames": frames, "elapsed": round(time.monotonic() - started, 3)}))
+    # Sender timestamps say nothing about decoding at the far end.
+    print(json.dumps({"protocol": protocol, "out_time_us": out_us, "elapsed": round(time.monotonic() - started, 3)}))
 
 
 async def record(base: str, name: str, file: Path, seconds: int) -> float:
@@ -226,11 +227,11 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.seconds is not None and args.seconds <= 0:
         cli.error("--seconds must be positive")
-    if args.out and not args.seconds:
-        cli.error("--out requires --seconds")
     os.umask(0o077)
     try:
         if args.out:
+            if args.seconds is None:
+                cli.error("--out requires --seconds")
             asyncio.run(capture(args.port, args.channel, args.seconds, args.out))
         else:
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)

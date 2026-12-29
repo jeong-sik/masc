@@ -13,6 +13,7 @@ export function airScreen(canvas, channel, t, visible, failed) {
   let clock;
   let pending;
   let last = -Infinity;
+  let due = -Infinity;
 
   function clear() {
     cancelAnimationFrame(pending);
@@ -24,10 +25,15 @@ export function airScreen(canvas, channel, t, visible, failed) {
     if (!clock || document.hidden) return;
     try {
       const cut = last < clock.cut && now >= clock.cut;
-      if (cut || now - last >= (reduced.matches ? 1000 : period)) {
+      if (cut || now >= due) {
         const frame = clock.at(now);
         if (!paintChoice(context, frame, selection, reduced.matches, t)) throw new RangeError("Unknown cue");
         visible(true);
+        // Carry sub-frame timing forward. Browser refresh times jitter
+        // around 16.67 ms. Starting over at each paint can skip a full
+        // refresh even on a normally paced 60 Hz display.
+        const interval = reduced.matches ? 1000 : period;
+        due = (cut || now - due >= interval ? now : due) + interval;
         last = now;
       }
       pending = requestAnimationFrame(draw);
@@ -38,7 +44,7 @@ export function airScreen(canvas, channel, t, visible, failed) {
 
   function resume() {
     cancelAnimationFrame(pending);
-    last = -Infinity;
+    last = due = -Infinity;
     if (document.hidden || !clock) visible(false);
     else draw(performance.now());
   }

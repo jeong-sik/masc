@@ -92,6 +92,7 @@
     document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
     if (!format) status.textContent = unavailable;
     return {
+      get recording() { return !!current; },
       ready(value) {
         supported = value;
         if (!value) cancel();

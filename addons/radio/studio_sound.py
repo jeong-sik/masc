@@ -185,7 +185,10 @@ class Soundtrack:
         self.decoder.stdin.close()
 
     async def block(self, cue: Cue | None, at: float) -> bytes:
-        if cue and not cue.start <= at < cue.end:
+        # The first picture can arrive during this block. Pad just the
+        # samples before the cue, preserving the very start of the MP3.
+        lead = max(0, round((cue.start - at) * RATE)) * SAMPLE_BYTES if cue else 0
+        if cue and (lead >= len(self.silence) or at >= cue.end):
             cue = None
         if cue != self.cue:
             await self._open(cue, at)
@@ -199,7 +202,8 @@ class Soundtrack:
         if decoder is None:
             return self.silence
         assert decoder.stdout is not None
-        size = min(len(self.silence), max(0, round((cue.end - cue.start) * RATE) - self.position) * SAMPLE_BYTES)
+        remaining = max(0, round((cue.end - cue.start) * RATE) - self.position)
+        size = min(len(self.silence) - lead, remaining * SAMPLE_BYTES)
         assert self.current is not None
         current = self.current
         try:
@@ -218,4 +222,4 @@ class Soundtrack:
             await self.close()
             return self.silence
         self.position += size // SAMPLE_BYTES
-        return raw.ljust(len(self.silence), b"\0")
+        return (self.silence[:lead] + raw).ljust(len(self.silence), b"\0")

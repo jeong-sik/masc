@@ -897,8 +897,8 @@ For a smaller stream, omit the profile or set it to `"studio"` (960 × 540
 at 12 fps). The `"hd"` profile asks the browser for native 1280 × 720 at
 24 fps. Each playlist holds six roughly two-second fragmented MP4 segments.
 The video uses H.264. Both outputs use 48 kHz mono AAC. A late frame holds
-the last current picture. On a cut the HLS writer waits up to one second
-for the new plate before falling back to colour bars and silence. This
+the last current picture. On a cut the HLS writer waits up to one segment
+(two seconds) for the new plate before falling back to colour bars and silence. This
 wait does not block the studio screens or the station clock.
 The console counts both and displays the actual rate of accepted pictures.
 The meter measures the current block's input peak before AAC encoding. It

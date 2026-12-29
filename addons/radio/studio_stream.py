@@ -86,8 +86,9 @@ class Transmission:
             return None
         return frame
 
-    async def next_frame(self) -> None:
-        if self.latest() is None and not self.ended:
+    async def next_frame(self, previous: int | None) -> None:
+        current = self.latest()
+        if not self.ended and (current is None or current.number == previous):
             await self.advanced.wait()
 
     def readings(self) -> dict[str, object]:
@@ -118,6 +119,7 @@ class Transmission:
 
     async def publish(self, socket: web.WebSocketResponse) -> None:
         next_read = 0.0
+        due = time.monotonic()
         period = 1 / (self.output.picture if self.output else STUDIO).fps
         while not self.ended and not socket.closed:
             started = time.monotonic()
@@ -151,7 +153,12 @@ class Transmission:
                     self.output.start()
                 ready, self.advanced = self.advanced, asyncio.Event()
                 ready.set()
-            await asyncio.sleep(max(0, started + period - time.monotonic()))
+            # Keep the fractional part of the frame period, so timer
+            # rounding cannot progressively slow the sender. A late
+            # console gets a single new request and no backlog.
+            now = time.monotonic()
+            due = max(now, due + period)
+            await asyncio.sleep(due - now)
 
     async def watch(self, socket: web.WebSocketResponse) -> None:
         previous: Frame | None = None

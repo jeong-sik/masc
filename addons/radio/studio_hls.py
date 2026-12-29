@@ -27,7 +27,7 @@ LOG = logging.getLogger("radio.studio")
 SEGMENT_SECONDS = 2
 # Only the HLS writer can absorb a late cut. Never hold the station clock,
 # private screens or user input waiting for the publisher's first new JPEG.
-CUT_WAIT = SEGMENT_SECONDS / 2
+CUT_WAIT = SEGMENT_SECONDS
 WINDOW = 6
 PLAYLISTS = ("tv.m3u8", "radio.m3u8")
 SEGMENT = re.compile(r"(tv|radio)-[0-9]+\.m4s")
@@ -87,7 +87,7 @@ class Simulcast:
 
     def __init__(
         self, output: Output, permit: Permit, channel: str, identity: str,
-        latest: Callable[[], Frame | None], next_frame: Callable[[], Awaitable[None]],
+        latest: Callable[[], Frame | None], next_frame: Callable[[int | None], Awaitable[None]],
         clock: Callable[[], float], timeout: float,
     ):
         self.output = output
@@ -192,6 +192,49 @@ class Simulcast:
         finally:
             await self.sound.close()
 
+    async def _next(self, until: float, previous: int | None = None) -> Frame | None:
+        try:
+            async with asyncio.timeout_at(until):
+                await self.next_frame(previous)
+        except TimeoutError:
+            pass
+        return self.latest()
+
+    async def _sample(self, due: float, previous: int | None, slate: bool) -> tuple[Frame | None, bytes]:
+        loop = asyncio.get_running_loop()
+        at = self.clock() - (loop.time() - due)
+        frame = self.latest()
+        if frame and frame.number == previous and loop.time() < due + 1 / self.picture.fps:
+            # A slightly late JPEG still fits in the current interval.
+            # Sampling immediately would repeat the old one and skip the
+            # following picture when the two clocks move back into phase.
+            frame = await self._next(due + 1 / self.picture.fps, previous)
+        cue = block = None
+        while True:
+            if not frame and not slate and loop.time() < due + CUT_WAIT:
+                # A new scene and fonts may take longer. Pay this delay
+                # once per cut, inside the HLS segment. Keep the original
+                # sample time as the encoder regains the station clock.
+                waiting = loop.time()
+                frame = await self._next(due + CUT_WAIT)
+                self.max_cut_wait = max(self.max_cut_wait, loop.time() - waiting)
+            source = frame.programme.cue if frame else None
+            if block is None or cue != source:
+                cue = source
+                block = await self.sound.block(cue, at)
+            permission = await asyncio.to_thread(self.output.permission, self.channel)
+            if permission != self.permit or self.state == State.REVOKED:
+                self.state = State.REVOKED
+                return None, self.sound.silence
+            # A cut can also happen during decoder or file I/O. Never
+            # combine the new picture with the previous speaker's sound.
+            current = self.latest()
+            if current and current.programme.cue == cue:
+                return current, block
+            if (not frame and not current) or loop.time() >= due + CUT_WAIT:
+                return current, self.sound.silence
+            frame = current
+
     async def _encode(self, process: asyncio.subprocess.Process, sender: socket.socket, bars: bytes, folder: Path) -> None:
         assert process.stdin is not None
         loop = asyncio.get_running_loop()
@@ -202,34 +245,9 @@ class Simulcast:
             due = started + self.frames / self.picture.fps
             await asyncio.sleep(max(0, due - loop.time()))
             async with asyncio.timeout_at(due + self.timeout):
-                frame = self.latest()
-                if not frame and not slate:
-                    # The first frame can require a new scene and fonts.
-                    # Pay the delay once per cut, inside the HLS segment.
-                    # Backfill from the new plate at its actual audio cue.
-                    # After the deadline, stay on bars until a frame arrives.
-                    waiting = loop.time()
-                    try:
-                        async with asyncio.timeout_at(due + CUT_WAIT):
-                            await self.next_frame()
-                    except TimeoutError:
-                        pass
-                    self.max_cut_wait = max(self.max_cut_wait, loop.time() - waiting)
-                    frame = self.latest()
-                cue = frame.programme.cue if frame else None
-                # A slow decoder can finish after a frame boundary. Use the
-                # intended playout instant rather than duplicating wall time
-                # as we drain the two pipes and regain the station clock.
-                block = await self.sound.block(cue, self.clock() - (loop.time() - due))
-                permission = await asyncio.to_thread(self.output.permission, self.channel)
-                if permission != self.permit or self.state == State.REVOKED:
-                    self.state = State.REVOKED
+                current, block = await self._sample(due, previous, slate)
+                if self.state not in (State.STARTING, State.LIVE):
                     return
-                # The encoder never queues pictures. A cut during MP3
-                # decoding drops both halves, including the outgoing audio.
-                current = self.latest()
-                if not current or not frame or current.programme.cue != cue:
-                    block = self.sound.silence
                 slate = current is None
                 if current is None:
                     self.slate_frames += 1

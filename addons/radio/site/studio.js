@@ -37,7 +37,13 @@ import { outputMonitor } from "./monitor.mjs";
   let failedPreview = false;
   let lastPreview = -Infinity;
 
-  function updatePreview(now, data = null) {
+  // The operator sees the same raster the sender just made, unless
+  // previewing a different selection or recording a 24 fps preview clip.
+  function samePicture() {
+    return signal?.live && signal.scene === picker.current && !clip.recording;
+  }
+
+  function updatePreview(now, data = null, liveLabel = null) {
     const crossedCut = clock && lastPreview < clock.cut && now >= clock.cut;
     lastPreview = now;
     const frame = clock?.at(now);
@@ -46,7 +52,14 @@ import { outputMonitor } from "./monitor.mjs";
     const { mix } = picker.current;
     if (frame && !failedPreview) {
       try {
-        label = paintChoice(preview, frame, picker.current, motion.matches, t);
+        if (liveLabel) {
+          preview.drawImage(output.canvas, 0, 0, preview.canvas.width, preview.canvas.height);
+          const description = output.canvas.getAttribute("aria-label");
+          if (preview.canvas.getAttribute("aria-label") !== description) preview.canvas.setAttribute("aria-label", description);
+          label = liveLabel;
+        } else {
+          label = paintChoice(preview, frame, picker.current, motion.matches, t);
+        }
       } catch {
         failedPreview = true;
       }
@@ -71,6 +84,7 @@ import { outputMonitor } from "./monitor.mjs";
     } catch {
       return false;
     }
+    if (samePicture()) updatePreview(now, null, sceneLabel);
     const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
     const label = mode + " · " + sceneLabel;
     if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
@@ -81,7 +95,7 @@ import { outputMonitor } from "./monitor.mjs";
 
   function animate(now) {
     if (clock && ((lastPreview < clock.cut && now >= clock.cut)
-        || now - lastPreview >= (motion.matches ? 1000 : previewPeriod))) updatePreview(now);
+        || (!samePicture() && now - lastPreview >= (motion.matches ? 1000 : previewPeriod)))) updatePreview(now);
     requestAnimationFrame(animate);
   }
 
@@ -101,7 +115,9 @@ import { outputMonitor } from "./monitor.mjs";
 
   function receive(data, requestedAt) {
     clock = programmeClock(data, channel.value, requestedAt, t);
-    updatePreview(performance.now(), data);
+    const now = performance.now();
+    if (samePicture()) showLineup(clock.at(now), now < clock.cut ? data : null);
+    else updatePreview(now, data);
   }
 
   // Replacing the label under a pressed pointer makes WebKit drop the click
@@ -234,7 +250,13 @@ import { outputMonitor } from "./monitor.mjs";
           session.live = true;
           controls();
         }
-        if (session.live) {
+        // Leave the full frame budget to the picture. Stream changes
+        // still reach the operator immediately between counter updates.
+        if (session.live && (!session.nextStats || now >= session.nextStats
+            || frame.output?.state !== session.state || frame.output?.sound !== session.sound)) {
+          session.nextStats = now + 250;
+          session.state = frame.output?.state;
+          session.sound = frame.output?.sound;
           monitor.show(frame);
           $("viewers").textContent = String(frame.viewers);
           $("elapsed").textContent = seconds(now - session.started);

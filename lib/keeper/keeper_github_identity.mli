@@ -369,4 +369,11 @@ val run_cli_status : observe:(unit -> (observation, string) result) -> int
     Remote_ssh Keeper answers from its endpoint. Answers 0 only when it
     could be read. *)
 
-val run_cli_logout : config:Workspace.config -> keeper_name:string -> hostname:string -> int
+val logout_argv : hostname:string -> string list
+(** Remove only the saved login, without revoking a token at GitHub or
+    asking Git's credential helpers to erase another user's login. *)
+
+val local_logout :
+  config:Workspace.config -> keeper_name:string -> hostname:string -> (observation, string) result
+(** Remove a login from an existing host directory and report the identities
+    that remain. The CLI resolves the Keeper's machine before calling this. *)

@@ -217,26 +217,39 @@ let for_keeper ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
   | Keeper_types_profile_sandbox.Remote_ssh -> remote_lane ~config ~keeper_name ~hostname
 ;;
 
-let observe ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
+let inspect_or_logout ~action ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
   let keeper_name = meta.Keeper_meta_contract.name in
+  let hostname = String.trim hostname in
+  if String.equal hostname ""
+  then Error "GitHub hostname must not be empty"
+  else
   match
     (meta.Keeper_meta_contract.sandbox_profile
       : Keeper_types_profile_sandbox.sandbox_profile)
   with
   | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm ->
-    Keeper_github_identity.observe ~config ~keeper_name ~hostname
+    (match action with
+     | `Observe -> Keeper_github_identity.observe ~config ~keeper_name ~hostname
+     | `Logout -> Keeper_github_identity.local_logout ~config ~keeper_name ~hostname)
   | Keeper_types_profile_sandbox.Remote_ssh ->
-    let hostname = String.trim hostname in
-    if String.equal hostname ""
-    then Error "GitHub hostname must not be empty"
-    else
-      let* endpoint = resolve ~config ~keeper_name in
-      remote_observation
-        ~base_path:config.Workspace.base_path
-        ~keeper_name
-        ~hostname
-        endpoint
+    let* endpoint = resolve ~config ~keeper_name in
+    let base_path = config.Workspace.base_path in
+    let* () =
+      match action with
+      | `Observe -> Ok ()
+      | `Logout ->
+        let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+        let* (_ : string) =
+          step ~redaction endpoint ~argv:(Keeper_github_identity.logout_argv ~hostname)
+        in
+        Keeper_sandbox_remote.invalidate_preflight endpoint;
+        Ok ()
+    in
+    remote_observation ~base_path ~keeper_name ~hostname endpoint
 ;;
+
+let observe = inspect_or_logout ~action:`Observe
+let logout = inspect_or_logout ~action:`Logout
 
 type account = { host : string; login : string }
 

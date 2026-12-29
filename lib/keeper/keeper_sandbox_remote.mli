@@ -302,7 +302,9 @@ val check_preflight :
 
 val check_admission_preflight : t -> (unit, string) result
 (** Refresh the write preflight and verify the endpoint's provisioned GitHub
-    login, if any. The login verdict is uncached and applies only to admission. *)
+    login, if any. An endpoint with gh's empty post-logout mapping has no
+    login to verify. An inconclusive probe cannot supply that evidence.
+    The login verdict is uncached and applies only to admission. *)
 
 val check_endpoint_preflight : t -> (unit, string) result
 (** Uncached endpoint-root half of the OpenSSH preflight. GitHub login uses

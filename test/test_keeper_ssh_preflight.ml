@@ -108,9 +108,9 @@ let stub_main () =
       Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int
     in
     let frame = header ^ read_exact Unix.stdin body_len in
-    let request =
+    let request, input =
       match Exec_ssh_protocol.decode_request frame with
-      | Ok (request, _) -> request
+      | Ok decoded -> decoded
       | Error error -> failwith error
     in
     let result : Exec_ssh_protocol.trailer =
@@ -171,8 +171,12 @@ let stub_main () =
            "Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4000000 10 %d 1%% /srv\n"
            available);
       write_all Unix.stderr (trailer 0)
+    | [ "cmp"; "-s"; path; "-" ] when String.equal (Filename.basename path) "hosts.yml" ->
+      if String.equal mode "gh-comparison-lost" then cut ();
+      let hosts = if String.equal mode "gh-after-logout" then "{}\n" else "github.com:\n  user: fixture\n" in
+      write_all Unix.stderr (trailer (if String.equal hosts input then 0 else 1))
     | "env" :: _
-      when String.equal mode "gh-missing" || String.equal mode "gh-unconfigured" ->
+      when List.mem mode ["gh-missing"; "gh-unconfigured"; "gh-after-logout"; "gh-comparison-lost"] ->
       (* No hosts.yml means gh reports no login, exactly as in gh-missing.
          The two modes differ only in whether the endpoint was ever given
          one, which is what the preflight now asks first. A fixture where gh
@@ -184,7 +188,7 @@ let stub_main () =
            hosts.yml is invalid.\n"
         ^ trailer 1 )
     | "env" :: _ -> write_all Unix.stderr (trailer 0)
-    | "curl" :: _ when String.equal mode "gh-missing" ->
+    | "curl" :: _ when String.equal mode "gh-missing" || String.equal mode "gh-comparison-lost" ->
       (* gh failed for a real identity reason: the API answers. *)
       write_all Unix.stderr (trailer 0)
     | "curl" :: _ ->
@@ -589,6 +593,7 @@ let test_github_refusal_is_scoped_to_admission () =
       check int (mode ^ " admission preserved the ready cache") probes
         (invocation_count count_path))
     [ "gh-missing", "remote_github_identity_missing:"
+    ; "gh-comparison-lost", "remote_github_identity_missing:"
     ; "gh-blinded", "remote_github_unreachable:"
     ]
 ;;
@@ -848,12 +853,13 @@ let test_a_failed_probe_does_not_hold_the_next_execute () =
 let test_absent_github_login_is_not_a_blocker () =
   with_eio @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
-  let base_path = temp_dir () in
-  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"gh-unconfigured" in
-  let state = make_state ~base_path ~ssh_bin in
-  (* This fixture has no hosts.yml and gh auth status would fail. *)
-  check (result unit string) "admit an endpoint without a login" (Ok ())
-    (Keeper_sandbox_remote.check_admission_preflight state)
+  List.iter (fun mode ->
+    let base_path = temp_dir () in
+    let ssh_bin, _ = make_stub ~dir:base_path ~mode in
+    let state = make_state ~base_path ~ssh_bin in
+    check (result unit string) ("admit an endpoint without a login: " ^ mode) (Ok ())
+      (Keeper_sandbox_remote.check_admission_preflight state))
+    ["gh-unconfigured"; "gh-after-logout"]
 ;;
 
 let () =

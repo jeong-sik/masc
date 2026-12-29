@@ -1032,7 +1032,13 @@ let login_with_token_argv ~hostname =
   ]
 ;;
 
-let logout_argv ~hostname = [ "gh"; "auth"; "logout"; "--hostname"; hostname ]
+(* gh can revoke OAuth tokens and clear HTTPS credentials from configured
+   Git helpers during logout. This action owns just the Keeper's gh login.
+   An empty helper resets Git's inherited helper list on this invocation. *)
+let logout_argv ~hostname =
+  [ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"
+  ; "GIT_CONFIG_VALUE_0="; "gh"; "auth"; "logout"; "--no-revoke"; "--hostname"; hostname ]
+;;
 
 (* Only the GitHub token names: the observer reads nothing else from the
    Keeper's secrets, and the scrubbed host environment never holds them.
@@ -1517,10 +1523,6 @@ let print_observation_result = function
     true
 ;;
 
-let print_observation ~config ~keeper_name ~hostname =
-  print_observation_result (observe ~config ~keeper_name ~hostname)
-;;
-
 let run_inherited ~timeout_sec ~env = function
   | [] -> Unix.WEXITED 127
   | command :: _ as argv ->
@@ -1647,20 +1649,14 @@ let run_cli_status ~observe =
   if print_observation_result (observe ()) then 0 else 1
 ;;
 
-let run_cli_logout ~config ~keeper_name ~hostname =
-  match login_env ~config ~keeper_name with
-  | Error message ->
-    prerr_endline message;
-    1
-  | Ok env ->
-    let status = run_inherited ~timeout_sec:600.0 ~env (logout_argv ~hostname) in
-    let logged_out =
-      match status with
-      | Unix.WEXITED 0 -> true
-      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-        prerr_endline ("gh auth logout failed: " ^ Process_exit_text.short status);
-        false
-    in
-    let observed = print_observation ~config ~keeper_name ~hostname in
-    if logged_out && observed then 0 else 1
+let local_logout ~config ~keeper_name ~hostname =
+  let* existing = existing_config_dir ~config ~keeper_name in
+  match existing with
+  | None -> Error "Keeper GitHub CLI login is not configured on this host"
+  | Some config_dir ->
+    let env = overlay_config_env ~config_dir (minimal_host_process_env ()) in
+    match run_inherited ~timeout_sec:login_timeout_sec ~env (logout_argv ~hostname) with
+    | Unix.WEXITED 0 -> observe ~config ~keeper_name ~hostname
+    | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
+      Error ("gh auth logout --no-revoke failed: " ^ Process_exit_text.short status)
 ;;

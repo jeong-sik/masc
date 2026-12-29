@@ -128,10 +128,20 @@ let stub_main () =
            wait ())
        in
        wait ()
+     | [ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"; "GIT_CONFIG_VALUE_0="
+       ; "gh"; "auth"; "logout"; "--no-revoke"; "--hostname"; host ] when String.equal host hostname ->
+       record "logout";
+       if Sys.file_exists (Filename.concat dir "unsupported")
+       then write_all Unix.stderr ("unknown flag" ^ trailer 1)
+       else (
+         save (Filename.concat dir "removed") "yes";
+         write_all Unix.stderr (trailer 0))
      | argv
        when List.equal String.equal argv (Keeper_github_identity.auth_probe_argv ~hostname)
        ->
        record "probe";
+       if Sys.file_exists (Filename.concat dir "removed")
+       then (write_all Unix.stderr ("no saved login" ^ trailer 4); exit 0);
        if Sys.file_exists (Filename.concat dir "fail-transport")
        then (
          (* The host goes away: no trailer, and exit 255, as ssh's own. *)
@@ -610,6 +620,37 @@ let test_remote_observe_reads_the_endpoint_and_writes_nothing () =
     (Sys.file_exists (Keeper_github_identity.config_dir ~config ~keeper_name))
 ;;
 
+let test_logout_stays_on_endpoint () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let dir = temp_dir () in
+  write_runtime_toml ~base_path;
+  write_keeper_toml ~base_path;
+  with_stub_ssh ~dir @@ fun () ->
+  let config = workspace ~base_path in
+  let meta = meta ~sandbox:Keeper_types_profile_sandbox.Remote_ssh in
+  let logout () = Keeper_github_login_lane.logout ~config ~meta ~hostname in
+  let unsupported = Filename.concat dir "unsupported" in
+  save unsupported "yes";
+  check bool "an older gh refuses local-only removal" true (Result.is_error (logout ()));
+  check bool "no second command without the flag" false
+    (Sys.file_exists (frame_path ~dir "unexpected"));
+  check bool "no success probe after a refusal" false
+    (Sys.file_exists (frame_path ~dir "probe"));
+  Sys.remove unsupported;
+  (match logout () with
+   | Error detail -> fail detail
+   | Ok observed ->
+     check string "same endpoint directory" expected_gh_dir observed.config_dir;
+     check bool "the next probe observes the removal" false observed.stored.authenticated);
+  check bool "endpoint received the logout" true (Sys.file_exists (frame_path ~dir "logout"));
+  check bool "no host fallback" false
+    (Sys.file_exists (Keeper_github_identity.config_dir ~config ~keeper_name));
+  List.iter (fun tag ->
+    check bool ("no bootstrap " ^ tag) false (Sys.file_exists (frame_path ~dir tag)))
+    [ "mkdir"; "mkdir-root"; "login" ]
+;;
+
 (* A probe that never reached the endpoint is not a logged-out endpoint. Read
    as an exit status it became "unauthenticated", and the tab told an operator
    with a working login to log in again. *)
@@ -775,6 +816,8 @@ let () =
               "remote observe reads the endpoint and writes nothing"
               `Quick
               test_remote_observe_reads_the_endpoint_and_writes_nothing
+          ; test_case "logout uses only the endpoint and never revokes" `Quick
+              test_logout_stays_on_endpoint
           ; test_case
               "remote observe names an unreachable endpoint"
               `Quick

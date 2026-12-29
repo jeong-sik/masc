@@ -3038,6 +3038,23 @@ let perform_disk_preflight ~purpose t =
             (code t "disk_probe_failed") t.name))
 ;;
 
+(* After the last logout gh can leave an empty YAML mapping in a nonempty
+   file. Compare the complete file on the endpoint. It may contain secrets
+   and must never be read back here. Only an exact match counts. A missing
+   cmp, unreadable file or transport error preserves the original refusal. *)
+let empty_logout_mapping t =
+  let run = runner ~timeout_sec:(preflight_timeout_sec t) t in
+  match
+    run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:(Some "{}\n")
+      ~argv:[ "cmp"; "-s"; github_hosts_path t; "-" ]
+      ~env:[||] ~cwd:(Some (workspace_root t))
+  with
+  | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED 0; _ } -> true
+  | Masc_exec.Sandbox_target.Ran
+      { status = Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _; _ }
+  | Masc_exec.Sandbox_target.Transport_failed _ -> false
+;;
+
 let perform_identity_preflight t =
   let* () =
     match github_identity_intent t with
@@ -3054,6 +3071,7 @@ let perform_identity_preflight t =
         [ "env"; "GH_CONFIG_DIR=" ^ gh_config_dir t; "gh"; "auth"; "status" ]
     with
     | Ok _ -> Ok ()
+    | Error _ when empty_logout_mapping t -> Ok ()
     | Error failure ->
       let identity_error = preflight_failure_text failure in
       (match github_transport t with

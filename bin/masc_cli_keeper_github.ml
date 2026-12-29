@@ -140,9 +140,7 @@ let set_token =
         on_login_lane ~config ~meta ~hostname (fun lane ->
           Identity.run_cli_set_token ~lane ~token))
 
-(* Status reads the machine the login was written to, so a Remote_ssh Keeper
-   answers from its endpoint and needs the same runtime [login] opens. Logout
-   runs [gh auth logout] against this host's directory. *)
+(* Status and logout use the same machine and runtime as login. *)
 let status =
   action_cmd
     "status"
@@ -154,9 +152,10 @@ let status =
 let logout =
   action_cmd
     "logout"
-    "Remove a Keeper GitHub CLI login."
-    (fun ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname ->
-      Identity.run_cli_logout ~config ~keeper_name:meta.name ~hostname)
+    "Remove the Keeper's saved GitHub CLI login on its machine without revoking it at GitHub."
+    (fun ~config ~meta ~hostname ->
+      in_runtime (fun () ->
+        Identity.run_cli_status ~observe:(fun () -> Login_lane.logout ~config ~meta ~hostname)))
 
 let cmd =
   Cmd.group

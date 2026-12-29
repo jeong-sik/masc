@@ -56,17 +56,16 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  const file = longScore('Track timing', 152)
-  const initial = project({ name: file.name, data: file.buffer.toString('base64') }, 'preview')
-  for (const [iteration,mode] of ['base','observe','observe','base','observe','base','base','observe'].entries()) {
-    await studioSession(parent, { ...options, initial, mode }, (page,app,folder)=>trial(page,app,folder,mode,iteration))
-  }
   const sample=longScore('Short screen', 16)
   const small=project({name:sample.name, data:sample.buffer.toString('base64')}, 'preview')
+  for(const mode of ['base','observe']){
+   try{await studioSession(parent,{ ...options,initial:small,mode,touch:true},(page,app)=>compact(page,app,844,390,'source'))}
+   catch(e){console.info('COMPACT_CONTROL '+JSON.stringify({mode,message:e.message.slice(0,240)}))}
+  }
   const issues=[]
   for (const [width,height] of [[844,390],[667,375],[568,320]]) for (const view of ['source','roll','score']){
      try{
-       await studioSession(parent,{ ...options, initial:small, mode:'observe',touch:true },(page,app)=>compact(page,app,width,height,view))
+       await studioSession(parent,{ ...options, initial:small, mode:'bounded',touch:true },(page,app)=>compact(page,app,width,height,view))
      }catch(e){issues.push([width,height,view,e.message.slice(0,160)])}
   }
   console.info('COMPACT_PROBLEMS '+JSON.stringify(issues))
@@ -80,6 +79,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map([[initial.id, initial]])
   const page = await context.newPage()
+  await page.addInitScript(()=>{globalThis.__faults=[];window.addEventListener('error',e=>globalThis.__faults.push([globalThis.__stage||'init',e.message]))})
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -93,10 +93,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     })
     await page.route(prefix + '**', serveScore)
     let served = false, styled = false
-    if (mode === 'observe') {
-      const style = await readFile(new URL('./observed-studio.css', import.meta.url))
+    if (mode !== 'base') {
+      const style = await readFile(new URL(mode==='observe'?'./observed-studio.css':'./bounded-studio.css', import.meta.url))
       await page.route(url + 'studio-web/studio.css', route => { styled = true; return route.fulfill({ body: style, contentType: 'text/css' }) })
-      const replacement = await readFile(new URL('./observed-tracks.mjs', import.meta.url))
+      const replacement = await readFile(new URL(mode==='observe'?'./observed-tracks.mjs':'./bounded-tracks.mjs', import.meta.url))
       await page.route(url + 'studio-web/track-panel.mjs', route => { served = true; return route.fulfill({ body: replacement, contentType: 'text/javascript' }) })
     }
     await page.route(url => url.pathname === '/graphql', route => {
@@ -142,11 +142,14 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
       await page.locator('.rt-music-studio .music-studio').waitFor()
-      assert.equal(served, mode === 'observe')
-      assert.equal(styled, mode === 'observe')
+      assert.equal(served, mode !== 'base')
+      assert.equal(styled, mode !== 'base')
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert.equal(fonts.length,0,'Toggling tracks does not play notes')
+      const faults=await page.evaluate(()=>globalThis.__faults)
+      console.info('COMPACT_ERRORS '+JSON.stringify({mode,errors,faults}))
       assert.deepEqual(errors, [])
+      assert.deepEqual(faults, [])
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')

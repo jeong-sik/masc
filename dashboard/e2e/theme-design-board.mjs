@@ -269,6 +269,21 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(await thumbnail.evaluate(img => img.checkVisibility({ contentVisibilityAuto: true })),
         'The restored picture must render immediately')
     }
+    // The oldest card just got a new note. Use its unchanged neighbour
+    // to exercise a retained link that already has keyboard focus.
+    const next = table.locator('.db-drawn > a').nth(count - 2)
+    await next.focus()
+    assert(await next.evaluate(a => document.activeElement === a))
+    await next.click()
+    await board.locator('figure[data-draft="2"] img.db-page[src]').first().evaluate(image => image.decode())
+    assert(await table.evaluate(root => {
+      const link = root.querySelector('.db-drawn > a')
+      link.focus({ preventScroll: true })
+      return root.hidden && !root.contains(document.activeElement)
+    }), 'A hidden history must not take focus from the opened draft')
+    await page.goBack()
+    await next.waitFor()
+    console.info('DESIGN_REOPEN Focused thumbnail opened and returned')
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)

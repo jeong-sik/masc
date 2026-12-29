@@ -33,11 +33,17 @@
   text-wrap: pretty;
 }
 
-/* Keep the old grid height until a card comes near the viewport. Leave
-   room for the paper edge and draw keyboard outlines without clipping. */
-.db-drawn[data-measured]:not(:focus-within) {
+/* Keep containment stable during a press. In WebKit the link can lose
+   focus on mousedown. Switching to auto then sends mouseup to the card. */
+.db-drawn[data-measured] {
   content-visibility: auto;
   overflow-clip-margin: 8px;
+}
+
+@supports not (overflow-clip-margin: 8px) {
+  .db-drawn[data-measured] :focus-visible {
+    outline-offset: -3px;
+  }
 }
 
 /* History thumbnails pass under a stationary pointer as the list scrolls.

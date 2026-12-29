@@ -73,6 +73,16 @@
   overflow-wrap: anywhere;
 }
 
+.ap-entry-scope a,
+.ap-world-access a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--info-fg);
+  min-height: var(--btn-h);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
 :where(:root[data-mobile="true"]) .ap-entry-form :is(.ap-field, button[type="submit"]) {
   width: 100%;
 }

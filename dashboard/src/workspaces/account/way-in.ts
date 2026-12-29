@@ -96,9 +96,11 @@ export function EntryForm({ role, value, onChange, onSubmit, busy, submit, child
         </div>
         <p className="ap-muted">${role === 'admin'
           ? '관리자는 구성원과 모델 설정도 변경할 수 있습니다.'
-          : html`상태 읽기에는 작업과 목표도 포함됩니다. ${selected ? '가입할 때의 묶음 설정을 따릅니다.' : '현재 선택은 구성원 권한 전부를 줍니다.'}${' '}
-              <a href=${'#' + ROUTE.accountPermissionSets} target="_blank" rel="noopener noreferrer">권한 묶음 관리 (새 탭)</a>`}
+          : html`상태 읽기에는 작업과 목표도 포함됩니다. ${selected ? '가입할 때의 묶음 설정을 따릅니다.' : '현재 선택은 구성원 권한 전부를 줍니다.'}`}
         </p>
+        ${role === 'member' && html`<div>
+          <a href=${'#' + ROUTE.accountPermissionSets} target="_blank" rel="noopener noreferrer">권한 묶음 관리 (새 탭)</a>
+        </div>`}
       </section>
       ${submit}
     </form>

@@ -7,7 +7,7 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const on = path => url => url.origin === origin && url.pathname === path
   const visit = path => page.goto(origin + '/dashboard/#' + path)
   const writes = []
-  page.on('request', request => {
+  page.context().on('request', request => {
     const url = new URL(request.url())
     if (url.pathname.startsWith('/api/v1/auth/') && request.method() !== 'GET') {
       writes.push([request.method(), url.pathname])
@@ -25,7 +25,7 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const start = Date.now()
   let restricted = true
   const catalog = []
-  await page.route(on('/api/v1/auth/permission-sets'), async route => {
+  await page.context().route(on('/api/v1/auth/permission-sets'), async route => {
     catalog.push(restricted)
     await route.fulfill({ json: {
       world_access: { admin, member },
@@ -53,6 +53,18 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const chooser = invites.locator('select[name=permission_set_id]')
   await chooser.selectOption(set)
   await describe(invites, closed, 'restricted')
+  const [settings] = await Promise.all([
+    page.context().waitForEvent('page'),
+    invites.getByRole('link', { name: '권한 묶음 관리 (새 탭)' }).click(),
+  ])
+  try {
+    await settings.locator('[data-permission-set-id="' + set + '"]').waitFor({ state: 'attached' })
+    assert.equal(new URL(settings.url()).hash, '#' + ROUTE.accountPermissionSets)
+    assert(await settings.evaluate(() => window.opener === null))
+    assert.equal(await chooser.inputValue(), set)
+  } finally {
+    await settings.close()
+  }
   await invites.locator('select[name=role]').selectOption('admin')
   await describe(invites, admin, 'admin')
   await invites.locator('select[name=role]').selectOption('member')
@@ -68,6 +80,17 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const allowed = page.getByTestId('account-allowlist-tab')
   await allowed.locator('select[name=permission_set_id]').selectOption(set)
   await describe(allowed, member, 'allowlist')
+
+  await page.route(on('/api/v1/auth/members/example/access'), route => route.fulfill({ json: {
+    user_id: 'example', role: 'admin', status: 'active', acts: true, held: [], world_access: admin,
+    permissions: [{ name: 'CanReadState', held: true, tools: [] }, { name: 'CanAdmin', held: true, tools: [] }],
+    runtimes: [], borrowed_runtimes: [], provider_accounts: [], keepers: [], permission_set: null,
+    open_pats: 0, slack_accounts: 0, slack_guests: [], open_invitations: 1, open_registrations: 0, patches: [],
+  } }))
+  await visit(ROUTE.accountMembers)
+  const account = page.locator('[data-member-id="example"]')
+  await account.locator('[data-action="toggle-access"]').click()
+  await describe(account, admin, 'member')
   assert.deepEqual(writes, [])
-  console.info(size, 'World access', { visits, catalog, writes })
+  console.info(size, 'World access', { visits, catalog, writes, settingsOpenedSeparately: true })
 }

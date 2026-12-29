@@ -829,11 +829,19 @@ let test_server_reader_hook_states_and_selection () =
          Alcotest.(check string) "GraphQL reason" expected (metric |> member "reason" |> to_string);
          Alcotest.(check bool) "no GraphQL stats" false (List.mem_assoc "stats" (to_assoc metric))))
     cases;
-  (* 3. Full server snapshot selection *)
+  (* 3. Encode each channel from the same arbitrary endpoint name. *)
+  let check_channel (channel : Exec_ssh_endpoint.channel) expected_channel =
+  let snapshot =
+    { sample_server_snapshot with
+      fs_ssh_pools =
+        List.map
+          (fun (pool : Sandbox_fleet_types.ssh_pool) -> { pool with sp_channel = channel })
+          sample_server_snapshot.fs_ssh_pools }
+  in
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some
        (fun ~base_path:_ ->
-         Graphql_sandboxes.Server_snapshot sample_server_snapshot))
+         Graphql_sandboxes.Server_snapshot snapshot))
     (fun () ->
       let fleet_q =
         {|{
@@ -892,7 +900,7 @@ let test_server_reader_hook_states_and_selection () =
         (List.map (fun field -> stats |> member field |> to_float) ["totalMs"; "maxMs"]);
       Alcotest.(check string) "probe kind FRESH" "FRESH"
         (snap |> member "probeState" |> member "kind" |> to_string);
-      Alcotest.(check string) "the workspace pool can have any name" "FIRECRACKER_DEFAULT"
+      Alcotest.(check string) "the channel is independent of the name" expected_channel
         (snap |> member "sshPools" |> index 0 |> member "channel" |> to_string);
       Alcotest.(check string) "shimParity matched buildIdentity" "abc123def"
         (snap |> member "shimParity" |> member "buildIdentity" |> to_string);
@@ -939,11 +947,18 @@ let test_server_reader_hook_states_and_selection () =
         (sb |> member "__typename" |> to_string);
       Alcotest.(check string) "ssh-live poolName" "gpu-box"
         (sb |> member "pool" |> member "poolName" |> to_string);
-      Alcotest.(check string) "the assigned Keeper sees the same channel" "FIRECRACKER_DEFAULT"
+      Alcotest.(check string) "the assigned Keeper sees the same channel" expected_channel
         (sb |> member "pool" |> member "channel" |> to_string);
       Alcotest.(check string) "ssh-live dispatch failure" "REMOTE_TIMEOUT"
         (sb |> member "session" |> member "lastDispatch" |> member "failure"
        |> to_string))
+  in
+  check_channel Shell "SHELL";
+  List.iter
+    (fun default_for_new_keepers ->
+      check_channel (Firecracker_pool { default_for_new_keepers })
+        (if default_for_new_keepers then "FIRECRACKER_DEFAULT" else "FIRECRACKER_POOL"))
+    [false; true]
 
 let () =
   Alcotest.run "test_graphql_sandboxes"

@@ -630,14 +630,13 @@ let make_fields ~tool_series_stat_typ ~authorize =
         ]
   in
   let ssh_channel =
-    let open Exec_ssh_endpoint in
+    (* graphql matches enum values by physical equality. Project the dynamic
+       endpoint record onto constant tags before returning it to the encoder. *)
     Schema.enum "SandboxSshChannel"
       ~values:
-        [ Schema.enum_value "SHELL" ~value:Shell
-        ; Schema.enum_value "FIRECRACKER_POOL"
-            ~value:(Firecracker_pool { default_for_new_keepers = false })
-        ; Schema.enum_value "FIRECRACKER_DEFAULT"
-            ~value:(Firecracker_pool { default_for_new_keepers = true })
+        [ Schema.enum_value "SHELL" ~value:`Shell
+        ; Schema.enum_value "FIRECRACKER_POOL" ~value:`Pool
+        ; Schema.enum_value "FIRECRACKER_DEFAULT" ~value:`Default
         ]
   in
   let ssh_pool_typ =
@@ -650,7 +649,11 @@ let make_fields ~tool_series_stat_typ ~authorize =
         ; Schema.field "channel"
             ~typ:(Schema.non_null ssh_channel)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : ssh_pool) -> p.sp_channel)
+            ~resolve:(fun _ (p : ssh_pool) ->
+              match p.sp_channel with
+              | Shell -> `Shell
+              | Firecracker_pool { default_for_new_keepers = false } -> `Pool
+              | Firecracker_pool { default_for_new_keepers = true } -> `Default)
         ; Schema.field "host"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

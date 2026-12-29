@@ -114,8 +114,7 @@ let zero keeper : keeper_totals =
   }
 ;;
 
-(* The amounts are never negative: every one is read through [amount] or
-   [count] below, or comes from a sum of such. *)
+(* Each accepted reading is nonnegative. Coverage is tracked separately. *)
 let add_int a b = if a > max_int - b then max_int else a + b
 let add_float a b = Float.min Float.max_float (a +. b)
 
@@ -217,7 +216,6 @@ let gateway day = labels day.by_label
 (* Rows *)
 
 let count n = Int.max 0 n
-let amount v = if Float.is_finite v && v > 0.0 then v else 0.0
 
 let change_keeper day name change =
   let keeper =
@@ -320,12 +318,11 @@ let add_cost_row day json =
          | Runtime_usage_scope.Conversation_cumulative
          | Runtime_usage_scope.Usage_scope_unavailable ) -> day
      | Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _ ->
-       let cost_complete = cost_is_complete json in
        (match row.Cost_ledger.usage with
         | Cost_ledger.Usage_missing ->
-          if cost_complete then day
-          else add_totals day { (zero keeper) with cost_complete }
+          add_totals day { (zero keeper) with cost_complete = false }
         | Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd } ->
+          let cost_complete = cost_is_complete json in
           let input_tokens = count input_tokens in
           let cache_read_tokens = reported_tokens json "cache_read_tokens" in
           let paired_read, paired_input =
@@ -341,7 +338,7 @@ let add_cost_row day json =
             ; cache_creation_tokens = reported_tokens json "cache_creation_tokens"
             ; cache_paired_read_tokens = paired_read
             ; cache_paired_input_tokens = paired_input
-            ; cost_usd = amount cost_usd
+            ; cost_usd = if cost_complete then cost_usd else 0.
             ; cost_complete
             }))
 ;;

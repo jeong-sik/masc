@@ -164,6 +164,48 @@ let test_absent_cost_is_unreported () =
   check string "absent cost keeps the unreported source"
     "agent_core_cost_unreported" (string_field p "cost_usd_source")
 
+let test_invalid_charge_never_settles_a_zero () =
+  let row ?telemetry ?(usage_missing=false) amount =
+    payload ?telemetry ~usage_missing ~cost_usd:(Some amount)
+      ~usage_trust:Trust.Usage_trusted ()
+    |> Yojson.Safe.to_string ~std:true |> Yojson.Safe.from_string
+  in
+  let issues json =
+    Yojson.Safe.Util.(json |> member "pricing_issues" |> to_list |> List.map to_string)
+  in
+  let complete json = Cost_ledger.cost_reporting_of_json json = Cost_ledger.Cost_complete in
+  List.iter (fun amount ->
+    let json = row amount in
+    check bool "invalid charge is readable" true (Result.is_ok (Cost_ledger.of_json json));
+    check bool "zero counters cannot certify a rejected amount" false (complete json);
+    check (list string) "rejection survives a JSON round trip"
+      ["invalid_provider_charge"] (issues json);
+    check string "no computed source" "agent_core_cost_unreported"
+      (string_field json "cost_usd_source");
+    check string "the issue prevents a no-token verdict" "agent_core_cost_unreported"
+      (string_field json "cost_status_reason"))
+    [-0.25; Float.nan; Float.infinity; Float.neg_infinity];
+  let telemetry =
+    { Agent_core.Types.default_inference_telemetry with
+      pricing_issues = [Invalid_provider_charge; Inconsistent_token_counts] } in
+  check (list string) "each reason is retained once"
+    ["invalid_provider_charge"; "inconsistent_token_counts"] (issues (row ~telemetry (-1.)));
+  let absent = row ~telemetry ~usage_missing:true Float.nan in
+  check_null_field absent "cost_usd";
+  check_absent_field absent "pricing_issues";
+  check bool "missing usage cannot settle a charge" false (complete absent);
+  let paid = payload ~input_tokens:(-1) ~cost_usd:(Some 1.) ~usage_trust:invalid_tokens () in
+  check bool "bad token counter does not erase payment evidence" true (complete paid);
+  match paid with
+  | `Assoc fields ->
+    List.iter (fun extra ->
+      check bool "duplicate charge declarations never settle" false
+        (complete (`Assoc (extra :: fields))))
+      ["cost_usd", `Float 1.; "cost_status", `String "reported";
+       "cost_usd_source", `String "computed"; "cost_status_reason", `String "agent_core_reported_cost"]
+  | _ -> fail "expected a ledger row"
+;;
+
 let test_unrepresentable_cost_keeps_its_reason () =
   let telemetry =
     { Agent_core.Types.default_inference_telemetry with pricing_issues = [Unrepresentable_cost] }
@@ -1090,6 +1132,8 @@ let () =
           test_case "reported zero cost is a reported cost" `Quick
             test_reported_zero_cost_is_reported;
           test_case "invalid cost keeps its reason" `Quick test_unrepresentable_cost_keeps_its_reason;
+          test_case "invalid charge keeps its reason after serialization" `Quick
+            test_invalid_charge_never_settles_a_zero;
           test_case "zero counters with failed pricing" `Quick test_zero_counters_after_pricing_failure;
           test_case "absent cost is unreported" `Quick
             test_absent_cost_is_unreported;

@@ -15,7 +15,8 @@ val classify_cost_usd_source
   -> cost_usd:float option
   -> string
 (** Where a row's [cost_usd] came from. [cost_usd] is what the usage record
-    carried: [Some 0.0] is a cost of zero, [None] is no cost field. *)
+    carried. [Some 0.0] is a cost of zero. Invalid amounts and [None]
+    leave the cost unreported. *)
 
 val record_cost_emit_source : string -> unit
 
@@ -59,7 +60,9 @@ val assemble_cost_event_payload
     ([Resolved_attempt_delta]); a turn's settlement may aggregate multiple
     responses and carries null. [resolution_status] says how a resolved
     row's delta came out. [non_cached_input_tokens]
-    includes cache creation and is null for missing/invalid input partitions. *)
+    includes cache creation and is null for missing/invalid input partitions.
+    A negative or non-finite charge leaves a pricing issue on the usage
+    row. An unobserved usage row has no amount or pricing annotation. *)
 
 (** Why a cost row is not in the ledger. *)
 type append_failure =

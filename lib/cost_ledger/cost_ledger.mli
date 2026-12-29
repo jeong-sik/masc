@@ -106,15 +106,16 @@ val of_json : Yojson.Safe.t -> (t, decode_error) result
 (** Whether the amount of a row is known. The server writes a reading that
     came without a cost as [cost_usd = 0.0], and says in the same row that the
     cost was not reported. A row of [masc-cost --log] says neither: there an
-    amount other than zero is known, and a zero is not, because the command
+    amount greater than zero is known, and a zero is not, because the command
     writes the same zero with [--cost 0] and without [--cost]. *)
 type cost_reporting =
   | Cost_complete
   | Cost_incomplete
 
 val cost_reporting_of_json : Yojson.Safe.t -> cost_reporting
-(** A reported amount is independent of token validity. A no-token verdict
-    cannot certify zero when the same row reports an estimation failure. *)
+(** A reported amount is independent of token validity. A charge requires
+    one finite nonnegative amount with consistent cost fields. A no-token
+    verdict cannot certify zero after an estimation failure. *)
 
 val store_of_masc_root : string -> Dated_jsonl.t
 val store_of_base_path : base_path:string -> Dated_jsonl.t

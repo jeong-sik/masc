@@ -50,6 +50,11 @@ val callback_label_on_tool_executed : string
 val callback_label_on_error : string
 val callback_label_on_tool_error : string
 
+type charge = private Valid_charge of float | Missing_charge | Invalid_charge
+
+val charge : float option -> charge
+(** Only a finite nonnegative amount is a reported charge, including zero. *)
+
 type cost_status =
   | Cost_reported
       (** The usage record carried a cost, zero included: a free model, a
@@ -58,7 +63,7 @@ type cost_status =
   | Cost_no_tokens        (** Usage carried zero tokens and no positive cost. *)
   | Cost_usage_missing    (** AGENT_CORE returned no usage record. *)
   | Cost_agent_core_cost_unreported
-      (** AGENT_CORE returned token usage with no cost field. *)
+      (** Usage without a valid charge. [pricing_issues] retains failed estimates and invalid charges. *)
 (** Per-event cost-ledger verdict. *)
 
 val cost_status_to_string : cost_status -> string

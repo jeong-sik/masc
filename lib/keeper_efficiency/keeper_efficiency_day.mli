@@ -58,7 +58,9 @@ type t
 val empty : t
 
 val add_cost_row : t -> Yojson.Safe.t -> t
-(** Each complete row is counted once in coverage. Only decoded rows add spend. *)
+(** Each complete row is counted once in coverage. Only decoded rows
+    with a consistent charge add spend. Other decoded rows still retain
+    their turn and token evidence. *)
 
 val reject_cost_row : t -> t
 (** A complete line without valid JSON has no trusted Keeper attribution. *)

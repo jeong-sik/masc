@@ -186,6 +186,39 @@ let month_tests =
             (keeper_row view "free-keeper" |> Option.get).KE.cost_complete;
           check bool "unreported cost is incomplete" false
             (keeper_row view "silent-keeper" |> Option.get).KE.cost_complete))
+  ; ( "a rejected charge keeps its turn and token evidence but cannot pay for it"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          let add turn input_tokens cost_usd reason =
+            Dated_jsonl.append costs
+              (CL.to_json
+                 ~extra_fields:[ "cost_usd_source", `String "computed"
+                               ; "cost_status_reason", `String reason ]
+                 (cost_row ~agent:"metered" ~turn ~input_tokens
+                    ~output_tokens:1 ~cost_usd Resolved))
+          in
+          let read () =
+            let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+            Option.get (keeper_row view "metered"), view.fleet
+          in
+          Fun.protect ~finally:(fun () -> Dated_jsonl.close costs) (fun () ->
+            add 1 20 0.25 "agent_core_reported_cost";
+            let owner, _ = read () in
+            check bool "first charge settles" true owner.cost_complete;
+            add 2 10 (-0.25) "agent_core_reported_cost";
+            let owner, fleet = read () in
+            check bool "a negative amount is not a settled zero" false owner.cost_complete;
+            check bool "bad amount reaches the fleet" false fleet.cost_complete;
+            near "negative amount does not offset charges" 0.25 owner.cost_usd;
+            add 3 30 40. "agent_core_cost_unreported";
+            add 4 20 1. "agent_core_reported_cost";
+            let owner, _ = read () in
+            check (list int) "observed turns and tokens survive"
+              [4;80;4] [owner.turns;owner.input_tokens;owner.output_tokens];
+            near "only consistent amounts count" 1.25 owner.cost_usd;
+            check bool "a later valid charge cannot fill earlier gaps" false owner.cost_complete)) )
   ; ( "appended rows count once across calls; a shrunk day file rebuilds"
     , `Quick
     , fun () ->

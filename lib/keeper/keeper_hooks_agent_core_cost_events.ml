@@ -13,7 +13,7 @@ let () =
        value. Labels: \
        source ∈ {missing_usage, reported_zero, \
        agent_core_cost_unreported}. A high \
-       [agent_core_cost_unreported] rate means AGENT_CORE did not annotate usage with cost; \
+       [agent_core_cost_unreported] rate means usage has no valid cost; \
        [reported_zero] is a usage record that carried a cost of zero (a free \
        model, a subscription call inside its limits, or a zero catalog price); \
        [missing_usage] rate points at the provider adapter not surfacing usage. \
@@ -23,10 +23,10 @@ let () =
 let classify_cost_usd_source ~usage_missing ~cost_usd =
   if usage_missing then cost_label_usage_missing
   else
-    match cost_usd with
-    | Some cost when Float.compare cost 0.0 <> 0 -> cost_source_computed
-    | Some _ -> cost_source_reported_zero
-    | None -> cost_label_agent_core_cost_unreported
+    match charge cost_usd with
+    | Valid_charge cost when cost > 0. -> cost_source_computed
+    | Valid_charge _ -> cost_source_reported_zero
+    | Missing_charge | Invalid_charge -> cost_label_agent_core_cost_unreported
 
 let record_cost_emit_source source =
   if not (String.equal source cost_source_computed) then
@@ -125,6 +125,12 @@ let assemble_cost_event_payload
       | (Some { reported_cache_usage = None; _ } | None), _ ->
           cache_creation_input_tokens, cache_read_input_tokens
   in
+  let reported_charge = charge cost_usd in
+  let cost_usd =
+    match reported_charge with
+    | Valid_charge amount -> Some amount
+    | Missing_charge | Invalid_charge -> None
+  in
   let usage_for_trust : Agent_core.Types.api_usage =
     {
       input_tokens;
@@ -151,6 +157,13 @@ let assemble_cost_event_payload
       Some t, None when not usage_missing -> t.pricing_issues
     | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _
       | Cost_ledger.Resolved_delta), (Some _ | None), (Some _ | None) -> []
+  in
+  let pricing_issues =
+    match reported_charge with
+    | Invalid_charge when not usage_missing ->
+        let issue = Agent_core.Types.Invalid_provider_charge in
+        if List.mem issue pricing_issues then pricing_issues else issue :: pricing_issues
+    | Invalid_charge | Missing_charge | Valid_charge _ -> pricing_issues
   in
   let cost_status =
     cost_status_for_event ~usage_missing ~pricing_issues ~usage:usage_for_trust

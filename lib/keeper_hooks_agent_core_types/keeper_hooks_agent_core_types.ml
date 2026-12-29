@@ -56,6 +56,13 @@ let callback_label_on_tool_executed = "on_tool_executed"
 let callback_label_on_error = "on_error"
 let callback_label_on_tool_error = "on_tool_error"
 
+type charge = Valid_charge of float | Missing_charge | Invalid_charge
+
+let charge = function
+  | None -> Missing_charge
+  | Some amount when Float.is_finite amount && amount >= 0. -> Valid_charge amount
+  | Some _ -> Invalid_charge
+
 type cost_status =
   | Cost_reported
   | Cost_no_tokens
@@ -95,10 +102,11 @@ let cost_status_for_event ~usage_missing ~pricing_issues ~(usage : Agent_core.Ty
   in
   if usage_missing then Cost_usage_missing
   else
-    match usage.cost_usd with
-    | Some cost when Float.compare cost 0.0 <> 0 -> Cost_reported
-    | Some _ -> if no_tokens then Cost_no_tokens else Cost_reported
-    | None ->
+    match charge usage.cost_usd with
+    | Invalid_charge -> Cost_agent_core_cost_unreported
+    | Valid_charge amount when amount > 0. -> Cost_reported
+    | Valid_charge _ -> if no_tokens then Cost_no_tokens else Cost_reported
+    | Missing_charge ->
         if no_tokens && pricing_issues = [] then Cost_no_tokens
         else Cost_agent_core_cost_unreported
 

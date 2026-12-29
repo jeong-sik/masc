@@ -61,6 +61,11 @@ let test_reported_zero_is_not_unreported () =
     ~usage_missing:false
     ~cost_usd:(Some 0.0042)
     "computed";
+  List.iter
+    (fun amount ->
+      check_source ~msg:"a rejected charge is never a reported cost"
+        ~usage_missing:false ~cost_usd:(Some amount) "agent_core_cost_unreported")
+    [ -0.01; Float.nan; Float.infinity; Float.neg_infinity ];
   check_source
     ~msg:"missing usage still wins over a reported zero"
     ~usage_missing:true

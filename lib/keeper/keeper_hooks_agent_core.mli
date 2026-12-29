@@ -52,7 +52,8 @@ val cost_emit_source_metric : string
 
 val classify_cost_usd_source :
   usage_missing:bool -> cost_usd:float option -> string
-(** Classify the source of the emitted cost number for telemetry. *)
+(** Classify the source of the emitted cost number for telemetry.
+    Invalid charges are unreported. Missing usage takes precedence. *)
 
 val record_cost_emit_source : String.t -> unit
 (** Bump the [cost_emit_source_metric] for the given source label. *)

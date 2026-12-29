@@ -55,8 +55,8 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     [cache_read_tokens], [cache_creation_tokens], and [cache_hit_pct] stay
     [None] whenever no resolved row reported cache telemetry. The paired
     read/input totals behind [cache_hit_pct] are here so readers aggregate
-    those totals rather than averaging percentages. [cost_usd] sums reported
-    amounts, and [cost_complete] is false when any resolved row lacks an
+    those totals rather than averaging percentages. [cost_usd] sums only charges with
+    consistent evidence, and [cost_complete] is false when any resolved row lacks an
     authoritative cost observation; partial or unpriced spend is not a
     complete total. *)
 

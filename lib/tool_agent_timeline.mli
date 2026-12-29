@@ -45,8 +45,26 @@ type chat_line = {
     timeline. Constructed by a keeper-aware caller that reads the keeper
     chat store — this module must not reference that store directly. *)
 
+type chat_failure =
+  | Invalid_cursor
+  | Stale_cursor
+  | Invalid_row
+  | Row_exceeds_window
+  | Io_error
+
+type chat_stop = Exhausted | More_history | Read_failed of chat_failure
+
+type chat_observation =
+  | Out_of_scope
+  | Read of { lines : chat_line list; pages : int; stop : chat_stop }
+
+type chat_reader = since:float -> until:float -> limit:int -> chat_observation
+
+(** The caller reads consecutive physical pages until enough visible lines
+    in the requested time interval are present or the store ends. An observed
+    cursor or failure is distinct from an empty conversation. *)
 val build_timeline :
-  ?load_chat:(agent_name:string -> chat_line list) ->
+  ?load_chat:(agent_name:string -> chat_reader) ->
   Workspace.config ->
   agent_name:string ->
   since_hours:float ->
@@ -61,6 +79,12 @@ val build_timeline :
     includes measured subtotals and missing or invalid reading counts.
     [session_observation] reports the matching roster sources and public
     read failures. Only an agent record provides a session timestamp.
+    [chat_observation] describes the transcript pages read, independently
+    of [limit_exceeded], which reports extra observed events after merging.
+    That field is null when the chat read stopped early without showing any
+    excess. A false value covers the observed sources only.
+    The chat cursor follows append order. Timestamps order the returned
+    rows, not unread history.
 
     [include_tasks] and [include_tool_calls] leave those events out when false.
     [unreadable_activity_rows] counts the activity rows passed on the way that
@@ -72,7 +96,7 @@ val build_timeline :
 type target =
   | Keeper of
       { keeper_name : Keeper_id.Keeper_name.t
-      ; load_chat : Keeper_id.Keeper_name.t -> chat_line list
+      ; load_chat : Keeper_id.Keeper_name.t -> chat_reader
       }
   | Agent of string
 

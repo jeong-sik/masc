@@ -154,8 +154,10 @@ export function scoreSurface(host, actions) {
     const changed = !state || state.song.id !== next.song.id || state.track.id !== next.track.id
     // A selection updates the toolbar and the editor in the same event.
     // ResizeObserver supplies the new width after their layout is final.
+    globalThis.noteCost?.('beforeWidth')
     const resized = state && (state.scale !== next.scale || state.profile !== next.profile ||
-      !pointing && width !== host.clientWidth)
+      !pointing && !globalThis.skipReadingPaper && width !== host.clientWidth)
+    globalThis.noteCost?.('width')
     const rebuild = changed || resized || state.pages !== next.pages || state.bars !== next.bars ||
       state.track !== next.track || state.fretboard !== next.fretboard || state.instrument !== next.instrument ||
       state.sections !== next.sections || state.song.midi !== next.song.midi || state.song.ppq !== next.song.ppq ||

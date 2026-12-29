@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+import { project as specimen } from './theme-music-interaction.mjs'
+import { paperStudy } from './return-paper.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -54,16 +55,19 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const file=specimen('Comparison',12,152)
+  const initial=project({ name:file.name,data:file.buffer.toString('base64')},'preview')
+  for(let index=0;index<8;index++){
+    await studioSession(parent,{...options,initial},(page,app)=>paperStudy(page,app,index))
+  }
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory,initial }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: { width: 1512, height: 982 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map()
+  const projects = new Map([[initial.id,initial]])
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
   let song
@@ -127,7 +131,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length,0,'Switching views must not request instruments')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
       return

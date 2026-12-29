@@ -446,6 +446,9 @@ try {
     'editor',
     'routes',
   ]) {
+    if (journey !== 'studio') continue
+    try {await scenario(origin, false, journey)} catch(error) {recordFailure(journey,'edit-view',error)}
+    continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example

@@ -4,7 +4,7 @@ import * as engine from '@coderline/alphatab'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
-function project(title = 'Track scroll', parts = tracks, bars = measures) {
+export function project(title = 'Track scroll', parts = tracks, bars = measures) {
   const reader = new engine.importer.AlphaTexImporter()
   // Two pitches give the scale finder and next-bar choices actual work.
   const part = Array(bars).fill(':4 0.1 r 3.1 r').join(' | ')

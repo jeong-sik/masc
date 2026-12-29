@@ -2330,14 +2330,20 @@ export function mountStudio(host, bridge) {
   }
   // Switching tabs keeps the same arrangement, mix, timing and selection.
   function changeView(next) {
+    globalThis.noteCost?.('start')
     if (view === 'source' && next !== view) sourceViewport.leave()
+    globalThis.noteCost?.('cover')
     view = next
     showView()
+    globalThis.noteCost?.('show')
     if (view === 'source') drawNotation()
     else drawRoll()
+    globalThis.noteCost?.('draw')
     updateTime(tick)
+    globalThis.noteCost?.('time')
     if (view === 'score') ui.paper.focus({ preventScroll: true })
     else if (view === 'source') drawScore()
+    globalThis.noteCost?.('end')
   }
   listen(ui.scoreView, () => changeView('score'))
   listen(ui.sourceView, () => changeView('source'))

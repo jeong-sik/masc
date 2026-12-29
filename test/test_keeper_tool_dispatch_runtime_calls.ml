@@ -530,15 +530,52 @@ let test_grep_resolves_relative_path_against_cwd () =
       check bool "Grep does not read the same name at the workspace root" false
         (String_util.contains_substring grep_result.raw_output "root-token-alpha"))
 
+let claim_contract id : Masc_domain.task_contract =
+  { completion_contract = [ id ^ "-render"; id ^ "-navigate" ]
+  ; required_evidence = [ id ^ "-screen" ]
+  ; verify_gate_evidence = [ id ^ "-log"; id ^ "-screen" ]
+  ; inspect_gate_evidence = [ id ^ "-inspect" ]
+  }
+;;
+
+let check_claim_requirements id claimed_task =
+  let requirements = Yojson.Safe.Util.member "completion_requirements" claimed_task in
+  let strings field =
+    Yojson.Safe.Util.(member field requirements |> to_list |> List.map to_string)
+  in
+  check (list string) "the selected task's criteria in author order"
+    [ id ^ "-render"; id ^ "-navigate" ] (strings "completion_contract");
+  check (list string) "evidence for verification, excluding inspection"
+    [ id ^ "-log"; id ^ "-screen" ] (strings "required_artifacts")
+;;
+
+(* Follow the link the Keeper actually receives, including its selection
+   and projection, while the queue holds other work. *)
+let read_claim_detail ~config ~meta ~publication_recovery ~ctx_work lookup =
+  let open Yojson.Safe.Util in
+  let name = member "tool" lookup |> to_string in
+  let input = member "arguments" lookup in
+  let result =
+    execute_call_on_full_surface ~config ~meta ~publication_recovery ~ctx_work
+      ~name ~input ()
+  in
+  check string "the returned lookup succeeds" "success" (outcome_label result.disposition);
+  match Yojson.Safe.from_string result.raw_output |> member "snapshot" |> to_list with
+  | [ row ] -> row
+  | _ -> fail "the lookup must retrieve only the claimed Task"
+;;
+
 let test_keeper_task_claim_accepts_specific_task_id () =
   with_exec_fixture "keeper_tool_dispatch_specific_task_claim"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       ignore (Workspace.init config ~agent_name:(Some meta.name));
       ignore
-        (Masc_test_deps.add_task config ~title:"higher priority task" ~priority:1
+        (Masc_test_deps.add_task ~contract:(claim_contract "other")
+           config ~title:"higher priority task" ~priority:1
            ~description:"should not be claimed by explicit task_id");
       ignore
-        (Masc_test_deps.add_task config ~title:"requested task" ~priority:3
+        (Masc_test_deps.add_task ~contract:(claim_contract "chosen")
+           config ~title:"requested task" ~priority:3
            ~description:"must be claimed by explicit task_id");
       let result =
         execute_call_on_full_surface
@@ -555,6 +592,14 @@ let test_keeper_task_claim_accepts_specific_task_id () =
       let claimed_task = Yojson.Safe.Util.member "claimed_task" json in
       check string "claimed requested task" "task-002"
         Yojson.Safe.Util.(member "task_id" claimed_task |> to_string);
+      check_claim_requirements "chosen" claimed_task;
+      let full =
+        read_claim_detail ~config ~meta ~publication_recovery ~ctx_work
+          (Yojson.Safe.Util.member "description_lookup" claimed_task)
+      in
+      check string "the author's background is available separately from the criteria"
+        "must be claimed by explicit task_id"
+        Yojson.Safe.Util.(member "description" full |> to_string);
       let tasks = Workspace.get_tasks_raw config in
       let task_status task_id =
         match
@@ -660,7 +705,8 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       ignore (Workspace.init config ~agent_name:(Some meta.name));
       ignore
-        (Masc_test_deps.add_task config ~title:"higher priority task" ~priority:1
+        (Masc_test_deps.add_task ~contract:(claim_contract "first")
+           config ~title:"higher priority task" ~priority:1
            ~description:"must be auto-claimed when task_id is omitted");
       ignore
         (Masc_test_deps.add_task config ~title:"lower priority task" ~priority:3
@@ -680,6 +726,7 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
       let claimed_task = Yojson.Safe.Util.member "claimed_task" json in
       check string "auto-claimed highest priority task" "task-001"
         Yojson.Safe.Util.(member "task_id" claimed_task |> to_string);
+      check_claim_requirements "first" claimed_task;
       let tasks = Workspace.get_tasks_raw config in
       let task_status task_id =
         match
@@ -698,6 +745,61 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
       match task_status "task-002" with
       | Masc_domain.Todo -> ()
       | _ -> fail "lower priority task should remain todo")
+
+let test_claim_preserves_the_receipt_when_requirements_do_not_fit () =
+  with_exec_fixture "claim_requirements"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      ignore (Workspace.init config ~agent_name:(Some meta.name));
+      let criterion = String.make Common.max_tool_result_wire_bytes 'z' in
+      let contract = { (claim_contract "large") with completion_contract = [ criterion ] } in
+      let call input =
+        let result =
+          execute_call_on_full_surface ~config ~meta ~publication_recovery ~ctx_work
+            ~name:"keeper_task_claim" ~input ()
+        in
+        check string "claim succeeds" "success" (outcome_label result.disposition);
+        check bool "receipt fits the inline transport" true
+          (String.length result.raw_output <= Common.max_tool_result_wire_bytes);
+        Yojson.Safe.from_string result.raw_output
+      in
+      let claim ?contract ~description title =
+        let task = Masc_test_deps.add_task ?contract config ~title ~priority:1 ~description in
+        let json = call (`Assoc [ "task_id", `String task.task_id ]) in
+        let open Yojson.Safe.Util in
+        let claimed = member "claimed_task" json in
+        check string "the claim id stays inline" task.task_id (member "task_id" claimed |> to_string);
+        check bool "no partial requirements" true (member "completion_requirements" claimed = `Null);
+        member "details_omitted" claimed |> to_bool_option,
+        member "description" claimed |> to_string_option
+      in
+      let detail = pair (option bool) (option string) in
+      check detail "a description stays descriptive without a contract"
+        (None, Some "compare both layouts")
+        (claim ~description:"compare both layouts" "no contract");
+      check detail "a large contract has an explicit lookup signal"
+        (Some true, None) (claim ~contract ~description:"separate" "large contract");
+      check detail "a large description also leaves the receipt inline"
+        (Some true, None) (claim ~description:criterion "long description");
+      (* One copy fits a full read. The automatic claim repeats the title
+         in the confirmation message as well as in the task row. *)
+      let title = String.make (Common.max_tool_result_wire_bytes / 2) 't' in
+      let task = Masc_test_deps.add_task config ~title ~priority:1 ~description:"compare" in
+      Masc_test_deps.link_task_to_goal config ~goal_id:"goal-layout" ~task_id:task.task_id;
+      let receipt = call (`Assoc []) in
+      let open Yojson.Safe.Util in
+      let row = member "claimed_task" receipt in
+      let id = member "task_id" row |> to_string in
+      check string "auto-claim returns the selected task" task.task_id id;
+      check string "the linked Goal survives" "goal-layout" (member "goal_id" row |> to_string);
+      check bool "details are available by id" true (member "details_omitted" row |> to_bool);
+      let full =
+        read_claim_detail ~config ~meta ~publication_recovery ~ctx_work
+          (member "details_lookup" row)
+      in
+      check string "the original title is retrievable" title (member "title" full |> to_string);
+      check string "the original scope is retrievable" "compare"
+        (member "description" full |> to_string))
+;;
 
 (* A name no descriptor offers the model is outside every surface. The answer
    says so in one typed error and guesses nothing. *)
@@ -1570,6 +1672,8 @@ let suites =
         test_keeper_task_claim_explicit_unclaimable_rejects_without_auto_claim
       ; test_case "keeper_task_claim with omitted task_id auto-claims highest priority" `Quick
         test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority
+      ; test_case "keeper_task_claim keeps the receipt inline for a large contract" `Quick
+          test_claim_preserves_the_receipt_when_requirements_do_not_fit
       ; test_case "unknown tool returns exact error" `Quick
         test_unknown_tool_returns_exact_error
       ; test_case "model-visible WebSearch reaches misc runtime" `Quick

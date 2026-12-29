@@ -154,6 +154,8 @@ let claim_next_r
                 { task_id = task.id
                 ; title = task.title
                 ; priority = task.priority
+                ; description = task.description
+                ; contract = task.contract
                 ; message
                 }))
     with

@@ -343,6 +343,8 @@ val keeper_world_current_task_status_todo : string
 val keeper_world_current_task_status_done : string
 val keeper_world_current_task_status_cancelled : string
 val keeper_world_current_task_row : string
+val keeper_world_current_task_requirements : string
+val keeper_world_current_task_requirements_omitted : string
 val keeper_world_current_task_other_held : string
 val keeper_world_current_task_handoff : string
 val keeper_world_current_task_handoff_next_step : string
@@ -360,6 +362,8 @@ val keeper_world_namespace_state_heading : string
 val keeper_world_namespace_state_backlog_unreadable : string
 val keeper_world_namespace_state_backlog_empty : string
 val keeper_world_namespace_state_backlog_revision : string
+val keeper_world_namespace_state_assignments : string
+val keeper_world_namespace_state_assignment_conflict : string
 val keeper_world_namespace_state_unclaimed : string
 val keeper_world_namespace_state_claimable : string
 val keeper_world_namespace_state_claimable_rows : string

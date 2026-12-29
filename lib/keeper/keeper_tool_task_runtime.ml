@@ -259,6 +259,19 @@ let task_projection_to_string = function
   | Full -> "full"
 ;;
 
+(* Offer a read of this row only where the claim leaves material out. The
+   Keeper can use the returned arguments unchanged, without scanning the queue. *)
+let full_task_lookup task_id =
+  `Assoc
+    [ "tool", `String Keeper_tooling.Name.(to_string Tasks_list)
+    ; "arguments",
+      `Assoc
+        [ "task_ids", `List [ `String task_id ]
+        ; "projection", `String (task_projection_to_string Full)
+        ]
+    ]
+;;
+
 (* Entry validity is a parse fact and is rejected here. A missing or empty
    evidence_refs list proceeds to the Task transition, which decides
    completion. *)
@@ -764,6 +777,8 @@ let handle_keeper_task_tool_with_outcome
           { task_id = requested_task_id
           ; title = task.title
           ; priority = task.priority
+          ; description = task.description
+          ; contract = task.contract
           ; message
           }
       | Error e when Masc_domain.is_task_not_found e ->
@@ -781,71 +796,64 @@ let handle_keeper_task_tool_with_outcome
           ()
       | Error reason -> Workspace.Claim_next_error reason
     in
-    (match result with
-     | Workspace.Claim_next_claimed { task_id; _ } ->
-       sync_keeper_meta_current_task ~config ~meta ~task_id
-     | Workspace.Claim_next_no_unclaimed
-     | Workspace.Claim_next_error _ -> ());
-    let message =
-      match result with
-      | Workspace.Claim_next_claimed { message; _ } -> message
-      | Workspace.Claim_next_no_unclaimed -> "No unclaimed tasks."
-      | Workspace.Claim_next_error e -> Printf.sprintf "Error: %s" e
+    let response message fields =
+      Yojson.Safe.to_string (`Assoc (("result", `String message) :: fields))
     in
-    let claimed_task_fields =
-      match result with
-      | Workspace.Claim_next_claimed
-          { task_id; title; priority; _ } ->
-          [
-            ( "claim_observation",
-              Task.Tool.build_claim_observation_payload
-                ~now:(Time_compat.now ()) ~agent_name:meta.name
-                ~task_id );
-            ( "claimed_task",
-              `Assoc
-                ([
-                  ("task_id", `String task_id);
-                  ("title", `String title);
-                  ("priority", `Int priority);
-                ] @ claimed_task_goal_fields config task_id) );
-          ]
-      | Workspace.Claim_next_no_unclaimed
-      | Workspace.Claim_next_error _ -> []
-    in
-    let typed_outcome_field =
-      match result with
-      | Workspace.Claim_next_no_unclaimed ->
-        Some
-          ( "typed_outcome"
-          , Keeper_tool_outcome.to_json
-              (Keeper_tool_outcome.No_progress
-                 { reason = Keeper_tool_outcome.No_work_available }) )
-      | Workspace.Claim_next_error e ->
-        Some
-          ( "typed_outcome"
-          , Keeper_tool_outcome.to_json
-              (Keeper_tool_outcome.Error
-                 { reason = Printf.sprintf "keeper_task_claim rejected: %s" e }) )
-      (* A claimed task carries no typed_outcome field, and adding the field
-         here would change the tool payload. *)
-      | Workspace.Claim_next_claimed _ -> None
-    in
-    let payload =
-      Yojson.Safe.to_string
-        (`Assoc
-           ([
-              ("result", `String message);
-            ]
-             @ (match typed_outcome_field with
-                | Some field -> [ field ]
-                | None -> [])
-           @ claimed_task_fields))
+    let outcome message typed =
+      response message [ "typed_outcome", Keeper_tool_outcome.to_json typed ]
     in
     (match result with
-     | Workspace.Claim_next_error _ ->
-       Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection payload
-     | Workspace.Claim_next_claimed _
-     | Workspace.Claim_next_no_unclaimed -> Keeper_tool_execution.success payload)
+     | Workspace.Claim_next_error e ->
+       let reason = Printf.sprintf "keeper_task_claim rejected: %s" e in
+       Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection
+         (outcome (Printf.sprintf "Error: %s" e) (Keeper_tool_outcome.Error { reason }))
+     | Workspace.Claim_next_no_unclaimed ->
+       Keeper_tool_execution.success
+         (outcome "No unclaimed tasks."
+            (Keeper_tool_outcome.No_progress { reason = Keeper_tool_outcome.No_work_available }))
+     | Workspace.Claim_next_claimed { task_id; title; priority; description; contract; message } ->
+       sync_keeper_meta_current_task ~config ~meta ~task_id;
+       let observation =
+         Task.Tool.build_claim_observation_payload
+           ~now:(Time_compat.now ()) ~agent_name:meta.name ~task_id
+       in
+       let goals = claimed_task_goal_fields config task_id in
+       let claimed message title_fields details =
+         let fields =
+           ("task_id", `String task_id)
+           :: (title_fields @ [ "priority", `Int priority ] @ goals @ details)
+         in
+         response message
+           [ "claim_observation", observation; "claimed_task", `Assoc fields ]
+       in
+       (* A description is context for this claim only. It never becomes a
+          verification criterion. *)
+       let has_description = not (String_util.is_blank description) in
+       let details =
+         match Task.Completion_review.completion_requirements contract with
+         | Some requirements ->
+           let context =
+             if has_description then [ "description_lookup", full_task_lookup task_id ] else []
+           in
+           ("completion_requirements", requirements) :: context
+         | None -> if has_description then [ "description", `String description ] else []
+       in
+       let with_title = claimed message [ "title", `String title ] in
+       let fits payload = String.length payload <= Common.max_tool_result_wire_bytes in
+       let payload =
+         let full = with_title details in
+         if fits full then full
+         else (
+           let omitted =
+             [ "details_omitted", `Bool true; "details_lookup", full_task_lookup task_id ]
+           in
+           let summary = with_title omitted in
+           if fits summary then summary
+           (* An automatic claim repeats the title in its message. Even
+              without the contract those two copies can hide the receipt. *)
+           else claimed ("Claimed " ^ task_id) [] omitted)
+       in
+       Keeper_tool_execution.success payload)
     | Keeper_tooling.Name.Task_release ->
     let task_id = Safe_ops.json_string ~default:"" "task_id" args |> String.trim in
     let summary = Safe_ops.json_string ~default:"" "summary" args |> String.trim in

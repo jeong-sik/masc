@@ -576,11 +576,35 @@ let format_goal_observations (summaries : goal_summary list) : string =
           String.concat "\n" (base :: phase @ review @ verdict @ measurement))
        summaries)
 
+(* The quoted texts one block of a request brings: current Task requirements,
+   webhooks in the turn input, Board posts and comments in the world frame.
+   A text that does not fit is read by the ids its row names. Seven days to
+   2026-12-24 held 11,691 turns with a Board text; in 90% of them every text fits. *)
+let quoted_texts_max_bytes = 16_384
+
+(* The contract is outside text. Keep one JSON value on one line, including
+   when a criterion contains a newline or spells a closing prompt tag. *)
+let format_completion_requirements requirements =
+  let json = Yojson.Safe.to_string requirements in
+  let omitted () =
+    render_fragment Prompt_names.keeper_world_current_task_requirements_omitted []
+  in
+  if String.length json > quoted_texts_max_bytes
+  then omitted ()
+  else
+    let quoted = String.split_on_char '<' json |> String.concat "\\u003c" in
+    let row =
+      render_fragment Prompt_names.keeper_world_current_task_requirements
+        [ "requirements", quoted ]
+    in
+    if String.length row <= quoted_texts_max_bytes then row else omitted ()
+;;
+
 (** Render the keeper's own claimed task as standing context.
     The scheduled cycle always runs when proactive lifecycle is enabled, and
     the model must see the work it is holding: id, title, status, and the prior
     owner's handoff summary when one exists. *)
-let format_current_task_with_heading ~heading ?(other_held_ids = [])
+let format_current_task_with_heading ~heading ?requirements ?(other_held_ids = [])
       (task : Masc_domain.task) : string =
   let status_line =
     match task.Masc_domain.task_status with
@@ -613,6 +637,9 @@ let format_current_task_with_heading ~heading ?(other_held_ids = [])
        ; "status", status_line
        ]
      ^ "\n");
+  Option.iter
+    (fun value -> Buffer.add_string buf (format_completion_requirements value ^ "\n"))
+    requirements;
   (match task.Masc_domain.handoff_context with
    | Some (Masc_domain.Handoff_unreadable { reason; raw = _ }) ->
      (* The stored note exists but cannot be read; saying so keeps the model
@@ -694,18 +721,20 @@ let format_current_task_with_heading ~heading ?(other_held_ids = [])
 (* The selected ID can outlive the hold. Only an active assignment in this
    snapshot justifies a claim of ownership or a list of other held tasks. *)
 let format_current_task ?other_held_ids (task : Masc_domain.task) =
-  let heading, ids =
+  let heading, ids, requirements =
     match task.Masc_domain.task_status, other_held_ids with
     | Masc_domain.AwaitingVerification _, _ ->
-      Prompt_names.keeper_world_current_task_heading_submitted, []
+      Prompt_names.keeper_world_current_task_heading_submitted, [], None
     | (Masc_domain.Claimed _ | Masc_domain.InProgress _), Some ids ->
-      Prompt_names.keeper_world_current_task_heading_held, ids
+      ( Prompt_names.keeper_world_current_task_heading_held
+      , ids
+      , Task.Completion_review.completion_requirements task.contract )
     | (Masc_domain.Claimed _ | Masc_domain.InProgress _), None
     | (Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _), _ ->
-      Prompt_names.keeper_world_current_task_heading_selected, []
+      Prompt_names.keeper_world_current_task_heading_selected, [], None
   in
   format_current_task_with_heading
-    ~heading:(render_fragment heading []) ~other_held_ids:ids task
+    ~heading:(render_fragment heading []) ?requirements ~other_held_ids:ids task
 
 (** Format one conversation endpoint presence line. *)
 let format_surface_presence (p : Gate_surface.surface_presence) : string =
@@ -1346,12 +1375,6 @@ let format_work_event_observations ~retries
        ^ String.concat "" (List.map fst rows)
        ^ "\n")
 ;;
-
-(* The quoted texts one block of a request brings: webhooks in the turn input,
-   Board posts and comments in the world frame. A text that does not fit is read
-   by the ids its row names. Seven days to 2026-12-24 held 11,691 turns with a
-   Board text; in 90% of them every text fits. *)
-let quoted_texts_max_bytes = 16_384
 
 (* What arrived with the webhooks among these events. Their rows stay in the
    world frame, which marks the turn as holding text of an unknown writer; the
@@ -2197,10 +2220,8 @@ let prepare_prompt
            a day while its stated reason, that the three were blocked, appeared
            nowhere in the backlog (#27629).
 
-           The revision is what changes when the backlog does. It is an int the
-           snapshot already carries and until now spent only on a presence check
-           in [backlog_statement_of_observation], so nothing new is read and no
-           keeper-authored text crosses into the frame. *)
+           The version and assignment counts come from that same primary
+           read. The host section carries no task-authored text. *)
          (match observation.backlog_revision with
           | None -> ()
           | Some revision ->
@@ -2208,8 +2229,21 @@ let prepare_prompt
               ubuf
               (render_fragment
                  Prompt_names.keeper_world_namespace_state_backlog_revision
-                 [ "revision", string_of_int revision ]
-               ^ "\n"));
+                 [ "revision", string_of_int revision.version ]
+               ^ "\n");
+            let assignments =
+              match revision.assignments with
+              | Conflicting_rows ->
+                render_fragment Prompt_names.keeper_world_namespace_state_assignment_conflict []
+              | Counts counts ->
+                render_fragment
+                  Prompt_names.keeper_world_namespace_state_assignments
+                  [ "claimed", string_of_int counts.claimed
+                  ; "in_progress", string_of_int counts.in_progress
+                  ; "awaiting_verification", string_of_int counts.awaiting_verification
+                  ]
+            in
+            Buffer.add_string ubuf (assignments ^ "\n"));
          if observation.unclaimed_task_count > 0
          then
            Buffer.add_string
@@ -2296,9 +2330,8 @@ let prepare_prompt
                 Prompt_names.keeper_world_namespace_state_claimable
                 [ "count", "0" ]
               ^ "\n");
-         (* The difference is exactly one thing: a Todo task still holding a
-           verification verdict. No goal, tool, or keeper scope narrows the
-           claim pool. *)
+         (* A Todo row whose ID is ambiguous is still present, but it
+            cannot be the unique target of a claim. *)
          let unclaimed_not_offered =
            max 0 (observation.unclaimed_task_count - claimable_task_count)
          in

@@ -323,6 +323,12 @@ cancelled
 ### world.current_task.row (vars: task_id, title, status)
 - {{task_id}} — {{title}} [{{status}}]
 
+### world.current_task.requirements (vars: requirements)
+- Task requirements from its author. Match each criterion to evidence the reviewer can read before submitting. {{requirements}}
+
+### world.current_task.requirements_omitted
+- Read this Task's full contract with keeper_tasks_list using its ID in task_ids and projection=full. The requirements exceed the space for this section.
+
 ### world.current_task.other_held (vars: task_ids)
 - You also hold {{task_ids}}
 
@@ -415,10 +421,16 @@ World State sections sent with only the rows you have not yet received in this s
 - Task backlog: unavailable or recovery-only; task counts are non-authoritative and cannot drive task actions.
 
 ### world.namespace_state.backlog_empty
-- Task backlog: readable; it holds 0 unclaimed tasks and 0 claimable tasks for this keeper.
+- No unclaimed or claimable Tasks.
 
 ### world.namespace_state.backlog_revision (vars: revision)
 - Backlog revision: {{revision}}
+
+### world.namespace_state.assignments (vars: claimed, in_progress, awaiting_verification)
+- Yours · {{claimed}} claimed, {{in_progress}} in progress, {{awaiting_verification}} awaiting verification
+
+### world.namespace_state.assignment_conflict
+- Your assignment counts are unavailable because an assigned Task ID occurs more than once.
 
 ### world.namespace_state.unclaimed (vars: count)
 - Unclaimed tasks: {{count}}

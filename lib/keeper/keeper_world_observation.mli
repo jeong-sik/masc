@@ -286,11 +286,9 @@ type world_observation = {
       autonomous turn. This is the typed current-state counterpart to
       historical chat instructions that mention an approval. *)
 
-  backlog_revision : int option;
-  (** The backlog commit revision observed through the recovery-backed read.
-      [None] means neither primary nor recovery was a valid current backlog;
-      callers must not interpret the accompanying zero counts as an observed
-      empty backlog. *)
+  backlog_revision : Keeper_world_observation_inputs.backlog_revision option;
+  (** Primary revision with this Keeper's assignments. No assignments can
+      be inferred from a missing revision, including a recovery-only read. *)
 
   running_keeper_fiber_count : int;
   (** Number of live keeper fibers for this workspace base path. *)

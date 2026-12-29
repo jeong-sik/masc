@@ -694,7 +694,7 @@ let test_completion_observation_survives_tool_reply approved () =
      unclaimed_task_count=0;claimable_tasks=[];
      scheduled_automation=Keeper_world_observation.empty_scheduled_automation_observation;
      approval_authority={revision=1;state=Approval_authority_complete;pending=[]};
-     backlog_revision=Some 1;running_keeper_fiber_count=0;connected_surfaces=[];
+     backlog_revision=Some { version = 1; assignments = Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 } };running_keeper_fiber_count=0;connected_surfaces=[];
      connected_surface_failures=[];own_recent_board_posts=[];fleet_messages=[];own_recent_actions=Ok []} in
   let turn_decision = Keeper_world_observation.keeper_cycle_decision ~meta observation in
   let rendered = Prompt.build_prompt ~origin_channel:None ~turn_decision

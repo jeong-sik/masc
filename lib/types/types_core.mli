@@ -548,6 +548,9 @@ type claim_next_result =
       { task_id : string
       ; title : string
       ; priority : int
+      ; description : string
+      ; contract : task_contract option
+          (** Both come from the selected row at claim time. *)
       ; message : string
       }
   | Claim_next_no_unclaimed

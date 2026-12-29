@@ -693,6 +693,14 @@ let read_addressed ~base_path ~codebase ~keeper_names ~limit ~offset =
    different fact and stays [Ok []]: there is no ledger to be unable to read. *)
 let read_recent ?keeper_name ?(n = 100) () = index_rows ?keeper_name ~n ()
 
+let read_recent_turn_rows ~keeper_name ~max_turns ~range ~holds =
+  match store () with
+  | None -> Ok []
+  | Some store ->
+    Keeper_tool_call_index.recent_turn_rows ~store ~keeper_name ~max_turns ~range ~holds
+    |> Result.map_error (fun detail -> Index_unavailable detail)
+;;
+
 let read_between ?keeper_name ~from ~until ~limit () =
   match store () with
   | None -> Ok { Keeper_tool_call_index.entries = []; truncated = false; ledger_from = None }

@@ -443,6 +443,9 @@ Tool calls you already made, oldest turn first. `×N` means N consecutive calls.
 ### Your Recent Actions (unavailable)
 Your own tool-call history could not be read this turn ({{detail}}). Check task state before claiming or repeating work.
 
+### world.own_recent_actions.omitted (vars: turn_id, first, last, count)
+- [turn {{turn_id}}] Details omitted for {{count}} calls (positions {{first}} through {{last}} in this turn). Check existing effects before repeating them.
+
 ### world.own_recent_actions.turn_ok_row (vars: provenance, turn_id, tools)
 - [turn {{turn_id}}] {{tools}} -> ok [provenance: {{provenance}}]
 

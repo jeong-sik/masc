@@ -72,10 +72,18 @@ type turn =
   ; calls : call list  (** Persisted order: oldest call of the turn first. *)
   }
 
+type display =
+  | Detail of call
+  | Omitted of { first : int; last : int; count : int }
+
+val display_calls : limit:int -> turn -> display list
+(** Transmission order. Preserve the first call, last call, latest refusal
+    and then the newest remaining calls. A gap names the omitted one-based
+    ordinal range in this turn. The limit has to fit all three anchors. *)
+
 val turns_of_rows
   :  keeper_name:string
   -> max_turns:int
-  -> window_saturated:bool
   -> Yojson.Safe.t list
   -> turn list
 (** Groups already-read log rows into the newest [max_turns] turns belonging to
@@ -85,10 +93,7 @@ val turns_of_rows
     cannot be attributed to a turn the keeper would recognise. A row without a
     {!Keeper_tool_call_row.recorded_input_form} is kept, as {!Unstated_input}.
 
-    [window_saturated] states that the caller's read filled its window, which
-    means it began mid-turn and the oldest group is missing that turn's
-    earliest calls; that group is then discarded rather than rendered
-    incomplete. [max_turns <= 0] returns the empty list. Pure. *)
+    [max_turns <= 0] returns the empty list. Pure. *)
 
 val collect
   :  conversation:Keeper_session_record.conversation
@@ -97,10 +102,8 @@ val collect
   -> (turn list, string) result
 (** Reads the durable tool-call log and applies {!turns_of_rows} to the rows
     of the running conversation ({!Keeper_session_record.holds_row}): the log
-    keeps the calls of the ones before it. Every turn
-    returned is whole: a saturated tail read begins mid-turn, so its oldest
-    group is discarded rather than rendered with calls silently missing. A
-    short read window therefore costs turns, never parts of one. A log the
+    keeps the calls of the ones before it. The read stops at the start of
+    the oldest selected turn, regardless of the number of calls. A log the
     index cannot read is the [Error], with the reason: it is not "no turns",
     and the prompt states it so the keeper knows its own history is missing.
     [max_turns <= 0] is [Ok []] without a read. *)

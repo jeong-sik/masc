@@ -55,12 +55,43 @@ type turn =
   ; calls : call list
   }
 
-(* Sizing hint for the read window, not a bound on any row: how many calls a
-   turn typically makes. Measured on a live Keeper over 932 calls --
-   median 8 per turn, p90 21. Reading short costs turns, never a partial turn:
-   only the oldest group can be clipped by the window edge, and
-   {!turns_of_rows} drops it. *)
-let typical_calls_per_turn = 24
+type display =
+  | Detail of call
+  | Omitted of { first : int; last : int; count : int }
+
+let display_calls ~limit turn =
+  if limit < File_setting.minimum_own_calls_per_turn then
+    invalid_arg "recent actions must have room for the first, last and latest refused call";
+  let count, refusal =
+    List.fold_left (fun (n, refusal) (call : call) ->
+      match call.outcome with
+      | Failed_call _ -> n + 1, Some (n + 1)
+      | Ok_call | Posted_call _ | Deferred_call | Unrecorded_call -> n + 1, refusal)
+      (0, None) turn.calls
+  in
+  (* The first call owns one slot. If the newest refusal is outside the
+     tail, shorten the tail by one, reserving that slot for the refusal. *)
+  let tail =
+    if count <= limit then 1
+    else
+      let from = count - limit + 2 in
+      match refusal with
+      | Some pos when pos > 1 && pos < from -> from + 1
+      | None | Some _ -> from
+  in
+  let add (pos, rev) call =
+    let displayed =
+      if pos = 1 || pos >= tail || Some pos = refusal then Detail call :: rev
+      else
+        match rev with
+        | Omitted gap :: rest ->
+          Omitted { first=gap.first; last=pos; count=gap.count + 1 } :: rest
+        | Detail _ :: _ | [] -> Omitted { first=pos; last=pos; count=1 } :: rev
+    in
+    pos + 1, displayed
+  in
+  List.fold_left add (1, []) turn.calls |> snd |> List.rev
+;;
 
 let string_field name json =
   match Json_util.assoc_member_opt name json with
@@ -73,16 +104,6 @@ let provenance_of_row json =
     | Some value when String.trim value <> "" -> Some value
     | Some _ | None -> None in
   {task_id=identity "task_id"; trace_id=identity "trace_id"}
-
-(* The writer persists [keeper_turn_id] as an integer. A row whose id is not one
-   cannot be ordered against the others, so it is dropped with the unattributed
-   rows rather than folded into an adjacent turn. *)
-let turn_id_field json =
-  match Json_util.assoc_member_opt "keeper_turn_id" json with
-  | Some (`String s) -> int_of_string_opt (String.trim s)
-  | Some (`Int i) -> Some i
-  | _ -> None
-;;
 
 (* Only a refusal carries its output. For a post, preserve enough to locate
    the connector result separately from an earlier approval request.
@@ -142,10 +163,6 @@ let call_of_row ~source_position json =
            source_position; outcome = outcome_of_row json }
 ;;
 
-(* A saturated tail read starts mid-turn, so its oldest group is missing that
-   turn's earliest calls. Rendering a turn with some calls silently absent is
-   worse than not rendering it: the keeper would read a complete-looking
-   history that omits the call it needs to see. *)
 type execution_identity = Recorded_trace of string | Unattributed_occurrence of int
 
 let compare_execution_identity left right =
@@ -154,10 +171,6 @@ let compare_execution_identity left right =
   | Recorded_trace _, Unattributed_occurrence _ -> -1
   | Unattributed_occurrence _, Recorded_trace _ -> 1
   | Unattributed_occurrence l, Unattributed_occurrence r -> Int.compare l r
-;;
-
-let equal_execution_identity left right =
-  compare_execution_identity left right = 0
 ;;
 
 module Turn_key_map = Map.Make (struct
@@ -194,62 +207,48 @@ module Failure_key_map = Map.Make (struct
   end)
 
 (* A missing trace does not authorize joining an earlier equal turn number.
-   Preserve only its contiguous occurrence, including across clipping. *)
+   Preserve only its contiguous occurrence, even across filtered rows. *)
 let rows_with_turn_keys rows =
   let _, rev_rows =
     List.fold_left
-      (fun (previous, (position, acc)) row ->
+      (fun (previous, acc) (position, row) ->
          let keeper = string_field "keeper" row in
          let key =
-           match turn_id_field row with
+           match Keeper_tool_call_index.turn_identity row with
            | None -> None
-           | Some turn_id ->
+           | Some (trace, turn_id) ->
              let execution =
-               match (provenance_of_row row).trace_id with
+               match trace with
                | Some trace -> Recorded_trace trace
                | None ->
                  (match previous with
                   | Some
                       ( prior_keeper
                       , (Unattributed_occurrence _ as identity)
-                      , prior_turn )
-                    when Option.equal String.equal prior_keeper keeper
+                      , prior_turn, prior_position )
+                    when prior_position + 1 = position && Option.equal String.equal prior_keeper keeper
                          && Int.equal prior_turn turn_id -> identity
                   | None
-                  | Some (_, (Recorded_trace _ | Unattributed_occurrence _), _) ->
+                  | Some (_, (Recorded_trace _ | Unattributed_occurrence _), _, _) ->
                     Unattributed_occurrence position)
              in
              Some (execution, turn_id)
          in
          let next_previous =
-           Option.map (fun (execution, turn) -> keeper, execution, turn) key
+           Option.map (fun (execution, turn) -> keeper, execution, turn, position) key
          in
-         next_previous, (position + 1, (position, key, row) :: acc))
-      (None, (0, []))
+         next_previous, (position, key, row) :: acc)
+      (None, [])
       rows
   in
-  List.rev (snd rev_rows)
+  List.rev rev_rows
 ;;
 
-let equal_turn_key (exec_l, turn_l) (exec_r, turn_r) =
-  equal_execution_identity exec_l exec_r && Int.equal turn_l turn_r
-;;
-
-let drop_clipped_leading_turn rows =
-  match List.find_map (fun (_, key, _) -> key) rows with
-  | None -> rows
-  | Some clipped ->
-    List.filter
-      (fun (_, key, _) -> not (Option.equal equal_turn_key key (Some clipped)))
-      rows
-;;
-
-let turns_of_rows ~keeper_name ~max_turns ~window_saturated rows =
+let group_rows ~keeper_name ~max_turns rows =
   if max_turns <= 0
   then []
   else (
     let rows = rows_with_turn_keys rows in
-    let rows = if window_saturated then drop_clipped_leading_turn rows else rows in
     (* One pass in persisted order builds each turn's call list; the turn order
        is then the order the turns first appeared, so both stay source order
        without a sort. *)
@@ -278,6 +277,10 @@ let turns_of_rows ~keeper_name ~max_turns ~window_saturated rows =
         Option.value ~default:[] (Turn_key_map.find_opt turn_id calls_by_turn)
       in
       { turn_id = snd turn_id; calls = List.rev rev_calls }))
+;;
+
+let turns_of_rows ~keeper_name ~max_turns rows =
+  group_rows ~keeper_name ~max_turns (List.mapi (fun index row -> index, row) rows)
 ;;
 
 (* The salience problem this answers: a 12-turn window renders as a hundred
@@ -372,40 +375,19 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
   |> List.map snd
 ;;
 
-let turn_ref_of_row json =
-  match (provenance_of_row json).trace_id, turn_id_field json with
-  | Some trace_id, Some absolute_turn -> Some (Ids.Turn_ref.make ~trace_id ~absolute_turn)
-  | None, (Some (_ : int) | None) | Some (_ : string), None -> None
-;;
-
 let collect ~conversation ~keeper_name ~max_turns =
-  if max_turns <= 0
-  then Ok []
-  else begin
-    (* One turn's worth of slack, so discarding the clipped group still leaves
-       [max_turns] whole ones. *)
-    let n = (max_turns + 1) * typical_calls_per_turn in
-    (* The read stays outside the pool job: it waits for the index's one
-       reader at a time, and a wait inside a job would keep a pool worker. *)
-    match Keeper_tool_call_log.read_recent ~keeper_name ~n () with
+  if max_turns <= 0 then Ok []
+  else
+    let holds ~trace ~turn =
+      let turn = Option.map (fun trace_id -> Ids.Turn_ref.make ~trace_id ~absolute_turn:turn) trace in
+      Keeper_session_record.holds_row conversation ~turn ~chat_at:None
+    in
+    let range = Keeper_session_record.tool_turn_range conversation in
+    match Keeper_tool_call_log.read_recent_turn_rows ~keeper_name ~max_turns ~range ~holds with
     | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error detail
     | Ok rows ->
-      Ok
-        (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-           let own, earlier =
-             List.partition
-               (fun row ->
-                  Keeper_session_record.holds_row conversation ~turn:(turn_ref_of_row row)
-                    ~chat_at:None)
-               rows
-           in
-           (* Short of the window means the store held nothing older, and a row
-              of an earlier conversation means the window reaches past the
-              start of this one: nothing was cut. *)
-           turns_of_rows ~keeper_name ~max_turns
-             ~window_saturated:(List.length rows >= n && List.is_empty earlier)
-             own))
-  end
+      Ok (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        group_rows ~keeper_name ~max_turns rows))
 ;;
 
 let externalize_failures ~base_path ~keeper_name ~tools turns =

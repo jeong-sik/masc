@@ -68,6 +68,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'official_clients.context_rollover_threshold': ['새 세션으로 넘어가는 대화의 크기', 'Kimi Code, Mistral Vibe 같은 프로그램의 대화가 모델 창의 이 비율까지 차면, 다음 턴은 요약으로 시작하는 새 세션을 엽니다. 모델에 따로 적은 값이 있으면 그것을 씁니다.'],
   'official_clients.compaction_keep_ratio': ['대화가 길어져 새 세션으로 넘어갈 때 남기는 최근 대화', '요약하지 않고 넘기는 비율입니다. 모델에 따로 적은 값이 있으면 그것을 씁니다.'],
   'turn.own_turns_max': ['다시 보여 주는 지난 턴의 수', 'Keeper가 전에 한 일을 턴마다 이만큼 다시 보냅니다. 0이면 보내지 않습니다.'],
+  'turn.own_calls_per_turn': ['한 턴에서 다시 보여 줄 도구 호출 수', '첫 호출, 마지막 거절, 마지막 호출을 남기고 생략한 건수를 표시합니다.'],
   'turn.own_board_posts_max': ['다시 보여 주는 자기 게시글의 수', '이미 쓴 글을 또 쓰지 않게 최근에 쓴 글을 보냅니다. 0이면 보내지 않습니다.'],
   'turn.fleet_messages_max': ['보여 주는 전체 공지의 수', '모두에게 보낸 메시지를 최근 것부터 보냅니다. 0이면 보내지 않습니다.'],
   'wiki_contents.enabled': ['턴마다 Wiki 목차 보내기', '켜면 Keeper가 턴마다 Wiki 페이지의 제목과 요약을 받습니다.'],

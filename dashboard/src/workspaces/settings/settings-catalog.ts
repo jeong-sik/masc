@@ -103,7 +103,7 @@ export const SETTINGS_PAGES = [
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
         en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
-      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'official_clients.context_rollover_threshold', 'official_clients.compaction_keep_ratio', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
+      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'official_clients.context_rollover_threshold', 'official_clients.compaction_keep_ratio', 'turn.own_turns_max', 'turn.own_calls_per_turn', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
       { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
       { id: 'boot', title: { ko: 'Keeper를 켜고 다시 켜기', en: 'Starting Keepers, and starting them again' }, holds: ['bootstrap.keeper_retry_sec', 'supervisor'], closed: true },
       { id: 'quiet', title: { ko: '조용한 Keeper 알리기와 활동 요약', en: 'Noticing a quiet Keeper, and activity summaries' }, holds: ['dashboard.keeper_action_stale_sec', 'dashboard.agent_stuck_threshold_sec', 'dashboard.activity_summary_rows'], closed: true },

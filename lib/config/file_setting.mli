@@ -27,6 +27,12 @@ val fleet_messages_max : int t
     [0] carries none. A person's Keeper is also shown at most this many
     mentions. *)
 
+val own_calls_per_turn : int t
+(** Individual calls shown in each recent turn. The first, last and latest
+    refusal each get a place. The ledger and refusal counts stay complete. *)
+
+val minimum_own_calls_per_turn : int
+
 val own_turns_max : int t
 (** How many recent turns supply this Keeper's own actions and how many
     earlier admissions are searched for a repeated work event. [0] disables

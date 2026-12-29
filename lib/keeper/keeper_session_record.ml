@@ -283,6 +283,14 @@ let holds_row { running; start } ~turn ~chat_at =
   Start.shown same_trace not_after running start (place_of { turn; chat_at })
 ;;
 
+let tool_turn_range { running; start } =
+  match start with
+  | None -> Keeper_tool_call_index.All_turns
+  | Some { next_turn; _ } ->
+    Keeper_tool_call_index.After_clear
+      { first_trace=next_turn.trace; first_turn=next_turn.number; running_trace=running }
+;;
+
 let chat_start { running = (_ : string); start } =
   match start with
   | None -> 0

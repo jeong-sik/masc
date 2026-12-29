@@ -18,6 +18,8 @@ let read setting = setting.read ()
 
 let own_board_posts_max = int "MASC_KEEPER_OWN_BOARD_POSTS_MAX" Turn "own_board_posts_max"
 let fleet_messages_max = int "MASC_KEEPER_FLEET_MESSAGES_MAX" Turn "fleet_messages_max"
+let minimum_own_calls_per_turn = 3
+let own_calls_per_turn = int "MASC_KEEPER_OWN_CALLS_PER_TURN" Turn "own_calls_per_turn"
 let own_turns_max = int "MASC_KEEPER_OWN_TURNS_MAX" Turn "own_turns_max"
 
 let checkpoint_save_min_interval_sec =

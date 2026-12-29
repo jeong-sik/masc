@@ -107,6 +107,9 @@ fleet_messages_max = 10
 # A Keeper's own recent actions and the turn admissions searched for an earlier
 # delivery of a work event, from 0 to 200. Zero disables both reads.
 own_turns_max = 10
+# Detailed calls in each recent turn. Keep at least three for the first call,
+# the last refusal and the last call. Counts include the omitted calls.
+own_calls_per_turn = 24
 # Seconds between two checkpoint saves inside a turn, from 0 to 600; 0 saves at
 # every step. The end of a turn and a model's answer are always saved.
 checkpoint_save_min_interval_sec = 30.0

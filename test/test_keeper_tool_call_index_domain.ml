@@ -101,6 +101,35 @@ let require_ok label = function
   | Ok v -> v
   | Error e -> Alcotest.fail (label ^ ": " ^ e)
 
+let test_early_stop_after_clear () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let row ts trace turn =
+    Printf.sprintf
+      {|{"keeper":"alpha","ts":%d.0,"tool":"Read","trace_id":"%s","keeper_turn_id":%d}|}
+      ts trace turn
+  in
+  ignore (write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+            [ row 10 "past" 1; row 20 "first" 2; row 30 "first" 3
+            ; row 40 "first" 4; row 50 "first" 2; row 60 "now" 1 ]);
+  let visited = ref [] in
+  let holds ~trace ~turn =
+    visited := (trace, turn) :: !visited;
+    trace = Some "now" || (trace = Some "first" && turn >= 4)
+  in
+  let rows =
+    require_ok "after clear"
+      (Keeper_tool_call_index.recent_turn_rows ~store ~keeper_name:"alpha"
+         ~range:(After_clear { first_trace = "first"; first_turn = 4; running_trace = "now" })
+         ~max_turns:10 ~holds)
+  in
+  let identity = Alcotest.(pair (option string) int) in
+  Alcotest.(check (list identity)) "both retained traces despite interleaved old calls"
+    [Some "first", 4; Some "now", 1]
+    (List.filter_map (fun (_, json) -> Keeper_tool_call_index.turn_identity json) rows);
+  Alcotest.(check bool) "the search stopped before scanning the entire archive" false
+    (List.mem (Some "past", 1) !visited)
+;;
+
 let test_tuning_pragmas_batch_indexing_and_query_parity () =
   with_temp_ledger @@ fun ~ledger_dir ~store ->
   let d1 =
@@ -125,8 +154,10 @@ let test_tuning_pragmas_batch_indexing_and_query_parity () =
   Alcotest.(check int) "all 5 rows indexed across 3 day files" 5 (List.length recent_all);
   let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
   (match read_single_pragma ~db_path "PRAGMA user_version" with
-   | Sqlite3.Data.INT 9L -> ()
-   | _ -> Alcotest.fail "schema_version must remain 9");
+   | Sqlite3.Data.INT installed ->
+     Alcotest.(check int64) "installed version matches the reader"
+       (Int64.of_int Index.schema_version) installed
+   | _ -> Alcotest.fail "user_version is not an integer");
   (match read_single_pragma ~db_path "PRAGMA journal_mode" with
    | Sqlite3.Data.TEXT mode ->
      Alcotest.(check string) "WAL journal mode" "wal" (String.lowercase_ascii mode)
@@ -568,6 +599,8 @@ let () =
         ] );
       ( "sqlite tuning and direct decoders",
         [
+          Alcotest.test_case "late calls after a clear do not require the full archive" `Quick
+            test_early_stop_after_clear;
           Alcotest.test_case "tuning PRAGMAs, batch indexing, and stale deletion parity" `Quick
             test_tuning_pragmas_batch_indexing_and_query_parity;
           Alcotest.test_case "unexpected column types fail closed and rebuild cleanly" `Quick

@@ -130,11 +130,11 @@ let claim_next_r
              ~log_label:"claim_next_log"
              ~log_payload:
                (`Assoc
-                   [ "type", `String "task_claim_next"
+                   [ Workspace_task_loop_event.Key.event_type, `String Workspace_task_loop_event.claim_next_type
                    ; "agent", `String agent_name
-                   ; "task", `String task.id
+                   ; Workspace_task_loop_event.Key.transition_task, `String task.id
                    ; "priority", `Int task.priority
-                   ; "ts", `String now
+                   ; Workspace_task_loop_event.Key.recorded_at, `String now
                    ]);
            let base_message =
              Printf.sprintf

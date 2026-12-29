@@ -268,14 +268,14 @@ let claim_task_with_details_r
              ~log_label:"claim_log"
              ~log_payload:
                (`Assoc
-                   [ "type", `String "task_claim"
+                   [ Workspace_task_loop_event.Key.event_type, `String Workspace_task_loop_event.claim_type
                    ; "agent", `String agent_name
                    ; ( "actor_kind"
                      , `String
                          (Workspace_task_classify.task_actor_kind_to_string
                             Workspace_task_classify.Agent) )
-                   ; "task", `String task_id
-                   ; "ts", `String now
+                   ; Workspace_task_loop_event.Key.transition_task, `String task_id
+                   ; Workspace_task_loop_event.Key.recorded_at, `String now
                    ]);
            let base_msg = Printf.sprintf "%s claimed %s" agent_name task_id in
            let claim_msg =

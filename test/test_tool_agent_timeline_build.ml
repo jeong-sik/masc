@@ -158,6 +158,133 @@ let ev_detail_str e key =
 let ev_detail_int e key =
   Yojson.Safe.Util.(e |> member "detail" |> member key |> to_int)
 
+let with_task f =
+  with_dir_config (fun dir config ->
+    Masc_test_deps.with_workspace dir @@ fun () ->
+    let agent_name = "alice" in
+    ignore (Lib.Workspace.init config ~agent_name:(Some agent_name));
+    let created = Masc_test_deps.add_task config ~title:"Timeline" ~description:"" ~priority:1 in
+    f config ~agent_name ~task_id:created.task_id)
+;;
+
+let task_ok = function
+  | Ok value -> value
+  | Error error -> fail (Masc_domain.masc_error_to_string error)
+;;
+
+let task_rows json =
+  events_list json
+  |> List.filter (fun e -> String.starts_with ~prefix:"task_" (ev_type e))
+;;
+
+let task_field name json = Yojson.Safe.Util.(json |> member "task_observation" |> member name)
+
+let test_task_receipts () =
+  let module W = Lib.Workspace in
+  with_task @@ fun config ~agent_name ~task_id ->
+  let verify expected =
+    let json = build config ~agent_name in
+    let rows = task_rows json in
+    check (list string) "retained changes" expected (List.map ev_type rows);
+    check int "one claim" 1 (summary_int json "tasks_claimed");
+    check int "all snapshot states have a record" 0
+      (Yojson.Safe.Util.to_int (task_field "snapshot_only_count" json));
+    rows
+  in
+  ignore (task_ok (W.claim_task_r config ~agent_name ~task_id ~auto_start:false ()));
+  ignore (verify ["task_claimed"]);
+  let move ?notes action =
+    task_ok (W.transition_task_r config ~agent_name ~task_id ~action ?notes ()) |> ignore
+  in
+  move Start;
+  let started = ["task_claimed"; "task_started"] in
+  ignore (verify started);
+  let submit notes =
+    move ~notes Submit_for_verification;
+    let task = List.find (fun (t : Masc_domain.task) -> String.equal t.id task_id) (W.get_tasks_raw config) in
+    match task.task_status with
+    | AwaitingVerification { verification_id; _ } -> verification_id
+    | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> fail "no pending verification"
+  in
+  let decide verification_id verdict =
+    task_ok (W.commit_verdict_r config ~task_id ~verification_id ~verdict
+      ~authority:(Masc_domain.Human_operator { operator_id = "reviewer" }) ()) |> ignore
+  in
+  let first = submit "first draft" in
+  let pending = started @ ["task_submitted_for_verification"] in
+  check string "verified submission" first (ev_detail_str (List.nth (verify pending) 2) "verification_id");
+  decide first (Verdict_rejected { reason = "missing result"; flaws = None });
+  let rejected = pending @ ["task_rejected"] in
+  check string "rejected the same submission" first
+    (ev_detail_str (List.nth (verify rejected) 3) "verification_id");
+  let next = submit "including the result" in
+  check bool "new submission" false (String.equal first next);
+  let submitted = rejected @ ["task_submitted_for_verification"] in
+  let revision = List.nth (verify submitted) 4 in
+  check string "revision" next (ev_detail_str revision "verification_id");
+  check string "predecessor" first (ev_detail_str revision "follows_rejected_verification_id");
+  decide next Verdict_approved;
+  let receipt = List.nth (verify (submitted @ ["task_completed"])) 5 in
+  check string "approved revision" next (ev_detail_str receipt "verification_id");
+  check string "operator" "reviewer" (ev_detail_str receipt "actor");
+  check string "producer" agent_name (ev_detail_str receipt "assignee");
+  check int "count approval only" 1 (summary_int (build config ~agent_name) "tasks_completed");
+  check int "no work attributed to same-named agent" 0
+    (List.length (task_rows (build config ~agent_name:"reviewer")));
+  let small = build ~limit:1 config ~agent_name in
+  check int "old claim outside returned page" 0 (summary_int small "tasks_claimed");
+  check bool "more available" true Yojson.Safe.Util.(small |> member "limit_exceeded" |> to_bool);
+  (* Archive the metadata without editing any of the ledger. *)
+  let backlog = W.read_backlog config in
+  W.write_backlog config { backlog with tasks = [] };
+  let after = task_rows (build config ~agent_name) in
+  check int "all receipts survive" 6 (List.length after);
+  check bool "no invented title" true Yojson.Safe.Util.(List.hd after |> member "detail" |> member "title" = `Null)
+;;
+
+let test_task_history_coverage () =
+  let module W = Lib.Workspace in
+  let open Yojson.Safe.Util in
+  with_task @@ fun config ~agent_name ~task_id ->
+  (match W.claim_next_r config ~agent_name ~auto_start:true () with
+   | Claim_next_claimed chosen -> check string "own" task_id chosen.task_id
+   | Claim_next_no_unclaimed -> fail "expected task"
+   | Claim_next_error error -> fail error);
+  let own () = build config ~agent_name in
+  let started = ["task_claimed"; "task_started"] in
+  check (list string) "two real rows" started (List.map ev_type (task_rows (own ())));
+  let dir = Dated_jsonl.Store.dir (W.task_ledger config) in
+  let saved = dir ^ "-held" in
+  Unix.rename dir saved;
+  let absent = own () in
+  check int "no rows created from the snapshot" 0 (List.length (task_rows absent));
+  check string "separate snapshot" "in_progress"
+    (absent |> task_field "snapshot_only" |> to_list |> List.hd |> member "status" |> to_string);
+  Fs_compat.save_file dir "broken directory";
+  let broken = own () in
+  check string "read broken" "unreadable" (to_string (task_field "status" broken));
+  check bool "no zero match claim" true (task_field "matched_events" broken = `Null);
+  check bool "coverage not known" true (member "limit_exceeded" broken = `Null);
+  let disabled =
+    Lib.Tool_agent_timeline.build_timeline config ~agent_name ~since_hours:24.
+      ~limit:50 ~include_tasks:false ~include_tool_calls:false |> read
+  in
+  check string "no read requested" "disabled" (to_string (task_field "status" disabled));
+  Sys.remove dir;
+  Unix.rename saved dir;
+  ignore (task_ok (W.release_task_r config ~agent_name ~task_id ()));
+  ignore (task_ok (W.transition_task_r config ~agent_name ~task_id ~action:Claim ()));
+  ignore (task_ok (W.cancel_task_as_operator_r config ~operator_id:"ops" ~task_id ~reason:"stop" ()));
+  W.log_event config (`Assoc ["type", `String "task_transition"; "agent", `String agent_name]);
+  let partial = own () in
+  check string "damaged event" "partial" (to_string (task_field "status" partial));
+  check int "one damaged" 1 (to_int (task_field "unreadable_rows" partial));
+  check (list string) "unaffected rows survive"
+    (started @ ["task_released"; "task_claimed"; "task_cancelled"])
+    (List.map ev_type (task_rows partial));
+  check int "operator action not the agent's" 0 (List.length (task_rows (build config ~agent_name:"ops")))
+;;
+
 let test_session_observation () =
   with_config (fun config ->
       let module W = Lib.Workspace in
@@ -586,6 +713,10 @@ let () =
           test_case "summary sums each turn's usage" `Quick test_sums_turn_usage;
           test_case "invalid and overflowing usage" `Quick test_unusable_readings;
           test_case "session provenance and unavailable roster" `Quick test_session_observation;
+        ] );
+      ( "task-ledger",
+        [ test_case "verdict lineage outlives snapshot" `Quick test_task_receipts
+        ; test_case "auto-start, release, cancellation, absent and broken history" `Quick test_task_history_coverage
         ] );
       ( "keeper-chat-source",
         [

@@ -23,6 +23,11 @@ module Key : sig
   val verdict : string
 end
 
+val claim_type : string
+val claim_next_type : string
+(** Discriminators of the direct and next-available claim records. Neither
+    enters the submit–verdict measurement. *)
+
 val transition_type : string
 (** A transition row's {!Key.event_type}. *)
 

@@ -8,6 +8,8 @@ module Key = struct
   let verdict = "verdict"
 end
 
+let claim_type = "task_claim"
+let claim_next_type = "task_claim_next"
 let transition_type = "task_transition"
 let verdict_type = "task_completion_verdict"
 

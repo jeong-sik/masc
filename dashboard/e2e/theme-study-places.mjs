@@ -27,6 +27,37 @@ export async function checkLandscape(panel, picture, images) {
   else images.set(picture, image.background)
 }
 
+/** Compare the line boxes, not scrollHeight. A display face can be taller than
+ * its line height, so scrollHeight grows while every letter is still visible. */
+function titleGeometry(el) {
+  const box = el.getBoundingClientRect()
+  const buttons = [...el.parentElement.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+  const style = getComputedStyle(el)
+  const lineHeight = parseFloat(style.lineHeight)
+  const text = document.createRange()
+  text.selectNodeContents(el)
+  // Half-leading is even above and below, so each line box shares the centre of its text.
+  const lines = []
+  for (const row of text.getClientRects()) {
+    const centre = row.top + row.height / 2
+    if (row.width && !lines.some(line => Math.abs(line - centre) < lineHeight / 2)) lines.push(centre)
+  }
+  return {
+    viewport: innerWidth, lines: lines.length, lineHeight, height: box.height,
+    overhang: el.scrollHeight - el.clientHeight,
+    fits: {
+      titleOnScreen: box.left >= 0 && box.top >= 0 && box.bottom <= innerHeight,
+      titleBesideButtons: buttons.length > 0 && buttons.every(button => box.right <= button.left),
+      wordsInWidth: el.scrollWidth <= el.clientWidth,
+      // Browsers round half-leading to whole pixels.
+      linesInHeight: lines.every(line => line - lineHeight / 2 >= box.top - 1 && line + lineHeight / 2 <= box.bottom + 1),
+      // Letters may reach past their line box, so the title must not cut them there.
+      lettersUncut: style.overflowX === 'visible' && style.overflowY === 'visible',
+      buttonsOnScreen: buttons.every(button => button.top >= 0 && button.right <= innerWidth && button.bottom <= innerHeight),
+    },
+  }
+}
+
 export async function checkStudyPlaces({
   page, mobile, capture, size, bar, panel, reading, images, openRound, press, publish, base,
 }) {
@@ -118,17 +149,8 @@ export async function checkStudyPlaces({
     await invite(base)
     await openRound()
     const heading = panel.getByRole('heading', { name: title, exact: true })
-    const geometry = await heading.evaluate(el => {
-      const r = el.getBoundingClientRect()
-      const close = el.parentElement.querySelector('button').getBoundingClientRect()
-      return {
-        viewport: innerWidth, lines: Math.round(r.height / parseFloat(getComputedStyle(el).lineHeight)),
-        titleInside: r.left >= 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= close.left
-          && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
-        closeInside: close.top >= 0 && close.right <= innerWidth && close.bottom <= innerHeight,
-      }
-    })
-    assert(geometry.lines > 1 && geometry.titleInside && geometry.closeInside, JSON.stringify(geometry))
+    const geometry = await heading.evaluate(titleGeometry)
+    assert(geometry.lines > 1 && Object.values(geometry.fits).every(Boolean), JSON.stringify(geometry))
     const dismiss = panel.getByRole('button', { name: '닫기', exact: true })
     await capture(page, size + '-study-long-title')
     await dismiss.tap()

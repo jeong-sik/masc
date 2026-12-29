@@ -19,6 +19,7 @@ import { checkSkillEditor } from './theme-skill-editor.mjs'
 const targets = {
   [ROUTE.lanes]: '[data-testid=lanes-spotlight-card-dawn]',
   [ROUTE.lanesAddons]: '[data-testid=runtime-addons-tab] .la-views',
+  [ROUTE.lanesCourse]: '[data-testid=course-start]',
   [ROUTE.workGoals]: '[data-testid=goals-phase-filter]',
   [ROUTE.workTasks]: 'select[data-testid=tasks-status-filter]',
   [ROUTE.workSchedules]: '.wk-schedule-row',

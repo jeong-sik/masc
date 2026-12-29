@@ -262,6 +262,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     subtabs: [
       { id: 'workflows', labelCopy: NAV_SUBTAB_COPY.workflows, path: ROUTE.lanes, access: 'member', defaultProvenance: 'LIVE SSE' },
       { id: 'addons', labelCopy: NAV_SUBTAB_COPY.addons, path: ROUTE.lanesAddons, access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'course', labelCopy: NAV_SUBTAB_COPY.course, path: ROUTE.lanesCourse, access: 'member', defaultProvenance: 'SNAPSHOT' },
     ],
   },
   {
@@ -407,6 +408,7 @@ export const DASHBOARD_HOME = {
  */
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   DASHBOARD_HOME,
+  { id: 'lanes-course', workspace: 'lanes', subroute: 'course', path: ROUTE.lanesCourse, keywords: ['patchbay', 'course', 'recipe', 'lesson', '패치베이', '강좌', '강의', '실습', '배선', '업무 조합'], access: 'member', defaultProvenance: 'SNAPSHOT' },
   { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈', '브라우저', 'browser lane', '구독', 'webhook', '웹훅', '입출력'], access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, keywords: ['task', 'backlog', '작업'], access: 'member', defaultProvenance: 'SYNCED' },

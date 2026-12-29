@@ -38,6 +38,7 @@ import { checkRackNames, withRackGoals } from './theme-rack.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
 import { checkRecipeExample } from './theme-patchbay-recipes.mjs'
+import { checkCourse } from './theme-patchbay-course.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -247,6 +248,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'recipient-recovery') return await checkRecipientRecovery({ page, origin, size, capture })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
+    if (journey === 'patchbay-course') return await checkCourse({ page, size, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
     if (journey === 'palettes') {
       // Start without toast notifications or saved files from the route tour.
@@ -428,6 +430,7 @@ try {
     'connector-records',
     'patchbay-example',
     'patchbay-recipes',
+    'patchbay-course',
     'patchbay-comparison',
     'palette-studio',
     'patch-plan',

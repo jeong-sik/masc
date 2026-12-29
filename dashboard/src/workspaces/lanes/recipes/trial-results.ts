@@ -5,13 +5,8 @@ import {
   humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, shortJackLabel, verdictBranch, type PatchbayCable,
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
-import type { Ports } from './ports'
+import { verifierInput, type Ports } from './ports'
 import type { Composition, RecipientField } from './wiring'
-
-export function verifierInput(source: string, ports: Ports): boolean {
-  const jack = parseOutJack(source)
-  return ports.verdictSource !== null && jack?.owner.kind === 'domain' && jack.owner.source === 'verifier'
-}
 
 function gateLabel(gate: Gate, ports: Ports): string {
   if (gate.kind === 'all') return gate.gates.map(part => gateLabel(part, ports)).join(' · ')
@@ -29,7 +24,7 @@ export function TrialRoute({ cable, composition, ports, repair }: {
   const scope = parseFilterExpr(cable.whenFilter)
   const role = composition.labels.get(cable.id) ?? '기존 연결'
   return html`
-    <div className="pb-trial-route">
+    <span className="pb-trial-route">
       <strong>${role} → ${shortJackLabel(cable.toJack, names, utilities)}</strong>
       <small>${shortJackLabel(cable.fromJack, names, utilities)}
         ${scope.kind === 'goal' && ` · 목표 ${scope.value} 범위`}
@@ -37,7 +32,7 @@ export function TrialRoute({ cable, composition, ports, repair }: {
       </small>
       ${repair && html`<button type="button" className="pb-btn" aria-label=${role + ' ' + repair.label}
         onClick=${repair.open}>${repair.label}</button>`}
-    </div>
+    </span>
   `
 }
 

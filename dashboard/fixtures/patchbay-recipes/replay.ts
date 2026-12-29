@@ -5,8 +5,10 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { activity, grade, ports as coursePorts } from '../../src/workspaces/lanes/course/activity'
 import { exampleOutput, recipePorts } from '../../src/workspaces/lanes/patchbay-recipes.test-fixture'
 import { events, recipes, type Recipe, type Signal } from '../../src/workspaces/lanes/recipes/catalog'
+import { examplePaths } from '../../src/workspaces/lanes/recipes/example-paths'
 import { canSplit, compose, newRoute, scopedSignals, type Route } from '../../src/workspaces/lanes/recipes/wiring'
 
 const suggested = new Set(recipes.flatMap(r => r.wires.map(([signal]) => signal)))
@@ -39,7 +41,7 @@ function scenario(recipe: Recipe) {
 }
 
 interface Decision {
-  readonly kind: 'wake' | 'forward' | 'links_unread' | 'quorum_short'
+  readonly kind: 'wake' | 'forward' | 'links_unread' | 'quorum_short' | 'closed' | 'unread'
   readonly cables: string[]
   readonly receiver?: string
   readonly required?: number
@@ -96,15 +98,27 @@ const groups = [
 ]
 assert.ok(recipes.length > 0, 'No recipes to replay')
 const cases = [...recipes, ...(remaining.length ? [custom] : [])].map(scenario)
-const inputs = [...cases.map(c => c.input), ...groups.map(c => c.input)]
+const course = recipes.map(recipe => {
+  const task = activity(recipe)
+  if (!task.ok) throw new Error(recipe.id + ' · ' + task.reason)
+  const sources = [...new Set(task.selections.routes.map(row => row.source))]
+  const input = { id: task.built.patch.id, toml: task.built.patch.toml, sources,
+    course: { idle: task.availability !== 'busy' } }
+  return { task, input }
+})
+const inputs = [...cases, ...groups, ...course].map(c => c.input)
 assert.equal(new Set(inputs.map(item => item.id)).size, inputs.length)
+// Same contract and cable IDs, different facts. Do not rewrite the TOML.
+const comparisons = course.filter(c => c.task.availability === 'busy').flatMap(({ task, input }) =>
+  ([true, null] as const).map(idle => ({ task, input: { ...input, course: { idle } } })))
+const allInputs = [...inputs, ...comparisons.map(c => c.input)]
 const executable = fileURLToPath(new URL('../../../_build/default/test/patchbay_recipes/patchbay_recipe_replay.exe', import.meta.url))
 const raw = execFileSync(executable, [], {
-  input: JSON.stringify(inputs), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  input: JSON.stringify(allInputs), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
 })
 const answers: { id: string; trials: Observation[] }[] = JSON.parse(raw)
-assert.equal(answers.length, inputs.length)
-for (const [index, input] of inputs.entries()) {
+assert.equal(answers.length, allInputs.length)
+for (const [index, input] of allInputs.entries()) {
   const answer = answers[index]!
   assert.equal(answer.id, input.id)
   assert.deepEqual(answer.trials.map(t => t.from), input.sources, answer.id)
@@ -129,6 +143,44 @@ const groupChecks = groups.map(({ expected, input }, i) => {
   }
   return { id: input.id, expected, toml: input.toml, ...row }
 })
+// Judge the course's own documents. The earlier role fixture cannot catch
+// drift in the teaching ports, complementary Gates, or quiz answer key.
+const exercises = [...course, ...comparisons].map(({ task, input }, i) => {
+  const { trials } = answers[cases.length + groups.length + i]!
+  const idle = input.course.idle
+  const roster = idle === null ? 'unknown' : idle ? 'current' : 'busy'
+  for (const row of trials) {
+    const where = [input.id, roster, row.from].join(' · ')
+    assert.deepEqual(row.disabled, [], where + ' · disabled')
+    const paths = examplePaths(task.built, coursePorts, row.from)
+    const decide = paths.decide(roster, new Map())
+    const cables = paths.input.filter(c => c.id !== task.built.verdictSplit?.input.id)
+    const compare = (goal: string, effects: Decision[]) => {
+      const expected = cables.flatMap(c => {
+        const state = decide(c, goal)
+        if (state === 'outside') return []
+        return [c.id + '/' + (state === 'open' ? 'wake' : state === 'dynamic' ? 'unread' : 'closed')]
+      })
+      const actual = effects.filter(d => d.kind !== 'forward').flatMap(d => d.cables.map(id => id + '/' + d.kind))
+      assert.deepEqual(actual.sort(), expected.sort(), where + ' · goal=' + goal)
+    }
+    compare(task.selections.scope, row.enabled)
+    if (row.withoutGoal) compare('', row.withoutGoal)
+  }
+  if (i < course.length) {
+    const event = trials.find(row => row.from === task.from)!
+    const actual = task.linked && !task.goal ? event.withoutGoal! : event.enabled
+    const selected = new Set(actual.filter(d => d.kind === 'wake').flatMap(d => d.cables))
+    assert.ok(grade(task, selected, !selected.size, null).match, input.id + ' · engine answer was rejected')
+    for (const { cable } of task.rows) {
+      const changed = new Set(selected)
+      if (changed.has(cable.id)) changed.delete(cable.id)
+      else changed.add(cable.id)
+      assert.ok(!grade(task, changed, !changed.size, null).match, input.id + ' · accepted a changed answer')
+    }
+  }
+  return { id: input.id, toml: input.toml, roster, question: task.from, goal: task.goal, trials }
+})
 const results = routed.slice(0, recipes.length)
 const additional = routed.slice(recipes.length)
 const trials = results.flatMap(row => row.trials)
@@ -142,6 +194,8 @@ const summary = {
   receivingRoles: trials.reduce((sum, row) => sum + row.enabled.filter(d => d.kind === 'wake').length, 0),
   additionalSignals: remaining.length, groupChecks: groupChecks.length,
   additionalDecisions: count([...additional.flatMap(row => row.trials), ...groupChecks]),
+  courseQuestions: course.length, courseRostersCompared: comparisons.length,
+  courseEvents: exercises.reduce((n, row) => n + row.trials.length, 0),
 }
-if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ summary, results, additional, groupChecks }, null, 2) + '\n')
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ summary, results, additional, groupChecks, exercises }, null, 2) + '\n')
 console.log('Patchbay · Dashboard → TOML → OCaml', summary)

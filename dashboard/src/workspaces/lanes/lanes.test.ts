@@ -8,7 +8,7 @@ import {
   makeKeepersRosterGqlEnvelope,
   makeKeepersTurnsGqlEnvelope,
 } from '../../test-support/keepers-graphql'
-import { render, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../patchbay/patchbay-drafts'
@@ -19,7 +19,7 @@ import { resetUserPrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
-import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
+import { keeperPath, patchbayCoursePath, patchbayPath, patchbayPracticePath, patchbayRecipePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
 import type { KeeperRosterItem, KeeperTurnPreparation, TurnActivity } from '../keepers/types'
@@ -2030,6 +2030,39 @@ describe('WorkflowsTab DOM integration', () => {
       stopRouter()
       forgetUnsavedPatch()
     }
+  })
+
+  it('opens just the course number after the live read and never imports lesson recipients or offers a live sheet in practice', async () => {
+    const first = heldBack()
+    stubServer({ patchbay: async () => {
+      await first.passed
+      return patchbayResponse([], { configuredKeeperNames: ['workplace'] })
+    } })
+    navigate(patchbayRecipePath('55'))
+    await mount()
+    const sheet = () => container.querySelector<HTMLDialogElement>('.pb-sheet-backdrop[aria-label="업무 조합"]')
+    expect(sheet()).toBeNull()
+    first.open()
+    await waitFor(() => expect(q('recipe-55')?.getAttribute('aria-current')).toBe('true'))
+    const reader = within(sheet()!)
+    expect(reader.getByRole('link', { name: /강좌로 열기/ }).getAttribute('href')).toBe('#' + patchbayCoursePath('55'))
+    fireEvent.click(reader.getByTestId('recipe-configure'))
+    const target = reader.getByTestId('recipe-to-0') as HTMLSelectElement
+    expect(target.value).toBe('')
+    expect([...target.options].map(option => option.value)).toEqual(['', 'keeper:workplace'])
+    expect((reader.getByTestId('recipe-apply') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(reader.getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(sheet()).toBeNull())
+    expect(currentRoute.value.query.recipe).toBeUndefined()
+    await pressRefresh()
+    await refreshSettled()
+    expect(sheet()).toBeNull()
+    await act(async () => { navigate(patchbayPracticePath('course-1') + '&recipe=01') })
+    await waitFor(() => expect(q('pb-walkthrough-coach')).not.toBeNull())
+    expect(sheet()).toBeNull()
+    await act(async () => { navigate(patchbayRecipePath('00')) })
+    await waitFor(() => expect(q('pb-recipes-open')).not.toBeNull())
+    expect(sheet()).toBeNull()
   })
 
   it('keeps practice separate from the editor across first read, refresh, lesson changes and return', async () => {

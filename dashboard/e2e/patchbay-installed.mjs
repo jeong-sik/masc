@@ -208,6 +208,37 @@ async function checkRecipeRoutes(baseline, readback) {
   verify('recipe-kept-view', () => assert.equal(mode, 'view'))
 }
 
+async function checkCourse(baseline, readback) {
+  stage = 'patchbay-course'
+  check = 'course-open'
+  await page.setViewportSize({ width: 1440, height: 1210 })
+  await page.locator('a[data-subtab="course"]:visible').click()
+  const course = page.getByTestId('patchbay-course')
+  await course.getByRole('link', { name: /겹치는 판정 분기/ }).click()
+  check = 'course-branches'
+  await course.getByRole('checkbox', { name: '기술 책임', exact: true }).check()
+  await course.getByRole('checkbox', { name: '수정 조정', exact: true }).check()
+  await course.getByRole('radio', { name: /이전 커밋/ }).check()
+  await course.getByRole('button', { name: '정답과 해설 확인' }).click()
+  await course.locator('[data-passed=true]').waitFor()
+  const count = await course.locator('form [data-effect=open]').count()
+  verify(check, () => assert.equal(count, 2))
+  // Allow the preceding template editor's transient notification to clear.
+  await page.locator('.ap-toast--info').first().waitFor({ state: 'hidden' })
+  await course.locator('form').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture('course-branches')
+  check = 'course-draft'
+  await course.getByRole('button', { name: '이 배선으로 실습하기' }).click()
+  await course.getByTestId('recipe-apply').click()
+  const sample = parse(await course.getByTestId('course-draft').innerText())
+  verify(check, () => {
+    assert.equal(sample.patch.enabled, false)
+    assert.equal(sample.utilities.length, 1)
+  })
+  const after = await readback()
+  verify('course-no-save', () => assert.deepEqual(after.patches, baseline.patches))
+}
+
 async function checkPanels(baseline, readback) {
   stage = 'panel-editor'
   check = 'panel-template'
@@ -432,6 +463,7 @@ try {
       verify(check, () => assert.ok(returned))
     }
     await checkPanels(reopened, readback)
+    await checkCourse(reopened, readback)
   } else {
     stage = 'refusal-readback'
     const result = await readback()

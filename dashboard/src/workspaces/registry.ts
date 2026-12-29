@@ -136,6 +136,8 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
 })
 
 const workspaceViews = new Map<WorkspaceId, PreloadableLazy<WorkspaceViewProps>>()
+const patchbayCourse = createPreloadableLazy<WorkspaceViewProps>(async () =>
+  (await import('./lanes/course')).PatchbayCourse)
 
 type Entry = Pick<ResolvedRoute, 'workspace' | 'subroute' | 'entityId' | 'entityTab'>
 
@@ -148,6 +150,10 @@ export function workspaceEntry(target: Entry): {
 } {
   if (target.workspace === 'lanes' && target.subroute === 'addons') {
     return { Component: AddonRoute, preloadSubroute: addonView(target).preload }
+  }
+  if (target.workspace === 'lanes' && target.subroute === 'course') {
+    // The teaching roster is bundled. A lesson never needs the live workflow or rack reads.
+    return { Component: patchbayCourse.Component, preloadWorkspace: patchbayCourse.preload, preloadSubroute: undefined }
   }
   // The settings page under the Models menu is drawn by the settings, with the edits that wait there.
   if (target.workspace === 'models' && target.subroute === 'answers') {

@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { setTimeout as pause } from 'node:timers/promises'
+import { observeGesture } from './studio-gesture.mjs'
+
+// The fixture has a 360 x 276 drawing and a 312 x 51 title at (24,76).
+// Sample the browser clock, without reading layout or writing to the sheet.
+async function watch(primary) {
+  const data=await primary.evaluateHandle(root=>{
+    const inputs=[], commits=[]
+    const listeners=new AbortController()
+    const events={signal:listeners.signal,capture:true}
+    const now=()=>performance.now()
+    let down, start, up, last
+    const values=()=>root.querySelector('.db-move-box')?.style.translate
+    const see=new MutationObserver(()=>{
+      if (up!==undefined || !inputs.length) return
+      const translate=values()
+      if(!translate || last===translate)return
+      const pair=translate.split(' ').map(v=>parseFloat(v))
+      last=translate
+      if(!pair[0]&&!pair[1])return
+      const instant=now()
+      const n=inputs.findLastIndex(([x,y])=>x===pair[0]&&y===(pair[1]??0))
+      commits.push([pair[0],pair[1]??0,n,n<0?null:instant-inputs[n][2],instant])
+    })
+    see.observe(root,{subtree:true,attributes:true,childList:true,attributeFilter:['style']})
+    window.addEventListener('pointerdown',e=>{
+      if(!root.contains(e.target))return
+      down={x:e.clientX,y:e.clientY}
+      start=now()
+      last=values()
+    },events)
+    window.addEventListener('pointermove',e=>{
+      if(!down||up!==undefined)return
+      inputs.push([e.clientX-down.x,e.clientY-down.y,now()])
+    },events)
+    window.addEventListener('pointerup',()=>{up=now()},events)
+    return ()=>{
+      listeners.abort();see.disconnect()
+      return {elapsed:up-start,inputs,commits}
+    }
+  })
+  return async()=>{try{return await data.evaluate(f=>f())}finally{await data.dispose()}}
+}
+
+const next=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+
+export async function exercise({page,trial,primary,card,press,board,readings,studio,waitForPiece,capture}) {
+  const {heading,shot}=card
+  const {number,zoom,first}=trial
+  const scale=zoom/100
+  const image=primary.locator('img.db-page')
+  const props=board.getByRole('region',{name:'요소 속성'})
+  const proposed=board.getByRole('group',{name:'배치와 부품 제안'})
+  const coords=()=>board.locator('.db-geometry data').evaluateAll(nodes=>nodes.map(n=>Number(n.innerText)))
+  const sends=()=>studio.calls.filter(a=>a.kind==='pin').length
+  await press('확대 '+zoom+'%')
+  await press('요소 속성')
+  await board.getByRole('combobox',{name:'시안 1 요소 선택'}).locator('option[value="'+heading.mark+'"]').waitFor({state:'attached'})
+  await press('요소 속성')
+  await page.evaluate(()=>document.fonts.ready.then(()=>undefined))
+  await image.scrollIntoViewIfNeeded()
+  const mid=async()=>{
+    const box=await image.boundingBox()
+    assert(Math.abs(box.width/shot.width-scale)<0.001)
+    return [Math.round(box.x+(heading.x+heading.w/2)*scale), Math.round(box.y+(heading.y+heading.h/2)*scale)]
+  }
+  const ready=async()=>{
+    await image.scrollIntoViewIfNeeded()
+    const xy=await mid()
+    await page.mouse.move(...xy)
+    await primary.locator('.db-selection-box[data-over]').waitFor({timeout:5000})
+    await next(page)
+    return xy
+  }
+  const choose=async(xy)=>{
+    const record=await page.evaluateHandle(()=>{
+      let clicked,at
+      const writing=new MutationObserver(()=>{
+        if(clicked!==undefined&&at===undefined&&document.querySelectorAll('.db-geometry data').length===2)at=performance.now()
+      })
+      writing.observe(document.querySelector('.db-room'),{subtree:true,childList:true})
+      window.addEventListener('click',()=>{clicked=performance.now()},{capture:true,once:true})
+      return ()=>{writing.disconnect();return at-clicked}
+    })
+    const end=await observeGesture(primary)
+    await page.mouse.click(...xy)
+    await props.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+    await next(page)
+    const cost=await end()
+    const dom=await record.evaluate(f=>f())
+    await record.dispose()
+    assert.deepEqual(await coords(),[heading.x,heading.y])
+    return {dispatch:cost.dispatch.click,dom}
+  }
+  for(const kind of first==='direct'?['direct','handle']:['handle','direct']){
+    let [x,y]=await ready()
+    let click=null
+    if(kind==='handle'){
+      click=await choose([x,y])
+      await press('배치·부품 제안')
+      const grip=primary.getByRole('button',{name:'선택한 요소 이동'})
+      await grip.and(page.locator(':focus')).waitFor()
+      await next(page)
+      const rect=await grip.boundingBox()
+      x=Math.round(rect.x+rect.width/2);y=Math.round(rect.y+rect.height/2)
+      await page.mouse.move(x,y)
+    }
+    const shift={x:12*scale,y:72*scale}
+    const stop=await watch(primary)
+    const finish=await observeGesture(primary)
+    await page.mouse.down()
+    try{
+      const zero=performance.now()
+      for(let i=1;i<=24;i++){
+        const until=zero+i*1000/60-performance.now()
+        if(until>0)await pause(until)
+        await page.mouse.move(x+Math.round(shift.x*i/24),y+Math.round(shift.y*i/24))
+      }
+    }finally{await page.mouse.up()}
+    const summary=await finish()
+    const css=await stop()
+    await proposed.getByRole('status').getByText(heading.reads).waitFor({timeout:5000})
+    await waitForPiece(page,shift)
+    const final=await coords()
+    assert.deepEqual(final,[heading.x+12,heading.y+72])
+    assert.equal(readings.length,1)
+    assert.equal(sends(),0)
+    console.info('CARRY_CLOCK '+JSON.stringify({number,zoom,first,kind,css,summary,click,final,reads:readings.length,sends:sends()},
+      (_,v)=>typeof v==='number'?Number(v.toFixed(3)):v))
+    if(number===0)await capture(page,'desktop-design-'+kind+'-end')
+    await press('그만두기')
+    await props.waitFor({state:'detached'})
+  }
+  // An independent, fresh press on the pin after the timing samples.
+  // The in-page studio and chat fixtures handle every API call.
+  if(number===0){
+    await choose(await ready())
+    const pin=primary.locator('.db-pin[data-in-hand="true"]')
+    assert(await pin.evaluate(el=>el===document.activeElement))
+    await page.evaluate(()=>{
+      window.recent=[]
+      window.addEventListener('keydown',e=>{
+        if(e.key==='Enter')window.recent.push({repeat:e.repeat,pin:e.target.matches('.db-pin'),preset:e.target.matches('.db-ready-word')})
+      }, true)
+    })
+    await page.keyboard.down('Enter')
+    try{
+      await page.keyboard.down('Enter')
+      await next(page)
+    }finally{await page.keyboard.up('Enter')}
+    await next(page)
+    console.info('HELD_PRESET '+JSON.stringify({keys:await page.evaluate(()=>window.recent),sends:sends(),note:await props.count()}))
+  }
+}

@@ -1,11 +1,9 @@
 // Joint resource/lifecycle ownership and production channel admission. Clock,
 // endpoint checks and sends are injected; real protocol delivery is separate.
-import { sourceGroups, sourcePaths } from '../native-programs.mjs'
-import assert from 'node:assert/strict'
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
+import { deviceFree, runSwift } from '../test/helpers/swift-harness.mjs'
+import { writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
 const directory=await mkdtemp(join(tmpdir(),'masc-hybrid-midi-'))
 try {
  const swift=`import Foundation
@@ -78,8 +76,5 @@ precondition(retained.state == .prepared && loopCaptured.state == .prepared,"the
 print("HYBRID_MIDI_PASS: actual physical group/channel admission, shared UID streams, common epoch, both completion orders, silent stage, prepare/stage/start failure unwind, captured refusal before any stage keeps playback (regions and loops), reentrant and cleanup error drain")
 `
  await writeFile(join(directory,'main.swift'),swift)
- const files=sourcePaths(sourceGroups.sourceMidi)
- const compiled=spawnSync('xcrun',['swiftc','-D','MIDI_LIBRARY',...files,join(directory,'main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
- assert.equal(compiled.status,0,compiled.stderr)
- const run=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(run.status,0,run.stdout+run.stderr);process.stdout.write(run.stdout)
+ console.log(runSwift([...deviceFree('sourceMidi'),join(directory,'main.swift')],join(directory,'probe')))
 } finally {await rm(directory,{recursive:true,force:true})}

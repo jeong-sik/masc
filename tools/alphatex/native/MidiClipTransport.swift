@@ -1,5 +1,4 @@
 import Foundation
-import CoreMIDI
 
 struct MidiClipPlaybackPlan: Decodable {
     struct Source: Decodable { let originalSha256: String; let documentSha256: String; let ppq: UInt32 }
@@ -258,9 +257,6 @@ final class MidiClipTransport {
         do {
             var args = Array(CommandLine.arguments.dropFirst())
             if args == ["destinations"] {
-                var client = MIDIClientRef()
-                try checked(MIDIClientCreateWithBlock("MASC native Clip destinations" as CFString, &client, nil), "create Clip discovery client")
-                defer { MIDIClientDispose(client) }
                 let catalog: [[String: Any]] = try destinations().map { destination in
                     ["kind": "midi", "protocol": 2, "nativeProtocol": try umpNativeProtocol(String(destination.uid)).rawValue,
                      "id": String(destination.uid), "name": destination.name]
@@ -283,19 +279,12 @@ final class MidiClipTransport {
             var signals: [DispatchSourceSignal] = []
             transport.onState = emit
             transport.onStop = { error in signals.forEach { $0.cancel() }; exit(error == nil ? 0 : 1) }
-            for number in [SIGTERM, SIGINT, SIGHUP] {
-                signal(number, SIG_IGN)
-                let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-                source.setEventHandler { transport.finish(reason: "signal") }; source.resume(); signals.append(source)
-            }
+            signals = onStopSignals { transport.finish(reason: "signal") }
             // Acquiring an endpoint does not admit Note On. The parent verifies
             // this identity before sending start, so pre-ready cancellation is
             // owned without sounding the first source packet.
             try transport.prepare(); try emit(transport.snapshot("ready"))
-            DispatchQueue.global().async {
-                while let line = readLine() { DispatchQueue.main.async { transport.receive(line) } }
-                DispatchQueue.main.async { transport.finish(reason: "eof") }
-            }
+            readCommands { transport.receive($0) } end: { transport.finish(reason: "eof") }
             withExtendedLifetime(transport) { RunLoop.main.run() }
         } catch {
             diagnostic(error); do { try emit(["kind": "error", "message": String(describing: error)]) } catch { diagnostic(error) }

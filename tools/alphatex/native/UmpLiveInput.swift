@@ -1,5 +1,4 @@
 import Foundation
-import CoreMIDI
 
 struct UmpLiveChannel: Decodable, Hashable {
     let group: UInt8
@@ -101,32 +100,8 @@ struct UmpLivePlan: Decodable {
     }
 }
 
-struct UmpLiveSource {
-    let endpoint: MIDIEndpointRef
-    let uid: Int32
-    func check() throws {
-        var identity: Int32 = 0
-        try checked(MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &identity), "read live MIDI input identity")
-        guard identity == uid else { throw MidiFailure("selected live MIDI input was removed or changed") }
-        var offline: Int32 = 0
-        let status = MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyOffline, &offline)
-        if status != kMIDIUnknownProperty {
-            try checked(status, "read live MIDI input state")
-            guard offline == 0 else { throw MidiFailure("selected live MIDI input is offline") }
-        }
-    }
-    static func selected(_ uid: String) throws -> Self {
-        guard let value = Int32(uid), String(value) == uid else { throw MidiFailure("invalid live MIDI source UID") }
-        var object = MIDIObjectRef(), type = MIDIObjectType.other
-        try checked(MIDIObjectFindByUniqueID(value, &object, &type), "find selected live MIDI input")
-        guard object != 0, type == .source else { throw MidiFailure("selected live MIDI object is not a source") }
-        let result = Self(endpoint: object, uid: value)
-        try result.check(); return result
-    }
-}
-
 // All sends and acquired state run on the main lifecycle. The callback copies a
-// bounded amount of raw input, never schedules future work in CoreMIDI, and never
+// bounded amount of raw input, never schedules future work in the driver, and never
 // performs device discovery, JSON/file I/O or musical state changes.
 final class UmpLiveInput {
     enum State { case idle, running, stopping, closed }
@@ -148,21 +123,21 @@ final class UmpLiveInput {
     var firstFailure: Error?
     var nextOrdinal: UInt64 = 0
     var state = State.idle
-    var client = MIDIClientRef(), port = MIDIPortRef()
-    var sources: [MIDIEndpointRef: UmpLiveSource] = [:]
+    var input: MidiInputPort?
+    var sources: [MidiEndpoint: MidiSource] = [:]
     var pending: [Packet] = []
     var timer: DispatchSourceTimer?
     var forwarded: UInt64 = 0, filtered: UInt64 = 0
     var onEvent: (([String: Any]) throws -> Void)?
     var onClosed: ((Error?) -> Void)?
-    var now: () -> UInt64 = { mach_absolute_time() }
-    let timebase: mach_timebase_info_data_t
+    var now: () -> UInt64 = HostClock.now
+    let clock: HostClock
     init(plan: UmpLivePlan) throws {
         try plan.validate(); self.plan = plan; reserved = plan.reserved
         activeRoutes = plan.routes
         outputs = plan.routes.map { UmpOutput(bindings: [UmpBinding(source: $0.source, destination: $0.destination)]) }
-        var clock = mach_timebase_info_data_t(); mach_timebase_info(&clock); timebase = clock
-        guard clock.numer > 0, clock.denom > 0 else { throw MidiFailure("live MIDI host clock is unavailable") }
+        guard let clock = HostClock() else { throw MidiFailure("live MIDI host clock is unavailable") }
+        self.clock = clock
     }
     func checkFailure() throws {
         lock.lock(); let failure = firstFailure; lock.unlock()
@@ -188,24 +163,20 @@ final class UmpLiveInput {
     }
     private func startResources() throws {
         for uid in Set(activeRoutes.map(\.source)) {
-            let source = try UmpLiveSource.selected(uid); sources[source.endpoint] = source
+            let source = try MidiSource.selected(uid); sources[source.endpoint] = source
         }
-        try checked(MIDIClientCreateWithBlock("MASC live MIDI input" as CFString, &client, { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self, self.state == .running else { return }
-                do { try self.check() } catch { self.stop(error: error) }
-            }
-        }), "create live MIDI input client")
         for output in outputs {
             output.onFailure = { [weak self] error in self?.stop(error: error) }
             try output.prepare()
         }
-        try checked(MIDIInputPortCreateWithProtocol(client, "MASC live MIDI input" as CFString, ._2_0, &port, { [weak self] list, context in
-            self?.receive(list, context: context)
-        }), "create live MIDI input port")
-        for source in sources.values {
-            try checked(MIDIPortConnectSource(port, source.endpoint, UnsafeMutableRawPointer(bitPattern: UInt(source.endpoint))), "connect selected live MIDI input")
-        }
+        let input = try MidiInputPort(name: "MASC live MIDI input", changed: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.state == .running else { return }
+                do { try self.check() } catch { self.stop(error: error) }
+            }
+        }, receive: { [weak self] in self?.receive($0) })
+        self.input = input
+        for source in sources.values { try input.connect(source.endpoint) }
         try check()
         state = .running
         lock.lock(); accepting = true; lock.unlock()
@@ -218,7 +189,7 @@ final class UmpLiveInput {
         DispatchQueue.main.async { self.stop() }
     }
     // `live-set`: make `routes` the routes of the running owner. An unchanged
-    // route keeps its CoreMIDI connections. An added or changed route is judged
+    // route keeps its device connections. An added or changed route is judged
     // by itself beside the routes that stay: when it is not allowed or cannot
     // open, `rejected` names it with the reason, and the route it would have
     // changed goes on playing. The exception is a running route whose channels
@@ -265,8 +236,9 @@ final class UmpLiveInput {
     private func ensureSource(_ uid: String) throws {
         lock.lock(); let known = sources.values.contains { String($0.uid) == uid }; lock.unlock()
         guard !known else { return }
-        let source = try UmpLiveSource.selected(uid)
-        try checked(MIDIPortConnectSource(port, source.endpoint, UnsafeMutableRawPointer(bitPattern: UInt(source.endpoint))), "connect selected live MIDI input")
+        guard let input else { throw MidiFailure("live MIDI input is not open") }
+        let source = try MidiSource.selected(uid)
+        try input.connect(source.endpoint)
         lock.lock(); sources[source.endpoint] = source; lock.unlock()
     }
     private func syncSources(_ needed: Set<String>) {
@@ -274,38 +246,29 @@ final class UmpLiveInput {
         let stale = sources.filter { !needed.contains(String($0.value.uid)) }
         for endpoint in stale.keys { sources.removeValue(forKey: endpoint) }
         lock.unlock()
-        for endpoint in stale.keys { MIDIPortDisconnectSource(port, endpoint) }
+        for endpoint in stale.keys { input?.disconnect(endpoint) }
     }
-    func receive(_ list: UnsafePointer<MIDIEventList>, context: UnsafeMutableRawPointer?) {
+    func receive(_ delivery: MidiDelivery) {
         lock.lock()
-        // CoreMIDI calls on its own thread, so a source that `live-set` is opening
+        // The driver calls on its own thread, so a source that `live-set` is opening
         // or has just closed can still deliver. It has no live route: like input
         // before startup, its packet is left out and the other routes go on.
-        guard accepting, let source = context.flatMap({ sources[MIDIEndpointRef(UInt(bitPattern: $0))] }) else { lock.unlock(); return }
+        guard accepting, let source = delivery.source.flatMap({ sources[$0] }) else { lock.unlock(); return }
         callbacks.enter(); lock.unlock()
         defer { callbacks.leave() }
-        guard list.pointee.protocol == ._2_0 else {
-            fail(MidiFailure("live MIDI input did not arrive in protocol 2")); return
-        }
-        var packet = UnsafeRawPointer(list).advanced(by: MemoryLayout<MIDIEventList>.offset(of: \.packet)!)
-        for _ in 0..<list.pointee.numPackets {
-            let host = packet.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventPacket>.offset(of: \.timeStamp)!, as: MIDITimeStamp.self)
-            let count = Int(packet.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventPacket>.offset(of: \.wordCount)!, as: UInt32.self))
-            let words = packet.advanced(by: MemoryLayout<MIDIEventPacket>.offset(of: \.words)!).assumingMemoryBound(to: UInt32.self)
-            if count > 0 {
-                lock.lock()
-                guard accepting else { lock.unlock(); return }
-                guard count <= Self.maximumPendingWords - pendingWords, nextOrdinal < UInt64.max else {
-                    lock.unlock(); fail(MidiFailure("live MIDI input queue exhausted; forwarding stopped without hiding lost input")); return
-                }
-                pendingWords += count
-                let copied = Packet(source: String(source.uid), host: host == 0 ? now() : host, ordinal: nextOrdinal,
-                                    words: Array(UnsafeBufferPointer(start: words, count: count)))
-                nextOrdinal += 1
-                DispatchQueue.main.async { self.accept(copied) }
-                lock.unlock()
+        guard delivery.wire == .midi2 else { fail(MidiFailure("live MIDI input did not arrive in protocol 2")); return }
+        for packet in delivery.packets where !packet.words.isEmpty {
+            let count = packet.words.count
+            lock.lock()
+            guard accepting else { lock.unlock(); return }
+            guard count <= Self.maximumPendingWords - pendingWords, nextOrdinal < UInt64.max else {
+                lock.unlock(); fail(MidiFailure("live MIDI input queue exhausted; forwarding stopped without hiding lost input")); return
             }
-            packet = UnsafeRawPointer(words.advanced(by: count))
+            pendingWords += count
+            let copied = Packet(source: String(source.uid), host: packet.host == 0 ? now() : packet.host, ordinal: nextOrdinal, words: packet.words)
+            nextOrdinal += 1
+            DispatchQueue.main.async { self.accept(copied) }
+            lock.unlock()
         }
     }
     func release(_ count: Int) { lock.lock(); pendingWords -= count; lock.unlock() }
@@ -335,8 +298,8 @@ final class UmpLiveInput {
                 }
             }
             if let next = pending.first {
-                let delta = UInt128(next.host - host) * UInt128(timebase.numer)
-                let nanos = (delta + UInt128(timebase.denom) - 1) / UInt128(timebase.denom)
+                let delta = UInt128(next.host - host) * UInt128(clock.numer)
+                let nanos = (delta + UInt128(clock.denom) - 1) / UInt128(clock.denom)
                 guard nanos <= UInt128(UInt64.max) else { throw MidiFailure("live MIDI deadline exceeds host clock") }
                 let deadline = DispatchTime.now().uptimeNanoseconds.addingReportingOverflow(UInt64(nanos))
                 guard !deadline.overflow else { throw MidiFailure("live MIDI deadline exceeds uptime clock") }
@@ -362,8 +325,7 @@ final class UmpLiveInput {
         guard state != .stopping && state != .closed else { return }
         lock.lock(); accepting = false; if firstFailure == nil { firstFailure = error }; lock.unlock()
         state = .stopping; timer?.cancel(); timer = nil
-        if port != 0 { MIDIPortDispose(port); port = 0 }
-        if client != 0 { MIDIClientDispose(client); client = 0 }
+        try? input?.close(); input = nil
         callbacks.wait()
         for packet in pending { release(packet.words.count) }; pending.removeAll()
         // Every admitted callback has enqueued its handoff before this barrier.

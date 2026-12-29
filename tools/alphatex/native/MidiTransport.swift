@@ -1,61 +1,5 @@
 import Foundation
-import CoreMIDI
 
-struct MidiFailure: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-func checked(_ status: OSStatus, _ operation: String) throws {
-    if status != noErr { throw MidiFailure("\(operation): OSStatus \(status)") }
-}
-func emit(_ value: [String: Any]) throws {
-    var bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-    bytes.append(10); try FileHandle.standardOutput.write(contentsOf: bytes)
-}
-func diagnostic(_ error: Error) {
-    try? FileHandle.standardError.write(contentsOf: Data("\(error)\n".utf8))
-}
-struct Destination {
-    let endpoint: MIDIEndpointRef
-    let uid: Int32
-    let name: String
-    var json: [String: Any] { ["kind": "midi", "id": String(uid), "name": name, "protocol": 1] }
-}
-func destinations() throws -> [Destination] {
-    try (0..<MIDIGetNumberOfDestinations()).map { index in
-        let endpoint = MIDIGetDestination(index)
-        var uid: Int32 = 0, name: Unmanaged<CFString>?
-        try checked(MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uid), "read MIDI destination identity")
-        try checked(MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &name), "read MIDI destination name")
-        guard let name else { throw MidiFailure("MIDI destination name is unavailable") }
-        return Destination(endpoint: endpoint, uid: uid, name: name.takeRetainedValue() as String)
-    }
-}
-func selectedDestination(uid: String) throws -> Destination {
-    guard let identity = Int32(uid), String(identity) == uid else { throw MidiFailure("MIDI destination requires its exact unique ID") }
-    var object = MIDIObjectRef(), type = MIDIObjectType.other
-    try checked(MIDIObjectFindByUniqueID(identity, &object, &type), "find selected MIDI destination")
-    guard object != 0, type == .destination else { throw MidiFailure("selected MIDI object is not a destination") }
-    var name: Unmanaged<CFString>?
-    try checked(MIDIObjectGetStringProperty(object, kMIDIPropertyDisplayName, &name), "read selected MIDI destination name")
-    guard let name else { throw MidiFailure("selected MIDI destination name is unavailable") }
-    let selected = Destination(endpoint: object, uid: identity, name: name.takeRetainedValue() as String)
-    try checkPinnedDestination(selected)
-    return selected
-}
-func checkPinnedDestination(_ selected: Destination) throws {
-    // A lookup/listing of unrelated endpoints may race their removal. Validate
-    // only the selected reference, including reuse with a different identity.
-    var identity: Int32 = 0
-    try checked(MIDIObjectGetIntegerProperty(selected.endpoint, kMIDIPropertyUniqueID, &identity), "read selected MIDI destination identity")
-    guard identity == selected.uid else { throw MidiFailure("selected MIDI destination was removed or changed") }
-    var offline: Int32 = 0
-    let status = MIDIObjectGetIntegerProperty(selected.endpoint, kMIDIPropertyOffline, &offline)
-    if status != kMIDIUnknownProperty {
-        try checked(status, "read selected MIDI destination state")
-        guard offline == 0 else { throw MidiFailure("selected MIDI destination is offline") }
-    }
-}
 struct Event: Decodable, Hashable {
     enum Kind: String, Decodable { case program, control, on, off }
     let kind: Kind
@@ -1018,49 +962,6 @@ struct MidiCycle {
     }
 }
 
-// Every MIDI output owner in this process sends through one CoreMIDI client and
-// one output port. They open on first use and are never disposed; process exit
-// releases them. CoreMIDI can drop a message still in flight when its port or
-// client is disposed, and both dispose calls return noErr. On macos-15 (#45224,
-// run 46019582665) disposing right after the last send lost a message in 61 of
-// 800 trials, disposing only the port in 51 of 800, keeping the port in 0 of 800.
-// A finished owner therefore leaves the port open and refuses its own sends.
-enum ProcessMidiOutput {
-    // Read and written on the main thread only.
-    nonisolated(unsafe) private static var opened: MIDIPortRef?
-    // The notify block runs on a thread CoreMIDI chooses; the lock guards the
-    // table and each listener moves to its owner's queue itself.
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var listeners: [ObjectIdentifier: () -> Void] = [:]
-    static func port() throws -> MIDIPortRef {
-        guard Thread.isMainThread else { throw MidiFailure("the process MIDI output opens on the main thread") }
-        if let opened { return opened }
-        var client = MIDIClientRef(), port = MIDIPortRef()
-        try checked(MIDIClientCreateWithBlock("MASC MIDI output" as CFString, &client, { _ in ProcessMidiOutput.destinationsChanged() }),
-                    "create MIDI output client")
-        do { try checked(MIDIOutputPortCreate(client, "MASC MIDI output" as CFString, &port), "create MIDI output port") }
-        catch {
-            // A client without a port has sent nothing, so releasing it loses nothing.
-            MIDIClientDispose(client); throw error
-        }
-        opened = port
-        return port
-    }
-    // Owners register while they hold destinations; each closure captures its
-    // owner weakly. A notification already handed to a listener can still run
-    // after `forget`, so each owner checks its own state.
-    static func listen(_ owner: AnyObject, _ changed: @escaping () -> Void) {
-        lock.lock(); listeners[ObjectIdentifier(owner)] = changed; lock.unlock()
-    }
-    static func forget(_ owner: AnyObject) {
-        lock.lock(); listeners.removeValue(forKey: ObjectIdentifier(owner)); lock.unlock()
-    }
-    private static func destinationsChanged() {
-        lock.lock(); let current = Array(listeners.values); lock.unlock()
-        for changed in current { changed() }
-    }
-}
-
 final class MidiTransport {
     enum State { case prepared, playing, paused, stopped }
     let timeline: Timeline
@@ -1081,7 +982,7 @@ final class MidiTransport {
     var pendingRestore = false
     var destination: Destination?
     var prepared = false // admission and resources belong to queue
-    var port = MIDIPortRef() // the process output while this owner sends; 0 before prepare and after finish
+    var port: MidiPort = 0 // the process output while this owner sends; 0 before prepare and after finish
     var state = State.prepared
     var timer: DispatchSourceTimer?
     var signals: [DispatchSourceSignal] = []
@@ -1153,11 +1054,8 @@ final class MidiTransport {
         guard let destination else { throw MidiFailure("MIDI destination has not been selected") }
         for selected in timeline.source ? Array(sourceDestinations.values) : [destination] {
             try checkPinnedDestination(selected)
-            if groupZeroUMP {
-                var groups: Int32 = 0
-                let status = MIDIObjectGetIntegerProperty(selected.endpoint, kMIDIPropertyUMPActiveGroupBitmap, &groups)
-                if status == noErr && groups & 1 == 0 { throw MidiFailure("selected hybrid SMF output does not support explicit group zero") }
-                if status != noErr && status != kMIDIUnknownProperty { try checked(status, "read hybrid SMF output groups") }
+            if groupZeroUMP, let groups = try MidiDriver.activeGroups(selected.endpoint), groups & 1 == 0 {
+                throw MidiFailure("selected hybrid SMF output does not support explicit group zero")
             }
         }
     }
@@ -1173,41 +1071,11 @@ final class MidiTransport {
                 throw MidiFailure("hybrid SMF requires complete MIDI1 channel messages")
             }
             // MIDI1 UMP retains the exact channel/data bytes with explicit
-            // group zero. CoreMIDI performs native endpoint protocol delivery.
+            // group zero. The driver performs native endpoint protocol delivery.
             var word = UInt32(0x20000000) | UInt32(status) << 16 | UInt32(bytes[1]) << 8
             if bytes.count == 3 { word |= UInt32(bytes[2]) }
-            let capacity = MemoryLayout<MIDIEventList>.size
-            let storage = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: MemoryLayout<MIDIEventList>.alignment)
-            defer { storage.deallocate() }
-            let list = storage.assumingMemoryBound(to: MIDIEventList.self), packet = MIDIEventListInit(list, ._1_0)
-            try withUnsafePointer(to: &word) { data in
-                let added = MIDIEventListAdd(list, capacity, packet, 0, 1, data)
-                guard UInt(bitPattern: added) != 0 else { throw MidiFailure("hybrid MIDI1 UMP does not fit its event list") }
-                try checked(MIDISendEventList(port, destination.endpoint, list), "send hybrid SMF MIDI1 UMP")
-            }
-            return
-        }
-        // Apple limits each MIDIPacketList to 65536 bytes. Include actual ABI
-        // header offsets, check every Add result, split only long SysEx data.
-        let capacity = 65536
-        let overhead = MemoryLayout<MIDIPacketList>.offset(of: \.packet)! + MemoryLayout<MIDIPacket>.offset(of: \.data)!
-        let storage = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: MemoryLayout<MIDIPacketList>.alignment)
-        defer { storage.deallocate() }
-        let list = storage.assumingMemoryBound(to: MIDIPacketList.self)
-        var offset = 0
-        while offset < bytes.count {
-            let count = min(capacity - overhead, bytes.count - offset)
-            let packet = MIDIPacketListInit(list)
-            try bytes.withUnsafeBufferPointer { data in
-                let added = MIDIPacketListAdd(list, capacity, packet, 0, count, data.baseAddress!.advanced(by: offset))
-                guard UInt(bitPattern: added) != 0 else {
-                    throw MidiFailure("MIDI packet list could not hold source bytes")
-                }
-                // Due messages only: no future shared-port work survives stop.
-                try checked(MIDISend(port, destination.endpoint, list), "send MIDI event")
-            }
-            offset += count
-        }
+            try MidiDriver.send([word], wire: .midi1, port: port, to: destination.endpoint)
+        } else { try MidiDriver.send(bytes, port: port, to: destination.endpoint) }
     }
     func sourceApply(_ event: WireEvent) throws {
         guard var decoder = wireStates[event.port] else {
@@ -1615,12 +1483,7 @@ final class MidiTransport {
         guard prepared, state == .prepared else { return }
         do {
             try checkDestination()
-            for number in [SIGINT, SIGTERM, SIGHUP] {
-                signal(number, SIG_IGN)
-                let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
-                source.setEventHandler { [weak self] in self?.finish(reason: "signal") }
-                source.resume(); signals.append(source)
-            }
+            signals = onStopSignals(on: queue) { [weak self] in self?.finish(reason: "signal") }
             anchor = DispatchTime.now().uptimeNanoseconds; state = .playing
             if timeline.source { publish() }
             tick(); publish()
@@ -1727,9 +1590,6 @@ _ = signal(SIGPIPE, SIG_IGN)
 do {
     var args = Array(CommandLine.arguments.dropFirst())
     if args == ["destinations"] {
-        var client = MIDIClientRef()
-        try checked(MIDIClientCreateWithBlock("MASC MIDI destinations" as CFString, &client, nil), "create MIDI client")
-        defer { MIDIClientDispose(client) }
         try emit(["kind": "destinations", "destinations": try destinations().map(\.json)])
         exit(0)
     }
@@ -1762,10 +1622,7 @@ do {
     let transport = try MidiTransport(path: path, uid: uid, loop: loop)
     try transport.prepare()
     transport.queue.async { transport.start() }
-    DispatchQueue.global().async {
-        while let line = readLine() { transport.queue.async { transport.receive(line) } }
-        transport.queue.async { transport.finish(reason: "eof") }
-    }
+    readCommands(on: transport.queue) { transport.receive($0) } end: { transport.finish(reason: "eof") }
     withExtendedLifetime(transport) { RunLoop.main.run() }
 } catch {
     diagnostic(error)

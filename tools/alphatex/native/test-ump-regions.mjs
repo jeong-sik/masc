@@ -1,11 +1,10 @@
 // Production region scheduler with explicit clock/send edges. Actual MIDI2 and
 // audio delivery are exercised separately by installed private endpoint probes.
-import { sourceGroups, sourcePaths } from '../native-programs.mjs'
+import { deviceFree, runSwift } from '../test/helpers/swift-harness.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
 const directory=await mkdtemp(join(tmpdir(),'masc-ump-regions-'))
 try {
  let output=await readFile(new URL('UmpOutput.swift',import.meta.url),'utf8')
@@ -352,8 +351,6 @@ let lost=try owner([a],[clip()]);host=0;try lost.stageCoordinated(at:0);try lost
 print("UMP_REGIONS_PASS: exact adjacent ticks and UInt64+1 end, original attributes/releases and active-copy FIFO drain, exact-entry attacks, silent staging, 2M compressed late-copy lookup, pause/seek/resume, independent overlapping scopes, sequential physical baselines, first-copy entry after earlier regions only, repeat and seek-back baselines, uncertain acquisition cleanup, unsupported/overlap admission and endpoint loss")
 `
  await writeFile(join(directory,'main.swift'),main)
- const files=sourcePaths(sourceGroups.ump,{without:['UmpOutput']})
- let result=spawnSync('xcrun',['swiftc','-D','MIDI_LIBRARY',...files,join(directory,'Output.swift'),join(directory,'Regions.swift'),join(directory,'main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
- assert.equal(result.status,0,result.stderr)
- result=spawnSync(join(directory,'probe'),process.argv[2]?[process.argv[2]]:[],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);console.log(result.stdout.trim())
+ const files=deviceFree('ump',{without:['UmpOutput']})
+ console.log(runSwift([...files,join(directory,'Output.swift'),join(directory,'Regions.swift'),join(directory,'main.swift')],join(directory,'probe'),process.argv.slice(2,3)))
 }finally{await rm(directory,{recursive:true,force:true})}

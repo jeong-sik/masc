@@ -2,7 +2,8 @@ name: Alphatex native harnesses
 
 # tools/alphatex/native holds the macOS audio/MIDI Swift sources. They are
 # compiled by their own Node harnesses, which invoke `xcrun swiftc`; nothing
-# else in CI runs this set of probes. The JavaScript suite exercises Studio
+# else in CI runs this set of probes. The harnesses that decide on the scripted
+# MIDI driver open no device, and run on Linux as well. The JavaScript suite exercises Studio
 # imports and the installed bundle, including on browser-only pull requests.
 on:
   workflow_dispatch: {}
@@ -25,6 +26,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  linux:
+    name: Run the alphatex harnesses without devices on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Check the inputs to the Swift probes
+        id: scope
+        env:
+          SINCE: ${{ inputs.since }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
+        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Swift toolchain
+        run: swiftc --version
+      - name: Harnesses on the scripted MIDI driver
+        if: steps.scope.outputs.web_only != 'true'
+        run: |
+          set -euo pipefail
+          # A harness that compiles through this helper names no Apple tool.
+          mapfile -t harnesses < <(grep -l 'helpers/swift-harness.mjs' tools/alphatex/native/test-*.mjs)
+          (( ${#harnesses[@]} > 0 ))
+          status=0
+          for harness in "${harnesses[@]}"; do
+            name="$(basename "$harness")"
+            echo "::group::$name"
+            if node "$harness"; then echo "PASS $name"; else echo "FAIL $name" >&2; status=1; fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
   native:
     name: Compile and run the alphatex native harnesses
     runs-on: macos-26

@@ -1,5 +1,11 @@
 # macOS audio and MIDI capture
 
+The programs and the sources each one is made of are listed in
+`../native-programs.mjs`. The MIDI programs reach devices through `MidiDriver`:
+`CoreMidi.swift` implements it for macOS, `MidiEndpoints.swift` holds the rules
+for choosing an endpoint and noticing that it changed, and harnesses that need
+no device compile `test-midi-driver.swift` in its place and also run on Linux.
+
 `MusicSession.swift` uses the system CoreAudio and CoreMIDI drivers. It records
 all channels of the selected audio input and selected MIDI sources concurrently.
 The input is identified by its persistent CoreAudio UID, MIDI sources by their

@@ -10,11 +10,13 @@ import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
-const ump = ['MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
+// CoreMidi is the macOS driver: the one source here that calls CoreMIDI.
+const midi = ['Program', 'MidiEndpoints', 'CoreMidi']
+const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
 const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
 const clocks = ['WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock', 'PulseLoopClock']
 
-export const sourceGroups = { ump, sourceMidi, clocks }
+export const sourceGroups = { midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
 // an `@main` type.
@@ -24,11 +26,11 @@ export const programs = {
   'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true },
   'music-transport': { sources: ['MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], script: true },
   'music-pcm-output': { sources: ['PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
-  'music-midi': { sources: ['MidiTransport', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
+  'music-midi': { sources: [...midi, 'MidiTransport', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
   'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
   'music-arrangement': { sources: ['WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
-  'music-midi-input': { sources: ['MidiInput'], frameworks: ['CoreMIDI'] },
+  'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
     defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
 }

@@ -184,10 +184,13 @@ import CoreMIDI
  await writeFile(join(directory,'Probe.swift'),main)
  const originalOutput=await readFile(new URL('UmpOutput.swift',import.meta.url),'utf8')
  let tracedOutput=originalOutput
+ // The device edges are in the driver; the owner's edges are in the output.
+ let tracedDriver=await readFile(new URL('CoreMidi.swift',import.meta.url),'utf8')
  for(const [from,to] of [['MIDISendEventList(', 'traceSend('],['MIDIObjectGetIntegerProperty(', 'traceIntegerProperty(']]) {
-  assert.ok(tracedOutput.includes(from),`Missing diagnostic API edge ${from}`)
-  tracedOutput=tracedOutput.replaceAll(from,to)
+  assert.ok(tracedDriver.includes(from),`Missing diagnostic API edge ${from}`)
+  tracedDriver=tracedDriver.replaceAll(from,to)
  }
+ await writeFile(join(directory,'Driver.swift'),tracedDriver)
  const sourceEdge='        let payload = try wire == .midi1 ? umpMidi1Words(words) : words'
  assert.equal(tracedOutput.split(sourceEdge).length,2)
  tracedOutput=tracedOutput.replace(sourceEdge,'        wireTrace.record(.source,UInt32(wire.rawValue),packets:[words])\n'+sourceEdge)
@@ -245,8 +248,8 @@ func traceSend(_ port:MIDIPortRef,_ destination:MIDIEndpointRef,_ list:UnsafePoi
  wireTrace.record(.sendResult,port,destination,status:status);return status
 }
 `)
- const files=programSources('music-midi-live',{without:['UmpOutput','LiveMidiReservations','LiveMidiMain']})
- let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...files,join(directory,'Output.swift'),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
+ const files=programSources('music-midi-live',{without:['CoreMidi','UmpOutput','LiveMidiReservations','LiveMidiMain']})
+ let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...files,join(directory,'Driver.swift'),join(directory,'Output.swift'),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(r.status,0,r.stderr)
  r=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);process.stdout.write(r.stdout)
 } finally {await rm(directory,{recursive:true,force:true})}

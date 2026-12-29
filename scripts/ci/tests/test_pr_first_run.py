@@ -104,22 +104,26 @@ class FirstRunTests(unittest.TestCase):
     def test_only_a_real_full_stack_job_can_cover_the_alphatex_tests(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
         name = "alphatex-stack / Compile and run the alphatex native harnesses"
+        linux = job(name="alphatex-stack / Run the alphatex harnesses without devices on Linux")
         for state in ("queued", "in_progress", "completed"):
             with self.subTest(state=state):
                 native = job(state, "success" if state == "completed" else None, name=name)
-                result = coverage([run(8), run(7)], 7, [caller, native], peer=8)
+                result = coverage([run(8), run(7)], 7, [caller, native, linux], peer=8)
                 self.assertEqual(result, expected(alphatex=run(8)["html_url"]))
 
         full = job(name=name)
         browser = job(name="alphatex-native / Compile and run the alphatex native harnesses")
         for jobs in ([caller, browser], [caller, job(name="alphatex-stack", conclusion="skipped")],
-                     [caller, full, full], [job(since=OTHER_MERGE), full],
-                     [caller, job(name=name, attempt=2)], [caller, job(name=name, conclusion="cancelled")],
-                     [caller, job(name=name, conclusion="failure")]):
+                     [caller, linux, full, full], [job(since=OTHER_MERGE), linux, full],
+                     [caller, linux, job(name=name, attempt=2)],
+                     [caller, linux, job(name=name, conclusion="cancelled")],
+                     [caller, linux, job(name=name, conclusion="failure")],
+                     [caller, full], [caller, linux],
+                     [caller, full, job(name=linux["name"], conclusion="failure")]):
             with self.subTest(jobs=jobs):
                 self.assertIsNone(coverage([run(7)], 8, jobs)["alphatex"])
-        self.assertIsNone(coverage([run(7)], 8, [caller, full], incomplete=True)["alphatex"])
-        self.assertIsNone(coverage([run(7, merge=OTHER_MERGE)], 8, [caller, full])["alphatex"])
+        self.assertIsNone(coverage([run(7)], 8, [caller, full, linux], incomplete=True)["alphatex"])
+        self.assertIsNone(coverage([run(7, merge=OTHER_MERGE)], 8, [caller, full, linux])["alphatex"])
 
     def test_dashboard_without_dune_suites_still_has_a_comparison_base(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")

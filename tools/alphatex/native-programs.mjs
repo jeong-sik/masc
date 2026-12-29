@@ -17,6 +17,7 @@ const linux = process.platform === 'linux'
 export const midiDriver = linux ? 'AlsaMidi' : 'CoreMidi'
 const audioDevice = linux ? ['Digest', 'UsbIdentity', ...['AudioFormat', 'AudioFile', 'Resampler', 'SoundCard', 'AlsaPlayback', 'AudioEngine'].map(name => `linux/${name}`)]
   : ['CoreAudioDevice']
+const capture = linux ? ['linux/AlsaCapture', 'linux/MonitorNode'] : ['CoreAudioCapture']
 const audition = linux ? 'linux/Audition' : 'Audition'
 const midi = ['Program', 'HostClock', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]
 const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
@@ -27,11 +28,11 @@ const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAud
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
-// an `@main` type. The ones with a `macOnly` mark still call macOS directly, or
-// need MIDI 2.0, which AlsaMidi does not speak.
+// an `@main` type. The ones with a `macOnly` mark are not on Linux: there is no
+// Cubase for it, and the others need MIDI 2.0, which AlsaMidi does not speak.
 export const programs = {
-  'music-native': { sources: [...audio, ...midi, 'MusicSession'],
-    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true, macOnly: true },
+  'music-native': { sources: [...audio, ...capture, ...midi, 'MusicSession'],
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
   'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true, macOnly: true },
   'music-transport': { sources: [...audio, audition, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
@@ -61,9 +62,9 @@ export function compileArguments(name, output) {
   const { frameworks, defines = [], script = false, infoPlist = false } = program(name)
   return [...(script ? [] : ['-parse-as-library']), ...defines.flatMap(value => ['-D', value]), '-O',
     ...programSources(name), '-o', output,
-    ...(linux ? ['-I', join(here, 'native', 'alsa')] : frameworks.flatMap(value => ['-framework', value])),
-    ...(infoPlist ? ['-sectcreate', '__TEXT', '__info_plist', join(here, 'native', 'Info.plist')]
-      .flatMap(value => ['-Xlinker', value]) : [])]
+    ...(linux ? ['-I', join(here, 'native', 'alsa')] : [...frameworks.flatMap(value => ['-framework', value]),
+      ...(infoPlist ? ['-sectcreate', '__TEXT', '__info_plist', join(here, 'native', 'Info.plist')]
+        .flatMap(value => ['-Xlinker', value]) : [])])]
 }
 
 export function compileProgram(name, output, { signal } = {}) {

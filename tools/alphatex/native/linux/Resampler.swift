@@ -5,7 +5,8 @@ import Foundation
 // of N frames gives ceil(N * to / from) frames. The source is silent outside
 // its frames.
 final class Resampler {
-    private static let zeroCrossings = 64, phases = 512, kaiserBeta = 9.0
+    static let phases = 512
+    private static let zeroCrossings = 64, kaiserBeta = 9.0
     // Keeps the transition band below the lower of the two Nyquist limits.
     private static let passband = 0.95
     // The weights grow with the ratio, and the rate comes from a file. This is
@@ -43,7 +44,8 @@ final class Resampler {
     private static func silence(_ half: Int, _ channels: Int) -> (Int64, [[Float]]) {
         (-Int64(half), Array(repeating: [Float](repeating: 0, count: half), count: channels))
     }
-    private static func weights(half: Int, cutoff: Double) -> [Float] {
+    // (phases + 1) rows of 2 * half weights, for a sinc that ends at `cutoff`.
+    static func weights(half: Int, cutoff: Double) -> [Float] {
         func bessel(_ x: Double) -> Double {
             var sum = 1.0, term = 1.0, k = 1.0
             while term > sum * 1e-12 { term *= (x / (2 * k)) * (x / (2 * k)); sum += term; k += 1 }

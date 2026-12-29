@@ -31,8 +31,8 @@ kernels=("$root"/boot/vmlinuz-*)
   echo 'modprobe snd-seq-dummy ports=2'
   # A MIDI port of a card that /sys, hidden below, does not describe.
   echo 'modprobe snd-virmidi enable=1 index=2 id=Unknown midi_devs=1'
-  # A sound card whose device 1 records what is played on device 0.
-  echo 'modprobe snd-aloop index=0'
+  # Two sound cards whose device 1 records what is played on device 0.
+  echo 'modprobe snd-aloop enable=1,1 index=0,1 id=Loopback,Second'
   # udev sets the permissions of a new device, so it has to finish first.
   echo 'udevadm settle'
   echo 'chmod a+rw /dev/snd/*'

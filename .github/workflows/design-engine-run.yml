@@ -24,10 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: same }
-          - { os: macos-26, what: same }
-          - { os: ubuntu-24.04, what: pace }
-          - { os: macos-26, what: pace }
+          - { os: ubuntu-24.04, what: where }
+          - { os: macos-26, what: where }
           - { os: ubuntu-24.04, what: board }
     defaults:
       run:

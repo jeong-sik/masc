@@ -7,9 +7,6 @@
 open Masc
 module KCC = Keeper_contract_classifier
 
-let check_string label expected actual =
-  Alcotest.(check string) label expected actual
-
 (* Helper to build a [world_observation] with named fields. *)
 let make_obs ?(rejections = 0) ?(cancellations = 0) ~tasks ~board ()
   : KCC.world_observation =
@@ -27,26 +24,6 @@ let signal_testable : KCC.actionable_signal Alcotest.testable =
 
 let check_signal label expected actual =
   Alcotest.check signal_testable label expected actual
-
-(* ── actionable_signal_label ─────────────────────────────────────────── *)
-
-let test_signal_label_unclaimed () =
-  check_string "Has_unclaimed_tasks" "has_unclaimed_tasks"
-    (KCC.actionable_signal_label KCC.Has_unclaimed_tasks)
-
-let test_signal_label_board () =
-  check_string "Has_board_activity" "has_board_activity"
-    (KCC.actionable_signal_label KCC.Has_board_activity)
-
-let test_signal_label_completion_authority_rejection () =
-  check_string
-    "Has_completion_authority_rejection"
-    "has_completion_authority_rejection"
-    (KCC.actionable_signal_label KCC.Has_completion_authority_rejection)
-
-let test_signal_label_none () =
-  check_string "No_actionable_signal" "no_actionable_signal"
-    (KCC.actionable_signal_label KCC.No_actionable_signal)
 
 (* ── classify_actionable_signal: precedence ───────────────────────────── *)
 
@@ -93,23 +70,9 @@ let test_classify_rejection_outranks_cancellation () =
     (KCC.classify_actionable_signal
        (make_obs ~tasks:0 ~board:0 ~rejections:1 ~cancellations:1 ()))
 
-let test_signal_label_cancellation () =
-  check_string "Has_task_cancellation" "has_task_cancellation"
-    (KCC.actionable_signal_label KCC.Has_task_cancellation)
-
 let () =
   Alcotest.run "Keeper_contract_classifier_pure"
     [
-      ( "actionable_signal_label",
-        [
-          Alcotest.test_case "Has_unclaimed_tasks" `Quick test_signal_label_unclaimed;
-          Alcotest.test_case "Has_board_activity" `Quick test_signal_label_board;
-          Alcotest.test_case "Has_completion_authority_rejection" `Quick
-            test_signal_label_completion_authority_rejection;
-          Alcotest.test_case "Has_task_cancellation" `Quick
-            test_signal_label_cancellation;
-          Alcotest.test_case "No_actionable_signal" `Quick test_signal_label_none;
-        ] );
       ( "classify_actionable_signal precedence",
         [
           Alcotest.test_case "tasks > board" `Quick

@@ -1321,11 +1321,3 @@ let keeper_context_status_with_outcome
                          , `Int source_memory_invalidations_total )
                        ])))))
 ;;
-
-module For_testing = struct
-  let read_current_facts ~keepers_dir ~keeper_id =
-    Result.map_error
-      durable_search_error_detail
-      (read_current_facts ~keepers_dir ~keeper_id)
-  ;;
-end

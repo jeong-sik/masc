@@ -1374,7 +1374,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
                model row could name an effort that no HTTP request ever read,
                which is how a model whose endpoint does honour the control was
                left reasoning on every turn. Official-client runtimes read the
-               same field through Runtime_inference.resolve_reasoning_effort. *)
+               same field from the selected model declaration. *)
             ?reasoning_effort:spec.reasoning_effort
             (* Paired with the effort above: on a wire that turns reasoning on when the
                request carries no control, one of the two has to be said. This is the

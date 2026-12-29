@@ -138,18 +138,6 @@ val handle_keeper_directive_post :
     action-only resume is rejected. *)
 
 module For_testing : sig
-  val respond_config_refusal :
-    request:Httpun.Request.t ->
-    Http_reqd.t ->
-    name:string ->
-    refusal:Keeper_turn_up_update.refusal ->
-    receipt:Yojson.Safe.t option ->
-    unit
-
-  val github_login_stream_request_headers : Httpun.Request.t -> Httpun.Headers.t
-  val github_login_stream_frame : string -> Yojson.Safe.t -> string
-
   val parse_resume_request :
     Yojson.Safe.t -> (string, string) result
-
 end

@@ -71,17 +71,6 @@ let execute_stream_start_callback
   Atomic.make
     (fun ?cwd:_ ?sandbox_profile:_ ~keeper_name:_ ~stream_id:_ ~task_id:_ ~command:_ () -> ())
 
-let start_execute_stream ?cwd ?sandbox_profile ~keeper_name ~stream_id ~task_id ~command () =
-  (Atomic.get execute_stream_start_callback)
-    ?cwd
-    ?sandbox_profile
-    ~keeper_name
-    ~stream_id
-    ~task_id
-    ~command
-    ()
-;;
-
 let register_start_execute_stream f =
   Atomic.set execute_stream_start_callback f
 

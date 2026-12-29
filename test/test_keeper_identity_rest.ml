@@ -806,8 +806,8 @@ let test_the_production_transport_sends_one_get_with_the_key_in_its_header () =
 ;;
 
 (* That the pooled client follows no redirect, so the key in a header is
-   not sent on to another host, is read from the pool's own configuration
-   by test_pool_client_config. *)
+   not sent on to another host, is verified against a loopback 302 server
+   by test_pool_no_redirect. *)
 
 let test_a_process_without_a_clock_makes_no_request () =
   with_declarations @@ fun base_path _clock ->

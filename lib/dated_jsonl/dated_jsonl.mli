@@ -148,8 +148,8 @@ val append_at : t -> ts:float -> Yojson.Safe.t -> unit
     owner. Readers can open that same day without scanning other days. *)
 
 val append_with_file_lock : t -> Yojson.Safe.t -> unit
-(** Append under the same whole-file lock used to capture a settled extent
-    for {!find_committed_entry_result}. *)
+(** Append under the private JSONL path and descriptor locks used to capture a
+    settled extent for {!fold_private_file_appended_entries_result}. *)
 
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)
@@ -565,11 +565,6 @@ val fold_file_snapshot_entries_result :
     must match the caller's observed file before a row reaches [f]. Replacement,
     shrinkage or an incomplete last row is an error. As with the range snapshot,
     discard the accumulator after an error. *)
-
-val find_committed_entry_result : t -> (recent_entry -> 'a option) -> ('a option, read_error) result
-(** Find matching immutable content among complete rows of the retained days,
-    newest day first. Each extent is captured under the writer's append locks.
-    A missing match with an incomplete tail is a read error. *)
 
 val fold_file_appended_entries_result :
   string -> cursor:append_cursor option -> init:'a ->

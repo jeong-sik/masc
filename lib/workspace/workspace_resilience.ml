@@ -1,8 +1,5 @@
 (** Workspace time parsing and observation thresholds. *)
 
-(** Default inactivity warning threshold in seconds (2 minutes) *)
-let default_warning_threshold = 120.0
-
 (** Timestamp utilities for resilience checks *)
 module Time = struct
 

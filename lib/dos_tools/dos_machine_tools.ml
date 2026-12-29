@@ -845,23 +845,6 @@ let after_announcing result =
   result
 ;;
 
-type holder_departure = Machine_controller_contract.holder_departure =
-  | Keeper_stopped
-  | Credential_expired
-  | No_credential
-  | Participant_departed
-
-let departure_notice holder = function
-  | Keeper_stopped ->
-    Printf.sprintf "%s 님의 Keeper가 멈춰서 DOS 조종권이 풀렸습니다" holder
-  | Credential_expired ->
-    Printf.sprintf "%s 님의 접속 권한이 만료되어 DOS 조종권이 풀렸습니다" holder
-  | No_credential ->
-    Printf.sprintf "%s 님은 접속 권한이 없어서 DOS 조종권이 풀렸습니다" holder
-  | Participant_departed ->
-    Printf.sprintf "%s 님이 연결을 끊어서 DOS 조종권이 풀렸습니다" holder
-;;
-
 (* The wire carries a boolean; the lane takes a variant, so every call site
    of [Dos_lane.load] and [Dos_lane.restore] states which of the two it means. *)
 let previous_autosave_consent args =

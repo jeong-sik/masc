@@ -63,13 +63,6 @@ val tools :
     definition under [config/tools]. *)
 
 module For_testing : sig
-  val tools :
-    web_search:
-      (tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result) ->
-    context ->
-    Patch_walk_laws.walk_tool list ->
-    (Agent_core.Tool.t list, Tool_bridge.schema_error) result
-
   val handler :
     web_search:
       (tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result) ->

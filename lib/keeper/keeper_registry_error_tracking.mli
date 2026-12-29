@@ -8,12 +8,6 @@ open Keeper_registry_types
 
 val record_crash_entry : registry_entry -> float -> string -> registry_entry
 
-val record_restart :
-  base_path:string ->
-  string ->
-  update_entry:(base_path:string -> string -> (registry_entry -> registry_entry) -> unit) ->
-  unit
-
 val set_last_error_entry :
   base_path:string ->
   name:string ->

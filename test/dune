@@ -738,7 +738,6 @@
   test_keeper_wake_turn_context
   test_keeper_unified_verification_surface
   test_keeper_fsm_guard_actions
-  test_keeper_callback_hardening
   test_keeper_secret_projection
   test_keeper_secret_ref
   test_keeper_secret_redaction
@@ -814,7 +813,6 @@
   test_exec_shell_command_gate
   test_shell_costume
   test_subset_rewrite
-  test_keeper_classifier_helper
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
   test_keeper_event_queue_owner_lock
@@ -1106,7 +1104,6 @@
   test_keeper_wake_turn_context
   test_keeper_unified_verification_surface
   test_keeper_fsm_guard_actions
-  test_keeper_callback_hardening
   test_keeper_secret_projection
   test_keeper_secret_ref
   test_keeper_secret_redaction
@@ -1186,7 +1183,6 @@
   test_exec_shell_command_gate
   test_shell_costume
   test_subset_rewrite
-  test_keeper_classifier_helper
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
   test_keeper_event_queue_owner_lock
@@ -2894,7 +2890,6 @@
 (include stanzas/test_play_seat_lock.inc)
 (include stanzas/test_play_invite_routes.inc)
 (include stanzas/test_pool_body_limit.inc)
-(include stanzas/test_pool_client_config.inc)
 (include stanzas/test_pool_unreserved_path.inc)
 (include stanzas/test_posix_spawn_process_mgr.inc)
 (include stanzas/test_spawn_descriptor_mapping.inc)

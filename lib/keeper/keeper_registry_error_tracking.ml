@@ -11,12 +11,6 @@ let record_crash_entry entry ts msg =
   }
 ;;
 
-let record_restart ~base_path name ~update_entry =
-  Log.Keeper.warn "registry: recording restart name=%s" name;
-  update_entry ~base_path name (fun e ->
-    { e with restart_count = e.restart_count + 1 })
-;;
-
 let set_last_error_entry ~base_path ~name err ~update_entry =
   update_entry ~base_path name (fun e -> { e with last_error = Some err })
 ;;

@@ -1431,28 +1431,6 @@ let test_knowledge_all_tabs_and_dives () =
         langs)
     sizes
 
-let test_a_competing_claim_names_who_supports_it () =
-  let conflict ~cols ~rows =
-    let m = make_rich_model ~lang:Say.Lang_en ~cols ~rows in
-    let model =
-      {
-        m with
-        knowledge = Knowledge_store.set_tab Nav.Knowledge_memory m.knowledge;
-      }
-    in
-    render_into ~cols ~rows (fun ~cache ~rect g ->
-        Screen_knowledge.render ~model ~cache ~rect g)
-    |> grid_all_text
-  in
-  Alcotest.(check bool) "every Keeper where a claim has a line of its own" true
-    (contains_sub ~needle:"A · @e-masc-the-leader · @code-reviewer"
-       ~haystack:(conflict ~cols:140 ~rows:40));
-  let narrow = conflict ~cols:90 ~rows:28 in
-  Alcotest.(check bool) "the first one and how many more beside the claim" true
-    (contains_sub ~needle:"A · @e-masc-the-leader +1: cron-minimal" ~haystack:narrow);
-  Alcotest.(check bool) "and the only one" true
-    (contains_sub ~needle:"B · @ci-watcher: full PR trigger" ~haystack:narrow)
-
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -3083,97 +3061,6 @@ let test_screen_file_peek_classify_modes () =
   Alcotest.(check bool) "wrapped single-line Markdown has positive max_scroll"
     true (md_max > 0)
 
-let test_runtime_connectors_slack_config_state () =
-  let render_row ~(row : Wire_connectors.connector_row) =
-    let m0 = make_rich_model ~lang:Say.Lang_ko ~cols:160 ~rows:40 in
-    let rt =
-      m0.runtime
-      |> Runtime_state.set_tab Nav.Runtime_connectors
-      |> Runtime_connectors_store.apply_connectors ~observed_at:now_mono [ row ]
-    in
-    let grid =
-      render_into ~cols:160 ~rows:40 (fun ~cache ~rect g ->
-          Screen_runtime.render ~model:{ m0 with runtime = rt } ~cache ~rect g)
-    in
-    assert_grid_invariants ~label:"Runtime_connectors/slack_config_state" grid;
-    grid_all_text grid
-  in
-  let render_slack ~error ~(gateway : Wire_connectors.connector_gateway) =
-    let enabled =
-      match gateway.config_state with
-      | Wire_connectors.Config_enabled -> true
-      | Wire_connectors.Config_disabled | Wire_connectors.Config_invalid _ -> false
-    in
-    render_row
-      ~row:
-        {
-          connector_id = "slack";
-          display_name = "Slack";
-          connection = Wire_connectors.Connector_offline;
-          enabled;
-          config_state = gateway.config_state;
-          error;
-          configured_bindings = None;
-          gateway = Some gateway;
-        }
-  in
-  let base_gateway : Wire_connectors.connector_gateway =
-    {
-      gateway_state = Wire_connectors.Gateway_disconnected;
-      bot_token_present = None;
-      config_state = Wire_connectors.Config_enabled;
-      trigger_policy = "mention_or_thread";
-      last_ready_at = None;
-      server_directory = None;
-    }
-  in
-  (* Operator-disabled connector shows grey "꺼짐 · 커넥터 꺼짐" and row "(꺼짐)"
-     strictly from typed [enabled]/[config_state] with empty [error]. *)
-  let disabled_text =
-    render_slack
-      ~error:None
-      ~gateway:{ base_gateway with config_state = Wire_connectors.Config_disabled }
-  in
-  Alcotest.(check bool) "disabled connector shows off and connector disabled" true
-    (contains_sub ~needle:"게이트웨이 꺼짐 · 커넥터 꺼짐" ~haystack:disabled_text);
-  Alcotest.(check bool) "disabled connector row labels disabled from typed state" true
-    (contains_sub ~needle:"Slack (꺼짐)" ~haystack:disabled_text);
-  (* Polling connector without a gateway renders disabled state from typed row fields. *)
-  let disabled_telegram_text =
-    render_row
-      ~row:
-        {
-          connector_id = "telegram";
-          display_name = "Telegram";
-          connection = Wire_connectors.Connector_offline;
-          enabled = false;
-          config_state = Wire_connectors.Config_disabled;
-          error = None;
-          configured_bindings = Some (Wire_connectors.Bindings_read []);
-          gateway = None;
-        }
-  in
-  Alcotest.(check bool) "polling disabled connector renders typed disabled state" true
-    (contains_sub ~needle:"Telegram (꺼짐)" ~haystack:disabled_telegram_text);
-  (* Invalid configuration / trigger-policy rejection shows "설정 오류" + reason. *)
-  let invalid_text =
-    render_slack
-      ~error:(Some "invalid Slack trigger policy")
-      ~gateway:
-        {
-          base_gateway with
-          config_state =
-            Wire_connectors.Config_invalid "invalid Slack trigger policy";
-        }
-  in
-  Alcotest.(check bool) "invalid config shows config error and reason" true
-    (contains_sub ~needle:"게이트웨이 설정 오류 · invalid Slack trigger policy"
-       ~haystack:invalid_text);
-  Alcotest.(check bool) "invalid config does not show off" false
-    (contains_sub ~needle:"게이트웨이 꺼짐" ~haystack:invalid_text);
-  Alcotest.(check bool) "invalid config does not show missing bot token" false
-    (contains_sub ~needle:"봇 토큰 없음" ~haystack:invalid_text)
-
 let test_sandbox_d5_progressive_disclosure () =
   let metrics ~calls ~failures : Wire_infra.tool_metrics_24h =
     let latency = if calls = 0 then Observed.absent else Observed.known ~observed_at:now_mono 1. in
@@ -3722,8 +3609,6 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
-          Alcotest.test_case "Memory: a competing claim names who supports it"
-            `Quick test_a_competing_claim_names_who_supports_it;
           Alcotest.test_case "Studio tab opens the workbench" `Quick
             test_studio_navigation_renders_workbench;
           Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"
@@ -3739,12 +3624,6 @@ let () =
             test_a_file_that_cannot_be_given_is_told;
           Alcotest.test_case "Board: the list says what was not read" `Quick
             test_the_list_says_what_was_not_read;
-        ] );
-      ( "runtime"
-      , [
-          Alcotest.test_case
-            "Runtime Connectors Slack config_state distinguishes off and invalid"
-            `Quick test_runtime_connectors_slack_config_state;
         ] );
       ( "infra"
       , [

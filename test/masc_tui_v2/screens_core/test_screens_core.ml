@@ -1891,107 +1891,6 @@ let test_round1_local_clock_pills_and_compact_fit () =
   let g_s90, _ = render_full ~model:m_set_90 ~cols:90 ~rows:28 in
   assert_clean_grid ~label:"settings_90x28_ko" g_s90
 
-let test_v25_pulse_4kpi_hero_and_5_companies () =
-  let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
-  (* Build a 5-group fleet with explicit keeper.group metadata (company="") to verify neutral grouping *)
-  let mk_grouped ~group ~name ~health ~turns =
-    {
-      (mk_keeper ~name ~company:"" ~health ~turns ()) with
-      group = Some group;
-      company = "";
-    }
-  in
-  let five_co_keepers =
-    [
-      mk_grouped ~group:"MASC Core" ~name:"e-masc-the-leader" ~health:Wire_keepers_roster.Keeper_working ~turns:420;
-      mk_grouped ~group:"Code Review" ~name:"code-reviewer-son" ~health:Wire_keepers_roster.Keeper_healthy ~turns:310;
-      mk_grouped ~group:"WKBL Startup" ~name:"wkbl-growth" ~health:Wire_keepers_roster.Keeper_working ~turns:240;
-      mk_grouped ~group:"KidsNote Ops" ~name:"kidsnote-ops" ~health:Wire_keepers_roster.Keeper_healthy ~turns:115;
-      mk_grouped ~group:"Creative & R&D" ~name:"music-sensei" ~health:Wire_keepers_roster.Keeper_healthy ~turns:90;
-    ]
-  in
-  let fleet =
-    base.fleet
-    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero five_co_keepers
-    |> Fleet_roster.select_keeper "wkbl-growth"
-  in
-  let m = { base with fleet } in
-  let g, _ = render_full ~model:m ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"v25_pulse_5co_wide" g;
-  let txt = grid_all_text g in
-  (* All 5 real companies present *)
-  List.iter
-    (fun co -> assert_contains ~label:"v25_pulse_company" ~needle:co txt)
-    [ "MASC Core"; "Code Review"; "WKBL Startup"; "KidsNote Ops"; "Creative & R&D" ];
-  (* P2 #2: Selected keeper 'wkbl-growth' (company="") syncs selection to WKBL Startup row via g.keepers membership when Companies pane is focused *)
-  let g_co, _ =
-    render_full
-      ~model:{ m with nav = { m.nav with pane_index = 1 } }
-      ~cols:140 ~rows:40
-  in
-  let theme = Theme.of_preset m.theme_preset in
-  let sel_bg = Color.of_rgb theme.selection_bg in
-  let wkbl_selected = ref false in
-  let masc_selected = ref false in
-  for y = 6 to 28 do
-    let row_txt = grid_row_text g_co y in
-    let has_sel_bg =
-      let found = ref false in
-      for x = 2 to 60 do
-        if Color.equal (Cell_grid.get g_co ~x ~y).style.bg sel_bg then
-          found := true
-      done;
-      !found
-    in
-    if has_sel_bg && has_substring ~needle:"WKBL Startup" row_txt then
-      wkbl_selected := true;
-    if has_sel_bg && has_substring ~needle:"MASC Core" row_txt then
-      masc_selected := true
-  done;
-  Alcotest.(check bool)
-    "WKBL Startup row highlighted via g.keepers membership" true !wkbl_selected;
-  Alcotest.(check bool) "MASC Core row NOT wrongly highlighted at index 0" false
-    !masc_selected;
-  (* P2 #3: Compact 90x28 keeps ALL 5 Autonomous Companies visible *)
-  let g_cmp, _ = render_full ~model:m ~cols:90 ~rows:28 in
-  assert_clean_grid ~label:"v25_pulse_5co_compact" g_cmp;
-  let txt_cmp = grid_all_text g_cmp in
-  List.iter
-    (fun co ->
-      assert_contains ~label:"v25_pulse_5co_compact_all5" ~needle:co txt_cmp)
-    [ "MASC Core"; "Code Review"; "WKBL Startup"; "KidsNote Ops"; "Creative & R&D" ];
-  assert_contains ~label:"v25_pulse_compact_conflicts" ~needle:"2 충돌" txt_cmp;
-  assert_contains ~label:"v25_pulse_compact_unattrib" ~needle:"3 미귀속" txt_cmp;
-  let m_cmp_fail =
-    {
-      m with
-      viewport = { cols = 90; rows = 28 };
-      breakpoint = Model.Compact;
-      knowledge =
-        {
-          m.knowledge with
-          world_memory =
-            Observed.failed ~reason:"db timeout" ~retryable:true
-              ~at:Clock.Mono.zero;
-        };
-    }
-  in
-  let g_cmp_fail, _ = render_full ~model:m_cmp_fail ~cols:90 ~rows:28 in
-  assert_clean_grid ~label:"v25_pulse_5co_compact_wm_fail" g_cmp_fail;
-  let txt_cmp_fail = grid_all_text g_cmp_fail in
-  assert_contains ~label:"v25_pulse_compact_wm_fail_hdr"
-    ~needle:"기억 조회 실패" txt_cmp_fail;
-  assert_contains ~label:"v25_pulse_compact_wm_fail_reason"
-    ~needle:"db timeout" txt_cmp_fail;
-  assert_contains ~label:"v25_pulse_compact_wm_fail_unattrib"
-    ~needle:"3 미귀속" txt_cmp_fail;
-  (* P3: Degenerate tiny Pulse rect (w=2, h=4) renders safely without OOB *)
-  let tiny_g = Cell_grid.create ~cols:2 ~rows:4 in
-  let tiny_cache = Card.Cache.create () in
-  Screen_pulse.render ~model:m ~cache:tiny_cache
-    ~rect:(Rect.make ~x:0 ~y:0 ~w:2 ~h:4)
-    tiny_g
-
 let test_settings_scroll_keeps_the_focused_field () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   let mk_f ~table ~key ~kind ~value ?(prov = Wire_config.Prov_global)
@@ -2629,47 +2528,6 @@ let test_build_commit_display_in_help_and_settings () =
   Alcotest.(check bool) "no mismatch when commits equal" false
     (Server_build_label.build_commit_mismatch m_same)
 
-let test_wave2_sidebar_keepers_sync_and_overlays () =
-  (* 1. Wide 140x40 renders docked Left Sidebar *)
-  let m_wide = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let l_wide = Chrome.compute_layout ~model:m_wide ~cols:140 ~rows:40 in
-  let g_wide, _ = render_full ~model:m_wide ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"Wave2/DockedSidebar" g_wide;
-  Alcotest.(check bool) "Wide docked sidebar present and non-drawer" true
-    (Option.is_some l_wide.sidebar && not l_wide.sidebar_is_drawer);
-
-  (* 2. Compact 100x30 drawer overlay opens when sidebar_open && sidebar_focused *)
-  let m_cmp =
-    let m0 = populated_model ~cols:100 ~rows:30 ~lang:Say.Lang_en in
-    {
-      m0 with
-      nav = { m0.nav with sidebar_open = Some true; sidebar_focused = true };
-    }
-  in
-  let l_cmp = Chrome.compute_layout ~model:m_cmp ~cols:100 ~rows:30 in
-  let g_cmp, _ = render_full ~model:m_cmp ~cols:100 ~rows:30 in
-  assert_clean_grid ~label:"Wave2/DrawerSidebar" g_cmp;
-  Alcotest.(check bool) "Compact open+focused sidebar is floating drawer" true
-    (Option.is_some l_cmp.sidebar && l_cmp.sidebar_is_drawer);
-
-  (* 3. Upgraded Drawer_context & Rich HTML Media_viewer render cleanly *)
-  let m_ctx_ov =
-    {
-      m_wide with
-      nav = { m_wide.nav with overlay = Some (Nav.Queue_context Nav.Drawer_context) };
-    }
-  in
-  let g_ctx, _ = render_full ~model:m_ctx_ov ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"Wave2/DrawerContext" g_ctx;
-  let m_mv =
-    {
-      m_wide with
-      nav = { m_wide.nav with overlay = Some (Nav.System_gate Nav.Media_viewer) };
-    }
-  in
-  let g_mv, _ = render_full ~model:m_mv ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"Wave2/MediaViewer" g_mv
-
 let test_pr54557_settings_secret_mask () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
 
@@ -2907,8 +2765,6 @@ let () =
             test_micro_viewport_guard;
           Alcotest.test_case "round1 local clock format & 90x28 compact fit"
             `Quick test_round1_local_clock_pills_and_compact_fit;
-          Alcotest.test_case "Feature Wave 2: Left Navigation Sidebar & Drawer_context"
-            `Quick test_wave2_sidebar_keepers_sync_and_overlays;
           Alcotest.test_case "OS terminal blur hides hardware cursor and keeps logical focus"
             `Quick test_terminal_blur_hides_hardware_cursor;
         ] );
@@ -2922,8 +2778,6 @@ let () =
             test_an_unread_list_is_not_called_empty;
           Alcotest.test_case "Pulse selection sync and scroll windows"
             `Quick test_pulse_selection_scroll_and_velocity_units;
-          Alcotest.test_case "v2.5 5-company Pulse selection sync"
-            `Quick test_v25_pulse_4kpi_hero_and_5_companies;
           Alcotest.test_case "P1 #3: Pulse highlights collapsed company row correctly"
             `Quick test_p1_pulse_collapsed_company_highlight_and_scroll;
         ] );

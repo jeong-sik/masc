@@ -88,12 +88,4 @@ module For_testing : sig
     -> unit
     -> ((Keeper_librarian_context.pocket list * Yojson.Safe.t) * served_slot, classified_error)
        result
-
-  val record_failure
-    :  keepers_dir:string
-    -> keeper_id:string
-    -> trace_id:string
-    -> kind:failure_kind
-    -> detail:string
-    -> unit
 end

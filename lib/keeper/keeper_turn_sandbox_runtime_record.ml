@@ -182,7 +182,6 @@ module For_testing = struct
   ;;
 
   let get_state = get_state
-  let set_state = set_state
 
   let keeper_docker_container_name t =
     match t.launch with

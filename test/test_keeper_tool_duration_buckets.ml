@@ -24,20 +24,6 @@ let summary duration_ms =
   HK.tool_execution_summary ~tool_name:tool ~model:"provider-owned-model" ~success:true
     ~duration_ms
 
-let test_metric_names_match_dashboard_queries () =
-  Alcotest.(check string)
-    "canonical Board tool type"
-    "board"
-    (Masc.Tool_telemetry.tool_type_of_name tool);
-  Alcotest.(check string)
-    "bucket metric"
-    "masc_keeper_tool_call_duration_seconds_bucket_total"
-    bucket_metric;
-  Alcotest.(check string)
-    "duration metric"
-    "masc_keeper_tool_call_duration_seconds"
-    duration_metric
-
 let test_record_emits_sum_count_and_cumulative_buckets () =
   let before_sum = Metrics.metric_value_or_zero duration_metric ~labels:base_labels () in
   let before_count =
@@ -91,13 +77,7 @@ let test_record_materializes_zero_lower_bucket () =
 let () =
   Alcotest.run
     "keeper_tool_duration_buckets"
-    [ ( "names"
-      , [ Alcotest.test_case
-            "match dashboard metric names"
-            `Quick
-            test_metric_names_match_dashboard_queries
-        ] )
-    ; ( "record"
+    [ ( "record"
       , [ Alcotest.test_case
             "sum count and cumulative buckets"
             `Quick

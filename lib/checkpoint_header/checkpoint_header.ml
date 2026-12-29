@@ -404,12 +404,6 @@ let decode_head_summary_wire (wire : string) :
             }
     | _ -> Error (Malformed_wire_json "wire payload must be a JSON object")
 
-let pressure_source_to_string = function
-  | Tool_schema_pressure -> "tool_schema_pressure"
-  | Memory_recall_pressure -> "memory_recall_pressure"
-  | Transcript_history_pressure -> "transcript_history_pressure"
-  | Balanced_budget -> "balanced_budget"
-
 let forecast_next_request ~compaction_threshold_bps (h : turn_head_summary) :
     request_forecast =
   let utilization_bps =
@@ -438,15 +432,6 @@ let forecast_next_request ~compaction_threshold_bps (h : turn_head_summary) :
     should_compact_before_turn = utilization_bps >= compaction_threshold_bps;
     headroom_tokens;
   }
-
-let request_forecast_to_yojson (f : request_forecast) : Yojson.Safe.t =
-  `Assoc
-    [
-      ("utilization_bps", `Int f.utilization_bps);
-      ("dominant_pressure", `String (pressure_source_to_string f.dominant_pressure));
-      ("should_compact_before_turn", `Bool f.should_compact_before_turn);
-      ("headroom_tokens", `Int f.headroom_tokens);
-    ]
 
 type turn_frame = {
   seq : int;
@@ -669,51 +654,6 @@ let record_source_delivery_failure (pending : pending_source_wake)
     skipped_unchanged_count = pending.prior_skipped_count;
     delivery_state = Pending_retry { failed_reason };
   }
-
-let turn_frame_to_yojson (f : turn_frame) : Yojson.Safe.t =
-  `Assoc
-    [
-      ("seq", `Int f.seq);
-      ("role", `String f.role);
-      ("payload_bytes", `Int f.payload_bytes);
-      ("frame_sha256", `String f.frame_sha256);
-      ("content_preview", `String (utf8_safe_prefix f.content 120));
-    ]
-
-let delta_cursor_to_yojson (c : delta_cursor) : Yojson.Safe.t =
-  `Assoc
-    [
-      ("session_id", `String c.session_id);
-      ("acked_seq", `Int c.acked_seq);
-      ("rolling_chain_sha256", `String c.rolling_chain_sha256);
-    ]
-
-let delta_slice_to_yojson = function
-  | Incremental_append
-      {
-        from_seq_exclusive;
-        to_seq_inclusive;
-        frames;
-        new_cursor;
-        wire_bytes_saved;
-      } ->
-      `Assoc
-        [
-          ("kind", `String "incremental_append");
-          ("from_seq_exclusive", `Int from_seq_exclusive);
-          ("to_seq_inclusive", `Int to_seq_inclusive);
-          ("frames", `List (List.map turn_frame_to_yojson frames));
-          ("new_cursor", delta_cursor_to_yojson new_cursor);
-          ("wire_bytes_saved", `Int wire_bytes_saved);
-        ]
-  | Cursor_diverged_full_resync { reason; frames; reset_cursor } ->
-      `Assoc
-        [
-          ("kind", `String "cursor_diverged_full_resync");
-          ("reason", `String reason);
-          ("frames", `List (List.map turn_frame_to_yojson frames));
-          ("reset_cursor", delta_cursor_to_yojson reset_cursor);
-        ]
 
 let delivery_state_to_yojson = function
   | Settled -> `Assoc [ ("status", `String "settled") ]

@@ -87,7 +87,6 @@ module For_testing :
       config:Workspace_utils_backend_setup.config ->
       meta:keeper_meta -> state:state -> t
     val get_state : t -> state
-    val set_state : t -> state -> unit
     val keeper_docker_container_name : t -> string
     val policy_route_holds :
       network_mode:Keeper_types_profile_sandbox.network_mode ->

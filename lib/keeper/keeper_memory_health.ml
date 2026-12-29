@@ -76,13 +76,6 @@ let invalidate_after_write ~keepers_dir ~keeper_id =
     entries
 ;;
 
-(* A store hook names the directory as its writer spelled it, so the hook
-   resolves it before the lookup. The write signals name it resolved already
-   and reach [invalidate_after_write] directly. *)
-let invalidate_after_store_write ~keepers_dir ~keeper_id =
-  invalidate_after_write ~keepers_dir:(health_directory_identity keepers_dir) ~keeper_id
-;;
-
 let install_mutex = Mutex.create ()
 let active_unsubscribe : (unit -> unit) option ref = ref None
 
@@ -194,12 +187,6 @@ let read_row ~base_path ~keeper =
 ;;
 
 module For_testing = struct
-  let invalidate ~base_path ~keeper =
-    invalidate_after_store_write
-      ~keepers_dir:(Keeper_memory_writers.binding ~base_path).keepers_dir
-      ~keeper_id:keeper
-  ;;
-
   let with_runtime ~keeper_health:reader f =
     let previous_reader = !health_reader in
     Stdlib.Mutex.protect health_cache_mutex (fun () ->

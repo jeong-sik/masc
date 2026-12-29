@@ -271,7 +271,9 @@ class Installation(unittest.TestCase):
             cached.write_bytes(damaged)
             partial.write_bytes(data[:18000])
             partial.chmod(0o600)
-            self.assertEqual(image(self.root), disk)
+            with redirect_stderr(io.StringIO()) as notes:
+                self.assertEqual(image(self.root), disk)
+            self.assertIn("Could not verify Lima's cached Debian image", notes.getvalue())
             self.assertEqual(image(self.root), disk)
             self.assertEqual(starts, [18000])
             self.assertEqual(cached.read_bytes(), damaged)
@@ -337,13 +339,25 @@ class Installation(unittest.TestCase):
                     finally:
                         existing.unlink(missing_ok=True)
             disk.side_effect = None
+            link = folder / "disk"
+            link.symlink_to("diffdisk")
+            disk.reset_mock()
+            prepare(self.row, self.root, self.name, self.port)
+            disk.assert_not_called()
+            mutate.assert_not_called()
+            link.unlink()
             result = prepare(self.row, self.root, self.name, self.port)
             self.assertEqual(result["config"]["images"][0]["location"], str(path))
             self.assertEqual(result["config"]["images"][0]["digest"], self.host["DEBIAN"]["digest"])
             prepare(result, self.root, self.name, self.port)
+            # Same local source after an interrupted edit. Another process
+            # can start the worker during the cache check on this retry too.
+            with patch.dict(prepare.__globals__, instance=lambda _: {**self.row, "status": "Running"}):
+                with self.assertRaisesRegex(ValueError, "changed during download"):
+                    prepare(result, self.root, self.name, self.port)
             mutate.assert_called_once()
 
-    def test_a_failed_start_that_already_stopped_is_not_stopped_again(self):
+    def test_failed_start_reports_the_worker_state_without_stopping_twice(self):
         (self.base / ".masc").mkdir()
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
         capture = self.prepare.__globals__["capture"]
@@ -352,13 +366,21 @@ class Installation(unittest.TestCase):
             if args[0] == "/usr/bin/ssh-keygen":
                 return b"ssh-ed25519 AAAA"
             if "start" in args:
+                self.calls.append(args)
+                self.row["status"] = after
                 raise subprocess.CalledProcessError(1, args)
             return capture(*args, **kwargs)
 
         with patch.dict(self.prepare.__globals__, capture=failed, guest_shim=Mock(return_value=b"shim"),
                         bundle=Mock(return_value=b"fixture"), ZipFile=MagicMock()):
-            with self.assertRaises(subprocess.CalledProcessError):
+            for after in ("Stopped", "Broken"):
+                self.row["status"] = "Stopped"
+                with redirect_stderr(io.StringIO()) as notes, self.assertRaises(subprocess.CalledProcessError):
+                    self.prepare(self.base, self.root, "new", 0, False)
+                self.assertIn("limactl list" if after == "Broken" else "already stopped", notes.getvalue())
+            with self.assertRaisesRegex(ValueError, "limactl list"):
                 self.prepare(self.base, self.root, "new", 0, False)
+        self.assertEqual(sum("start" in args for args in self.calls), 2)
         self.assertFalse(any("stop" in args for args in self.calls))
         self.assertFalse(json.loads(self.record.read_text())["installed"])
         self.guest.assert_not_called()

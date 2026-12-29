@@ -245,12 +245,14 @@ def debian_image(cache):
     digest = DEBIAN["digest"].removeprefix("sha512:")
     candidate = (Path.home().resolve() / "Library/Caches/lima/download/by-url-sha256"
                  / hashlib.sha256(url.encode()).hexdigest() / "data")
-    try:
-        if candidate.is_file() and candidate.resolve() == candidate and cached(candidate, DEBIAN_SIZE, digest):
-            progress("Using the verified Debian image from Lima's cache")
-            return candidate
-    except (OSError, Refused):
-        pass
+    if os.path.lexists(candidate):
+        try:
+            if candidate.is_file() and candidate.resolve() == candidate and cached(candidate, DEBIAN_SIZE, digest):
+                progress("Using the verified Debian image from Lima's cache")
+                return candidate
+        except (OSError, Refused, RuntimeError):
+            pass
+        progress("Could not verify Lima's cached Debian image. Checking the MASC cache.")
     return fetch_file(cache, url, digest, DEBIAN_SIZE)
 
 
@@ -389,14 +391,14 @@ def prepare_disk(row, cache, name, port):
     images = row["config"]["images"]
     require(len(images) == 1 and images[0].get("arch") == DEBIAN["arch"], "unexpected worker disk source")
     image = debian_image(cache)
+    # The worker can change during a download, even when a previous edit
+    # already points to the right file and we would go straight to start.
+    current = instance(name)
+    require(current is not None and current["status"] == "Stopped"
+            and current["dir"] == row["dir"] and current["config"] == row["config"]
+            and not has_lima_disk(folder),
+            "the incomplete worker changed during download, left it alone")
     if images[0]["location"] != str(image):
-        # Re-read after the (potentially long) transfer. An operator may
-        # have started this worker or supplied a disk in the meantime.
-        current = instance(name)
-        require(current is not None and current["status"] == "Stopped"
-                and current["dir"] == row["dir"] and current["config"] == row["config"]
-                and not has_lima_disk(folder),
-                "the incomplete worker changed during download, left it alone")
         progress(f"[2/4] Resuming the interrupted Debian image setup for {name}")
         capture("limactl", "edit", "--tty=false", "--set",
                 ".images[0].location = " + json.dumps(str(image), ensure_ascii=False), name, quiet=True)
@@ -497,7 +499,8 @@ def prepare(base, root, source, expected_port, resume):
     require(row is not None, "worker missing, preserved disks and endpoint")
     check_instance(row, port)
     was_stopped = row["status"] == "Stopped"
-    require(was_stopped or row["status"] == "Running", "Lima worker is not ready to start")
+    require(was_stopped or row["status"] == "Running",
+            f"Lima worker {name} is not ready to start. Check its state with limactl list.")
     try:
         action = "Starting" if was_stopped else "Connecting to"
         with phase(f"[2/4] {action} Linux worker {name}", silent=resume):
@@ -528,6 +531,8 @@ def prepare(base, root, source, expected_port, resume):
                     capture("limactl", "stop", name, quiet=True, timeout=90)
                 elif current and current["status"] == "Stopped":
                     progress(f"Worker {name} is already stopped. Setup will reuse it.")
+                else:
+                    progress(f"Could not confirm whether {name} stopped. Check its state with limactl list.")
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
                 # Surface cleanup trouble without hiding the failed step.
                 progress(f"Could not stop {name} ({error}). Check its state with limactl list.")

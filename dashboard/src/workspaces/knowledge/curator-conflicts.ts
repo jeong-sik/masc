@@ -145,11 +145,11 @@ export function CuratorConflicts() {
   const epoch = sessionEpoch.value
   const read = useLatestRead()
   const [seen, setSeen] = useState<{ epoch: number; reading: Reading } | null>(null)
-  // A reader policy change (or missed notices) can revoke a source
-  // without changing the ledger. Retire the in-flight read as well.
+  // Source writes, a different policy or a gap in the stream can
+  // invalidate a comparison. Retire the in-flight read as well.
   // Opening each Keeper's store again still requires an explicit click.
   const { drop } = read
-  useEffect(() => followReads(['curator_conflicts'], () => {
+  useEffect(() => followReads(['memory_sources'], () => {
     drop()
     setSeen(null)
   }), [drop])

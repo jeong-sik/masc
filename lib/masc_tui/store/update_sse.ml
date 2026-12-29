@@ -791,6 +791,9 @@ let apply_dataset_notice (m : Model.t)
   | `Goals -> reread_planning m
   | `Backlog -> reread_backlog m
   | `Memory_health -> reread_memory_health ?keeper m
+  (* World Memory includes the writers, but no Curator source text. A
+     writer commit already has its own Memory_health announcement. *)
+  | `Memory_sources -> m, []
   | `World_memory -> reread_world_memory m
   | `Runtime_config -> reread_runtime_config m
   | `Provider_usage -> reread_provider_usage m

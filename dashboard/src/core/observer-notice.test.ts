@@ -47,8 +47,8 @@ describe('readNotice', () => {
     ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
     ['the Keeper turns topic', topic('keeper_turns'), ['connector_turns', 'ask_followup']],
     ['a change no read here answers to', topic('keeper_sandbox'), []],
-    ['a change to personal Keepers and their readers', topic('personal_keepers'), ['personal_keepers', 'world_memory', 'curator_conflicts']],
-    ['a saved runtime.toml and its Keeper readers', { type: 'runtime_config_changed' }, ['settings', 'world_memory', 'curator_conflicts']],
+    ['a change to personal Keepers and their readers', topic('personal_keepers'), ['personal_keepers', 'world_memory', 'memory_sources']],
+    ['a saved runtime.toml and its Keeper readers', { type: 'runtime_config_changed' }, ['settings', 'world_memory', 'memory_sources']],
     // These raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],
     ['a raw Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, []],

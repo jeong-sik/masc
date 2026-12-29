@@ -10,7 +10,10 @@
     inventory under the original config directory is still announced
     as a change of the workspace memory
     ({!Workspace_dataset_event.World_memory}) when the fleet is served from a
-    different memory directory.
+    different memory directory. A Keeper memory commit or Curator ledger
+    write invalidates the source cache and announces
+    {!Workspace_dataset_event.Memory_sources}. A configuration change or
+    removal can affect both the sources and the World view and announces both.
 
     Writers only empty the row and enqueue typed notices. A switch-owned
     worker coalesces repeated notices and performs SSE fanout, which may

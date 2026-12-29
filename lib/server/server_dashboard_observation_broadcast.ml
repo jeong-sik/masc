@@ -98,7 +98,7 @@ let observations = function
   | Dataset Repositories -> workspace [`Ide_events]
   | Dataset (Candle_ledger | Candle_shop_receipts | Goals | Harness_verdicts | Machine_live _ | Play_room _
       | Lane_addons _ | Lane_addon_declarations | Browser_observation _ | Keeper_oauth_attempts _
-      | World_memory | Play_seats | Patchbay | Runtime_alerts | Dashboard_observation _) -> []
+      | Memory_sources | World_memory | Play_seats | Patchbay | Runtime_alerts | Dashboard_observation _) -> []
 ;;
 
 module Changes = Server_workspace_invalidation.Make (struct

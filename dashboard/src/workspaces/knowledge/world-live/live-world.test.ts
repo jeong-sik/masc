@@ -298,6 +298,54 @@ function liveUpdates() {
   return { notify, close: () => act(async () => { events.close(); await running }) }
 }
 
+it('withdraws only the changed Keeper sources, including late reads, while the same shared record stays in use', async () => {
+  const { notify, close } = liveUpdates()
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { view, host, click, log } = openWorld()
+    await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+    fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+    click('기억 찾기')
+    const statement = await view.findByRole('heading', { name: '부두 개방' })
+    const original = (currentClaim: string) => Response.json({ data: { workspaceMemoryLedger: {
+      status: 'AVAILABLE', worldProposal: { factId: 'wf-1', revision: 1, commonClaim: null, proposers: [
+        { keeperId: 'ivy', complete: true, members: [
+          { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim },
+        ] },
+      ] },
+    } } })
+    host.compare = async () => original('열어 둔 원문')
+    click('제안 출처 대조')
+    await view.findByText('열어 둔 원문')
+    click('분류 읽기')
+    await view.findByText('분류 원문')
+    const search = view.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: '개방' } })
+    search.focus()
+    notify(1, { dataset: 'memory_sources' })
+    await waitFor(() => expect(view.queryByText('열어 둔 원문')).toBeNull())
+    expect(view.queryByText('분류 원문')).toBeNull()
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(statement)
+    expect(document.activeElement).toBe(search)
+    expect(search).toHaveProperty('value', '개방')
+    expect(host.comparisons).toHaveLength(1)
+    let finish!: (value: Response) => void
+    host.compare = () => new Promise(resolve => { finish = resolve })
+    click('출처 다시 읽기')
+    await waitFor(() => expect(host.comparisons).toHaveLength(2))
+    notify(2, { dataset: 'memory_sources' })
+    await waitFor(() => expect(observerLastEventId.value).toBe('2'))
+    await act(async () => finish(original('뒤늦게 도착한 원문')))
+    expect(view.queryByText('뒤늦게 도착한 원문')).toBeNull()
+    host.compare = async () => original('새로 확인한 원문')
+    click('출처 다시 읽기')
+    await view.findByText('새로 확인한 원문')
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(statement)
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+    expect(host.requests).toEqual([])
+  } finally { await close() }
+})
+
 it('rereads writer health without interrupting a live search and revalidates real changes before showing or sending them', async () => {
   const { notify, close } = liveUpdates()
   const health = { dataset: 'dashboard_observation', topic: 'keeper_memory_health', keeper: 'han' }

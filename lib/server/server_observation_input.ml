@@ -63,7 +63,7 @@ let dataset fields =
       | Clients | Account_emails | Provider_usage | Provider_standing
       | Keeper_costs | Runtime_metrics
       | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
-      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
+      | Keeper_oauth_attempts _ | Memory_health _ | Memory_sources | World_memory | Play_seats | Patchbay
       | Runtime_alerts) as value)) ->
       Some (Dataset value)
 ;;

@@ -72,6 +72,7 @@ interface Props {
   readonly editsRules?: boolean
   readonly replyAction?: (cable: PatchbayCable) => { readonly draft: boolean; readonly open: () => void } | undefined
   readonly routeRef?: Ref<HTMLElement>
+  readonly returnToOrder?: () => void
 }
 
 // Gate policy and runtime.toml can change without a patch write. A notice
@@ -284,6 +285,9 @@ export function PatchbayApprovalRoute(props: Props) {
       <div className="pb-path-title">
         <strong>도구 승인 경로${props.edited && ' · 저장본'}</strong>
         <span>서버 공용 · 도구 실행 전</span>
+        ${props.returnToOrder && html`
+          <button type="button" className="pb-btn" onClick=${props.returnToOrder}>실행 순서 6단계로 돌아가기</button>
+        `}
         ${readyRoute && html`<button type="button" className="pb-btn pb-route-history-button"
           onClick=${inspect('history').click} aria-expanded=${viewing === 'history'} aria-controls=${panelId}>
           최근 승인 기록

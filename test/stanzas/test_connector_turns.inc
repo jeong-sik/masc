@@ -5,6 +5,7 @@
  (modules test_connector_turns)
  (libraries
   masc_test_deps
+  masc.keeper_approval
   masc.keeper_identity
   masc.patchbay
   masc.patchbay_stage

@@ -3,6 +3,7 @@
 import { graphql } from 'relay-runtime'
 import type { PatchbayTurnApprovalsQuery } from '../__generated__/PatchbayTurnApprovalsQuery.graphql'
 import { fetchRelaySnapshot } from '../core/relay-environment'
+import { decodeTurnHistory, type PassageTurnHistory } from '../patchbay/cable-passages'
 import type { ApprovalQueuePhase, GateDecisionSource } from '../types/gate'
 import { mapRelayApprovalQueuePhase, mapRelayDecisionKind, mapRelayDecisionSource } from './dashboard-gate-read'
 
@@ -38,6 +39,12 @@ const query = graphql`
             resolvedAt
             decisionKind
             decisionSource
+            continuationHistory {
+              boundary
+              runningSince
+              runningRef
+              attempts { turnRef openedAt closedAt callsUntil outcome }
+            }
           }
           page { windowMinutes truncated scanExhausted }
         }
@@ -52,7 +59,8 @@ export type TurnApproval = {
   readonly at: number
 } & (
   | { readonly kind: 'pending'; readonly phase: ApprovalQueuePhase; readonly person: boolean }
-  | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource }
+  | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource
+      readonly continuation: PassageTurnHistory | null }
 )
 
 export interface TurnApprovals {
@@ -97,7 +105,10 @@ export async function readTurnApprovals(keeper: string, ref: string, signal: Abo
       const source = mapRelayDecisionSource(item.decisionSource)
       const tool = item.heldTool ?? item.toolName
       if (!decision || !source || !item.approvalId || !tool || !Number.isFinite(item.resolvedAt)) { partial = true; continue }
-      rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt, decision, source })
+      const decoded = item.continuationHistory && decodeTurnHistory(keeper, false, item.continuationHistory)
+      const continuation = decoded?.ok && !decoded.value.attempts.some(turn => turn.ref === ref) ? decoded.value : null
+      rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt,
+        decision, source, continuation })
     }
   }
   return { rows: [...rows.values()], queueRead, windowMinutes, partial }

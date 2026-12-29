@@ -34,6 +34,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const passageReads = []
   const eventRef = 'a'.repeat(64)
   const turnRef = 'sample#7'
+  const follow = { turnRef: 'sample#9', openedAt: 1782522115, closedAt: 1782522119,
+    callsUntil: 1782522120, outcome: 'COMPLETED' }
   const callReads = []
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
@@ -81,10 +83,13 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     const ref = new URL(route.request().url()).searchParams.get('turn_ref')
     if (!ref) return route.fallback()
     callReads.push(ref)
+    const later = ref === follow.turnRef
     return route.fulfill({ json: {
       keeper, count: 1, health: 'ok',
-      window: { scope: 'turn', from: 1782522102, until: 1782522111, truncated: false, clock_reversed: false },
-      entries: [{ keeper, record_kind: 'tool_call', tool: 'keeper_surface_read', ts: 1782522103, outcome: 'succeeded' }],
+      window: { scope: 'turn', from: later ? follow.openedAt : 1782522102,
+        until: later ? follow.callsUntil : 1782522111, truncated: false, clock_reversed: false },
+      entries: [{ keeper, record_kind: 'tool_call', tool: later ? 'keeper_surface_post' : 'keeper_surface_read',
+        ts: later ? follow.openedAt + 2 : 1782522103, outcome: 'succeeded' }],
     } })
   })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
@@ -112,19 +117,20 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           turnHistory: vars.historyForEvent !== eventRef ? null : {
             boundary: 'LOG_START', runningSince: null, runningRef: null,
             attempts: [{ turnRef, openedAt: 1782522102, closedAt: 1782522110,
-              callsUntil: 1782522111, outcome: 'ERRORED' }],
+              callsUntil: 1782522111, outcome: 'COMPLETED' }],
           },
         }] } })
     }
     if (op === 'PatchbayTurnApprovalsQuery') {
       assert.deepEqual(vars.turn, { keeperName: keeper, turnRef })
       const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
-        decisionSource: 'HUMAN_OPERATOR', decisionKind: 'REJECT', approvalId: 'checked', turnRef, resolvedAt: 1782522107 }
+        decisionSource: 'AUTO_JUDGE', decisionKind: 'APPROVE', approvalId: 'checked', turnRef, resolvedAt: 1782522114,
+        continuationHistory: { boundary: 'LOG_START', runningSince: null, runningRef: null, attempts: [follow] } }
       return answer({ dashboardGate: {
         approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
         recentResolved: { __typename: 'DashboardGateRecentResolvedReady',
           items: [{ ...decision, approvalId: 'elsewhere', turnRef: 'different#7', heldTool: 'other_turn' }, decision],
-          page: { windowMinutes: 1440, truncated: false, scanExhausted: false } },
+          page: { windowMinutes: 10080, truncated: false, scanExhausted: false } },
       } })
     }
     if (op === 'DashboardGateQuery') return answer(gqlDashboardGateData({
@@ -251,18 +257,28 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await order.getByText(/#sandbox/).waitFor()
   await reveal(order)
   await capture(page, size + '-run-order')
+  const policy = order.getByRole('button', { name: '6단계 공용 승인 경로' })
+  await policy.click()
+  assert.ok(await surface.evaluate(el => el === document.activeElement))
+  await surface.getByRole('button', { name: '실행 순서 6단계로 돌아가기' }).click()
+  assert.ok(await policy.evaluate(el => el === document.activeElement))
+  assert.equal(passageReads.length, 0, 'Reading the policy does not read any turn')
   await order.getByRole('button', { name: '기록으로 따라가기' }).click()
   await page.getByTestId('pb-cable-passages').getByRole('button', { name: '#sandbox' }).click()
   const trace = page.getByRole('region', { name: '실행 기록', exact: true })
-  const events = trace.getByRole('list', { name: '이 턴의 승인과 도구 기록' })
+  const events = trace.getByRole('list', { name: '승인과 도구의 시간순 기록' })
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
-  await events.getByText('keeper_surface_post', { exact: true }).waitFor()
-  assert.deepEqual(callReads, [turnRef])
+  await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()
+  assert.deepEqual(callReads, [turnRef, follow.turnRef])
+  assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes(follow.turnRef))
   assert.equal(await trace.getByText(/other_turn/).count(), 0)
   assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'The turn fits its rack')
   await reveal(trace)
   await capture(page, size + '-run-trace')
-  await page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link', { name: /^오류 기록/ }).waitFor()
+  await reveal(events)
+  await capture(page, size + '-run-continuation')
+  const originLink = page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link')
+  assert.ok(decodeURIComponent(await originLink.getAttribute('href')).includes(turnRef))
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack
   const read = passageReads.at(-1)

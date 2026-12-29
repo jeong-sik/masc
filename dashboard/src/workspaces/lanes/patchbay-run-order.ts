@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import {
@@ -36,7 +37,7 @@ export function runInput(jack: string, label: string) {
 
 /** No policy or delivery status is inferred from this description. The
  * saved settings may have changed after any particular passage. */
-export function RunGuide({ cable, enabled, names, groups, utilities, onTrace, onPolicy }: {
+export function RunGuide({ cable, enabled, names, groups, utilities, onTrace, onPolicy, policyRef }: {
   readonly cable: PatchbayCable | null
   readonly enabled: boolean
   readonly names?: ChannelNames
@@ -44,17 +45,18 @@ export function RunGuide({ cable, enabled, names, groups, utilities, onTrace, on
   readonly utilities: ReadonlyMap<string, PatchbayUtility>
   readonly onTrace: () => void
   readonly onPolicy?: () => void
+  readonly policyRef?: Ref<HTMLButtonElement>
 }) {
   const condition = cable && [
-    humanFilterLabel(cable.whenFilter, names), humanGateLabel(cable.gate, groups), cable.excludeActor && '작성자 제외',
+    humanFilterLabel(cable.whenFilter, names), cable.gate && humanGateLabel(cable.gate, groups), cable.excludeActor && '작성자 제외',
   ].filter(Boolean).join(' · ')
   return html`
     <section className="pb-run" aria-label="Keeper 실행 순서">
       <header>
         <strong>실행 순서</strong>
-        <span>${enabled ? '저장된 설정' : '꺼진 패치'} · 5~7단계는 도구마다 반복되거나 생략됩니다.</span>
+        <span>${enabled ? '저장된 설정' : '꺼진 패치'} · 도구마다 5~7단계를 반복하거나 건너뛰며, 판정은 턴이 끝난 뒤에 올 수 있습니다.</span>
         <div>
-          ${onPolicy && html`<button type="button" className="pb-btn" onClick=${onPolicy}>6단계 승인 경로</button>`}
+          ${onPolicy && html`<button type="button" className="pb-btn" ref=${policyRef} onClick=${onPolicy}>6단계 공용 승인 경로</button>`}
           <button type="button" className="pb-btn" onClick=${onTrace}>기록으로 따라가기</button>
         </div>
       </header>

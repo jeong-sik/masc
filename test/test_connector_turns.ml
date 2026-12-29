@@ -1066,6 +1066,53 @@ let answered what json =
   | _ :: _ -> Alcotest.failf "%s: %s" what (Yojson.Safe.to_string json)
 ;;
 
+let test_approval_continuations () =
+  with_workspace @@ fun ws ->
+  let module Audit = Keeper_approval.Audit in
+  let module Rules = Keeper_approval_queue_rules_types in
+  let decision = "same-approval" in
+  let submit keeper number stimuli =
+    let opened = open_turn ws keeper ~stimuli number in
+    close_turn_at ws keeper ~opened ws.now
+  in
+  List.iter (attach ws) [ "alpha"; "beta" ];
+  submit "alpha" 1 [ Turn_log.Connector { attention = "input" } ];
+  let operation_id = Keeper_operation_id.of_string "op-approval" |> Result.get_ok in
+  let origin = Keeper_approval_origin.direct_operation ~operation_id ~turn_ref:(turn_ref "alpha" 1) in
+  ignore
+    (Audit.record_resolved ~base_path:ws.config.base_path ~attempt:Audit.First_resolved_append
+       ~resolved_at:ws.now ~id:decision ~keeper_name:"alpha" ~tool_name:"tool_execute"
+       ~decision_source:Rules.Human_operator ~decision:Rules.Decision.Approve
+       ~summary_status:Rules.Summary_not_requested ~exact_attempt:Rules.Exact_unbound
+       ~extra_fields:[ "origin", Keeper_approval_origin.to_yojson origin ] ()
+     : Audit.resolved_receipt);
+  let taken = Turn_log.Hitl { approval = decision } in
+  submit "alpha" 2 [ Turn_log.Connector { attention = decision } ];
+  submit "alpha" 3 [ taken; Turn_log.Hitl { approval = "another" } ];
+  submit "alpha" 4 [ Turn_log.Hitl { approval = "different" } ];
+  submit "alpha" 5 [ taken ];
+  submit "beta" 6 [ taken ];
+  let lookup args =
+    let read =
+      Printf.sprintf {|{ dashboardGate%s {
+        recentResolved { ... on DashboardGateRecentResolvedReady {
+          items { continuationHistory { attempts { turnRef } } }
+        } }
+      } }|} args
+    in
+    match query ws read |> answered "continuation"
+          |> path [ "dashboardGate"; "recentResolved"; "items" ] with
+    | `List [item] -> member "continuationHistory" item
+    | _ -> Alcotest.fail "missing decision"
+  in
+  Alcotest.(check bool) "the ordinary history opens no continuation" true (lookup "" = `Null);
+  let history = lookup {|(forTurn: { keeperName: "alpha", turnRef: "trace-alpha#1" })|} in
+  Alcotest.(check (list string)) "only this decision on this Keeper, in log order"
+    [ "trace-alpha#3"; "trace-alpha#5" ]
+    (member "attempts" history |> Yojson.Safe.Util.to_list
+     |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
+;;
+
 let test_cable_event_turn () =
   with_workspace @@ fun ws ->
   let module F = Patchbay_first_class in
@@ -1665,6 +1712,7 @@ let () =
         ] )
     ; ( "GraphQL"
       , [ case "a cable joins only its recipient's exact event" test_cable_event_turn
+        ; case "a decision can wake a later turn" test_approval_continuations
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"

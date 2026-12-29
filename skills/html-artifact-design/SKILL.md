@@ -24,7 +24,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 구분 | 항목 | 이유 |
 |---|---|---|
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
-| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|bar\|line\|pie">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 공유 링크와 내보낸 파일에서는 표로 보인다 |
+| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|bar\|line\|pie">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 내보낸 PDF와 문서에도 차트로 들어간다. 공유 링크에서는 표로 보인다 |
 | **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 작업 공간 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
 | **차단** | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
 | **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
@@ -116,7 +116,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 2 | **아키텍처·데이터 흐름·상태 머신** | `.masc-diagram` + `.masc-kv` | 인라인 `<svg viewBox>` (`<defs><marker>` 화살표, 계층 박스, `--info`/`--ok`/`--brass-1` 상태 색) |
 | 3 | **비교·대안 평가·전후(Before/After)** | `.masc-split` + 매트릭스 표 + `.masc-callout` | 2열 카드 대조, 항목별 `.masc-badge` 판정, 하단 권장 결론 박스 |
 | 4 | **사건 타임라인·장애 RCA·로드맵** | `.masc-timeline` + `.masc-step` | 시각/단계별 점 색(`err`→`warn`→`ok`) + 원문 로그·증거는 `<details>` 접이식 |
-| 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|bar\|line\|pie">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 파일에는 표가 들어간다) |
+| 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|bar\|line\|pie">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 PDF와 문서에도 차트와 표가 함께 들어간다) |
 | 6 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
 | 7 | **다섹션 탐색형 문서 (No-JS)** | 순수 CSS `:checked` 라디오 탭 + `<details>/<summary>` 아코디언 | `<input type="radio">` + `:checked ~ .panel` 탭 전환 + `<details>/<summary>` 드릴다운 (`<a href="#...">` 앵커 링크는 `srcdoc` iframe이 부모 대시보드 URL로 이동해 프리뷰를 비우므로 사용 금지) |
 | 8 | **형식 증명·이항 관계·상태 머신(FSM)·기술 강의** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
@@ -128,7 +128,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 - 루트 `<svg fill="none">`을 두어 내부 `<text>`가 투명하게 사라지게 하지 않는다. 윤곽선만 필요한 도형에는 각 `<circle>`/`<path>`/`<rect>`에 `fill="none"`을 준다.
 - 다크·투명 표면 위에 `#000`/`#111`/`#222`/`#333`/`black` 같은 어두운 고정 색을 쓰지 않는다. 밝은 배경판 `<rect fill="#ffffff">` 위가 아닌 한 항상 `currentColor` 또는 `var(--fg-*)`를 사용한다.
 
-## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드)
+## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드·내보내기)
 
 ```html
 <figure data-masc-chart="column">
@@ -148,7 +148,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 - 차트 표에서는 `rowspan`/`colspan` 병합이나 중첩 서식을 쓰지 않는다(일반 본문 표에서는 사용 가능).
 - 같은 `<figure>` 안에 직접 만든 `<svg>`를 넣으면 자동 차트 합성은 건너뛴다.
 - 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.
-- `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드에서만 일어난다. 공유 링크와 내보낸 파일에서는 표 그대로 보인다. 그래프를 PDF나 한글 문서에도 남기려면 인라인 `<svg>`로 그린다.
+- `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. 공유 링크와 내보낸 HTML·XLSX에서는 표 그대로 보인다.
 - 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`는 펼쳐진 채로 들어간다. 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print { .panel { display: block !important } }`처럼 모든 칸을 펼친다.
 - 내보낸 문서의 차례와 슬라이드는 `<h1>`~`<h6>`에서, 엑셀 시트는 `<table>`에서 나온다. 제목과 표를 `<div>`로 흉내 내지 않는다.
 

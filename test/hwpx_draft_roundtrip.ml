@@ -65,11 +65,52 @@ let first_page ~base_path ~format source_bytes =
   | Error (Renderer.Page_refused reason) -> refusal reason
   | Error (Renderer.Page_unavailable reason) -> unavailable reason
 
-(* A page with what only a browser can read: a drawing, a folded part, two
-   lines that only CSS separates, a table with merged cells, and a picture that
-   nobody stored and that has no alternative text. *)
-let export_page_in_every_format ~base_path ~picture ~save =
+(* Prints how long the export took: the log of a run is where its speed is read. *)
+let export_page ~base_path ~name page format =
   let module Export = Server_published_artifact_export in
+  let media_refs = Masc.Published_artifact.(extract_media_refs Html page) in
+  let page () = Ok { Export.html = page; media_refs } in
+  let started = Unix.gettimeofday () in
+  match Export.export ~may_read:(fun _ _ -> Ok true) ~base_path ~format ~page () with
+  | Ok bytes ->
+    Printf.printf "%s as %s: %.1f s, %d bytes\n%!" name (Page_export_format.to_string format)
+      (Unix.gettimeofday () -. started) (String.length bytes);
+    bytes
+  | Error Export.No_table -> failwith "the page has a table"
+  | Error Export.Input_too_large -> failwith "the page is small"
+  | Error Export.Input_unavailable -> failwith "the page's picture was not read"
+  | Error (Export.Refused reason) -> refusal reason
+  | Error (Export.Unavailable reason) -> unavailable reason
+
+(* The size of a long report: a chart and a table in each of its sections. *)
+let export_long_page ~base_path ~save =
+  let section n =
+    let rows =
+      List.init 12 (fun month -> Printf.sprintf "<tr><td>%d월</td><td>%d</td></tr>" (month + 1) (n + month))
+      |> String.concat ""
+    in
+    Printf.sprintf
+      {|<h2>%d번 지점</h2><p>한 해 동안 달마다 센 건수입니다.</p><figure data-masc-chart="line">
+<figcaption>%d번 지점 월별 건수</figcaption><table><tr><th>달</th><th>건수</th></tr>%s</table></figure>|}
+      n n rows
+  in
+  let page =
+    {|<!doctype html><html lang="ko" data-masc-foundation="on"><head><meta charset="utf-8">
+<title>긴 보고</title></head><body><h1>긴 보고</h1>|}
+    ^ String.concat "" (List.init 40 (fun n -> section (n + 1)))
+    ^ "</body></html>"
+    |> Server_artifact_foundation.inject
+  in
+  List.iter
+    (fun format ->
+       save ("long" ^ Page_export_format.extension format)
+         (export_page ~base_path ~name:"long page" page format))
+    Page_export_format.[ Markdown; Document Export_format.Pdf; Document Export_format.Hwp ]
+
+(* A page with what only a browser can read: a drawing, a folded part, two
+   lines that only CSS separates, a table with merged cells, a chart that is
+   written as a table, and a picture that nobody stored and that has no alternative text. *)
+let export_page_in_every_format ~base_path ~picture ~save =
   let page =
     Printf.sprintf
       {|<!doctype html><html lang="ko" data-masc-foundation="on"><head><meta charset="utf-8">
@@ -81,26 +122,17 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <p><img src="/api/v1/media/%s"></p>
 <h2>지점별</h2><table><tr><th rowspan="2">지점</th><th colspan="2">건수</th></tr>
 <tr><th>11월</th><th>12월</th></tr><tr><td>서울</td><td>10</td><td>12</td></tr></table>
+<figure data-masc-chart="column"><figcaption>월별 건수</figcaption><table>
+<tr><th>달</th><th>건수</th></tr><tr><td>10월</td><td>7</td></tr><tr><td>11월</td><td>9</td></tr></table></figure>
 <details><summary>근거</summary><p>접힌 설명</p></details>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture
       (String.make 64 '0')
     |> Server_artifact_foundation.inject
   in
-  let media_refs = Masc.Published_artifact.(extract_media_refs Html page) in
-  let page () = Ok { Export.html = page; media_refs } in
-  let export format =
-    match Export.export ~may_read:(fun _ _ -> Ok true) ~base_path ~format ~page () with
-    | Ok bytes -> bytes
-    | Error Export.No_table -> failwith "the page has a table"
-    | Error Export.Input_too_large -> failwith "the page is small"
-    | Error Export.Input_unavailable -> failwith "the page's picture was not read"
-    | Error (Export.Refused reason) -> refusal reason
-    | Error (Export.Unavailable reason) -> unavailable reason
-  in
   List.iter
     (fun format ->
-       let bytes = export format in
+       let bytes = export_page ~base_path ~name:"page" page format in
        save ("page" ^ Page_export_format.extension format) bytes;
        match format with
        | Page_export_format.Html | Page_export_format.Markdown -> ()
@@ -154,7 +186,8 @@ let run base_path =
   save "result.hwpx" source_bytes;
   save "page.png" (first_page ~base_path ~format:Document_format.Hwpx source_bytes);
   save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
-  export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save
+  export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save;
+  export_long_page ~base_path ~save
 
 let () =
   match Sys.argv, Sys.getenv_opt "RUNNER_ENVIRONMENT" with

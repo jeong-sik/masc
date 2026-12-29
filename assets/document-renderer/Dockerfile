@@ -2,6 +2,13 @@
 # Converts HWP/HWPX/DOC/DOCX/XLS/XLSX/PPT/PPTX/PDF into PDF, page PNGs, and extracted text
 # with --network none, --read-only, --cap-drop ALL, and tmpfs /tmp.
 # Exports drafts and published pages the same way; Chromium prints the pages.
+
+# The Dashboard's own code draws the charts of a page here too.
+FROM debian:trixie-slim AS charts
+RUN apt-get update && apt-get install -y --no-install-recommends esbuild
+COPY artifact-masc-charts.ts /build/
+RUN esbuild /build/artifact-masc-charts.ts --format=iife --global-name=mascCharts --outfile=/build/charts.js
+
 FROM debian:trixie-slim
 
 ARG TARGETARCH
@@ -59,6 +66,7 @@ RUN set -eux; \
 RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer
 WORKDIR /opt/masc-document-renderer
 COPY worker.py hwpx_inline.py page_blocks.py page_browser.py page_export.py /opt/masc-document-renderer/
+COPY --from=charts /build/charts.js /opt/masc-document-renderer/
 RUN chmod 0555 /opt/masc-document-renderer/worker.py
 
 USER 10001:10001

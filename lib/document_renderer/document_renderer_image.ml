@@ -13,6 +13,9 @@ let image_inputs =
   List.sort
     by_path
     [ { path = "Dockerfile"; contents = Document_renderer_image_source.dockerfile }
+    ; { path = "artifact-masc-charts.ts"
+      ; contents = Document_renderer_image_source.artifact_masc_charts_ts
+      }
     ; { path = "hwpx_inline.py"; contents = Document_renderer_image_source.hwpx_inline_py }
     ; { path = "page_blocks.py"; contents = Document_renderer_image_source.page_blocks_py }
     ; { path = "page_browser.py"; contents = Document_renderer_image_source.page_browser_py }

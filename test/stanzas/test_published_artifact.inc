@@ -39,7 +39,7 @@
  (name hwpx_draft_roundtrip)
  (modules hwpx_draft_roundtrip)
  (libraries masc masc.server masc.agent_core.digest masc.attachment_store masc.media_format masc.fs_compat
-  masc_process eio eio_main yojson))
+  masc_process eio eio_main unix yojson))
 
 (rule
  (alias runtest-hwpx_draft_roundtrip)

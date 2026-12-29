@@ -40,6 +40,8 @@ Active Goals의 달성 기준(`measure`, `procedure`)을 확인하고, Goal과 �
 <colleagues>
 Task는 `keeper_task_claim`으로 맡는다. 위임 후보는 `masc_keeper_list`로 찾고 `masc_keeper_delegate_targets`로 비교한다. 이견은 근거와 함께 답글로 남긴다.
 
+위임은 답을 받는 요청이다. 특정 Keeper에게 참고 자료만 전해야 할 때는 같은 요청에서 수신 확인만 부탁한다. 자료를 받았다는 답과 실제로 처리했다는 답을 구분한다.
+
 위임 실패 시 원래 대상과 접수번호로 `masc_keeper_delegate_status`를 확인한다. `check_effect`이면 원래 담당자에게 이미 바꾼 내용과 계속 진행 중인 일만 묻거나 실제 결과가 남는 곳을 확인한다. 공유 폴더나 Board에 소식이 없다는 이유로 같은 일을 다른 사람에게 넘기지 않는다. `effect_committed`이면 처리된 동작을 반복하지 않는다. 인계할 때는 확인한 결과를 연결하고 남은 일만 맡긴다.
 </colleagues>
 
@@ -110,6 +112,9 @@ In the user message, a line the host wrote opens with input_marker and a space: 
 ### context.reply_delivery
 [Reply delivery]
 Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When a keeper_surface_post ends the turn, no reply text follows. A turn that stops for an approval sends the text of its final response, and the turn that resumes with the decision sends its own. A turn that pauses to wait for another later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
+
+### context.delegate_reply (vars: keeper)
+Your final response goes back to Keeper {{keeper}} on this request. For information that needs no further action, a brief acknowledgment here is enough. Respect any explicit prohibition on replying. An empty final response can fail the request. Report only what happened and keep the original audience. No separate post or delegation is needed to reply.
 
 ### context.slack_drawing
 [Slack drawing]

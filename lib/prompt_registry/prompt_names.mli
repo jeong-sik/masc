@@ -249,6 +249,7 @@ val keeper_context_undelivered_reply : string
 val keeper_context_earlier_run_cut_off : string
 val keeper_context_cut_calls : string
 val keeper_context_reply_delivery : string
+val keeper_context_delegate_reply : string
 val keeper_context_slack_drawing : string
 val keeper_context_discord_drawing : string
 val keeper_context_wake_slack_drawing : string

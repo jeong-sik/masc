@@ -58,6 +58,12 @@ type token_endpoint_auth_method =
 
 type app_requirement = Optional_app | App_id | App_id_and_secret
 
+let app_requirement_fields = function
+  | Optional_app -> []
+  | App_id -> [ "app_required", `Bool true ]
+  | App_id_and_secret -> [ "app_required", `Bool true; "client_secret_required", `Bool true ]
+;;
+
 type oauth = {
   app_requirement : app_requirement;
   client_name : string option;

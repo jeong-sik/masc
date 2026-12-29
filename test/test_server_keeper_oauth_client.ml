@@ -138,33 +138,41 @@ let test_an_undeclared_provider_is_refused () =
 
 let test_the_listing_says_whether_an_app_is_on_file () =
   let listing_base = base_path () in
-  let client_state id json =
-    match json with
+  let client_state ~key id = function
     | `List rows ->
-      List.find_map
-        (function
-          | `Assoc pairs ->
-            if List.assoc_opt "id" pairs = Some (`String id)
-            then List.assoc_opt "app_state" pairs
-            else None
-          | _ -> None)
-        rows
+      let row =
+        match List.find_opt (fun row -> member row key = Some (`String id)) rows with
+        | Some row -> row
+        | None -> Alcotest.failf "%s missing from %s listing" id key
+      in
+      let required = if String.equal id "slack" then Some (`Bool true) else None in
+      List.iter
+        (fun field ->
+          check Alcotest.bool (id ^ " " ^ field) true (member row field = required))
+        [ "app_required"; "client_secret_required" ];
+      let state = member row "app_state" in
+      (match member row "apps" with
+       | Some (`List (first :: _)) ->
+         check Alcotest.bool (id ^ " default account uses the reported state") true
+           (member first "account" = Some (`String "default") && member first "app_state" = state)
+       | _ -> Alcotest.fail "missing default app");
+      state
     | _ -> Alcotest.fail "the listing is not a list"
   in
-  let client_state_kind id json =
-    Option.bind (client_state id json) (fun state ->
-      match state with
-      | `Assoc fields ->
-        (match List.assoc_opt "kind" fields with
-         | Some (`String kind) -> Some kind
-         | Some _ | None -> None)
-      | _ -> None)
+  let check_state id kind =
+    let expect key json =
+      match client_state ~key id json with
+      | Some state ->
+        check Alcotest.bool (id ^ " " ^ key ^ " " ^ kind) true
+          (member state "kind" = Some (`String kind))
+      | None -> Alcotest.fail "missing app_state"
+    in
+    expect "id" (Oauth.declarations_json ~base_path:listing_base ());
+    expect "provider"
+      (Oauth.attached_tools_json ~base_path:listing_base ~reads_keeper:(Fun.const true)
+         ~keeper:"alpha" ())
   in
-  check (Alcotest.option Alcotest.string) "nothing on file to begin with"
-    (Some "none")
-    (client_state_kind
-       "slack"
-       (Oauth.declarations_json ~base_path:listing_base ()));
+  check_state "slack" "none";
   let provider = provider_or_fail "slack" in
   (* A legacy installation can contain an app saved before the service
      declared that it only accepts confidential clients. *)
@@ -173,19 +181,10 @@ let test_the_listing_says_whether_an_app_is_on_file () =
            { Store.App.client_id = "old"; client_secret = None; scopes = [] } with
    | Ok () -> ()
    | Error message -> Alcotest.fail message);
-  check (Alcotest.option Alcotest.string) "incomplete registration needs attention"
-    (Some "problem") (client_state_kind "slack" (Oauth.declarations_json ~base_path:listing_base ()));
+  check_state "slack" "problem";
   let _ = set listing_base ~client_secret:(Some "fixture") in
-  check (Alcotest.option Alcotest.string) "and it says so once there is"
-    (Some "on_file")
-    (client_state_kind
-       "slack"
-       (Oauth.declarations_json ~base_path:listing_base ()));
-  check (Alcotest.option Alcotest.string) "without claiming it for another provider"
-    (Some "none")
-    (client_state_kind
-       "figma"
-       (Oauth.declarations_json ~base_path:listing_base ()));
+  check_state "slack" "on_file";
+  check_state "figma" "none";
   let unreadable_base = base_path () in
   let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider ~account:Keeper_oauth_account.default in
   let masc_dir = Filename.concat unreadable_base ".masc" in
@@ -194,7 +193,7 @@ let test_the_listing_says_whether_an_app_is_on_file () =
   Unix.mkdir app_path 0o700;
   check Alcotest.bool "an unreadable store says what failed rather than none" true
     (match
-       client_state "slack" (Oauth.declarations_json ~base_path:unreadable_base ())
+       client_state ~key:"id" "slack" (Oauth.declarations_json ~base_path:unreadable_base ())
      with
      | Some (`Assoc fields) ->
        List.assoc_opt "kind" fields = Some (`String "problem")

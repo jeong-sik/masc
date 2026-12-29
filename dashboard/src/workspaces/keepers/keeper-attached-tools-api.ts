@@ -47,7 +47,7 @@ function decodeSharedLogins(raw: unknown): readonly SharedLogin[] {
 
 function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
   const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
-  return list.filter(isRecord).map((p) => {
+  return list.filter(isRecord).map((p): KeeperAttachedProvider => {
     const cb = isRecord(p.callback) ? p.callback : null
     return {
       provider: asNonEmptyString(p.provider) ?? '',
@@ -68,6 +68,8 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       callback_problem: cb ? (asNonEmptyString(cb.problem) ?? undefined) : undefined,
       mcp_url: asNonEmptyString(p.mcp_url) ?? undefined,
       client_setup: decodeOAuthClientSetup(p.client_setup),
+      app_requirement: p.client_secret_required === true ? 'client_id_and_secret'
+        : p.app_required === true ? 'client_id' : undefined,
       client_group: asNonEmptyString(p.client_group) ?? undefined,
       registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,

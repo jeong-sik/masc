@@ -1,6 +1,6 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
-import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import type { OAuthAppRequirement, OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolPresentationPage } from './tool-result-presentation'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
@@ -763,6 +763,8 @@ export interface KeeperAttachedProvider {
   readonly mcp_url?: string
   /** Where and how to make the operator app, when the declaration says. */
   readonly client_setup?: OAuthClientSetup
+  /** Required operator registration, independent of whether an app is already on file. */
+  readonly app_requirement?: OAuthAppRequirement
   readonly registration_client_names?: readonly string[]
   /** Whether the service keeps logins under several account names apart; a gh login is one account. */
   readonly several_accounts: boolean

@@ -16,13 +16,28 @@ export interface OAuthProviderApp {
   readonly state: 'on_file' | 'none' | 'problem' | 'unknown'
 }
 
-/** The default app is used when the requested account has none.
- * Keep the automatic choice available when the listing is incomplete. */
-export function mayHaveLoginApp(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): boolean {
+export type OAuthAppRequirement = 'client_id' | 'client_id_and_secret'
+
+/** Mirror the server's app_for_login. Only a missing app falls back.
+ * A partial listing cannot tell us whether an unlisted account has its own app. */
+export function loginApp(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): OAuthProviderApp | undefined {
   const own = apps.find(app => app.account === account)
-  if (own?.state && own.state !== 'none') return true
-  if (!own && appsProblem !== undefined) return true
-  return apps.find(app => app.account === DEFAULT_ACCOUNT)?.state !== 'none'
+  if (account === DEFAULT_ACCOUNT || (own && own.state !== 'none')) return own
+  if (!own && appsProblem !== undefined) return { account, state: 'unknown' }
+  return apps.find(app => app.account === DEFAULT_ACCOUNT)
+}
+
+/** Only redirect a login to setup when the server has established a prerequisite
+ * and the selected app is known to be absent or unusable. Older servers and
+ * incomplete listings still decide at login time. */
+export function appSetupNeeded(provider: {
+  readonly app_requirement?: OAuthAppRequirement
+  readonly apps: readonly OAuthProviderApp[]
+  readonly apps_problem?: string
+}, account = DEFAULT_ACCOUNT): 'none' | 'problem' | undefined {
+  if (!provider.app_requirement) return undefined
+  const state = loginApp(provider.apps, account, provider.apps_problem)?.state
+  return state === 'none' || state === 'problem' ? state : undefined
 }
 
 /** A service row's `apps` list. An entry without an account name is left out. */

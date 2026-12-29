@@ -44,8 +44,10 @@ val declarations_json :
     ["on_file"], ["none"], or ["problem"]. The last also carries the store's
     [problem]. It also carries [apps: [{account, app_state}]], the default
     account first and then every account name with an app filed for this
-    provider's group. An account not listed logs in with the default
-    account's app, then tries CIMD and dynamic registration where available.
+    provider's group. Both views of the default app use the same read.
+    [app_required] and [client_secret_required] name the prerequisites
+    for a pre-registered client. Only an absent app falls back to the
+    default account's, with discovery available for optional apps.
     When the apps directory
     cannot be listed, [apps] holds the default account alone and
     [apps_problem] says why. [mcp_url] is present for public endpoints that

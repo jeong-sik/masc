@@ -131,4 +131,4 @@ say = "같은 페이지에 이 주소를 그대로 추가하고 저장하세요.
 [[client_setup.steps]]
 look = "copy_back"
 fields = ["Client ID", "Client Secret"]
-say = "Basic Information에서 두 값을 복사하세요. OAuth Scopes에 선택한 사용자 권한을 공백으로 구분해 입력하세요. 비우면 서버가 공개한 전체 권한을 요청할 수 있습니다."
+say = "Basic Information에서 두 값을 복사하세요. OAuth Scopes에 선택한 사용자 권한을 공백으로 구분해 입력하세요. 새 앱에서 비워 두거나 기존 권한을 직접 지우면 전체 권한을 요청할 수 있습니다."

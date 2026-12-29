@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components/common/oauth-client'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
-import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import { loginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-share-picker'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
@@ -34,16 +34,11 @@ export const APP_NOTE_TEXT: Readonly<Record<AppNote, string>> = {
  * an app on file, where discovery determines how MASC identifies itself.
  */
 export function appNoteFor(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): AppNote | null {
-  const entry = (name: string) => apps.find(app => app.account === name)
-  const own = entry(account)
-  if (own?.state === 'problem' || own?.state === 'unknown') return 'check'
-  if (account === DEFAULT_ACCOUNT) return null
-  if (own?.state === 'on_file') return 'own'
-  if (own === undefined && appsProblem !== undefined) return 'check'
-  const fallback = entry(DEFAULT_ACCOUNT)?.state
-  if (fallback === 'on_file') return 'default'
-  if (fallback === 'problem' || fallback === 'unknown') return 'default_check'
-  return null
+  const app = loginApp(apps, account, appsProblem)
+  if (!app || app.state === 'none') return null
+  const own = app.account === account
+  if (app.state !== 'on_file') return own ? 'check' : 'default_check'
+  return account === DEFAULT_ACCOUNT ? null : own ? 'own' : 'default'
 }
 
 /** Account names worth offering when an app is filed: the attached accounts, then those with an app. */
@@ -244,7 +239,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const heldNote: 'held' | 'unknown' | null =
     !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
   const heldUsers = heldNote === 'held' ? sharedBy?.(typed) ?? null : null
-  const registration = useRegistrationChoice(registrationNames, mayHaveLoginApp(apps, typed, appsProblem))
+  const registration = useRegistrationChoice(registrationNames, loginApp(apps, typed, appsProblem))
   const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
   const read = useShareChoices(sharing?.provider ?? '', sharing !== undefined && shares && named ? typed : null)

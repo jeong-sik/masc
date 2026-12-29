@@ -81,12 +81,7 @@ let sign_in_of (provider : Provider.t) =
 
 let sign_in_fields = function
   | Browser_login requirement ->
-    let fields = match requirement with
-      | Provider.Optional_app -> []
-      | App_id -> ["app_required", `Bool true]
-      | App_id_and_secret -> ["app_required", `Bool true; "client_secret_required", `Bool true]
-    in
-    ("sign_in", `String "browser_login") :: fields
+    ("sign_in", `String "browser_login") :: Provider.app_requirement_fields requirement
   | No_sign_in -> [ ("sign_in", `String "none") ]
   | Operator_token env ->
     [ ("sign_in", `String "operator_token"); ("token_env", `String env) ]

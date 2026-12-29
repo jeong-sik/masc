@@ -824,13 +824,17 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     resetRouterForTests(MEMORY_JOB_PATH)
     const slot = 'knowledge-fixture-measured'
     const started = '2026-12-29T03:10:30.000Z'
-    const status = vi.fn<() => Response>()
+    const measured = () => jsonResponse({ owner: {
+      pending: false, set_aside: 0, last_pass: null,
+      activity: { kind: 'walking_lane', facts: 2, since: started, visit: { kind: 'search' },
+        stage: { kind: 'measuring', slot_id: slot } },
+    } })
+    let release!: () => void
+    const late = new Promise<void>(resolve => { release = resolve })
+    const status = vi.fn<() => Response | Promise<Response>>()
       .mockImplementationOnce(() => jsonResponse({ error: 'temporarily unavailable' }, 503))
-      .mockImplementationOnce(() => jsonResponse({ owner: {
-        pending: false, set_aside: 0, last_pass: null,
-        activity: { kind: 'walking_lane', facts: 2, since: started, visit: { kind: 'search' },
-          stage: { kind: 'measuring', slot_id: slot } },
-      } }))
+      .mockImplementationOnce(measured)
+      .mockImplementationOnce(() => late.then(measured))
       .mockImplementation(() => jsonResponse({ owner: { phase: 'reading' } }))
     const writers = vi.fn(() => jsonResponse({ error: 'writer store unavailable' }, 503))
     const requests = vi.fn<typeof fetch>(async input => {
@@ -846,7 +850,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(within(job).getByRole('link').getAttribute('href')).toBe('#' + modelJobPath('workspace_memory_curator'))
     const retry = await within(job).findByRole('button')
     await vi.waitFor(() => expect(resourceCache.peek('kn:memory:world')?.kind).toBe('failed'))
-    expect(job.querySelector('.kn-notice--warn')).not.toBeNull()
+    await vi.waitFor(() => expect(job.querySelector('.kn-notice--warn')).not.toBeNull())
     expect(status).toHaveBeenCalledTimes(1)
     const reads = writers.mock.calls.length
     expect(reads).toBeGreaterThan(0)
@@ -856,6 +860,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(job.querySelector('.kn-notice--warn')).toBeNull()
     expect(writers).toHaveBeenCalledTimes(reads)
     expect(status).toHaveBeenCalledTimes(2)
+    fireEvent.click(retry)
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(3))
+    expect(job.querySelector('time, code')).toBeNull()
     act(() => {
       authSession.value = makeSignedInSession({ role: 'worker', accountId: 'next-reader' })
       bumpSessionEpoch()
@@ -863,8 +870,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const next = view.getByRole('region', { name: '공유 기억 정리' })
     expect(job.isConnected).toBe(false)
     await within(next).findByRole('status')
+    await act(async () => { release(); await late })
     expect(within(next).queryByRole('link')).toBeNull()
-    expect(next.querySelector('time, code, data')).toBeNull()
+    expect(next.querySelector('time, code, data, dl')).toBeNull()
     const scopedReads = status.mock.calls.length
     act(() => { rereadMountedViews() })
     await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(scopedReads + 1))
@@ -896,7 +904,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         ? log.answer(input, init) : jsonResponse({ error: 'store unavailable' }, 503))
 
     await renderDive(container)
-    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+    // The failed map leaves the live status and the standalone
+    // chronology on the same screen. The old period must leave the DOM.
+    const chronology = () => within(container).getByRole('region', { name: '공유 기억 연대기' })
 
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
     pickPeriod('7d')

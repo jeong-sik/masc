@@ -1028,7 +1028,6 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     }} />`
   const chronologyPane = html`
     <${WorldMemoryChronology}
-      key=${epoch}
       chronology=${chronology}
       window=${activeWin}
       status=${historyStatus}
@@ -1139,7 +1138,7 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
       ${diving && html`
       <div className="wm-dive-bar">
         <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => navigate(MEMORY_ANALYSIS_PATH)}>← 기억 목록으로</button>
-        ${world && html`<a className="btn-ghost" href=${`#${MEMORY_JOB_PATH}`}>${resolveCopy(jobWords('librarian_memory').name)} →</a>`}
+        <a className="btn-ghost" href=${`#${MEMORY_JOB_PATH}`}>${resolveCopy(jobWords('librarian_memory').name)} →</a>
         <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       </div>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
@@ -1263,7 +1262,10 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${canReadMember && html`<${CuratorStatus} key=${epoch} />`}
+      ${canReadMember && html`<section className="kn-section">
+        <h3 className="kn-section-title">${resolveCopy(jobWords('workspace_memory_curator').name)}</h3>
+        <${CuratorStatus} />
+      </section>`}
 
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`

@@ -54,8 +54,12 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const failed = []
+  for (const scenario of [undefined, checkInteraction]) {
+    try { await studioSession(parent, options, scenario) }
+    catch (error) { console.error('STUDIO_CHECK', scenario?.name ?? 'original', error); failed.push(error) }
+  }
+  if (failed.length) throw new AggregateError(failed, 'One or more Music sessions failed')
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
@@ -65,6 +69,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  const instrumentRequest = Promise.withResolvers()
+  page.on('console', msg => {
+    if (['warning','error'].includes(msg.type())) console.log('MUSIC_HINT', msg.text().slice(0,280))
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -95,6 +103,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
       if (path.startsWith('instruments/')) {
         fonts.push(path)
+        instrumentRequest.resolve()
         return route.fulfill({ status: 404, json: { code: 'no_soundfont' } })
       }
       if (path === 'command') {
@@ -127,6 +136,11 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
+      if(fonts.length===0) {
+        let handle
+        try { await Promise.race([instrumentRequest.promise, new Promise(r=>handle=setTimeout(r,8000))]) }
+        finally { clearTimeout(handle) }
+      }
       assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])

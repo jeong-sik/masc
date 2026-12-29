@@ -1,0 +1,72 @@
+{
+  "base": "7fb082ec901e80b5d2b168db0f28997e55640a60",
+  "head": "0f912ae0951d035a25f68613815177f5f7467a66",
+  "files": {
+    "midi-source.mjs": {
+      "base": "43ffc2d04b616ab05aa4186bb7df9a976e493ce1",
+      "change": "55715597be295fc2c5f61ebc4d718eea1a11d1aa",
+      "table": [
+        [
+          496,
+          1,
+          "    if (!independent) return",
+          "    for (const [channel, track] of independent.owners) if (!audible(track, channel)) return",
+          "    return independent.encode(edits, lasts)"
+        ],
+        [
+          472,
+          5,
+          "        if (lasts > horizon) first.at(-1).tick = lasts",
+          "        output[0] = encodeTrack(first)",
+          "      } else if (lasts > horizon) {",
+          "        if (lasts !== padded?.lasts) {",
+          "          const track = parse(join([single, originalTracks[0]])).tracks[0]",
+          "          track.at(-1).tick = lasts",
+          "          padded = { lasts, bytes: encodeTrack(track) }",
+          "        }",
+          "        output[0] = padded.bytes"
+        ],
+        [
+          470,
+          1
+        ],
+        [
+          466,
+          1,
+          "        else output[index] = encodeTrack(updated)"
+        ],
+        [
+          452,
+          5
+        ],
+        [
+          439,
+          1,
+          "    owners,",
+          "    encode(edits, lasts) {"
+        ],
+        [
+          424,
+          14,
+          "  let padded"
+        ],
+        [
+          392,
+          10
+        ]
+      ]
+    },
+    "studio-web/playback.mjs": {
+      "base": "c6865d1dac423f2508e4a51ebb45863bc6ceb0ea",
+      "change": "6c94afbfb05690e32c90ed41169ef851b9e9b133",
+      "table": [
+        [
+          10,
+          2,
+          "// Keep one set of encoded tracks in the worker, only for a complete,",
+          "// unmodified routing of an original MIDI file. Recheck the mix on every call."
+        ]
+      ]
+    }
+  }
+}

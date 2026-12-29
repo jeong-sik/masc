@@ -942,30 +942,43 @@ let test_form_secret_and_validation () =
   let screen = String.concat "\n" (List.init 12 (fun y -> grid_row_text grid ~y)) in
   Alcotest.(check bool) "secret masked on grid" false
     (contains_sub ~needle:"secret-token-xyz" ~haystack:screen);
-  (* Out-of-range port fails typed validation *)
+  (* Out-of-range port fails typed validation; optional unset empty numeric passes unless Required *)
   let accepts field = Option.is_none (Form.validate_field field) in
   Alcotest.(check bool) "port 80 rejected by Int_range" false
     (accepts { f_port with Form.value = Form.int_val 80 });
+  Alcotest.(check bool) "unset empty int passes optional Int_range" true
+    (accepts { f_port with Form.value = Form.int_val_of_raw "" });
+  Alcotest.(check bool) "unset empty int rejected when Required is also attached" false
+    (accepts
+       {
+         f_port with
+         Form.value = Form.int_val_of_raw "";
+         validators = Form.Required :: f_port.validators;
+       });
+  Alcotest.(check bool) "non-empty invalid int still rejected" false
+    (accepts { f_port with Form.value = Form.int_val_of_raw "abc" });
   (* A share kept may be 0 but stays below the whole. *)
-  let keep_ratio_ok value =
-    let field =
-      Form.make_field ~key:"models.m.compaction-keep-ratio"
-        ~label:(Say.make ~ko:"남길 비율" ~en:"Keep ratio")
-        ~validators:
-          [
-            Form.Float_range
-              {
-                lower = Some (Shared_types.Config_field_kind.Inclusive 0.0);
-                upper = Some (Shared_types.Config_field_kind.Exclusive 1.0);
-              };
-          ]
-        (Form.float_val value)
-    in
-    accepts field
+  let keep_ratio_field value =
+    Form.make_field ~key:"models.m.compaction-keep-ratio"
+      ~label:(Say.make ~ko:"남길 비율" ~en:"Keep ratio")
+      ~validators:
+        [
+          Form.Float_range
+            {
+              lower = Some (Shared_types.Config_field_kind.Inclusive 0.0);
+              upper = Some (Shared_types.Config_field_kind.Exclusive 1.0);
+            };
+        ]
+      value
   in
+  let keep_ratio_ok value = accepts (keep_ratio_field (Form.float_val value)) in
   Alcotest.(check bool) "keep ratio 0 is taken" true (keep_ratio_ok 0.0);
   Alcotest.(check bool) "keep ratio 0.99 is taken" true (keep_ratio_ok 0.99);
   Alcotest.(check bool) "keep ratio 1.0 is refused" false (keep_ratio_ok 1.0);
+  Alcotest.(check bool) "unset empty float passes optional Float_range" true
+    (accepts (keep_ratio_field (Form.float_val_of_raw "")));
+  Alcotest.(check bool) "non-empty invalid float still rejected" false
+    (accepts (keep_ratio_field (Form.float_val_of_raw "bad")));
   (* Valid update + secret update -> diff preview redacts secret *)
   let port = { f_port with Form.value = Form.int_val 9000 } in
   let secret = { f_secret with Form.value = Form.secret_val "new-secret-99999" } in

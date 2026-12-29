@@ -226,8 +226,10 @@ let check_validator value = function
       | Some _ | None -> None)
   | Int_range { min; max } -> (
       match value with
-      | Int_val { parsed = None; _ } ->
-          Some (Say.make ~ko:"유효한 정수를 입력하세요" ~en:"Must be a valid integer")
+      | Int_val { raw; parsed = None } ->
+          if String.length (String.trim raw) = 0 then None
+          else
+            Some (Say.make ~ko:"유효한 정수를 입력하세요" ~en:"Must be a valid integer")
       | Int_val { parsed = Some n; _ } -> (
           match (min, max) with
           | Some lo, _ when n < lo ->
@@ -250,8 +252,10 @@ let check_validator value = function
           None)
   | Float_range { lower; upper } -> (
       match value with
-      | Float_val { parsed = None; _ } ->
-          Some (Say.make ~ko:"유효한 실수를 입력하세요" ~en:"Must be a valid number")
+      | Float_val { raw; parsed = None } ->
+          if String.length (String.trim raw) = 0 then None
+          else
+            Some (Say.make ~ko:"유효한 실수를 입력하세요" ~en:"Must be a valid number")
       | Float_val { parsed = Some f; _ } -> (
           let below =
             match lower with

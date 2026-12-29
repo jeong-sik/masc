@@ -1303,14 +1303,14 @@ let test_transcript_scroll_window_and_row_zero_reachability () =
 
 let test_keeper_config_edit_cursor_multiline_and_typed_validation () =
   let m0 = make_populated_model ~cols:120 ~rows:36 ~lang:Say.Lang_ko in
-  let mk_field ~key ~kind ~value : Wire_config.schema_field =
+  let mk_field ?description ~key ~kind ~value () : Wire_config.schema_field =
     {
       table = "keeper";
       key;
       full_key = "keeper." ^ key;
       label = key;
       env = None;
-      description = None;
+      description;
       kind;
       value;
       default_value = None;
@@ -1324,21 +1324,38 @@ let test_keeper_config_edit_cursor_multiline_and_typed_validation () =
   in
   let f_text =
     mk_field ~key:"instructions" ~kind:Wire_config.Field_text
-      ~value:(Wire_config.Val_string "기존 지침")
+      ~value:(Wire_config.Val_string "기존 지침") ()
   in
   let f_str =
     mk_field ~key:"note" ~kind:Wire_config.Field_string
-      ~value:(Wire_config.Val_string "기존 메모")
+      ~value:(Wire_config.Val_string "기존 메모") ()
   in
   let f_int =
     mk_field ~key:"max_turns"
       ~kind:(Wire_config.Field_int { min = Some 1; max = Some 100 })
-      ~value:(Wire_config.Val_int 20)
+      ~value:(Wire_config.Val_int 20) ()
   in
   let f_float =
     mk_field ~key:"temperature"
       ~kind:(Wire_config.Field_float { lower = None; upper = None })
-      ~value:(Wire_config.Val_float 0.5)
+      ~value:(Wire_config.Val_float 0.5) ()
+  in
+  let f_null_int =
+    mk_field ~description:"Unset uses the workspace limit"
+      ~key:"max_context_override"
+      ~kind:(Wire_config.Field_int { min = Some 1024; max = Some 1_000_000 })
+      ~value:Wire_config.Val_null ()
+  in
+  let f_null_float =
+    mk_field ~description:"Unset uses default window"
+      ~key:"telemetry_feedback_window_hours"
+      ~kind:
+        (Wire_config.Field_float
+           {
+             lower = Some (Wire_config.Inclusive 0.5);
+             upper = None;
+           })
+      ~value:Wire_config.Val_null ()
   in
   let schema : Wire_config.config_schema =
     {
@@ -1352,7 +1369,7 @@ let test_keeper_config_edit_cursor_multiline_and_typed_validation () =
             id = "keeper";
             category = Wire_config.Cat_keepers_companies;
             title = "Keeper";
-            fields = [ f_text; f_str; f_int; f_float ];
+            fields = [ f_text; f_str; f_int; f_float; f_null_int; f_null_float ];
           };
         ];
     }
@@ -1505,7 +1522,65 @@ let test_keeper_config_edit_cursor_multiline_and_typed_validation () =
   | Form.Secret_val _ ->
       Alcotest.fail "expected Form.Float_val { raw = \"nan_text\"; parsed = None }");
   Alcotest.(check bool) "invalid float edit triggers live parse validation error"
-    true (Option.is_some form_bad_float.fields.(3).error)
+    true (Option.is_some form_bad_float.fields.(3).error);
+  (* 4. Untouched optional Val_null numeric fields must NOT show validation errors,
+        must preserve descriptions, and committing empty edits stays rejected *)
+  let m_null_focus =
+    mk_model { base_cfg with selected_field_index = 4 }
+  in
+  let form_null, _ =
+    Keeper_config_view.build_keeper_form_state ~model:m_null_focus
+      ~name:"wkbl-growth" ~target_matches:true ~suppress_local_diff:false
+  in
+  Alcotest.(check bool) "untouched Val_null int has error = None" true
+    (Option.is_none form_null.fields.(4).error);
+  Alcotest.(check bool) "untouched Val_null float has error = None" true
+    (Option.is_none form_null.fields.(5).error);
+  Alcotest.(check bool) "untouched Val_null int preserves help description" true
+    (Option.is_some form_null.fields.(4).help);
+  let total_errors =
+    Array.fold_left
+      (fun acc (f : Form.field) -> if Option.is_some f.error then acc + 1 else acc)
+      0 form_null.fields
+  in
+  Alcotest.(check int) "untouched config with Val_null numeric fields has 0 errors"
+    0 total_errors;
+  let grid_null = Cell_grid.create ~cols:100 ~rows:24 in
+  Keeper_config_view.render_config_tab grid_null
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:100 ~h:24)
+    ~theme:(Ops_common.theme_of_model m_null_focus) ~model:m_null_focus
+    ~name:"wkbl-growth";
+  let txt_null = grid_all_text grid_null in
+  Alcotest.(check bool) "untouched Val_null int renders description without error masking it"
+    true (contains_sub ~needle:"Unset uses the workspace limit" txt_null);
+  Alcotest.(check bool) "untouched Val_null int does not render invalid-integer error"
+    false (contains_sub ~needle:"유효한 정수를 입력하세요" txt_null);
+  let cfg_out_of_range =
+    {
+      base_cfg with
+      selected_field_index = 2;
+      editing_field_key = Some "keeper.max_turns";
+      editing_buffer = "0";
+      editing_cursor = 1;
+    }
+  in
+  let form_oor, _ =
+    Keeper_config_view.build_keeper_form_state ~model:(mk_model cfg_out_of_range)
+      ~name:"wkbl-growth" ~target_matches:true ~suppress_local_diff:false
+  in
+  Alcotest.(check bool) "out-of-range int edit still triggers Int_range error"
+    true (Option.is_some form_oor.fields.(2).error);
+  let cfg_empty_edit =
+    {
+      base_cfg with
+      selected_field_index = 2;
+      editing_field_key = Some "keeper.max_turns";
+      editing_buffer = "";
+      editing_cursor = 0;
+    }
+  in
+  Alcotest.(check bool) "commit_edit_field still rejects committing empty int edit"
+    true (Result.is_error (Config_store.commit_edit_field cfg_empty_edit))
 
 let test_p1_chat_dedup_untyped_tool () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in

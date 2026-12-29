@@ -71,9 +71,10 @@ let form_value_of_schema_field (f : Wire_config.schema_field) =
         | Wire_config.Val_null ) ) ->
         Form.int_val_of_raw ""
     | Wire_config.Field_float _, Wire_config.Val_float v -> Form.float_val v
+    | Wire_config.Field_float _, Wire_config.Val_int n ->
+        Form.float_val (float_of_int n)
     | ( Wire_config.Field_float _
       , ( Wire_config.Val_bool _
-        | Wire_config.Val_int _
         | Wire_config.Val_string _
         | Wire_config.Val_string_list _
         | Wire_config.Val_structured _

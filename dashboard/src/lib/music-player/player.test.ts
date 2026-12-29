@@ -717,6 +717,26 @@ describe('the player of a page', () => {
     expect([heard.begins, heard.ends]).toEqual([1, 1])
   })
 
+  it('uses fresh wishes on a seek and hears a changed key even if the maker edits the same buffer', async () => {
+    const { heard, player: one } = player()
+    const buffer = scale.slice()
+    const make = as(buffer)
+    one.play(make, plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    one.move(make, { ...plain, speed: 50 }, 480)
+    await begun(heard, 2)
+    await speakers.pass(SECOND * 3 / 4)
+    expect(keys()).toEqual([60, 62])
+    buffer.set(song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 77), note(1440, 400, 65)))
+    one.move(make, plain, 960)
+    await begun(heard, 3)
+    await speakers.pass(2 * SECOND)
+    expect(keys()).toEqual([60, 62, 77, 65])
+    expect(heard.ends).toBe(1)
+    expect(heard.failures).toEqual([])
+  })
+
   it('does not begin to play when a song is changed or moved that does not play', async () => {
     const make = vi.fn(as(scale))
     const { heard, player: one } = player()

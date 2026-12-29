@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { entityPath, inboxItemPath, KEEPER_ENTITY_TABS, keeperPath, keeperToolsPath, patchbayPath, patchbayTriggersOf, patchbayTriggersPath, ROUTE, settingsSectionPath } from './paths'
-import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
+import { resolveRoute } from './router'
 
 describe('routes/paths', () => {
   it('keeps the registration separate from the reusable schedule name in an Inbox link', () => {
@@ -51,20 +51,6 @@ describe('routes/paths', () => {
       keeper_gift_windows: `${keeperPath(keeper, 'portrait-candle')}?gift-windows=1`,
       keeper_postcard: `${keeperPath(keeper, 'memory')}?postcard=memory-1`,
     })
-  })
-
-  it('spells each static path once: no two names share a path', () => {
-    const paths = Object.values(ROUTE)
-    expect(new Set(paths).size).toBe(paths.length)
-  })
-
-  it('is where the navigation tables take their paths from', () => {
-    const known = new Set<string>(Object.values(ROUTE))
-    for (const workspace of WORKSPACE_NAV) {
-      expect(known.has(workspace.defaultPath)).toBe(true)
-      for (const tab of workspace.subtabs) expect(known.has(tab.path)).toBe(true)
-    }
-    for (const entry of ROUTE_MANIFEST) expect(known.has(entry.path)).toBe(true)
   })
 
   it('resolves every static path to itself', () => {

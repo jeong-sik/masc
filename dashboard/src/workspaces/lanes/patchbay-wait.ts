@@ -1,4 +1,5 @@
 import type { PassageTurnHistory, WaitOverlap } from '../../patchbay/cable-passages'
+import { waitBreakdown } from '../../patchbay/run-replay'
 import { formatTimeHms } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
@@ -15,24 +16,7 @@ export function seconds(value: number) {
   return `${value.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`
 }
 
-// Intersect with the selected interval. Even if the clock moved back
-// between two turns, no instant is counted twice in the summary.
-export function waitBreakdown(start: number, end: number, items: readonly WaitOverlap[]) {
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
-  const rows = items.flatMap(({ activity, turn }) => {
-    const from = Math.max(turn.start, start)
-    const to = Math.min(turn.end, end)
-    return to > from ? [{ from, to, activity, turn }] : []
-  }).sort((a, b) => a.from - b.from)
-  let edge = start
-  let occupied = 0
-  for (const { from, to } of rows) {
-    occupied += Math.max(0, to - Math.max(from, edge))
-    edge = Math.max(edge, to)
-  }
-  const total = end - start
-  return { total, rows, occupied: Math.min(total, occupied), other: Math.max(0, total - occupied) }
-}
+export { waitBreakdown } from '../../patchbay/run-replay'
 
 export function WaitBreakdown({ received, turn, history }: {
   readonly received: number

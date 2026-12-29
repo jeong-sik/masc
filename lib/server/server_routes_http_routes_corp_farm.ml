@@ -160,7 +160,7 @@ let apply_journal_line ~receipts (exch, corps) raw_line =
         || not (String.equal actual_payload payload_sha256)
       then Error "corrupt_journal_row: SHA-256 integrity mismatch"
       else (
-        match Candle_exchange_mcp.dispatch_tool exch ~tool_name ~args with
+        match Candle_exchange_mcp.replay_committed exch ~tool_name ~args with
         | Ok (exch', result_json) ->
             Hashtbl.replace
               receipts
@@ -249,12 +249,9 @@ let build_corp_views corps =
     (fun corporation_id ->
       {
         Rbac_projection.corporation_id;
-        display_name = String.uppercase_ascii corporation_id;
-        ticker = String.uppercase_ascii corporation_id;
-        active_keepers = 0;
-        keeper_queue_depths = [];
-        ssh_endpoint_uris = [];
-        operator_audit_notes = [];
+        display_name = None;
+        ticker = corporation_id;
+        operations = None;
       })
     corps
 

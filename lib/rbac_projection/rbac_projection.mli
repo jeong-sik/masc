@@ -1,9 +1,5 @@
-(** Capability-Projected External Dashboard Serializer & Legacy Surface Cleanup.
-
-    Enforces server-side data stripping before JSON leaves OCaml so external
-    Dashboard spectators, shareholders, operators, directors, and farm governors
-    receive strictly the fields authorized by their principal role. Also codifies
-    explicit sunset redirects and purges for legacy cluttered routes. *)
+(** Corporation views limited to the principal's authorized fields.
+    An observation requires a source independent of market activity. *)
 
 type role =
   | Public_spectator
@@ -25,15 +21,22 @@ type capability =
 val capabilities_of_role : role -> capability list
 val has_capability : role -> capability -> bool
 
-type corp_runtime_view = {
-  corporation_id : string;
-  display_name : string;
-  ticker : string;
+type operations = {
   active_keepers : int;
   keeper_queue_depths : (string * int) list;
   ssh_endpoint_uris : string list;
   operator_audit_notes : string list;
 }
+
+type corp_runtime_view = {
+  corporation_id : string;
+  display_name : string option;
+  ticker : string;
+  operations : operations option;
+}
+(** [operations = None] means no observation of this corporation's
+    Keepers. An observed empty queue and a measured zero stay distinct.
+    The ticker retains the case of the instrument in the exchange. *)
 
 val project_dashboard_view :
   role:role ->

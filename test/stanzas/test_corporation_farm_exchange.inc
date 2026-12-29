@@ -7,6 +7,7 @@
  (libraries
   alcotest
   yojson
+  zarith
   masc.candle_exchange
   masc.candle_exchange_mcp
   masc.rbac_projection

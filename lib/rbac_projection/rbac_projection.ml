@@ -75,14 +75,18 @@ let capability_to_string = function
   | Cap_govern_constitution -> "govern_constitution"
   | Cap_export_world_pack -> "export_world_pack"
 
-type corp_runtime_view = {
-  corporation_id : string;
-  display_name : string;
-  ticker : string;
+type operations = {
   active_keepers : int;
   keeper_queue_depths : (string * int) list;
   ssh_endpoint_uris : string list;
   operator_audit_notes : string list;
+}
+
+type corp_runtime_view = {
+  corporation_id : string;
+  display_name : string option;
+  ticker : string;
+  operations : operations option;
 }
 
 let is_authorized_for_corp role target_corp =
@@ -123,9 +127,10 @@ let project_single_corp ~role ~exchange (c : corp_runtime_view) : Yojson.Safe.t 
   let base_fields =
     [
       ("corporation_id", `String c.corporation_id);
-      ("display_name", `String c.display_name);
+      ("display_name", Option.fold ~none:`Null ~some:(fun label -> `String label) c.display_name);
       ("ticker", `String c.ticker);
-      ("active_keepers", `Int c.active_keepers);
+      ("runtime_status", `String (if Option.is_some c.operations then "observed" else "not_observed"));
+      ("active_keepers", Option.fold ~none:`Null ~some:(fun ops -> `Int ops.active_keepers) c.operations);
     ]
   in
   let market_fields =
@@ -145,29 +150,30 @@ let project_single_corp ~role ~exchange (c : corp_runtime_view) : Yojson.Safe.t 
     else []
   in
   let ops_fields =
-    if is_authorized_for_corp role c.corporation_id then
+    match c.operations with
+    | Some ops when is_authorized_for_corp role c.corporation_id ->
       let queues_json =
         `Assoc
-          (List.map (fun (k, d) -> (k, `Int d)) c.keeper_queue_depths)
+          (List.map (fun (k, d) -> (k, `Int d)) ops.keeper_queue_depths)
       in
       let notes_json =
-        `List (List.map (fun s -> `String s) c.operator_audit_notes)
+        `List (List.map (fun s -> `String s) ops.operator_audit_notes)
       in
       let endpoints_json =
         if can_see_raw_endpoints role then
-          `List (List.map (fun u -> `String u) c.ssh_endpoint_uris)
+          `List (List.map (fun u -> `String u) ops.ssh_endpoint_uris)
         else
           `List
             (List.mapi
                (fun idx _ -> `String (Printf.sprintf "redacted-ssh-%d" idx))
-               c.ssh_endpoint_uris)
+               ops.ssh_endpoint_uris)
       in
       [
         ("keeper_queue_depths", queues_json);
         ("operator_audit_notes", notes_json);
         ("ssh_endpoints", endpoints_json);
       ]
-    else []
+    | Some _ | None -> []
   in
   `Assoc (base_fields @ market_fields @ ops_fields)
 

@@ -39,6 +39,11 @@ type trade_fill = {
   price_milli : Z.t;
 }
 
+type placement = {
+  placed_seq : int;
+  fills : trade_fill list;
+}
+
 type resting_order = {
   order_id : string;
   corp_id : string;
@@ -52,7 +57,6 @@ type resting_order = {
 
 type corporation = {
   corp_id : string;
-  charter_digest : string;
   quorum_bps : int;
   total_shares : Z.t;
   last_price_milli : Z.t option;
@@ -102,7 +106,6 @@ val credit_corp_treasury :
 
 val incorporate :
   corp_id:string ->
-  charter_digest:string ->
   ?quorum_bps:int ->
   founder_allocations:(string * Z.t) list ->
   seed_capital_from:(string * Z.t) list ->
@@ -117,7 +120,9 @@ val place_limit_order :
   price_milli:Z.t ->
   shares:Z.t ->
   t ->
-  (t * trade_fill list, error) result
+  (t * placement, error) result
+(** The exchange assigns [placed_seq] to every accepted order, including
+    one filled completely on arrival. An error does not consume a number. *)
 
 val cancel_order : order_id:string -> t -> (t, error) result
 

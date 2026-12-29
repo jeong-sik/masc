@@ -33,6 +33,7 @@ async function run(){
     return p;
   }
   try{
+    if(process.env.PUBLIC_RECEIVER)await require('./observe_public.cjs')(browser,out,process.env.PUBLIC_RECEIVER);
     const desk=await view("sender");
     await desk.goto(origin+"/studio?ch=main");
     await desk.click("#auto-toggle");await desk.check("#hls-enable");await desk.click("#toggle");

@@ -52,6 +52,11 @@ on:
           - radio-sync
           - radio-codec
 
+      radio_public:
+        description: Optional public visual receipt, limited to one approved origin
+        type: string
+        default: ""
+
       radio_sources:
         description: Source runs of the inspection copy as a JSON object
         type: string
@@ -663,6 +668,8 @@ jobs:
           tar xOf reader.tgz package/dist/hls.min.js > hls.min.js
           sha256sum hls.min.js >> proof/environment.txt
       - name: Observe two simultaneous receivers across four live playout changes
+        env:
+          PUBLIC_RECEIVER: ${{ inputs.radio_public }}
         run: |
           set -euo pipefail
           umask 077

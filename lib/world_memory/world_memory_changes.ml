@@ -90,6 +90,12 @@ type shared_change =
   | Private_change
   | Missing_change_evidence
 
+let advances_reader = function
+  | Private_change -> false
+  | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index
+  | Missing_change_evidence -> true
+;;
+
 module By_seq = Map.Make (Int)
 
 (* The replacement that the edge written at [seq] told, when the edge and both
@@ -192,11 +198,7 @@ let balance_on ~reads_keeper db =
   in
   let told =
     List.filter_map
-      (fun ((event : change_event), change) ->
-         match change with
-         | Private_change -> None
-         | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index
-         | Missing_change_evidence -> Some event)
+      (fun ((event : change_event), change) -> if advances_reader change then Some event else None)
       changes
   in
   { inventory

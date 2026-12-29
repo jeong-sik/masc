@@ -40,12 +40,7 @@ let contradictions ~facts edges =
    a record that it may not read leaves the answer where it was. *)
 let last_seq_for_reader ~reads_keeper snapshot events =
   let change_of = World_memory_changes.change_for_reader ~reads_keeper snapshot in
-  List.filter
-    (fun event ->
-       match change_of event with
-       | Private_change | Missing_change_evidence -> false
-       | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index -> true)
-    events
+  List.filter (fun event -> World_memory_changes.advances_reader (change_of event)) events
   |> World_memory_change_log.head
 ;;
 

@@ -16,7 +16,8 @@ type available =
   ; digest : World_memory_types.world_digest option
         (** Over [facts]: {!World_memory_digest.for_reader}. *)
   ; last_committed_seq : (int, World_memory_db.error) result
-        (** [Error] when the change log did not read; the facts above it did. *)
+        (** The history's reader-visible cursor, including readable gaps
+            in the evidence. [Error] when only the change log failed. *)
   }
 
 type t =

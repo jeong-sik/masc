@@ -1147,6 +1147,16 @@ type tree_file =
   | Record
   | Private_config
   | Receipt of (string -> bool)
+  | Journal of
+      { authority_name : string
+      ; fold :
+          'a.
+          authority:string ->
+          wal:string ->
+          init:'a ->
+          f:('a -> seq:int -> Yojson.Safe.t -> 'a) ->
+          ('a, string) result
+      }
 
 type source =
   | Tree
@@ -1791,6 +1801,18 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
         match classify ~root ~path with
         | Record -> references_in_file ~mode ~context ~ownership_root path
         | Private_config -> Ok Live_reference_set.empty
+        | Journal { authority_name; fold } ->
+          let open Result.Syntax in
+          let authority_path = Filename.concat (Filename.dirname path) authority_name in
+          let* authority = load_record ~ownership_root authority_path in
+          let* wal = load_record ~ownership_root path in
+          let f result ~seq json =
+            let* references = result in
+            references_in_json ~mode ~context ~path ~line:seq references json
+          in
+          (match fold ~authority ~wal ~init:(Ok Live_reference_set.empty) ~f with
+           | Ok result -> result
+           | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail }))
         | Receipt valid ->
           let open Result.Syntax in
           let* bytes = load_record ~ownership_root path in

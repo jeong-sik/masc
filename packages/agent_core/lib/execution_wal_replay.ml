@@ -239,20 +239,23 @@ let step t (frame : Frame.t) =
 
 let payload pending = pending.frame.payload
 
-let accept { before; frame; batch } event =
-  let+ progress = Batch.accept_event batch.progress ~offset:before.offset event in
+let phase_after_event ~cooperative batch progress payload =
   let finish digest =
     Awaiting_footer { progress; expected = footer_of_header batch.header; digest }
   in
-  let phase =
-    if batch.header.count = 1
-    then finish (Frame.single_payload_digest frame.payload)
-    else (
-      let context = Frame.feed_payload_digest batch.context frame.payload in
-      if Batch.remaining progress = 0
-      then finish (Sha256.get context)
-      else In_batch { batch with progress; context })
-  in
+  if cooperative && batch.header.count = 1
+  then finish (Frame.single_payload_digest payload)
+  else (
+    let feed = if cooperative then Frame.feed_payload_digest else Frame.feed_stored_payload in
+    let context = feed batch.context payload in
+    if Batch.remaining progress = 0
+    then finish (Sha256.get context)
+    else In_batch { batch with progress; context })
+;;
+
+let accept { before; frame; batch } event =
+  let+ progress = Batch.accept_event batch.progress ~offset:before.offset event in
+  let phase = phase_after_event ~cooperative:true batch progress frame.payload in
   let index =
     match before.index with
     | None -> None
@@ -325,4 +328,54 @@ let finish t boundary =
     corrupt ~offset "committed event frame is incomplete"
   | Awaiting_footer _, (End_of_store | Incomplete_frame) ->
     corrupt ~offset "committed batch commit frame is incomplete"
+;;
+
+(* Retention needs the original JSON, including fields a current semantic
+   decoder might not reproduce. Check physical identity without turning
+   those bytes into an executable event or a writer's index. *)
+let stored_event payload =
+  let* json =
+    match Yojson.Safe.from_string payload with
+    | value -> Ok value
+    | exception Yojson.Json_error _ -> Error "invalid stored event JSON"
+  in
+  let* () =
+    Execution_json.validate ~context:"stored event" json
+    |> Result.map_error (fun _ -> "invalid stored event value")
+  in
+  let* fields =
+    Execution_json.object_fields
+      ~context:"stored event"
+      ~required:[ "schema_version"; "envelope"; "causes"; "payload" ]
+      ~optional:[]
+      json
+  in
+  let* envelope = Execution_json.field "envelope" fields in
+  let* envelope = Event_envelope.of_json envelope in
+  let* correlation_id = Event.Correlation_id.of_string envelope.correlation_id in
+  match envelope.seq with
+  | Some seq -> Ok (json, seq, correlation_id)
+  | None -> Error "missing stored event sequence"
+;;
+
+let fold_stored ~correlation_id ~first_offset ~limit bytes ~init ~f =
+  let rec loop acc state =
+    let offset = offset state in
+    if Int64.equal offset limit
+    then (
+      let+ last_seq, _, _ = finish state End_of_store in
+      last_seq, acc)
+    else
+      let fail detail = { Batch.offset; detail } in
+      let* frame = Frame.read_stored ~offset ~limit bytes |> Result.map_error fail in
+      let* action = step state frame in
+      match action with
+      | Advanced next -> loop acc next
+      | Decode { batch; _ } ->
+        let* event, seq, correlation_id = stored_event frame.payload |> Result.map_error fail in
+        let* progress = Batch.accept_identity batch.progress ~offset ~seq ~correlation_id in
+        let phase = phase_after_event ~cooperative:false batch progress frame.payload in
+        loop (f acc ~seq event) { state with phase; offset = frame.next_offset }
+  in
+  loop init (start ~correlation_id ~first_offset ~committed_seq:0 ~mode:Read_only_events)
 ;;

@@ -86,7 +86,7 @@ let read_page ~base_path ~keeper_name ~operation_id ~call_id ~after ~through ~li
     | Some fs -> Ok fs in
   let session_dir = Filename.concat (Keeper_fs.session_store_path_for_base_path base_path)
       (Keeper_id.Trace_id.to_string call.trace_id) in
-  let dir = Eio.Path.(fs / session_dir / "native-executions" / call.call_id) in
+  let dir = Eio.Path.(fs / session_dir / Keeper_fs.native_executions_dirname / call.call_id) in
   let* projection = Agent.open_execution_projection ~runtime ~dir call.locator
     |> Result.map_error (fun error -> Projection_failed error) in
   let after = match after with None -> Projection.beginning_cursor projection | Some cursor -> cursor in

@@ -50,25 +50,32 @@ let remaining (progress : in_progress) = progress.header.count - progress.accept
 let next_seq (progress : in_progress) =
   progress.header.expected_next_seq + progress.accepted_count
 
-let accept_event (progress : in_progress) ~offset event =
+let accept_identity (progress : in_progress) ~offset ~seq ~correlation_id =
   if remaining progress <= 0
   then Error { offset; detail = "batch accepted event count exceeded header count" }
   else
     let expected_seq = next_seq progress in
-    if Event.seq event <> expected_seq
+    if seq <> expected_seq
     then
       Error
         { offset
         ; detail =
             Printf.sprintf
               "event sequence %d does not match expected sequence %d"
-              (Event.seq event)
+              seq
               expected_seq
         }
     else if
-      not (Event.Correlation_id.equal (Event.correlation_id event) progress.correlation_id)
+      not (Event.Correlation_id.equal correlation_id progress.correlation_id)
     then Error { offset; detail = "event correlation mismatch" }
     else Ok { progress with accepted_count = progress.accepted_count + 1 }
+
+let accept_event progress ~offset event =
+  accept_identity
+    progress
+    ~offset
+    ~seq:(Event.seq event)
+    ~correlation_id:(Event.correlation_id event)
 
 let finish (progress : in_progress) ~offset ~digest (footer : footer) =
   let header = progress.header in

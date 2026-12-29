@@ -381,6 +381,12 @@ let test_old_store_format_is_explicitly_rejected () =
     let old_authority =
       Eio.Path.load authority |> authority_with_format_version ~version:1
     in
+    let inventory =
+      Execution_journal_inventory.fold ~authority:old_authority ~wal:wal_before ~init:0
+        ~f:(fun count ~seq:_ _ -> count + 1)
+    in
+    check bool "retention can still inspect a closed writer format"
+      true (match inventory with Ok n -> n > 0 | Error _ -> false);
     Eio.Path.with_open_out ~create:(`Or_truncate 0o600) authority (fun file ->
       Eio.Flow.copy_string old_authority file;
       Eio.File.sync file);
@@ -393,6 +399,56 @@ let test_old_store_format_is_explicitly_rejected () =
         fail ("unexpected journal failure: " ^ Journal.error_to_string error)
       | Ok _ -> fail "old recursive execution store was reopened");
     check string "rejected store remains untouched" wal_before (Eio.Path.load wal))
+;;
+
+let test_stored_inventory_without_runtime () =
+  let module Inventory = Execution_journal_inventory in
+  let capture () =
+    Eio_main.run @@ fun env ->
+    with_temp_dir env (fun codec dir ->
+      Eio.Switch.run (fun sw ->
+        let store = create_store ~codec ~sw ~dir in
+        let writer = attach_store store in
+        let authority () = Eio.Path.load Eio.Path.(dir / Inventory.authority_name) in
+        let history = History.create ~correlation_id:(Store.correlation_id store) () in
+        let run =
+          History.start_run history ~agent_name:(String.make (2 * Sys.io_buffer_size) 'q')
+        in
+        let first = History.events history in
+        let empty = authority () in
+        ignore (require_store (Store.append_batch writer ~expected_next_seq:1 first));
+        let earlier = authority () in
+        let last = History.close_node history ~run ~node:run.root Event.Succeeded in
+        ignore (require_store (Store.append_batch writer ~expected_next_seq:2 [last]));
+        let wal = Eio.Path.load Eio.Path.(dir / Inventory.wal_name) in
+        empty, earlier, authority (), wal, first @ [last]))
+  in
+  let empty, earlier, latest, wal, events = capture () in
+  let _, _, other, _, _ = capture () in
+  (* The maintenance thread has no Eio scheduler and no right to truncate
+     a concurrently appended batch. *)
+  let inventory authority wal =
+    Inventory.fold ~authority ~wal ~init:[] ~f:(fun acc ~seq event -> (seq, event) :: acc)
+    |> Result.map List.rev
+  in
+  let written =
+    List.map (fun event -> Event.seq event, Yojson.Safe.from_string (Event.to_json_string event))
+      events
+  in
+  check bool "metadata alone holds no event" true (inventory empty wal = Ok []);
+  check bool "a complete but unpublished batch is outside the inventory"
+    true (inventory earlier wal = Ok [List.hd written]);
+  check bool "all committed payloads, no uncommitted tail"
+    true (inventory latest (wal ^ "partial") = Ok written);
+  check bool "foreign authority" true (Result.is_error (inventory other wal));
+  check bool "missing committed bytes" true
+    (Result.is_error (inventory latest (String.sub wal 0 (String.length wal - 1))));
+  let damaged = Bytes.of_string wal in
+  Bytes.set damaged (String.length wal - 1) '!';
+  check bool "a damaged footer invalidates the accumulated result" true
+    (Result.is_error (inventory latest (Bytes.to_string damaged)));
+  check bool "a damaged authority never becomes an empty inventory" true
+    (Result.is_error (inventory (latest ^ "x") wal))
 ;;
 
 let test_read_only_frame_boundaries () =
@@ -2184,6 +2240,10 @@ let () =
             "old store format is explicitly rejected"
             `Quick
             test_old_store_format_is_explicitly_rejected
+        ; test_case
+            "stored event inventory needs no runtime or writer"
+            `Quick
+            test_stored_inventory_without_runtime
         ; test_case
             "read-only scans verify frames on both sides of the buffer boundary"
             `Quick

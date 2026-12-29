@@ -39,7 +39,7 @@ let reopen_typed ~base_path ~keeper_name ~call_id =
   let directory = Filename.concat
       (Filename.concat
         (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
-          keeper_name) "request-executions")
+          keeper_name) Keeper_fs.request_executions_dirname)
       (Keeper_id.Trace_id.to_string call) in
   Ok { runtime; fs; directory; call_id }
 
@@ -48,7 +48,7 @@ let reopen ~base_path ~keeper_name ~call_id =
   |> Result.map_error read_error_to_string
 
 let locator_path t = Filename.concat t.directory "locator.json"
-let journal_dir t = Eio.Path.(t.fs / t.directory / "journal")
+let journal_dir t = Eio.Path.(t.fs / t.directory / Keeper_fs.request_journal_dirname)
 
 let prepare ?history_trace_id ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_message
     ~(config : Runtime_agent.config) () =

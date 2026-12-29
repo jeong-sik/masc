@@ -106,10 +106,13 @@ let length_prefix value =
   Bytes.unsafe_to_string bytes
 ;;
 
-let feed_payload_digest context payload =
-  let context = feed_string_cooperatively context (length_prefix payload) in
-  feed_string_cooperatively context payload
+let feed_length_prefixed feed context payload =
+  let context = feed context (length_prefix payload) in
+  feed context payload
 ;;
+
+let feed_payload_digest = feed_length_prefixed feed_string_cooperatively
+let feed_stored_payload = feed_length_prefixed (fun ctx s -> Sha256.feed_string ctx s)
 
 type header =
   { kind : kind
@@ -162,9 +165,9 @@ type t =
   ; payload_digest : string
   }
 
-let verify (header : header) payload =
+let verify_with digest (header : header) payload =
   if String.length payload = header.payload_length
-     && String.equal (sha256_raw payload) header.payload_digest
+     && String.equal (digest payload) header.payload_digest
   then
     Ok
       { kind = header.kind
@@ -176,6 +179,24 @@ let verify (header : header) payload =
   else if header.payload_length > Sys.io_buffer_size
   then Error "frame payload changed during verified read"
   else Error "frame checksum mismatch"
+;;
+
+let verify = verify_with sha256_raw
+
+let read_stored ~offset ~limit bytes =
+  if offset < 0L || limit > Int64.of_int (String.length bytes)
+     || offset > limit || Int64.sub limit offset < Int64.of_int header_size
+  then Error "incomplete stored frame header"
+  else
+    let raw = String.sub bytes (Int64.to_int offset) header_size in
+    let* header = decode_header ~offset ~limit raw in
+    match header with
+    | None -> Error "incomplete stored frame payload"
+    | Some header ->
+      let payload =
+        String.sub bytes (Int64.to_int header.payload_offset) header.payload_length
+      in
+      verify_with (fun s -> Sha256.(to_raw_string (digest_string s))) header payload
 ;;
 
 let single_payload_digest payload =

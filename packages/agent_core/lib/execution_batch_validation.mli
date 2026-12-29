@@ -40,6 +40,15 @@ val start :
 val remaining : in_progress -> int
 val next_seq : in_progress -> int
 
+(** Check sequence and correlation independently of the event payload
+    schema. This checks the same identity as [accept_event]. *)
+val accept_identity :
+  in_progress ->
+  offset:int64 ->
+  seq:int ->
+  correlation_id:Execution_event.Correlation_id.t ->
+  (in_progress, failure) result
+
 val accept_event :
   in_progress ->
   offset:int64 ->

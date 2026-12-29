@@ -860,6 +860,10 @@ let release_path_lock key lock =
 (* Standard Keeper Paths                                            *)
 (* ================================================================ *)
 
+let request_executions_dirname = "request-executions"
+let request_journal_dirname = "journal"
+let native_executions_dirname = "native-executions"
+
 let keeper_dir (config : Workspace.config) : string =
   let d = Workspace.keepers_runtime_dir config in
   ensure_dir d

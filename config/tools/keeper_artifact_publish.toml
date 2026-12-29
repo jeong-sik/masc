@@ -5,7 +5,9 @@ description = """
 Publish a standalone report, document or self-contained HTML result \
 to the dashboard Artifacts library. Give the text as content, or name a file \
 that is stored already as artifact: a page a tool made is published as it is, \
-without writing it out again. Saves the exact bytes and returns a durable \
+without writing it out again. The page.html of a design that Design Studio \
+released is such a file: design_read of the release with that file gives its \
+sha256. Saves the exact bytes and returns a durable \
 open link. When the workspace has a public address, public_revision_url is that \
 link on the address a person opens: include it when reporting the result. \
 Without one, revision_url is only a dashboard path. An artifact is one \

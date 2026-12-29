@@ -75,13 +75,18 @@ export function trackPanel(ui, repaint) {
     if (open) observer.observe(tracks)
   }
   toggle.onclick = () => expand(tracks.hidden)
+  function showAddedTrack() {
+    // In score view the list itself can also be below the visible editor.
+    tracks.querySelector('.ms-track-row.is-selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
   // The track list and grip both change the space left for the score.
   // Wait for layout before restoring scroll and drawing the canvases.
   const observer = new ResizeObserver(() => {
     layout()
     if (!restoring || !tracks.clientHeight) return
     restoring = false
-    tracks.scrollTop = offset
+    if (offset === null) showAddedTrack()
+    else tracks.scrollTop = offset
     repaint()
   })
   observer.observe(area)
@@ -94,9 +99,10 @@ export function trackPanel(ui, repaint) {
     },
     revealLast() {
       if (tracks.hidden) expand(true)
-      tracks.scrollTop = tracks.scrollHeight
-      // A new part takes priority over the scroll position saved on close.
-      if (restoring) offset = tracks.scrollTop
+      // A new part takes precedence over the saved offset. The list may
+      // get shorter before the observer restores its scroll position.
+      if (restoring) offset = null
+      else showAddedTrack()
     },
     close() { observer.disconnect() },
   }

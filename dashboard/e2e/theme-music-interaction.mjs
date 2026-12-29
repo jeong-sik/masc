@@ -4,11 +4,11 @@ import * as engine from '@coderline/alphatab'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
-function project(title = 'Track scroll') {
+function project(title = 'Track scroll', parts = tracks, bars = measures) {
   const reader = new engine.importer.AlphaTexImporter()
   // Two pitches give the scale finder and next-bar choices actual work.
-  const part = Array(measures).fill(':4 0.1 r 3.1 r').join(' | ')
-  reader.initFromString(Array.from({ length: tracks }, (_, i) =>
+  const part = Array(bars).fill(':4 0.1 r 3.1 r').join(' | ')
+  reader.initFromString(Array.from({ length: parts }, (_, i) =>
     '\\track "Part ' + (i + 1) + '" \\instrument 25 ' + part).join(' '), new engine.Settings())
   const score = reader.readScore()
   score.title = title
@@ -377,7 +377,8 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert(await el('inputTools').evaluate(el => el.open))
   await toggleInput.click()
   await page.screenshot({ path: join(directory, 'phone-music-scroll.png') })
-  await el('file').setInputFiles(project('Another score'))
+  const parts = 26
+  await el('file').setInputFiles(project('Another score', parts, 16))
   await el('name').filter({ hasText: 'Another score' }).waitFor()
   await source.locator('svg').first().waitFor()
   assert.equal(await source.evaluate(node => node.scrollTop), 0)
@@ -391,15 +392,28 @@ export async function checkInteraction(page, app, directory, fonts) {
       canvas.getContext('2d').getImageData(0, 0, width, height).data.some(value => value !== 0)
   }), 'The new score must show a painted track at the current width')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
-  await page.setViewportSize({ width: 1440, height: 900 })
+  // A manually enlarged list must shrink when it reopens in a shorter
+  // window. The new part must be reachable without Playwright scrolling.
+  await page.setViewportSize({ width: 1440, height: 1800 })
+  await afterLayout()
+  await grip.press('End')
+  const tall = await rows.evaluate(node => node.clientHeight)
   await showTracks(false)
+  await page.setViewportSize({ width: 1440, height: 640 })
   await el('addMenu').locator('summary').click()
   await el('addTrack').click()
   await afterLayout()
-  assert.equal(await lanes.count(), tracks + 1)
+  assert.equal(await lanes.count(), parts + 1)
+  assert(await rows.evaluate(node => node.clientHeight) < tall)
   assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
-    'Adding a part to a closed list must reveal it instead of restoring the previous track')
+    'A shorter viewport must still show the new part at the bottom of the reopened list')
+  assert(await last.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  }), 'The new track must be under the pointer')
   await el('undo').click()
-  assert.equal(await lanes.count(), tracks)
+  assert.equal(await lanes.count(), parts)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await grip.press('Enter')
   await checkSourceRest(page, app, directory)
 }

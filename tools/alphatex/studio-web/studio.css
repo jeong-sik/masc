@@ -109,7 +109,9 @@
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}
 .ms-start-library button {border:0;text-align:left;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overflow-anchor:none}
+/* The track list is limited to half the editor height. Its old height must
+   not enlarge that limit when a collapsed list opens in a smaller window. */
+.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;contain:size;overflow:auto;overflow-anchor:none}
 .ms-transport {min-height:49px;gap:12px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
 .ms-controls,.ms-group,.ms-view-tabs {gap:1px}
 .ms-controls button {background:var(--bg-1);height:30px}

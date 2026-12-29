@@ -9,6 +9,16 @@ type operation =
   | Molt
   | Plan_search
   | Classify
+[@@deriving enumerate]
+
+type transport = Http_model | Cli_model [@@deriving enumerate]
+
+type outcome =
+  | Accepted | Rejected | Not_admitted | Output_limit | Held | Failed | Unresolved
+[@@deriving enumerate]
+
+type measure = Reported | Unreported | Not_dispatched | Input | Output | Cache_read | Cache_creation
+[@@deriving enumerate]
 
 let labels operation =
   let lane, name =
@@ -23,44 +33,67 @@ let labels operation =
   [ "lane", Standalone_lane.to_id lane; "operation", name ]
 ;;
 
+let transport_label transport =
+  "transport", (match transport with Http_model -> "http" | Cli_model -> "cli")
+;;
+
+let outcome_label outcome =
+  "outcome",
+  (match outcome with
+   | Accepted -> "accepted"
+   | Rejected -> "rejected"
+   | Not_admitted -> "not_admitted"
+   | Output_limit -> "output_limit"
+   | Held -> "held"
+   | Failed -> "failed"
+   | Unresolved -> "unresolved")
+;;
+
+let counter = function
+  | Reported -> Keeper_metrics.MemoryModelVisits, ("coverage", "reported")
+  | Unreported -> Keeper_metrics.MemoryModelVisits, ("coverage", "unreported")
+  | Not_dispatched -> Keeper_metrics.MemoryModelVisits, ("coverage", "not_dispatched")
+  | Input -> Keeper_metrics.MemoryModelTokens, ("field", "input")
+  | Output -> Keeper_metrics.MemoryModelTokens, ("field", "output")
+  | Cache_read -> Keeper_metrics.MemoryModelTokens, ("field", "cache_read")
+  | Cache_creation -> Keeper_metrics.MemoryModelTokens, ("field", "cache_creation")
+;;
+
 let record labels (visit : Slot.t) =
   let transport =
     match visit.binding with
-    | Http _ | Http_unobserved -> "http"
-    | Official_client -> "cli"
+    | Http _ | Http_unobserved -> Http_model
+    | Official_client -> Cli_model
   in
-  let outcome =
+  let outcome : outcome =
     match visit.outcome with
-    | Accepted -> "accepted"
-    | Semantic_rejected -> "rejected"
-    | Admission_rejected _ -> "not_admitted"
+    | Slot.Accepted -> Accepted
+    | Semantic_rejected -> Rejected
+    | Admission_rejected _ -> Not_admitted
     | Execution_failed cause ->
-      if Failure.api_observation_is_output_limit cause then "output_limit" else "failed"
+      if Failure.api_observation_is_output_limit cause then Output_limit else Failed
     | Cli_failed cause ->
       (match Failure.cli_failure_kind cause with
-       | Held_until_reset -> "held"
-       | Domain_rejected -> "rejected"
-       | Client_unavailable | Client_failed -> "failed")
-    | Unresolved -> "unresolved"
+       | Held_until_reset -> Held
+       | Domain_rejected -> Rejected
+       | Client_unavailable | Client_failed -> Failed)
+    | Slot.Unresolved -> Unresolved
   in
-  let labels = labels @ [ "transport", transport; "outcome", outcome ] in
-  let count coverage =
-    Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelVisits)
-      ~labels:(labels @ [ "coverage", coverage ]) ()
+  let add measure n =
+    let name, detail = counter measure in
+    let labels = labels @ [ transport_label transport; outcome_label outcome; detail ] in
+    Otel_metric_store.inc_counter (Keeper_metrics.to_string name)
+      ~labels ~delta:(float_of_int n) ()
   in
   match visit.generation_dispatched, visit.usage with
-  | false, _ -> count "not_dispatched"
-  | true, None -> count "unreported"
+  | false, _ -> add Not_dispatched 1
+  | true, None -> add Unreported 1
   | true, Some usage ->
-    count "reported";
-    let add field count =
-      Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelTokens)
-        ~labels:(labels @ [ "field", field ]) ~delta:(float_of_int count) ()
-    in
-    add "input" usage.input_tokens;
-    add "output" usage.output_tokens;
-    add "cache_read" usage.cache_read_input_tokens;
-    add "cache_creation" usage.cache_creation_input_tokens
+    add Reported 1;
+    add Input usage.input_tokens;
+    add Output usage.output_tokens;
+    add Cache_read usage.cache_read_input_tokens;
+    add Cache_creation usage.cache_creation_input_tokens
 ;;
 
 let observe operation walk =
@@ -69,4 +102,36 @@ let observe operation walk =
     ~finally:(fun () ->
       Option.iter (List.iter (record (labels operation))) (Capture.observations capture))
     (fun () -> Capture.with_capture capture walk)
+;;
+
+(* Copy a named family under the store lock and check each dimension
+   against the producer labels outside it. Skip the unlabelled startup
+   zero and any unrelated series. *)
+let samples =
+  let operations = List.map labels all_of_operation in
+  let transports = List.map transport_label all_of_transport in
+  let outcomes = List.map outcome_label all_of_outcome in
+  let measures = List.map counter all_of_measure in
+  fun name ->
+    let sample (m : Otel_metric_store.metric) =
+      match m.labels with
+      | [ lane; operation; transport; outcome; detail ]
+        when m.metric_type = Otel_metric_store.Counter && Float.is_finite m.value && m.value >= 0.
+             && List.mem [ lane; operation ] operations && List.mem transport transports
+             && List.mem outcome outcomes && List.mem (name, detail) measures ->
+        let fields = List.map (fun (key, value) -> key, `String value) m.labels in
+        Some (`Assoc (fields @ [ "count", `Float m.value ]))
+      | _ -> None
+    in
+    Otel_metric_store.snapshot_named (Keeper_metrics.to_string name)
+    |> List.sort (fun (a : Otel_metric_store.metric) (b : Otel_metric_store.metric) ->
+      Stdlib.compare a.labels b.labels)
+    |> List.filter_map sample
+;;
+
+let health_json () =
+  `Assoc
+    [ "visits", `List (samples Keeper_metrics.MemoryModelVisits)
+    ; "tokens", `List (samples Keeper_metrics.MemoryModelTokens)
+    ]
 ;;

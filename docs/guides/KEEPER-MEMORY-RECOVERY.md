@@ -18,6 +18,31 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 | `stopped` | 저장소가 멈춤 | 멈춘 이유를 확인하고 `available_acts`에 있는 조치를 고른다. |
 | `retired` | writer가 끝남 | 이 writer는 더 받지 않는다. |
 
+### 읽지 않은 턴이 있고 `asking`이 이어질 때
+
+`/health?full=1`의 `librarian.keepers[].row`에서 `asking.since`는 현재 질문을
+시작한 시각이다. 자리를 기다리는 시간도 포함하므로 모델이 그만큼 실행됐다고
+볼 수 없다. `last_read`는 이전 읽기의 결과다. `last_read.slots`에 남은 결과와
+지금 묻고 있는 질문을 구별한다.
+
+- `not_called`인 후보는 당시 호출되지 않았다. 모델 화면에서 해당 후보의 사용
+  한도와 재개 시각, 공유하는 실행 자리와 대기열을 확인한다. 현재 상태만으로
+  지난 호출이 보류된 이유를 확정할 수 없다.
+- `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
+  `input_too_large`와 구별한다. 여러 항목을 읽던 중에는 범위를 좁혀 다시
+  물을 수 있다. 한 항목을 물은 결과는 `last_read.one_item`으로 구분한다.
+  한도에 닿았다는 이유로 항목을 건너뛰거나 기억을 지우지 않는다.
+- [모델 호출 집계](../spec/12-memory-systems.md#background-model-usage)에서 같은
+  프로세스의 `output_limit` 증가량과 보고된 입력·출력을 함께 본다. 보고하지 않은
+  토큰을 `max_output_tokens`로 대신하지 않는다. 대기 중인 질문에는 실행이
+  끝난 뒤에야 관측이 추가된다.
+- 관리자 세션으로 `/health?full=1`의 `memory_model_usage`를 읽는다.
+  외부 수집기가 없어도 `visits`와 `tokens`에 같은 프로세스 누계가 나온다.
+  각 배열에서 `lane`, `operation`, `transport`, `outcome`과 각각의 `coverage`
+  또는 `field`가 같은 행의 `count`를 비교한다. 프로세스가 재시작되면 새로
+  측정한다. 두 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
+  한 질문의 비용이나 청구액으로 해석하지 않는다.
+
 ### 읽지 않은 턴이 있고 모델에 묻지 않을 때
 
 1. `runtime.toml`의 `[memory_os]`에서 `librarian`을 확인한다.
@@ -41,25 +66,6 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 [`W2`와 읽기 위치](#요청의-시작-위치를-비교할-수-없는-경우)를 확인한다.
 
 `available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
-
-### 읽지 않은 턴이 있고 `asking`이 이어질 때
-
-`/health?full=1`의 `librarian.keepers[].row`에서 `asking.since`는 현재 질문을
-시작한 시각이다. 자리를 기다리는 시간도 포함하므로 모델이 그만큼 실행됐다고
-볼 수 없다. `last_read`는 이전 읽기의 결과다. `last_read.slots`에 남은 결과와
-지금 묻고 있는 질문을 구별한다.
-
-- `not_called`인 후보는 당시 호출되지 않았다. 모델 화면에서 해당 후보의 사용
-  한도와 재개 시각, 공유하는 실행 자리와 대기열을 확인한다. 현재 상태만으로
-  지난 호출이 보류된 이유를 확정할 수 없다.
-- `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
-  `input_too_large`와 구별한다. 여러 항목을 읽던 중에는 범위를 좁혀 다시
-  물을 수 있다. 한 항목을 물은 결과는 `last_read.one_item`으로 구분한다.
-  한도에 닿았다는 이유로 항목을 건너뛰거나 기억을 지우지 않는다.
-- [모델 호출 집계](../spec/12-memory-systems.md#background-model-usage)에서 같은
-  프로세스의 `output_limit` 증가량과 보고된 입력·출력을 함께 본다. 보고하지 않은
-  토큰을 `max_output_tokens`로 대신하지 않는다. 대기 중인 질문에는 실행이
-  끝난 뒤에야 관측이 추가된다.
 
 ## 관측 범위와 배포
 

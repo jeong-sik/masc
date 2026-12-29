@@ -17,3 +17,9 @@ val observe : operation -> (unit -> 'a) -> 'a
     never the configured reserve. A held CLI did not run. Only bounded
     labels and counts leave this scope.
     Results, exceptions and cancellation belong to the caller. *)
+
+val health_json : unit -> Yojson.Safe.t
+(** Process-wide counters for the full operator health read. Only series
+    with the closed label vocabulary of these producers are visible.
+    Unlabelled startup cells and missing samples supply no rows. Both
+    families read the same store the OTLP exporter reads. *)

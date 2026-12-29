@@ -314,10 +314,17 @@ existing relationship views.
 
 `Memory_lane_usage` counts the Exact slot observations made inside each
 memory producer's walk. The server publishes these process counters through
-its existing OpenTelemetry metric source. Read labelled deltas for the same
-process lifetime. Restarts reset the counters. Export requires a configured
-collector. An absent series or a startup zero without labels says nothing
-about usage.
+its existing OpenTelemetry metric source. Export requires a configured
+collector. The full operator read `GET /health?full=1` also returns the
+same counters in `memory_model_usage`, even with export disabled. The
+public and short health responses omit this section.
+
+`visits` and `tokens` are arrays of labelled rows with a numeric `count`.
+Only known label keys and values for the two counters appear. An absent
+series or a startup zero without labels says nothing about usage. Compare
+deltas for the same process lifetime. Restarts reset the counters. Each
+family is read separately. A read may cross a visit or token update. The
+section is diagnostic and does not change the health grade.
 
 | Lane | Operation |
 | --- | --- |

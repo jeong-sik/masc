@@ -15,6 +15,10 @@ on:
         description: 'Also boot a disposable Firecracker guest and exercise Keeper I/O on Linux/KVM'
         type: boolean
         default: false
+      patchbay_recipes:
+        description: 'Also route the Dashboard recipe catalog through the OCaml engine with synthetic recipients'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       suite:
@@ -344,6 +348,31 @@ jobs:
             exit 0
           fi
           scripts/ci-run-targeted-tests.sh
+
+      - name: Set up Node for manual Patchbay recipe replay
+        if: github.event_name == 'workflow_dispatch' && inputs.patchbay_recipes
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Compare Dashboard wiring with OCaml recipients and Goal controls
+        if: github.event_name == 'workflow_dispatch' && inputs.patchbay_recipes
+        run: |
+          set -euo pipefail
+          opam exec -- dune build -j 4 test/patchbay_recipes/replay.exe
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec tsx fixtures/patchbay-recipes/replay.ts "$RUNNER_TEMP/recipe-replay.json"
+
+      - name: Keep the synthetic recipe decisions
+        if: github.event_name == 'workflow_dispatch' && inputs.patchbay_recipes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patchbay-recipes-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/recipe-replay.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Boot Firecracker and verify Keeper execution, file I/O and restart
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.firecracker == true && steps.tests.outcome != 'skipped' }}

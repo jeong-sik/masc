@@ -1299,7 +1299,7 @@ let test_world_update_after_commit () =
   promote "beta" [ proposal "Low tide"; first ];
   check (list (pair (option string) int)) "an existing row takes priority over a new one"
     [ Some "alpha", 1; Some "alpha", 2; None, 1 ] (List.rev !updates);
-  promote "alpha" [ proposal "Should roll back"; proposal "  " ];
+  promote "alpha" [ proposal "Refused before writing"; proposal "  " ];
   check int "no notification for a refused batch" 3 (List.length !updates);
   check int "the rejected first item was not written" 3
     (List.length (List.filter (fun (f : WM_types.world_fact) -> not (WM_types.is_private_scope f.scope))
@@ -1307,7 +1307,34 @@ let test_world_update_after_commit () =
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
   check (list (pair (option string) int)) "index work always asks for a full recheck"
-    [ Some "alpha", 1; Some "alpha", 2; None, 1; None, 1 ] (List.rev !updates)
+    [ Some "alpha", 1; Some "alpha", 2; None, 1; None, 1 ] (List.rev !updates);
+  (* Unlike the blank input above, both promotions are valid. join_text
+     finds the conflicting second ID only inside the write transaction. *)
+  let pending = proposal "The south pier is closed for dredging" in
+  let blocked = proposal "The north pier is open to ferries" in
+  let id claim = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+  let occupied = id blocked.claim in
+  let existing = world (Masc.World_memory_facts.put ~base_path ~now:10. ~actor:"gamma"
+      ~fact_id:occupied ~claim:"The north pier is reserved for repairs" ~category:Types.Fact
+      ~facets:[] ~scope:"workspace"
+      ~provenance:(Proposed_by { keeper_id = "gamma"; source_fact_ids = [] }) ~lifecycle:Working) in
+  let head () =
+    world (Masc.World_memory_changes.read_log ~reads_keeper ~base_path ~since_seq:0 ~limit:1)
+    |> snd
+  in
+  let before = head () and notices = !updates in
+  promote "alpha" [ pending; blocked ];
+  check bool "a failed transaction published no notice" true (!updates = notices);
+  check int "rollback left no new visible change" before (head ());
+  check bool "the insert before the conflict was rolled back" true
+    (Option.is_none (find_fact ~base_path ~fact_id:(id pending.claim)));
+  check bool "the conflicting record was not replaced" true
+    (find_fact ~base_path ~fact_id:occupied = Some existing);
+  promote "alpha" [ pending ];
+  check bool "the first proposal commits on its own" true
+    (Option.is_some (find_fact ~base_path ~fact_id:(id pending.claim)));
+  check bool "only the successful retry reaches the observer" true
+    (!updates = (Some "alpha", 2) :: notices)
 ;;
 
 let test_world_promotions_join_their_ledger_claim () =

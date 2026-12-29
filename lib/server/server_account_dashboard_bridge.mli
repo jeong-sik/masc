@@ -99,7 +99,9 @@ val observer_event_visible_to
     zero title, content preview, author, or post-id fields so clients refetch
     as their {!Keeper_access.board_reader}. A World extension notice can
     carry [impact=added_only] for a reader of the proposer. Other readers
-    receive the ordinary workspace notice. All other events return
+    receive the ordinary workspace notice. A pending ordinary recheck
+    takes precedence over any later addition, including during replay.
+    All other events return
     [Some frame] iff {!observer_event_visible_to} permits them, else [None]. *)
 val project_observer_event
   :  state:Authz_state.t

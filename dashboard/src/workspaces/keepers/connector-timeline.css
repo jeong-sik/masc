@@ -407,6 +407,7 @@
 .ct-notice .ct-decision-coverage summary { color: var(--ct-muted); }
 .ct-decision-coverage :is(summary, button):hover { background: var(--ct-wash); }
 .ct-decision-coverage button[aria-pressed="true"] { background: var(--ct-active); }
+.ct-decision-coverage button[aria-disabled="true"] { color: var(--ct-muted); cursor: progress; }
 .ct-decision-coverage details[open] { flex-basis: 100%; }
 .ct-decision-coverage dl {
   display: grid;

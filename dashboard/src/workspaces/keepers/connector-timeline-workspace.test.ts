@@ -372,13 +372,13 @@ describe('Keeper workspace connector timeline', () => {
 
   it('keeps old open questions and requests earlier closures only on demand, inside the mounted roster', async () => {
     const requests: (number | null)[] = []
-    const closed = { ...ask, askId: 'old01', context: '이전 요청', askedAt: 1,
+    const closed = { ...ask, askId: 'old01', context: '이전 요청', askedAt: 1, taskId: 'team:42',
       resolution: { __typename: 'KeeperAskWithdrawn', reason: '이전 요청 취소', withdrawnAt: 2 } }
     network({ extra: url => {
       if (url.searchParams.get('operationName') !== 'ConnectorQuestionsQuery') return
       const { resolvedWithinMinutes } = JSON.parse(url.searchParams.get('variables')!)
       requests.push(resolvedWithinMinutes)
-      if (resolvedWithinMinutes === null) return asksResponse(ask, closed)
+      if (resolvedWithinMinutes === null) return asksResponse<typeof ask | typeof closed>(ask, closed)
       return Response.json({ data: { keeperAsks: {
         __typename: 'KeeperAsksList', returned: 1, asks: [{ ...ask, id: askNode(ask) }],
         olderByKeeper: [{ keeperName: 'unattached', count: 1 }, { keeperName: 'private', count: 250 }],
@@ -390,14 +390,44 @@ describe('Keeper workspace connector timeline', () => {
     expect(requests).toEqual([1440])
     expect(view.queryByText(/이전 요청 취소/)).toBeNull()
     const controls = within(view.getByRole('group', { name: '결정 조회 범위' }))
-    fireEvent.click(controls.getByRole('button', { name: '과거 질문 1건 더 보기' }))
+    const toggle = controls.getByRole('button', { name: '과거 질문 1건 더 보기' })
+    toggle.focus()
+    fireEvent.click(toggle)
     await view.findByText(/이전 요청 취소/)
     expect(view.getByRole('button', { name: '답변 보내기' })).toBeTruthy()
     expect(requests).toEqual([1440, null])
-    fireEvent.click(controls.getByRole('button', { name: '질문 이력 24시간으로' }))
-    await controls.findByRole('button', { name: '과거 질문 1건 더 보기' })
+    expect(controls.getByRole('button', { name: '질문 이력 24시간으로' })).toBe(toggle)
+    fireEvent.click(toggle)
+    expect(await controls.findByRole('button', { name: '과거 질문 1건 더 보기' })).toBe(toggle)
+    expect(document.activeElement).toBe(toggle)
     expect(requests).toEqual([1440, null, 1440])
     expect(view.queryByText(/이전 요청 취소/)).toBeNull()
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'task', id: 'team:42' })))
+    await view.findByText(/이전 요청 취소/)
+    expect(requests.at(-1)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Task · team:42 필터 해제' }))
+    await view.findByRole('button', { name: '과거 질문 1건 더 보기' })
+    expect(requests.at(-1)).toBe(1440)
+    expect(view.queryByText(/이전 요청 취소/)).toBeNull()
+  })
+
+  it('never reports an empty question queue or adds duplicate history counts when the response is inconsistent', async () => {
+    const tally = { keeperName: 'unattached', count: 1 }
+    network({ extra: url => {
+      if (url.searchParams.get('operationName') !== 'ConnectorQuestionsQuery') return
+      return Response.json({ data: { keeperAsks: {
+        __typename: 'KeeperAsksList', returned: 0, asks: [], olderByKeeper: [tally, tally],
+      } } })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const controls = within(await view.findByRole('group', { name: '결정 조회 범위' }))
+    fireEvent.click(await controls.findByText('결정 범위 · 일부'))
+    for (const category of ['응답 대기', '답변·철회']) {
+      expect(controls.getByText(category).nextElementSibling?.textContent).toBe('조회 불완전')
+    }
+    expect(controls.queryByRole('button', { name: /과거 질문/ })).toBeNull()
+    expect(view.getByRole('button', { name: 'AskUser 다시 확인' })).toBeTruthy()
   })
 
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {

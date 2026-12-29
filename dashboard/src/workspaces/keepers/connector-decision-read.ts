@@ -262,12 +262,15 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
 }
 
 export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean, gateScope: GateScope = 'all',
-  startWithHistory = false) {
+  taskLinked = false) {
   const epoch = currentSessionEpoch()
   const settled = useMemo(() => new Set<string>(), [readers, personal, epoch])
   const inputs = useSource('inputs', readers, personal)
   const inputDrafts = useInputDrafts(inputs.page, readers, epoch)
-  const [includeEarlier, setIncludeEarlier] = useState(startWithHistory)
+  // A Task can be opened and left without remounting this feed. Keep the
+  // operator's own history choice, including an in-progress return to recent.
+  const [choice, setIncludeEarlier] = useState<boolean>()
+  const includeEarlier = taskLinked || choice === true
   const asks = useSource('asks', readers, personal, undefined, includeEarlier ? 'all' : 'recent-questions')
   const approvals = useSource('approvals', readers, personal)
   const gate = useSource('gate', readers, personal, undefined, gateScope)
@@ -355,7 +358,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   const reads = Object.values(sources)
   return {
     personal, history, gate, asks, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
-    includeEarlier, setIncludeEarlier,
+    includeEarlier, setIncludeEarlier, taskLinked, changingHistory: choice !== undefined && asks.pending,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),

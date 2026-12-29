@@ -27,39 +27,42 @@ export function DecisionCoverage({ controls, rows, filters, onHistory, onReject 
   readonly onReject: () => void
 }) {
   const counts = useMemo(() => countsOf(rows), [rows])
-  const { asks, gate, history, includeEarlier } = controls
+  const { asks, gate, history, includeEarlier, changingHistory, taskLinked } = controls
   const older = asks.page?.earlierQuestions ?? 0
   const scope = gate.page?.gateHistory
   const period = scope && (scope.windowMinutes % 60 === 0
     ? `${scope.windowMinutes / 60}시간` : `${scope.windowMinutes}분`)
   const partial = controls.incomplete || scope?.partial || !!history.page?.next
+  const waitingIncomplete = controls.reads.some(read => read !== history && read.page?.issue)
   const narrowed = !!(filters.keepers?.length || filters.services?.length || filters.scopes?.length
     || filters.query || filters.from || filters.to || filters.hour !== undefined || filters.period || filters.tool || filters.outcome)
   const recent = `${questionHistoryHours}시간`
   const questionScope = includeEarlier ? '전체 기간' : '최근 ' + recent
   const canFindQuestions = !filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn'
   const count = (value: number) => value.toLocaleString() + '건'
-  if (filters.outcome !== 'rejected' && !includeEarlier && !older && !controls.rows.length && !controls.incomplete) return null
+  const showHistory = includeEarlier || older > 0 || changingHistory
+  if (filters.outcome !== 'rejected' && !showHistory && !controls.rows.length && !partial) return null
   return html`
     <div className="ct-decision-coverage" role="group" aria-label="결정 조회 범위">
       <details>
         <summary>결정 범위${controls.pending ? ' · 조회 중' : partial ? ' · 일부' : ''}</summary>
         ${!controls.pending && html`<div>
         <dl>
-          <dt>응답 대기</dt><dd>${count(counts.waiting)} · 기간 제한 없음</dd>
+          <dt>응답 대기</dt><dd>${waitingIncomplete ? '조회 불완전' : count(counts.waiting) + ' · 기간 제한 없음'}</dd>
           ${counts.queued > 0 && html`<dt>판정 대기·진행</dt><dd>${count(counts.queued)}</dd>`}
           <dt>답변·철회</dt><dd>${asks.page?.issue ? '조회 불완전' : count(counts.questions) + ' · ' + questionScope}</dd>
           <dt>도구 결정</dt><dd>${history.page?.issue ? '조회 불완전' : count(counts.tools) + (history.page?.next ? ' · 이전 기록 있음' : '')}</dd>
           <dt>${scope?.scope === 'reject' ? 'Gate 거절' : 'Gate 결정'}</dt>
           <dd>${!scope || gate.page?.issue ? '조회 불완전' : count(counts.gate) + ' · 최근 ' + period + (scope.partial ? ' 중 일부' : '')}</dd>
         </dl>
-        <p>현재 필터에 맞는 기록을 묶기 전에 셉니다. 질문 이력은 답변하거나 철회한 시각 기준입니다.</p>
+        <p>각 목록을 조회한 시점 기준으로 현재 필터에 맞는 기록을 묶기 전에 셉니다. 질문 이력에는 답변하거나 철회한 시각을 씁니다.</p>
         </div>`}
       </details>
-      ${canFindQuestions && (older > 0 || includeEarlier) && html`
-        ${!includeEarlier && html`<span>질문 이력 · ${questionScope}</span>`}
-        <button type="button" aria-pressed=${includeEarlier} disabled=${asks.pending}
-          onClick=${onHistory}>${includeEarlier ? '질문 이력 ' + recent + '으로' : narrowed ? '과거 질문도 검색' : '과거 질문 ' + count(older) + ' 더 보기'}</button>`}
+      ${canFindQuestions && showHistory && html`
+        <span>질문 이력 · ${questionScope}</span>
+        ${!taskLinked && html`<button type="button" aria-pressed=${includeEarlier} aria-disabled=${asks.pending}
+          onClick=${() => { if (!asks.pending) onHistory() }}>${changingHistory ? '질문 이력 조회 중…'
+            : includeEarlier ? '질문 이력 ' + recent + '으로' : narrowed ? '과거 질문도 검색' : '과거 질문 ' + count(older) + ' 더 보기'}</button>`}`}
       ${(!filters.outcome || filters.outcome === 'rejected') && html`
         <button type="button" aria-pressed=${filters.outcome === 'rejected'} onClick=${onReject}>거절만 보기</button>`}
     </div>`

@@ -145,7 +145,7 @@ final class CaptureRoute {
         self.source = source; self.format = format
         if let output {
             let playback = try AlsaPlayback(output.uid, channels: output.outputs, period: Self.monitorPeriod)
-            let monitor = MonitorNode(format, block: source.period, outputRate: playback.rate, outputBlock: playback.period)
+            let monitor = MonitorNode(format, outputRate: playback.rate)
             engine.outputNode.playback = playback
             engine.attach(monitor)
             try connect(engine, monitor, to: engine.mainMixerNode, format: format)
@@ -187,7 +187,7 @@ final class CaptureRoute {
         let record = record, monitor = monitor
         try source.start(receive: { block, host in
             record?(block, host)
-            if let monitor, let samples = block.floatChannelData { monitor.append(samples, frames: Int(block.frameLength)) }
+            if let monitor, let samples = block.floatChannelData { monitor.append(samples, frames: Int(block.frameLength), host: host) }
         }, failed: lost)
         if output != nil { try engine.start() }
     }

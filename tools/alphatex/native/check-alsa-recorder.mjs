@@ -84,7 +84,7 @@ try {
   })
 
   // The cards run 0.2 % apart; a queue between them that is not kept in step
-  // runs dry or over within a second or two. What is played on device 0 of a
+  // runs dry or over within a few seconds. What is played on device 0 of a
   // card has its rate in the control of device 1.
   const shift = 0.002
   const shifted = spawnSync('amixer', ['-c', 'Second', 'cset', 'iface=PCM,name=PCM Rate Shift 100000,device=1', String(100_000 * (1 + shift))], { encoding: 'utf8' })
@@ -94,13 +94,13 @@ try {
     const heard = await record(async () => {
       const monitor = native('monitor', '--input', captureEnd('Loopback'), '--monitor-output', playbackEnd('Second'))
       await monitor.until(has(monitor, 'monitoring'), 'monitoring')
-      await delay(5000)
+      await delay(8000)
       monitor.child.stdin.write('stop\n')
       assert.equal(await monitor.ended, 0, monitor.text())
       return monitor.json().find(event => event.kind === 'monitoring').monitoring
     }, 'Second')
     const [start, end] = sounds(heard.left.map(sample => Math.abs(sample) < 1e-6 ? 0 : sample)).reduce(([from], part) => [Math.min(from, part[0]), part[1]], [Infinity, 0])
-    assert.ok(end - start > 4 * rate, `heard ${(end - start) / rate} s`)
+    assert.ok(end - start > 7 * rate, `heard ${(end - start) / rate} s`)
     // A gap or a jump is a step that a tone of this pitch cannot make.
     const greatest = 1.05 * Math.PI * hertz / rate
     const steps = []
@@ -108,9 +108,10 @@ try {
     let run = 0, silent = 0
     for (let at = start + rate / 10; at < end - rate / 10; at++) { run = heard.left[at] === 0 ? run + 1 : 0; silent = Math.max(silent, run) }
     assert.deepEqual([steps, silent < 8], [[], true], `${steps.length} jumps, ${silent} silent samples`)
-    // The tone in frames of the second card shows that the cards did drift.
+    // The tone in frames of the second card shows that the cards did drift,
+    // once the monitor follows them.
     const rises = []
-    for (let at = start + rate; at < end - rate / 10; at++) {
+    for (let at = start + 3 * rate; at < end - rate / 10; at++) {
       const [before, after] = [heard.left[at - 1], heard.left[at]]
       if (before < 0 && after >= 0) rises.push(at - after / (after - before))
     }

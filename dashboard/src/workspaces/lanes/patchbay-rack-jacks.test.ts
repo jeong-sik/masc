@@ -43,6 +43,14 @@ describe('plugging cables on the rack', () => {
     await click(jackEl(OUT_JACK)!)
     await click(jackEl(IN_JACK)!)
     const guide = rack.getByRole('region', { name: '한 가닥 잇기' })
+    const wire = chassisEl().querySelector<SVGElement>('[data-pb-wire]')!
+    const opener = within(guide).getByRole('button', { name: '조건과 미리보기 열기' })
+    await act(async () => {
+      opener.focus()
+      fireEvent.keyDown(opener, { key: 'Escape' })
+    })
+    await waitFor(() => expect(document.activeElement).toBe(wire))
+    await act(async () => { fireEvent.keyDown(wire, { key: 'Enter' }) })
     await click(within(guide).getByRole('button', { name: '조건과 미리보기 열기' }))
     const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
     expect(document.activeElement).toBe(inspector)

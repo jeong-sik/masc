@@ -89,7 +89,9 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
   if (!line.turnHistory || !line.keeperName || line.outcome !== 'DELIVERED') return err(malformed)
   const { runningSince, runningRef, boundary, attempts } = line.turnHistory
   if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
-  if ((runningSince === null) !== (runningRef === null)) return err(malformed)
+  if (runningSince === undefined || runningRef === undefined || (runningSince === null) !== (runningRef === null)) {
+    return err(malformed)
+  }
   const running = runningSince === null || runningRef === null ? null : { ref: runningRef, start: runningSince }
   if (running && (!running.ref?.trim() || !validTurnTime(running.start) || line.inQueue !== true)) return err(malformed)
   const seen = new Set(running ? [running.ref] : [])

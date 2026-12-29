@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<4858232fd87ff596825a1f021956adaa>>
- * @relayHash d7aed5eebcdcf942dc94fe57987a5d42
+ * @generated SignedSource<<1303dc54e24b00363eacf27b27977094>>
+ * @relayHash 6aea0501e6476d5f9e7dd0587faacb38
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0
+// @relayRequestID 2c1d03374037ae1b3916692e09a89ac5518e9d8b6231ca68dda25815adffd344
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
@@ -44,6 +44,7 @@ export type PatchbayCablePassagesQuery$data = {
           readonly turnRef: string;
         }>;
         readonly boundary: PatchbayCableTurnBoundary;
+        readonly runningRef: string | null | undefined;
         readonly runningSince: number | null | undefined;
       } | null | undefined;
       readonly undelivered: PatchbayUndeliveredReason | null | undefined;
@@ -255,6 +256,13 @@ v7 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
+                    "name": "runningRef",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
                     "name": "boundary",
                     "storageKey": null
                   },
@@ -390,16 +398,16 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "d7aed5eebcdcf942dc94fe57987a5d42",
-    "id": "af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0",
+    "cacheID": "6aea0501e6476d5f9e7dd0587faacb38",
+    "id": "2c1d03374037ae1b3916692e09a89ac5518e9d8b6231ca68dda25815adffd344",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          boundary\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          runningRef\n          boundary\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "8d9353c177c907b4e39a7886d70b2ab8";
+(node as any).hash = "765f3da02b53340676ed92b120acb9fd";
 
 export default node;

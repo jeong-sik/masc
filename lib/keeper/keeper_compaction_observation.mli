@@ -2,8 +2,8 @@
     outcome. File contents, execution receipts and other effect evidence remain
     in the archived turn. Tool names on results require occurrence correlation.
 
-    For a correlated batch, a failed call keeps its named result. A newly
-    accepted delegation keeps only the reference needed to check it after
+    For a correlated batch, a failed call keeps its named result. A delegation
+    receipt keeps only the reference needed to check the operation after
     resuming. All other successes stay in the archive. An unanswered request
     stays a request. Ambiguous history keeps every request and result without
     attributing any result to a handler. *)
@@ -14,7 +14,7 @@ type t =
       ; name : string option
       ; outcome : Llm_provider.Types.tool_result_outcome
       }
-  | Delegation_submitted of { call_id : string; target : string; operation_id : string }
+  | Delegation_reference of { call_id : string; target : string; operation_id : string }
   | Assistant_said of string
 [@@deriving yojson]
 

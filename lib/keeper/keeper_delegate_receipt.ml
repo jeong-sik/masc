@@ -1,6 +1,9 @@
+type admission = New | Existing
+
 type t =
   { target : string
   ; operation_id : string
+  ; admission : admission
   }
 
 let object_fields = function
@@ -12,7 +15,7 @@ let object_fields = function
   | _ -> None
 ;;
 
-let submitted ~input ~output =
+let of_result ~input ~output =
   let open Option.Syntax in
   let* fields =
     match Yojson.Safe.from_string output with
@@ -20,11 +23,12 @@ let submitted ~input ~output =
     | exception Yojson.Json_error _ -> None
   in
   let field name = List.assoc_opt name fields in
-  let* operation_id =
+  let* admission, operation_id =
     match field "existing", field "state", field "queued_count", field "operation_id" with
-    | Some (`Bool false), Some (`String state), Some (`Int n), Some (`String id)
+    | Some (`Bool existing), Some (`String state), Some (`Int n), Some (`String id)
       when n >= 0 && Result.is_ok (Keeper_chat_operation.State_name.of_label state) ->
-      Keeper_chat_operation.Operation_id.of_string id |> Result.to_option
+      let* id = Keeper_chat_operation.Operation_id.of_string id |> Result.to_option in
+      Some ((if existing then Existing else New), id)
     | _ -> None
   in
   let* request =
@@ -42,5 +46,6 @@ let submitted ~input ~output =
   Some
     { target = Keeper_id.Keeper_name.to_string target
     ; operation_id = Keeper_chat_operation.Operation_id.to_string operation_id
+    ; admission
     }
 ;;

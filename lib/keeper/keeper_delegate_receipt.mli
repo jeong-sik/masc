@@ -1,12 +1,15 @@
-(** A newly accepted delegation. The pair identifies the operation for a
-    status lookup. Neither completion nor the current state follows from it. *)
+(** The collaboration view counts only [New] as a dispatch. Both outcomes
+    identify an operation the sender can look up after resuming. *)
+type admission = New | Existing
+
 type t = private
   { target : string
   ; operation_id : string
+  ; admission : admission
   }
 
 (** Call only for a correlated, successful [masc_keeper_delegate] result.
-    [None] means there is no unambiguous new submission. A receipt can name
+    [None] means there is no unambiguous acceptance. A receipt can name
     the target even when the ledger omitted a large input. When present,
     the target in the request and the one in the receipt must agree. *)
-val submitted : input:Yojson.Safe.t option -> output:string -> t option
+val of_result : input:Yojson.Safe.t option -> output:string -> t option

@@ -1370,9 +1370,12 @@ failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
 failure and not its cause. Submit the work with `masc_keeper_delegate`.
 Use the original `target` and `operation_id` with `masc_keeper_delegate_status`
 to confirm the result. A new delegation can still be waiting when its tool
-call succeeds. When history is compacted, the sender keeps those two lookup
-values alongside the call ID for a matched acceptance. The delegated text
-stays in the archive. Older entries can roll out of the summary, so check
+call succeeds. When the history contains a structured tool call and its
+matching result, the compacted summary keeps both lookup values alongside
+the call ID. This includes a retry that returned the original receipt.
+The collaboration view counts only the first submission. A text-only
+history supplies no such reference. The delegated text stays in the
+archive. Older entries can roll out of the summary, so check
 the work record before repeating a request whose receipt is missing.
 
 ## Follow an input through a turn

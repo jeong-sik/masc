@@ -687,7 +687,7 @@ let test_delegation_lookup_after_restart () =
     ; message Tool
         [ result "same" (receipt "kmsg-lookup")
         ; result "mismatch" (receipt ~extra:[ "target_keeper", `String "critic" ] "kmsg-other")
-        ; result "repeat" (receipt ~existing:true "kmsg-edit")
+        ; result "repeat" (receipt ~existing:true "kmsg-resumed")
         ; result "ambiguous" (receipt ~extra:[ "operation_id", `String "second" ] "first")
         ; result "partial" {|{"operation_id":"kmsg-incomplete"|}
         ]
@@ -696,19 +696,21 @@ let test_delegation_lookup_after_restart () =
   let prefix = Array.length (A.atoms_of_messages history) in
   let _ = committed (compact ~keepers_dir ~keeper_id ~prefix history) in
   let anchor = ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) |> Option.get in
-  check bool "only new, correlated acceptances and the actual failure survived" true
+  check bool "fresh and resumed receipts survive alongside the actual failure" true
     (List.map fst anchor.observations
-     = [ O.Delegation_submitted
+     = [ O.Delegation_reference
            { call_id = "check"; target = "critic"; operation_id = "kmsg-critique" }
-       ; O.Delegation_submitted
+       ; O.Delegation_reference
            { call_id = "same"; target = "editor"; operation_id = "kmsg-edit" }
        ; O.Tool_result_recorded
            { call_id = "denied"; name = Some "masc_keeper_delegate"; outcome = failure }
+       ; O.Delegation_reference
+           { call_id = "repeat"; target = "editor"; operation_id = "kmsg-resumed" }
        ]);
   let resumed = text_of_content (C.anchor_to_message anchor).content in
   List.iter
     (fun needle -> check bool ("resumed model receives " ^ needle) true (contains ~needle resumed))
-    [ "critic"; "kmsg-critique"; "editor"; "kmsg-edit" ];
+    [ "critic"; "kmsg-critique"; "editor"; "kmsg-edit"; "kmsg-resumed" ];
   check bool "the delegated body stays in the archive" false
     (contains ~needle:"private-work-body" resumed);
   let orphan = O.of_messages [ message Tool [ result "same" (receipt "kmsg-unmatched") ] ] in
@@ -770,7 +772,7 @@ let test_transcript_evidence_survives_restart () =
     List.filter_map
       (function
         | O.Tool_result_recorded { name; outcome; call_id = "reused" } -> Some (name, outcome)
-        | O.Tool_requested _ | Tool_result_recorded _ | Delegation_submitted _ | Assistant_said _ ->
+        | O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _ ->
           None)
       entries
   in
@@ -783,7 +785,7 @@ let test_transcript_evidence_survives_restart () =
     (List.filter_map
        (function
          | O.Tool_requested { name; call_id = _ } -> Some name
-         | Tool_result_recorded _ | Delegation_submitted _ | Assistant_said _ -> None)
+         | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _ -> None)
        entries
      = [ "pending" ]);
   check bool "assistant claim remains attributed prose" true
@@ -799,7 +801,7 @@ let test_transcript_evidence_survives_restart () =
     List.find_map
       (function
         | O.Tool_result_recorded { name = Some "write"; _ }, name -> Some name
-        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_submitted _ | Assistant_said _), _ ->
+        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _), _ ->
           None)
       anchor.observations
     |> Option.get
@@ -827,13 +829,13 @@ let test_transcript_evidence_survives_restart () =
     (List.exists
        (function
          | O.Tool_result_recorded _, _ -> true
-         | (Tool_requested _ | Delegation_submitted _ | Assistant_said _), _ -> false)
+         | (Tool_requested _ | Delegation_reference _ | Assistant_said _), _ -> false)
        bounded.observations
      && not
           (List.exists
              (function
                | O.Assistant_said s, _ -> String.length s = 8192
-               | (Tool_requested _ | Tool_result_recorded _ | Delegation_submitted _), _ -> false)
+               | (Tool_requested _ | Tool_result_recorded _ | Delegation_reference _), _ -> false)
              bounded.observations));
   let reload () = ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) |> Option.get in
   check bool "typed outcomes survive restart" true ((reload ()).observations = anchor.observations);
@@ -864,7 +866,7 @@ let test_transcript_evidence_survives_restart () =
     List.find_map
       (function
         | O.Tool_result_recorded { name = Some "follow-up"; _ }, name -> Some name
-        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_submitted _ | Assistant_said _), _ ->
+        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _), _ ->
           None)
       next.observations
     |> Option.get

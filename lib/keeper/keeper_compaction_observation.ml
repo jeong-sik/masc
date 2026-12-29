@@ -20,7 +20,7 @@ type t =
       ; name : string option
       ; outcome : Outcome.t
       }
-  | Delegation_submitted of { call_id : string; target : string; operation_id : string }
+  | Delegation_reference of { call_id : string; target : string; operation_id : string }
   | Assistant_said of string
 [@@deriving yojson]
 
@@ -79,14 +79,18 @@ let of_messages messages =
           | ToolResult { tool_use_id; content; outcome = Tool_succeeded; _ }, Some _ ->
             let open Option.Syntax in
             let* input = Hashtbl.find_opt delegates (batch, tool_use_id) in
-            let* receipt = Keeper_delegate_receipt.submitted ~input:(Some input) ~output:content in
+            let* receipt = Keeper_delegate_receipt.of_result ~input:(Some input) ~output:content in
             Some
-              (Delegation_submitted
+              (Delegation_reference
                  { call_id = tool_use_id
                  ; target = receipt.target
                  ; operation_id = receipt.operation_id
                  })
-          | item -> of_block (P.original_message msg).role item)
+          | ((ToolUse _ | Text _ | ToolReference _ | Thinking _ | RedactedThinking _
+             | ReasoningDetails _ | Image _ | Audio _ | Document _), _
+            | ToolResult { outcome = Tool_failed _; _ }, _
+            | ToolResult { outcome = Tool_succeeded; _ }, None) as item ->
+            of_block (P.original_message msg).role item)
         (P.content msg)
     in
     List.concat_map observed batched
@@ -103,8 +107,8 @@ let redact f = function
   | Tool_requested { call_id; name } -> Tool_requested { call_id = f call_id; name = f name }
   | Tool_result_recorded { call_id; name; outcome } ->
     Tool_result_recorded { call_id = f call_id; name = Option.map f name; outcome }
-  | Delegation_submitted { call_id; target; operation_id } ->
-    Delegation_submitted { call_id = f call_id; target = f target; operation_id = f operation_id }
+  | Delegation_reference { call_id; target; operation_id } ->
+    Delegation_reference { call_id = f call_id; target = f target; operation_id = f operation_id }
   | Assistant_said text -> Assistant_said (f text)
 ;;
 
@@ -114,9 +118,9 @@ let render observation =
   match observation with
   | Tool_requested { call_id; name } ->
     Printf.sprintf "tool requested %s (call %s)" (quote name) (quote call_id)
-  | Delegation_submitted { call_id; target; operation_id } ->
+  | Delegation_reference { call_id; target; operation_id } ->
     Printf.sprintf
-      "delegation submitted (call %s) target=%s operation_id=%s. Check %s before resubmitting."
+      "delegation receipt (call %s) target=%s operation_id=%s. Check %s before resubmitting."
       (quote call_id)
       (quote target)
       (quote operation_id)

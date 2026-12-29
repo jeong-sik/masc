@@ -44,8 +44,10 @@ let dispatched row =
       | Some (`String _) -> None
       | other -> other
     in
-    let* receipt = Keeper_delegate_receipt.submitted ~input ~output in
-    Some (receipt.target, receipt.operation_id)
+    let* receipt = Keeper_delegate_receipt.of_result ~input ~output in
+    (match receipt.admission with
+     | New -> Some (receipt.target, receipt.operation_id)
+     | Existing -> None)
 ;;
 
 let readable reads_keeper name =

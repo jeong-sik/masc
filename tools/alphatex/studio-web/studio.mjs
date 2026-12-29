@@ -1385,12 +1385,14 @@ export function mountStudio(host, bridge) {
       }
       return items
     }
+    const tracks = all()
+    panel.setTrackCount(tracks.length)
     arrangement.draw({
       range,
       bars: song.bars,
       meters: timing.meters,
       ppq: song.ppq,
-      tracks: all(),
+      tracks,
       selected: selectedTrack,
       solo: soloed(),
       mute,

@@ -194,6 +194,6 @@ export async function checkInteraction(page, app, directory, fonts, revised,mode
   await geometry('added')
   const positionResult=await rows.evaluate(node=>({top:node.scrollTop,height:node.clientHeight,total:node.scrollHeight,missing:node.scrollHeight-node.scrollTop-node.clientHeight}))
   console.info('RESIZE_LAST '+ JSON.stringify({mode,revised,tall,...positionResult}))
-  const end=await rows.evaluate(node=>{const last=node.querySelector('.ms-track-row:last-child').getBoundingClientRect();const box=node.getBoundingClientRect();return {last:last.bottom,list:box.bottom,window:innerHeight,visible:last.bottom<=box.bottom+1}})
+  const end=await rows.evaluate(node=>{const last=[...node.querySelectorAll('.ms-track-row')].at(-1).getBoundingClientRect();const box=node.getBoundingClientRect();return {last:last.bottom,list:box.bottom,window:innerHeight,visible:last.bottom<=box.bottom+1}})
   console.info('RESIZE_END '+JSON.stringify({mode,revised,...end}))
 }

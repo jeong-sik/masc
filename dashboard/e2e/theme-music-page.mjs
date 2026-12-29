@@ -54,9 +54,13 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
+  const incidents=[]
   for (const mode of ['roll','source','score']) for (const revised of [false,true]) {
+    try {
     await studioSession(parent, {...options, revised}, (page,app,dir,fonts,isRevised)=>checkInteraction(page,app,dir,fonts,isRevised,mode))
+    }catch(error){console.info('RESIZE_FAILURE '+JSON.stringify({mode,revised,problem:error.message.slice(0,250)}));incidents.push(error.message)}
   }
+  assert.deepEqual(incidents,[])
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory, revised }, exercise) {

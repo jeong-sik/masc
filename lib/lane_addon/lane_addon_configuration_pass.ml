@@ -519,10 +519,14 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   (* A bounded page walk with no deliveries resumes once per maintenance
      pass. Continuing its tail is not a new request to revisit the head. *)
   List.iter (fun (e : Lane_addon_instance.entry) ->
-    match e.host_listing, e.host_progress with
-    | Continue_after _, (Quiet | Finishing false) when e.running && not e.stopping ->
-        Lane_addon_instance.host_event e Lane_host_progress_laws.Request
-    | From_start, _ | Continue_after _, _ -> ()) (Lane_addon_instance.entries m);
+    if e.running && not e.stopping then
+      match e.host_listing with
+      | From_start -> ()
+      | Continue_after _ ->
+          match e.host_progress with
+          | Quiet | Finishing false -> Lane_addon_instance.host_event e Lane_host_progress_laws.Request
+          | Requested | Walking _ | Batching _ | Finishing true | Retired -> ())
+    (Lane_addon_instance.entries m);
   List.iter (fun package_id -> Lane_addon_instance.publish_owner_event ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~package_id Lane_addon_instance.Configuration_observed) changed;
   Ok (Lane_addon_instance_record.notify_change m))
 

@@ -151,6 +151,8 @@ let resolve ~retention ~token ~describe ~download ~store ~created_by (files : Pa
       match describe ~token ~file_id with
       | Ok (answer : Slack_file_object.t) when not (String.equal answer.if_id file_id) ->
         Error (Details_unavailable "files.info returned a different file")
+      | Ok answer when not (Slack_file_object.access_permits_read answer) ->
+        Error (Details_unavailable "files.info did not confirm visibility")
       | (Ok _ | Error _) as answer -> answer
     in
     let collect_file budget ~url ~preview_url (file : Payload.slack_file) =
@@ -297,6 +299,7 @@ let download_files ~base_path ~clock ~token ~authorize ~created_by ~retention fi
 
 type inspection =
   { uploader : Outside_text_writer.identity
+  ; metadata : Yojson.Safe.t
   ; read : authorize_writer:(unit -> bool) -> (Keeper_chat_store.attachment, failure) result
   }
 
@@ -347,7 +350,11 @@ let inspect ~base_path ~keeper_name ~token ~file_writer ~describe ~download (lis
       | Web_domain _ | Addon_output _ | Workspace | Unknown_writer ->
         Error (Token_unavailable "unverified Slack upload")
     in
-    Ok { uploader; read }
+    let metadata =
+      if Slack_file_object.access_permits_read details
+      then Slack_file_object.display_json ~fallback:listed details
+      else Slack_file_object.display_json listed in
+    Ok { uploader; metadata; read }
 ;;
 
 let inspect_file ~base_path ~clock ~keeper_name ~token ~authorize ~file_writer listed =

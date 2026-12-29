@@ -2,6 +2,7 @@ type access =
   | Visible
   | Check_file_info
   | Unknown_access of string
+  | Malformed_access
 
 type creator =
   | User of { user_id : string; team_id : string option }
@@ -24,6 +25,41 @@ let access_of_string = function
   | "visible" -> Visible
   | "check_file_info" -> Check_file_info
   | other -> Unknown_access other
+;;
+
+let access item =
+  (* A broken optional value cannot erase the handle we need for
+     files.info. Distinguish an omitted value from an ambiguous one. *)
+  match item with
+  | `Assoc fields when not (List.mem_assoc "file_access" fields) -> None
+  | _ ->
+    Some (match Connector_choice.Wire.string "file_access" item with
+      | Some field -> access_of_string field
+      | None -> Malformed_access)
+;;
+
+let access_permits_read file =
+  match file.if_access with
+  | None | Some Visible -> true
+  | Some (Check_file_info | Unknown_access _ | Malformed_access) -> false
+;;
+
+let display_json ?fallback file : Yojson.Safe.t =
+  let value get =
+    match get file with
+    | Some _ as current -> current
+    | None -> Option.bind fallback get
+  in
+  let text key get =
+    match value get with None -> [] | Some field -> [key, `String field]
+  in
+  `Assoc
+    ([ "id", `String file.if_id ]
+     @ text "name" (fun f -> f.if_name)
+     @ text "mimetype" (fun f -> f.if_mimetype)
+     @ match value (fun f -> f.if_size) with
+       | Some bytes -> [ "size", `Int bytes ]
+       | None -> [])
 ;;
 
 let string_field key item =
@@ -63,7 +99,6 @@ let creator item =
 let decode item =
   let open Option.Syntax in
   let* if_id = Connector_choice.Wire.string "id" item in
-  let* access = Connector_choice.Wire.optional "file_access" item in
   if not (valid_id if_id) then None
   else Some
        { if_id
@@ -75,7 +110,7 @@ let decode item =
             | Some (`Int bytes) when bytes >= 0 -> Some bytes
             | Some _ | None -> None)
        ; if_permalink = string_field "permalink" item
-       ; if_access = Option.map access_of_string access
+       ; if_access = access item
        ; if_url_private = non_blank_string_field "url_private" item
        ; if_url_private_download = non_blank_string_field "url_private_download" item
        ; if_preview_url =

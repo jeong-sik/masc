@@ -8,6 +8,7 @@ type access =
   | Visible
   | Check_file_info  (** Slack Connect: metadata needs a separate files.info call. *)
   | Unknown_access of string
+  | Malformed_access
 
 type creator =
   | User of { user_id : string; team_id : string option }
@@ -34,6 +35,14 @@ type t =
           [thumb_360]). Slack does not document its image format; whoever
           reads it judges the bytes. *)
   }
+
+val access_permits_read : t -> bool
+(** Use only on current [files.info] details, never to authorize an event URL.
+    A malformed or unknown value leaves access unverified. *)
+
+val display_json : ?fallback:t -> t -> Yojson.Safe.t
+(** Only ID, name, type and size. The original listing for this same file
+    can supply missing fields after a successful refresh. *)
 
 val valid_id : string -> bool
 (** An opaque file identifier, never a path, address or Slack markup. *)

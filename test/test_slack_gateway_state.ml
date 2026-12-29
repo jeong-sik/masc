@@ -893,6 +893,19 @@ let test_decode_unknown_file_access_is_carried () =
       (f.S.if_access = Some (S.Unknown_access "some_future_value"))
   | other -> failf "expected one file, got %d" (List.length other)
 
+let test_malformed_file_access_keeps_the_listing () =
+  List.iter (fun fields ->
+    let item = `Assoc (["id", `String "F7"; "name", `String "notes.md"] @ fields) in
+    match files_of [item] with
+    | [file] ->
+      Alcotest.(check string) "keep the handle for files.info" "F7" file.S.if_id;
+      Alcotest.(check (option string)) "preserve the name" (Some "notes.md") file.S.if_name;
+      Alcotest.(check bool) "visibility remains unconfirmed" false
+        (Slack_file_object.access_permits_read file)
+    | _ -> fail "the file disappeared from the event")
+    [ ["file_access", `String ""]; ["file_access", `Null]; ["file_access", `Int 1]
+    ; ["file_access", `String "visible"; "file_access", `String "visible"] ]
+
 let test_message_with_no_files_decodes_empty () =
   match
     S.parse_envelope ~bot_user_id:None
@@ -2352,6 +2365,8 @@ let () =
             test_decode_file_with_only_an_id
         ; test_case "decode file without an id is dropped" `Quick
             test_decode_file_without_an_id_is_dropped
+        ; test_case "a malformed access flag keeps the file without confirming access" `Quick
+            test_malformed_file_access_keeps_the_listing
         ; test_case "decode unknown file_access is carried" `Quick
             test_decode_unknown_file_access_is_carried
         ; test_case "Slack blocks reach history without action payloads" `Quick

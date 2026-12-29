@@ -66,6 +66,7 @@ type inspection_error =
 
 type inspection = private
   { uploader : Outside_text_writer.identity
+  ; metadata : Yojson.Safe.t
   ; read : authorize_writer:(unit -> bool) -> (Keeper_chat_store.attachment, failure) result
   }
 

@@ -100,7 +100,7 @@ let with_slack_file_details ~inspect ~respond =
     let code, detail = slack_failure failure in
     Call.discord_tool_error ~code detail
   | Ok (inspected : Slack.inspection) ->
-    respond inspected.uploader (fun ~authorize_writer ->
+    respond ~metadata:inspected.metadata inspected.uploader (fun ~authorize_writer ->
       inspected.read ~authorize_writer |> Result.map_error slack_failure)
 ;;
 
@@ -143,12 +143,12 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
          | Ok (message, listed_file) ->
            let sender, file_writer = Keeper_surface_slack_read.file_writers ~base_dir:base_path
                ~token ~authorize message in
-           let reply identity download =
-             respond ~source:(Slack {sender}) ~bound:authorize ~identity
-               ~metadata:(Thread.file_json listed_file) ~download
+           let reply ~metadata identity download =
+             respond ~source:(Slack {sender}) ~bound:authorize ~identity ~metadata ~download
            in
            if not (authorize ()) || standing sender () <> Writer.Principal then
-             reply Outside_text_laws.Unknown_writer (fun ~authorize_writer:_ ->
+             reply ~metadata:(Thread.file_json listed_file) Outside_text_laws.Unknown_writer
+               (fun ~authorize_writer:_ ->
                Error (Tool_args.Permission_denied, "The Slack uploader could not be verified"))
            else
              with_slack_file_details ~respond:reply ~inspect:(fun () ->

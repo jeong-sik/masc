@@ -573,7 +573,7 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
           fail "metadata should not download") listed_file
     in
     Masc.Keeper_surface_file_read.with_slack_file_details ~inspect
-      ~respond:(fun identity download ->
+      ~respond:(fun ~metadata identity download ->
         let standing () =
           match identity with
           | L.Unknown_writer -> Masc.Outside_text_writer.Standing L.Unknown
@@ -583,7 +583,7 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
           ~observe:(fun _ -> fail "metadata should not start a reader")
           ~resolve:(fun ~kind:_ ~media_type:_ -> fail "metadata should not resolve a reader")
           ~standing ~bound:(fun () -> true) ~identity ~coordinates:[]
-          ~metadata:(TR.file_json listed_file) ~download)
+          ~metadata ~download)
   in
   let output (result : Masc.Keeper_tool_execution.t) =
     Yojson.Safe.from_string result.raw_output
@@ -596,7 +596,16 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
   check string "rate limiting stays actionable" "rate_limited"
     (to_string_j (member "error_code" (output limited)));
   let check_metadata label detail expected =
-    let result = run (Ok detail) in
+    let current = { detail with Slack_file_object.if_name = Some "report.csv";
+        if_mimetype = Some "text/csv"; if_size = Some 521;
+        if_url_private = Some "hidden-original"; if_preview_url = Some "hidden-preview" } in
+    let result = run (Ok current) in
+    let file = member "file" (output result) in
+    check string "name from the current file" "report.csv" (to_string_j (member "name" file));
+    check string "MIME from the current file" "text/csv" (to_string_j (member "mimetype" file));
+    check int "size comes from details" 521 (to_int (member "size" file));
+    check bool "the private URL stays with the downloader" false
+      (contains result.raw_output "hidden-");
     check string label "metadata_only"
       (to_string_j (member "status" (member "reading" (output result))));
     check bool "successful lookup records the resolved writer" true
@@ -725,7 +734,9 @@ let test_thread_result_lists_files_and_reactions () =
 let test_thread_sees_the_same_visible_uploads_as_an_event () =
   let page = thread_result_json ~body:
     {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","text":"",
-       "user":"U1","files":[{"id":"F1","name":"original.png","url_private":"private"}],
+       "user":"U1","files":[
+          {"id":"F1","name":"original.png","file_access":"","url_private":"private"},
+          {"id":"F5","name":"notes.md","file_access":false}],
        "blocks":[{"type":"image","alt_text":"diagram","slack_file":{"id":"F1"}},
           {"type":"section","accessory":{"type":"image","slack_file":{"id":"F2"}}},
           {"type":"carousel","elements":[{"type":"card",
@@ -734,7 +745,7 @@ let test_thread_sees_the_same_visible_uploads_as_an_event () =
        "attachments":[{"blocks":[{"type":"image","alt_text":"sample","slack_file":{"url":"private"}}]}]}]}|} in
   let line = List.hd (to_list (member "data" page)) in
   let files = to_list (member "files" line) in
-  check (list string) "one reference per visible file" ["F1"; "F2"; "F3"; "F4"]
+  check (list string) "keep IDs even when optional access is malformed" ["F1"; "F5"; "F2"; "F3"; "F4"]
     (List.map (fun f -> to_string_j (member "id" f)) files);
   check string "native metadata has priority" "original.png" (to_string_j (member "name" (List.hd files)));
   check bool "private image locations are absent" false (contains (Yojson.Safe.to_string line) "private")

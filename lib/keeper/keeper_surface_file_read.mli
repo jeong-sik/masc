@@ -2,7 +2,7 @@
 val with_slack_file_details :
   inspect:(unit -> (Keeper_slack_inbound_files.inspection,
                     Keeper_slack_inbound_files.inspection_error) result) ->
-  respond:(Outside_text_writer.identity ->
+  respond:(metadata:Yojson.Safe.t -> Outside_text_writer.identity ->
     (authorize_writer:(unit -> bool) ->
       (Keeper_chat_store.attachment, Tool_args.error_code * string) result) ->
     Keeper_tool_execution.t) ->

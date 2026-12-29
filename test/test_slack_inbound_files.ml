@@ -98,7 +98,7 @@ let test_inline_files_are_resolved_from_the_visible_message () =
   let envelope = Yojson.Safe.from_string
     {|{"type":"events_api","envelope_id":"E1","payload":{"type":"event_callback",
        "team_id":"T1","event":{"type":"app_mention","channel":"C1","user":"U1","ts":"1.000100",
-        "files":[{"id":"F1","name":"meeting.md","mimetype":"text/x-markdown"}],
+        "files":[{"id":"F1","name":"meeting.md","mimetype":"text/x-markdown","file_access":false}],
         "blocks":[
           {"type":"container","title":{"type":"plain_text","text":"Decisions"},
            "icon":{"type":"image","slack_file":{"id":"F2","url_private":"not-authority"}},
@@ -395,10 +395,14 @@ let test_files_info_must_name_the_requested_file () =
   with_store @@ fun store ->
   let requests, download = downloads [ url "OTHER", (tiny_png, Some "image/png") ] in
   let wrong = described ~mimetype:"image/png" ~url:(url "OTHER") ~preview:(url "OTHER") "OTHER" in
-  let _, describe = details [ "F1", wrong; "F2", wrong ] in
-  let loaded = resolve ~describe ~download store [ file "F1"; file ~mimetype:"image/heic" "F2" ] in
-  check (list pair) "refuse both mismatches on their original IDs"
-    [ "F1", "Details_unavailable"; "F2", "Details_unavailable" ] (failures loaded);
+  let _, describe = details
+      [ "F1", wrong; "F2", wrong
+      ; "F3", { wrong with if_id = "F3"; if_access = Some Malformed_access }
+      ; "F4", { wrong with if_id = "F4"; if_access = Some Check_file_info } ] in
+  let loaded = resolve ~describe ~download store
+      [ file "F1"; file ~mimetype:"image/heic" "F2"; file "F3"; file ~mimetype:"image/heic" "F4" ] in
+  check (list pair) "both ID and access must be confirmed before using a URL"
+    (List.map (fun id -> id, "Details_unavailable") ["F1"; "F2"; "F3"; "F4"]) (failures loaded);
   check int "no original or preview request" 0 (List.length !requests);
   check int "no other file enters the turn" 0 (List.length loaded.files)
 
@@ -612,6 +616,8 @@ let test_inspected_slack_upload_uses_one_current_file () =
     ; [user; user], L.Unknown_writer
     ; [user; "user_team", `String "T1"; "user_team", `String "T2"], L.Unknown_writer
     ; [user; "file_access", `String "check_file_info"], L.Unknown_writer
+    ; [user; "file_access", `String "visible"; "file_access", `String "visible"], L.Unknown_writer
+    ; [user; "file_access", `Bool false], L.Unknown_writer
     ; [], L.Unknown_writer ];
   check int "no unverified bytes reached the store" 1 (List.length !transfers)
 ;;

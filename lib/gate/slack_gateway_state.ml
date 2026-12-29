@@ -30,6 +30,7 @@ type file_access = Slack_file_object.access =
   | Visible
   | Check_file_info
   | Unknown_access of string
+  | Malformed_access
 
 type inbound_file = Slack_file_object.t =
   { if_id : string
@@ -550,7 +551,8 @@ let file_lines files =
            the event held and not whether the file is readable. *)
         | Some Check_file_info ->
           " \xc2\xb7 from Slack Connect, which first sends only a file's ID"
-        | Some Visible | Some (Unknown_access _) | None ->
+        | Some (Unknown_access _ | Malformed_access) -> ""
+        | Some Visible | None ->
           (match f.if_permalink with None -> "" | Some url -> " " ^ url)
       in
       Printf.sprintf "[file] %s%s%s%s" name size mime where)

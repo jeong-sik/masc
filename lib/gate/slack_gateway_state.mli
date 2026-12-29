@@ -40,6 +40,7 @@ type file_access = Slack_file_object.access =
   | Visible
   | Check_file_info
   | Unknown_access of string
+  | Malformed_access
 
 (** A file on an inbound message: {!Slack_file_object.t}. *)
 type inbound_file = Slack_file_object.t =

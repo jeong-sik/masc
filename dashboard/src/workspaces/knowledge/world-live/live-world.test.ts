@@ -20,6 +20,8 @@ import { RoutedScreen } from '../../../test-support/routed-screen'
 import { claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
 import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
 import { MemoryTab } from '../memory-tab'
+import { evidence } from './narration'
+import type { Place, RecordView, Scene } from './scene'
 
 function task(taskId: string, title: string, goalId: string | null) {
   return {
@@ -117,6 +119,26 @@ afterEach(() => {
   resourceCache.clearAll()
   resetRelayEnvironmentForTest()
   resetAuthStateForTests()
+})
+
+it('uses all 17 records when the front page trails do not overlap', () => {
+  const row = (place: Place, id: number, next?: string): RecordView => ({
+    place, key: `${place}-${id}`, title: `${place} ${id}`, line: '', at: null, href: '',
+    ...(next === undefined ? {} : { next }),
+  })
+  const district = (records: RecordView[]): Scene[Place] => ({ records, note: null, state: 'ready' })
+  const scene: Scene = {
+    turn: district([row('turn', 1, 'task-1'), row('turn', 2, 'task-2'), row('turn', 3, 'task-3')]),
+    task: district([row('task', 4, 'goal-4'), row('task', 1, 'goal-1'), row('task', 2, 'goal-2'), row('task', 3, 'goal-3')]),
+    goal: district([row('goal', 5), row('goal', 1), row('goal', 2), row('goal', 3), row('goal', 4)]),
+    memory: district([row('memory', 1), row('memory', 2), row('memory', 3)]),
+    board: district([row('board', 1)]),
+    candle: district([row('candle', 1)]),
+  }
+
+  const keys = evidence(scene, null).map(record => record.key)
+  expect(keys).toHaveLength(17)
+  expect(keys).toEqual(expect.arrayContaining(['task-4', 'goal-4', 'goal-5']))
 })
 
 it('opens from Memory and follows actual turn, Task and Goal ids without sending the transcript or calling on entry', async () => {

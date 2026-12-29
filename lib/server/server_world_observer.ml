@@ -66,8 +66,9 @@ let question body =
   let* rows = Fields.decode_list "evidence" excerpt rows in
   let count = List.length rows in
   (* The front page has at most three Keeper → Task → Goal paths, three
-     memory changes, and one leading Board post, Task, Goal and ledger. *)
-  if count = 0 || count > 16 || Option.exists (fun n -> n < 1 || n > count) focus
+     memory changes, a Board post, a leading Task and its Goal, a leading
+     Goal of its own, and a ledger entry. *)
+  if count = 0 || count > 17 || Option.exists (fun n -> n < 1 || n > count) focus
   then Error "the scene needs evidence and its focus must be in that evidence"
   else if String_util.utf8_length theme > 128
           || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words

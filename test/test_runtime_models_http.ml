@@ -349,6 +349,23 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
         check int "citations must include focus and exist exactly once" 503 status;
         check bool "no invented excerpt reaches the page" true (Json.member "text" error = `Null))
       [ [ 1 ]; [ 2; 3 ]; [ 2; 2 ]; [] ];
+    let front_page count =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "mode", `String "observe"; "theme", `String "사관"; "question", `Null; "focus", `Null
+           ; ( "evidence"
+             , `List (List.init count (fun i ->
+                 `Assoc [ "kind", `String "task"; "text", `String (Printf.sprintf "Task %d" (i + 1)) ])) )
+           ])
+    in
+    let before = List.length !calls in
+    check int "eighteen records exceed the scene limit" 400 (fst (ask (front_page 18)));
+    check int "an oversized scene does not call a model" before (List.length !calls);
+    sources := [ 17 ];
+    let status, answer = ask (front_page 17) in
+    check int "a full front page is accepted" 200 status;
+    check (list int) "the final record is citable" [ 17 ]
+      Json.(member "sources" answer |> to_list |> List.map to_int);
     check string "observation leaves the model order alone" saved (on_disk ()))
 ;;
 

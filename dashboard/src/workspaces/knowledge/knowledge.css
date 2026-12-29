@@ -665,8 +665,15 @@
   box-shadow: var(--shadow-1);
 }
 
-/* Sandboxed HTML Artifact Iframe */
+/* Sandboxed HTML Artifact Iframe. The first screen of a page is as tall as this
+   frame, so it takes the room that the header leaves. A pane with less room
+   than the least height scrolls. */
+.kn-detail-pad:has(> .kn-artifact-frame) {
+  flex: 1 0 auto;
+}
+
 .kn-artifact-frame {
+  flex: 1 0 auto;
   width: 100%;
   min-height: 460px;
   border: 1px solid var(--line-2);

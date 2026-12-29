@@ -180,6 +180,7 @@ type inline_modal_state = {
   addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
+  addon_check_failed_for : (string * string) option;
   note_prefill_id : int option;
   goal_standing : Wire_goal_confirmation.standing option;
   prompt_as_read : Wire_prompts.prompt_item option;
@@ -373,6 +374,7 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             submitting = true;
             submission_id = sub_id;
             skill_preview_id = None;
+            addon_check_failed_for = None;
             note_prefill_id = None;
             error = None;
           };

@@ -985,6 +985,7 @@ let inline_modal_for kind =
     Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;
     Model.skill_preview_id = None;
+    Model.addon_check_failed_for = None;
     Model.note_prefill_id = None;
     Model.goal_standing = None;
     Model.prompt_as_read = None;
@@ -1284,7 +1285,8 @@ let modal_update_active_field f modal =
         else fld)
       modal.Model.fields
   in
-  let next = { modal with fields; Model.skill_preview_id = None; Model.note_prefill_id = None; Model.error = None } in
+  let next = { modal with fields; Model.skill_preview_id = None; Model.note_prefill_id = None;
+                            Model.addon_check_failed_for = None; Model.error = None } in
   if Nav.equal_inline_action_kind modal.Model.kind Nav.Connector_form
      && connector_form_requested_scope modal <> connector_form_requested_scope next then
     { next with Model.fields = List.map

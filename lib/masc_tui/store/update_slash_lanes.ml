@@ -196,14 +196,23 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make ~ko:"추적 중인 요청을 찾지 못했습니다." ~en:"No such tracked request.") m, []
       else
-        let runtime = { m.runtime with addon_pending_actions = List.filter keep pending } in
+        let addon_action_visit = match m.runtime.addon_action_visit with
+          | Some (_, (Runtime_state.Report_checked_action { worker; request }
+                    | Check_action { worker; request })) ->
+              if String.equal worker instance_id && String.equal request request_id then None
+              else m.runtime.addon_action_visit
+          | Some (_, Repeat_action { previous; _ }) ->
+              if keep previous then m.runtime.addon_action_visit else None
+          | Some (_, Submit_action) | None -> m.runtime.addon_action_visit in
+        let runtime = { m.runtime with addon_pending_actions = List.filter keep pending; addon_action_visit } in
         Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make ~ko:"추적을 종료했습니다. 기존 작업은 취소되지 않으며 다시 실행하면 중복될 수 있습니다."
              ~en:"Stopped tracking. The action was not cancelled. Repeating it may duplicate the effect.")
           { m with runtime }, []
   | Slash.Addon_status { instance_id; request_id } ->
       let submission_id, m = Model.next_modal_submission_id m in
-      let m = { m with runtime = { m.runtime with addon_action_visit = Some (submission_id, Runtime_state.Check_action) } } in
+      let check = Runtime_state.Check_action { worker = instance_id; request = request_id } in
+      let m = { m with runtime = { m.runtime with addon_action_visit = Some (submission_id, check) } } in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:(Printf.sprintf "Add-on 액션 상태 조회 중: %s (%s)" instance_id request_id)

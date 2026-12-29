@@ -71,7 +71,8 @@ type skill_write = {
 }
 
 val action_refresh_id : int
-(** A read from the rack refresh. It cannot own a form or resume a submission. *)
+(** A read from the rack refresh. It may settle a failed lookup's notice,
+    but can never submit, resume or close an editor. *)
 
 type action_progress = Awaiting_receipt of int option | Acknowledged | Uncertain_result
 (** Only the original POST can rule out admission by returning a refusal.
@@ -86,7 +87,13 @@ type pending_action = {
 
 type action_intent =
   | Submit_action
-  | Check_action
+  | Check_action of { worker : string; request : string }
+      (** A manual status read has no continuation. A definitive receipt
+          for this tracked address may answer it before its own GET. *)
+  | Report_checked_action of { worker : string; request : string }
+      (** After a failed foreground read, the POST or a later receipt may
+          still report the result. Waiting for this address alone cannot
+          start a submission. A new action or status request supersedes it. *)
   | Repeat_action of {
       previous : pending_action;
       expected_incarnation : string;

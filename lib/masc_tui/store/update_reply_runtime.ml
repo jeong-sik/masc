@@ -114,14 +114,27 @@ let declaration ~now ~file_name result (m : Model.t) =
 
 let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =
-  let matches (item : Runtime_state.pending_action) =
-    String.equal item.worker instance_id && String.equal item.request request_id in
+  let address worker request =
+    String.equal worker instance_id && String.equal request request_id in
+  let matches (item : Runtime_state.pending_action) = address item.worker item.request in
+  let incident err model =
+    Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
+      ~context:(Say.make ~ko:"Add-on 작업 확인" ~en:"Add-on action receipt") err model in
   let background = Int.equal submission_id Runtime_state.action_refresh_id in
+  let ignore_read () =
+    (* A superseded foreground read can still report a failure in history
+       without replacing the receipt. Background reads only need to act on
+       changes to the session or workspace in the current epoch. *)
+    match result with
+    | Error err when not background -> incident err m
+    | Error ((Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) as err) ->
+        incident err m
+    | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) | Ok _ -> m, [] in
   let repeat = match m.runtime.addon_action_visit with
     | Some (visit, Runtime_state.Repeat_action { previous; _ }) when matches previous -> Some visit
-    | Some (_, (Submit_action | Check_action | Repeat_action _)) | None -> None in
+    | Some (_, (Submit_action | Check_action _ | Report_checked_action _ | Repeat_action _)) | None -> None in
   (* A foreground submission needs its own read to decide whether to post. *)
-  if background && Option.is_some repeat then m, [] else
+  if background && Option.is_some repeat then ignore_read () else
   let pending = List.find_opt matches m.runtime.addon_pending_actions in
   let result = Result.bind result (fun receipt ->
     match pending with
@@ -138,18 +151,53 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         operation = `Post && Int.equal first submission_id &&
         Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
     | Some { progress = (Awaiting_receipt None | Acknowledged | Uncertain_result); _ } | None -> false in
-  (* A repeat may be waiting for its own lookup when the first POST is
-     refused. Settle that visit now, before its obsolete lookup returns. *)
-  let owner = if refused then Option.value ~default:submission_id repeat else submission_id in
-  let own_form = match m.inline_modal with
-    | Some modal -> modal.submitting && Int.equal modal.submission_id owner
-    | None -> false in
+  (* The original POST and a repeat lookup can finish in either order.
+     Only a final answer can end a lookup still in flight. After a failed
+     lookup the old POST can correct the notice on its own unchanged draft. *)
+  let definitive, in_progress = match result with
+    | Ok { state = (Confirmed | Failed_before_effect); _ } -> true, false
+    | Ok { state = (Queued | Running); _ } -> false, true
+    | Ok { state = Outcome_unknown; _ } -> false, false
+    | Error _ -> refused, false in
+  let owner =
+    if operation = `Post && definitive && Option.is_some pending
+    then Option.value ~default:submission_id repeat else submission_id in
   let intent = match m.runtime.addon_action_visit with
-    | Some (number, intent) when Int.equal number owner -> Some intent
-    | Some _ | None -> None in
+    | Some (_, (Runtime_state.Report_checked_action { worker; request } as notice)) ->
+        if Option.is_some pending && (refused || Result.is_ok result)
+           && (operation = `Post || not in_progress) && address worker request
+        then Some notice else None
+    | Some (number, (Check_action { worker; request } as check)) ->
+        (* A final answer from a refresh can settle a read-only status
+           request. An older error or progress response cannot do so. *)
+        if address worker request &&
+           ((operation = `Lookup && Int.equal number submission_id)
+            || (Option.is_some pending && definitive))
+        then Some check else None
+    | Some (number, ((Submit_action | Repeat_action _) as intent)) ->
+        if Int.equal number owner then Some intent else None
+    | None -> None in
+  (* Editing or closing a draft releases the form, but the operator still
+     needs to know that another submission would start a new action. *)
+  let reporting = match intent with
+    | Some (Report_checked_action _) -> true
+    | Some (Submit_action | Check_action _ | Repeat_action _) | None -> false in
+  let own_form = match m.inline_modal with
+    | Some { addon_check_failed_for = Some (worker, id); submitting = false; error = Some _; _ }
+      when reporting -> address worker id
+    | Some modal -> not reporting && modal.submitting && Int.equal modal.submission_id owner
+    | None -> false in
   let current = Option.is_some intent in
-  let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
-  if operation = `Lookup && not current && not own_form && Option.is_none pending then m, [] else
+  (* A late acknowledgement still leaves the final result to a future
+     refresh. Progress and read errors must not consume that notification. *)
+  let runtime = if not current || (reporting && in_progress) then m.runtime else
+    let addon_action_visit = match operation, result, pending with
+      | `Lookup, Error _, Some item ->
+          Some (submission_id, Runtime_state.Report_checked_action
+            { worker = item.worker; request = item.request })
+      | (`Lookup | `Post), (Ok _ | Error _), (Some _ | None) -> None in
+    { m.runtime with addon_action_visit } in
+  if operation = `Lookup && not current && not own_form && Option.is_none pending then ignore_read () else
   let settle (item : Runtime_state.pending_action) =
     if not (matches item) then Some item else
     match result with
@@ -178,33 +226,39 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
              (* A 400 does not prove absence. Let admission check the same ID. *)
              post (`Recover item)
          | Acknowledged | Awaiting_receipt _ | Uncertain_result -> None)
-    | (Some (Repeat_action _ | Submit_action | Check_action) | None), _, _ -> None in
+    | (Some (Repeat_action _ | Submit_action | Check_action _ | Report_checked_action _) | None), _, _ -> None in
   let finish m error =
     if not own_form then m else
     match error, m.Model.inline_modal with
+    | _, Some modal when reporting && operation = `Lookup ->
+        (* Only the old notice belongs to this read, never the draft. *)
+        { m with inline_modal = Some { modal with error; addon_check_failed_for = None } }
     | Some detail, Some modal ->
-        { m with inline_modal = Some { modal with submitting = false; error = Some detail } }
+        let addon_check_failed_for = match operation, result, pending with
+          | `Lookup, Error _, Some item -> Some (item.worker, item.request)
+          | (`Lookup | `Post), (Ok _ | Error _), (Some _ | None) ->
+              if reporting && in_progress then modal.addon_check_failed_for else None in
+        { m with inline_modal = Some { modal with submitting = false; addon_check_failed_for; error = Some detail } }
     | None, Some _ ->
         { m with nav = { m.nav with overlay = m.nav.return_overlay; return_overlay = None }; inline_modal = None }
     | _, None -> m
   in
   match follow, result with
   | Some submitted, _ -> submitted
-  | None, Error _ when background -> m, []
+  | None, Error _ when background -> ignore_read ()
   | None, Error err ->
       let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
       let message =
-        if refused && Option.is_some repeat then
+        if refused && (Option.is_some repeat || reporting) then
           Say.resolve m.lang (Say.make
-            ~ko:("첫 요청이 거절됐습니다. 다시 보내면 새 요청으로 접수합니다. " ^ detail)
-            ~en:("The first request was refused. Resubmitting starts a new request. " ^ detail))
+            ~ko:("첫 요청이 거절됐습니다. 다시 보내면 새 요청으로 접수합니다. " ^ request_id ^ " · " ^ detail)
+            ~en:("The first request was refused. Resubmitting starts a new request. " ^ request_id ^ " · " ^ detail))
         else if refused || Option.is_none pending then detail
         else Say.resolve m.lang (Say.make
             ~ko:(Printf.sprintf "결과 미확인 · %s · 같은 입력은 기존 요청을 먼저 조회합니다. %s" request_id detail)
             ~en:(Printf.sprintf "Result unverified · %s · Repeating the input checks this request first. %s" request_id detail)) in
       let next = finish { m with runtime } (Some message) in
-      let context = Say.make ~ko:"Add-on 작업 확인" ~en:"Add-on action receipt" in
-      let next, cmds = Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons") ~context err next in
+      let next, cmds = incident err next in
       if not current then next, cmds else
         Model.with_toast ~now ~level:Model.Toast_error (Say.make ~ko:message ~en:message) next, cmds
   | None, Ok receipt ->
@@ -220,14 +274,20 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         | Confirmed -> Model.Toast_success, None
         | Queued | Running ->
             (match intent with
-             | Some (Runtime_state.Repeat_action _) -> Model.Toast_info, Some label
-             | Some (Submit_action | Check_action) | None -> Model.Toast_info, None)
+             | Some (Runtime_state.Repeat_action _ | Report_checked_action _) -> Model.Toast_info, Some label
+             | Some (Submit_action | Check_action _) | None -> Model.Toast_info, None)
         | Failed_before_effect -> Model.Toast_error, Some label
         | Outcome_unknown -> Model.Toast_warning, Some label in
       let message = match intent with
+        | Some (Runtime_state.Report_checked_action _) when receipt.state = Confirmed ->
+            Say.make
+              ~ko:("첫 요청이 완료됐습니다. 다시 보내면 새 작업이 실행됩니다. " ^ request_id)
+              ~en:("The first action completed. Submitting again starts a new action. " ^ request_id)
+        | Some (Report_checked_action _) ->
+            Say.make ~ko:("첫 요청 결과 · " ^ label) ~en:("First action result · " ^ label)
         | Some (Runtime_state.Repeat_action _) ->
             Say.make ~ko:("이전 요청 조회 · " ^ label) ~en:("Checked previous request · " ^ label)
-        | Some (Submit_action | Check_action) | None -> Say.literal label in
+        | Some (Submit_action | Check_action _) | None -> Say.literal label in
       let next = finish { m with runtime } issue in
       let next = if current then Model.with_toast ~now ~level message next else next in
       let cmds = match operation with

@@ -1019,7 +1019,9 @@ let make_rich_model ~lang ~cols ~rows =
                  host_cycles = Some 18;
                  host_waiting_count = 0;
                  host_issue_kind = None;
-                 action_names = [ "navigate"; "read_tabs" ];
+                 action_selector = Masc_tui_core.Nav.Action_choices
+                   [ {action_field="kind"; action_value="navigate"};
+                     {action_field="kind"; action_value="read_tabs"} ];
                  config_declaration_id = Some "browser-ego";
                };
              ];

@@ -71,8 +71,8 @@ let submit (form : Form.t) =
   | Nav.Addon_attach_form -> Addons.attach form
   | Nav.Addon_detach_confirm { target; title = _ } ->
       Addons.detach form ~target
-  | Nav.Addon_invoke_action { instance_id; action_names = _ } ->
-      Addons.invoke_action form ~instance_id
+  | Nav.Addon_invoke_action { instance_id; action_selector } ->
+      Addons.invoke_action form ~instance_id ~action_selector
   | Nav.Addon_act_form { instance_id; expected_incarnation } ->
       Addons.act form ~instance_id ~expected_incarnation
   | Nav.Addon_decl_form { file_name; mode; expected_source_revision } ->

@@ -275,7 +275,7 @@ let addons_and_browser (runtime : Runtime_state.t) =
       host_cycles = None;
       host_waiting_count = 0;
       host_issue_kind = None;
-      action_names = [];
+      action_selector = Masc_tui_core.Nav.No_action_schema;
       config_declaration_id = None;
     }
   in

@@ -1,17 +1,9 @@
 open Masc_tui_core
-open Masc_tui_protocol
 open Result.Syntax
 
 (* Only a carried package is addressed by its server-owned name. A manifest
    with the same title or id must never acquire these grants. *)
 let package = "operator-quiz"
-
-let offered ~(carried : Wire_lane_addon_packages.carried_package option)
-    (preview : Wire_lane_addon_packages.addon_package_preview) =
-  match carried, preview.execution with
-  | Some { name; _ }, Host_process ->
-      String.equal name package && String.equal preview.id package
-  | None, Host_process | (None | Some _), Container _ -> false
 
 type source = Wiki | Board | Artifacts | Tasks | Goals | World_memory
 
@@ -55,7 +47,7 @@ let record source =
   in
   Otoml.TomlTable (["source_id", kind; "kind", kind] @ scope)
 
-let source_text ~lang ~fields ~read header =
+let binding ~lang ~read =
   let say ko en = Say.resolve lang (Say.make ~ko ~en) in
   let rec selected acc = function
     | [] -> Ok (List.rev acc)
@@ -66,25 +58,13 @@ let source_text ~lang ~fields ~read header =
         | _ -> Error (say "자료는 ←→로 on 또는 off를 고르세요."
                        "Choose on or off for each source with the arrow keys.")
   in
-  if not (List.exists (fun (f : Model.modal_form_field) -> is_source f.key) fields)
-  then Ok header
+  let* records = selected [] sources in
+  if records = [] then
+    Error (say "출제할 자료를 하나 이상 켜세요." "Turn on at least one source for the quiz.")
   else
-    let* records = selected [] sources in
-    let* () = if records <> [] then Ok () else
-      Error (say "출제할 자료를 하나 이상 켜세요." "Turn on at least one source for the quiz.")
-    in
-    let* doc = Otoml.Parser.from_string_result header
-      |> Result.map_error Chat_secrets.scrub_secrets_in_text in
-    let get field = Otoml.find_opt doc Fun.id [field] in
-    if get "package" <> Some (Otoml.TomlString package)
-       || Option.is_some (get "manifest_path") || Option.is_some (get "binding")
-    then Error (say "내장 Quiz의 설치 정보만 적으세요. 자료는 위에서 선택합니다."
-                  "Keep the built-in quiz header. Choose its sources above.")
-    else
-      let binding = Otoml.TomlTable [
-        "sources", Otoml.TomlArray [];
-        "language", Otoml.TomlString (read language);
-        "timezone", Otoml.TomlString (read timezone);
-        "records", Otoml.TomlTableArray records;
-      ] in
-      Ok (header ^ "\n" ^ Otoml.Printer.to_string (Otoml.TomlTable ["binding", binding]))
+    Ok (Otoml.TomlTable [
+      "sources", Otoml.TomlArray [];
+      "language", Otoml.TomlString (read language);
+      "timezone", Otoml.TomlString (read timezone);
+      "records", Otoml.TomlTableArray records;
+    ])

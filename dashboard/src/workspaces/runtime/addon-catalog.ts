@@ -11,6 +11,8 @@ import { THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
 
+export const VST_PHRASE_PACKAGE = 'vst-phrase'
+
 export interface CatalogPackage {
   readonly manifest_path: string
   readonly id: string
@@ -147,10 +149,12 @@ export interface InitialDeclarationInput {
   readonly runId: string
   readonly source: DeclarationPackageRef
   readonly study?: StudyInstall
+  readonly vstSnapshotPath?: string
 }
 
 export interface DeclarationChoices {
   readonly study: StudyInstall
+  readonly vstSnapshotPath: string
   readonly id: string
   readonly source: DeclarationPackageRef
   readonly runId: string | null
@@ -164,14 +168,18 @@ export function declarationInput(choices: DeclarationChoices): InitialDeclaratio
   const { id, source, study, runId, inheritedRunId, packages } = choices
   const registration = source.kind === 'package'
     ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
-  if (source.kind === 'package' && registration) {
-    const group = runId ?? registration.run_id
-    if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
-      return { id, study, runId: group, source, otherAddress: registration }
-    }
-    return { id, study, runId: group, source: { ...source, arguments: registration.arguments } }
+  const group = runId ?? registration?.run_id ?? inheritedRunId
+  const input = {
+    id, study, source, runId: group,
+    // The draft remembers the path across package changes. Only VST uses it.
+    ...(source.kind === 'package' && source.packageName === VST_PHRASE_PACKAGE
+      ? { vstSnapshotPath: choices.vstSnapshotPath } : {}),
   }
-  return { id, study, runId: runId ?? inheritedRunId, source }
+  if (source.kind !== 'package' || !registration) return input
+  if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
+    return { ...input, otherAddress: registration }
+  }
+  return { ...input, source: { ...source, arguments: registration.arguments } }
 }
 
 const TOML_SUFFIX = '.toml'
@@ -219,7 +227,8 @@ export function declarationFileNameOf(id: string): string {
 }
 
 /**
- * Build a minimal valid declaration TOML for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
+ * Build the declaration draft for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
+ * VST Phrase needs the operator's snapshot path before submission.
  * Emits either `manifest_path` or carried `package` (never both). The server runs a program directly on this
  * computer only with `operator_authority`: a carried package always has the line, a manifest path has it when
  * the operator allowed that file to run here.
@@ -236,6 +245,10 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
   // Empty grants make both the model action and its results operator-only.
   const privateStudio = input.source.kind === 'package' && input.source.packageName === THEME_STUDIO_PACKAGE
+  const sources = input.source.kind === 'package' && input.source.packageName === VST_PHRASE_PACKAGE
+    ? ['[[binding.sources]]', `source_id = "${VST_PHRASE_PACKAGE}"`, 'kind = "snapshot_file"',
+      `path = ${tomlBasicString(input.vstSnapshotPath?.trim() ?? '')}`]
+    : ['sources = []']
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,
     `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
@@ -253,7 +266,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     ...(args?.length ? [`arguments = [${args.map(tomlBasicString).join(', ')}]`] : []),
     '',
     '[binding]',
-    'sources = []',
+    ...sources,
     ...(privateStudio ? ['records = []'] : []),
     ...binding,
     '',

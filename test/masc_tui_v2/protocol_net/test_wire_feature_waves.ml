@@ -1041,7 +1041,24 @@ let test_feature_wave1_wire_decoders () =
                   "host_requests": { "cycles": 12, "waiting": [] },
                   "action_schema": {
                     "type": "object",
-                    "properties": { "action": { "enum": ["navigate", "read_tabs"] } }
+                    "additionalProperties": false,
+                    "required": ["context", "request_id", "action"],
+                    "properties": {
+                      "context": { "type": "object", "additionalProperties": false,
+                        "required": ["instance_id", "incarnation"],
+                        "properties": { "instance_id": {"type":"string"}, "incarnation": {"type":"string"} } },
+                      "request_id": { "type": "string" },
+                      "action": { "type": "object", "oneOf": [
+                        { "type": "object", "additionalProperties": false, "required": ["action_id","revision"],
+                          "properties": {
+                            "action_id": {"type":"string","oneOf":[
+                              {"type":"string","const":"request_preview"}, {"type":"string","const":"disconnect"}]},
+                            "revision": {"type":"integer","minimum":0} } },
+                        { "type": "object", "additionalProperties": false, "required": ["action_id","subject_key"],
+                          "properties": { "action_id": {"type":"string","enum":["request_preview","disconnect"]},
+                            "subject_key": {"type":"string"} } }
+                      ] }
+                    }
                   },
                   "configuration": { "id": "browser-ego" }
                 },
@@ -1070,7 +1087,12 @@ let test_feature_wave1_wire_decoders () =
     (inst0.phase = Wire_lane_addons.Addon_observing);
   Alcotest.(check bool) "inst1 phase = Addon_failed" true
     (inst1.phase = Wire_lane_addons.Addon_failed);
-  Alcotest.(check int) "2 action_schema actions" 2 (List.length inst0.action_names);
+  Alcotest.(check bool) "the inner selector survives the envelope and repeated branches" true
+    (inst0.action_selector = Masc_tui_core.Nav.Action_choices
+       [ {action_field="action_id"; action_value="request_preview"};
+         {action_field="action_id"; action_value="disconnect"} ]);
+  Alcotest.(check bool) "a worker without a schema offers no commands" true
+    (inst1.action_selector = Masc_tui_core.Nav.No_action_schema);
   (match
      Wire_observer.event_of_json
        (parse_json {|{"type":"lane_addon_changed","addon_id":"browser-ego"}|})

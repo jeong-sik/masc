@@ -96,7 +96,7 @@ type addon_instance = {
   host_cycles : int option;
   host_waiting_count : int;
   host_issue_kind : string option;
-  action_names : string list;
+  action_selector : Masc_tui_core.Nav.addon_action_selector;
   config_declaration_id : string option;
 }
 
@@ -170,56 +170,59 @@ let decode_addon_declaration json =
       ui_category;
     }
 
-let extract_action_names_from_schema schema_json =
-  let collect_one = function
-    | `Assoc fields -> (
-        match List.assoc_opt "properties" fields with
-        | Some (`Assoc props) -> (
-            match List.assoc_opt "action" props with
-            | Some (`Assoc af) -> (
-                match List.assoc_opt "enum" af with
-                | Some (`List items) ->
-                    List.filter_map
-                      (function `String s -> Some s | _ -> None)
-                      items
-                | _ -> (
-                    match List.assoc_opt "const" af with
-                    | Some (`String s) -> [ s ]
-                    | _ -> List.map fst props))
-            | _ -> List.map fst props)
-        | _ -> (
-            match List.assoc_opt "title" fields with
-            | Some (`String s) when String.trim s <> "" -> [ s ]
-            | _ -> []))
-    | _ -> []
-  in
-  let raw =
-    match schema_json with
-    | `Assoc fields -> (
-        let direct = collect_one schema_json in
-        let from_one_of =
-          match List.assoc_opt "oneOf" fields with
-          | Some (`List branches) -> List.concat_map collect_one branches
-          | _ -> []
-        in
-        let from_any_of =
-          match List.assoc_opt "anyOf" fields with
-          | Some (`List branches) -> List.concat_map collect_one branches
-          | _ -> []
-        in
-        direct @ from_one_of @ from_any_of)
-    | _ -> []
-  in
-  let seen = Hashtbl.create 8 in
-  List.filter
-    (fun s ->
-      let t = String.trim s in
-      if String.equal t "" || Hashtbl.mem seen t then false
-      else begin
-        Hashtbl.add seen t ();
-        true
-      end)
-    raw
+(* The outer tool takes context, request_id and action. Only choices inside
+   action belong in the editor. Each alternative must identify exactly one
+   required selector or the operator supplies the full JSON object. *)
+let action_selector_of_schema schema =
+  let module Nav = Masc_tui_core.Nav in
+  let field key = function
+    | `Assoc fields -> List.assoc_opt key fields
+    | _ -> None in
+  let property key schema =
+    Option.bind (field "properties" schema) (field key) in
+  let choice = function
+    | `String s when String.trim s <> "" && String.equal (String.trim s) s -> Some s
+    | _ -> None in
+  let all f xs =
+    let values = List.filter_map f xs in
+    if values <> [] && List.compare_lengths values xs = 0 then Some values else None in
+  let choices branch name =
+    let required = match field "required" branch with
+      | Some (`List names) -> List.mem (`String name) names
+      | Some _ | None -> false in
+    match property name branch with
+    | Some rule when required && field "type" rule = Some (`String "string") ->
+        let values =
+          match field "const" rule, field "enum" rule, field "oneOf" rule with
+          | Some value, None, None -> Option.map (fun s -> [s]) (choice value)
+          | None, Some (`List items), None -> all choice items
+          | None, None, Some (`List items) ->
+              all (fun item -> Option.bind (field "const" item) choice) items
+          | _ -> None in
+        Option.map (List.map (fun action_value -> Nav.{action_field=name; action_value})) values
+    | None | Some _ -> None in
+  let selector branch =
+    match List.filter_map (choices branch) ["action_id"; "kind"; "action"] with
+    | [one] -> Some one
+    | [] | _ :: _ :: _ -> None in
+  let is_object node = field "type" node = Some (`String "object") in
+  let decode branches =
+    if branches = [] || not (List.for_all is_object branches) then Nav.Unrecognized_action_schema
+    else match all selector branches with
+      | None -> Nav.Json_action
+      | Some groups ->
+          let seen = Hashtbl.create 8 in
+          let choices = List.concat groups |> List.filter (fun item ->
+            if Hashtbl.mem seen item then false else (Hashtbl.add seen item (); true)) in
+          Nav.Action_choices choices in
+  match schema, property "action" schema with
+  | `Null, _ -> Nav.No_action_schema
+  | _, Some action when is_object action ->
+      (match field "oneOf" action with
+       | Some (`List xs) -> decode xs
+       | None -> decode [action]
+       | Some _ -> Nav.Unrecognized_action_schema)
+  | _, (Some _ | None) -> Nav.Unrecognized_action_schema
 
 let decode_addon_instance json =
   let* presence_raw = required_nonblank_string json "runtime_presence" in
@@ -293,11 +296,7 @@ let decode_addon_instance json =
         in
         Ok (cyc, wait_n, issue_k)
   in
-  let action_names =
-    match member "action_schema" json with
-    | `Null -> []
-    | schema_json -> extract_action_names_from_schema schema_json
-  in
+  let action_selector = action_selector_of_schema (member "action_schema" json) in
   let* cfg_opt = optional_object_field json "configuration" in
   let* config_declaration_id =
     match cfg_opt with
@@ -322,7 +321,7 @@ let decode_addon_instance json =
       host_cycles;
       host_waiting_count;
       host_issue_kind;
-      action_names;
+      action_selector;
       config_declaration_id;
     }
 

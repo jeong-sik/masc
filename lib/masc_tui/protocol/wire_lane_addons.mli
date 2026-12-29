@@ -77,7 +77,7 @@ type addon_instance = {
   host_cycles : int option;
   host_waiting_count : int;
   host_issue_kind : string option;
-  action_names : string list;
+  action_selector : Masc_tui_core.Nav.addon_action_selector;
   config_declaration_id : string option;
 }
 

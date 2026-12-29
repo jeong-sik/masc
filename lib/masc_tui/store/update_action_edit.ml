@@ -110,8 +110,8 @@ let in_addons ~now (m : Model.t) =
     | Error reason -> info ~now reason m, []
   else
     match Runtime_addons_store.selected_addon_instance m.runtime with
-    | Some { instance_id; action_names; _ } ->
-        Nav_forms.open_inline_modal m (Nav.Addon_invoke_action { instance_id; action_names })
+    | Some { instance_id; action_selector; _ } ->
+        Nav_forms.open_inline_modal m (Nav.Addon_invoke_action { instance_id; action_selector })
     | None ->
         ( info ~now
             (Say.make ~ko:"액션을 호출할 Add-on을 선택하세요"

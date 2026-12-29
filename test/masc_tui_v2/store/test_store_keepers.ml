@@ -1265,7 +1265,9 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       host_cycles = Some 1;
       host_waiting_count = 0;
       host_issue_kind = None;
-      action_names = [ "navigate"; "click" ];
+      action_selector = Masc_tui_core.Nav.Action_choices
+        [ {action_field="action_id"; action_value="request_preview"};
+          {action_field="action_id"; action_value="disconnect"} ];
       config_declaration_id = Some "decl-browser";
     }
   in
@@ -1353,13 +1355,14 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        att_cmds);
-  (* [e] opens Addon_invoke_action seeded with 'navigate', Right cycles to 'click' *)
+  (* [e] opens Addon_invoke_action using a Camera-style action_id selector *)
   let m_act_open, _ = Update.step ~now:t0 m_addons (Msg.Key_event (char_key "e")) in
   let m_act_cycled, _ =
     Update.step ~now:t0 m_act_open (Msg.Key_event (key Keymap.Input.Right))
   in
   let _, act_cmds =
-    Update.step ~now:t0 m_act_cycled (Msg.Key_event (key Keymap.Input.Enter))
+    Update.step ~now:t0 (set_fields [("addon_action_payload", {|{"revision":7}|})] m_act_cycled)
+      (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check bool) "Addon_invoke_action emits Post_lane_addon_action with cycled action" true
     (List.exists
@@ -1371,7 +1374,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
                    {
                      instance_id = "inst-browser-1";
                      expected_incarnation = "inst-browser-1";
-                     action = `Assoc [ ("action", `String "click") ];
+                     action = `Assoc [ ("action_id", `String "disconnect"); ("revision", `Int 7) ];
                      _;
                    };
                _;
@@ -1379,7 +1382,15 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        act_cmds);
-  (* Blank addon_action_name preserves closed-schema JSON object without injecting "action" *)
+  let explicit =
+    set_fields [("addon_action_payload", {|{"action_id":"disconnect","revision":4}|})] m_act_open in
+  let _, explicit_cmds = Update.step ~now:t0 explicit (Msg.Key_event (key Keymap.Input.Enter)) in
+  Alcotest.(check bool) "a typed action wins over the suggested selector without an extra field" true
+    (List.exists (function
+       | Cmd.Http_post {req=Cmd.Post_lane_addon_action {action; _}; _} ->
+           Yojson.Safe.equal action (`Assoc ["action_id", `String "disconnect"; "revision", `Int 4])
+       | _ -> false) explicit_cmds);
+  (* A blank selection sends the payload unchanged. *)
   let m_act_raw =
     set_fields
       [

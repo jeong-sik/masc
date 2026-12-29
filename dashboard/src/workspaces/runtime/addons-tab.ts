@@ -89,6 +89,7 @@ import {
   scopeAsksForModule,
   suggestedInstallationId,
   visibleMachineStreamSources,
+  VST_PHRASE_PACKAGE,
   type DeclarationChoices,
   type DeclarationPackageRef,
   type CatalogPackage,
@@ -1124,7 +1125,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : { kind: 'package', packageName: choice.carried }
     const id = suggestedInstallationId(choice?.carried ?? choice?.id ?? '', takenDeclarationIds)
     const choices: DeclarationChoices = {
-      study: newStudyInstall(),
+      study: newStudyInstall(), vstSnapshotPath: '',
       id, source, packages, runId: group.trim() || null,
       inheritedRunId: selectedModule?.runId || DEFAULT_RUN_ID,
     }
@@ -1172,6 +1173,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const creatingQuiz = createDraft?.source.kind === 'package' && createDraft.source.packageName === QUIZ_PACKAGE
+  const creatingVst = createDraft?.source.kind === 'package' && createDraft.source.packageName === VST_PHRASE_PACKAGE
   const createBlockedReason = (() => {
     if (createDraft === null) return null
     if (createBusy) return '선언을 생성하는 중입니다.'
@@ -1185,6 +1187,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       && createDraft.source.manifestPath.trim() === ''
     ) {
       return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
+    }
+    if (creatingVst && !createDraft.tomlEditedByHand && !createDraft.vstSnapshotPath.trim()) {
+      return 'VST 스냅샷 파일(snapshot.json) 경로를 입력하세요.'
     }
     if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
@@ -1953,6 +1958,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
+          ${creatingVst && !createDraft.tomlEditedByHand && html`
+            <label>
+              VST 스냅샷 파일 경로
+              <input className="mono" type="text" placeholder="/…/snapshot.json" required
+                value=${createDraft.vstSnapshotPath} disabled=${createBusy}
+                onInput=${(e: SyntheticEvent) => {
+                  const vstSnapshotPath = (e.currentTarget as HTMLInputElement).value
+                  updateCreateDraft(prev => ({ ...prev, vstSnapshotPath }))
+                }}
+              />
+            </label>
+            <small>상대 경로는 선언 파일이 있는 폴더에서 시작합니다. ~는 홈 폴더로 바뀌지 않습니다.</small>
+          `}
           ${creatingQuiz && !createDraft.tomlEditedByHand && html`
             <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}
               onChange=${(study: StudyInstall) => updateCreateDraft((prev) => ({ ...prev, study }))} />

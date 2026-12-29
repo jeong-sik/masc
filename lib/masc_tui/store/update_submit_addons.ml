@@ -54,15 +54,24 @@ let detach (form : Form.t) ~target =
   Form.post form (Cmd.Post_lane_addon_detach target)
 
 (* The name chosen in the form goes in unless the payload names an action. *)
-let invoke_action (form : Form.t) ~instance_id =
+let invoke_action (form : Form.t) ~instance_id ~action_selector =
   let* payload =
     Form.json_object form "addon_action_payload" ~called:"action payload"
   in
-  let action =
+  let options = Nav.addon_action_options action_selector in
+  let has_selector = List.exists (fun (_, (choice : Nav.addon_action_choice)) ->
+    List.mem_assoc choice.action_field payload) options in
+  let* action =
     match Form.optional_text form "addon_action_name" with
-    | Some name when not (List.mem_assoc "action" payload) ->
-        ("action", `String name) :: payload
-    | Some _ | None -> payload
+    | None -> Ok payload
+    | Some _ when has_selector -> Ok payload
+    | Some label ->
+        (match List.assoc_opt label options with
+         | Some { action_field; action_value } -> Ok ((action_field, `String action_value) :: payload)
+         | None ->
+             Error (Say.resolve form.m.lang
+               (Say.make ~ko:"목록에서 명령을 고르거나 비우고 JSON을 입력하세요."
+                  ~en:"Choose a listed action or leave it blank to send JSON.")))
   in
   Form.post form
     (Cmd.Post_lane_addon_action
@@ -111,7 +120,7 @@ let save_declaration form ~file_name ~mode ~expected_source_revision =
            declaration)"
   in
   let* source_text =
-    Study_registration.source_text ~lang:form.m.lang ~fields:form.modal.fields
+    Addon_declaration_draft.source_text ~lang:form.m.lang ~fields:form.modal.fields
       ~read:(Form.text form) (Form.raw_text form "source_text")
   in
   Form.post form

@@ -1656,6 +1656,36 @@ let declared_arguments () = with_directory (fun _root packages directory ->
   refused "a blank word" {|arguments = [""]|} "non-blank";
   refused "a second state folder" ~package:"operator-quiz" {|arguments = ["{state_dir}"]|} "exactly one {state_dir}")
 
+let shipped_vst_phrase_package () = with_directory (fun _root packages directory ->
+  ignore (place_carried packages Lane_addon_carried.Vst_phrase);
+  let path = Filename.concat directory "vst-phrase.toml" in
+  let load sources =
+    write path ({|id = "vst-phrase"
+run_id = "default"
+operator_authority = true
+package = "vst-phrase"
+
+[binding]
+|} ^ sources);
+    load_declaration ~path
+  in
+  let snapshot file = Printf.sprintf {|[[binding.sources]]
+source_id = "vst-phrase"
+kind = "snapshot_file"
+path = %S
+|} file in
+  List.iter (fun invalid ->
+    check bool "a snapshot source needs a nonblank path" true (Result.is_error (load invalid)))
+    ["sources = []"; snapshot ""; snapshot "   "];
+  let relative = load (snapshot "local/snapshot.json") |> unwrap in
+  check string "relative paths are resolved beside the declaration"
+    (Filename.concat directory "local/snapshot.json")
+    Yojson.Safe.Util.(relative.binding |> member "sources" |> index 0 |> member "path" |> to_string);
+  let file = {|/data/my "vst"/snapshot.json|} in
+  let installed = load (snapshot file) |> unwrap in
+  check string "the snapshot address survives declaration validation" file
+    Yojson.Safe.Util.(installed.binding |> member "sources" |> index 0 |> member "path" |> to_string))
+
 let shipped_theme_studio_package () = with_directory (fun _root packages directory ->
   ignore (place_carried packages Lane_addon_carried.Theme_studio);
   let path = Filename.concat directory "theme-studio.toml" in
@@ -2580,6 +2610,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;
      test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "a declaration gives arguments" `Quick declared_arguments;
+     test_case "VST Phrase resolves a required snapshot path" `Quick shipped_vst_phrase_package;
      test_case "theme studio accepts only a private installation with no grants" `Quick shipped_theme_studio_package;
      test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;

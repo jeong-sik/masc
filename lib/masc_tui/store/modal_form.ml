@@ -628,20 +628,15 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
-    | Nav.Addon_invoke_action { action_names; _ } ->
-        let first_action =
-          match action_names with a :: _ -> a | [] -> ""
-        in
-        [
-          {
-            Model.key = "addon_action_name";
-            label =
-              Say.make ~ko:"Add-on 액션 이름 (비워두면 JSON 그대로 전송)"
-                ~en:"Add-on action name (blank sends raw JSON)";
-            value = first_action;
-            required = false;
-            secret = false;
-          };
+    | Nav.Addon_invoke_action { action_selector; _ } ->
+        let selector = match Nav.addon_action_options action_selector with
+          | (first, _) :: _ ->
+              [{ Model.key = "addon_action_name";
+                 label = Say.make ~ko:"실행 명령 (비우면 입력한 JSON 사용)"
+                   ~en:"Action (blank sends raw JSON)";
+                 value = first; required = false; secret = false }]
+          | [] -> [] in
+        selector @ [
           {
             Model.key = "addon_action_payload";
             label =

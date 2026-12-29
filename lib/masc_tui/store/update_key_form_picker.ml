@@ -110,8 +110,8 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
         (String.lowercase_ascii value)
   | Nav.Addon_decl_form { mode = `Create; _ }, key when Study_registration.is_source key ->
       pick Study_registration.switches value
-  | Nav.Addon_invoke_action { action_names; _ }, "addon_action_name" ->
-      pick action_names value
+  | Nav.Addon_invoke_action { action_selector; _ }, "addon_action_name" ->
+      pick (List.map fst (Nav.addon_action_options action_selector)) value
   | Nav.Ma_keeper_create_form, key when String.equal key Modal_form.personal_activation_key ->
       (* A repeated arrow stays on the same choice. Wrapping left from the
          default would enable automatic turns on the owner's account. *)

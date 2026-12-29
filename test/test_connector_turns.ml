@@ -1411,6 +1411,24 @@ let test_turn_collaboration ~long () =
       ["trace-alpha#3"; Ids.Turn_ref.to_string (turn_ref "alpha" later)]
       (member "returns" sent |> Yojson.Safe.Util.to_list
        |> List.map (fun span -> member "turnRef" span |> Yojson.Safe.Util.to_string));
+    (* A direct conversation can retain the launch while many autonomous
+       turns run. The newer duplicate must not become the first notice. *)
+    let module History = Keeper_delegation_history in
+    let trace_id = Keeper_id.Trace_id.of_string (trace "alpha") |> ok "trace" in
+    let conversation = Keeper_session_record.conversation ~trace_id
+        (Keeper_session_record.place ~base_path ~keeper_name:"alpha") |> ok "conversation" in
+    let launch = turn_ref "alpha" 1 and admission = History.of_row first in
+    let notices = History.read_notices ~config:ws.config ~keeper_name:"alpha" ~conversation
+        [launch, admission] in
+    let notice turn =
+      match History.with_notice notices ~turn admission with
+      | Receipt { notice_turn; _ } -> Option.map Ids.Turn_ref.to_string notice_turn
+      | No_receipt -> Alcotest.fail "lost the verified admission"
+    in
+    Alcotest.(check (option string)) "first completed intake beyond the page"
+      (Some (Ids.Turn_ref.to_string (turn_ref "alpha" 3))) (notice launch);
+    Alcotest.(check (option string)) "a different trace cannot claim the notice"
+      None (notice (turn_ref "other" 1));
     let denied = read (String.equal "alpha") in
     Alcotest.(check bool) "access revoked on both previously readable branches" true
       (member "partial" denied = `Bool true && member "branches" denied = `List []))

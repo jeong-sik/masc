@@ -398,6 +398,7 @@ val keeper_world_webhooks_received_intro : string
 val keeper_world_own_recent_actions_omitted : string
 val keeper_world_own_recent_actions_heading : string
 val keeper_world_own_recent_actions_intro : string
+val keeper_world_delegation_receipt_note : string
 val keeper_world_own_recent_actions_turn_ok_row : string
 val keeper_world_own_recent_actions_turn_post_row : string
 val keeper_world_own_recent_actions_turn_delegate_row : string

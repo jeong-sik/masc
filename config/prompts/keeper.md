@@ -472,8 +472,11 @@ Your own tool-call history could not be read this turn ({{detail}}). Check task 
 ### world.own_recent_actions.turn_post_row (vars: provenance, turn_id, tool, post)
 - [turn {{turn_id}}] {{tool}} -> posted [provenance: {{provenance}}] {{post}}
 
+### world.delegation_receipt_note
+completion_notice_turn_ref locates a notice. It cannot confirm success. Work may have ended even when the field is absent.
+
 ### world.own_recent_actions.turn_delegate_row (vars: provenance, turn_id, tool, lookup, receipt)
-- [turn {{turn_id}}] {{tool}} -> delegation receipt (outcome unknown, lookup: {{lookup}}) [provenance: {{provenance}}] {{receipt}}
+- [turn {{turn_id}}] {{tool}} -> delegation receipt (result lookup via {{lookup}}) [provenance: {{provenance}}] {{receipt}}
 
 ### world.own_recent_actions.turn_delegate_unconfirmed_row (vars: provenance, turn_id, tool)
 - [turn {{turn_id}}] {{tool}} -> admission unconfirmed [provenance: {{provenance}}]

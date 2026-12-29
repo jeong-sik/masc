@@ -68,6 +68,7 @@ type direct_line_role =
       (** Who wrote the line ({!Keeper_surface_read.user_line_writers}). *)
   | Assistant of assistant_line
   | Tool_call
+  | Delegation_receipt (** A tool call with a verified lookup key. *)
 (** closed-sum role for a direct-conversation line, replacing the
     former [role_label : string]. The renderer derives the display label from
     this via {!direct_line_role_to_label}; no consumer re-derives semantics
@@ -75,7 +76,7 @@ type direct_line_role =
 
 val direct_line_role_to_label : direct_line_role -> string
 (** Display vocabulary SSOT: [User -> "user"], [Assistant -> "assistant"],
-    [Tool_call -> "tool_call"]. *)
+    [Tool_call | Delegation_receipt -> "tool_call"]. *)
 
 type recent_direct_line = {
   role : direct_line_role;
@@ -113,7 +114,8 @@ val recent_direct_conversation_of_messages
     ({!Keeper_session_record.holds_row}): the chat keeps the rows of the ones
     a clear ended. After selecting those lines, look up their dashboard
     delegate calls by execution id and exact turn in one index read.
-    Missing or ambiguous receipts leave the tool name alone. None when
+    A later completed turn can attest to receipt of a completion notice.
+    Missing or ambiguous admissions leave the tool name alone. None when
     the chat or the session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message

@@ -286,7 +286,7 @@ let test_a_new_keeper_is_shown_nothing_of_the_old_one () =
     let conversation =
       Keeper_session_record.conversation (writer_record config) ~trace_id |> ok Fun.id
     in
-    Calls.collect ~conversation ~keeper_name:"imp" ~max_turns:10
+    Calls.collect ~config ~conversation ~keeper_name:"imp" ~max_turns:10
     |> ok Fun.id
     |> List.concat_map (fun (turn : Calls.turn) ->
       List.map (fun (call : Calls.call) -> call.tool) turn.calls)

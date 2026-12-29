@@ -7,12 +7,19 @@ let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 (* A reader who may read every Keeper. *)
 let reads_all (_ : string) = true
 
-let ledger ?(classify = fun claim -> Ledger.Create_claim claim) claims =
+let ledger ?conflict claims =
   let selected : Ledger.pending_fact list = List.map (fun claim ->
     { Ledger.fact = Ledger.Ordinary { keeper_id = "writer";
         claim_sha256 = Agent_core_sha256.hex claim }; claim }) claims in
-  let assignments : Ledger.assignment list = List.map (fun (row : Ledger.pending_fact) ->
-    { Ledger.fact = row.fact; decision = classify row.claim }) selected in
+  let assignments : Ledger.assignment list =
+    match conflict, selected with
+    | Some description, first :: rest ->
+      { Ledger.fact = first.fact; decision = Ledger.Create_conflict description }
+      :: List.map (fun (row : Ledger.pending_fact) ->
+           { Ledger.fact = row.fact; decision = Ledger.Join_new_conflict first.fact }) rest
+    | None, _ | Some _, [] ->
+      List.map (fun (row : Ledger.pending_fact) ->
+        { Ledger.fact = row.fact; decision = Ledger.Create_claim row.claim }) selected in
   match Ledger.apply Ledger.empty ~selected assignments with
   | Ok value -> value
   | Error error -> Alcotest.fail (Ledger.apply_error_to_string error)
@@ -264,17 +271,19 @@ let exclusion_sentence = "Quarry gossip of one crew."
 (* The memory of the Keepers "writer" and "other": a claim of each, a claim and
    a conflict that rest on both, and a fact of the other the Curator left out. *)
 let ledger_of_two_keepers () =
-  let decided keeper_id claim decision =
-    ({ Ledger.fact = Ledger.Ordinary { keeper_id;
-         claim_sha256 = Agent_core_sha256.hex claim }; claim } : Ledger.pending_fact), decision in
+  let source keeper_id claim : Ledger.pending_fact =
+    { Ledger.fact = Ledger.Ordinary { keeper_id;
+         claim_sha256 = Agent_core_sha256.hex claim }; claim } in
+  let lamp = source "writer" "The writer lit a lamp." in
+  let gate = source "writer" "The gate closes at nine." in
   let rows =
-    [ decided "writer" writer_sentence (Ledger.Create_claim writer_sentence)
-    ; decided "writer" "The writer lit a lamp." (Ledger.Create_claim joint_sentence)
-    ; decided "other" "The other lit a lamp." (Ledger.Create_claim joint_sentence)
-    ; decided "other" other_sentence (Ledger.Create_claim other_sentence)
-    ; decided "writer" "The gate closes at nine." (Ledger.Create_conflict conflict_sentence)
-    ; decided "other" "The gate closes at ten." (Ledger.Create_conflict conflict_sentence)
-    ; decided "other" "The quarry is haunted." (Ledger.Exclude exclusion_sentence) ] in
+    [ source "writer" writer_sentence, Ledger.Create_claim writer_sentence
+    ; lamp, Ledger.Create_claim joint_sentence
+    ; source "other" "The other lit a lamp.", Ledger.Join_new_claim lamp.fact
+    ; source "other" other_sentence, Ledger.Create_claim other_sentence
+    ; gate, Ledger.Create_conflict conflict_sentence
+    ; source "other" "The gate closes at ten.", Ledger.Join_new_conflict gate.fact
+    ; source "other" "The quarry is haunted.", Ledger.Exclude exclusion_sentence ] in
   let assignments : Ledger.assignment list =
     List.map (fun ((row : Ledger.pending_fact), decision) ->
       { Ledger.fact = row.fact; decision }) rows in
@@ -751,7 +760,7 @@ let memory_for_turn config =
 
 let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_path ->
   let module V = Masc.World_memory_view in
-  let curator = ledger ~classify:(fun _ -> Ledger.Create_conflict "unrelated disagreement")
+  let curator = ledger ~conflict:"unrelated disagreement"
       ["Open on Fridays"; "Closed on Fridays"] in
   Ledger.save ~base_path curator |> require;
   let config = Masc.Workspace.default_config base_path in

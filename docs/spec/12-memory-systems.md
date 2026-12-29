@@ -283,6 +283,22 @@ a model to classify each new fact. World Memory (`<base-path>/.masc/world_memory
 holds the facts Keepers share. It reads the ledger to fold the facts that state
 one claim into one.
 
+The Curator assigns each selected source once. To start a group it chooses
+one source to create the claim or conflict. Each additional member points
+directly to that creator's request-local fact ID with `join_new_claim` or
+`join_new_conflict`. A new conflict needs at least two distinct selected
+sources. Two descriptions can be identical and still describe different
+groups. A join to an existing entry uses the claim or conflict ID shown
+in the request. A neighbour outside the selection cannot be reassigned.
+
+Exact Output checks the entire set before accepting a candidate, including
+forward references. If a group lacks a creator, refers to the wrong kind
+or forms a cycle, the candidate is rejected before publication. Creation
+precedes joins in the log. The locked update checks for intervening
+classifications and missing join targets. New groups take stable IDs from
+their founding source identities. Later changes in support preserve the ID.
+Existing IDs and older single-source conflict entries remain readable.
+
 The file uses strict atomic replacement and strict schema decoding. Malformed
 state is an error; a missing file reads as empty.
 

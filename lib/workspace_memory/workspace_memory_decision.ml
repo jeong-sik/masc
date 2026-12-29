@@ -3,6 +3,16 @@ module Request = Workspace_memory_request
 
 open Result.Syntax
 
+(* Use the same action table for the provider schema and the wire decoder. *)
+let actions =
+  [ "join_claim", `Join_claim
+  ; "create_claim", `Create_claim
+  ; "join_new_claim", `Join_new_claim
+  ; "join_conflict", `Join_conflict
+  ; "create_conflict", `Create_conflict
+  ; "join_new_conflict", `Join_new_conflict
+  ; "exclude", `Exclude ]
+
 let text_schema = `Assoc ["type", `String "string"; "minLength", `Int 1]
 let output_schema =
   `Assoc ["type", `String "object";
@@ -12,9 +22,7 @@ let output_schema =
                "properties", `Assoc
                  ["fact_id", text_schema;
                   "kind", `Assoc ["type", `String "string";
-                     "enum", `List (List.map (fun kind -> `String kind)
-                       ["join_claim"; "create_claim"; "join_conflict";
-                        "create_conflict"; "exclude"])];
+                     "enum", `List (List.map (fun (name, _) -> `String name) actions)];
                   "value", text_schema];
                "required", `List [`String "fact_id"; `String "kind"; `String "value"];
                "additionalProperties", `Bool false]]];
@@ -59,19 +67,16 @@ let decode ~batch json =
     let shown what entries = match String_map.find_opt value entries with
       | Some ledger_id -> Ok ledger_id
       | None -> Error ("workspace curator named a " ^ what ^ " this request does not show: " ^ value) in
-    let* decision = match kind with
-      | "join_claim" -> let* claim_id = shown "claim" claims in Ok (Ledger.Join_claim claim_id)
-      | "create_claim" -> Ok (Ledger.Create_claim value)
-      | "join_conflict" -> let* conflict_id = shown "conflict" conflicts in Ok (Ledger.Join_conflict conflict_id)
-      | "create_conflict" -> Ok (Ledger.Create_conflict value)
-      | "exclude" -> Ok (Ledger.Exclude value)
-      | _ -> Error ("unknown workspace curator decision kind: " ^ kind) in
+    let* decision = match List.assoc_opt kind actions with
+      | Some `Join_claim -> let+ id = shown "claim" claims in Ledger.Join_claim id
+      | Some `Create_claim -> Ok (Ledger.Create_claim value)
+      | Some `Join_new_claim -> let+ creator = shown "selected fact" facts in Ledger.Join_new_claim creator
+      | Some `Join_conflict -> let+ id = shown "conflict" conflicts in Ledger.Join_conflict id
+      | Some `Create_conflict -> Ok (Ledger.Create_conflict value)
+      | Some `Join_new_conflict -> let+ creator = shown "selected fact" facts in Ledger.Join_new_conflict creator
+      | Some `Exclude -> Ok (Ledger.Exclude value)
+      | None -> Error ("unknown workspace curator decision kind: " ^ kind) in
     Ok ({ fact; decision } : Ledger.assignment) in
   let* assignments = Masc_result_list.map parse rows in
-  if List.length assignments <> List.length selected
-  then Error "workspace curator answer must classify every selected fact once"
-  else
-    let seen = List.map (fun (assignment : Ledger.assignment) -> assignment.fact) assignments in
-    if List.length seen <> List.length (List.sort_uniq Ledger.compare_fact_ref seen)
-    then Error "workspace curator answer repeats a fact"
-    else Ok assignments
+  Ledger.prepare ~selected:batch.selected assignments
+  |> Result.map_error Ledger.apply_error_to_string

@@ -780,9 +780,6 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       Ledger.Ordinary { keeper_id; claim_sha256 = String.make 64 digit }
     in
     let north = side "fleet" 'b' and south = side "crew" 'c' in
-    let disagreement fact : Ledger.assignment =
-      { fact; decision = Ledger.Create_conflict "opposite opening times" }
-    in
     (match
        Result.bind
          (Ledger.apply Ledger.empty
@@ -790,7 +787,8 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
                       ; { Ledger.fact = north; claim = "Opens at dawn" }
                       ; { Ledger.fact = south; claim = "Opens at dusk" } ]
             [ { Ledger.fact; decision = Ledger.Create_claim sentence }
-            ; disagreement north; disagreement south ]
+            ; { Ledger.fact = north; decision = Ledger.Create_conflict "opposite opening times" }
+            ; { Ledger.fact = south; decision = Ledger.Join_new_conflict north } ]
           |> Result.map_error Ledger.apply_error_to_string)
          (Ledger.save ~base_path)
      with

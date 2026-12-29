@@ -6,8 +6,10 @@ val output_schema : Yojson.Safe.t
 val decode
   :  batch:Workspace_memory_request.batch
   -> Yojson.Safe.t
-  -> (Workspace_memory_ledger.assignment list, string) result
+  -> (Workspace_memory_ledger.plan, string) result
 (** Every [fact_id] is the request-local id of one selected fact, and a
     [join_claim] or [join_conflict] value is the request-local id of a claim or
     conflict the request shows. Both are mapped back to ledger identities; an
-    id the request did not show is refused. *)
+    id the request did not show is refused. [join_new_claim] and
+    [join_new_conflict] must refer to a selected creator of that kind in the
+    same response, never to a neighbour that is only context. *)

@@ -1304,10 +1304,10 @@ let test_world_promotions_join_their_ledger_claim () =
     match
       Ledger.apply Ledger.empty ~selected:[ alpha; beta; gamma; solo; echo ]
         [ { Ledger.fact = alpha.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
-        ; { Ledger.fact = beta.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
-        ; { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+        ; { Ledger.fact = beta.fact; decision = Ledger.Join_new_claim alpha.fact }
+        ; { Ledger.fact = gamma.fact; decision = Ledger.Join_new_claim alpha.fact }
         ; { Ledger.fact = solo.fact; decision = Ledger.Create_claim "Reviews name the head they read" }
-        ; { Ledger.fact = echo.fact; decision = Ledger.Create_claim "Reviews name the head they read" } ]
+        ; { Ledger.fact = echo.fact; decision = Ledger.Join_new_claim solo.fact } ]
     with
     | Ok ledger -> ledger
     | Error error -> fail (Ledger.apply_error_to_string error)
@@ -1403,7 +1403,7 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   let ledger =
     apply Ledger.empty ~selected:[ gamma; beta; solo ]
       [ { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
-      ; { Ledger.fact = beta.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+      ; { Ledger.fact = beta.fact; decision = Ledger.Join_new_claim gamma.fact }
       ; { Ledger.fact = solo.fact; decision = Ledger.Create_claim "Reviews name the head they read" } ]
   in
   save ledger;

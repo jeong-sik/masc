@@ -139,17 +139,16 @@ let test_retired_peers () =
 
 let test_curator_and_corrupt_world () =
   with_workspace @@ fun base_path ->
-  let selected : Ledger.pending_fact list =
-    List.map (fun claim ->
-      { Ledger.fact = Ledger.Ordinary { keeper_id = keeper_name;
-          claim_sha256 = Agent_core_sha256.hex claim }; claim })
-      ["Open on Fridays"; "Closed on Fridays"]
+  let side claim : Ledger.pending_fact =
+    { Ledger.fact = Ledger.Ordinary { keeper_id = keeper_name;
+        claim_sha256 = Agent_core_sha256.hex claim }; claim }
   in
+  let opens = side "Open on Fridays" and closes = side "Closed on Fridays" in
   let assignments : Ledger.assignment list =
-    List.map (fun (row : Ledger.pending_fact) ->
-      { Ledger.fact = row.fact; decision = Ledger.Create_conflict "Friday opening hours" }) selected
+    [ { fact = opens.fact; decision = Ledger.Create_conflict "Friday opening hours" }
+    ; { fact = closes.fact; decision = Ledger.Join_new_conflict opens.fact } ]
   in
-  Ledger.apply Ledger.empty ~selected assignments
+  Ledger.apply Ledger.empty ~selected:[ opens; closes ] assignments
   |> Result.map_error Ledger.apply_error_to_string |> require |> Ledger.save ~base_path |> require;
   let counts = read base_path inventory in
   check int "one Curator group" 1 Json.(counts |> member "conflict_count" |> to_int);

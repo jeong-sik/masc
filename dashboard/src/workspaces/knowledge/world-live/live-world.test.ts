@@ -1077,6 +1077,33 @@ it('reads other changes without discarding or silently redirecting an unfinished
   expect(host.requests[0]).toMatchObject({ question: words, evidence: [{ kind: 'memory', seq: 1 }] })
 })
 
+it('retains a whole-range draft on opening a row until the reader explicitly changes its subject', async () => {
+  const { view, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('기억 전체 선택')
+  const words = '이번 주에 어떤 변화가 있었어요?'
+  const submit = () => view.getByRole('button', { name: '물어보기' })
+  fireEvent.change(view.getByRole('textbox'), { target: { value: words } })
+  click(/부두 공사.*r1/)
+  expect(view.getByRole('heading', { name: '부두 공사' })).toBeTruthy()
+  expect(view.getByRole('textbox', { name: /변경 전체/ })).toHaveProperty('value', words)
+  expect(submit()).toHaveProperty('disabled', true)
+  fireEvent.submit(submit().closest('form')!)
+  expect(host.requests).toEqual([])
+  click('원래 기록으로')
+  expect(view.getByRole('button', { name: '기억 전체 선택', pressed: true })).toBeTruthy()
+  expect(submit()).toHaveProperty('disabled', false)
+  click(/부두 개방.*r2/)
+  expect(submit()).toHaveProperty('disabled', true)
+  click(/질문 대상 변경 · 부두 개방/)
+  expect(host.requests).toEqual([])
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests).toHaveLength(1)
+  expect(host.requests[0]).toMatchObject({ question: words, evidence: [{ kind: 'memory', seq: 2 }] })
+  expect(host.requests[0]?.memory_range).toBeUndefined()
+})
+
 it('requires the same evidence and exact period for a collection even when the range label stays the same', async () => {
   const { view, host, log, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
@@ -1086,7 +1113,8 @@ it('requires the same evidence and exact period for a collection even when the r
   const submit = () => view.getByRole('button', { name: '물어보기' })
   const refresh = async (count: number) => {
     click('다시 읽기')
-    await view.findByRole('button', { name: new RegExp('· 월드 메모리 · ' + count + '건') })
+    const label = log.missingEvidence > 0 ? '확인 ' : ''
+    await view.findByRole('button', { name: new RegExp('· 월드 메모리 · ' + label + count + '건') })
     expect(view.getByRole('textbox')).toBe(question)
   }
   await refresh(2)

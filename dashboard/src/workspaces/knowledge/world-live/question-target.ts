@@ -30,7 +30,11 @@ export function bind(scene: Scene, pick: Selection | null, rows: readonly Record
   return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
 }
 
-export function retarget(scene: Scene, pick: Selection, draft: Draft): Draft {
+/** Only the explicit whole-range control opts into a broader question.
+ * Reading a row never narrows the range a question was written about. */
+export function draftAfterSelection(scene: Scene, pick: Selection, draft: Draft | null): Draft | null {
+  if (!draft) return null
+  if (!pick.collection || draft.target?.pick.collection) return draft.answered ? null : draft
   const { words, mode } = draft
   return { words, mode, target: words.trim() ? bind(scene, pick, evidence(scene, pick)) : null }
 }
@@ -63,12 +67,14 @@ export function checkTarget(scene: Scene, target: Draft['target'] | undefined,
   const edited = changed(scene, target, rows)
   if (!requested) return { moved: edited, fresh: [] }
   const original = target.pick
-  const elsewhere = requested.place === 'memory' && original.place === 'memory' && !requested.collection
-    && !original.collection && requested.key !== null
-    && (requested.key !== original.key || requested.compareTo !== original.compareTo)
+  const rangeChanged = !!requested.collection !== !!original.collection
+  const elsewhere = requested.place === 'memory' && original.place === 'memory' && (rangeChanged
+    || (requested.key !== null && (requested.key !== original.key || requested.compareTo !== original.compareTo)))
   if (elsewhere) return {
     moved: true, fresh: evidence(scene, requested),
-    origin: !edited && rows[0] ? { pick: original, label: rows[0].publicRef ?? rows[0].title } : null,
+    origin: !edited && rows[0] ? {
+      pick: original, label: original.collection ? '기억 전체' : rows[0].publicRef ?? rows[0].title,
+    } : null,
   }
   if (requested.collection || (edited && rows.length)) return { moved: edited, fresh: edited ? rows : [] }
   if (requested.compareTo || (!edited && requested.key !== null)) return { moved: edited, fresh: [] }

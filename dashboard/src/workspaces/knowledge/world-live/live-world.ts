@@ -8,7 +8,7 @@ import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
 import { CuratorConflicts } from '../curator-conflicts'
 import { Guide, type Citation } from './guide'
-import { memoryRange, retarget, type Draft } from './question-target'
+import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { Inspector } from './inspector'
 import { choose, legendFor, openPlace, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
@@ -41,10 +41,8 @@ export function LiveWorld(props: LiveWorldProps) {
       if (!sameSelection(pick, next)) setPick(next)
       return
     }
-    const switchRange = pick?.place === 'memory' && next?.place === 'memory' && (pick.collection || next.collection)
-    const browsing = next?.place === 'memory' && next.key !== null && draft?.target?.pick.place === 'memory'
-    compose(switchRange && draft && next ? retarget(scene, next, draft)
-      : browsing && !draft?.answered ? draft : null)
+    const readingMemory = next?.place === 'memory' && (next.key !== null || next.collection)
+    compose(readingMemory && draft?.target?.pick.place === 'memory' ? draftAfterSelection(scene, next, draft) : null)
     nextSelection()
     setPick(next)
   }

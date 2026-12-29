@@ -296,7 +296,9 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
         onClick=${() => returnTo(origin.pick)}>원래 기록으로</button>`}
       ${!checkingMemory && rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
           disabled=${loading || lost} onClick=${() => {
-            compose({ words, mode, target: bind(scene, requested, fresh) })
+            const next = bind(scene, requested, fresh)
+            if (next?.pick.place === 'memory' && next.pick.key !== requested?.key) returnTo?.(next.pick)
+            compose({ words, mode, target: next })
             setEdition(null)
             setProblem(null)
           }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import type { CollaborationBranch } from '../../api/keeper-turn-collaboration'
 import { currentSessionEpoch } from '../../core/auth'
-import { observerConnected, startObserverStream } from '../../core/observer'
+import { observerConnected, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { html } from '../../lib/html'
 import { parseChatMessageBlocks } from './chat-blocks'
 import { decodeHistoryRow } from './chat-history-api'
@@ -66,7 +66,7 @@ describe('following a delegation at the original reply', () => {
     expect(delegationAnchors([], [], true).size).toBe(0)
   })
 
-  it('loads once on sight, follows both sides and sends only the selected identity for private text', async () => {
+  it('follows both sides on sight, stops waiting on cancellation and requests only the selected reply', async () => {
     const keeper = makeRosterKeeper({ name: 'alpha' })
     let observer: ReadableStreamDefaultController<Uint8Array> | undefined
     let show: (() => void) | undefined
@@ -79,7 +79,12 @@ describe('following a delegation at the original reply', () => {
       unobserve() {}
     })
     const calls: { operationName: string; variables: object; cache?: string }[] = []
-    const cancelled: CollaborationBranch = { ...dispatched, peer: 'gamma', operationRef: 'b'.repeat(64), state: 'CANCELLED' }
+    const cancelled: CollaborationBranch = {
+      ...dispatched, peer: 'gamma', operationRef: 'b'.repeat(64), state: 'CANCELLED', startedAt: null, settledAt: 7,
+    }
+    let failed: CollaborationBranch = {
+      ...dispatched, peer: 'delta', operationRef: 'd'.repeat(64), state: 'FAILED', settledAt: 9,
+    }
     const incoming: CollaborationBranch = { ...dispatched, operationRef: 'c'.repeat(64), relation: 'RECEIVED' }
     let edge = dispatched
     let allowed = true
@@ -102,7 +107,7 @@ describe('following a delegation at the original reply', () => {
         if (operationName === 'KeeperTurnCollaborationQuery' || operationName === 'KeeperChatDelegationReplyQuery') {
           calls.push({ operationName, variables, cache: init.cache })
           if (operationName === 'KeeperChatDelegationReplyQuery') return reply('<img src="/must-not-load">')
-          return allowed ? status([edge, incoming, cancelled]) : status([], true)
+          return allowed ? status([edge, incoming, failed, cancelled]) : status([], true)
         }
       }
       return json({ rows: [] })
@@ -116,29 +121,51 @@ describe('following a delegation at the original reply', () => {
     const list = await screen.findByRole('list', { name: '위임한 작업' })
     expect(list.closest('article')?.querySelector('.kp-msg-body')?.textContent).toContain('Asked the team')
     const states = () => within(list).getAllByRole('listitem').map(row => row.dataset.state)
-    expect(states()).toEqual(['RUNNING', 'CANCELLED'])
+    expect(states()).toEqual(['RUNNING', 'FAILED', 'CANCELLED'])
+    expect(within(list).getAllByText('요청자 수신 미확인')).toHaveLength(2)
     expect(calls).toEqual([{ operationName: 'KeeperTurnCollaborationQuery', variables: { keeper: 'alpha', turn }, cache: 'no-store' }])
     const succeeded = (name: string) => observer?.enqueue(new TextEncoder().encode(
       'data: ' + JSON.stringify({ type: 'keeper_turn_succeeded', name, elapsed_ms: 22, ts_unix: 18 }) + '\n\n'))
     edge = { ...done, returns: [] }
     await act(async () => { succeeded('unrelated'); succeeded('beta') })
-    await waitFor(() => expect(states()).toEqual(['SUCCEEDED', 'CANCELLED']))
+    await waitFor(() => expect(states()).toEqual(['SUCCEEDED', 'FAILED', 'CANCELLED']))
     expect(calls).toHaveLength(2)
     expect(within(list).queryByRole('button', { name: /수신 턴 보기/ })).toBeNull()
     edge = done
     await act(async () => { succeeded('alpha') })
     await within(list).findByRole('button', { name: /수신 턴 보기/ })
     expect(calls).toHaveLength(3)
+    // Only the failure can still notify the caller.
+    expect(within(list).getAllByText('요청자 수신 미확인')).toHaveLength(1)
+    failed = { ...failed, returns: [span('direct#509')] }
+    await act(async () => { succeeded('alpha') })
+    await waitFor(() => expect(within(list).getAllByRole('button', { name: /수신 턴 보기/ })).toHaveLength(2))
+    expect(calls).toHaveLength(4)
+    expect(within(list).queryByText('요청자 수신 미확인')).toBeNull()
+    // Wait for both frames to go through the real stream before counting
+    // requests. The caller and the cancelled peer can both do other work.
+    await act(async () => {
+      const delivered = new Promise<void>(resolve => {
+        let remaining = 2
+        const off = subscribeObserverFrames(() => {
+          if (--remaining === 0) { off(); resolve() }
+        })
+      })
+      succeeded('gamma')
+      succeeded('alpha')
+      await delivered
+    })
+    expect(calls).toHaveLength(4)
     fireEvent.click(within(list).getByRole('button', { name: '동료 답변 보기' }))
     const text = await within(list).findByRole('region', { name: 'beta의 답변' })
     expect(text.querySelector('img')).toBeNull()
     expect(text.textContent).toBe('<img src="/must-not-load">')
-    expect(calls[3]).toEqual({ operationName: 'KeeperChatDelegationReplyQuery', cache: 'no-store',
+    expect(calls[4]).toEqual({ operationName: 'KeeperChatDelegationReplyQuery', cache: 'no-store',
       variables: { keeper: 'alpha', turn, peer: 'beta', operation, execution: 'beta#6' } })
     allowed = false
     fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
     await waitFor(() => expect(list.isConnected).toBe(false))
-    expect(calls[4]).toEqual(calls[0])
+    expect(calls[5]).toEqual(calls[0])
     expect(screen.getByText('일부 기록을 확인할 수 없습니다.').getAttribute('role')).toBe('status')
     expect(text.isConnected).toBe(false)
     screen.unmount()

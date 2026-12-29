@@ -10,48 +10,93 @@ import subprocess
 import sys
 from difflib import SequenceMatcher
 from itertools import pairwise
+from math import ceil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
 INTERRUPTED = ("interrupted", "srt-interrupted")
 
 
-def fingerprints(path: Path) -> tuple[list[str], list[str]]:
-    # Hash the decoded pictures and PCM packets. A remux changes container
-    # timestamps, possibly also the first AAC packet's decoder history.
+def fingerprints(path: Path, *, audio_only: bool = False) -> tuple[list[str], list[str]]:
+    video = [] if audio_only else ["-map", "0:v:0", "-fps_mode:v", "passthrough"]
     raw = subprocess.check_output([
         *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
-        "-i", str(path), "-map", "0:v:0", "-map", "0:a:0", "-threads", "1",
-        "-fps_mode:v", "passthrough", "-f", "framehash", "-hash", "sha256", "pipe:1",
+        "-i", str(path), *video, "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads", "1",
+        "-f", "framehash", "-hash", "sha256", "pipe:1",
     ], text=True)
     media: tuple[list[str], list[str]] = ([], [])
     for line in raw.splitlines():
         if line and not line.startswith("#"):
             stream, _, _, _, _, digest = line.split(",")
-            media[int(stream)].append(digest.strip())
+            media[1 if audio_only else int(stream)].append(digest.strip())
     return media
 
 
+def packets(path: Path) -> dict[str, list[dict]]:
+    rows = json.loads(subprocess.check_output([
+        *ANALYSIS, "ffprobe", "-v", "error", "-show_packets", "-show_data_hash", "sha256",
+        "-show_entries", "packet=codec_type,pts_time,data_hash", "-of", "json", str(path),
+    ]))["packets"]
+    return {kind: [p for p in rows if p["codec_type"] == kind] for kind in ("video", "audio")}
+
+
+def check_audio(
+    master: Path, source: dict[str, list[dict]], observed: dict[str, list[dict]],
+    picture: int, original: list[str], received: list[str],
+) -> tuple[int, int]:
+    # Anchor the join to the matching picture. Do not search for the
+    # longest audio match, especially during silence and steady tones.
+    audio = source["audio"]
+    delta = float(observed["audio"][0]["pts_time"]) - float(observed["video"][0]["pts_time"])
+    position = float(source["video"][picture]["pts_time"]) + delta - float(audio[0]["pts_time"])
+    index = round(position * 48000 / 1024)
+    count = len(observed["audio"])
+    assert index >= 0 and index + count <= len(audio), (index, count, len(audio))
+    expected = [p["data_hash"] for p in audio[index:index + count]]
+    assert [p["data_hash"] for p in observed["audio"]] == expected, ("AAC payload", index, count)
+    pcm = original[:count]
+    if index:
+        # A new AAC decoder has no state from earlier access units. Cut the
+        # *source* without re-encoding and verify every packet again before
+        # comparing PCM, including the very first and last received blocks.
+        with TemporaryDirectory(dir=master.parent) as tmp:
+            window = Path(tmp) / "window.m4a"
+            start = float(audio[index]["pts_time"]) - 512 / 48000
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1",
+                "-i", master, "-map", "0:a:0", "-ss", str(start), "-c:a", "copy",
+                "-frames:a", str(count), "-avoid_negative_ts", "make_zero", window,
+            ], check=True)
+            assert [p["data_hash"] for p in packets(window)["audio"]] == expected, (index, count)
+            pcm = fingerprints(window, audio_only=True)[1]
+    assert len(received) == count and received == pcm, ("decoded PCM", index, count)
+    return index, len(pcm)
+
+
 def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
-    reference = fingerprints(folder / "recording" / "tv.mp4")
+    master = folder / "recording" / "tv.mp4"
+    reference = fingerprints(master)
+    source = packets(master)
     for receipt in receipts:
         path = folder / (receipt["name"] + ".mp4")
         received = fingerprints(path)
         receipt["bytes"] = path.stat().st_size
-        packets = json.loads(subprocess.check_output([
-            *ANALYSIS, "ffprobe", "-v", "error", "-show_packets", "-show_entries",
-            "packet=codec_type,pts_time", "-of", "json", str(path),
-        ]))["packets"]
+        observed = packets(path)
+        video = SequenceMatcher(None, reference[0], received[0], autojunk=False).find_longest_match()
+        assert video.size == len(received[0]) > 0, (receipt["name"], video)
+        audio, blocks = check_audio(master, source, observed, video.a, reference[1], received[1])
+        receipt["source_aac_index"] = audio
         for i, (kind, rate) in enumerate((("video", fps), ("audio", 48000 / 1024))):
-            sample = received[i]
-            match = SequenceMatcher(None, reference[i], sample, autojunk=False).find_longest_match()
-            times = [float(p["pts_time"]) for p in packets if p["codec_type"] == kind]
+            matched = video.size if kind == "video" else blocks
+            first = video.a if kind == "video" else audio
+            times = [float(p["pts_time"]) for p in observed[kind]]
             gaps = [b - a for a, b in pairwise(times)]
             receipt[kind] = {
                 "first_pts_s": times[0], "last_pts_s": times[-1],
                 "min_gap_ms": round(min(gaps) * 1000, 3), "max_gap_ms": round(max(gaps) * 1000, 3),
-                "received": len(sample), "contiguous_matches": match.size,
-                "first_match_s": round(match.a / rate, 3), "matched_s": round(match.size / rate, 3),
+                "received": len(received[i]), "contiguous_matches": matched,
+                "first_match_s": round(first / rate, 3), "matched_s": round(matched / rate, 3),
             }
     (folder / "links.json").write_text(json.dumps(receipts, indent=2) + "\n")
     print(receipts, flush=True)
@@ -65,8 +110,10 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
             assert receipt["sender"]["reply_drain_s"] is not None, receipt
             assert receipt["sender"]["forwarded_bytes"] > 0, receipt
         for kind, rate in (("audio", 48000 / 1024), ("video", fps)):
-            assert receipt[kind]["received"] == round(seconds * rate), receipt
-            assert receipt[kind]["contiguous_matches"] == receipt[kind]["received"], receipt
+            # A receiver cut at 4 s includes only packets whose PTS is
+            # before the cut. A late join may start partway into a block.
+            start = receipt[kind]["first_pts_s"] if interrupted and kind == "audio" else 0
+            assert receipt[kind]["received"] == ceil((seconds - start) * rate), receipt
             assert 0 < receipt[kind]["min_gap_ms"] <= receipt[kind]["max_gap_ms"] < 2000 / rate, receipt
     check_receiver_files(folder, fps)
 

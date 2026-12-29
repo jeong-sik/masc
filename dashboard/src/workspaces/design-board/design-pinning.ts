@@ -272,7 +272,8 @@ function NewWord({ inspection, arrangement, tap, cancelPending, hearer, onSay, o
               note.current?.focus({ preventScroll: true })
             }}>이동 취소</button>
           </div>`
-        : html`<${ElementProperties} inspection=${inspection} move=${change ? arrangement?.edit : undefined}>
+        : html`<${ElementProperties} inspection=${inspection} move=${change ? arrangement?.edit : undefined}
+            preview=${arrangement?.preview}>
             ${arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`}
           <//>`}
       ${change ? html`<${ArrangeOptions} arrangement=${arrangement} />`

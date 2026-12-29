@@ -130,10 +130,8 @@ const unloadedElements = async () => {
 const openPicture = async () => {
   const { page, readings, capture } = await unloadedElements()
   fireEvent.pointerEnter(page)
-  await waitFor(() => {
-    fireEvent.pointerMove(page, mouse(195, 550))
-    expect(over()).toBeTruthy()
-  })
+  fireEvent.pointerMove(page, mouse(195, 550))
+  await waitFor(() => expect(over()).toBeTruthy())
   return { page, readings, capture }
 }
 /** The mouse over this place of the page, whose button is down or not. */
@@ -241,6 +239,40 @@ it('lets the reader type a capital letter to find an element and still cancel', 
   expect(sentPins()).toHaveLength(0)
 })
 
+it.each(['hover', 'left', 'escaped'])('uses the last pointer state when the outlines arrive (%s)', async phase => {
+  const { page, readings } = await unloadedElements()
+  let finish!: (reply: Response) => void
+  const answer = new Promise<Response>(resolve => { finish = resolve })
+  between = (_, body) => {
+    if (kindOf(body) !== 'elements') return undefined
+    readings.push(body.arguments)
+    return answer
+  }
+  fireEvent.pointerEnter(page)
+  fireEvent.pointerMove(page, mouse(195, 700))
+  fireEvent.pointerMove(page, mouse(195, 550))
+  if (phase === 'left') fireEvent.pointerLeave(page)
+  if (phase === 'escaped') {
+    fireEvent.pointerDown(page, mouse(195, 550, 1))
+    fireEvent.pointerMove(page, mouse(215, 600, 1))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+  }
+  await waitFor(() => expect(readings).toHaveLength(1))
+  expect(over()).toBeNull()
+  await act(async () => finish(measured()))
+  if (phase === 'hover') {
+    const heading = over()!.style.width
+    fireEvent.pointerMove(page, mouse(195, 700))
+    expect(over()!.style.width).not.toBe(heading)
+  } else {
+    expect(over()).toBeNull()
+    expect(lifted()).toBeNull()
+    expect(box()).toBeNull()
+  }
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+})
+
 it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
   const { page } = await unloadedElements()
   let finish!: (reply: Response) => void
@@ -290,8 +322,8 @@ it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves t
     return
   }
   if (phase === 'held') {
-    fireEvent.pointerMove(page, mouse(215, 604, 1))
     expect(lifted()).toBeTruthy()
+    expect(screen.queryByRole('group', { name: '배치와 부품 제안' })).toBeNull()
     release(page, mouse(215, 610))
   }
   if (phase === 'held' || phase === 'released') {
@@ -396,6 +428,44 @@ it('carries an element from where it is pressed, and proposes the move only when
   expect(readings).toHaveLength(1)
 })
 
+it('tracks a direct drag in the selected element’s coordinates and restores them on cancellation', async () => {
+  const { page, readings } = await openPicture()
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  release(page, mouse(195, 550))
+  const original = [title!.x, title!.y]
+  expect(position()).toEqual(original)
+  const note = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '직접 쓰기' })
+  fireEvent.input(note, { target: { value: '작성 중인 메모' } })
+
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  expect(position()).toEqual([title!.x + 20, title!.y + 12])
+  fireEvent.pointerMove(page, mouse(195, 574, 1))
+  expect(position()).toEqual([title!.x, title!.y + 24])
+  expect(screen.queryByRole('group', { name: '배치와 부품 제안' })).toBeNull()
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  expect(position()).toEqual(original)
+  release(page, mouse(195, 574))
+
+  // Taking another element does not move this selection until the drop.
+  fireEvent.pointerDown(page, mouse(195, 700, 1))
+  fireEvent.pointerMove(page, mouse(155, 700, 1))
+  expect(lifted()).toBeTruthy()
+  expect(position()).toEqual(original)
+  fireEvent.pointerCancel(page, mouse(155, 700))
+  expect(position()).toEqual(original)
+
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  expect(position()).toEqual([title!.x + 20, title!.y + 12])
+  fireEvent.pointerCancel(page, mouse(215, 562))
+  expect(position()).toEqual(original)
+  expect(note.isConnected).toBe(true)
+  expect(note.value).toBe('작성 중인 메모')
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+})
+
 it('puts an element back on Escape, and leaves nothing where the button goes up', async () => {
   const { page } = await openPicture()
   fireEvent.pointerDown(page, mouse(195, 550, 1))
@@ -422,6 +492,14 @@ it('puts an element back on Escape, and leaves nothing where the button goes up'
   fireEvent.pointerMove(page, mouse(215, 562, 1))
   release(page, mouse(215, 562))
   await proposal()
+  // A second direct drag starts on the original drawing. Escape keeps
+  // the first proposal, including the coordinates that are already set.
+  fireEvent.pointerDown(page, mouse(195, 544, 1))
+  fireEvent.pointerMove(page, mouse(175, 544, 1))
+  expect(position()).toEqual([title!.x - 20, title!.y])
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  release(page, mouse(175, 544))
+  expect(position()).toEqual([title!.x + 20, title!.y + 12])
   const piece = screen.getByRole('button', { name: '선택한 요소 이동' })
   piece.setPointerCapture = vi.fn()
   fireEvent.pointerDown(piece, mouse(215, 562, 1))

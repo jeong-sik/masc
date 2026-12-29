@@ -207,18 +207,36 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
             match cfg.editing_field_key with
             | Some ek when (not is_sec) && String.equal ek f.full_key -> (
                 match f.kind with
+                | Wire_config.Field_int _ ->
+                    Form.int_val_of_raw cfg.editing_buffer
+                | Wire_config.Field_float _ ->
+                    Form.float_val_of_raw cfg.editing_buffer
+                | Wire_config.Field_secret ->
+                    Form.secret_val ~revealed:false cfg.editing_buffer
                 | Wire_config.Field_text ->
-                    Form.Multiline_val (cfg.editing_buffer ^ "_")
+                    Form.Multiline_val cfg.editing_buffer
                 | Wire_config.Field_bool
-                | Wire_config.Field_int _
-                | Wire_config.Field_float _
                 | Wire_config.Field_string
                 | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
                 | Wire_config.Field_string_list
-                | Wire_config.Field_structured
-                | Wire_config.Field_secret ->
-                    Form.Text_val (cfg.editing_buffer ^ "_"))
+                | Wire_config.Field_structured ->
+                    Form.Text_val cfg.editing_buffer)
             | Some _ | None -> staged_val
+          in
+          let validators =
+            match f.kind with
+            | Wire_config.Field_int { min; max } ->
+                [ Form.Int_range { min; max } ]
+            | Wire_config.Field_float { lower; upper } ->
+                [ Form.Float_range { lower; upper } ]
+            | Wire_config.Field_bool
+            | Wire_config.Field_string
+            | Wire_config.Field_text
+            | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
+            | Wire_config.Field_string_list
+            | Wire_config.Field_structured
+            | Wire_config.Field_secret ->
+                []
           in
           let help =
             let env_help =
@@ -259,14 +277,17 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
             Form.make_field ~key:f.full_key ~label:(Say.literal leaf_lbl) ?help
               ~provenance:(map_provenance ~keeper:name f.provenance)
               ~reload_scope:(map_reload_scope f.reload_scope)
+              ~validators
               ~read_only:((not f.writable) || is_sec)
               effective_initial
           in
-          {
-            base with
-            value = current_val;
-            error = Config_store.unread_value_notice cfg f;
-          })
+          let updated = { base with value = current_val } in
+          let error =
+            match Config_store.unread_value_notice cfg f with
+            | Some _ as notice -> notice
+            | None -> Form.validate_field updated
+          in
+          { updated with error })
         schema_fields
     else
       (* Until the schema of this Keeper is read there is nothing to fill a
@@ -282,11 +303,13 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
       Text_util.clamp_index len cfg.selected_field_index
     else 0
   in
-  ( {
-      st0 with
-      focused;
-      editing = target_matches && Option.is_some cfg.editing_field_key;
-    }
+  let editing =
+    target_matches
+    && len > 0
+    && Option.equal String.equal cfg.editing_field_key
+         (Some st0.fields.(focused).key)
+  in
+  ( { st0 with focused; editing }
   , schema_loaded_for_target )
 
 let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -406,6 +429,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~section_header ~show_row_badges:false
            ~focused:
              (Pane_focus.is_keeper_config_active model && Pane_focus.body_has_focus model)
+           ~edit_cursor:model.config.editing_cursor
            form_st);
     match server_diff_opt with
     | Some resp when diff_h >= 2 ->

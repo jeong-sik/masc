@@ -631,6 +631,132 @@ let palette_discord_sources (m : Model.t) =
   | Model.Palette_discord_replies _ ->
       []
 
+let palette_section_rank = function
+  | Pal_sec_commands -> 0
+  | Pal_sec_workspaces -> 1
+  | Pal_sec_keepers -> 2
+  | Pal_sec_companies -> 3
+  | Pal_sec_goals_tasks -> 4
+  | Pal_sec_board_wiki -> 5
+  | Pal_sec_sandboxes -> 6
+  | Pal_sec_settings -> 7
+  | Pal_sec_slash -> 8
+
+let equal_palette_section a b =
+  Int.equal (palette_section_rank a) (palette_section_rank b)
+
+type command_row =
+  | Row_header of palette_section
+  | Row_overflow of int
+  | Row_entry of {
+      selectable_idx : int;
+      entry : palette_entry;
+    }
+
+let command_rows (m : Model.t) =
+  let entries, overflow = palette_entries_with_overflow m in
+  let overflow_for sec =
+    List.find_map
+      (fun (s, n) -> if equal_palette_section s sec then Some n else None)
+      overflow
+  in
+  let rows = ref [] in
+  let prev_sec = ref None in
+  let flush_overflow () =
+    match !prev_sec with
+    | None -> ()
+    | Some sec -> (
+        match overflow_for sec with
+        | Some n when n > 0 -> rows := Row_overflow n :: !rows
+        | Some _ | None -> ())
+  in
+  List.iteri
+    (fun selectable_idx (entry : palette_entry) ->
+      let changed =
+        match !prev_sec with
+        | Some s -> not (equal_palette_section s entry.section)
+        | None -> true
+      in
+      if changed then begin
+        flush_overflow ();
+        rows := Row_header entry.section :: !rows;
+        prev_sec := Some entry.section
+      end;
+      rows := Row_entry { selectable_idx; entry } :: !rows)
+    entries;
+  flush_overflow ();
+  List.rev !rows
+
+let show_mode_bar ~inner_h (mode : Model.palette_mode) =
+  inner_h >= 4
+  &&
+  match mode with
+  | Model.Palette_discord_replies _ -> false
+  | Model.Palette_commands | Model.Palette_keepers -> true
+
+let list_height_for_inner ~inner_h (mode : Model.palette_mode) =
+  Int.max 0 (inner_h - if show_mode_bar ~inner_h mode then 3 else 2)
+
+let list_height (m : Model.t) =
+  let modal_h = Int.min (Int.max 0 (m.viewport.rows - 4)) 22 in
+  let inner_h = Int.max 0 (modal_h - 2) in
+  Int.max 1 (list_height_for_inner ~inner_h m.palette.mode)
+
+type visual_bounds = {
+  selectable_len : int;
+  total_rows : int;
+  selected_row_pos : int;
+}
+
+let visual_bounds ?selected (m : Model.t) =
+  let sel = match selected with Some s -> s | None -> m.palette.selected in
+  match m.palette.mode with
+  | Model.Palette_commands ->
+      let rows = command_rows m in
+      let selectable_len =
+        List.fold_left
+          (fun acc -> function
+            | Row_entry _ -> acc + 1
+            | Row_header _ | Row_overflow _ -> acc)
+          0 rows
+      in
+      let total_rows = List.length rows in
+      let clamped_sel = Text_util.clamp_index selectable_len sel in
+      let rec find i = function
+        | [] -> 0
+        | Row_entry { selectable_idx; _ } :: _
+          when selectable_len > 0 && Int.equal selectable_idx clamped_sel ->
+            i
+        | (Row_header _ | Row_overflow _ | Row_entry _) :: rest ->
+            find (i + 1) rest
+      in
+      { selectable_len; total_rows; selected_row_pos = find 0 rows }
+  | Model.Palette_keepers ->
+      let len = List.length (palette_filtered_keepers m) in
+      let clamped_sel = Text_util.clamp_index len sel in
+      { selectable_len = len; total_rows = len; selected_row_pos = clamped_sel }
+  | Model.Palette_discord_replies _ ->
+      let len = List.length (palette_discord_sources m) in
+      let clamped_sel = Text_util.clamp_index len sel in
+      { selectable_len = len; total_rows = len; selected_row_pos = clamped_sel }
+
+let compute_scroll_for_selection ~selected (m : Model.t) =
+  let { selectable_len; total_rows; selected_row_pos } =
+    visual_bounds ~selected m
+  in
+  if selectable_len = 0 || total_rows = 0 then 0
+  else
+    let list_h = list_height m in
+    let scroll, _ =
+      Masc_tui_ui.Table.compute_viewport ~total_rows ~viewport_rows:list_h
+        ~scroll:m.nav.palette_scroll_offset
+        ~selected:(Some selected_row_pos)
+    in
+    let clamped_sel = Text_util.clamp_index selectable_len selected in
+    if clamped_sel = 0 && selected_row_pos = 1 && scroll = 1 && list_h >= 2 then
+      0
+    else scroll
+
 let palette_len (m : Model.t) =
   match m.palette.mode with
   | Model.Palette_commands -> List.length (palette_entries m)

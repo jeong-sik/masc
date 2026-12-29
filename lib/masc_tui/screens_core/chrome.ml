@@ -749,10 +749,13 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
     let lang = model.lang in
     let gap = Layout.sub_tab_gap breakpoint in
     let left_pad = Layout.outer_margin breakpoint + 1 in
-    let filter_q = String.trim (active_filter_text model) in
+    let filter_raw = active_filter_text model in
+    let filter_q = String.trim filter_raw in
     let filter_active =
       model.nav.filter_focused || not (String.equal filter_q "")
     in
+    let right_pad = Layout.outer_margin breakpoint + 1 in
+    let max_right_w = Int.max 8 (rect.w / 2) in
     let keeper_focus_context =
       (not (Pane_focus.is_keeper_config_active model))
       && Option.is_none model.nav.overlay
@@ -769,10 +772,16 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let right_text, right_style =
       if model.nav.filter_focused then
-        ( Printf.sprintf " / %s_ " filter_q,
+        let shown_q =
+          Render_util.query_tail ~max_w:(Int.max 0 (max_right_w - 5)) filter_raw
+        in
+        ( Printf.sprintf " / %s_ " shown_q,
           Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
       else if not (String.equal filter_q "") then
-        ( Printf.sprintf " / %s " filter_q,
+        let shown_q =
+          Render_util.query_tail ~max_w:(Int.max 0 (max_right_w - 4)) filter_q
+        in
+        ( Printf.sprintf " / %s " shown_q,
           Typography.accent ~bg:pill_bg ~bold:true theme )
       else if keeper_focus_context then
         let hint =
@@ -837,8 +846,6 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       else
         ("", whisper_style)
     in
-    let right_pad = Layout.outer_margin breakpoint + 1 in
-    let max_right_w = Int.max 8 (rect.w / 2) in
     let fitted_right =
       if filter_active then
         Grapheme.truncate_to_width ~max_width:max_right_w right_text

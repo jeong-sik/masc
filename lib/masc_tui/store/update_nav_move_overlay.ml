@@ -4,15 +4,8 @@ open Masc_tui_keymap
 let move_palette ~delta (m : Model.t) =
   let len = Palette_search.palette_len m in
   let selected = Text_util.clamp_index len (m.palette.selected + delta) in
-  let list_h =
-    let modal_h = min (max 0 (m.viewport.rows - 4)) 22 in
-    let inner_h = max 0 (modal_h - 2) in
-    max 1 (inner_h - 3)
-  in
-  let palette_scroll_offset, _ =
-    Masc_tui_ui.Table.compute_viewport ~total_rows:(max 1 len)
-      ~viewport_rows:list_h ~scroll:m.nav.palette_scroll_offset
-      ~selected:(Some selected)
+  let palette_scroll_offset =
+    Palette_search.compute_scroll_for_selection ~selected m
   in
   ( {
       m with

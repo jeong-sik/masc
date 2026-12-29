@@ -21,4 +21,19 @@ val render_tool_detail_rows : theme:Masc_tui_core.Theme.t -> lang:Masc_tui_core.
 
 val markdown_rows : ?rail_rgb:Masc_tui_core.Theme.rgb -> theme:Masc_tui_core.Theme.t -> width:int -> prefix:string -> cont_prefix:string -> prefix_fg:Masc_tui_core.Theme.rgb -> bg_rgb:Masc_tui_term.Color.rgb -> ?full_bleed_bg:bool -> ?embeds:Masc_tui_ui.Markdown.embed list -> string -> transcript_row list
 
+type scroll_window = {
+  start : int;
+  visible : int;
+  hidden_below : int;
+}
+(** Viewport slice for [total] transcript rows in a pane of height [rect_h] at
+    bottom-relative [scroll] offset: [start] is the 0-based first row drawn,
+    [visible] is the number of transcript rows drawn above any follow cue, and
+    [hidden_below] is the count of rows below [start + visible]. *)
+
+val scroll_window : total:int -> rect_h:int -> scroll:int -> scroll_window
+(** Pure SSOT scroll-window projection shared by {!draw_transcript_rows_arr}
+    and {!Keeper_chat_view}. At [scroll = 0], the bottom row is flush with the
+    viewport bottom; at [scroll = max 0 (total - rect_h)], [start = 0]. *)
+
 val draw_transcript_rows_arr : Masc_tui_term.Cell_grid.t -> rect:Masc_tui_core.Rect.t -> theme:Masc_tui_core.Theme.t -> pad_x:int -> scroll:int -> transcript_row array -> unit

@@ -1,3 +1,4 @@
+module Glyph = Masc_tui_core.Glyph
 module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say
 module Theme = Masc_tui_core.Theme
@@ -691,9 +692,8 @@ let short_workspace_path path =
         String.sub path (idx + 1) (String.length path - idx - 1)
     | Some _ | None -> path
   in
-  if String.length tail > short_path_tail_max_len then
-    String.sub tail 0 short_path_tail_max_len ^ "\xe2\x80\xa6"
-  else tail
+  Grapheme.truncate_to_width ~max_width:short_path_tail_max_len
+    ~ellipsis:(Glyph.to_utf8 Glyph.Ellipsis) tail
 
 let html_render_cache_mu = Stdlib.Mutex.create ()
 let html_render_cache :

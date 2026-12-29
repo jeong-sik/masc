@@ -103,4 +103,10 @@ val int_s : int -> string
 
 val sep_dot_space : string
 
+val query_tail : max_w:int -> string -> string
+(** Keep the trailing end of a search/filter query within [max_w] terminal
+    columns so actively typed characters remain visible on narrow terminals.
+    Prepends {!Masc_tui_core.Glyph.Ellipsis} on a grapheme cluster boundary
+    when truncated; returns [""] when [max_w <= 0]. *)
+
 val put_left_right : Masc_tui_term.Cell_grid.t -> clip:Masc_tui_core.Rect.t -> y:int -> left_text:string -> left_style:Masc_tui_term.Style.t -> right_text:String.t -> right_style:Masc_tui_term.Style.t -> unit

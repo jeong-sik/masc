@@ -1200,6 +1200,313 @@ let test_p1_scope_mismatch_memory_and_config () =
   Alcotest.(check bool) "Field_secret staged Set_scalar never leaks plaintext" false
     (contains_sub ~needle:"ghp_SHOULD_NOT_LEAK" sec_txt)
 
+let test_transcript_scroll_window_and_row_zero_reachability () =
+  let check label ~total ~rect_h ~scroll ~exp_start ~exp_visible ~exp_hidden =
+    let win = Keeper_transcript_rows.scroll_window ~total ~rect_h ~scroll in
+    Alcotest.(check (triple int int int))
+      label
+      (exp_start, exp_visible, exp_hidden)
+      (win.start, win.visible, win.hidden_below)
+  in
+  (* total = 20, rect_h = 10 -> max_scroll = 10 *)
+  check "scroll=0 bottom flush" ~total:20 ~rect_h:10 ~scroll:0
+    ~exp_start:10 ~exp_visible:10 ~exp_hidden:0;
+  check "scroll=1 moves top immediately & shows cue" ~total:20 ~rect_h:10 ~scroll:1
+    ~exp_start:9 ~exp_visible:9 ~exp_hidden:2;
+  check "scroll=max_scroll reaches Row 0" ~total:20 ~rect_h:10 ~scroll:10
+    ~exp_start:0 ~exp_visible:9 ~exp_hidden:11;
+  check "scroll>max_scroll clamps at Row 0" ~total:20 ~rect_h:10 ~scroll:99
+    ~exp_start:0 ~exp_visible:9 ~exp_hidden:11;
+  check "scroll<0 clamps at bottom" ~total:20 ~rect_h:10 ~scroll:(-5)
+    ~exp_start:10 ~exp_visible:10 ~exp_hidden:0;
+  (* total = rect_h + 1 *)
+  check "total=rect_h+1 scroll=0" ~total:11 ~rect_h:10 ~scroll:0
+    ~exp_start:1 ~exp_visible:10 ~exp_hidden:0;
+  check "total=rect_h+1 scroll=1 reaches Row 0" ~total:11 ~rect_h:10 ~scroll:1
+    ~exp_start:0 ~exp_visible:9 ~exp_hidden:2;
+  (* rect_h = 1: no follow cue steals the single row *)
+  check "rect_h=1 scroll=0" ~total:5 ~rect_h:1 ~scroll:0
+    ~exp_start:4 ~exp_visible:1 ~exp_hidden:0;
+  check "rect_h=1 scroll=1" ~total:5 ~rect_h:1 ~scroll:1
+    ~exp_start:3 ~exp_visible:1 ~exp_hidden:1;
+  check "rect_h=1 scroll=max" ~total:5 ~rect_h:1 ~scroll:4
+    ~exp_start:0 ~exp_visible:1 ~exp_hidden:4;
+  (* Short content & empty bounds *)
+  check "total<=rect_h" ~total:5 ~rect_h:10 ~scroll:3
+    ~exp_start:0 ~exp_visible:5 ~exp_hidden:0;
+  check "empty total" ~total:0 ~rect_h:10 ~scroll:0
+    ~exp_start:0 ~exp_visible:0 ~exp_hidden:0;
+  (* End-to-end Keeper_chat_view: Row 0 reachable at max_scroll & cue shows hidden_below *)
+  let m0 = make_populated_model ~cols:100 ~rows:24 ~lang:Say.Lang_en in
+  let mk_msg i text : Wire_chat_history.chat_message =
+    {
+      id = Printf.sprintf "sw-%02d" i;
+      role = Wire_chat_history.Role_user;
+      content = text;
+      ts_unix = now_unix -. float_of_int ((20 - i) * 60);
+      turn_ref = None;
+      model_used = None;
+      tool_call_id = None;
+      tool_call_name = None;
+      execution_id = None;
+      provenance = None;
+      failure_kind = None;
+      thinking = None;
+      retained_images = [];
+      tool_meta = None;
+      trace_tools = [];
+    }
+  in
+  let messages =
+    mk_msg 0 "ROW_ZERO_FIRST_MSG"
+    :: List.init 14 (fun i -> mk_msg (i + 1) (Printf.sprintf "FILLER_ROW_%02d" i))
+  in
+  let fleet =
+    m0.fleet
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
+         ~keeper:"e-masc-the-leader"
+         { messages; has_more = false; next_cursor = None }
+    |> Fleet_roster.select_keeper "e-masc-the-leader"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+  in
+  let rect = Rect.make ~x:0 ~y:0 ~w:80 ~h:11 in
+  let body_h = rect.h - 1 in
+  let pad_x = Ops_common.pad_x_for ~model:m0 (Rect.make ~x:0 ~y:0 ~w:rect.w ~h:body_h) in
+  let prose_w = Chat_transcript.prose_width ~content_w:(rect.w - (2 * pad_x)) in
+  let m_base = { m0 with fleet } in
+  let total_rows =
+    Chat_transcript.count_transcript_rows ~model:m_base ~keeper:"e-masc-the-leader"
+      ~width:prose_w
+  in
+  let max_scroll = Int.max 0 (total_rows - body_h) in
+  Alcotest.(check bool) "fixture overflows chat body" true (max_scroll >= 5);
+  let render_at scroll =
+    let m = { m_base with fleet = { m_base.fleet with chat_scroll_offset = scroll } } in
+    let g = Cell_grid.create ~cols:rect.w ~rows:rect.h in
+    Keeper_chat_view.render_chat_tab g ~rect ~theme:(Ops_common.theme_of_model m)
+      ~model:m ~name:"e-masc-the-leader" ~activity:None None;
+    g
+  in
+  let g_s0 = render_at 0 in
+  let g_s1 = render_at 1 in
+  let g_top = render_at max_scroll in
+  Alcotest.(check bool) "scroll=1 moves row 0 of viewport immediately vs scroll=0" true
+    (not (String.equal (grid_row_text g_s0 ~y:0) (grid_row_text g_s1 ~y:0)));
+  let expected_s1_cue =
+    let w = Keeper_transcript_rows.scroll_window ~total:total_rows ~rect_h:body_h ~scroll:1 in
+    Printf.sprintf "%d lines below" w.hidden_below
+  in
+  Alcotest.(check bool) "follow cue displays hidden_below (not raw scroll)" true
+    (contains_sub ~needle:expected_s1_cue (grid_row_text g_s1 ~y:(body_h - 1)));
+  Alcotest.(check bool) "scroll=max_scroll renders Row 0 (first message header/content)" true
+    (contains_sub ~needle:"ROW_ZERO_FIRST_MSG" (grid_all_text g_top))
+
+let test_keeper_config_edit_cursor_multiline_and_typed_validation () =
+  let m0 = make_populated_model ~cols:120 ~rows:36 ~lang:Say.Lang_ko in
+  let mk_field ~key ~kind ~value : Wire_config.schema_field =
+    {
+      table = "keeper";
+      key;
+      full_key = "keeper." ^ key;
+      label = key;
+      env = None;
+      description = None;
+      kind;
+      value;
+      default_value = None;
+      provenance = Wire_config.Prov_keeper;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let f_text =
+    mk_field ~key:"instructions" ~kind:Wire_config.Field_text
+      ~value:(Wire_config.Val_string "기존 지침")
+  in
+  let f_str =
+    mk_field ~key:"note" ~kind:Wire_config.Field_string
+      ~value:(Wire_config.Val_string "기존 메모")
+  in
+  let f_int =
+    mk_field ~key:"max_turns"
+      ~kind:(Wire_config.Field_int { min = Some 1; max = Some 100 })
+      ~value:(Wire_config.Val_int 20)
+  in
+  let f_float =
+    mk_field ~key:"temperature"
+      ~kind:(Wire_config.Field_float { lower = None; upper = None })
+      ~value:(Wire_config.Val_float 0.5)
+  in
+  let schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_keeper "wkbl-growth";
+      keeper = Some "wkbl-growth";
+      file_exists = true;
+      file_sha256 = "sha-edit-test";
+      sections =
+        [
+          {
+            id = "keeper";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keeper";
+            fields = [ f_text; f_str; f_int; f_float ];
+          };
+        ];
+    }
+  in
+  let base_cfg =
+    Config_store.empty
+    |> Config_store.set_target (Wire_config.Target_keeper "wkbl-growth")
+    |> Config_store.apply_schema ~observed_at:now_mono schema
+  in
+  let mk_model cfg =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          workspace = Nav.Keepers;
+          pane_index = 1;
+          zoomed = true;
+          sidebar_focused = false;
+        };
+      fleet =
+        m0.fleet
+        |> Fleet_roster.select_keeper "wkbl-growth"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
+      config = cfg;
+    }
+  in
+  (* 1. Editing Field_text (keeper.instructions) with multiline Korean + mid-line cursor *)
+  let multi_text = "첫째줄한글\n둘째줄내용" in
+  let cfg_multi =
+    {
+      base_cfg with
+      selected_field_index = 0;
+      editing_field_key = Some "keeper.instructions";
+      editing_buffer = multi_text;
+      editing_cursor = 6; (* right after "첫째" *)
+    }
+  in
+  let m_multi = mk_model cfg_multi in
+  let form_multi, loaded =
+    Keeper_config_view.build_keeper_form_state ~model:m_multi ~name:"wkbl-growth"
+      ~target_matches:true ~suppress_local_diff:false
+  in
+  Alcotest.(check bool) "schema loaded for target" true loaded;
+  Alcotest.(check bool) "form enters editing state" true form_multi.editing;
+  (match form_multi.fields.(0).value with
+  | Form.Multiline_val s ->
+      Alcotest.(check string) "Multiline_val preserves exact buffer without trailing '_'"
+        multi_text s
+  | Form.Text_val _
+  | Form.Int_val _
+  | Form.Float_val _
+  | Form.Bool_val _
+  | Form.Enum_val _
+  | Form.Secret_val _ ->
+      Alcotest.fail "expected Form.Multiline_val for Field_text");
+  let grid_multi = Cell_grid.create ~cols:100 ~rows:24 in
+  Keeper_config_view.render_config_tab grid_multi
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:100 ~h:24)
+    ~theme:(Ops_common.theme_of_model m_multi) ~model:m_multi ~name:"wkbl-growth";
+  let txt_multi = grid_all_text grid_multi in
+  Alcotest.(check bool) "multiline inline editor draws second line (edit_cursor wired)"
+    true (contains_sub ~needle:"둘째줄내용" txt_multi);
+  Alcotest.(check bool) "mid-Korean cursor renders between 첫째 and 줄한글" true
+    (contains_sub ~needle:"첫째▏줄한글" txt_multi);
+  Alcotest.(check bool) "no legacy double cursor '_▏'" false
+    (contains_sub ~needle:"_▏" txt_multi);
+  (* 2. Editing Field_string with mid-Korean cursor does not inject '_' *)
+  let cfg_str =
+    {
+      base_cfg with
+      selected_field_index = 1;
+      editing_field_key = Some "keeper.note";
+      editing_buffer = "가나다라";
+      editing_cursor = 6; (* between 나 and 다 *)
+    }
+  in
+  let m_str = mk_model cfg_str in
+  let form_str, _ =
+    Keeper_config_view.build_keeper_form_state ~model:m_str ~name:"wkbl-growth"
+      ~target_matches:true ~suppress_local_diff:false
+  in
+  (match form_str.fields.(1).value with
+  | Form.Text_val s ->
+      Alcotest.(check string) "Field_string preserves exact buffer without '_'"
+        "가나다라" s
+  | Form.Multiline_val _
+  | Form.Int_val _
+  | Form.Float_val _
+  | Form.Bool_val _
+  | Form.Enum_val _
+  | Form.Secret_val _ ->
+      Alcotest.fail "expected Form.Text_val for Field_string");
+  let grid_str = Cell_grid.create ~cols:100 ~rows:24 in
+  Keeper_config_view.render_config_tab grid_str
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:100 ~h:24)
+    ~theme:(Ops_common.theme_of_model m_str) ~model:m_str ~name:"wkbl-growth";
+  let txt_str = grid_all_text grid_str in
+  Alcotest.(check bool) "single-line cursor renders mid-Korean string" true
+    (contains_sub ~needle:"가나▏다라" txt_str);
+  Alcotest.(check bool) "single-line has no legacy '_▏'" false
+    (contains_sub ~needle:"_▏" txt_str);
+  (* 3. Field_int & Field_float keep typed Form values and run live validation *)
+  let cfg_bad_int =
+    {
+      base_cfg with
+      selected_field_index = 2;
+      editing_field_key = Some "keeper.max_turns";
+      editing_buffer = "abc";
+      editing_cursor = 3;
+    }
+  in
+  let form_bad_int, _ =
+    Keeper_config_view.build_keeper_form_state ~model:(mk_model cfg_bad_int)
+      ~name:"wkbl-growth" ~target_matches:true ~suppress_local_diff:false
+  in
+  (match form_bad_int.fields.(2).value with
+  | Form.Int_val { raw = "abc"; parsed = None } -> ()
+  | Form.Int_val _
+  | Form.Text_val _
+  | Form.Multiline_val _
+  | Form.Float_val _
+  | Form.Bool_val _
+  | Form.Enum_val _
+  | Form.Secret_val _ ->
+      Alcotest.fail "expected Form.Int_val { raw = \"abc\"; parsed = None }");
+  Alcotest.(check bool) "invalid int edit triggers live parse validation error"
+    true (Option.is_some form_bad_int.fields.(2).error);
+  let cfg_bad_float =
+    {
+      base_cfg with
+      selected_field_index = 3;
+      editing_field_key = Some "keeper.temperature";
+      editing_buffer = "nan_text";
+      editing_cursor = 8;
+    }
+  in
+  let form_bad_float, _ =
+    Keeper_config_view.build_keeper_form_state ~model:(mk_model cfg_bad_float)
+      ~name:"wkbl-growth" ~target_matches:true ~suppress_local_diff:false
+  in
+  (match form_bad_float.fields.(3).value with
+  | Form.Float_val { raw = "nan_text"; parsed = None } -> ()
+  | Form.Float_val _
+  | Form.Text_val _
+  | Form.Multiline_val _
+  | Form.Int_val _
+  | Form.Bool_val _
+  | Form.Enum_val _
+  | Form.Secret_val _ ->
+      Alcotest.fail "expected Form.Float_val { raw = \"nan_text\"; parsed = None }");
+  Alcotest.(check bool) "invalid float edit triggers live parse validation error"
+    true (Option.is_some form_bad_float.fields.(3).error)
+
 let test_p1_chat_dedup_untyped_tool () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* Finish stream with text identical to an already persisted assistant message *)
@@ -4112,6 +4419,10 @@ let () =
             `Quick test_keeper_dive_all_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"
             `Quick test_p1_scope_mismatch_memory_and_config;
+          Alcotest.test_case "chat transcript scroll_window reaches Row 0 and moves on first Up"
+            `Quick test_transcript_scroll_window_and_row_zero_reachability;
+          Alcotest.test_case "Keeper Config edit passes edit_cursor, opens multiline editor & validates typed fields"
+            `Quick test_keeper_config_edit_cursor_multiline_and_typed_validation;
           Alcotest.test_case "completed stream dedup & untyped Role_tool"
             `Quick test_p1_chat_dedup_untyped_tool;
           Alcotest.test_case "P1 Keeper Dive tool cards scrub JSON, non-JSON & truncated secrets"

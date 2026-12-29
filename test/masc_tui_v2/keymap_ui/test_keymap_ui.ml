@@ -1513,6 +1513,56 @@ let test_wave2_html_doc_renderer () =
   Alcotest.(check bool) "script-only HTML does not leak script content" false
     (contains ~needle:"LEAK_ME_NEVER" empty_joined)
 
+let test_html_doc_korean_workspace_path_utf8_safety () =
+  let module H = Masc_tui_ui.Html_doc in
+  let ell = Glyph.to_utf8 Glyph.Ellipsis in
+  let cases =
+    [
+      "/workspace/보고서_최종본_검토자료.png";
+      "/api/v1/media/가나다라마바사아자차카타파하.png";
+      "/workspace/mix_한글_1234567890_끝.webp";
+      "/api/v1/attachments/att_" ^ String.make 64 'a';
+      "/workspace/보고서.png";
+      "보고서_최종본_검토자료.png";
+    ]
+  in
+  List.iter
+    (fun path ->
+      let short = H.short_workspace_path path in
+      Alcotest.(check bool)
+        ("valid UTF-8 for " ^ path)
+        true
+        (String.is_valid_utf_8 short);
+      Alcotest.(check bool)
+        (Printf.sprintf "display width <= %d for %S (got %S, w=%d)"
+           H.short_path_tail_max_len path short (Grapheme.display_width short))
+        true
+        (Grapheme.display_width short <= H.short_path_tail_max_len))
+    cases;
+  let long_ko = H.short_workspace_path "/workspace/보고서_최종본_검토자료.png" in
+  Alcotest.(check bool)
+    "long Korean workspace path truncates with Glyph.Ellipsis" true
+    (String.ends_with ~suffix:ell long_ko);
+  Alcotest.(check string) "short Korean filename preserved intact"
+    "보고서.png"
+    (H.short_workspace_path "/workspace/보고서.png");
+  let hex64 = String.make 64 'b' in
+  let html =
+    Printf.sprintf
+      {|<html><body><h1>보고서 최종 검토</h1><p>한글 본문과 이미지</p><img alt="보고서_최종본_검토자료" src="/api/v1/attachments/att_%s" /></body></html>|}
+      hex64
+  in
+  List.iter
+    (fun lang ->
+      let lines = H.render_lines ~theme:Theme.default ~width:48 ~lang html in
+      Alcotest.(check bool) "rendered non-empty HTML lines" true (lines <> []);
+      List.iter
+        (fun (line : H.rendered_line) ->
+          Alcotest.(check bool) "rendered line is valid UTF-8" true
+            (String.is_valid_utf_8 line.text))
+        lines)
+    [ Say.Lang_ko; Say.Lang_en ]
+
 let test_html_doc_workspace_media_parser_and_anchors () =
   let module H = Masc_tui_ui.Html_doc in
   let hex64_a = String.make 64 'a' in
@@ -2124,6 +2174,10 @@ let composer_sides ~max_width ~cursor_byte line =
   let shown, column = Composer_line.pan ~max_width ~cursor_byte line in
   if Grapheme.display_width shown > max_width then
     Alcotest.failf "%S is wider than %d" shown max_width;
+  if max_width > 0 && (column < 0 || column >= max_width) then
+    Alcotest.failf
+      "cursor column %d out of bounds [0, %d) for %S (cursor_byte=%d, shown=%S)"
+      column max_width line cursor_byte shown;
   let rec split before at = function
     | (text, width) :: rest when at < column -> split (before ^ text) (at + width) rest
     | rest ->
@@ -2174,7 +2228,13 @@ let test_composer_line_keeps_the_cursor_in_view () =
             check_at line cursor_byte max_width
           done)
         boundaries)
-    [ "a line of plain words"; "두칸글자만있는긴줄입니다"; "a 섞인 줄 with 한글 b" ]
+    [
+      "a line of plain words";
+      "두칸글자만있는긴줄입니다";
+      "a 섞인 줄 with 한글 b";
+      "가나다라";
+      "abcdefgh";
+    ]
 
 let () =
   Alcotest.run "masc_tui_keymap_ui"
@@ -2248,6 +2308,9 @@ let () =
           Alcotest.test_case
             "Html_doc Workspace_media strict parser, normalization & Cell_grid anchors"
             `Quick test_html_doc_workspace_media_parser_and_anchors;
+          Alcotest.test_case
+            "Html_doc short_workspace_path keeps Korean UTF-8 valid within width"
+            `Quick test_html_doc_korean_workspace_path_utf8_safety;
         ] );
       ( "form_and_composer",
         [

@@ -67,6 +67,13 @@ val min_workspace_image_width : int
 (** Minimum viewport width in terminal columns (16) required to reserve inline
     workspace image rows. Narrower viewports render only the badge line. *)
 
+val short_path_tail_max_len : int
+(** Maximum display column width for {!short_workspace_path}. *)
+
+val short_workspace_path : string -> string
+(** Extract the final path segment and truncate it on a grapheme cluster
+    boundary to at most {!short_path_tail_max_len} display columns. *)
+
 val equal_image_source : image_source -> image_source -> bool
 
 val normalize_workspace_media_src : string -> string option

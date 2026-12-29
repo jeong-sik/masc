@@ -1600,10 +1600,92 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     ~get_off:(fun m -> m.incidents.detail_scroll_offset)
     m_inc_zoomed
 
+let test_palette_visual_row_scroll_parity () =
+  let base = populated_model ~cols:80 ~rows:24 ~lang:Say.Lang_en () in
+  let m_pal, _ = Palette_search.open_palette base Model.Palette_commands in
+  let bounds0 = Palette_search.visual_bounds m_pal in
+  Alcotest.(check bool)
+    "multi-section Palette_commands has visual headers/overflow beyond selectable_len"
+    true (bounds0.total_rows > bounds0.selectable_len && bounds0.selectable_len > 15);
+  (* End jumps to last selectable entry with scroll in visual-row coordinates *)
+  let m_end, _ = step m_pal (mk_key Keymap.Input.End) in
+  let last_idx = bounds0.selectable_len - 1 in
+  Alcotest.(check int) "End selects last palette item" last_idx m_end.palette.selected;
+  let bounds_end = Palette_search.visual_bounds m_end in
+  let list_h_cmd = Palette_search.list_height m_end in
+  let expected_end_scroll = Int.max 0 (bounds_end.selected_row_pos - list_h_cmd + 1) in
+  Alcotest.(check int) "End stores visual-row palette_scroll_offset"
+    expected_end_scroll m_end.nav.palette_scroll_offset;
+  Alcotest.(check bool) "visual-row scroll exceeds stale selectable-only scroll" true
+    (m_end.nav.palette_scroll_offset > Int.max 0 (last_idx - list_h_cmd + 1));
+  (* Pressing Up from End moves highlight up inside viewport without re-scroll bottom-pinning *)
+  let m_up, _ = step m_end (mk_key Keymap.Input.Up) in
+  Alcotest.(check int) "Up decrements selected by 1" (last_idx - 1) m_up.palette.selected;
+  Alcotest.(check int)
+    "Up from End keeps palette_scroll_offset steady so selection moves up inside viewport"
+    m_end.nav.palette_scroll_offset m_up.nav.palette_scroll_offset;
+  let bounds_up = Palette_search.visual_bounds m_up in
+  Alcotest.(check bool) "selection is strictly above bottom row of viewport after Up"
+    true
+    (bounds_up.selected_row_pos >= m_up.nav.palette_scroll_offset
+     && bounds_up.selected_row_pos < m_up.nav.palette_scroll_offset + list_h_cmd - 1);
+  (* Tab / Shift+Tab cycle_focus_pane also keeps visual-row scroll parity *)
+  let m_tab_prev, _ = step m_end (mk_key ~shift:true Keymap.Input.Tab) in
+  Alcotest.(check int) "Shift+Tab from End keeps visual-row scroll steady"
+    m_end.nav.palette_scroll_offset m_tab_prev.nav.palette_scroll_offset;
+  (* Palette_discord_replies omits mode bar so list_h = inner_h - 2 (not inner_h - 3) *)
+  let ws_id : Wire_common.workspace_identity =
+    { instance_id = Some "srv"; base_path = "/workspace";
+      masc_root = "/workspace/.masc"; workspace_sha256 = None }
+  in
+  let ws : Wire_common.expected_workspace =
+    { base_path = ws_id.base_path; masc_root = ws_id.masc_root }
+  in
+  let sources =
+    List.init 25 (fun i : Model.discord_source ->
+        {
+          target =
+            {
+              keeper = "alpha";
+              chat_id = Printf.sprintf "c-%02d" i;
+              origin =
+                {
+                  guild_id = Some "g-1";
+                  channel_id = "ch-1";
+                  original_message_id = Printf.sprintf "100000000000%02d" i;
+                };
+            };
+          speaker = Printf.sprintf "user-%02d" i;
+          excerpt = Printf.sprintf "Discord message %02d" i;
+        })
+  in
+  let m_base_ws =
+    { base with server_identity = { base.server_identity with workspace = Some ws_id } }
+  in
+  let m_disc, _ =
+    Palette_search.open_palette m_base_ws
+      (Model.Palette_discord_replies
+         { epoch = m_base_ws.epoch; workspace = ws; sources })
+  in
+  Alcotest.(check bool) "Palette_discord_replies hides mode bar" false
+    (Palette_search.show_mode_bar ~inner_h:18 m_disc.palette.mode);
+  Alcotest.(check int) "Palette_discord_replies list_height_for_inner = inner_h - 2"
+    16 (Palette_search.list_height_for_inner ~inner_h:18 m_disc.palette.mode);
+  Alcotest.(check int) "Palette_discord_replies list_height at 24 rows = 16"
+    16 (Palette_search.list_height m_disc);
+  Alcotest.(check int) "Palette_commands list_height at 24 rows = 15"
+    15 (Palette_search.list_height m_pal);
+  let m_disc_end, _ = step m_disc (mk_key Keymap.Input.End) in
+  Alcotest.(check int) "Palette_discord_replies End scroll uses inner_h - 2 (24 - 16 + 1 = 9)"
+    9 m_disc_end.nav.palette_scroll_offset
+
 let suites =
   [ ( "scroll_bounds"
     , [ Alcotest.test_case
             "Pillar 2: All 16 ArrowDown / End / Viewport scroll bounds" `Quick
-            test_pillar2_scroll_bounds_all_surfaces
+            test_pillar2_scroll_bounds_all_surfaces;
+        Alcotest.test_case
+            "Ctrl+K Palette visual-row scroll parity and Discord mode list_h"
+            `Quick test_palette_visual_row_scroll_parity
       ] )
   ]

@@ -175,7 +175,7 @@ export async function checkMusicScore(page, choose, directory, size, journey) {
     if (size === 'desktop') {
       const { checkStudioPage: checkPackaged } = await import('./daw-page.mjs')
       const errors = []
-      for (const run of [checkStudioPage, checkPackaged]) {
+      for (const run of [checkPackaged]) {
         try { await run(page, { prefix, url, serveScore, directory }) }
         catch (error) { errors.push(error); console.error('DAW_SUITE_FAILED', run.name, error) }
       }

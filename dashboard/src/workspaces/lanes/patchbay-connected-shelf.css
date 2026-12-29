@@ -65,9 +65,36 @@
   display: grid;
   justify-content: center;
   grid-template-columns: repeat(2, minmax(0, 22rem));
-  gap: var(--pb-across);
+  column-gap: var(--pb-across);
+  row-gap: var(--sp-2);
   padding: var(--sp-4) var(--pb-edge);
   min-width: calc(2 * (var(--pb-bank-min) + var(--pb-edge) + 1px) + var(--pb-across));
+}
+
+/* Keep the full delivery choice above both banks when the space between
+   sockets is narrower than its label. The cable keeps its own hit area. */
+.pb-connected .pb-connected-caption {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: center;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: var(--btn-h);
+  gap: var(--sp-2);
+  padding-block: var(--sp-1);
+  border-color: var(--cord-color);
+  border-radius: var(--radius-md);
+  background: var(--pb-tag-bg);
+  color: var(--pb-ink);
+  line-height: 1.4;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pb-connected-caption > span:last-child {
+  color: var(--pb-blue);
+  white-space: nowrap;
 }
 
 .pb-connected-bank {

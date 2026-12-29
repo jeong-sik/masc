@@ -1487,6 +1487,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           groups,
         })}
         onSelectCable=${toggleRackCable}
+        onInspectCable=${showCableInspector}
         onHoverCable=${focus.setHoveredCableId}
       />
     </div>

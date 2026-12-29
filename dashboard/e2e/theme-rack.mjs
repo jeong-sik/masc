@@ -175,6 +175,56 @@ async function checkDraftBar(bar, size, point) {
   return result
 }
 
+// Exercise the selected wire in the connected rack. A label can be fully
+// inside the viewport and still cover both jacks or the module titles.
+async function checkWireCaption(page, size, capture, preview = false) {
+  const rack = page.getByTestId('pb-connected')
+  await checkBanksFit(rack)
+  const result = await rack.evaluate((root, stopped) => {
+    const caption = stopped
+      ? root.querySelector('[data-stop-for="docs"]') ?? root.querySelector('[data-preview-for="docs"] .pb-cable-label')
+      : root.querySelector('[data-caption-for="docs"]')
+    if (!caption) throw Error('Missing caption for the selected cable')
+    const tag = caption.closest('button') ?? caption
+    const bounds = node => node.getBoundingClientRect()
+    const viewport = bounds(root.querySelector('.pb-connected-scroll'))
+    const box = bounds(tag)
+    const obstacles = [...root.querySelectorAll('.pb-connected-card, [data-pb-jack]')].map(bounds)
+    const touches = b => obstacles.some(r => b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top)
+    const mark = root.querySelector(stopped
+      ? '[data-preview-for="docs"] .pb-cable-label'
+      : '[data-cable-id="docs"] .pb-dir-arrow')
+    const text = caption.querySelector('text') ?? caption
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const rows = [...range.getClientRects()].filter(r => r.width > 0)
+    const fits = rows.length > 0 && rows.every(r => r.left >= box.left - 1 && r.right <= box.right + 1)
+    const clear = box.left >= viewport.left && box.right <= viewport.right && !touches(box) && fits
+      && (!mark || !touches(bounds(mark)))
+    const above = box.bottom <= bounds(root.querySelector('.pb-connected-card')).top
+    return { clear, above, width: box.width, stopped, rows: rows.length }
+  }, preview)
+  console.info('Patchbay wire caption', size, result)
+  assert.ok(result.clear, 'Cable caption is clipped or covers a card or socket')
+  if (!preview) assert.equal(result.above, size === 'phone', 'Keep the delivery label between the banks when it fits')
+  if (result.above) {
+    const open = rack.getByRole('button', { name: /연결 보기/ })
+    await open.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    if (size === 'phone') {
+      const target = await open.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--mobile-touch-target-min')))
+      assert.ok((await open.boundingBox()).height >= target)
+      await open.tap()
+    } else await open.press('Enter')
+    const panel = page.getByRole('complementary', { name: '선택한 연결' })
+    assert.ok(await panel.evaluate(node => node === document.activeElement && node.getBoundingClientRect().top < innerHeight))
+    assert.equal(await rack.locator('[data-pb-wire="docs"]').getAttribute('aria-pressed'), 'true')
+  }
+  if (preview) {
+    await rack.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    await capture(page, size + '-rack-wire-stop')
+  }
+}
+
 // A real Add-on output has four choices. Check the panel's edges, not just the viewport:
 // the last choice used to extend over the margin without making the page itself scroll.
 async function checkOfficeSettings(page, size, capture) {
@@ -209,6 +259,7 @@ async function checkOfficeSettings(page, size, capture) {
   assert.ok(await inspector.evaluate(el => document.activeElement === el))
   const save = inspector.getByRole('button', { name: '패치 저장' })
   assert.ok(await save.isDisabled())
+  await checkWireCaption(page, size, capture)
   await checkFit()
   if (size === 'desktop') {
     await page.getByTestId('pb-connected').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
@@ -295,6 +346,7 @@ async function checkOfficeSettings(page, size, capture) {
     await gate.selectOption('always_closed')
     await inspector.getByTestId('pb-cable-pulse').click()
     await inspector.locator('[data-result="blocked"]').waitFor()
+    await checkWireCaption(page, size, capture, true)
     await checkFit()
     await save.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await save.click({ trial: true })

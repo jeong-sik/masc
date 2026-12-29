@@ -29,6 +29,7 @@ val capture_read_authority :
     capture the attached endpoint without booting it. *)
 
 val ssh_endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -38,7 +39,8 @@ val ssh_endpoint :
     preflight is enabled) checked for [access]: the Keeper's own, or the one
     a call named. The declaration is taken as given, so the caller has
     already decided the Keeper may run there
-    ({!Keeper_sandbox_ssh.resolve_call_endpoint}). *)
+    ({!Keeper_sandbox_ssh.resolve_call_endpoint}). As with {!endpoint},
+    [purpose] only controls how a fresh preflight is reported. *)
 
 val ssh_read_authority :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Exec_ssh_endpoint.t ->

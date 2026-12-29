@@ -41,7 +41,8 @@ let ready ~purpose ~access endpoint =
   Ok endpoint
 ;;
 
-let ssh_endpoint ~purpose ~access ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
+let ssh_endpoint ?(purpose = Keeper_sandbox_remote.Keeper_command)
+    ~access ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
   let* ssh =
     Keeper_sandbox_ssh.create ~base_path:config.base_path
       ~keeper_name:meta.name ~endpoint:declaration ()
@@ -267,10 +268,7 @@ let apple_endpoint_route endpoint =
    SSH declaration for a Keeper of another profile is refused when it is
    used ({!with_read_authority_endpoint}). *)
 let ssh_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
-  let* endpoint =
-    ssh_endpoint ~purpose:Keeper_sandbox_remote.Keeper_command
-      ~access:Keeper_sandbox_remote.Read_only ~config ~meta declaration
-  in
+  let* endpoint = ssh_endpoint ~access:Keeper_sandbox_remote.Read_only ~config ~meta declaration in
   Ok {base_path=config.base_path;keeper=meta.name;profile=Remote_ssh;
     endpoint;declaration=Some declaration;microvm_scope=None;apple_revision=None}
 

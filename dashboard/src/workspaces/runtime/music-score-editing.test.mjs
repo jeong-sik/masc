@@ -523,6 +523,24 @@ it('takes back one thing for each press of Escape, however long it is held', asy
   expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '1마디'])
 })
 
+it('opens the numbers of a picked note in the score for one edit, and folds them again', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const ask = (key, target) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  press(host, 'a')
+  expect(field('noteValues').hidden).toBe(true)
+  ask('i', field('paper'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([false, field('pitch')])
+  // Nothing has been typed yet. It can still be put away without a keyboard.
+  field('cancelProperties').click()
+  expect([field('noteValues').hidden, field('undo').disabled]).toEqual([true, true])
+  host.querySelector('[data-tool=properties]').click()
+  field('pitch').value = '69'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  ask('Enter', field('pitch'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([true, field('paper')])
+  expect((await saved()).notes).toEqual({ Lead: [[0, 69, 480]] })
+})
+
 it('goes on with the practice score as it was left when another task is tried', async () => {
   onTestFinished(() => window.localStorage.clear())
   const kept = new Map()

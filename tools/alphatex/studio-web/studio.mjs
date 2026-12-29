@@ -1385,7 +1385,8 @@ export function mountStudio(host, bridge) {
     showSaveState(pendingValues())
     ui.pitch.focus({ preventScroll: true })
     ui.pitch.select()
-    ui.properties.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // On a phone the row slides sideways in the roll.
+    ui.noteValues.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
   let propertyError
   function clearPropertyError() {

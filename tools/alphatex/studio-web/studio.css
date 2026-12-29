@@ -326,6 +326,9 @@
   .music-studio .ms-document :is(.ms-transport,.ms-score-tools,.ms-edit-row,.ms-edit-bar,.ms-practice) {position:static}
   .music-studio .ms-document :is(.ms-transport,.ms-score-tools,.ms-edit-bar) .ms-popover > div {left:8px;right:auto;top:auto;margin-top:5px;max-width:calc(100% - 16px);box-sizing:border-box;white-space:normal}
   .ms-practice,.ms-note-values,.ms-tools,.ms-edit-bar .ms-group {flex-wrap:nowrap}
+  /* The score shows the numbers of a note only when they are asked for, so then all of them. */
+  .ms-document.is-scoring .ms-inspector:has(.ms-note-values:not([hidden])) {flex-wrap:wrap}
+  .ms-document.is-scoring .ms-note-values {flex:1 1 100%;flex-wrap:wrap}
   .ms-transport [data-el=seek] {width:9rem}
 }
 @media(max-height:740px){

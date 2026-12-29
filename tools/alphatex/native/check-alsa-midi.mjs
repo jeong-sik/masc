@@ -1,4 +1,5 @@
-// The installed MIDI programs against the ALSA sequencer of a Linux system.
+// The installed MIDI programs against the ALSA sequencer of a Linux system:
+// check-alsa-midi.mjs DIRECTORY, where native-programs.mjs installed them.
 // Needs /dev/snd/seq, two "Midi Through" ports (snd-seq-dummy ports=2) and
 // aseqdump, which reports what a program that is not ours received.
 import assert from 'node:assert/strict'
@@ -7,9 +8,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { compileProgram } from '../native-programs.mjs'
 
 const waitMilliseconds = 10_000
+const [installed] = process.argv.slice(2)
+assert.ok(installed, 'usage: check-alsa-midi.mjs DIRECTORY')
 const root = await mkdtemp(join(tmpdir(), 'masc-alsa-midi-'))
 const running = new Set()
 
@@ -44,7 +46,7 @@ function start(command, args = []) {
   })
   return program
 }
-const programs = Object.fromEntries(['music-midi', 'music-midi-clip', 'music-midi-input', 'music-midi-live'].map(name => [name, join(root, name)]))
+const programs = Object.fromEntries(['music-midi', 'music-midi-clip', 'music-midi-input', 'music-midi-live'].map(name => [name, join(installed, name)]))
 function list(name, args, key) {
   const result = spawnSync(programs[name], args, { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stdout + result.stderr)
@@ -92,9 +94,6 @@ const phrase = seconds => ({ schemaVersion: 1, duration: seconds, events: [
 ] })
 
 try {
-  await Promise.all(Object.entries(programs).map(([name, path]) => compileProgram(name, path)))
-  console.log('PASS compiled the four MIDI programs')
-
   const names = ['Midi Through Port-0', 'Midi Through Port-1']
   assert.notEqual(destination(names[0]), destination(names[1]))
   assert.notEqual(destination(names[0]), source(names[0]), 'a port is a different endpoint in each direction')

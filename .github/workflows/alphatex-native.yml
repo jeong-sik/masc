@@ -62,19 +62,21 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
-      - name: Load the ALSA sequencer with two loopback ports
+      - name: ALSA and a kernel that has it
         if: steps.scope.outputs.web_only != 'true'
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libasound2-dev alsa-utils "linux-modules-extra-$(uname -r)"
-          sudo modprobe snd-seq
-          sudo modprobe snd-seq-dummy ports=2
-          sudo chmod a+rw /dev/snd/seq
-          aconnect -l
+          bash scripts/ci/apt-refresh.sh
+          sudo apt-get install -yq --no-install-recommends libasound2-dev alsa-utils virtme-ng qemu-system-x86 busybox-static zstd
+          tools/alphatex/native/run-with-alsa.sh aconnect -l
+      - name: Install the Linux programs
+        if: steps.scope.outputs.web_only != 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/alphatex-programs"
+          node tools/alphatex/native-programs.mjs install "$RUNNER_TEMP/alphatex-programs"
       - name: MIDI programs on the ALSA sequencer
         if: steps.scope.outputs.web_only != 'true'
-        run: node tools/alphatex/native/check-alsa-midi.mjs
+        run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-midi.mjs "$RUNNER_TEMP/alphatex-programs"
 
   native:
     name: Compile and run the alphatex native harnesses

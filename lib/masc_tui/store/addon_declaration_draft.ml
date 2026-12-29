@@ -87,8 +87,8 @@ let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_previ
     | Container _ -> []
   in
   let builtin = match carried, preview.execution with
-    | Some {name; _}, Host_process when String.equal preview.id name -> Some name
-    | _ -> None
+    | Some {name; _}, Host_process -> if String.equal preview.id name then Some name else None
+    | None, Host_process | (Some _ | None), Container _ -> None
   in
   let inputs =
     if builtin = Some Study_registration.package then Study_registration.fields ~lang:m.lang

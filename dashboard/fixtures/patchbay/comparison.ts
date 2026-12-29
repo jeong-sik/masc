@@ -18,6 +18,8 @@ const comparisons = [
     hint: '통과 조건을 바꿨을 때 미리보기 결과가 어떻게 달라지는지 확인하세요.' },
   { name: '승인 후 실행', first: 'run-trace', second: 'run-continuation',
     hint: '승인된 도구가 언제 실행됐는지 후속 턴의 시간순 기록에서 확인하세요.' },
+  { name: '작업별 심판', first: 'approval-tool-start', second: 'approval-tool-branches',
+    hint: 'dawn이 다른 대화에 게시할 때는 channel-check가, 코드를 실행할 때는 새로 연결한 code-check가 검토합니다.' },
 ]
 
 export function Comparison({ source, active }: { source: HTMLElement; active: boolean }) {

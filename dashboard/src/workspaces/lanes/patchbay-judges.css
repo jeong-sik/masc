@@ -28,3 +28,61 @@
 }
 .pb-approval .pb-judge-id[aria-invalid="true"] { border-color: var(--err-border); }
 .pb-approval .pb-judge-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.pb-tool-wiring {
+  container-type: inline-size;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--pb-ink-soft);
+  background: var(--pb-chassis-bg);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 8px;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pb-tool-wiring > span { display: inline-block; color: var(--pb-muted); font-size: var(--fs-12); }
+.pb-tool-wiring > button { margin-inline-end: var(--sp-3); border-color: var(--pb-orange); }
+.pb-tool-body:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+.pb-tool-wiring p { margin: 0; }
+.pb-tool-wiring .pb-node-path { --node-accent: var(--pb-orange); }
+.pb-tool-wiring .pb-node-edge { align-self: center; border-style: solid none none; }
+.pb-tool-wiring .pb-node-path > :is(label, div) {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--sp-2);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 6px;
+}
+.pb-tool-wiring .pb-node-path label {
+  display: grid;
+  align-content: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pb-tool-wiring .pb-tool-destination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.pb-tool-destination label { flex: 1 1 100%; }
+.pb-tool-wiring .pb-dsl-select { width: 100%; min-width: 0; }
+.pb-tool-wiring :is(button, input, select) { box-sizing: border-box; max-width: 100%; min-height: 34px; }
+.pb-tool-wiring button { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.pb-tool-wiring :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@container (max-width: 780px) {
+  .pb-tool-wiring :is(button, input, select) { min-height: 44px; }
+}
+@container (max-width: 660px) {
+  .pb-tool-wiring .pb-node-path > :is(label, div) { flex: auto; }
+  .pb-tool-wiring .pb-node-edge { border: 0; border-inline-start: 1.5px solid currentColor; }
+}

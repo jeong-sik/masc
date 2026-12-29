@@ -1375,6 +1375,8 @@ type claim_next_result =
       task_id : string;
       title : string;
       priority : int;
+      description : string;
+      contract : task_contract option;
       message : string;
     }
   | Claim_next_no_unclaimed

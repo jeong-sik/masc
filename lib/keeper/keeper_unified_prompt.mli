@@ -53,7 +53,8 @@ val format_current_task
   -> Masc_domain.task
   -> string
 (** Supply [other_held_ids] only for a confirmed hold, even when the list
-    is empty. Omitting it leaves the selection without a claim of ownership. *)
+    is empty. Only that hold carries the Task's completion requirements.
+    A contract too large for the block is referenced as a whole. *)
 
 val format_current_task_observation
   :  Keeper_world_observation_inputs.current_task_observation

@@ -302,6 +302,8 @@ let keeper_world_current_task_status_cancelled =
 ;;
 
 let keeper_world_current_task_row = "keeper.world.current_task.row"
+let keeper_world_current_task_requirements = "keeper.world.current_task.requirements"
+let keeper_world_current_task_requirements_omitted = "keeper.world.current_task.requirements_omitted"
 let keeper_world_current_task_other_held = "keeper.world.current_task.other_held"
 let keeper_world_current_task_handoff = "keeper.world.current_task.handoff"
 

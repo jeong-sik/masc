@@ -38,13 +38,22 @@ let non_empty_trimmed_strings values =
          if String_util.is_blank value then None else Some (String.trim value))
   |> List.sort_uniq String.compare
 
-(* Contract requirements and current producer claims are separate inputs. *)
-let required_evidence_sources (task : Masc_domain.task) =
-  match task.contract with
-  | Some contract -> contract.verify_gate_evidence @ contract.required_evidence
-  | None -> []
+(* Claim and review use the same evidence list. Inspect-only material is not
+   required on submission. Keep the criteria in the author's order. *)
+let required_artifacts (contract : Masc_domain.task_contract) =
+  non_empty_trimmed_strings (contract.verify_gate_evidence @ contract.required_evidence)
 
-let clean_evidence_refs = non_empty_trimmed_strings
+let completion_requirements = function
+  | None -> None
+  | Some (contract : Masc_domain.task_contract) ->
+    match contract.completion_contract, required_artifacts contract with
+    | [], [] -> None
+    | criteria, required ->
+      Some
+        (`Assoc
+           [ "completion_contract", Json_encode.string_list criteria
+           ; "required_artifacts", Json_encode.string_list required
+           ])
 
 (* task-1664: the flat projection that used to sit here concatenated the
    contract-required artifacts with the agent-submitted references, so a
@@ -63,9 +72,8 @@ type verification_evidence =
 
 let concrete_verification_evidence ~submitted_evidence_refs
     (task : Masc_domain.task) : verification_evidence =
-  { required_artifacts = clean_evidence_refs (required_evidence_sources task)
-  ; submitted_evidence =
-      clean_evidence_refs submitted_evidence_refs
+  { required_artifacts = Option.fold ~none:[] ~some:required_artifacts task.contract
+  ; submitted_evidence = non_empty_trimmed_strings submitted_evidence_refs
   }
 
 (* JSON object fields for the typed split, spliced into the verification

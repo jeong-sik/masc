@@ -317,6 +317,12 @@ cancelled
 ### world.current_task.row (vars: task_id, title, status)
 - {{task_id}} — {{title}} [{{status}}]
 
+### world.current_task.requirements (vars: requirements)
+- Task requirements from its author. Match each criterion to evidence the reviewer can read before submitting. {{requirements}}
+
+### world.current_task.requirements_omitted
+- Read this Task's full contract with keeper_tasks_list using its ID in task_ids and projection=full. The requirements exceed the space for this section.
+
 ### world.current_task.other_held (vars: task_ids)
 - You also hold {{task_ids}}
 

@@ -19,6 +19,10 @@ val note_evidence_ref_form : string
 
 val non_empty_trimmed_strings : string list -> string list
 
+val completion_requirements : Masc_domain.task_contract option -> Yojson.Safe.t option
+(** The criteria and required artifacts a verifier will receive. [None] when
+    the Task specified neither. No submitted evidence or verdict is implied. *)
+
 (** task-1664: typed split of a task's verification evidence.
     [required_artifacts] are the artifacts the contract demands;
     [submitted_evidence] are the references the agent actually provided.

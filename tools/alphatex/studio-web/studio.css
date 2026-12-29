@@ -195,7 +195,19 @@
 .ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
 .ms-roll-frame {position:absolute;box-sizing:border-box;border:1px solid var(--selection-border);background:color-mix(in srgb,var(--selection-border) 18%,transparent);pointer-events:none}
 .ms-roll-head {width:1px;top:25px;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
-.ms-inspector {gap:10px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
+.ms-inspector {position:relative;gap:5px 8px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
+.ms-inspector [data-el=timeUnit] {min-height:24px;min-width:3.5rem;font-size:12px;padding-block:2px}
+.ms-note-position {flex-basis:100%;font-size:11px;color:var(--fg-2);font-variant-numeric:tabular-nums}
+/* Use the roll's hint area for the typed location on wide screens. On
+   paper or a narrow editor it stays with the fields as the page scrolls. */
+@container (min-width:721px) {
+  .ms-roll:not([hidden]) ~ .ms-inspector .ms-note-position {display:none}
+  .ms-roll-readout:has(+ .ms-inspector:focus-within) .ms-roll-hint {visibility:hidden}
+  .ms-roll:not([hidden]) ~ .ms-inspector:focus-within .ms-note-position {
+    display:block;position:absolute;bottom:calc(100% + 1px);right:10px;line-height:27px;
+    max-width:43%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none
+  }
+}
 .ms-inspector label {font-size:11px}
 .ms-inspector input {width:4.8em;padding:2px 4px;min-height:24px;font:11px var(--font-mono,monospace)}
 .ms-inspector button {min-height:23px;font-size:11px}

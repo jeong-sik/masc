@@ -1429,6 +1429,51 @@ it('never applies an old inspector to the bar reached on a different page', asyn
   await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ pitch: 61, velocity: 90 }]))
 })
 
+it('switches from zero-based quarter notes to exact ticks without moving the note, including under a 6/8 meter', async () => {
+  const kept = savedSong(midiSourceFromTracks([[
+    { kind: 'meta', tick: 0, type: 0x58, data: [6, 3, 24, 8] },
+    ...track(0, 'Keys', 60),
+  ]], { ppq: 480 }))
+  const { field, command } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer } = notesOf(field)
+  pointer('pointerdown', 80, 150)
+  pointer('pointerup', 80, 150)
+  const unit = (name: string) => {
+    field('timeUnit').value = name
+    field('timeUnit').dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const input = (key: string, value: string) => {
+    field(key).value = value
+    field(key).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  unit('tick')
+  expect([field('tick').value, field('duration').value]).toEqual(['0', '240'])
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  input('tick', '601.5')
+  unit('beat')
+  expect(field('timeUnit').value).toBe('tick')
+  field('save').click()
+  expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(false)
+  expect(field('tick').value).toBe('601.5')
+  input('tick', '601')
+  input('duration', '239')
+  expect(field('notePosition').textContent).toContain('1마디 3박 +121틱')
+  unit('beat')
+  expect(field('tick').valueAsNumber).toBeCloseTo(601 / 480)
+  field('scoreView').click()
+  unit('tick')
+  expect([field('tick').value, field('duration').value]).toEqual(['601', '239'])
+  field('apply').click()
+  field('undo').click()
+  expect([field('tick').value, field('duration').value]).toEqual(['0', '240'])
+  field('redo').click()
+  field('save').click()
+  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ tick: 601, duration: 239 }]))
+  expect(field('timeUnit').value).toBe('tick')
+  expect(field('duration').value).toBe('239')
+})
+
 it('returns pending note inputs with their project, including after leaving the Studio', async () => {
   const drafts = new Map<string, unknown>()
   const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
@@ -1455,6 +1500,10 @@ it('returns pending note inputs with their project, including after leaving the 
   expect(field('pitch').value).toBe('63')
   expect(field('save').disabled).toBe(false)
   expect(field('undo').disabled).toBe(false)
+  field('timeUnit').value = 'tick'
+  field('timeUnit').dispatchEvent(new Event('change'))
+  field('tick').value = '121'
+  field('tick').dispatchEvent(new Event('input', { bubbles: true }))
   field('velocity').value = '42'
   field('velocity').dispatchEvent(new Event('input', { bubbles: true }))
   expect(kept.notes()).toEqual([[[0, 60]]])
@@ -1462,10 +1511,12 @@ it('returns pending note inputs with their project, including after leaving the 
   before.host.remove()
   const back = await studio(kept.open(), 'Keys', reply, drafts)
   expect(back.field('pitch').value).toBe('63')
+  expect(back.field('timeUnit').value).toBe('tick')
+  expect(back.field('tick').value).toBe('121')
   expect(back.field('velocity').value).toBe('42')
   expect(back.field('cancelProperties').disabled).toBe(false)
   back.field('save').click()
-  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ pitch: 63, velocity: 42 }]))
+  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ tick: 121, pitch: 63, velocity: 42 }]))
   expect(other.notes()).toEqual([[[0, 48]]])
 })
 
@@ -1482,6 +1533,10 @@ it('saves a group edit without filling mixed values or taking shortcuts outside 
     { key: 'ㄴ', code: 'KeyS', metaKey: true, bubbles: true, cancelable: true, ...options }))
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
   expect([field('velocity').value, field('duration').value]).toEqual(['', ''])
+  field('timeUnit').value = 'tick'
+  field('timeUnit').dispatchEvent(new Event('change'))
+  expect([field('tick').value, field('duration').value, field('velocity').value]).toEqual(['480', '', ''])
+  expect(field('save').disabled).toBe(true)
   field('pitch').value = '64'
   field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
   expect(save(document.body)).toBe(true)

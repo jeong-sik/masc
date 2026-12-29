@@ -15,6 +15,7 @@ import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection,
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { noteById, notesFor, noteInView } from './note-index.mjs'
+import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
 import { GpBinarySource, gpBinaryFile, isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
@@ -185,10 +186,13 @@ export function mountStudio(host, bridge) {
           <div data-el="paper" hidden></div>
           <p data-el="unavailable" role="status" hidden></p>
           <div class="ms-roll" data-el="roll"></div>
-          <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성"><span class="ms-note-name" data-el="noteName"></span>
+          <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성">
+            <span data-el="notePosition" class="ms-note-position"></span>
+            <span class="ms-note-name" data-el="noteName"></span>
+            <select data-el="timeUnit" aria-label="음표 시간 단위" title="시작과 길이의 단위 · 곡 처음은 0 · 1박은 4분음표"><option value="beat">박</option><option value="tick">틱</option></select>
             <label title="MIDI 음높이 0–127">음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
-            <label title="곡 처음이 0박입니다. 4분음표를 한 박으로 셉니다.">시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
-            <label title="4분음표 길이는 1박입니다.">길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
+            <label title="곡 처음부터의 위치 · 0부터 시작합니다.">시작 <input data-el="tick" type="number" min="0" step="any"></label>
+            <label title="선택한 단위로 음표의 길이를 조절합니다.">길이 <input data-el="duration" type="number" min="0" step="any"></label>
             <label title="MIDI 세기 1–127">세기 <input data-el="velocity" type="number" min="1" max="127"></label>
             <button data-el="insert" title="입력 후 다음 위치로 진행 (피아노롤에서 Enter)">음표 입력 ↵</button>
             <button data-el="rest" title="선택한 음표를 쉼표로 바꾸거나 커서를 한 음가만큼 진행 (피아노롤에서 R)">쉼표 R</button>
@@ -1313,13 +1317,17 @@ export function mountStudio(host, bridge) {
     const copied = clip(notes)
     putPhrase(copied, copied.start + copied.length)
   }
+  const noteClock = noteTime(ui, { get ppq() { return song.ppq }, meter: at => meterAt(timing, at) })
   function values() {
     const n = {
       pitch: ui.pitch.valueAsNumber,
       velocity: ui.velocity.valueAsNumber,
-      tick: Math.round(ui.tick.valueAsNumber * song.ppq),
-      duration: Math.round(ui.duration.valueAsNumber * song.ppq),
+      tick: noteClock.read(ui.tick),
+      duration: noteClock.read(ui.duration),
     }
+    if (noteClock.unit() === 'tick' && (!Number.isSafeInteger(n.tick) || n.tick < 0 ||
+        (ui.duration.value && !Number.isSafeInteger(n.duration))))
+      throw new Error('시작과 길이는 정수 틱으로 입력하세요. 곡 처음은 0틱입니다.')
     for (const field of mixed) if (ui[field].value === '' && !ui[field].validity.badInput &&
         propertyInput?.changes[field] !== null) n[field] = lead()[field]
     if (
@@ -1362,7 +1370,22 @@ export function mountStudio(host, bridge) {
     writeLabel(ui.saved, pending ? '속성 입력 중' : dirty() ? '편집 중' : '저장됨')
   }
   ui.properties.oninput = event => {
+    if (event.target === ui.timeUnit) return
+    if (event.target === ui.tick) noteClock.describe()
     readProperties(event.target)
+    showSaveState(pendingValues())
+    updateProposalPanel()
+  }
+  ui.timeUnit.onchange = () => {
+    if (!drawnValues || !noteClock.switchUnit(drawnValues, mixed)) {
+      ui.timeUnit.value = noteClock.unit()
+      propertyError = notices('단위를 바꾸려면 시작과 길이를 먼저 확인하세요.')
+      return message(propertyError)
+    }
+    if (ui.message.textContent === propertyError) message(notices())
+    propertyError = undefined
+    noteClock.describe()
+    readProperties()
     showSaveState(pendingValues())
     updateProposalPanel()
   }
@@ -1389,7 +1412,8 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(timing, v),
     })
     const at = n ?? insertionPoint(), chosen = pickedNotes()
-    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
+    const label = n || entry ? pitchName(at.pitch) : editable ? '새 음' : '원본'
+    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : label)
     // Where the picked notes differ, a field is empty until a value is typed for all.
     mixed = ['duration', 'velocity'].filter((field) => chosen.some((note) => note[field] !== n[field]))
     for (const field of ['duration', 'velocity']) {
@@ -1398,9 +1422,9 @@ export function mountStudio(host, bridge) {
     }
     if (!pendingValues()) propertyInput = propertyError = undefined
     drawnValues = {
-      pitch: String(at.pitch), tick: String(at.tick / song.ppq),
+      pitch: String(at.pitch), tick: noteClock.format(at.tick),
       velocity: mixed.includes('velocity') ? '' : String(at.velocity),
-      duration: mixed.includes('duration') ? '' : String((n?.duration ?? step()) / song.ppq),
+      duration: mixed.includes('duration') ? '' : noteClock.format(n?.duration ?? step()),
     }
     const readOnly = !editable
     for (const field of fields) {
@@ -1409,6 +1433,7 @@ export function mountStudio(host, bridge) {
       if (box.value !== value || (typed !== null && box.validity.badInput)) box.value = value
       if (box.readOnly !== readOnly) box.readOnly = readOnly
     }
+    noteClock.describe()
     const locked = busy || !editable
     const disabled = locked || !n
     for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
@@ -1721,6 +1746,7 @@ export function mountStudio(host, bridge) {
     }
     song = s
     propertyInput = propertyError = drawnValues = undefined
+    noteClock.set('beat')
     inspecting = false
     baseline = initialDraft(s)
     draft = baseline
@@ -1797,6 +1823,7 @@ export function mountStudio(host, bridge) {
       rangeAnchor, rangeFocus,
       picked,
       zoom: ui.zoom.value,
+      noteUnit: noteClock.unit(),
       snap: ui.snap.value, feel: ui.feel.value, entry,
       first,
       high,
@@ -1823,6 +1850,7 @@ export function mountStudio(host, bridge) {
     }
     picked = state.picked ?? []
     ui.zoom.value = state.zoom ?? '16'
+    noteClock.set(state.noteUnit)
     if (state.snap) ui.snap.value = state.snap
     if (state.feel) ui.feel.value = state.feel
     configureRhythm()

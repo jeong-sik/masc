@@ -72,9 +72,9 @@ type t
 val empty : t
 
 val add_cost_row : t -> Yojson.Safe.t -> t
-(** Each complete row is counted once in coverage. Only decoded rows
-    with a consistent charge add spend. Other decoded rows still retain
-    their turn and token evidence. *)
+(** Each complete row is counted once in coverage. Raw observations
+    establish turns. Resolved automatic amounts are selected by identity
+    when the reader and the complete date range are known. *)
 
 val reject_cost_row : t -> t
 (** A complete line without valid JSON has no trusted Keeper attribution. *)
@@ -99,6 +99,17 @@ val tool_gap_for : t -> string -> bool
 val tool_ms : keeper_totals -> float option
 (** A total requires all rows and a valid duration for each recorded call.
     An intact empty set of calls has a zero total. *)
+
+type month
+
+val collect : previous:month option -> (string * t) list -> month
+(** Incremental view of the observations across every day of a month. *)
+
+val monthly_keepers :
+  reads_keeper:(string -> bool) -> month -> keeper_totals list * int * int
+(** Visible totals, days with visible observations, and conflicting
+    automatic settlement rows. All amounts from a conflicting identity are
+    withheld. Its observed turns still contribute to the denominator. *)
 
 val keepers : t -> keeper_totals list
 (** One entry per Keeper, sorted by name. *)

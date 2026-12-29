@@ -210,6 +210,10 @@ let keeper_efficiency_month_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_coverage.decoded)
+      ; Schema.field "costRowsConflicting"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_rows_conflicting)
       ; Schema.field "costRowsRejected"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

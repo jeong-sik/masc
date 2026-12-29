@@ -99,6 +99,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       days_covered = 22;
       tool_rows_rejected = 0;
       cost_rows_rejected = 0;
+      cost_rows_conflicting = 0;
       keepers =
         [
           mk_eff "mid-2" 1.0 10;

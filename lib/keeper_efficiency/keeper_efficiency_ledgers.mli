@@ -18,9 +18,10 @@ val saved_dirname : string
 val read :
   masc_root:string
   -> month:string
-  -> ((string * Keeper_efficiency_day.t) list, string) result
+  -> ((string * Keeper_efficiency_day.t) list * Keeper_efficiency_day.month, string) result
 (** The days of [month] (["YYYY-MM"]) that have a ledger file, as
-    (["YYYY-MM-DD"], count), oldest first. A missing ledger has no days.
+    (["YYYY-MM-DD"], count), oldest first, plus their settlement index.
+    A missing ledger has no days.
 
     Reads take turns, whatever the month. A call from an Eio fiber waits for
     its turn as a fiber; a call from outside Eio blocks its thread. What a

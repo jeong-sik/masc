@@ -49,7 +49,7 @@ type projection = Resolved | Resolved_attempt | Raw_turn_total | Raw_per_request
 
 let cost_row ~agent ~turn ~input_tokens ~output_tokens ~cost_usd projection : CL.t =
   let identity : CL.inference_identity =
-    { trace_id = "trace-test"; keeper_turn_id = turn; agent_core_turn_ordinal = 0 }
+    { trace_id = "trace-test-" ^ agent; keeper_turn_id = turn; agent_core_turn_ordinal = 0 }
   in
   let usage_projection =
     match projection with
@@ -276,6 +276,75 @@ let month_tests =
         rate "no input rate" None view.fleet.input_tokens_per_turn;
         rate "no output rate" None view.fleet.output_tokens_per_turn;
         rate "independent charges" (Some 0.25) view.fleet.cost_usd_per_turn) )
+  ; ( "monthly claims are matched across dates within each reader's visible scope"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+        let month = "2026-05" in
+        let dir = Filename.concat (Filename.concat root "costs") month in
+        Fs_compat.mkdir_p dir;
+        let path day = Filename.concat dir (day ^ ".jsonl") in
+        let write day rows =
+          Fs_compat.save_file (path day)
+            (String.concat "" (List.map (fun row -> Yojson.Safe.to_string (CL.to_json row) ^ "\n") rows))
+        in
+        let first = cost_row ~agent:"alpha" ~turn:7 ~input_tokens:12 ~output_tokens:5
+                      ~cost_usd:0.25 Resolved_attempt in
+        let second = { first with agent = "beta" } in
+        let read reads_keeper =
+          KE.read_month_for_reader ~reads_keeper ~masc_root:root ~month |> Result.get_ok
+        in
+        let all () = read (Fun.const true) in
+        let rate = check (option (float 1e-9)) in
+        write "01" [first];
+        rate "one valid charge" (Some 0.25) (all ()).fleet.cost_usd_per_turn;
+        write "02" [second];
+        let collision = all () in
+        check int "two visible conflicting claims" 2 collision.cost_rows_conflicting;
+        check int "both turns remain" 2 collision.fleet.turns_total;
+        rate "no double spending" None collision.fleet.cost_usd_per_turn;
+        List.iter (fun owner ->
+          let row = keeper_row collision owner |> Option.get in
+          check int "exclude tokens" 0 row.input_tokens;
+          near "exclude price" 0. row.cost_usd;
+          check bool "not a free turn" false row.cost_complete;
+          let scoped = read (String.equal owner) in
+          check (pair int int) "hidden row has no effect" (1,0)
+            (scoped.days_covered, scoped.cost_rows_conflicting);
+          rate "unique visible charge" (Some 0.25) scoped.fleet.cost_usd_per_turn)
+          ["alpha"; "beta"];
+        let third =
+          match first.usage_projection with
+          | CL.Resolved_attempt_delta attempt ->
+            { first with usage_projection =
+              CL.Resolved_attempt_delta { attempt with runtime_id = "another-runtime" } }
+          | CL.Raw_observation _ | CL.Resolved_delta -> Alcotest.fail "expected an attempt"
+        in
+        write "03" [third];
+        check int "runtime label cannot distinguish the same attempt" 3 (all ()).cost_rows_conflicting;
+        check int "only a reader of alpha sees two" 2 (read (String.equal "alpha")).cost_rows_conflicting;
+        Unix.unlink (path "03");
+        Unix.unlink (path "02");
+        let restored = all () in
+        check int "deleted days clear their claims" 0 restored.cost_rows_conflicting;
+        rate "recompute after removal" (Some 0.25) restored.fleet.cost_usd_per_turn) )
+  ; ( "a saved turn must still have its automatic observations"
+    , `Quick
+    , fun () ->
+      let module Day = Keeper_efficiency_day in
+      let amount projection = CL.to_json (cost_row ~agent:"check" ~turn:7 ~input_tokens:20
+          ~output_tokens:2 ~cost_usd:0.25 projection) in
+      let day = List.fold_left Day.add_cost_row Day.empty [amount Resolved; amount Resolved_attempt] in
+      let saved = Day.to_fields day in
+      let restored = Day.of_json (`Assoc saved) |> Result.get_ok in
+      near "both readings" 0.5 (List.hd (Day.keepers restored)).cost_usd;
+      let partial =
+        match List.assoc "automatic" saved with
+        | `List (_ :: rest) -> `List rest
+        | _ -> Alcotest.fail "the saved month needs automatic observations"
+      in
+      let broken = `Assoc (("automatic",partial) :: List.remove_assoc "automatic" saved) in
+      check bool "missing attempt triggers a ledger recount" true (Result.is_error (Day.of_json broken)) )
   ; ( "a manual charge contributes to spend without borrowing a turn"
     , `Quick
     , fun () ->
@@ -734,7 +803,7 @@ let counted_once_tests =
           Dated_jsonl.append (costs_store restarted)
             (CL.to_json
                (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:20 ~output_tokens:2
-                  ~cost_usd:0.25 Resolved));
+                  ~cost_usd:0.25 Resolved_attempt));
           check int "the saved rows and the new one" 3
             (calls_of restarted ~keeper:"polisher");
           let view =
@@ -744,6 +813,21 @@ let counted_once_tests =
           check int "a turn of the saved month is the same turn" 1 polisher.KE.turns;
           near "cost" 0.75 polisher.KE.cost_usd;
           check (option int) "cache reads" (Some 75) polisher.KE.cache_read_tokens;
+          (* The first resolved key now has two conflicting claims, one of
+             them on disk before the restart. The separate attempt survives. *)
+          Dated_jsonl.append after
+            (CL.to_json (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:90 ~output_tokens:6
+                           ~cost_usd:0.33 Resolved));
+          let collided = KE.read_month ~masc_root:restarted ~month:(today_month ()) |> Result.get_ok in
+          let unique = keeper_row collided "polisher" |> Option.get in
+          check int "both duplicate rows" 2 collided.cost_rows_conflicting;
+          check int "one turn after the collision" 1 unique.turns;
+          check int "only the attempt remains" 20 unique.input_tokens;
+          near "exclude both prices" 0.25 unique.cost_usd;
+          check (option int) "cache observations belong to the excluded row" None unique.cache_read_tokens;
+          check bool "independent price cannot close the gap" false unique.cost_complete;
+          rate "an unrelated owner stays complete" (Some 0.05)
+            (read_settling ()).fleet.cost_usd_per_turn;
           let window =
             KE.read_gateway_spend_window ~masc_root:restarted ~now:(Unix.time ()) ~days:1
             |> Result.get_ok
@@ -942,6 +1026,7 @@ let cache_and_window_tests =
           ; days_covered = 31
           ; cost_fields_complete = true
           ; tool_rows_rejected = 0
+          ; cost_rows_conflicting = 0
           ; cost_coverage = {decoded=0;rejected=0;unattributed=0}
           ; keepers = []
           ; fleet = empty_fleet

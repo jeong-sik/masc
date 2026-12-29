@@ -46,6 +46,7 @@ type month_view = {
   cost_coverage : Keeper_efficiency_day.cost_coverage;
   cost_fields_complete : bool;
   tool_rows_rejected : int;
+  cost_rows_conflicting : int;
   keepers : keeper_month list;
   fleet : fleet;
 }
@@ -121,12 +122,10 @@ let filled_days rows_of days =
 
 let read_month_for_reader ~reads_keeper ~masc_root ~month =
   let open Result.Syntax in
-  let+ days = Ledgers.read ~masc_root ~month in
-  let visible_keepers day =
-    List.filter (fun (k : keeper_month) -> reads_keeper k.keeper) (Day.keepers day)
+  let+ days, settlements = Ledgers.read ~masc_root ~month in
+  let keepers, days_covered, cost_rows_conflicting =
+    Day.monthly_keepers ~reads_keeper settlements
   in
-  let by_day = filled_days visible_keepers days in
-  let keepers = Day.sum_keepers (List.concat by_day) in
   let counts = List.map snd days in
   let cost_coverage = Day.coverage ~reads_keeper counts in
   let tool_rows_rejected = Day.tool_rows_rejected ~reads_keeper counts in
@@ -144,7 +143,8 @@ let read_month_for_reader ~reads_keeper ~masc_root ~month =
       ; tool_rows_complete = not tool_gap }) keepers in
   { month
   ; generated_at = Unix.time ()
-  ; days_covered = List.length by_day
+  ; days_covered
+  ; cost_rows_conflicting
   ; keepers
   ; cost_coverage
   ; tool_rows_rejected
@@ -216,7 +216,7 @@ let read_gateway_spend_window_for_reader ~reads_keeper ~masc_root ~now ~days =
           (Day.gateway day)
       in
       let by_day =
-        filled_days visible_gateway (List.filter in_window (List.concat months))
+        filled_days visible_gateway (List.filter in_window (List.concat_map fst months))
       in
       { Gateway_spend.first_day
       ; last_day

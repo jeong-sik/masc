@@ -52,6 +52,7 @@ type efficiency_month = {
   days_covered : int;
   tool_rows_rejected : int;
   cost_rows_rejected : int;
+  cost_rows_conflicting : int;
   keepers : keeper_efficiency_row list;
   velocity : token_velocity_sample list;
 }

@@ -585,6 +585,44 @@ let test_version_writes_follow_one_another root =
    | Ok _ -> fail "a text that ends inside a row replaced the file");
   check string "the refused text changed nothing" (row_a ^ row_b ^ row_a) (read target)
 
+let append_test_io : Fs.private_jsonl_transaction_io_for_testing =
+  { before_sync_parent = ignore; close_fd = Unix.close }
+
+let test_version_does_not_adopt_external_append root =
+  let target, _, _ = seed root in
+  let before = read target and expected = version target in
+  let sync_append fd =
+    Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 target
+      (fun out -> output_string out row_b);
+    Unix.fsync fd
+  in
+  (match Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
+           ~sync_append ~io:append_test_io target ~expected row_a with
+   | Error (Fs.Private_jsonl_operation_failed { operation = Fs.Inspect_transaction_data; _ }) -> ()
+   | Error error -> fail (Fs.private_jsonl_transaction_error_to_string error)
+   | Ok _ -> fail "the returned version included bytes outside the append");
+  check string "the append leaves the other writer's row intact" (before ^ row_a ^ row_b) (read target)
+
+let test_version_after_append_rollback root =
+  let target, _, _ = seed root in
+  let before = read target and expected = version target in
+  let first_sync = ref true in
+  let sync_append fd =
+    if !first_sync then (
+      first_sync := false;
+      raise (Unix.Unix_error (Unix.ENOSPC, "fsync", target)));
+    Unix.fsync fd
+  in
+  (match Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
+           ~sync_append ~io:append_test_io target ~expected row_a with
+   | Error (Fs.Transaction_append_failed { rollback_failures = []; _ }) -> ()
+   | Error error -> fail (Fs.private_jsonl_transaction_error_to_string error)
+   | Ok _ -> fail "the failed append reported success");
+  check string "rollback restored the original bytes" before (read target);
+  ignore (require_version_write
+    (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:(version target) row_b));
+  check string "the next append after reobservation succeeded" (before ^ row_b) (read target)
+
 let () =
   Printexc.record_backtrace true;
   match Array.to_list Sys.argv with
@@ -602,6 +640,8 @@ let () =
       case "a version refuses another file with the same bytes" test_version_refuses_another_file;
       case "a version accepts a file moved away and back" test_version_accepts_a_file_put_back;
       case "writes at a version follow one another" test_version_writes_follow_one_another;
+      case "a version does not adopt an external append during sync" test_version_does_not_adopt_external_append;
+      case "the next write after observing a rollback succeeds" test_version_after_append_rollback;
       case "separate process writer excluded through child write" test_separate_process_excluded;
       case "known child survives reserved guard cleanup" test_known_child_cleanup;
       case "unknown child and reserved guard cleanup both survive" test_unknown_child_cleanup

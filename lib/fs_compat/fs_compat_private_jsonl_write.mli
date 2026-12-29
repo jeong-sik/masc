@@ -130,6 +130,7 @@ val append_private_jsonl_durable_locked_at_version_result :
   (Private_jsonl_version.t, private_jsonl_transaction_error) result
 
 val append_private_jsonl_durable_locked_at_version_with_io_for_testing :
+  ?sync_append:(Unix.file_descr -> unit) ->
   io:private_jsonl_transaction_io_for_testing ->
   string -> expected:Private_jsonl_version.t -> string ->
   (Private_jsonl_version.t, private_jsonl_transaction_error) result

@@ -185,7 +185,8 @@ let refusal_for cause ~seen =
 let rec contradicts_observation = function
   | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _
   | Transaction_path_binding_changed _ | Incomplete_transaction_tail _
-  | Ambiguous_transaction_file_identity _ -> true
+  | Ambiguous_transaction_file_identity _
+  | Transaction_append_failed { rollback_failures = []; _ } -> true
   | Transaction_settlement_failed { primary = Transaction_failed error; _ } ->
     contradicts_observation error
   | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _

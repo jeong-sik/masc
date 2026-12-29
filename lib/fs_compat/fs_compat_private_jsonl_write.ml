@@ -767,7 +767,13 @@ let private_jsonl_replace_locked
                          before_sync_rewrite_parent;
                        fsync_parent_directory dir)
                      with
-                     | Ok () -> Ok version
+                     | Ok () when stats.Unix.st_size = String.length content -> Ok version
+                     | Ok () ->
+                       Error (Private_jsonl_operation_failed
+                         (private_jsonl_failure Inspect_rewritten_data
+                            (Failure (Printf.sprintf
+                              "post-rewrite size was %d bytes; expected %d"
+                              stats.Unix.st_size (String.length content)))))
                      | Error failure ->
                        Error
                          (Rewrite_published_durability_unknown
@@ -797,7 +803,8 @@ type private_jsonl_append_precondition =
    failure: the caller chooses how, because an at-snapshot append reports the
    snapshot it made. *)
 let append_private_jsonl_locked_with_io
-      ?(observe=ignore) ~io ~dir path ~precondition ~success suffix =
+      ?(observe=ignore) ?(sync_append=durable_append_unix_io.fsync)
+      ~io ~dir path ~precondition ~success suffix =
   if String.equal suffix ""
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
@@ -875,11 +882,21 @@ let append_private_jsonl_locked_with_io
            (* See POSIX lseek: O_APPEND owns writes; this resets reads. *)
            ignore (Unix.lseek fd 0 Unix.SEEK_END : int);
            let* () =
-             append_fd_durable ~io:durable_append_unix_io ~fd
+             append_fd_durable ~io:{ durable_append_unix_io with fsync = sync_append } ~fd
                ~original_length:append_from suffix
              |> Result.map_error (fun error -> Transaction_append_failed error)
            in
            let* committed_stats = capture Inspect_transaction_data (fun () -> Unix.fstat fd) in
+           let expected_size = append_from + String.length suffix in
+           let* () =
+             if committed_stats.Unix.st_size = expected_size then Ok ()
+             else
+               Error (Private_jsonl_operation_failed
+                 (private_jsonl_failure Inspect_transaction_data
+                    (Failure (Printf.sprintf
+                      "post-append size was %d bytes; expected %d"
+                      committed_stats.Unix.st_size expected_size))))
+           in
            let* version = private_jsonl_version_of_stats committed_stats in
            observe {before=stats;after=committed_stats;suffix};
            Ok version)
@@ -910,8 +927,8 @@ let append_private_jsonl_snapshot_locked ~io ~dir path ~(expected : private_json
   |> Result.map snapshot
 ;;
 
-let append_private_jsonl_version_locked ~io ~dir path ~expected suffix =
-  append_private_jsonl_locked_with_io ~io ~dir path
+let append_private_jsonl_version_locked ?sync_append ~io ~dir path ~expected suffix =
+  append_private_jsonl_locked_with_io ?sync_append ~io ~dir path
     ~precondition:(Append_to (Same_version expected))
     ~success:(fun version -> Version_succeeded version) suffix
 ;;
@@ -926,14 +943,14 @@ let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
         append_private_jsonl_snapshot_locked ~io ~dir path ~expected suffix)
 ;;
 
-let append_private_jsonl_durable_at_version_with_io ~io path ~expected suffix =
+let append_private_jsonl_durable_at_version_with_io ?sync_append ~io path ~expected suffix =
   if String.equal suffix ""
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
   else
     with_private_jsonl_stable_lock ~io ~success:(fun version -> Version_succeeded version)
       path (fun ~dir ~path ->
-        append_private_jsonl_version_locked ~io ~dir path ~expected suffix)
+        append_private_jsonl_version_locked ?sync_append ~io ~dir path ~expected suffix)
 ;;
 
 let append_private_jsonl_durable_stable_result path suffix =
@@ -977,8 +994,8 @@ let append_private_jsonl_durable_locked_at_version_result path ~expected suffix 
 ;;
 
 let append_private_jsonl_durable_locked_at_version_with_io_for_testing
-      ~io path ~expected suffix =
-  append_private_jsonl_durable_at_version_with_io ~io path ~expected suffix
+      ?sync_append ~io path ~expected suffix =
+  append_private_jsonl_durable_at_version_with_io ?sync_append ~io path ~expected suffix
 ;;
 
 let rewrite_private_jsonl_durable_locked_at_cursor_with_io

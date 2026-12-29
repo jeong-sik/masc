@@ -31,11 +31,11 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import Protocol, assert_never, cast
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -131,14 +131,6 @@ DUNE_DEPS_SCRIPT = "scripts/ci/dune_deps.py"
 RADIO_PACKAGE = "addons/radio/"
 RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
 RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_[^/]*_in_ocaml\.py")
-# Exact OCaml executables built by `.github/workflows/pr-type-check.yml` when
-# `radio_programs == 'true'`. Their local OCaml inputs are derived from Dune's
-# transitive dependency graph rather than maintained as a manual path list.
-RADIO_PROGRAM_TARGETS: tuple[str, ...] = (
-    "bin/masc_radio_recording.exe",
-    "bin/masc_addon_worker.exe",
-    "lib/radio_store/test/radio_store_driver.exe",
-)
 _RADIO_PROGRAM_ROOTS = ("bin/", "lib/", "packages/")
 
 
@@ -238,9 +230,20 @@ def needs_rocq_check(paths: Iterable[str]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class RadioInputs:
+    """`executables` maps the name a test asks for to what Dune builds.
+
+    `run_radio_tests.py` builds them. What they link selects the program tests,
+    and is read from the Dune files rather than kept as a list of paths.
+    """
+
     web: tuple[str, ...]
     programs: tuple[str, ...]
     inputs: tuple[str, ...]
+    executables: Mapping[str, str]
+
+    @property
+    def targets(self) -> tuple[str, ...]:
+        return tuple(self.executables.values())
 
 
 @cache
@@ -250,16 +253,16 @@ def radio_inputs() -> RadioInputs:
     manifest = Path(__file__).with_name(Path(RADIO_MANIFEST).name)
     raw: object = json.loads(manifest.read_text(encoding="utf-8"))
 
+    def entry(key: str, value: object) -> str:
+        if not isinstance(value, str) or not value or len(value.splitlines()) != 1 or value != value.strip():
+            raise ValueError(f"invalid {key} entry in {RADIO_MANIFEST}")
+        return value
+
     def paths(key: str) -> tuple[str, ...]:
         entries = _field(raw, key)
         if not isinstance(entries, list) or not entries:
             raise ValueError(f"{RADIO_MANIFEST} needs a nonempty {key} list")
-        result: list[str] = []
-        for path in cast("list[object]", entries):
-            if not isinstance(path, str) or not path or len(path.splitlines()) != 1 or path != path.strip():
-                raise ValueError(f"invalid {key} path in {RADIO_MANIFEST}")
-            result.append(path)
-        return tuple(result)
+        return tuple(entry(key, path) for path in cast("list[object]", entries))
 
     web, programs = paths("web"), paths("programs")
     tests = web + programs
@@ -268,7 +271,12 @@ def radio_inputs() -> RadioInputs:
             raise ValueError(f"invalid explicit radio test {path!r}")
     if len(frozenset(tests)) != len(tests):
         raise ValueError(f"duplicate radio test in {RADIO_MANIFEST}")
-    return RadioInputs(web, programs, paths("inputs"))
+    built = _field(raw, "executables")
+    if not isinstance(built, dict) or not built:
+        raise ValueError(f"{RADIO_MANIFEST} needs the executables the program tests ask")
+    executables = {entry("executables", name): entry("executables", target)
+                   for name, target in cast("dict[object, object]", built).items()}
+    return RadioInputs(web, programs, paths("inputs"), MappingProxyType(executables))
 
 
 @cache
@@ -291,7 +299,7 @@ def _load_dune_deps() -> _DuneDepsModule:
 
 @cache
 def _radio_program_inputs_for_root(repo_root: Path) -> _ProgramInputs:
-    return _load_dune_deps().program_inputs_from_repo(repo_root, RADIO_PROGRAM_TARGETS)
+    return _load_dune_deps().program_inputs_from_repo(repo_root, radio_inputs().targets)
 
 
 def radio_program_inputs(repo_root: Path | None = None) -> _ProgramInputs:
@@ -592,7 +600,7 @@ def main() -> int:
     rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
     radio_programs = needs_radio_programs_check(
         found.paths,
-        lambda: _load_dune_deps().program_inputs_from_git(git_dir, merge, RADIO_PROGRAM_TARGETS),
+        lambda: _load_dune_deps().program_inputs_from_git(git_dir, merge, radio_inputs().targets),
     )
     needed = checks(found, rocq=rocq, rocq_since=proofs_since(found, refs), radio_programs=radio_programs)
     print(json.dumps(asdict(needed)))

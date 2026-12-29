@@ -33,7 +33,12 @@
     "scripts/lib/stable_executable.py",
     "scripts/lib/radio-source-id.sh",
     "scripts/radio-ctl.py",
-    "scripts/ci/run-radio-tests.sh",
+    "scripts/ci/run_radio_tests.py",
     "scripts/ci/run_tests_without_skips.py"
-  ]
+  ],
+  "executables": {
+    "masc-radio-recording": "bin/masc_radio_recording.exe",
+    "masc-addon-worker": "bin/masc_addon_worker.exe",
+    "radio-store-driver": "lib/radio_store/test/radio_store_driver.exe"
+  }
 }

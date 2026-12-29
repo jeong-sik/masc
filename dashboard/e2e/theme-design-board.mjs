@@ -513,7 +513,7 @@ async function dropWhileScrolling(page, picture, heading, shot) {
   await revealed.dispose()
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, trial }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -709,6 +709,43 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
+  if(trial){
+    await picture.click({position:point})
+    await properties.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+    const pos=await board.evaluate((el,trial)=>{
+      const sel=trial==='code'||trial==='later'?'.db-source-button':trial==='send'?'.db-ready-word':'.db-arrange-toggle'
+      const rect=el.querySelector(sel).getBoundingClientRect()
+      return {x:Math.floor(rect.left+rect.width/2),y:Math.floor(rect.top+rect.height/2)}
+    },trial)
+    await press('그만두기')
+    await properties.waitFor({state:'detached'})
+    const initial=trial==='different'?{x:80,y:pos.y}:pos
+    const spot=await picture.evaluate((image,{initial,point})=>{
+      const d=image.getBoundingClientRect()
+      window.pairLog=[]
+      for(const kind of ['pointerdown','click']){
+        window.addEventListener(kind,e=>window.pairLog.push({kind,x:e.clientX,y:e.clientY,ms:e.timeStamp,n:e.detail,who:e.target.closest('button')?.className||e.target.className}),true)
+      }
+      return {left:d.left,top:d.top,right:d.right,bottom:d.bottom,title:d.top+point.y,isPicture:document.elementFromPoint(initial.x,initial.y)===image}
+    },{initial,point})
+    assert(spot.isPicture,'The first tap must land on the picture '+JSON.stringify({initial,spot}))
+    const codeReads=()=>studio.calls.filter(a=>a.kind==='element_sources').length
+    const start=codeReads()
+    await page.touchscreen.tap(initial.x,initial.y)
+    const next=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done())))
+    await next()
+    if(trial==='later')await page.evaluate(()=>new Promise(done=>setTimeout(done,360)))
+    const under=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('button')?.className||document.elementFromPoint(x,y)?.className,pos)
+    await page.touchscreen.tap(pos.x,pos.y)
+    await next()
+    await next()
+    const log=await page.evaluate(()=>window.pairLog)
+    const taps=log.filter(x=>x.kind==='click')
+    const outcome={trial,initial,pos,spot,under,log,gap:taps.length===2?taps[1].ms-taps[0].ms:null,code:await page.getByRole('dialog',{name:'코드 연결'}).count(),requests:codeReads()-start,move:await board.getByRole('group',{name:'배치와 부품 제안'}).count(),sent:studio.calls.filter(a=>a.kind==='pin').length}
+    console.info('TWO_TAPS '+JSON.stringify(outcome))
+    await capture(page,'phone-tap-'+trial)
+    return
+  }
   await openForInput(board, '.db-arrange-toggle', () => picture.click({ position: point }))
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()

@@ -67,6 +67,12 @@ export async function benchmark(directory, run) {
       assert(expected_workspace?.base_path && expected_workspace.masc_root)
       workspace ??= expected_workspace
       assert.deepEqual(expected_workspace,workspace)
+      if(request.op === 'record-diagnostic') {
+        // The separate native add-on worker isn't installed on dashboard runners.
+        assert.deepEqual(Object.keys(request).sort(),['event','op','outcome','reason'])
+        calls.push([request.event,request.outcome,request.reason])
+        return {recorded:true}
+      }
       const answer=await studioCommand(work,request)
       calls.push(request.op)
       return answer
@@ -81,7 +87,7 @@ export async function benchmark(directory, run) {
     }catch(error){
       console.error('DAW_FAILED',n,spec.mode,error)
       errors.push(n)
-      if (n<2 && !spec.touch) break
+      if (n===1 && errors.length === 2) specs.splice(2, 6)
     }finally{await rm(work,{recursive:true,force:true})}
   }
   assert.deepEqual(errors,[])

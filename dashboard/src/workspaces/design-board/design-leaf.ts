@@ -43,18 +43,20 @@ export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | und
 const places = new Map<string, number>()
 
 /** What the person scrolls. Whoever comes back from something that lies on it finds it at the same place. */
-export function useTable(name: string) {
+export function useTable(name: string, shown = true) {
   const table = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { table.current?.scrollTo({ top: places.get(name) ?? 0, behavior: 'instant' }) }, [name])
-  return { table, onScroll() { if (table.current !== null) places.set(name, table.current.scrollTop) } }
+  useLayoutEffect(() => {
+    if (shown) table.current?.scrollTo({ top: places.get(name) ?? 0, behavior: 'instant' })
+  }, [name, shown])
+  return { table, onScroll() { if (shown && table.current !== null) places.set(name, table.current.scrollTop) } }
 }
 
 /** Scrolling changes the worker's queue, not the list of cards. The leaves
  *  subscribe to their own picture, so a finished download paints just its copies. */
-export function useNear(table: RefObject<HTMLElement | null>, shelf: Pick<Shelf, 'want'>): void {
+export function useNear(table: RefObject<HTMLElement | null>, shelf: Pick<Shelf, 'want'>, shown = true): void {
   useEffect(() => {
     const root = table.current
-    if (!root) return
+    if (!root || !shown) return
     const visible = new Set<Element>()
     let wanted: readonly string[] = []
     let drop: (() => void) | undefined
@@ -116,5 +118,5 @@ export function useNear(table: RefObject<HTMLElement | null>, shelf: Pick<Shelf,
       watcher.disconnect()
       drop?.()
     }
-  }, [table, shelf])
+  }, [table, shelf, shown])
 }

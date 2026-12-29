@@ -1,11 +1,11 @@
 // The story of a design shows what the studio keeps of it, as it was at the time.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
@@ -156,6 +156,28 @@ it('names the Keeper whose words lie on a draft', async () => {
   expect(ofPerson?.textContent).not.toContain('flour')
 })
 
+it('keeps only a visited history and picks up new branches on returning to it', async () => {
+  const draft = designDraftLink(board, bread.design, 2)
+  const history = designStoryLink(board, bread.design)
+  openAt(draft)
+  await screen.findByRole('link', { name: '내력으로 돌아가기' })
+  expect(document.querySelector('.db-story')).toBeNull()
+  act(() => { navigate(history) })
+  const card = await screen.findByRole('link', { name: '시안 2 보기' })
+  const list = screen.getByRole('list', { name: '내력, 새것부터' })
+  act(() => { navigate(draft) })
+  await screen.findByRole('link', { name: '내력으로 돌아가기' })
+  expect(screen.queryByRole('link', { name: '시안 2 보기' })).toBeNull()
+  expect(card.isConnected).toBe(true)
+  bread.drafts = [aDraft(3, shot(3), { from: 1, at: START + 120 }), ...bread.drafts]
+  act(() => { navigate(history) })
+  const sibling = await within(list).findByRole('link', { name: '형제 시안 3 비교' })
+  expect(sibling.getAttribute('href')).toBe('#' + designDraftLink(board, bread.design, 2, { compare: 3 }))
+  expect(screen.getByRole('link', { name: '시안 2 보기' })).toBe(card)
+  act(() => { navigate(designBoardPath(board)) })
+  expect(list.isConnected).toBe(false)
+})
+
 it('says of a question that the answer was handed in, until the studio has it', async () => {
   bread.rounds = [aRound('slow-bread', 1, { 1: shot(1), 2: shot(2) }, [2, 1])]
   openQuestion()
@@ -215,6 +237,11 @@ it('saves a release under its name when all of its bytes are here', async () => 
 
   await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
   expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
+  act(() => { navigate(designDraftLink(board, bread.design, 2)) })
+  await screen.findByRole('link', { name: '내력으로 돌아가기' })
+  act(() => { navigate(designStoryLink(board, bread.design)) })
+  await screen.findByRole('link', { name: '전체 내려받기' })
+  expect(saved).toHaveLength(1)
 })
 
 const markup = '<img src="https://example.org/tracker" alt="불러오지 않음"><h1>새벽 vs 노을</h1>'

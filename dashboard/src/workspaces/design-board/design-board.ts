@@ -1,7 +1,7 @@
 /** The design board of one installation: people compare drafts there and choose. */
 
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import './design-board.css'
 import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -156,17 +156,26 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
   if (design === undefined) return html`<${DesignWaiting} board=${board} />`
   const round = numberIn(query.round)
   if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
+  return html`<${Reading} key=${design} board=${board} design=${design} query=${query} />`
+}
+
+// Keep only the history the reader came from. A direct draft link never
+// builds a hidden list. Leaving this design drops its cards altogether.
+function Reading({ board, design, query }: { board: Board; design: string; query: ResolvedRoute['query'] }) {
   const draft = numberIn(query.draft)
-  if (draft !== undefined) {
-    const initialCompare = numberIn(query.compare)
-    const initialFrame = query.frame || undefined
-    return html`<${DesignDraft}
+  const shown = draft === undefined
+  const [visited, remember] = useState(shown)
+  useEffect(() => { if (shown) remember(true) }, [shown])
+  const initialCompare = numberIn(query.compare)
+  const initialFrame = query.frame || undefined
+  return html`
+    ${(shown || visited) && html`<${DesignStory} board=${board} design=${design} shown=${shown} />`}
+    ${draft !== undefined && html`<${DesignDraft}
       key=${`${design}/${draft}/${initialCompare ?? ''}/${initialFrame ?? ''}`}
       board=${board} design=${design} draft=${draft}
       initialCompare=${initialCompare} initialFrame=${initialFrame}
-    />`
-  }
-  return html`<${DesignStory} key=${design} board=${board} design=${design} />`
+    />`}
+  `
 }
 
 export interface DesignBoardProps {

@@ -9,7 +9,7 @@
 
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
-import { useLayoutEffect, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useState } from 'react'
 import type { ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
   cableDelivery,
@@ -206,6 +206,44 @@ interface MeasuredLayout {
   readonly sockets: ReadonlyMap<string, SocketMeasurement>
 }
 
+/** A wire from a back row must not look plugged into the nearer jacks it
+ * passes. Cut a small gap around those sockets, including in the hit area.
+ * The two sockets actually connected to the wire always stay intact. */
+function jackClearances(layout: MeasuredLayout, cables: readonly PatchbayCable[], prefix: string) {
+  const clips = new Map<string, { id: string; d: string }>()
+  const radius = 19
+  let frontTop = -Infinity
+  let frontBottom = Infinity
+  for (const { shelf, point } of layout.sockets.values()) {
+    if (shelf === 'top') frontTop = Math.max(frontTop, point.y)
+    else frontBottom = Math.min(frontBottom, point.y)
+  }
+  for (const cable of cables) {
+    const from = layout.sockets.get(cable.fromJack)
+    const to = layout.sockets.get(cable.toJack)
+    if (!from || !to) continue
+    const left = Math.min(from.point.x, to.point.x) - radius
+    const right = Math.max(from.point.x, to.point.x) + radius
+    const top = Math.min(from.point.y, to.point.y) + radius
+    const bottom = Math.max(from.point.y, to.point.y) - radius
+    if (frontTop < top && frontBottom > bottom) continue
+    let holes = ''
+    for (const socket of layout.sockets.values()) {
+      if (socket === from || socket === to) continue
+      const { x, y } = socket.point
+      if (x < left || x > right || (socket.shelf === 'top' ? y < top : y > bottom)) continue
+      const arc = `a${radius} ${radius} 0 1 0`
+      holes += `M${fmt(x - radius)} ${fmt(y)}${arc} ${radius * 2} 0${arc} ${-radius * 2} 0Z`
+    }
+    if (!holes) continue
+    clips.set(cable.id, {
+      id: `${prefix}-clear-${clips.size}`,
+      d: `M0 0H${fmt(layout.width)}V${fmt(layout.height)}H0Z${holes}`,
+    })
+  }
+  return clips
+}
+
 const EMPTY_LAYOUT: MeasuredLayout = {
   width: 0,
   height: 0,
@@ -309,6 +347,8 @@ function cableColorTone(
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
+  const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const clips = useMemo(() => jackClearances(layout, props.cables, prefix), [layout, props.cables, prefix])
   const utilById = new Map(props.utilities.map((u) => [u.id, u]))
   const drawContext: CableDrawContext = {
     utilities: props.utilities,
@@ -437,8 +477,16 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       viewBox=${layout.width > 0 && layout.height > 0 ? `0 0 ${fmt(layout.width)} ${fmt(layout.height)}` : undefined}
       aria-label="연결 케이블"
     >
+      <defs>
+        ${[...clips.values()].map(({ id, d }) => html`
+          <clipPath key=${id} id=${id} clipPathUnits="userSpaceOnUse">
+            <path clipRule="evenodd" d=${d} />
+          </clipPath>
+        `)}
+      </defs>
       ${drawn.map((item) => {
         const previewStop = props.previewStops.get(item.cable.id)
+        const clip = clips.get(item.cable.id)
         const captioned = item.cable.id === picked?.id || (!overlap && item.cable.id === hover?.id)
         const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.pulses !== undefined || previewStop !== undefined
         const dimmed = hasFocus && !highlighted
@@ -485,6 +533,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           <g
             key=${item.cable.id}
             className=${classes}
+            clipPath=${clip && `url(#${clip.id})`}
             data-cable-id=${item.cable.id}
             data-testid=${`patchbay-cable-${item.cable.id}`}
             data-signal=${item.kind}

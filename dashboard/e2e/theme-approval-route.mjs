@@ -271,6 +271,23 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       return label.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
     }).length)
     assert.equal(readable, patch.cables.length * 2, 'A crossing wire covered a wrapped jack name')
+    // The tool cable leaves the back row and passes behind the reply
+    // jack. Only the real reply cable may be picked next to that socket.
+    const reply = page.getByTestId('pb-jack-' + patch.cables[1].toJack)
+    const nearby = await reply.evaluate(button => {
+      const r = button.getBoundingClientRect()
+      const hits = new Set()
+      for (let step = 0; step < 16; step++) {
+        const a = Math.PI * step / 8
+        const x = r.left + r.width / 2 + 15 * Math.cos(a)
+        const y = r.top + r.height / 2 + 15 * Math.sin(a)
+        for (const node of document.elementsFromPoint(x, y)) {
+          if (node.hasAttribute('data-pb-wire')) hits.add(node.dataset.pbWire)
+        }
+      }
+      return [...hits]
+    })
+    assert.deepEqual(nearby, ['last-reply'], 'An unrelated cable appears plugged into the reply jack')
   }
   await capture(page, size + '-rack-jacks')
   if (phone) {

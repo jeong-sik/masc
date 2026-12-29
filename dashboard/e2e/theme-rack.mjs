@@ -69,6 +69,13 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.equal(lines, 1, 'The sender crowded out a short receiver')
   await page.locator('.pb-deck-head').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await capture(page, size + '-rack-names')
+  // Saved patches open in view mode. Only editable jacks accept Shift+click.
+  const mode = page.getByTestId('pb-mode-toggle')
+  assert.equal(await mode.getAttribute('data-mode'), 'view')
+  await mode.click()
+  await mode.and(page.locator('[data-mode="edit"]')).waitFor()
+  const output = page.getByTestId('pb-jack-' + patch.cables[0].fromJack)
+  await output.scrollIntoViewIfNeeded()
   // Observe the actual animation where motion is enabled. Inspect the final
   // instant before the packet disappears, without a sleep or a screenshot match.
   const landing = size === 'phone' ? null : await page.getByTestId('patchbay-chassis').evaluateHandle(root => {
@@ -88,7 +95,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     root.addEventListener('animationstart', measure)
     return sample
   })
-  await page.getByTestId('pb-jack-' + patch.cables[0].fromJack).click({ modifiers: ['Shift'] })
+  await output.click({ modifiers: ['Shift'] })
   if (landing) {
     await page.waitForFunction(event => event.distance !== null, landing)
     const distance = await landing.evaluate(event => event.distance)

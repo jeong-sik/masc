@@ -1408,6 +1408,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   }}>미리보기 표시 지우기</button>`}
               </div>
             </header>
+            <span className="sr-only" role="status" aria-label="신호 미리보기 알림" aria-atomic="true">
+              ${previewStops.size > 1 && rackView !== 'diagram'
+                ? `미리보기가 연결 ${previewStops.size}개에서 멈췄습니다. 랙 아래에서 이유를 선택하세요.`
+                : ''}
+            </span>
             ${guiding && html`
               <${WiringGuide}
                 source=${armedOutJack === null ? null : shortJackLabel(armedOutJack, groupNameById, utilById)}

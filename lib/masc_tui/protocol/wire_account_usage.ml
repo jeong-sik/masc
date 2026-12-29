@@ -231,10 +231,9 @@ let classify_account_cost_state ?now_unix = function
                   in
                   if excluded then None
                   else
-                    Some
-                      ( Format_val.canonicalize_currency currency
-                      , total
-                      , remaining ))
+                    Option.map
+                      (fun canon -> (canon, total, remaining))
+                      (Format_val.canonicalize_currency currency))
               | Util_credit_balance _ | Util_usd _ | Util_fraction _
               | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
               | Util_credit_retracted ->
@@ -276,7 +275,8 @@ let classify_account_cost_state ?now_unix = function
             if is_elapsed w then false
             else
               match w.utilization with
-              | Util_credit_balance { remaining; _ } -> remaining <= 0.0
+              | Util_credit_balance { currency; remaining; _ } ->
+                  remaining <= 0.0 && Option.is_some (Format_val.canonicalize_currency currency)
               | Util_usd _ | Util_fraction _ | Util_percent _
               | Util_credit_unlimited | Util_credit_overage _
               | Util_credit_retracted ->

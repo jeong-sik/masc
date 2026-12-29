@@ -741,6 +741,12 @@ let nonnegative_number ~path value =
 ;;
 
 let credit_balance ~path ~currency ~total ~remaining =
+  let currency = String.trim currency in
+  let* () =
+    if String.equal currency ""
+    then Error (Unexpected_value { path; expected = "a balance with a currency" })
+    else Ok ()
+  in
   let* remaining = nonnegative_number ~path remaining in
   match total with
   | None -> Ok (Credit_balance { currency; total = None; remaining })
@@ -980,30 +986,66 @@ let kimi_limit ~path json =
 
 let kimi_fixed_point_units_per_major = 100000000.0
 
+let unique_wallet_field ~path name fields =
+  match List.filter (fun (key, _) -> String.equal key name) fields with
+  | [] -> Ok None
+  | [ (_, json) ] -> Ok (Some json)
+  | _ :: _ :: _ ->
+    Error (Unexpected_value { path = member_path path name; expected = "present at most once" })
+;;
+
 let kimi_wallet_currency ~path fields =
   let currency_at name =
-    match List.assoc_opt name fields with
+    let* entry = unique_wallet_field ~path name fields in
+    match entry with
     | None | Some `Null -> Ok None
     | Some json ->
       let money_path = member_path path name in
       let* money_fields = fields_at ~path:money_path json in
-      optional_string ~path:money_path "currency" money_fields
+      let* field = unique_wallet_field ~path:money_path "currency" money_fields in
+      let* raw =
+        match field with
+        | None | Some `Null -> Ok ""
+        | Some json -> string_at ~path:(member_path money_path "currency") json
+      in
+      let code = String.uppercase_ascii (String.trim raw) in
+      let is_letter = function 'A' .. 'Z' -> true | _ -> false in
+      if String.equal raw "" then Ok None
+      else if String.length code = 3 && String.for_all is_letter code then Ok (Some code)
+      else
+        Error (Unexpected_value
+                 { path = member_path money_path "currency"
+                 ; expected = "a three-letter currency code"
+                 })
   in
   let* limit_currency = currency_at "monthlyChargeLimit" in
   let* used_currency = currency_at "monthlyUsed" in
-  let meaningful = function Some value when String.length value > 0 -> Some value | Some _ | None -> None in
-  Ok
-    (match meaningful limit_currency, meaningful used_currency with
-     | Some currency, _ | None, Some currency -> currency
-     | None, None -> "USD")
+  match limit_currency, used_currency with
+  | Some limit, Some used when not (String.equal limit used) ->
+    Error (Unexpected_value
+             { path = member_path path "monthlyUsed.currency"
+             ; expected = "the same currency as monthlyChargeLimit.currency"
+             })
+  | Some currency, _ | None, Some currency -> Ok currency
+  | None, None ->
+    Error (Unexpected_value
+             { path; expected = "a wallet with monthlyChargeLimit.currency or monthlyUsed.currency" })
 ;;
 
 let kimi_booster_window ~path fields =
-  match List.assoc_opt "balance" fields with
+  let* balance = unique_wallet_field ~path "balance" fields in
+  match balance with
   | None | Some `Null | Some (`String "0") -> Ok None
   | Some balance ->
     let balance_path = member_path path "balance" in
     let* balance_fields = fields_at ~path:balance_path balance in
+    let rec check_fields = function
+      | [] -> Ok ()
+      | key :: rest ->
+        let* _ = unique_wallet_field ~path:balance_path key balance_fields in
+        check_fields rest
+    in
+    let* () = check_fields [ "type"; "unit"; "amount"; "amountLeft" ] in
     let* balance_type = required_as string_at ~path:balance_path "type" balance_fields in
     if not (String.equal balance_type "BOOSTER")
     then Ok None
@@ -1060,7 +1102,8 @@ let kimi_booster_window ~path fields =
 ;;
 
 let kimi_wallet_window ~path fields =
-  match List.assoc_opt "booster_wallet" fields with
+  let* entry = unique_wallet_field ~path "booster_wallet" fields in
+  match entry with
   | None | Some `Null -> Ok None
   | Some wallet ->
     let wallet_path = member_path path "booster_wallet" in

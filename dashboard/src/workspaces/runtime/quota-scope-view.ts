@@ -192,7 +192,7 @@ export function utilizationToPct(u: ProviderUsageWindow['utilization'] | Provide
     case 'usd':
       return u.limit !== null && u.limit > 0 ? Math.min(100, Math.max(0, (u.value / u.limit) * 100)) : null
     case 'credit_balance':
-      return u.total !== null && u.total > 0
+      return canonicalizeCurrency(u.currency) !== null && u.total !== null && u.total > 0
         ? Math.min(100, Math.max(0, ((u.total - u.remaining) / u.total) * 100))
         : null
     case 'credit_unlimited':
@@ -324,7 +324,8 @@ function extractScopeCreditBalances(
     const u = w.utilization
     if (u.unit !== 'credit_balance') continue
     if (isWindowCurrentlySpent(w, nowUnix) || isWindowResetElapsed(w, nowUnix) || u.remaining <= 0) continue
-    const currency = canonicalizeCurrency(u.currency || 'USD')
+    const currency = canonicalizeCurrency(u.currency)
+    if (currency === null) continue
     balances.push({
       remaining: u.remaining,
       total: u.total,

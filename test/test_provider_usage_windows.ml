@@ -960,6 +960,88 @@ let test_kimi_booster_wallet () =
     |> List.exists (fun (entry : Log.Ring.entry) ->
       String_util.contains_substring entry.message "Kimi booster wallet not read")
   in
+  let read_wallet ?(balance_extra = []) metadata =
+    let wallet =
+      `Assoc
+        (("balance", `Assoc ([ "type", `String "BOOSTER"; "unit", `String "UNIT_CURRENCY"
+                            ; "amount", `String "200000000"; "amountLeft", `String "100000000" ] @ balance_extra))
+         :: metadata)
+    in
+    let base = `Assoc [ "limit", `String "100"; "used", `String "15"; "remaining", `String "85"
+                      ; "resetTime", `String "2026-09-30T10:10:16.485718Z" ] in
+    let report =
+      decode_ok
+        (Usage.decode_kimi_coding_usages
+           (`Assoc [ "limits", `List []; "usage", base; "booster_wallet", wallet ]))
+    in
+    report.Usage.windows
+  in
+  let money code = `Assoc [ "currency", `String code ] in
+  let plan_only = read_wallet [] in
+  check bool "missing currencies leave the plan as the only window" true
+    (match plan_only with
+     | [ w ] ->
+       w.Usage.role = Usage.Gates_model_calls && w.utilization = Usage.Fraction 0.15
+     | [] | _ :: _ :: _ -> false);
+  List.iter (fun (label, metadata) ->
+    let before = latest_seq () in
+    let windows = read_wallet metadata in
+    check bool (label ^ " retains only the identical plan") true (windows = plan_only);
+    check bool (label ^ " emits a wallet warning") true (has_booster_warn before))
+    [ "no currency", []
+    ; "blank currency", [ "monthlyUsed", money "  " ]
+    ; "one whitespace currency", [ "monthlyChargeLimit", money "  "; "monthlyUsed", money "JPY" ]
+    ; "two balances", [ "monthlyUsed", money "JPY"; "balance", `Null ]
+    ; "conflicting currencies", [ "monthlyChargeLimit", money "USD"; "monthlyUsed", money "CNY" ]
+    ; "malformed currency", [ "monthlyChargeLimit", money "USD"; "monthlyUsed", money "$" ]
+    ; "duplicate field", [ "monthlyUsed", money "USD"; "monthlyUsed", money "CNY" ]
+    ; "duplicate code", [ "monthlyUsed", `Assoc [ "currency", `String "USD"; "currency", `String "CNY" ] ]
+    ];
+  List.iter
+    (fun name ->
+      check bool ("ambiguous " ^ name ^ " removes only the wallet") true
+        (read_wallet ~balance_extra:[name, `String "0"] ["monthlyUsed", money "JPY"] = plan_only))
+    [ "unit"; "type"; "amount"; "amountLeft" ];
+  let module History = Runtime_provider_usage_history_projection in
+  let replay currency =
+    let balance =
+      { Usage.limit_id = None; model_group = None; kind = Provider_label "booster credit balance"
+      ; role = Display_only_credit; resets_at = None
+      ; utilization = Credit_balance { currency; total = Some 2.0; remaining = 1.0 }
+      }
+    in
+    let encoded =
+      History.record_json ~scope_id:"scope" ~observed_at:12345.
+        { Usage.source = Kimi_coding_usages_read; windows = plan_only @ [balance] }
+    in
+    let stored, errors = History.consume_report (History.unbounded ()) encoded in
+    errors, (History.stored_reports stored).reports
+  in
+  check bool "history restores a genuine currency" true
+    (match replay "JPY" with
+     | [], [_, History.Report { report; _ }] ->
+       let expected = read_wallet ["monthlyUsed", money "JPY"] in
+       List.length report.windows = List.length expected
+       && List.for_all (fun w -> List.mem w report.windows) expected
+     | _ -> false);
+  check bool "blank credit cannot become a balance after restart" true
+    (match replay "  " with
+     | _ :: _, [_, History.Unreadable_complete_report _] -> true
+     | _ -> false);
+  List.iter (fun (currency, metadata) ->
+    let expected =
+      { Usage.limit_id = None; model_group = None; kind = Provider_label "booster credit balance"
+      ; role = Display_only_credit; resets_at = None
+      ; utilization = Credit_balance { currency; total = Some 2.0; remaining = 1.0 }
+      }
+    in
+    check bool ("plan and explicit " ^ currency ^ " booster") true
+      (read_wallet metadata = plan_only @ [expected]))
+    [ "CNY", [ "monthlyChargeLimit", money "CNY" ]
+    ; "EUR", [ "monthlyUsed", money "EUR" ]
+    ; "USD", [ "monthlyChargeLimit", money " usd "; "monthlyUsed", money "USD" ]
+    ; "JPY", [ "monthlyChargeLimit", money ""; "monthlyUsed", money "JPY" ]
+    ];
   let before_omitted = latest_seq () in
   check (list string) "proto3-omitted zero BOOSTER amount adds no credit and no warning" []
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"

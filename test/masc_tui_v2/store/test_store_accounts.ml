@@ -1124,6 +1124,26 @@ let test_runtime_usability_partition_and_currency_summary () =
       (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = None; remaining = 5.0 })
   in
+  let unknown remaining =
+    win ~role:Wire_account_usage.Role_display_only_credit
+      (Wire_account_usage.Util_credit_balance
+         { currency = " "; total = None; remaining })
+  in
+  let mixed =
+    mk_acc ~id:"mixed" ~cred:(Some Wire_account_usage.Credential_configured)
+      ~state:(Wire_account_usage.Account_reported [ unknown 9.0; purchased ]) ()
+  in
+  Alcotest.(check (list string)) "a blank currency cannot inflate the USD total"
+    [ "$5.00" ] (Runtime_accounts_store.account_credit_balances_summary ~now_unix mixed);
+  Alcotest.(check bool) "account summary uses the same confirmed amount" true
+    (mixed.cost_state =
+       Format_val.Credit_amount { currency = "USD"; total = None; remaining = 5.0 });
+  List.iter
+    (fun remaining ->
+      Alcotest.(check bool) "unknown unit alone is neither dollars nor exhausted" true
+        (Wire_account_usage.classify_account_cost_state
+           (Wire_account_usage.Account_reported [ unknown remaining ]) = Format_val.Unreported))
+    [ 0.0; 9.0 ];
   Alcotest.(check (list string)) "credit totals leave out a window past its reset"
     [ "$5.00" ]
     (Runtime_accounts_store.account_credit_balances_summary ~now_unix

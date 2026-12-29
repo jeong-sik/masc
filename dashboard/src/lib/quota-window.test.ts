@@ -13,7 +13,7 @@ describe('isWindowCurrentlySpent (gating_reading mirror)', () => {
   })
 
   it('a spent reading without resets_at refuses now', () => {
-    expect(isWindowCurrentlySpent(win({ unit: 'credit_balance', remaining: 0 }, null, NOW - 60), NOW)).toBe(true)
+    expect(isWindowCurrentlySpent(win({ unit: 'credit_balance', currency: 'CNY', remaining: 0 }, null, NOW - 60), NOW)).toBe(true)
   })
 
   it('a spent reading whose reset is still ahead refuses now', () => {

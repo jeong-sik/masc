@@ -250,9 +250,10 @@ val decode_kimi_coding_usages : Yojson.Safe.t -> (report, decode_error) result
     Credit row. Optional [amount] and [amountLeft] are fixed-point values in
     units of 10^-6 cents; Kimi's proto3 JSON omits zero values, so absent
     [amount] with absent or zero [amountLeft] adds no row without warning, and
-    absent [amountLeft] means zero. The currency comes
-    from [monthlyChargeLimit], then [monthlyUsed], then the official client's
-    USD fallback. Empty and other balance types add no row. A wallet that is
+    absent [amountLeft] means zero. A credit row requires a three-letter
+    currency code in [monthlyChargeLimit] or [monthlyUsed]. The codes must
+    agree when both are given, ignoring ASCII case and surrounding whitespace.
+    Empty and other balance types add no row. A wallet that is
     out of shape adds no row and is logged; the limits and the [usage] window
     are still decoded, because the wallet is shown and gates nothing. *)
 

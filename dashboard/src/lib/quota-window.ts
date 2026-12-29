@@ -10,21 +10,31 @@ export type QuotaUtilizationLike =
   | { readonly unit: 'fraction'; readonly value: number }
   | { readonly unit: 'percent'; readonly value: number }
   | { readonly unit: 'usd'; readonly value: number; readonly limit: number | null }
-  | { readonly unit: 'credit_balance'; readonly remaining: number }
+  | { readonly unit: 'credit_balance'; readonly currency: string; readonly remaining: number }
   | { readonly unit: 'credit_unlimited' }
   | { readonly unit: 'credit_overage'; readonly in_use: boolean }
   | { readonly unit: 'credit_retracted' }
 
+export function canonicalizeCurrency(currency: string): string | null {
+  const raw = currency.trim()
+  const norm = raw.toUpperCase()
+  if (norm === '') return null
+  if (norm === 'USD' || norm === '$') return 'USD'
+  if (norm === 'CNY' || norm === 'RMB') return 'CNY'
+  if (norm === 'CREDITS' || norm === 'CREDIT') return 'CREDITS'
+  return raw
+}
+
 /**
  * Whether a window's utilization reached its hard limit (`window_is_spent`).
- * Returns `null` for a USD window without a limit (never spent) or retracted credit.
+ * Returns `null` for a USD window without a limit (never spent), a missing currency, or retracted credit.
  */
 export function isUtilizationSpent(u: QuotaUtilizationLike): boolean | null {
   switch (u.unit) {
     case 'fraction': return u.value >= 1
     case 'percent': return u.value >= 100
     case 'usd': return u.limit === null ? null : u.value >= u.limit
-    case 'credit_balance': return u.remaining <= 0
+    case 'credit_balance': return canonicalizeCurrency(u.currency) === null ? null : u.remaining <= 0
     case 'credit_unlimited': return false
     case 'credit_overage': return false
     case 'credit_retracted': return null

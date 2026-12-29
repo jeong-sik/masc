@@ -468,11 +468,13 @@ let account_credit_totals_map ~now_unix (acct : Wire_account_usage.account_usage
                          | Wire_account_usage.Role_counts_other_use
                          | Wire_account_usage.Role_unclassified_limit ->
                              false) ->
-                let canon = Format_val.canonicalize_currency currency in
-                let prev =
-                  Option.value (Runtime_state.String_map.find_opt canon acc) ~default:0.0
-                in
-                Runtime_state.String_map.add canon (prev +. remaining) acc
+                (match Format_val.canonicalize_currency currency with
+                 | None -> acc
+                 | Some canon ->
+                     let prev =
+                       Option.value (Runtime_state.String_map.find_opt canon acc) ~default:0.0
+                     in
+                     Runtime_state.String_map.add canon (prev +. remaining) acc)
             | Wire_account_usage.Util_credit_balance _
             | Wire_account_usage.Util_usd _
             | Wire_account_usage.Util_fraction _

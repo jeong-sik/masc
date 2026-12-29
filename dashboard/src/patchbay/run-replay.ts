@@ -62,7 +62,7 @@ export function replayQueue(delivered: number, turn: PassageAttempt, history: Pa
       locked = end - delivered
     }
   }
-  const delay = moved.reduce((sum, row) => sum + row.end - row.start, 0)
+  const delay = moved.reduce((sum, row) => sum + (row.end - row.start), 0)
   const alternate = Math.max(locked, wait.total - delay)
   const elapsed = turn.end - turn.start
   return { kind: 'modeled', delivered, observed: wait.total, alternate, elapsed, locked, other: wait.other, moved,

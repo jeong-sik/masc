@@ -41,7 +41,7 @@ describe('isolated policy comparisons on recorded work', () => {
     const order = structuredClone(history)
     const plan = replayQueue(100, turn, order)
     expect(plan).toMatchObject({ kind: 'modeled', observed: 22, alternate: 5, elapsed: 8,
-      locked: 3, other: 2, moved: [history.overlaps![1]], lastFinish: 130 })
+      locked: 3, other: 2, moved: [history.overlaps![1]!.turn], lastFinish: 130 })
     expect(order).toEqual(history)
     const trial = (overlaps: WaitOverlap[]) => replayQueue(100, turn, { ...history, overlaps })
     expect(trial([job('1', 100, 109), job('2', 110, 121, 'MIXED')])).toMatchObject({ alternate: 22, moved: [] })
@@ -50,6 +50,9 @@ describe('isolated policy comparisons on recorded work', () => {
       .toMatchObject({ alternate: 20, moved: [{ ref: '3' }] })
     expect(trial([job('1', 101, 118), job('2', 116, 120)])).toMatchObject({ reason: 'ambiguous' })
     expect(trial([job('1', 105, 123)])).toMatchObject({ reason: 'ambiguous' })
+    expect(trial([job('1', 106, 110), job('1', 111, 122)])).toMatchObject({ reason: 'ambiguous' })
+    expect(trial([job('1', 100, 112)])).toMatchObject({ alternate: 22, moved: [] })
+    expect(trial([job('1', 101, 102), job('2', 109, 113)])).toMatchObject({ alternate: 17, lastFinish: 130 })
     expect(trial([job('1', 110, 107)])).toMatchObject({ reason: 'clock' })
     expect(replayQueue(100, turn, { ...history, boundary: 'WINDOW_LIMIT' })).toMatchObject({ reason: 'missing' })
     expect(replayQueue(100, turn, { ...history, attempts: [attempt('first', 100, 102), turn] }))

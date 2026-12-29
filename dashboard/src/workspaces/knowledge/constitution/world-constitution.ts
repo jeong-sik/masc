@@ -42,11 +42,10 @@ const constitution = graphql`
 const debate = graphql`
   query WorldConstitutionDebateQuery($id: ID!, $count: Int!) {
     node(id: $id) {
-      __typename
-      ... on BoardPost {
+      ... on BoardPost @alias(as: "sourcePost") {
         ...WorldConstitution_post @relay(mask: false)
       }
-      ... on BoardComment {
+      ... on BoardComment @alias(as: "sourceComment") {
         commentId
         author
         content
@@ -166,8 +165,8 @@ export async function readDebate(id: string, signal: AbortSignal) {
     debate, { id, count: BOARD_COMMENT_PAGE }, { signal, noStore: true })
   if (!result.ok) return result
   const node = result.value.node
-  const cited = node?.__typename === 'BoardComment' ? node : null
-  const post = node?.__typename === 'BoardPost' ? node : cited?.post
+  const cited = node?.sourceComment ?? null
+  const post = node?.sourcePost ?? cited?.post
   if (!post) return ok(null)
   const comments = post.comments.edges.map(edge => edge.node).reverse()
     .filter(comment => comment.commentId !== cited?.commentId)

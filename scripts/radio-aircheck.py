@@ -215,7 +215,12 @@ async def transmit(
     streams = ["-map", "0:v:0", "-map", "0:a:0", "-c", "copy"]
     # A second read of a rolling playlist can start at a different segment.
     # Remux the very same input packets to disk only on explicit request.
-    archive = [*duration, *streams, "-f", "mp4", str(reference / "reference.mp4")] if reference else []
+    # Two independent MPEG-TS readers with identical FFmpeg settings can
+    # produce byte-identical MP4s. Label only the local file, never the wire.
+    archive = [
+        *duration, *streams, "-metadata", "comment=MASC Radio sender reference",
+        "-f", "mp4", str(reference / "reference.mp4"),
+    ] if reference else []
     source_args = ["-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "-1",
                    "-i", base + "tv.m3u8"]
     async with AsyncExitStack() as cleanup:

@@ -127,9 +127,20 @@ def check_receiver_files(folder: Path, fps: int) -> None:
         source = folder / ("reference-" + protocol)
         command = [sys.executable, "-B", script, "--reference", source, "--received", folder / (protocol + ".mp4")]
         if protocol == "rtmp":
-            # Mix the good receiver with an actual interrupted connection
-            # and a mistaken attempt to verify the reference against itself.
-            command.extend([folder / "interrupted.mp4", source / "reference.mp4"])
+            # Try both a byte copy and a remux of the sender's local file.
+            # Moving the MP4 index changes the digest but retains the label.
+            original = source / "reference.mp4"
+            duplicate = folder / "duplicate.mp4"
+            shutil.copyfile(original, duplicate)
+            remux = folder / "remux.mp4"
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n",
+                "-i", original, "-map", "0", "-c", "copy", "-movflags", "+faststart", remux,
+            ], check=True)
+            before, after = packets(original), packets(remux)
+            for kind in ("video", "audio"):
+                assert [p["data_hash"] for p in before[kind]] == [p["data_hash"] for p in after[kind]]
+            command.extend([folder / "interrupted.mp4", original, duplicate, remux])
         checked = subprocess.run(command, capture_output=True, timeout=120, check=False)
         (folder / (protocol + "-receipt.json")).write_bytes(checked.stdout)
         assert checked.returncode == int(protocol == "rtmp"), checked.stderr
@@ -139,9 +150,12 @@ def check_receiver_files(folder: Path, fps: int) -> None:
         assert first["verified"] and first["video"]["matched_in_order"] == fps * 16, first
         assert first["audio"]["matched_in_order"] == 750, first
         if protocol == "rtmp":
-            partial, same_file = rejected
+            partial, same_file, copied, repacked = rejected
             assert not partial["verified"] and partial["video"]["received"] == fps * 4, partial
-            assert not same_file["verified"] and same_file["error"], same_file
+            for row in (same_file, copied):
+                assert not row["verified"] and row["sha256"] == result["reference"]["sha256"], row
+            assert repacked["sha256"] != result["reference"]["sha256"] and not repacked["verified"], repacked
+            assert "error" in repacked and "video" not in repacked, repacked
 
 
 async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
@@ -164,7 +178,7 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
     try:
         listener = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-loglevel", "error", "-n", *source,
-            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *stop, "-movflags", "+faststart",
+            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *stop,
             folder / (name + ".mp4"), stderr=asyncio.subprocess.PIPE,
         )
         processes.append(listener)

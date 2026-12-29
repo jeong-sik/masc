@@ -1215,7 +1215,10 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main \
 ```
 
 This optional output copies the very same input packets into
-`reference.mp4` in the relay process. A slow disk can affect delivery.
+`reference.mp4` in the relay process. FFmpeg can produce byte-identical
+MP4 files at the two ends of an SRT link. Only the sender's local MP4
+gets a `MASC Radio sender reference` comment to distinguish the two.
+The tag is never added to either transport. A slow disk can affect delivery.
 The relay stops both outputs on an FFmpeg error, including when the
 receiver disconnects while the local file is still writable.
 An interrupted relay can leave a partial file. Only a completed relay
@@ -1237,11 +1240,13 @@ resolution and every compressed AAC packet using
 It aligns the two video starts once for both tracks and allows 1.1 ms
 per timestamp for millisecond rounding at remux. Any missing, additional
 or changed packet or picture fails. Use the unedited MP4 from a receiver
-that copied both tracks. A transcode, a trimmed clip, a copy of the
-sender's file or a recording that changes during inspection will fail.
+that copied both tracks. The verifier rejects the sender's file, a byte
+copy and rewrapped files that retain the sender's comment. It also rejects
+a recording that changes during inspection.
 
-The hashes detect accidental changes. They cannot establish who recorded
-a file or whether an audience saw it. Content matching cannot certify
+The hashes detect accidental changes. The comment can be removed. Neither
+can establish who recorded a file or whether an audience saw it.
+Content matching cannot certify
 material upstream of the relay, the wall clock delay or playback after
 a separate distribution step. Keep each receiver's own logs and
 recordings with the measurement.

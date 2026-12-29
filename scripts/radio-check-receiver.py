@@ -90,17 +90,22 @@ class Media:
         }
 
 
-def decode(file: Path, seconds: int) -> Media:
+def decode(file: Path, seconds: int, *, receiver: bool = False) -> Media:
     # Restrict both readers to the same local MOV/MP4 demuxer. Force no
     # resampling, resizing or rate conversion to disguise missing pictures.
     source = ["-threads", "1", "-protocol_whitelist", "file", "-f", "mov", "-i", str(file.absolute())]
     probe = subprocess.run([
         *NICE, "ffprobe", "-loglevel", "error", *source, "-show_entries",
-        "stream=codec_type,codec_name,width,height,channels,sample_rate,pix_fmt", "-of", "json",
+        "stream=codec_type,codec_name,width,height,channels,sample_rate,pix_fmt:format_tags=comment", "-of", "json",
     ], capture_output=True, timeout=30, check=False)
     if probe.returncode or probe.stderr:
         raise ValueError("Could not read the MP4 tracks")
-    streams = json.loads(probe.stdout).get("streams", [])
+    info = json.loads(probe.stdout)
+    # A remux of the local reference can change the file digest while
+    # retaining the sender's file-only tag. Neither is a reception record.
+    if receiver and info.get("format", {}).get("tags", {}).get("comment") == "MASC Radio sender reference":
+        raise ValueError("This MP4 is labelled as a sender reference")
+    streams = info.get("streams", [])
     tracks = {s.get("codec_type"): s for s in streams}
     video, audio = tracks.get("video", {}), tracks.get("audio", {})
     if (len(streams) != 2 or video.get("codec_name") != "h264" or video.get("pix_fmt") != "yuv420p"
@@ -177,7 +182,7 @@ def inspect_receiver(file: Path, sent: dict, source: Media) -> dict:
         row["sha256"] = checksum(file)
         if row["sha256"] == sent["sha256"]:
             raise ValueError("The sender file or a byte copy cannot prove independent reception")
-        media = decode(file, sent["seconds"])
+        media = decode(file, sent["seconds"], receiver=True)
         if original != identity(file):
             raise ValueError("The receiver file changed during analysis")
         row.update(media.summary())

@@ -35,10 +35,14 @@ async function card(page, colour, title) {
   // sample markup. The application receives the public projection of its boxes.
   const heading = await box.locator('h1').evaluate(element => {
     const style = getComputedStyle(element)
-    const { x, y, width, height } = element.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    // Match readNodes in tools/design/src/eyes/nodes.ts. A 24px inset can
+    // otherwise arrive as 23.999998px on a scaled WebKit viewport.
+    const tenth = n => Math.round(n * 10) / 10
     return {
       mark: 'e2', within: 'e1', tag: 'h1', words: element.textContent, reads: element.textContent,
-      x, y, w: width, h: height, size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+      x: tenth(rect.left + scrollX), y: tenth(rect.top + scrollY), w: tenth(rect.width), h: tenth(rect.height),
+      size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
       family: style.fontFamily, ink: '#ffffff',
     }
   })

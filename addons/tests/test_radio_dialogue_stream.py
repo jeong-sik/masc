@@ -28,6 +28,7 @@ def chunk(data):
 def dialogue_socket(connect, frames):
     ws = connect.return_value.__aenter__.return_value
     ws.send_json = AsyncMock()
+    ws.close_code = None
     ws.__aiter__.return_value = [
         aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(frame), "") for frame in frames
     ]
@@ -36,6 +37,45 @@ def dialogue_socket(connect, frames):
 
 @unittest.skipUnless(aiohttp, "aiohttp unavailable")
 class DialogueStreamTests(DialogueCase):
+    async def test_close_code_survives_client_cleanup_but_partial_audio_and_reason_do_not(self):
+        for reported, expected in ((1008, 1008), (1000, 1000), (0, None), ("private response", None)):
+            with self.subTest(reported=reported), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
+                ws = dialogue_socket(connect, [chunk(MP3), {"is_final_audio_for_turn": True}])
+                ws.close_code = reported
+
+                async def cleanup(*_):
+                    ws.close_code = 1000
+
+                connect.return_value.__aexit__.side_effect = cleanup
+                synth = self.renderer(DialogueModel.TURBO)
+                self.fallback.reset_mock()
+                with self.assertLogs("radio.voice", "WARNING") as logs:
+                    filename, _ = await synth.synthesize("guest", LINE)
+                self.assertIsNone(filename)
+                self.fallback.assert_called_once()
+                self.assertEqual(list(self.audio.iterdir()), [])
+                self.assertEqual(logs.records[0].dialogue_issue, DialogueIssue.MISSING_FINAL)
+                self.assertEqual(logs.records[0].ws_close_code, expected)
+                self.assertIsNone(logs.records[0].http_status)
+                self.assertNotIn("private response", logs.output[0])
+
+    async def test_first_audio_deadline_also_covers_the_connection(self):
+        async def pending():
+            await asyncio.Event().wait()
+
+        with (
+            patch.object(aiohttp.ClientSession, "ws_connect") as connect,
+            patch.object(voice, "DIALOGUE_FIRST_AUDIO_TIMEOUT", 0.05),
+            self.assertLogs("radio.voice", "WARNING") as logs,
+        ):
+            connect.return_value.__aenter__.side_effect = pending
+            async with asyncio.timeout(2):
+                filename, _ = await self.renderer(DialogueModel.TURBO).synthesize("guest", LINE)
+        self.assertIsNone(filename)
+        self.fallback.assert_called_once()
+        self.assertEqual(logs.records[0].dialogue_issue, DialogueIssue.FIRST_AUDIO_TIMEOUT)
+        self.assertIsNone(logs.records[0].ws_close_code)
+
     async def test_turbo_local_mastering_or_write_failure_does_not_cool_down(self):
         for mode in ("timeout", "decode", "write"):
             with self.subTest(mode=mode), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
@@ -63,7 +103,10 @@ class DialogueStreamTests(DialogueCase):
 
     async def test_turbo_one_utterance_commits_audio_only_after_final(self):
         with patch.object(aiohttp.ClientSession, "ws_connect") as connect:
-            ws = dialogue_socket(connect, [chunk(MP3[:8]), {**chunk(MP3[8:]), "is_final": True}])
+            # The MP3 encoder may flush buffered bytes after the turn marker.
+            ws = dialogue_socket(connect, [
+                chunk(MP3[:8]), {"is_final_audio_for_turn": True}, chunk(MP3[8:]), {"is_final": True},
+            ])
             filename, _ = await self.renderer("eleven_v4_turbo").synthesize("guest", LINE)
         self.assertEqual((self.audio / filename).read_bytes(), MP3)
         url = connect.call_args.args[0]
@@ -109,12 +152,15 @@ class DialogueStreamTests(DialogueCase):
             with self.subTest(reason=expected), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
                 ws = dialogue_socket(connect, [])
                 ws.__aiter__.return_value = [message]
+                ws.close_code = 1006
                 self.fallback.reset_mock()
                 with self.assertLogs("radio.voice", "WARNING") as logs:
                     filename, _ = await self.renderer(DialogueModel.TURBO).synthesize("guest", LINE)
                 self.assertIsNone(filename)
                 self.assertEqual(logs.records[0].dialogue_issue, expected)
                 self.assertIsNone(logs.records[0].http_status)
+                code = 1006 if expected == DialogueIssue.CONNECTION else None
+                self.assertEqual(logs.records[0].ws_close_code, code)
                 self.assertNotIn("private response", logs.output[0])
                 self.fallback.assert_called_once()
 
@@ -134,6 +180,7 @@ class DialogueStreamTests(DialogueCase):
         self.assertEqual(len(logs.records), 1)
         self.assertEqual(logs.records[0].dialogue_issue, DialogueIssue.HANDSHAKE)
         self.assertEqual(logs.records[0].http_status, 401)
+        self.assertIsNone(logs.records[0].ws_close_code)
         for private in ("private response", LINE, VOICE, "fake"):
             self.assertNotIn(private, logs.output[0])
         self.assertEqual(list(self.audio.iterdir()), [])

@@ -85,8 +85,16 @@ let stopped (stop : (_, Refusal.t, Slots.no_wait_end) Slots.stop) =
      | Flow_candidates_exhausted _ | Flow_exact_execution_failed _ -> None)
 ;;
 
-let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
+type activity = Choosing | Waiting | Measuring | Requesting
+
+let call ~net ~clock ~base_path ~slots ~check ~report (step : _ Evidence.step) =
   Eio.Fiber.check ();
+  let report = report step.stage in
+  report Choosing;
+  let start activity =
+    let+ () = check () in
+    report activity
+  in
   let* system =
     Prompt_registry.render_prompt_template step.prompt []
     |> Result.map_error (fun _ -> Refused (unavailable "월드 해설 프롬프트를 읽을 수 없습니다."))
@@ -102,19 +110,21 @@ let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
   match
     Slots.walk
       ~codex_tools:`None
+      ~on_wait:(fun _ -> report Waiting)
       ~net ~clock ~base_dir:base_path
       ~admission_class:(Standalone_lane.admission_class_of_caller Standalone_lane.Keeper_work)
       ~messages:[ Llm_provider.Types.system_msg system; Llm_provider.Types.user_msg step.message ]
       ~requirement
       ~cli_request:(Some { Slots.system_prompt = system; prompt = step.message })
-      ~before_measurement_dispatch:(fun _ -> check ())
+      ~before_measurement_dispatch:(fun _ -> start Measuring)
       ~on_measurement_terminal:proceed
-      ~before_dispatch:(fun _ -> check ())
+      ~before_dispatch:(fun _ -> start Requesting)
       ~validate_http
       ~validate_cli:step.decode
-      ~before_cli_visit:(fun ~runtime_id:_ -> check ())
+      ~before_cli_visit:(fun ~runtime_id:_ -> start Requesting)
       ~on_failed:(fun ~failed ->
         log_failure step.prompt failed;
+        report Choosing;
         proceed ())
       ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
       slots
@@ -142,9 +152,9 @@ let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
        Error (Refused (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다.")))
 ;;
 
-let observe ~base_path ~net ~clock ~slots ~check scene =
+let observe ~base_path ~net ~clock ~slots ~check ~report scene =
   let ask (step : _ Evidence.step) =
-    call ~net ~clock ~base_path ~slots ~check:(fun () -> check step.coverage) step in
+    call ~net ~clock ~base_path ~slots ~check:(fun () -> check step.coverage) ~report step in
   let rec choose page =
     match ask (Evidence.select scene page) with
     | Ok (runtime, ns) -> Ok ([ runtime ], ns)
@@ -194,7 +204,7 @@ let with_memory ~(caller : Auth_gate.authenticated) read =
       | Unavailable -> unavailable "공유 기억을 읽을 수 없습니다.")
 ;;
 
-let answer ~base_path ~caller body =
+let answer ~base_path ~caller ?(report = fun _ _ -> ()) body =
   let* request = Evidence.read body |> Result.map_error invalid in
   let references = Evidence.references request in
   let focus = Evidence.focus request in
@@ -215,7 +225,7 @@ let answer ~base_path ~caller body =
   | [], _, _ -> Error (unavailable "기본 모델 순서에 내부 작업을 받을 모델이 없습니다.")
   | _ :: _, None, _ | _ :: _, _, None -> Error (unavailable "모델 호출을 준비하고 있습니다.")
   | (_ :: _ as slots), Some net, Some clock ->
-    observe ~base_path ~net ~clock ~slots ~check scene
+    observe ~base_path ~net ~clock ~slots ~check ~report scene
     |> Result.map_error (function
       | Refused refusal -> refusal
       | Too_large ->

@@ -230,7 +230,8 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       else await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
-    if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
+    if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose,
+      notify: fixtures.notifyDataset, streamPost: fixtures.streamPost })
     if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture, choose, notifyBoard: fixtures.notifyBoard })
     if (journey === 'memory-jobs') return await checkMemoryJobs({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })

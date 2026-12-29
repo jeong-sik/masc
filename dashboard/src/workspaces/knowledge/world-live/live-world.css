@@ -271,6 +271,19 @@
 .wl-world[data-memory="true"] .wl-jump { display: inline-flex; }
 
 .wl-guide form { margin-top: var(--sp-3); }
+.wl-observing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2);
+  margin-block-start: var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--bg-1);
+  border-inline-start: 2px solid var(--wl-beacon);
+  overflow-wrap: anywhere;
+}
+.wl-observing strong { display: block; }
+.wl-observing small { grid-column: 1 / -1; }
 .wl-guide button[type="submit"] { margin-inline-start: auto; }
 .wl-guide .wl-imagine { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 2.5rem; white-space: nowrap; cursor: pointer; }
 .wl-guide .wl-imagine input { margin: 0; }

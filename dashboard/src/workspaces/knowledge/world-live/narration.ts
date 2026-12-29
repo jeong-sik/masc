@@ -1,4 +1,4 @@
-import { apiMutate } from '../../../core/transport'
+import { postObservation, type ObservationProgress } from './observation'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
 import type { TaskStatus } from '../../work/types'
 import { relatedMemory } from './current-memory'
@@ -216,9 +216,10 @@ export function materials(scene: Scene, pick: Selection | null) {
 }
 
 export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof materials>,
-  theme: string, mode: Mode, question: string | null, signal: AbortSignal) {
+  theme: string, mode: Mode, question: string | null, signal: AbortSignal,
+  report: (progress: ObservationProgress) => void) {
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
-  return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
+  return postObservation({
     mode, theme, question, focus: focus ? 1 : null, incomplete: gaps,
     memory_range: memoryPeriod && { ...memoryPeriod.bounds, missing_evidence: memoryPeriod.missing },
     ...(focus?.compareTo && { compare_to: 2 }),
@@ -228,5 +229,5 @@ export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof m
       actor: row.actor, at: row.at === null ? null : Math.trunc(row.at),
       ref: row.publicRef, next: row.next ? numbers.get(row.next) : undefined,
     })),
-  }, { signal, decode: raw => readStory(raw, rows, focus) })
+  }, signal, report, raw => readStory(raw, rows, focus))
 }

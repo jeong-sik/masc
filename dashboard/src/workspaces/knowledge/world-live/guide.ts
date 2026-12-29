@@ -5,11 +5,24 @@ import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
 import { description, endedTurns, materials, narrate, sameScene, type Mode, type Selection, type Story } from './narration'
+import type { ObservationProgress } from './observation'
 import { bind, checkTarget, memoryRange, type Draft } from './question-target'
 import { observedChanges, PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
 
 const MINUTE = 60_000
+
+const stageWords: Record<ObservationProgress['stage'], string> = {
+  select: '질문에 맞는 자료 선별',
+  narrate: '해설 작성',
+  review: '해설과 근거 대조',
+}
+const activityWords: Record<ObservationProgress['activity'], string> = {
+  choosing: '사용할 모델을 고르고 있습니다.',
+  waiting: '모델에 자리가 나기를 기다리고 있습니다.',
+  measuring: '입력 크기를 확인하고 있습니다.',
+  requesting: '모델의 응답을 기다리고 있습니다.',
+}
 
 // HTML maxlength counts UTF-16 code units. Match String_util.utf8_length
 // without creating an array the size of a pasted document.
@@ -151,6 +164,7 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
   const [automatic, setAutomatic] = useState(false)
   const [edition, setEdition] = useState<Edition | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [progress, setProgress] = useState<ObservationProgress | null>(null)
   const [visible, setVisible] = useState(!document.hidden)
   const { run, loading, drop } = useLatestRead()
   const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
@@ -185,8 +199,10 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
     // this scene. An explicit restart may ask for it again after the interval.
     setLast({ reported: null, at: started })
     setProblem(null)
+    setProgress(null)
     void run(async (signal, wanted) => {
-      const result = await narrate(material, `${theme} · ${speaker}`, mode, question, signal)
+      const result = await narrate(material, `${theme} · ${speaker}`, mode, question, signal,
+        next => { if (wanted()) setProgress(next) })
       if (!wanted()) return
       if (result.ok) {
         if (question && draft && target?.pick.place === 'memory') {
@@ -325,13 +341,22 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
           <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
         `)}
       ${problem && html`<p className="wl-warning" role="alert">${problem}</p>`}
-      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+    </div>
+    ${loading && html`<div className="wl-observing">
+      <div role="status" aria-label="해설 진행 상황" aria-atomic="true"
+        data-stage=${progress?.stage} data-activity=${progress?.activity}>
+        ${progress ? html`
+          <strong>${stageWords[progress.stage]}</strong>
+          <span>${activityWords[progress.activity]}</span>
+        ` : '해설을 요청했습니다.'}
+      </div>
+      <button type="button" className="btn-ghost btn-sm" onClick=${() => {
         stop()
         queueMicrotask(() => {
           if (questionRef.current?.isConnected) questionRef.current.focus()
         })
       }}>중단</button>
-        <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
-    </div>
+      <small>중단해도 이미 보낸 요청은 과금될 수 있습니다. 서버가 연결 종료를 확인할 때까지 후속 호출이 시작될 수 있습니다.</small>
+    </div>`}
   </section>`
 }

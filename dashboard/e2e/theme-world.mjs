@@ -37,7 +37,7 @@ async function aim(control) {
   }
 }
 
-export async function checkWorld({ page, origin, size, capture, choose, notify }) {
+export async function checkWorld({ page, origin, size, capture, choose, notify, streamPost }) {
   async function notifyAndRead(change, operation) {
     const sent = page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
       && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === operation)
@@ -163,7 +163,9 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
     }
   })
   const questions = []
-  await page.route(url => url.origin === origin && url.pathname === '/api/v1/dashboard/world-observer', route => {
+  let firstObservation
+  const observer = '/api/v1/dashboard/world-observer'
+  await page.route(url => url.origin === origin && url.pathname === observer, route => {
     const asked = route.request().postDataJSON()
     questions.push(asked)
     if (asked.focus === null) {
@@ -186,7 +188,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
     const memory = asked.evidence[0].kind === 'memory'
     const comparison = asked.compare_to === 2
     const current = memory && asked.evidence[0].fact_id !== undefined
-    return route.fulfill({ json: {
+    const story = {
       text: current ? '썰물 때 부두를 쓸 수 있는지 두 기억이 엇갈립니다.'
         : asked.evidence[0].seq === 56 ? '동쪽 등불 7호의 점검이 끝났습니다.'
         : comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
@@ -194,7 +196,20 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
       sources: comparison || current ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
       selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
-    } })
+    }
+    // Stream the first answer across the actual proxy. The remaining
+    // questions exercise a server that still returns one JSON document.
+    if (questions.length !== 1) return route.fulfill({ json: story })
+    assert.equal(route.request().headers().accept, 'text/event-stream')
+    streamPost(observer, res => {
+      const frame = (event, value) => 'event: ' + event + '\ndata: ' + JSON.stringify(value) + '\n\n'
+      firstObservation = {
+        review: () => res.write(frame('progress', { stage: 'review', activity: 'requesting' })),
+        publish: () => res.end(frame('answer', story)),
+      }
+      res.write(frame('progress', { stage: 'narrate', activity: 'waiting' }))
+    })
+    return route.continue()
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
   const desk = page.getByRole('region', { name: '공유 기억', exact: true })
@@ -419,7 +434,20 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   await world.getByRole('button', { name: /Goal · 야간 운항 재개/ }).waitFor()
   await world.getByRole('textbox').fill('지금 어떤 일을 하고 있어?')
   await hit('물어보기')
+  const progress = world.getByRole('status', { name: '해설 진행 상황' })
+  await progress.and(page.locator('[data-stage="narrate"][data-activity="waiting"]')).waitFor()
+  const stop = await aim(world.getByRole('button', { name: '중단', exact: true }))
+  assert.equal(await world.locator('.wl-report').count(), 0)
+  await capture(page, size + '-world-wait')
+  firstObservation.review()
+  await progress.and(page.locator('[data-stage="review"][data-activity="requesting"]')).waitFor()
+  assert.equal(await world.locator('.wl-report').count(), 0)
+  assert.equal(questions.length, 1)
+  await stop(size + ' pending World review')
+  await capture(page, size + '-world-review')
+  firstObservation.publish()
   await hit('근거 1 지도에서 보기')
+  assert.equal(await progress.count(), 0)
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
   await capture(page, size + '-world-guide')
   // A manually chosen second pin can disappear while the first stays

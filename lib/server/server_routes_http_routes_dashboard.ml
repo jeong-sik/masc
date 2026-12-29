@@ -114,6 +114,63 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
                   in
                   loop ())))
 
+(* One answer travels on the POST that requested it. This stream has no
+   shared channel, replay or cursor. A slow reader can miss intermediate
+   states, but never holds a provider seat for a socket flush. *)
+let stream_world_answer ~sw ~clock ~base_path ~caller reqd body =
+  let module Observer = Server_world_observer in
+  let module Stream = Server_sse_response in
+  let headers =
+    Httpun.Headers.of_list (Http.Response.scoped_headers () @ Server_sse_headers.stream Private_no_store)
+  in
+  let response =
+    Stream.respond ~sw ~clock
+      ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+      ~flush_headers_immediately:true reqd (Httpun.Response.create ~headers `OK)
+  in
+  Stream.serve ~sw response (fun () ->
+    let send event_type payload =
+      Stream.send response (Sse_wire.format_event_yojson ~event_type payload)
+    in
+    let changed = Change_signal.create () and latest = ref None in
+    let report stage activity =
+      latest := Some (stage, activity);
+      Change_signal.announce changed
+    in
+    let rec deliver () =
+      Change_signal.await changed;
+      match !latest with
+      | None -> deliver ()
+      | Some (stage, activity) ->
+        (* A second change may already have woken this fiber before it
+           read the first signal. Consume the state once, before sending. *)
+        latest := None;
+        let name = match activity with
+          | Observer.Choosing -> "choosing"
+          | Waiting -> "waiting"
+          | Measuring -> "measuring"
+          | Requesting -> "requesting"
+        in
+        let progress =
+          `Assoc [ "stage", `String (Server_world_evidence.stage_name stage); "activity", `String name ]
+        in
+        match send "progress" progress with
+        | Written -> deliver ()
+        | Closed | Stalled -> `Disconnected
+    in
+    let answer () = `Finished (Observer.answer ~base_path ~caller ~report body) in
+    match Eio.Fiber.first deliver answer with
+    | `Disconnected -> ()
+    | `Finished result ->
+      let event, payload = match result with
+        | Ok story -> "answer", story
+        | Error refusal ->
+          let status, error = Server_refusal.to_status_and_json refusal in
+          "refused", `Assoc [ "status", `Int (Httpun.Status.to_code status); "body", error ]
+      in
+      ignore (send event payload : Stream.outcome))
+;;
+
 let add_routes ~sw ~clock router =
   router
   (* POST /api/v1/broadcast - HTTP API for external tools *)
@@ -226,9 +283,13 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async_with_limit reqd
            ~max_bytes:(Http.Request.max_body_bytes ())
            ~on_body:(fun body ->
-             match Server_world_observer.answer ~base_path ~caller body with
-             | Ok answer -> respond (`OK, answer)
-             | Error refusal -> refuse refusal)
+             if Mcp_transport_protocol.Http_negotiation.accepts_sse_header
+                  (Httpun.Headers.get request.headers "accept")
+             then stream_world_answer ~sw ~clock ~base_path ~caller reqd body
+             else
+               match Server_world_observer.answer ~base_path ~caller body with
+               | Ok answer -> respond (`OK, answer)
+               | Error refusal -> refuse refusal)
            ~on_error:(function
              | Http.Request.Too_large limit ->
                refuse (Server_refusal.make ~status:`Payload_too_large Server_refusal.Code.Invalid_request

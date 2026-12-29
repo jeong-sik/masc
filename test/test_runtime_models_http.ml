@@ -55,7 +55,7 @@ let loopback () =
 
 (* One request through an HTTP/1 server connection: the head and the body of
    the answer. [to_the_end] waits for the parts of one that comes in parts. *)
-let exchange ~to_the_end ~path ~router ~headers body =
+let exchange ?(on_chunk = ignore) ~to_the_end ~path ~router ~headers body =
   let raw_request =
     Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
@@ -75,7 +75,9 @@ let exchange ~to_the_end ~path ~router ~headers body =
       let written =
         List.fold_left
           (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-             Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+             let chunk = Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len in
+             Buffer.add_string output chunk;
+             on_chunk chunk;
              total + iov.len)
           0
           iovecs
@@ -108,23 +110,33 @@ let post ?(path = path) ~router ~headers body =
 ;;
 
 (* What each event of a stream holds. *)
-let events ~clock ~path ~router ~headers body =
-  let _, stream =
+let events ?(on_frame = fun _ _ -> ()) ~clock ~path ~router ~headers body =
+  let decoder = Sse_wire.create_decoder () and frames = ref [] in
+  let on_chunk chunk =
+    Sse_wire.feed_named decoder chunk
+    |> List.iter (fun (name, (frame : Sse_wire.frame)) ->
+      let payload = Yojson.Safe.from_string frame.data in
+      frames := payload :: !frames;
+      on_frame name payload)
+  in
+  let _, _ =
     Eio.Time.with_timeout_exn clock 30. (fun () ->
       exchange
+        ~on_chunk
         ~to_the_end:true
         ~path
         ~router
         ~headers:(("Connection", "close") :: headers)
         body)
   in
-  List.map Yojson.Safe.from_string (Sse_wire.data_payloads_of_stream stream)
+  List.rev !frames
 ;;
 
 type route =
   { fx : Masc_test_rbac_fixture.t
   ; post : ?path:string -> headers:(string * string) list -> string -> int * Yojson.Safe.t
-  ; events : path:string -> headers:(string * string) list -> string -> Yojson.Safe.t list
+  ; events : ?on_frame:(string option -> Yojson.Safe.t -> unit)
+      -> path:string -> headers:(string * string) list -> string -> Yojson.Safe.t list
   ; on_disk : unit -> string
   ; write : string -> unit
   ; base_path : string
@@ -209,8 +221,8 @@ let with_route use =
          { fx
          ; post = (fun ?path ~headers body -> post ?path ~router ~headers body)
          ; events =
-             (fun ~path ~headers body ->
-               events ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
+             (fun ?on_frame ~path ~headers body ->
+               events ?on_frame ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
          ; write
          ; on_disk = (fun () -> In_channel.with_open_bin config In_channel.input_all)
          ; base_path
@@ -241,6 +253,8 @@ let test_who_may_change_them () =
          List.iter
            (fun path -> check int (who ^ " at " ^ path) status (fst (post ~path ~headers "{}")))
            [ accounts; removes_a_login; asks; listed; world_observer ];
+         check int (who ^ " cannot stream an observation") status
+           (fst (post ~path:world_observer ~headers:(("Accept", "text/event-stream") :: headers) "{}"));
          check string (who ^ " changes nothing") file (on_disk ()))
       [ "nobody", [], 401
       ; "a worker", Masc_test_rbac_fixture.worker_headers ~unsafe:true fx, 403
@@ -251,7 +265,7 @@ let test_who_may_change_them () =
 let test_observer scenario () =
   with_variable "OPENROUTER_API_KEY" "synthetic-loopback"
   @@ fun () ->
-  with_route (fun { fx; post; write; serve; on_disk; base_path; _ } ->
+  with_route (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
     Masc_test_rbac_fixture.register_operator_keeper fx "writer";
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
@@ -287,8 +301,12 @@ steps = [
       check int (Yojson.Safe.to_string published) 200 status
     in
     let ask = post ~headers ~path:world_observer in
+    let stream ~on_frame body =
+      let headers = ("Accept", "text/event-stream") :: headers in
+      ignore (events ~path:world_observer ~headers ~on_frame body : Yojson.Safe.t list)
+    in
     let saved = ref None in
-    World_observer_http_cases.run scenario ~base_path ~serve ~ask ~configure:(fun endpoint ->
+    World_observer_http_cases.run scenario ~base_path ~serve ~ask ~stream ~configure:(fun endpoint ->
       configure endpoint;
       saved := Some (on_disk ()));
     check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))
@@ -1000,6 +1018,7 @@ let () =
     "runtime_models_http"
     [ "world",
       [ test_case "reject invalid observations before dispatch" `Quick (test_observer Admission)
+      ; test_case "deliver the World stage before each provider answers" `Quick (test_observer Progress)
       ; test_case "select, cite and review the offered records" `Quick (test_observer Selection)
       ; test_case "reread memory rights, versions and conflicts between calls" `Quick (test_observer Memory)
       ]

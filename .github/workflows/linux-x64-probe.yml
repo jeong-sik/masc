@@ -1705,6 +1705,13 @@ jobs:
           mkdir -p "$OUT/spot"
           git -C driver rev-parse HEAD >> "$OUT/source.txt"
           "$PY" -B driver/scripts/ci/radio_endurance/audio.py "$OUT/spot" 2>&1 | tee "$OUT/spot/log.txt"
+      - name: Sample untransmitted left, right, silent, replaced and rejected inputs
+        if: ${{ !cancelled() && env.PY != '' && hashFiles('changelog.d/radio-studio-input.md') != '' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/changelog-fragments.py check-files changelog.d/radio-studio-input.md
+          mkdir -p "$OUT/inputs"
+          "$PY" -B driver/scripts/ci/radio_endurance/signal_check.py "$OUT/inputs" 2>&1 | tee "$OUT/inputs/log.txt"
       - name: Install Playwright using the locked version
         if: ${{ !cancelled() && env.PY != '' }}
         working-directory: dashboard

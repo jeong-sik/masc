@@ -17,3 +17,13 @@ val shared_claim : t -> shared_claims
 val proposed_claim : shared_claim:shared_claims -> world_fact -> shared_claim option
 (** Every proposing Keeper must identify the same claim before a
     separate fact can transfer its support. *)
+
+val index
+  :  Workspace_memory_ledger.t
+  -> fact:('a -> Workspace_memory_ledger.fact_ref)
+  -> disposition:('a -> Workspace_memory_ledger.disposition)
+  -> 'a list
+  -> (keeper_id:string -> string -> 'a option) * t
+(** Like [of_ledger], retaining each supplied row for source lookup.
+    The rows must be the given ledger's dispositions, optionally enriched
+    with the source state visible to its reader. *)

@@ -22,6 +22,94 @@ let test_an_unreadable_world_memory_is_an_error () =
   | other ->
       Alcotest.failf "expected one error, got %s" (Yojson.Safe.to_string other)
 
+let test_current_world_proposal_sources () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let module Types = Masc.Keeper_memory_os_types in
+  let module Current = Masc.Keeper_memory_os_current in
+  let module World = Masc.World_memory_types in
+  let open Yojson.Safe.Util in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  let original = "Only small vessels enter at low tide" in
+  let description = "Harbour rule" in
+  let keeper_id = "east" in
+  let observed = Types.observed ~claim:original ~category:Types.Fact ~now:1.
+      ~origin:{ kind = Types.Authored; trace_id = "trace" } in
+  let snapshot : Current.t =
+    { revision = 1; updated_at = 1.; source = { kind = Current.Explicit_write; trace_id = "trace" }
+    ; facts = [ observed ]; change = { added = [ observed ]; removed = []; retained = 0; invalidated = [] } }
+  in
+  write_raw (Filename.concat keepers_dir "east.toml") "";
+  write_raw (Current.path_for_keepers_dir ~keepers_dir ~keeper_id)
+    (Yojson.Safe.to_string (Current.to_json snapshot));
+  let pending keeper_id claim : Ledger.pending_fact =
+    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+  in
+  let east = pending "east" original and west = pending "west" original
+  and other = pending "other" "Low tide restricts large vessels" in
+  let ledger =
+    Ledger.apply Ledger.empty ~selected:[ east; west; other ]
+      [ { fact = east.fact; decision = Ledger.Create_claim description }
+      ; { fact = west.fact; decision = Ledger.Create_claim description }
+      ; { fact = other.fact; decision = Ledger.Join_new_claim east.fact } ]
+    |> Result.map_error Ledger.apply_error_to_string |> ok_or_fail "classify sources"
+  in
+  Ledger.save ~base_path ledger |> ok_or_fail "store classifications";
+  let fact_id = "wf-harbour" in
+  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [ Types.memory_id observed ] } in
+  let put ~scope provenance =
+    Masc.World_memory_facts.put ~base_path ~now:20. ~actor:"east" ~fact_id
+      ~claim:"Check the harbour before entering" ~category:Types.Fact ~facets:[] ~scope
+      ~provenance ~lifecycle:World.Working
+    |> Result.map_error Masc.World_memory_db.error_to_string |> ok_or_fail "write World observation"
+  in
+  let read ?(reads_keeper = Fun.const true) (fact : World.world_fact) =
+    let query = Printf.sprintf {|{ workspaceMemoryLedger {
+      worldProposal(factId: "%s", revision: %d) {
+        factId revision commonClaim proposers {
+          keeperId complete members { currentClaim sourceState disposition { kind } }
+        }
+      }
+    } }|} fact.fact_id fact.revision in
+    let answer = exec_ok ~config ~reads_keeper query in
+    Alcotest.(check bool) "proposal read has no errors" true (member "errors" answer = `Null);
+    answer |> member "data" |> member "workspaceMemoryLedger" |> member "worldProposal"
+  in
+  let proposers row = member "proposers" row |> to_list in
+  let members row = member "members" row |> to_list in
+  let first = put ~scope:"workspace" (World.Proposed_by (proposal "east")) in
+  let full = read first in
+  Alcotest.(check string) "the classification is distinct from the World wording" description
+    (member "commonClaim" full |> to_string);
+  let writer = List.hd (proposers full) in
+  Alcotest.(check string) "the current statement comes from the Keeper store" original
+    (List.hd (members writer) |> member "currentClaim" |> to_string);
+  let limited = read ~reads_keeper:(String.equal "east") first in
+  let cut = List.hd (proposers limited) in
+  Alcotest.(check bool) "an unreadable member takes the whole classification away" true
+    (member "commonClaim" limited = `Null && member "complete" cut = `Bool false && members cut = []);
+  let pair = put ~scope:"workspace" (World.Proposed_by_keepers [proposal "east"; proposal "west"]) in
+  Alcotest.(check bool) "stale version yields no sources" true (read first = `Null);
+  Alcotest.(check bool) "an unreadable proposer withholds the entire World record" true
+    (read ~reads_keeper:(fun name -> name <> "west") pair = `Null);
+  let both = read pair in
+  Alcotest.(check bool) "identical statements and identical descriptions still name two claims" true
+    (member "commonClaim" both = `Null);
+  Alcotest.(check (list (triple string bool string))) "membership differs from availability"
+    [ "east", true, "PRESENT"; "west", true, "ABSENT" ]
+    (List.map (fun p -> member "keeperId" p |> to_string, member "complete" p |> to_bool,
+      List.hd (members p) |> member "sourceState" |> to_string) (proposers both));
+  let partial = { (proposal "east") with source_fact_ids = [ Types.memory_id observed; "not-in-the-ledger" ] } in
+  let current = read (put ~scope:"workspace" (World.Proposed_by partial)) in
+  let visible = List.hd (proposers current) in
+  Alcotest.(check bool) "a partial mapping keeps the visible source without claiming agreement" true
+    (List.length (members visible) = 1 && member "complete" visible = `Bool false
+     && member "commonClaim" current = `Null);
+  let private_fact = put ~scope:"keeper:east" (World.Proposed_by (proposal "east")) in
+  Alcotest.(check bool) "private facts cannot supply proposal evidence" true (read private_fact = `Null)
+;;
+
 let test_world_memory_query () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -1382,6 +1470,8 @@ let suites =
   ; ( "worldMemory"
     , [ test_case "renders log union, digest counts, claim facets/revision/supporting Keepers, and edge createdSeq"
             `Quick test_world_memory_query
+      ; test_case "traces each current proposal through the reader's visible ledger"
+            `Quick test_current_world_proposal_sources
       ; test_case "an unreadable database is an error, not an empty memory"
             `Quick test_an_unreadable_world_memory_is_an_error
       ] )

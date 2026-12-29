@@ -9274,6 +9274,7 @@ type WorkspaceMemoryLedger {
   claims: [WorkspaceMemoryLedgerEntry!]!
   conflicts: [WorkspaceMemoryLedgerEntry!]!
   facts: [WorkspaceMemoryLedgerFact!]!
+  worldProposal(factId: String!, revision: Int!): WorldMemoryProposal
 }
 
 type WorkspaceMemoryLedgerDisposition {
@@ -9427,6 +9428,19 @@ type WorldMemoryLogAvailable {
 
 type WorldMemoryLogUnavailable {
   error: String!
+}
+
+type WorldMemoryProposal {
+  factId: String!
+  revision: Int!
+  commonClaim: String
+  proposers: [WorldMemoryProposer!]!
+}
+
+type WorldMemoryProposer {
+  keeperId: String!
+  complete: Boolean!
+  members: [WorkspaceMemoryLedgerFact!]!
 }
 
 type WorldMemorySnapshotFile {

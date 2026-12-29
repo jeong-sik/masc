@@ -7,6 +7,7 @@ import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { useLatestRead } from '../../lib/use-request'
+import { isMemorySource } from './memory-source-state'
 
 const query = graphql`
   query CuratorConflictsQuery {
@@ -53,21 +54,17 @@ function readLedger(value: CuratorConflictsQuery['response']['workspaceMemoryLed
         let absent = 0
         let unavailable = 0
         for (const member of entry.members) {
-          if (!isRecord(member)) return invalid
+          if (!isMemorySource(member)) return invalid
           switch (member.sourceState) {
             case 'PRESENT':
-              if (!isNonBlank(member.currentClaim)) return invalid
               present.push(member.currentClaim)
               break
             case 'ABSENT':
-              if (member.currentClaim !== null) return invalid
               absent++
               break
             case 'UNAVAILABLE':
-              if (member.currentClaim !== null) return invalid
               unavailable++
               break
-            default: return invalid
           }
         }
         conflicts.push({ id: entry.id, text: entry.text, present, absent, unavailable })

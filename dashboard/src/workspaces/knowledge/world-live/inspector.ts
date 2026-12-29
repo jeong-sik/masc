@@ -11,6 +11,7 @@ import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { relatedMemory } from './current-memory'
+import { ProposalSources } from './world-proposal'
 import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type RecordView } from './scene'
 
 const PAGE = 8
@@ -302,6 +303,8 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
             : focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
             : html`<p className="wl-empty" role="status">${district.state !== 'ready' ? report(district, place)
               : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
+          ${memory && !history && !pick.collection && (focus || district.state !== 'ready')
+            && html`<${ProposalSources} row=${focus} />`}
           ${pick.compareTo && focus && (later ? html`<div className="wl-selected">
             <small>같은 기억의 후속 변경 · ${later.line} ${timestamp(later)}</small>
             <h3>${later.title}</h3>

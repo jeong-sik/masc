@@ -315,6 +315,9 @@ replacement via a Supersedes edge, a new proposal with different support
 gets an independent ID from its scope, statement, Keeper and source IDs.
 Replaying the same evidence cannot revive the old statement or add a copy.
 An explicit retirement without a replacement and a molt remain final.
+Several Keepers can therefore leave separate active proposals of the
+same statement after a fold. They gain no joint support from those
+words alone. Excluded or disputed proposals may stay separate.
 
 The World fact that already belongs to a ledger claim is found by the
 scope and claim ID. A missing early source does not erase that identity.

@@ -31,7 +31,7 @@ type PassageChoice = NonNullable<ReturnType<typeof passageChoice>>
 interface TraceProps {
   readonly lines: readonly CablePassageLine[]
   readonly live: boolean
-  readonly checkingRecipient: boolean
+  readonly showTurn: boolean
   readonly board?: PinBoard
   readonly earlier?: (line: CablePassageLine) => void
   readonly choice: PassageChoice
@@ -40,6 +40,19 @@ interface TraceProps {
   readonly label: string
   readonly names?: ChannelNames
   readonly read: PassageEvidence
+}
+
+// A delivery can still be queued after an earlier attempt ended.
+// These labels describe only the last read of this page.
+function deliveryProgress(line: CablePassageLine) {
+  if (line.outcome.kind === 'already_held') return '이미 받은 건'
+  if (line.outcome.kind === 'undelivered') return '전달 안 됨'
+  const history = line.event?.history
+  if (history?.running) return '진행 중'
+  if (line.inQueue === true) return '대기열에 있음'
+  const last = history?.attempts.at(-1)
+  return last && line.inQueue === false && history?.boundary !== 'READ_ERROR'
+    ? turnOutcomeLabel(last.outcome) : '턴 미확인'
 }
 
 // Only the selected recipient and attempt open any evidence. Changing
@@ -55,21 +68,23 @@ export function RunTrace(props: TraceProps) {
         <strong>실행 순서</strong>
         <span>${line ? `수신 턴 기준 · 전달 ${formatDateTimeKo(line.at, true)}` : '선택한 전달이 최근 기록에서 벗어났습니다.'}</span>
         ${(!line || props.lines.length > 1) && html`
-          <label>전달 기록
-            <select className="pb-dsl-select" value=${index}
+          <label>전달 기록 · 마지막 조회
+            <select className="pb-dsl-select" aria-label="전달 기록" value=${index}
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const next = props.lines[Number(e.currentTarget.value)]
                 if (next) choose(passageChoice(next))
               }}>
               ${!line && html`<option value="-1" disabled>전달 선택</option>`}
               ${props.lines.map((item, i) => html`
-                <option key=${i} value=${i}>${i + 1} · ${item.keeperName ?? '수신자 없음'} · ${formatTimeHms(item.at)}</option>
+                <option key=${i} value=${i}>
+                  ${i + 1} · ${item.keeperName ?? '수신자 없음'} · ${props.showTurn && item.keeperName && deliveryProgress(item) + ' · '}${formatTimeHms(item.at)}
+                </option>
               `)}
             </select>
           </label>
         `}
       </header>
-      ${line && !props.checkingRecipient && html`<${Recipient} key=${JSON.stringify([choice.keeper, choice.at, choice.kind])} ...${props} line=${line} />`}
+      ${line && props.showTurn && html`<${Recipient} key=${JSON.stringify([choice.keeper, choice.at, choice.kind])} ...${props} line=${line} />`}
     </section>
   `
 }

@@ -21,6 +21,8 @@ export type CablePassageOutcome =
   | { readonly kind: 'undelivered'; readonly reason: CableUndeliveredReason; readonly detail: string | null }
 
 export interface CablePassageLine {
+  /** Earlier pages the reader explicitly opened, local to this selection. */
+  readonly expanded?: readonly { readonly cursor: string; readonly page: PassageTurnHistory }[]
   /** Only server rows that identify their event can participate in a trace. */
   readonly event?: {
     readonly ref: string
@@ -248,6 +250,28 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
   }
 }
 
+function joinPage(recent: PassageTurnHistory, previous: PassageTurnHistory): PassageTurnHistory | null {
+  if (previous.keeper !== recent.keeper || !recent.before || previous.before === recent.before) return null
+  // Preserve the retry cursor if the scan failed at its first line. A
+  // partial interval stays partial. Never overwrite an already covered
+  // interval with an optional extension that failed partway through.
+  if (previous.boundary === 'READ_ERROR' && (recent.waitCoverage === 'REACHED_DELIVERY'
+    || (!previous.attempts.length && !previous.overlaps?.length))) return recent
+  const attempts = [...previous.attempts, ...recent.attempts]
+  const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
+  const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
+  if (recent.running) refs.push(recent.running.ref)
+  if (recent.sample?.kind === 'waiting' && recent.sample.other) refs.push(recent.sample.other.ref)
+  if (new Set(refs).size !== refs.length) return null
+  // A later successful page cannot remove a known clock conflict or
+  // read failure. Only a page that reaches delivery can close the gap.
+  const scopes = [previous.waitCoverage, recent.waitCoverage]
+  const waitCoverage: PassageTurnHistory['waitCoverage'] = scopes.includes('CLOCK_CONFLICT') ? 'CLOCK_CONFLICT'
+    : scopes.includes('NOT_MEASURED') || recent.boundary === 'READ_ERROR' ? 'NOT_MEASURED'
+    : scopes.includes('REACHED_DELIVERY') ? 'REACHED_DELIVERY' : previous.waitCoverage
+  return { ...previous, attempts, overlaps, waitCoverage, running: recent.running, sample: recent.sample }
+}
+
 export function withEarlier(
   lines: Extract<CablePassagesOutcome, { kind: 'lines' }>, line: CablePassageLine, outcome: CablePassagesOutcome,
 ): CablePassagesOutcome {
@@ -256,27 +280,39 @@ export function withEarlier(
   const previous = outcome.newest.find(item => item.event?.ref === line.event?.ref && item.keeperName === line.keeperName
     && item.at === line.at && item.outcome.kind === line.outcome.kind)?.event?.history
   const lost = { kind: 'unreadable', detail: '이전 턴의 기준 기록을 확인할 수 없습니다. 최신 기록부터 다시 열어 주세요.' } as const
-  if (!recent || !previous || !line.event || previous.keeper !== recent.keeper || previous.before === recent.before
+  if (!recent || !previous || !line.event
     || !lines.currentCursor || lines.currentCursor !== outcome.currentCursor) return lost
-  // Preserve the retry cursor if the scan failed at its first line. A
-  // partial interval stays partial. Never overwrite an already covered
-  // interval with an optional extension that failed partway through.
-  if (previous.boundary === 'READ_ERROR' && (recent.waitCoverage === 'REACHED_DELIVERY'
-    || (!previous.attempts.length && !previous.overlaps?.length))) return lines
-  const attempts = [...previous.attempts, ...recent.attempts]
-  const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
-  const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
-  if (recent.running) refs.push(recent.running.ref)
-  if (recent.sample?.kind === 'waiting' && recent.sample.other) refs.push(recent.sample.other.ref)
-  if (new Set(refs).size !== refs.length) return lost
-  // A later successful page cannot remove a known clock conflict or
-  // read failure. Only a page that reaches delivery can close the gap.
-  const scopes = [previous.waitCoverage, recent.waitCoverage]
-  const waitCoverage: PassageTurnHistory['waitCoverage'] = scopes.includes('CLOCK_CONFLICT') ? 'CLOCK_CONFLICT'
-    : scopes.includes('NOT_MEASURED') || recent.boundary === 'READ_ERROR' ? 'NOT_MEASURED'
-    : scopes.includes('REACHED_DELIVERY') ? 'REACHED_DELIVERY' : previous.waitCoverage
-  const history = { ...previous, attempts, overlaps, waitCoverage, running: recent.running, sample: recent.sample }
-  const updated = { ...line, event: { ...line.event, history } }
+  const history = joinPage(recent, previous)
+  if (!history) return lost
+  if (history === recent) return lines
+  const expanded = recent.before && previous.boundary !== 'READ_ERROR'
+    ? [...(line.expanded ?? []), { cursor: recent.before, page: previous }] : undefined
+  const updated = { ...line, expanded, event: { ...line.event, history } }
   return { ...lines, pinnedKeeperReadable: outcome.pinnedKeeperReadable,
     newest: lines.newest.map(item => item === line ? updated : item) }
+}
+
+// A recipient switch always reads the current page, including permissions.
+// Only extend an unchanged, closed delivery. The server binds each cursor
+// to the log, Keeper, event and first turn of the newer page.
+export function retainEarlier(
+  prior: CablePassagesOutcome, fresh: CablePassagesOutcome,
+): CablePassagesOutcome {
+  if (prior.kind !== 'lines' || fresh.kind !== 'lines'
+    || !fresh.currentCursor || fresh.currentCursor !== prior.currentCursor) return fresh
+  const newest = fresh.newest.map(line => {
+    let history = line.event?.history
+    if (!line.event || !history?.before || line.inQueue !== false || history.boundary !== 'WINDOW_LIMIT') return line
+    const saved = prior.newest.find(row => row.event?.ref === line.event?.ref && row.keeperName === line.keeperName
+      && row.at === line.at && row.outcome.kind === line.outcome.kind && row.inQueue === false)
+    if (!saved?.expanded?.length) return line
+    for (const { cursor, page } of saved.expanded) {
+      if (history.before !== cursor) return line
+      const combined = joinPage(history, page)
+      if (!combined) return line
+      history = combined
+    }
+    return { ...line, expanded: saved.expanded, event: { ...line.event, history } }
+  })
+  return { ...fresh, newest }
 }

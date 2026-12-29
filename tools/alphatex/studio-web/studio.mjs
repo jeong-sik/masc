@@ -289,7 +289,7 @@ export function mountStudio(host, bridge) {
       return takePlayer.play({ song, proposal: row, proposed, audibleTracks: audibleTrackIds() })
     },
     apply: async row => {
-      if (busy || dirty() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')
+      if (busy || dirty() || pendingValues() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')
       const state = viewport()
       return operation(async () => {
         stopTake()
@@ -1319,7 +1319,7 @@ export function mountStudio(host, bridge) {
   // A partially entered number stays out of the draft until Apply or Save.
   const shownValues = () => fields.map(name => ui[name].value)
   let drawnValues = []
-  const pendingValues = () => song?.kind !== 'audio' && !ui.editor.hidden && !ui.apply.disabled &&
+  const pendingValues = () => song?.kind !== 'audio' && Boolean(lead()) && !ui.editor.hidden && !ui.apply.disabled &&
     fields.some((name, i) => ui[name].value !== drawnValues[i] || ui[name].validity.badInput)
   function showSaveState(pending = false) {
     updateControl(ui.save, { disabled: !song || inspecting || busy || !(dirty() || pending) })
@@ -1858,8 +1858,13 @@ export function mountStudio(host, bridge) {
     initialOpen?.abort()
     initialOpen = null
   }
+  let restoredPending
   async function operation(fn, propagate = false) {
     if (busy || !active()) return
+    if (!commitPending()) {
+      if (propagate) throw new Error(ui.message.textContent)
+      return
+    }
     cancelInitialOpen()
     busy = true
     ui.editor.inert = true
@@ -1891,6 +1896,11 @@ export function mountStudio(host, bridge) {
         ui.document.removeAttribute('aria-busy')
         for (const el of commands) el.disabled = false
         render()
+        if (restoredPending) {
+          restorePending(restoredPending)
+          restoredPending = undefined
+          remember()
+        }
         if (missed) void catchUp()
       }
     }
@@ -2007,12 +2017,23 @@ export function mountStudio(host, bridge) {
     const taken = !isTakenBack(saved) && takeIn(saved)
     if (taken && !told) tellTaken(taken)
   }
+  function restorePending(pending) {
+    if (!pending || !lead() || ui.apply.disabled) return
+    pending.forEach((field, i) => { if (field && !field.invalid) ui[fields[i]].value = field.value })
+    showSaveState(pendingValues())
+    if (pending.some(field => field?.invalid)) message(notices('숫자로 읽을 수 없던 속성은 다시 입력하세요.'))
+  }
   function remember() {
     if (!song) return
     const unsaved = dirty()
     const state = { viewport: viewport() }
-    if (unsaved) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
-    bridge.remember(song.id, state, unsaved)
+    if (pendingValues()) {
+      state.pending = fields.map((name, i) =>
+        ui[name].validity.badInput ? { invalid: true }
+          : ui[name].value !== drawnValues[i] ? { value: ui[name].value } : null)
+    }
+    if (unsaved || state.pending) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
+    bridge.remember(song.id, state, unsaved || Boolean(state.pending))
   }
   async function open(command, { reload = false, signal, restore } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
@@ -2060,7 +2081,11 @@ export function mountStudio(host, bridge) {
       render()
       drawScore()
     }
-    remember()
+    if (busy && prior?.pending) restoredPending = prior.pending
+    else {
+      restorePending(prior?.pending)
+      remember()
+    }
     if (command.op !== 'open' || reload) void library()
     // Unsaved edits are kept with the song they were made on, which can have been saved elsewhere since.
     if (prior?.song || missed) void catchUp()
@@ -2068,11 +2093,8 @@ export function mountStudio(host, bridge) {
   ui.library.onchange = () => {
     ui.libraryMenu.open = false
     const id = ui.library.value
-    if (!id) {
-      ui.library.value = song?.id ?? ''
-      return
-    }
-    void operation(() => open({ op: 'open', id }))
+    ui.library.value = song?.id ?? ''
+    if (id) void operation(() => open({ op: 'open', id }))
   }
   async function newSong(title, guitar) {
     ui.libraryMenu.open = false
@@ -2318,7 +2340,9 @@ export function mountStudio(host, bridge) {
     }).then(() => { if (cancelled && active()) ui.import.focus({ preventScroll: true }) })
   }
   listen(ui.reload, () => {
-    if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
+    if (!discard()) return
+    drawRoll()
+    return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
   })
   function save() {
     // Don't send an older draft when an unfinished edit cannot be applied.

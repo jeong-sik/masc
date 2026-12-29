@@ -1218,6 +1218,43 @@ it('keeps a stationary entry at its pressed key but cancels an actual drag when 
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [720, 60]]]))
 })
 
+it('keeps invalid note properties in the editor and remembers a valid edit when switching projects', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 })
+  const song = savedSong(midi).open()
+  const other = { ...song, id: 'other', title: 'Other' }
+  const { field, command } = await studio(song, 'Keys', request => {
+    if (request.op === 'list') return { projects: [song, other] }
+    if (request.op === 'open' && 'id' in request && request.id === other.id) return other
+    return undefined
+  })
+  await vi.waitFor(() => expect(field('library').querySelector('option[value="other"]')).not.toBeNull())
+  const { pointer } = notesOf(field)
+  pointer('pointerdown', 80, 150)
+  pointer('pointerup', 80, 150)
+  const switchTo = (id: string) => {
+    field('library').value = id
+    field('library').dispatchEvent(new Event('change'))
+  }
+  const typePitch = (pitch: string) => {
+    field('pitch').value = pitch
+    field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  typePitch('128')
+  switchTo(other.id)
+  expect(field('library').value).toBe(song.id)
+  expect(field('pitch').value).toBe('128')
+  expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'open', id: other.id }))
+
+  typePitch('65')
+  switchTo(other.id)
+  await vi.waitFor(() => expect(field('library').value).toBe(other.id))
+  switchTo(song.id)
+  await vi.waitFor(() => expect(field('library').value).toBe(song.id))
+  expect(field('pitch').value).toBe('65')
+  expect(field('save').disabled).toBe(false)
+})
+
 it('takes a selected note to the inspector, rejects invalid edits and returns to the same editor', async ({ onTestFinished }) => {
   // Dashboard subscribes before the add-on. I opens its incidents drawer
   // only when a focused editor has left the key to the page.

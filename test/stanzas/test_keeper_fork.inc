@@ -38,6 +38,11 @@
  (modules keeper_fork_lab)
  (libraries masc masc_test_deps masc.keeper_fork masc.keeper_runtime unix yojson))
 
+(library
+ (name keeper_fork_evidence_trial)
+ (modules keeper_fork_evidence_trial)
+ (libraries keeper_fork_workload masc.keeper_fork masc.json_field eio eio.unix yojson mtime mtime.clock))
+
 (test
  (name test_keeper_fork_gateway)
  (modules test_keeper_fork_gateway)
@@ -47,8 +52,8 @@
 (executable
  (name test_keeper_fork_loopback)
  (modules test_keeper_fork_loopback)
- (libraries keeper_fork_workload keeper_fork_lab masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws
-  masc.masc_core masc.runtime masc.keeper_runtime eio eio_main eio.unix))
+ (libraries keeper_fork_workload keeper_fork_evidence_trial keeper_fork_lab masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws
+  masc.masc_core masc.masc_random_id masc.runtime masc.keeper_runtime eio eio_main eio.unix yojson))
 
 (test
  (name test_keeper_fork_report)
@@ -87,7 +92,7 @@
 (test
  (name test_keeper_fork_workload)
  (modules test_keeper_fork_workload)
- (libraries keeper_fork_workload masc.keeper_fork masc.keeper_scheduling_laws eio_main alcotest))
+ (libraries keeper_fork_workload keeper_fork_evidence_trial masc.keeper_fork masc.keeper_scheduling_laws eio_main alcotest yojson))
 
 (test
  (name test_keeper_fork_reply)

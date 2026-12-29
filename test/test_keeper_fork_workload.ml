@@ -10,7 +10,8 @@ let mixed () =
     | Thought {call="2";_} -> Error (R.Rejected "refused")
     | Thought _ -> raise Exit
     | Panel _ | Panel_delivery _ | Dialogue _ -> assert false in
-  let model = {source=`Fixture;question=(fun _ r -> r);compute;correct=(fun _ (d:F.draft) -> d.text="expected")} in
+  let model = {source=`Fixture;question=(fun _ r -> r);compute;
+               correct=Some (fun _ (d:F.draft) -> d.text="expected")} in
   let sample model = Eio_main.run @@ fun env ->
     run ~emit:ignore ~model env ~jobs:4 ~delay:0. ~spacing:0. ~varied:false ~trial:1 Independent in
   let result = sample model in
@@ -58,7 +59,7 @@ let compared_batches () =
           matches_codes ~expected answer.text
       | Dialogue _ | Panel _ | Panel_delivery _ -> false
     in
-    { source = `Fixture; question; compute; correct }
+    { source = `Fixture; question; compute; correct=Some correct }
   in
   let results = ref [] in
   let record ~position ~mode ~requests result =
@@ -86,8 +87,87 @@ let compared_batches () =
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 
+let evidence_case ~fail_branch =
+  Eio_main.run @@ fun env ->
+  let case = Yojson.Safe.from_string {|
+    {"case_id":"revision","goal":"Report the corrected count.","stages":[
+      {"id":"draft","instruction":"Extract the recorded count.","sources":[
+        {"id":"one","text":"count 10"},{"id":"two","text":"count 4"}]},
+      {"id":"correct","instruction":"Apply the correction to the combined count.","sources":[
+        {"id":"audit","text":"The second count should be 3."}]}
+    ]}|} |> Keeper_fork_evidence_trial.of_json |> require in
+  let module J = Yojson.Safe.Util in
+  let field json name = J.member name json in
+  let string json name = field json name |> J.to_string in
+  let elements json name = field json name |> J.to_list in
+  let text_list json name = List.map (fun entry -> string entry "text") (elements json name) in
+  let sample = Alcotest.(check (list string)) in
+  let text = Alcotest.(check string) in
+  let compute ~base_path:_ (row : S.row) =
+    let context = Yojson.Safe.from_string row.input.context in
+    let draft text = Ok F.{text;runtime="lab.fixture";input_tokens=Some 4;output_tokens=Some 2} in
+    match field context "stages" with
+    | `List [first; last] ->
+      sample "single request sees both first-stage sources" ["count 10"; "count 4"]
+        (text_list first "sources");
+      sample "single request sees the correction" ["The second count should be 3."]
+        (text_list last "sources");
+      draft "13"
+    | `Null ->
+      let source = field context "source" in
+      let previous = text_list context "previous_answers" in
+      (match string source "id" with
+       | "one" ->
+         sample "first source has no previous stage" [] previous;
+         text "first frozen source" "count 10" (string source "text");
+         Eio.Time.sleep env#clock 0.02;
+         draft "10"
+       | "two" ->
+         sample "second source has no previous stage" [] previous;
+         text "second frozen source" "count 4" (string source "text");
+         if fail_branch then Error (R.Rejected "fixture refusal") else draft "4"
+       | "audit" ->
+         if fail_branch then Alcotest.fail "a dependent stage started after a failed answer";
+         text "frozen correction" "The second count should be 3." (string source "text");
+         sample "correction receives earlier answers in source order" ["10"; "4"] previous;
+         draft "13"
+       | _ -> Alcotest.fail "unexpected source")
+    | _ -> Alcotest.fail "single request changed the stage layout" in
+  let worker question = {source=`Fixture; question; compute; correct=None} in
+  let ids = ref ["opaque-z"; "opaque-b"; "opaque-a"] in
+  let new_candidate_id () =
+    match !ids with
+    | id :: rest -> ids := rest; id
+    | [] -> Alcotest.fail "too many arms" in
+  let records = ref [] and blind = ref [] in
+  Keeper_fork_evidence_trial.run env ~case ~trial:1 ~new_candidate_id ~worker
+    ~record:(fun row -> records := row :: !records) ~blind:(fun row -> blind := row :: !blind);
+  let records = List.rev !records and blind = List.rev !blind in
+  let deliveries = List.concat_map (fun row -> elements row "deliveries") records in
+  let receipts = List.map (fun row -> string row "parent_queue_receipt") deliveries in
+  let count = if fail_branch then 5 else 7 in
+  Alcotest.(check int) "every finished request reached the parent queue" count (List.length receipts);
+  Alcotest.(check int) "different requests have different receipts" count
+    (List.length (List.sort_uniq String.compare receipts));
+  sample "arm scores are pending and failures remain visible"
+    (if fail_branch then ["awaiting-blind-score"; "failed"; "failed"]
+     else List.init 3 (fun _ -> "awaiting-blind-score"))
+    (List.map (fun row -> string row "status") records);
+  sample "failed arms are absent and opaque order hides arm position"
+    (if fail_branch then ["opaque-z"] else ["opaque-a"; "opaque-b"; "opaque-z"])
+    (List.map (fun row -> string row "candidate_id") blind);
+  List.iter (fun row ->
+    text "the final answer alone is available for review" "13" (string row "text");
+    sample "blind review exposes only case, candidate and content"
+      ["candidate_id"; "case_id"; "text"]
+      (J.keys row |> List.sort String.compare)) blind
+;;
+
 let () =
   Alcotest.run "fork metrics" ["outcomes",[
     Alcotest.test_case "durable settlement and answer quality" `Quick mixed;
-    Alcotest.test_case "matched modes grade all joined evidence" `Quick compared_batches]]
+    Alcotest.test_case "matched modes grade all joined evidence" `Quick compared_batches;
+    Alcotest.test_case "correction sees committed prior answers" `Quick (fun () -> evidence_case ~fail_branch:false);
+    Alcotest.test_case "failed branch cannot advance or enter blind scoring" `Quick
+      (fun () -> evidence_case ~fail_branch:true)]]
 ;;

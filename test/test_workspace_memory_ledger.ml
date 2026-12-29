@@ -693,6 +693,20 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     true (state molted_claim = Context.Archived_by_molt
           && state dropped_claim = Context.Not_in_snapshot
           && state current_claim = Context.In_snapshot);
+  let claim_id text = Os_types.memory_id (fact_of text) in
+  let statements claims =
+    Context.observe_statements ~base_path ~reads_keeper:(String.equal keeper_id)
+      ~sources:(List.map (fun text -> keeper_id, claim_id text) claims) ~keeper_id
+  in
+  let selected = statements [current_claim; molted_claim; dropped_claim] in
+  Alcotest.(check bool) "proposal comparisons show only current original text" true
+    (selected ~memory_id:(claim_id current_claim) = Context.Available current_claim
+     && selected ~memory_id:(claim_id molted_claim) = Context.Missing
+     && selected ~memory_id:(claim_id dropped_claim) = Context.Missing);
+  Alcotest.(check bool) "an unrequested sibling is not evidence" true
+    (match statements [molted_claim] ~memory_id:(claim_id current_claim) with
+     | Context.Unavailable _ -> true
+     | Missing | Available _ -> false);
   let only_archived =
     Context.observe_originals ~base_path ~reads_keeper:(String.equal keeper_id)
       ~sources:[keeper_id, Os_types.memory_id (fact_of molted_claim)]
@@ -740,6 +754,10 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   in
   save log_path (String.sub journal 0 last_at);
   keep_unknown "last complete line is older than the file";
+  Alcotest.(check bool) "a split store cannot vouch for a proposal" true
+    (match statements [current_claim] ~memory_id:(claim_id current_claim) with
+     | Context.Unavailable _ -> true
+     | Available _ | Missing -> false);
   Sys.remove log_path;
   keep_unknown "missing log preserves prior claims";
   (match collect () with

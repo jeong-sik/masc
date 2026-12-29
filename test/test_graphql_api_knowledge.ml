@@ -80,6 +80,21 @@ let test_current_world_proposal_sources () =
   let members row = member "members" row |> to_list in
   let first = put ~scope:"workspace" (World.Proposed_by (proposal "east")) in
   let full = read first in
+  let source_id = Types.memory_id observed in
+  let allowed = ref [] in
+  write_raw (Filename.concat keepers_dir "unrelated.toml") "";
+  let statements =
+    Masc.Workspace_memory_context.observe_statements ~base_path
+      ~reads_keeper:(fun id -> allowed := id :: !allowed; true)
+      ~sources:[ keeper_id, source_id; keeper_id, source_id ]
+  in
+  Alcotest.(check (list string)) "request visits one named store once" [ keeper_id ] !allowed;
+  let module Context = Masc.Workspace_memory_context in
+  Alcotest.(check bool) "an unrelated Keeper cannot supply the same statement" true
+    (statements ~keeper_id ~memory_id:source_id = Context.Available original
+     && match statements ~keeper_id:"unrelated" ~memory_id:source_id with
+        | Context.Unavailable _ -> true
+        | Context.Missing | Context.Available _ -> false);
   Alcotest.(check string) "the classification is distinct from the World wording" description
     (member "commonClaim" full |> to_string);
   let writer = List.hd (proposers full) in
@@ -89,6 +104,12 @@ let test_current_world_proposal_sources () =
   let cut = List.hd (proposers limited) in
   Alcotest.(check bool) "an unreadable member takes the whole classification away" true
     (member "commonClaim" limited = `Null && member "complete" cut = `Bool false && members cut = []);
+  let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  write_raw path "not a snapshot";
+  let unreadable = List.hd (members (List.hd (proposers (read first)))) in
+  Alcotest.(check bool) "a scoped result is never installed as a complete cache hit" true
+    (member "sourceState" unreadable = `String "UNAVAILABLE" && member "currentClaim" unreadable = `Null);
+  write_raw path (Yojson.Safe.to_string (Current.to_json snapshot));
   let pair = put ~scope:"workspace" (World.Proposed_by_keepers [proposal "east"; proposal "west"]) in
   Alcotest.(check bool) "stale version yields no sources" true (read first = `Null);
   Alcotest.(check bool) "an unreadable proposer withholds the entire World record" true
@@ -101,11 +122,26 @@ let test_current_world_proposal_sources () =
     (List.map (fun p -> member "keeperId" p |> to_string, member "complete" p |> to_bool,
       List.hd (members p) |> member "sourceState" |> to_string) (proposers both));
   let partial = { (proposal "east") with source_fact_ids = [ Types.memory_id observed; "not-in-the-ledger" ] } in
-  let current = read (put ~scope:"workspace" (World.Proposed_by partial)) in
+  let current_fact = put ~scope:"workspace" (World.Proposed_by partial) in
+  let current = read current_fact in
   let visible = List.hd (proposers current) in
   Alcotest.(check bool) "a partial mapping keeps the visible source without claiming agreement" true
     (List.length (members visible) = 1 && member "complete" visible = `Bool false
      && member "commonClaim" current = `Null);
+  (* A request for all rows still resolves every source, including one
+     that did not exist when the preceding proposal read was served. *)
+  write_raw (Filename.concat keepers_dir "west.toml") "";
+  write_raw (Current.path_for_keepers_dir ~keepers_dir ~keeper_id:"west")
+    (Yojson.Safe.to_string (Current.to_json snapshot));
+  let ledger_rows = exec_ok ~config ~reads_keeper:(Fun.const true)
+      "{ workspaceMemoryLedger { status facts { currentClaim sourceState } } }"
+    |> member "data" |> member "workspaceMemoryLedger" |> member "facts" |> to_list in
+  Alcotest.(check int) "the full view has every classification" 3 (List.length ledger_rows);
+  Alcotest.(check int) "the full view saw both current stores" 2
+    (List.length (List.filter (fun row -> member "currentClaim" row = `String original) ledger_rows));
+  let warm = read current_fact in
+  Alcotest.(check bool) "the complete hit preserves partial source membership" true
+    (warm = current);
   let private_fact = put ~scope:"keeper:east" (World.Proposed_by (proposal "east")) in
   Alcotest.(check bool) "private facts cannot supply proposal evidence" true (read private_fact = `Null)
 ;;

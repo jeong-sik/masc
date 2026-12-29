@@ -17,9 +17,6 @@ type 'a workspace_memory_cache_state = {
   wmc_entries : 'a cached_workspace_memory_entry Map.Make(String).t;
 }
 
-val workspace_memory_ledger_cache :
-  Workspace_memory_ledger_view.view workspace_memory_cache_state Atomic.t
-
 val workspace_memory_context_cache :
   Workspace_memory_context.view workspace_memory_cache_state Atomic.t
 
@@ -32,8 +29,17 @@ val insert_bounded_workspace_memory_cache :
   'a cached_workspace_memory_entry Map.Make(String).t ->
   'a cached_workspace_memory_entry Map.Make(String).t
 
+type ledger_read
+
+val ledger_read
+  :  base_path:string
+  -> reads_keeper:(string -> bool)
+  -> (ledger_read, string) result
+(** Capture classifications once. A full inventory is read only for the
+    ledger fields that expose it and only complete results enter the cache. *)
+
 val workspace_memory_ledger_typ :
-  (Graphql_request_context.ctx, Workspace_memory_ledger_view.view option) Gql_field_error.Schema.typ
+  (Graphql_request_context.ctx, ledger_read option) Gql_field_error.Schema.typ
 
 val workspace_memory_context_typ :
   (Graphql_request_context.ctx, Workspace_memory_context.view option) Gql_field_error.Schema.typ

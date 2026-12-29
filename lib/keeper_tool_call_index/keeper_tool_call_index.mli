@@ -125,10 +125,11 @@ val tool_rows_for_turn :
   trace_id:string ->
   keeper_turn_id:int ->
   tool:string ->
-  (Yojson.Safe.t list, string) result
+  (window, string) result
 (** All rows for one tool of an exact turn, oldest first. Only the locations
     belonging to this turn are visited. A display page of unrelated calls
-    cannot evict a dispatch. Callers must still check the record kind. *)
+    cannot evict a dispatch. [truncated] is false. [ledger_from] describes
+    the same read. Callers must still check the record kind. *)
 
 val rows_between :
   store:Dated_jsonl.t ->

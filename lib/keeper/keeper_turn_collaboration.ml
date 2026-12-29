@@ -6,6 +6,7 @@ module Key = Map.Make (struct
     match String.compare a b with 0 -> String.compare id other | n -> n
 end)
 module Names = Map.Make (String)
+module Numbers = Set.Make (Int)
 
 type relation = Dispatched | Received
 type state = Queued | Running | Succeeded | Failed | Cancelled | Unknown
@@ -68,7 +69,7 @@ let launches ~reads_keeper rows =
 (* A returned answer can be consumed on a much later turn. Scan the log
    once for all launches. Closed is observed in append order, even when
    the clock moved. Do not attach an older use of the same operation. *)
-let collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing =
+let collected ~config ~keeper_name ~turn_ref ~reads_keeper ~ledger_from outgoing =
   let path = Log_turn.path ~config ~keeper_name in
   let visit (returns, incoming, partial, _) (turn : Log_turn.t) =
     let here = Ids.Turn_ref.equal turn.turn_ref turn_ref in
@@ -93,8 +94,13 @@ let collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing =
           | Check_run _ | Patchbay_event _ -> state)
         (returns, incoming, partial) turn.stimuli
     in
-    let result = returns, incoming, partial || (here && turn.closed_at < turn.opened_at), here in
-    if here then Private_jsonl_scan.Stop result else Private_jsonl_scan.Continue result
+    let partial =
+      partial || (here && (turn.closed_at < turn.opened_at
+        || not (Option.exists (fun oldest -> oldest <= turn.opened_at) ledger_from)))
+    in
+    let result = returns, incoming, partial, here in
+    if here || Keeper_connector_turns.passed_in_reverse ~selected:turn_ref turn.turn_ref
+    then Private_jsonl_scan.Stop result else Private_jsonl_scan.Continue result
   in
   let (returns, incoming, partial, found), error =
     Log_turn.fold ~path ~keeper_name ~init:(Key.empty, Key.empty, false, false) ~f:visit
@@ -134,17 +140,32 @@ let state_of (operation : Operation.t option) =
       | Cancelled {completed_at} -> Cancelled, None, Some completed_at, None
 ;;
 
+let want_turn ref_ traces =
+  let add numbers =
+    Some (Numbers.add (Ids.Turn_ref.absolute_turn ref_)
+      (Option.value ~default:Numbers.empty numbers))
+  in
+  Some (Names.update (Ids.Turn_ref.trace_id ref_) add (Option.value ~default:Names.empty traces))
+;;
+
 (* One reverse scan per peer. The operation's outcome_ref is the stopping
    condition. A timeline page and the age of a dispatch have no bearing on
    which turn executed it. Never retain the intervening turns. *)
 let executions ~config keeper_name wanted =
   let path = Log_turn.path ~config ~keeper_name in
   let visit ((left, rows) as acc) (turn : Log_turn.t) =
-    let id = Ids.Turn_ref.to_string turn.turn_ref in
-    if not (Names.mem id left) then Private_jsonl_scan.Continue acc
-    else
-      let left = Names.remove id left in
-      let next = left, Names.add id (summary turn) rows in
+    let trace = Ids.Turn_ref.trace_id turn.turn_ref in
+    match Names.find_opt trace left with
+    | None -> Private_jsonl_scan.Continue acc
+    | Some numbers ->
+      (* Beyond a gap only smaller numbers in this trace are still possible.
+         Other traces, including ones with the same number, remain wanted. *)
+      let earlier, found, _ = Numbers.split (Ids.Turn_ref.absolute_turn turn.turn_ref) numbers in
+      let left = if Numbers.is_empty earlier then Names.remove trace left
+        else Names.add trace earlier left in
+      let rows = if found then Names.add (Ids.Turn_ref.to_string turn.turn_ref) (summary turn) rows
+        else rows in
+      let next = left, rows in
       if Names.is_empty left then Private_jsonl_scan.Stop next else Private_jsonl_scan.Continue next
   in
   let (_, turns), _problem =
@@ -158,11 +179,11 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
   if not (readable reads_keeper keeper_name) then None
   else
     let open Option.Syntax in
-    let* calls = Keeper_connector_turns.tool_entries_for_turn ~config ~keeper_name ~turn_ref
+    let* window = Keeper_connector_turns.tool_entries_for_turn ~config ~keeper_name ~turn_ref
         ~tool:(Keeper_tool_name.to_string Keeper_delegate) |> Result.to_option in
-    let outgoing, incomplete = launches ~reads_keeper calls in
+    let outgoing, incomplete = launches ~reads_keeper window.entries in
     let* returns, incoming, cut =
-      collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing in
+      collected ~config ~keeper_name ~turn_ref ~reads_keeper ~ledger_from:window.ledger_from outgoing in
     let branch relation (((peer, raw) as key), ()) =
       let operation = own_operation ~base_path:config.Workspace.base_path ~caller:keeper_name key in
       let state, started_at, settled_at, reference = state_of operation in
@@ -181,10 +202,7 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
     let wanted = List.fold_left (fun peers (b, reference) ->
         match reference with
         | None -> peers
-        | Some id ->
-          Names.update b.peer (fun refs ->
-            Some (Names.add (Ids.Turn_ref.to_string id) () (Option.value ~default:Names.empty refs)))
-            peers) Names.empty requests in
+        | Some id -> Names.update b.peer (want_turn id) peers) Names.empty requests in
     let logs = Names.mapi (executions ~config) wanted in
     let resolve partial (b, reference) =
       let execution =

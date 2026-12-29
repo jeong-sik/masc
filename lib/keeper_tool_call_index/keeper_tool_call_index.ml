@@ -1645,6 +1645,7 @@ let rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~limit =
 
 let tool_rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~tool =
   with_index ~store ~read:(fun ~files index ->
+    let* ledger_from = select_oldest_ts index in
     let* locations =
       select_turn_locations index ~keeper_name ~trace_id ~keeper_turn_id ~count:no_row_limit
     in
@@ -1652,7 +1653,7 @@ let tool_rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~tool =
       map_locations ~files ~wants:(String.equal tool) ~f:Option.some locations
     in
     let+ () = check_turn ~trace_id ~keeper_turn_id rows in
-    rows)
+    { entries = rows; truncated = false; ledger_from })
 ;;
 
 let rows_between ~store ?keeper_name ~from ~until ~limit () =

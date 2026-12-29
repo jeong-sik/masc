@@ -839,18 +839,19 @@ let read_newer ~(config : Workspace.config) ~now ~keepers ~last ~before =
       }
 ;;
 
+(* A trace numbers its turns upwards. Numbers in other traces are unrelated. *)
+let passed_in_reverse ~selected observed =
+  String.equal (Ids.Turn_ref.trace_id observed) (Ids.Turn_ref.trace_id selected)
+  && Ids.Turn_ref.absolute_turn observed < Ids.Turn_ref.absolute_turn selected
+;;
+
 let find_finished ~config ~keeper_name ~turn_ref =
   let path = turn_log_path ~config ~keeper_name in
-  let trace = Ids.Turn_ref.trace_id turn_ref in
-  let number = Ids.Turn_ref.absolute_turn turn_ref in
   let found, problem =
     fold_finished ~path ~keeper_name ~init:None ~f:(fun none (turn : finished) ->
       if Ids.Turn_ref.equal turn.finished_ref turn_ref
       then Scan.Stop (Some turn)
-      else if
-        (* A trace numbers its turns upwards, so the log holds no such turn. *)
-        String.equal (Ids.Turn_ref.trace_id turn.finished_ref) trace
-        && Ids.Turn_ref.absolute_turn turn.finished_ref < number
+      else if passed_in_reverse ~selected:turn_ref turn.finished_ref
       then Scan.Stop none
       else Scan.Continue none)
   in
@@ -927,7 +928,7 @@ let tool_entries_for_turn ~config ~keeper_name ~turn_ref ~tool =
     Dated_jsonl.open_store
       (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
   in
-  let* rows =
+  let* window =
     Keeper_tool_call_index.tool_rows_for_turn ~store ~keeper_name ~tool
       ~trace_id:(Ids.Turn_ref.trace_id turn_ref)
       ~keeper_turn_id:(Ids.Turn_ref.absolute_turn turn_ref)
@@ -942,9 +943,9 @@ let tool_entries_for_turn ~config ~keeper_name ~turn_ref ~tool =
                        && Option.equal Ids.Turn_ref.equal row.turn_ref (Some turn_ref) ->
         Ok (json :: acc)
       | Tool_call -> Error "call does not match the selected tool and turn")
-      (Ok []) rows
+      (Ok []) window.entries
   in
-  Ok (List.rev calls)
+  Ok { window with entries = List.rev calls }
 ;;
 
 let attached_tools ~(config : Workspace.config) ~keeper_name =

@@ -65,7 +65,10 @@
 .cb-controls nav button { border-color: var(--line-2); font-size: 1.15rem; line-height: 1.25; }
 .cb-controls button[aria-disabled="true"] { color: var(--fg-4); border-color: transparent; cursor: default; }
 .cb-root summary { color: var(--brass-2); font-weight: 600; padding-block: .45rem; }
-.cb-contents { margin-block: .28rem .65rem; }
+.cb-tools { display: flex; gap: var(--sp-2); align-items: start; margin-block: .28rem .65rem; }
+.cb-tools > button { align-self: center; }
+.cb-contents { flex: 1; min-width: 0; }
+.cb-contents[open] + button { display: none; }
 .cb-contents input { width: 100%; }
 .cb-index {
   max-height: 36dvh; overflow: auto;
@@ -96,9 +99,13 @@
   font: 600 1.15rem var(--cb-face);
 }
 .cb-cover strong { font-size: clamp(1.9rem, 6cqi, 3.45rem); letter-spacing: .12em; }
-.cb-cover :is(span,strong) { background: oklch(15% .03 254 / .78); padding: .3em .66em; }
+.cb-cover :is(span,strong) {
+  background: oklch(15% .03 254 / .72); padding: .3em .66em;
+  border-radius: .18rem; border: 1px solid oklch(92% .09 86 / .46);
+}
+.cb-cover strong { outline: 1px solid oklch(92% .09 86 / .65); outline-offset: .22rem; }
 .cb-imprint { width: 8rem; max-width: 70%; color: var(--brass-2); }
-.cb-cover .cb-imprint { color: inherit; filter: drop-shadow(0 2px 3px oklch(0% 0 0)); }
+.cb-root .cb-cover .cb-imprint { color: inherit; filter: drop-shadow(0 2px 3px oklch(0% 0 0)); }
 
 .cb-spread {
   --cb-pad: clamp(1.6rem, 3.8cqi, 3.35rem);
@@ -181,6 +188,16 @@
 .cb-related { font-size: var(--fs-13); padding: .5rem; border-inline-start: .2rem solid var(--line-2); }
 .cb-thread { margin-top: .4rem; }
 .cb-thread > a { font-weight: 650; }
+.cb-thread .cb-opening {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: normal;
+  margin-block: .6rem;
+}
+.cb-thread:has(details[open]) .cb-opening { display: none; }
+.cb-siblings[open] { max-height: 17rem; overflow-y: auto; }
 .cb-thread blockquote { padding-inline-start: .8rem; border-inline-start: 2px solid var(--cb-gilt); margin-block: .8rem; }
 .cb-thread blockquote p, .cb-thread details[open] {
   max-height: 17rem;
@@ -195,6 +212,7 @@
 
 /* Seats curve toward the open book. Names and roles remain in reading order. */
 .cb-assembly { grid-column: 1 / -1; text-align: center; padding: 2.5rem 0 1rem; }
+.cb-assembly:focus-visible { outline: 2px solid var(--focus); outline-offset: -.15rem; }
 .cb-assembly p { margin-block: .4rem; }
 .cb-benches {
   display: flex;
@@ -228,7 +246,7 @@
   background: radial-gradient(closest-side, color-mix(in oklch, var(--brass-1) 38%, transparent), transparent);
 }
 .cb-portrait .kb-root, .cb-portrait .kb-portrait { width: 3.6rem; height: 3.6rem; }
-.cb-portrait .kb-root { display: grid; place-items: center; }
+.cb-portrait .kb-root { display: grid; place-items: center; position: relative; }
 .cb-portrait .kb-portrait { object-fit: contain; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
 .cb-portrait .kb-sigil {
   position: relative; width: 2rem; height: 2.15rem; margin-top: 1.05rem;
@@ -241,13 +259,14 @@
   content: ""; position: absolute; bottom: 100%; left: calc(50% - 1px);
   height: .4rem; border-left: 2px solid var(--fg-2);
 }
-.cb-portrait .kb-sigil::after {
+.cb-portrait .kb-sigil::after, .cb-portrait .kb-root:has(img)::after {
   content: ""; position: absolute; bottom: calc(100% + .27rem); left: calc(50% - .35rem);
   height: .88rem; width: .7rem; border-radius: 95% 4% 80% 60%;
   transform: rotate(-20deg);
   background: radial-gradient(at 44% 80%, oklch(96% .12 98), oklch(76% .175 63) 55%, oklch(57% .17 36));
   box-shadow: 0 0 .65rem oklch(78% .154 70 / .65);
 }
+.cb-portrait .kb-root:has(img)::after { left: auto; right: .05rem; bottom: .05rem; }
 .cb-member { text-align: start; padding: 1rem; border: 1px solid var(--cb-gilt); background: var(--bg-1); }
 .cb-member .cb-line { justify-content: center; gap: .6rem 1rem; }
 .cb-contributions details:not([open]) summary { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -370,7 +389,7 @@
   .cb-controls button { padding: .55rem .35rem; }
   .cb-controls nav button { padding-inline: 1rem; }
   .cb-benches { padding-inline: 0; }
-  .cb-seat { width: min(100%, 12rem); }
+  .cb-seat { width: clamp(min(100%, 7rem), calc(50% - .4rem), 12rem); }
 }
 @media (forced-colors: active) {
   .cb-spread::before, .cb-landscape, .cb-root .cb-leaf { display: none; }

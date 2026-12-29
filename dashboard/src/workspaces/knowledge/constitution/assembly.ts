@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
 import { formatMilliCandleObserved } from '../../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatDateTimeKo } from '../../../lib/format-time'
@@ -62,17 +62,20 @@ function Contributions({ name, debate }: { name: string; debate: Discussion }) {
 
 function Member({ person, book, page, debate }: { person: Seat; book: Book; page: Edition; debate: Discussion | null }) {
   const { name } = person
+  const region = useRef<HTMLDivElement>(null)
+  useEffect(() => { region.current?.scrollIntoView?.({ block: 'nearest' }) }, [name])
   const [result, retry] = useSnapshot(useCallback((signal: AbortSignal) => readSeat(name, signal), [name]))
   const member = result.kind === 'value' ? result.data : null
   const balance = formatMilliCandleObserved(member?.candleBalanceMilli)
   const works = [...book.current, ...book.archive].filter(row =>
     row.sequence !== page.sequence && (row.article.author === name || row.by === name || book.endedBy.get(row.sequence)?.by === name))
-  return html`<div className="cb-member" role="region" aria-label=${`${name}의 참여 기록`}>
+  return html`<div className="cb-member" ref=${region} role="region" aria-label=${`${name}의 참여 기록`}>
     <div className="cb-line">
       <strong>${name}</strong>
       <span>${Array.from(person.roles).join(' · ')}</span>
       ${result.kind === 'loading' && html`<span role="status">명부 확인 중…</span>`}
       ${result.kind === 'failed' && html`<button type="button" className="btn-ghost" onClick=${retry}>명부 다시 읽기</button>`}
+      ${result.kind === 'value' && !member && html`<span>현재 명부에서 확인되지 않는 이름입니다.</span>`}
       ${member && html`
         ${member.group && html`<span>${member.group}</span>`}
         <span>현재 잔액 ${balance.kind === 'value' ? `${balance.data} Candle` : '확인 불가'}</span>
@@ -90,14 +93,16 @@ function Member({ person, book, page, debate }: { person: Seat; book: Book; page
   </div>`
 }
 
-export function Assembly({ book, page, debate }: { book: Book; page: Edition; debate: Discussion | null }) {
+export function Assembly({ book, page, debate, chamber }: {
+  book: Book; page: Edition; debate: Discussion | null; chamber: Ref<HTMLElement>
+}) {
   const [opened, choose] = useState<string | null>(null)
   const members = seats(book, page, debate)
   const active = members.find(person => person.name === opened)
-  return html`<section className="cb-assembly" aria-label="조항에 참여한 사람들">
+  return html`<section className="cb-assembly" ref=${chamber} tabIndex="-1" aria-label="조항에 참여한 사람들">
     <h2>촛불 의석</h2>
-    <p>${book.current.includes(page) ? '적용 대상은 세계의 모든 Keeper입니다.' : '지금은 적용되지 않는 문안입니다.'}
-      수신자는 글이나 댓글에서 직접 지목된 사람입니다. 찬반은 추정하지 않습니다.</p>
+    <p>${book.current.includes(page) ? '모든 Keeper가 읽습니다.' : '지금은 적용되지 않는 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
+    <p>수신자는 글이나 댓글에서 직접 지목된 사람입니다. 찬반은 추정하지 않습니다.</p>
     <div className="cb-benches">
       ${members.map(member => html`<button className="cb-seat" type="button" key=${member.name}
           aria-expanded=${active === member} onClick=${() => choose(active === member ? null : member.name)}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type Ref } from 'react'
 import { subscribeObserverResync } from '../../../core/observer'
 import { formatDateTimeKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
@@ -9,9 +9,9 @@ import { useSnapshot } from '../use-snapshot'
 import { Assembly } from './assembly'
 import { pagePath, readDebate, type Book, type Discussion, type Edition } from './world-constitution'
 
-function EarlierText({ page }: { page: Edition }) {
+function RelatedText({ page, label }: { page: Edition; label?: string }) {
   return html`<a className="cb-related" href=${`#${pagePath(page)}`}>
-    <b>${page.article.author}</b> · ${page.article.text}
+    <b>${label ?? page.article.author}</b> · ${page.article.text}
   </a>`
 }
 
@@ -26,7 +26,7 @@ function Changes({ book, page }: { book: Book; page: Edition }) {
         : html`<small>원장에 별도 사유가 없습니다.</small>`}
       ${prior.length > 0 && html`<details>
         <summary>이전 문안 · ${prior.length}</summary>
-        ${prior.map(row => html`<${EarlierText} key=${row.sequence} page=${row} />`)}
+        ${prior.map(row => html`<${RelatedText} key=${row.sequence} page=${row} />`)}
       </details>`}
     </li>
     ${end && html`<li>
@@ -48,6 +48,7 @@ function Thread({ debate, recordedAt }: { debate: Discussion; recordedAt: number
   return html`<div className="cb-thread">
     <a href=${href(null)}>${post.title} ↗</a>
     <small>${post.author} · ${formatDateTimeKo(post.createdAt)}</small>
+    ${!cited && html`<p className="cb-opening" aria-hidden="true">${post.body}</p>`}
     ${featured && html`<blockquote>
       <a href=${href(featured.commentId)}>${cited ? '인용 댓글' : '원장 기록 전 댓글'} · ${featured.author} ↗</a>
       <small>${formatDateTimeKo(featured.createdAt)}</small>
@@ -71,7 +72,22 @@ function Thread({ debate, recordedAt }: { debate: Discussion; recordedAt: number
 
 type ArticleProps = { book: Book; page: Edition }
 
-function Citation({ book, page, index, select }: ArticleProps & { index: number; select: (index: number) => void }) {
+// Many proposals yielded several articles. Only join on the same Board
+// coordinate, never a similar title, a shared author or a piece of prose.
+function SameSource({ book, page, id }: ArticleProps & { id: string }) {
+  const related = [...book.current, ...book.archive].filter(row =>
+    row.sequence !== page.sequence && row.article.evidence.some(ref => ref.boardNodeId === id))
+  if (!related.length) return null
+  return html`<details className="cb-siblings">
+    <summary>같은 근거를 인용한 다른 조항 · ${related.length}</summary>
+    ${related.map(row => html`<${RelatedText} key=${row.sequence} page=${row}
+      label=${book.current.includes(row) ? '현행' : '지난 문안'} />`)}
+  </details>`
+}
+
+type ProceedingsProps = ArticleProps & { chamber: Ref<HTMLElement> }
+
+function Citation({ book, page, chamber, index, select }: ProceedingsProps & { index: number; select: (index: number) => void }) {
   const evidence = page.article.evidence
   const citation = evidence[index]
   const id = citation?.boardNodeId
@@ -100,13 +116,14 @@ function Citation({ book, page, index, select }: ArticleProps & { index: number;
           : html`<p role="status">${result.kind === 'failed' ? '토론 조회에 실패했습니다.' : '원문이 없거나 읽을 권한이 없습니다.'}
             <button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button></p>`}
         <small className="cb-reference">${citation.reference}</small>
+        ${id && html`<${SameSource} book=${book} page=${page} id=${id} />`}
       `}
     </section>
-    <${Assembly} book=${book} page=${page} debate=${debate} />
+    <${Assembly} book=${book} page=${page} debate=${debate} chamber=${chamber} />
   `
 }
 
-export function Proceedings(props: ArticleProps) {
+export function Proceedings(props: ProceedingsProps) {
   const [index, select] = useState(0)
   return html`<${Citation} ...${props} key=${index} index=${index} select=${select} />`
 }

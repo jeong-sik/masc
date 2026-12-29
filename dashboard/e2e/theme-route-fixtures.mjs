@@ -1,6 +1,7 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
 import { skillCatalog } from './theme-skill-editor.mjs'
+import { constitutionFixture } from './theme-constitution.mjs'
 import { readJournal, workshopConnections, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -74,6 +75,10 @@ export function routeQuery(request) {
         equipped: { face: null, neck: null, head: null, hand: null, base: null, back: null },
       })),
     }))
+    case 'WorldConstitutionQuery':
+    case 'WorldConstitutionDebateQuery':
+    case 'WorldConstitutionSeatQuery':
+      return data(constitutionFixture(request))
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
         claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],

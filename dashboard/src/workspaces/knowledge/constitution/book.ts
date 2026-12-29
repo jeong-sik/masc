@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } fro
 import { CopyIdButton } from '../../../components/common/short-id'
 import { sessionEpoch } from '../../../core/auth'
 import { subscribeObserverResync } from '../../../core/observer'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { formatDateTimeKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { PICTURE_IDS, PICTURE_NAMES, pictureId, type PictureId } from '../../../lib/picture-names'
@@ -46,20 +47,24 @@ function Contents({ book, pages, page, open }: {
   book: Book; pages: readonly Edition[]; page?: Edition; open: (row: Edition) => void
 }) {
   const [query, setQuery] = useState('')
+  const contents = useRef<HTMLDetailsElement>(null)
   const term = query.trim().toLocaleLowerCase()
   const results = pages.filter(({ sequence, by, article, reason }) => {
     const end = book.endedBy.get(sequence)
     return [by, article.author, article.text, article.articleId, reason, end?.by, end?.reason]
       .some(value => value?.toLocaleLowerCase().includes(term))
   })
-  return html`<details className="cb-contents">
+  return html`<details className="cb-contents" ref=${contents}>
     <summary>목차</summary>
     <input type="search" aria-label="조항 찾기" placeholder="조문, 작성자, 사유, ID" value=${query}
       onChange=${(event: ChangeEvent<HTMLInputElement>) => setQuery(event.currentTarget.value)} />
     <ol className="cb-index">
       ${results.map(row => html`<li key=${row.sequence}>
         <button type="button" aria-current=${page === row ? 'page' : undefined}
-          onClick=${() => open(row)}>
+          onClick=${() => {
+            if (contents.current) contents.current.open = false
+            open(row)
+          }}>
           <b>${row.article.author}</b> · ${row.article.text}
         </button>
       </li>`)}
@@ -88,16 +93,23 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   const [closed, fold] = useState(false)
   const [turn, setTurn] = useState<'next' | 'back' | 'open'>('open')
   const ribbon = useRef<HTMLDivElement>(null)
+  const cover = useRef<HTMLButtonElement>(null)
+  const chamber = useRef<HTMLElement>(null)
   const root = ROUTE.knowledgeConstitution
   const previous = pages[index - 1]
   const next = page ? pages[index + 1] : undefined
   const label = past ? '지난 문안' : '현행 조항'
   const folio = `${label} · ${index + 1} / ${pages.length}`
+  // Links from a previous edition or a seat can be several screens below
+  // the heading. Keep the new text within reach when following those too.
+  useEffect(() => {
+    const target = closed ? cover.current : ribbon.current
+    target?.scrollIntoView?.({ block: 'nearest' })
+  }, [page?.sequence, closed])
   function open(row: Edition) {
     setTurn(pages.indexOf(row) < index ? 'back' : 'next')
     fold(false)
     onNavigate(pagePath(row))
-    ribbon.current?.scrollIntoView?.({ block: 'nearest' })
   }
   function shelf(archive: boolean) {
     setTurn('open')
@@ -132,20 +144,26 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
         <button type="button" aria-label="다음 조항" aria-disabled=${!next} onClick=${() => next && open(next)}>→</button>
       </nav>`}
     </div>
-    ${pages.length > 0 && html`<${Contents} key=${page?.sequence ?? 'missing'} book=${book} pages=${pages} page=${page} open=${open} />`}
+    ${pages.length > 0 && html`<div className="cb-tools">
+      <${Contents} key=${page?.sequence ?? 'missing'} book=${book} pages=${pages} page=${page} open=${open} />
+      ${page && !closed && html`<button type="button" className="btn-ghost" onClick=${() => {
+        chamber.current?.focus({ preventScroll: true })
+        chamber.current?.scrollIntoView?.({ block: 'start' })
+      }}>촛불 의석 ↓</button>`}
+    </div>`}
     ${!page ? html`<p role="status" className="cb-empty">
       ${requested ? '지정한 조항의 이 판본을 읽을 수 없습니다.' : past ? '보관된 이전 문안이 없습니다.' : '현재 열람할 수 있는 조항이 없습니다.'}
     </p>` : closed ? html`
-      <button type="button" className="cb-cover" onClick=${() => fold(false)}>
+      <button type="button" ref=${cover} className="cb-cover" onClick=${() => fold(false)}>
         <span>${artwork ? PICTURE_NAMES[artwork].ko : 'MASC'}</span>
-        <strong>세계 헌법</strong>
+        <strong>${resolveCopy(NAV_SUBTAB_COPY.constitution)}</strong>
         <${Imprint} />
         <span>${folio} 펼치기</span>
       </button>` : html`
       <article className="cb-spread" data-turn=${turn} tabIndex="0"
         aria-label=${folio} aria-keyshortcuts="ArrowLeft ArrowRight">
         <${ArticleText} key=${`text-${page.sequence}`} page=${page} label=${folio} />
-        <${Proceedings} key=${`evidence-${page.sequence}`} book=${book} page=${page} />
+        <${Proceedings} key=${`evidence-${page.sequence}`} book=${book} page=${page} chamber=${chamber} />
         <div key=${`leaf-${page.sequence}`} className="cb-leaf" aria-hidden="true"><${Imprint} /></div>
       </article>`}
   </section>`
@@ -159,7 +177,7 @@ function Volume(props: Navigation) {
   useDisplayedPicture(artwork)
   return html`<div className="kn-scroll-body cb-root" data-illustration=${artwork ?? undefined} data-motion=${!reducedMotion.value}>
     <header className="cb-header">
-      <div><h1>세계 헌법</h1><p>Keeper들이 합의해 기록한 현행 조항은 각 Keeper의 다음 턴에 전달됩니다.</p></div>
+      <div><h1>${resolveCopy(NAV_SUBTAB_COPY.constitution)}</h1><p>Keeper들이 함께 정한 규범입니다. 각 Keeper는 다음 턴에 현행 조항을 읽습니다.</p></div>
       <div className="cb-line">
         <select aria-label="헌법 장정" value=${override ?? ''}
           onChange=${(event: ChangeEvent<HTMLSelectElement>) => choose(pictureId(event.currentTarget.value))}>

@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
-import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 
 const at = Date.parse('2026-12-24T08:45:00Z') / 1000
 const postId = 'p-' + '5'.repeat(32)
@@ -22,48 +21,76 @@ const amended = { ...second, by: 'tide', kind: 'REPLACED', previous: [1],
   article: { ...second.article, evidence: [{ reference: 'board:' + commentId, boardNodeId: nodeId }] } }
 const last = recorded(3, 'moon', '안개가 걷힌 뒤 처음 출항하는 배는 방파제 밖의 시야를 알려 준다.')
 
-export async function checkConstitution({ page, origin, size, capture }) {
-  const worldConstitution = { current: [2, 3], records: [first, amended, last],
-    restricted: false, isolatedLines: [], unreadableLines: [] }
-  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
-    const req = route.request()
-    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
-    const send = data => route.fulfill({ json: { data } })
-    switch (request?.op) {
-      case 'WorldConstitutionQuery': return send({ worldConstitution })
-      case 'WorldConstitutionDebateQuery':
-        assert.equal(request.vars.id, nodeId)
-        return send({ node: { __typename: 'BoardComment', id: nodeId, commentId, author: 'rain',
-          content: '다음 당번에게도 마지막으로 확인한 시각이 보이면 좋겠습니다.', createdAt: at - 3600, audience: null,
-          post: { postId, id: btoa('BoardPost:' + postId), title: '서쪽 부두의 야간 교대', author: 'mist',
-            createdAt: at - 7200, closed: null, audience: { __typename: 'BoardAudienceTargets', targets: ['moon'] },
-            body: '등불을 함께 돌보기 위한 제안입니다.', comments: { edges: [], pageInfo: { hasPreviousPage: false } } } } })
-      case 'WorldConstitutionSeatQuery':
-        assert.equal(request.vars.name, 'dawn')
-        return send({ keepers: { members: [{ name: 'dawn', id: btoa('Keeper:dawn'),
-          observation: { __typename: 'KeeperRosterReady', candleBalanceMilli: '87025', group: '항만 기록실' } }] } })
-      default: return route.fallback()
-    }
+// The route tour and the reading journey share one example world.
+export function constitutionFixture({ op, vars }) {
+  switch (op) {
+    case 'WorldConstitutionQuery':
+      return { worldConstitution: { current: [2, 3], records: [first, amended, last],
+        restricted: false, isolatedLines: [], unreadableLines: [] } }
+    case 'WorldConstitutionDebateQuery':
+      assert.equal(vars.id, nodeId)
+      return { node: { __typename: 'BoardComment', id: nodeId, commentId, author: 'rain',
+        content: '다음 당번에게도 마지막으로 확인한 시각이 보이면 좋겠습니다.', createdAt: at - 3600, audience: null,
+        post: { postId, id: btoa('BoardPost:' + postId), title: '서쪽 부두의 야간 교대', author: 'mist',
+          createdAt: at - 7200, closed: null, audience: { __typename: 'BoardAudienceTargets', targets: ['moon'] },
+          body: '등불을 함께 돌보기 위한 제안입니다.', comments: { edges: [], pageInfo: { hasPreviousPage: false } } } } }
+    case 'WorldConstitutionSeatQuery':
+      assert.equal(vars.name, 'dawn')
+      return { keepers: { members: [{ name: 'dawn', id: btoa('Keeper:dawn'),
+        observation: { __typename: 'KeeperRosterReady', candleBalanceMilli: '87025', group: '항만 기록실' } }] } }
+    default: throw new Error('Unknown book read ' + op)
+  }
+}
+
+async function readIllustration(layer) {
+  return layer.evaluate(async element => {
+    const url = getComputedStyle(element).backgroundImage.match(/url\(["']?([^"'()]+)["']?\)/)?.[1]
+    if (!url) throw new Error('No picture painted on ' + element.className)
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return image.currentSrc
   })
-  await page.goto(origin + '/dashboard/?theme=ink#' + ROUTE.knowledgeConstitution)
+}
+
+export async function checkConstitution({ page, origin, size, capture, choose }) {
+  await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeConstitution)
   const reader = page.getByRole('region', { name: '헌법 열람' })
   const binding = page.getByRole('combobox', { name: '헌법 장정' })
   const cited = reader.getByRole('link', { name: /rain/ })
   await cited.waitFor()
   assert.equal(await cited.getAttribute('href'), `#/knowledge/board/${postId}?comment=${commentId}`)
   const hit = name => reader.getByRole('button', { name, exact: true }).click()
+  const panoramas = new Map()
   for (const id of PICTURE_IDS) {
-    await binding.selectOption(id)
-    await page.locator(`[data-illustration="${id}"] .cb-landscape`).waitFor()
+    await choose(id)
+    const art = page.locator(`[data-illustration="${id}"] .cb-landscape`)
+    await art.waitFor()
+    panoramas.set(id, await readIllustration(art))
     assert(await reader.evaluate(el => el.scrollWidth <= el.clientWidth), `${id} overflows ${size}`)
-    assert(await cited.isVisible(), 'Changing the binding lost the open page')
+    assert(await cited.isVisible(), 'Changing the dashboard theme lost the open page')
     if (size === 'desktop' || id === 'ink') await capture(page, `${size}-constitution-${id}`)
   }
+  assert.equal(new Set(panoramas.values()).size, PICTURE_IDS.length)
+  for (const id of PICTURE_IDS) {
+    await binding.selectOption(id)
+    const art = page.locator(`[data-illustration="${id}"] .cb-landscape`)
+    assert.equal(await readIllustration(art), panoramas.get(id))
+    assert.equal(await page.locator('html').getAttribute('data-theme-preset'), PICTURE_IDS.at(-1))
+    assert(await cited.isVisible(), 'Changing the binding lost the open page')
+  }
+  await binding.selectOption('')
   await hit('표지 보기')
+  await readIllustration(reader.locator('.cb-cover'))
   await capture(page, size + '-constitution-cover')
   await hit('펼치기')
-  await reader.getByRole('button', { name: /dawn/ }).click()
-  await reader.getByRole('link', { name: /Candle/ }).waitFor()
+  const seats = reader.getByRole('region', { name: '조항에 참여한 사람들' })
+  await hit('촛불 의석 ↓')
+  assert(await seats.evaluate(el => el === document.activeElement))
+  await seats.getByRole('button', { name: /dawn/ }).click()
+  const candle = seats.getByRole('link', { name: /Candle/ })
+  await candle.waitFor()
+  await candle.scrollIntoViewIfNeeded()
   await capture(page, size + '-constitution-seats')
   await hit('다음 조항')
   await reader.getByText(last.article.text, { exact: true }).first().waitFor()

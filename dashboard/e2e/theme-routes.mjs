@@ -29,6 +29,7 @@ const targets = {
   [ROUTE.knowledgeWiki]: '.kn-wiki-filters summary',
   [ROUTE.knowledgeArtifacts]: '.kn-filter-bar input[type="search"][data-shortcut-search="true"]',
   [ROUTE.knowledgeMemory]: '.wr-root input[type=search]',
+  [ROUTE.knowledgeConstitution]: '.cb-controls button[aria-pressed=true]',
   [ROUTE.knowledgeSkills]: '[data-testid=knowledge-skills-tab] button[data-skill-key]',
   [ROUTE.pulse]: '.pulse-kpi-value[data-absent=false]',
   [ROUTE.runtimeQuotas]: '[data-testid=quotas-view-now] [data-testid=quotas-overview]',

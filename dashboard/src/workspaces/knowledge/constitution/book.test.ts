@@ -91,7 +91,8 @@ it('resolves the exact cited comment, links the prior edition and reads current 
   const earlier = screen.getByRole('link', { name: /062/ })
   expect(earlier.getAttribute('href')).toBe(`#${ROUTE.knowledgeConstitution}/${articleId}?record=3`)
   expect(state.seats).toEqual([])
-  fireEvent.click(screen.getByRole('button', { name: /cloud/ }))
+  const seats = within(screen.getByRole('region', { name: '조항에 참여한 사람들' }))
+  fireEvent.click(seats.getByRole('button', { name: /cloud/ }))
   const seat = screen.getByRole('region', { name: /cloud/ })
   const profile = await within(seat).findByRole('link', { name: /Candle/ })
   expect(profile.getAttribute('href')).toBe('#/keepers/cloud/portrait-candle')
@@ -99,7 +100,7 @@ it('resolves the exact cited comment, links the prior edition and reads current 
   expect(state.seats).toEqual(['cloud'])
   fireEvent.change(binding, { target: { value: 'ink' } })
   expect(profile.isConnected).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: /dew/ }))
+  fireEvent.click(seats.getByRole('button', { name: /dew/ }))
   const notes = within(screen.getByRole('region', { name: /dew/ }))
   fireEvent.click(notes.getByText(/기록에 남은 반론 728/))
   expect(notes.getByRole('link').getAttribute('href')).toBe(cited.getAttribute('href'))
@@ -126,6 +127,25 @@ it('keeps removal and later adoption of the same article separate and refuses a 
   act(() => { navigate(`${ROUTE.knowledgeConstitution}/${articleId}?record=4`) })
   expect(screen.queryByRole('article')).toBeNull()
   expect(screen.getByRole('status')).toBeTruthy()
+})
+
+it('finds a past text by the reason for its withdrawal without turning pages while editing', async () => {
+  fixture()
+  read()
+  await screen.findByRole('link', { name: /dew/ })
+  fireEvent.click(screen.getByRole('button', { name: /지난 문안/ }))
+  const contents = screen.getByText('목차')
+  fireEvent.click(contents)
+  const box = screen.getByRole('searchbox')
+  fireEvent.change(box, { target: { value: repeal.reason } })
+  fireEvent.keyDown(box, { key: 'ArrowRight' })
+  expect(currentRoute.value.query.record).toBeUndefined()
+  expect(within(screen.getByRole('region', { name: '조문' })).getByText(second.article.text)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /초안 614/ }))
+  expect(currentRoute.value.query.record).toBe('1')
+  expect(screen.getByText('목차').closest('details')?.open).toBe(false)
+  expect(within(screen.getByRole('region', { name: '조문' })).getByText(first.article.text)).toBeTruthy()
+  expect(screen.getByText(repeal.reason)).toBeTruthy()
 })
 
 it('rejects late Board evidence after a page turn and drops the old book when the next session cannot read it', async () => {
@@ -180,9 +200,39 @@ it('keeps later replies in the thread without making them the account of enactme
   read()
   const link = await screen.findByRole('link', { name: /before/ })
   expect(link.getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=before`)
-  expect(screen.queryByRole('link', { name: /after/ })).toBeNull()
-  fireEvent.click(screen.getByText('글과 댓글 읽기'))
-  expect(screen.getByRole('link', { name: /after/ }).getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=after`)
+  expect(link.closest('details')).toBeNull()
+  const summary = screen.getByText('글과 댓글 읽기')
+  const thread = summary.closest('details')!
+  expect(thread.open).toBe(false)
+  fireEvent.click(summary)
+  expect(thread.open).toBe(true)
+  const later = within(thread).getByRole('link', { name: /after/ })
+  expect(later.getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=after`)
+  expect(screen.getAllByRole('link', { name: /after/ })).toEqual([later])
+  expect(board.faults).toEqual([])
+})
+
+it('connects distinct editions by the selected exact source and keeps unrelated texts out', async () => {
+  const { state, board } = fixture()
+  const post = { reference: postId, boardNodeId: btoa(`BoardPost:${postId}`) }
+  state.book = () => Response.json({ data: { worldConstitution: { ...ledger,
+    records: [
+      { ...first, article: { ...first.article, evidence: [post] } }, repeal, second,
+      { ...amendment, article: { ...amendment.article, evidence: [citation, post] } },
+      { ...reintroduced, article: { ...reintroduced.article, evidence: [citation] } },
+    ],
+  } } })
+  read()
+  await screen.findByRole('link', { name: /dew/ })
+  const siblings = () => {
+    const summary = screen.getByText(/같은 근거를 인용한 다른 조항/)
+    fireEvent.click(summary)
+    return within(summary.closest('details')!).getAllByRole('link').map(node => node.getAttribute('href'))
+  }
+  expect(siblings()).toEqual([`#${ROUTE.knowledgeConstitution}/${articleId}?record=5`])
+  fireEvent.change(screen.getByRole('combobox', { name: '근거 선택' }), { target: { value: '1' } })
+  await screen.findByRole('link', { name: /논의 753/ })
+  expect(siblings()).toEqual([`#${ROUTE.knowledgeConstitution}/${articleId}?record=1`])
   expect(board.faults).toEqual([])
 })
 

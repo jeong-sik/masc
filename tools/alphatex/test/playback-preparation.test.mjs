@@ -128,6 +128,29 @@ test('a partial final bar keeps the edited first track, silent tail and longer n
   }
 })
 
+test('solo and mute keep other channels, controllers and the silent tail through edits and undo', async () => {
+  const source = midiSourceFromTracks([
+    [channel(0, 0x90, 60, 90), channel(0, 0x9f, 48, 78), channel(60, 0xb0, 64, 127),
+      channel(90, 0xaf, 48, 12), channel(120, 0x90, 60, 0), channel(240, 0x8f, 48, 4),
+      { kind: 'sysex', tick: 480, status: 0xf0, data: [1, 0xf7] }, end],
+    [channel(0, 0x91, 60, 90), channel(120, 0x81, 60, 8), channel(240, 0xc1, 32),
+      { kind: 'meta', tick: 240, type: 0x51, data: [7, 161, 32] }, end],
+  ], { ppq: 480 })
+  const a = 'track-0-0', b = 'track-0-15', c = 'track-1-1'
+  const first = { kind: 'change', id: '0:0', pitch: 61, duration: 360 }
+  const long = { kind: 'change', id: '1:0', duration: 2400 }
+  const encode = independentMidiTracks()
+  for (const edits of [[], [first], [long], [first, long], []]) {
+    for (const tracks of [[a, b, c], [b, c], [b], [c], [], [a], [a, c], [a, b], [], [a, b, c]]) {
+      const audible = (track, channel) => tracks.includes('track-' + track + '-' + channel)
+      const lasts = tracks.includes(c) ? 1920 : 960
+      const actual = encode(source, edits, lasts, audible)
+      const expected = await playbackBytes({ doc: { kind: 'midi' }, source, parts: [], tracks, edits, lasts })
+      assert.deepEqual(structuredClone(actual, { transfer: [actual.buffer] }), expected)
+    }
+  }
+})
+
 test('ambiguous routes keep their note releases and invalid edits still fail after a successful mix', async () => {
   const request = example(), mix = playbackMix(), encoded = independentMidiTracks()
   await mix(request)
@@ -145,6 +168,7 @@ test('ambiguous routes keep their note releases and invalid edits still fail aft
     { source: { ...request.source, name: '' } }, { source: { ...request.source, orders: null } },
     { edits: [{ kind: 'change', id: '2:0', pitch: 128 }] }, { edits: [{ kind: 'change', id: '1:0', pitch: 61 }] },
     { edits: [{ kind: 'change', id: '1:1', duration: 720 }] }, { tracks: [null] },
+    { edits: [{ kind: 'change', id: '1:1', duration: 720 }], tracks: ['track-2-1'] },
   ]) {
     const next = { ...request, ...invalid }
     const error = await playbackBytes(next).catch(e => e)

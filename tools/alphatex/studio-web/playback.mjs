@@ -8,8 +8,8 @@ export async function playbackBytes({ doc, source, edits, parts, tracks, sounds,
   return performanceMidi(doc, midi, parts, tracks, sounds, lasts)
 }
 
-// Keep one set of encoded tracks in the worker, only for a complete,
-// unmodified routing of an original MIDI file. Recheck the mix on every call.
+// Keep the original routing in the worker. A mute or solo changes the
+// audible keys, but custom sounds and extra parts can reroute a channel.
 export function playbackMix() {
   const encoded = independentMidiTracks()
   return async request => {

@@ -30,7 +30,7 @@ import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
@@ -96,7 +96,7 @@ function periodTitle(period: TimelinePeriod) {
 }
 
 function hasFilters(filters: TimelineFilters) {
-  return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.keepers?.length
+  return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.messagesOnly || filters.keepers?.length
     || filters.services?.length || filters.scopes?.length || filters.from || filters.to
     || filters.hour !== undefined || filters.outcome || filters.period)
 }
@@ -393,14 +393,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
   }, [sourcesReady, sources, services, keeperNames, filters, target, preferences, moreReceipts])
   const later = useDeferredValue(filters)
+  const messagesOnly = filters.messagesOnly === true
   const visibility = preferences?.view.webhooks
   const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
     [later, timeBasis, visibility, hidePatches, hideRawTools])
   const scopes = useMemo(() => {
-    const index = scopeIndex(rows)
+    const index = scopeIndex(messagesOnly ? rows.filter(isChannelReceipt) : rows)
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
     return index
-  }, [rows, entry])
+  }, [rows, entry, messagesOnly])
   const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later, accounts?.personal), [rows, later, accounts?.personal])
   // Run the same filters over the hidden rows. Whatever selects them (the patch
   // flow, the Patchbay service, a patch scope or a patch-only outcome), a match
@@ -630,6 +631,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     for (const id of channels) if (!services.has(id)) optionIds.push(id)
   }
   const choices = optionIds.filter(id => {
+    if (panel === 'services' && messagesOnly && !isChannel(id) && !filters.services?.includes(id)) return false
     const label = panel === 'services'
       ? serviceLabel(id) + (isChannel(id) ? ' ' + providerAliases[id] : '')
       : accounts?.personal.get(id) ?? ''
@@ -650,10 +652,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     return { key, label, channel, account: choice ? account : undefined, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
   const recovery = changeRecovery(changes, filters)
-  const messagesOnly = filters.flow === 'messages'
-  const incoming = messagesOnly && later.flow === 'messages' && results.length
-    ? results.filter(row => row.flow === 'in').length : null
-  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out' || messagesOnly)
+  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || receiptOutcomes.has(filters.outcome))
   const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
@@ -802,10 +801,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         </div>
         <div className="ct-display">
           <div className="ct-flows ap-scroll-shadow-x" role="group" aria-label="활동 유형">
-            <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
-              전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
+            <button type="button" aria-label=${messagesOnly ? '전체 대화' : '전체 활동'} aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
+              ${messagesOnly ? '전체 대화' : '전체'} <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => linked ? id === 'in' || id === 'out'
+            ${choicesByFlow.filter(({ id }) => linked || messagesOnly ? id === 'in' || id === 'out'
               : !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 title=${id === 'patch' ? '케이블별 마지막 신호, 대기 및 미전달 상태입니다. 개별 통과는 기록에서 확인하세요.' : undefined}
@@ -886,7 +885,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).filter(([id]) => linked ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => linked || messagesOnly ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
@@ -999,11 +998,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences && !directWebhook && !linked && (messagesOnly || canMatchChannels) && html`
           <button type="button" className="ct-messages" aria-pressed=${messagesOnly}
             title="메신저에서 주고받은 기록과 채널 관찰만 표시합니다."
-            onClick=${() => patch({ flow: messagesOnly ? undefined : 'messages' })}>
+            onClick=${() => patch({ messagesOnly: messagesOnly ? undefined : true })}>
             <${MessagesSquare} size=${15} aria-hidden="true" />대화만
             ${messagesOnly && html`<${X} size=${14} aria-hidden="true" />`}
           </button>
-          ${incoming !== null && html`<span>수신 ${incoming.toLocaleString()}건 · 발신 ${(results.length - incoming).toLocaleString()}건</span>`}`}
+          ${messagesOnly && focused && later.messagesOnly && results.length > 0 && html`
+            <span className="ct-message-counts">${later.flow ? flows[later.flow] + ' ' + results.length.toLocaleString() + '건'
+              : '수신 ' + directions.in.toLocaleString() + '건 · 발신 ' + directions.out.toLocaleString() + '건'}</span>`}`}
         ${preferences && !directWebhook && !linked && !messagesOnly && html`
           <div className="ct-webhook-filter">
           <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.webhooks !== 'all'}
@@ -1070,7 +1071,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">원문 전용 숨김${hiddenRawTools.length > 0 ? ` · ${hiddenRawTools.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
-        ${decisions && !linked && (!filters.flow || filters.flow === 'decision') && html`
+        ${decisions && !linked && !messagesOnly && (!filters.flow || filters.flow === 'decision') && html`
           <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters} sources=${sources}
             onHistory=${() => {
               decisions.setIncludeEarlier(!decisions.includeEarlier)

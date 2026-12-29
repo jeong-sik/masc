@@ -310,9 +310,8 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
 }
 
 export interface TimelineFilters {
-  // Messages span both directions. They are a filter, never a second count
-  // for a receipt in the activity totals.
-  readonly flow?: Flow | 'messages'
+  readonly flow?: Flow
+  readonly messagesOnly?: true
   readonly keepers?: readonly string[]
   readonly services?: readonly string[]
   readonly query?: string
@@ -336,6 +335,10 @@ export function newestFirst(a: TimelineRow, b: TimelineRow) {
   return timestamp(b) - timestamp(a)
 }
 
+export function isChannelReceipt(row: TimelineRow): boolean {
+  return (row.flow === 'in' || row.flow === 'out') && isChannel(row.receipt.service)
+}
+
 // Count all the service choices for the selected Keeper, dates and status.
 // The service and operation narrow the results without hiding alternatives.
 export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filters: TimelineFilters, aliases?: ReadonlyMap<string, string>) {
@@ -355,12 +358,13 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   let total = 0
   let hiddenPatches = 0
   for (const row of rows) {
+    // Constrain the source before computing facets. Both direction buttons
+    // must count and select messages, even for services which also have tools.
+    if (filters.messagesOnly && !isChannelReceipt(row)) continue
     const provider = row.connection.providerId
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)
-    const matchesFlow = filters.flow === 'messages'
-      ? (row.flow === 'in' || row.flow === 'out') && isChannel(row.receipt.service)
-      : !filters.flow || row.flow === filters.flow
+    const matchesFlow = !filters.flow || row.flow === filters.flow
     if (operationId !== null && singleService === provider && matchesFlow
       && (row.flow !== 'decision' || row.operationLabel || !tools.has(operationId))) {
       tools.set(operationId, row.flow === 'decision' ? row.operationLabel ?? row.operation : row.operation)

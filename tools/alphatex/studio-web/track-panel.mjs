@@ -28,6 +28,7 @@ export function trackPanel(ui, { list, repaint }) {
   }
   function size(height) {
     requested = height
+    area.classList.toggle('has-track-height', height !== undefined)
     // Let CSS cap the list before resize notifications. Changing its height
     // in the observer would resize the very box being reported.
     if (height === undefined) tracks.style.removeProperty('max-height')

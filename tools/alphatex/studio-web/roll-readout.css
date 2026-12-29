@@ -1,3 +1,17 @@
+.music-studio .ms-roll .ms-key-zoom {
+  position:absolute;top:0;left:0;width:60px;min-height:24px;height:24px;
+  padding:0 3px;font-size:11px;line-height:1
+}
+.ms-editor .ms-roll.is-enlarged {flex-basis:21rem}
+/* Let the default track list give the inspector room before the whole
+   workspace scrolls. An explicit height from the divider takes priority. */
+@container (min-width: 781px) {
+  .ms-document:not(.is-scoring,.has-track-height) .ms-arrangement:has([data-el=trackSize]:not([hidden])) {
+    /* Keep the ruler, one track, the divider and its lower border. */
+    min-height:calc(32px + 35px + 10px + 1px);
+    flex-shrink:1;grid-template-rows:max-content minmax(35px,auto) max-content
+  }
+}
 .ms-roll[hidden] + .ms-roll-readout {display:none}
 .ms-roll-readout {
   flex:none;container-type:inline-size;contain:layout paint;

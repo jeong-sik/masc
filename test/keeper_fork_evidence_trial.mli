@@ -33,8 +33,10 @@ val run :
 (** [deadline_s] bounds the time available to admit and run requests per arm.
     After all arms finish, [blind] receives complete candidates ordered by their
     opaque IDs. Then [record] receives one observation per arm, including
-    incomplete arms. Each observation has a private arm ID, wall-clock input
-    time and the requests whose workers started, even if they never delivered.
+    incomplete arms. Each observation has a private arm ID, wall-clock input,
+    finish and batch release times, a monotonic duration and the requests
+    whose workers started, even if they never delivered. Peak active workers
+    count overlapping preparations. Interrupted stages leave the peak unknown.
     The content digest covers the corresponding blind JSON object, excluding
     the trailing newline. Use unrelated random IDs. A failed output write leaves a
     partial group that callers can detect by its missing observation rows. *)

@@ -87,11 +87,12 @@ let compared_batches () =
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 
-let audit_orders ~case ~run_trial ~records ~blind =
+let audit_orders ~case ~expected_text ~requests_per_trial ~run_trial ~records ~blind =
   let module J = Yojson.Safe.Util in
   let field json name = J.member name json in
   let string json name = field json name |> J.to_string in
   let int json name = field json name |> J.to_int in
+  let time json name = field json name |> J.to_float in
   let elements json name = field json name |> J.to_list in
   let change json key value = `Assoc ((key,value) :: List.remove_assoc key (J.to_assoc json)) in
   let observations = ref records and candidates = ref blind and next = ref 0 in
@@ -103,6 +104,8 @@ let audit_orders ~case ~run_trial ~records ~blind =
   done;
   let observations = !observations in
   let reviews = List.map (fun candidate ->
+    Alcotest.(check string) "every reviewer receives the ordered final result"
+      expected_text (string candidate "text");
     let id = string candidate "candidate_id" in
     let row = List.find (fun row -> string row "arm_id" = id) observations in
     let at = J.to_float (field row "input_ready_at") +. 60. in
@@ -131,6 +134,9 @@ let audit_orders ~case ~run_trial ~records ~blind =
       (elements report "modes") in
   let count = Alcotest.(check int) in
   count "all six orders have complete receipts" 6 (int full "complete_triples");
+  count "each trial accounts for every worker"
+    (requests_per_trial * Array.length comparison_orders)
+    (List.fold_left (fun n row -> n + int row "started") 0 (elements full "arms"));
   count "each approved batch counted once" 5 (int (single full) "accepted");
   count "rejected batch retained" 1 (int (single full) "rejected");
   count "cache, retry, review and rejected batch included" 78 (int (single full) "known_tokens");
@@ -138,12 +144,45 @@ let audit_orders ~case ~run_trial ~records ~blind =
     (J.to_float (field (single full) "ms_per_accepted"));
   Alcotest.(check (float 0.001)) "tokens per approval" 15.6
     (J.to_float (field (single full) "tokens_per_accepted"));
+  (* Delay only the final blind release and its reviewers. No worker,
+     queue receipt, answer, decision or billed attempt has changed. *)
+  let last row = int row "trial" = Array.length comparison_orders in
+  let delay row key = change row key (`Float (time row key +. 15.)) in
+  let held = List.map (fun row ->
+    if last row then delay row "batch_released_at" else row) observations in
+  let delayed_reviews = List.map (fun review ->
+    let id = string review "candidate_id" in
+    if List.exists (fun row -> last row && string row "arm_id" = id) observations
+    then delay review "decided_at" else review) reviews in
+  let delayed = require (evaluate ~observations:held ~reviews:delayed_reviews ~usage) in
+  let near = Alcotest.(check (float 0.001)) in
+  let delta key = time (single delayed) key -. time (single full) key in
+  near "one 15 s hold across five approvals" 3000. (delta "ms_per_accepted");
+  near "only the wait absorbs that hold" 3000. (delta "batch_wait_ms_per_accepted");
+  near "post-release latency is unchanged" 0. (delta "release_to_decision_ms_per_accepted");
+  near "run and review exclude the hold" 0. (delta "ms_excluding_batch_wait_per_accepted");
+  let arm report id = List.find (fun row -> string row "arm_id" = id) (elements report "arms") in
+  List.iter (fun original ->
+    let row = arm full (string original "arm_id") in
+    near "decision wall time partitions at finish and release" (time row "decision_ms")
+      (time row "run_wall_ms" +. time row "batch_wait_ms" +. time row "release_to_decision_ms");
+    near "last parent receipt survives scoring" (time original "last_parent_intake_ms")
+      (time row "last_parent_intake_ms");
+    if string original "mode" = "serial-forks" then
+      count "serial work never overlaps" 1 (int row "peak_active")) observations;
+  let rates_absent mode =
+    List.iter (fun key -> if field mode key <> `Null then Alcotest.fail key)
+      ["ms_per_accepted"; "tokens_per_accepted"; "run_wall_ms_per_accepted";
+       "batch_wait_ms_per_accepted"; "release_to_decision_ms_per_accepted";
+       "ms_excluding_batch_wait_per_accepted"] in
+  let rejected = List.map (fun r -> change r "decision" (`String "rejected")) reviews in
+  let none = require (evaluate ~observations ~reviews:rejected ~usage) in
+  count "completed reviews can reject every answer" 6 (int (single none) "rejected");
+  List.iter rates_absent (elements none "modes");
   let withheld label evidence =
     let report = require evidence in
     count label 5 (int report "complete_triples");
-    List.iter (fun mode ->
-      if field mode "ms_per_accepted" <> `Null || field mode "tokens_per_accepted" <> `Null
-      then Alcotest.fail "a partial trial produced a comparison") (elements report "modes") in
+    List.iter rates_absent (elements report "modes") in
   withheld "a missing worker receipt" (evaluate ~observations ~reviews ~usage:(List.tl usage));
   withheld "undeclared cost of an outstanding attempt"
     (evaluate ~observations ~reviews ~usage:(change (List.hd usage) "attempt_count" (`Int 3)
@@ -151,9 +190,29 @@ let audit_orders ~case ~run_trial ~records ~blind =
   let reject label result =
     match result with Error _ -> () | Ok _ -> Alcotest.fail label in
   let first_arm = List.hd records in
-  let finished = J.to_float (field first_arm "input_ready_at")
-                 +. J.to_float (field first_arm "run_elapsed_ms") /. 1000. in
+  let finished = time first_arm "run_finished_at" in
   let released = J.to_float (field first_arm "batch_released_at") in
+  let wrong_first key value =
+    let observations = List.map (fun row ->
+      if string row "arm_id" = string first_arm "arm_id" then change row key value
+      else row) observations in
+    evaluate ~observations ~reviews ~usage in
+  reject "finish after blind release" (wrong_first "run_finished_at" (`Float (released +. 1.)));
+  reject "first run overlaps the second" (wrong_first "run_finished_at" (`Float released));
+  reject "last receipt disappeared" (wrong_first "last_parent_intake_ms" `Null);
+  reject "intake time contradicts its receipt"
+    (wrong_first "last_parent_intake_ms" (`Float (time first_arm "last_parent_intake_ms" +. 1.)));
+  reject "one worker cannot be concurrent with itself" (wrong_first "peak_active" (`Int 2));
+  let premature_stage row =
+    let adjust start =
+      if field start "stage_id" = `String "handoff"
+      then change start "worker_start_ms" (`Float 0.)
+      else start in
+    change row "worker_starts" (`List (List.map adjust (elements row "worker_starts"))) in
+  let early = List.map premature_stage observations in
+  if List.exists (fun row -> List.exists (fun e -> field e "stage_id" = `String "handoff")
+                  (elements row "worker_starts")) observations then
+    reject "handoff before correction arrived" (evaluate ~observations:early ~reviews ~usage);
   let premature = List.map (fun review ->
     if string review "candidate_id" = string first_arm "arm_id"
     then change review "decided_at" (`Float ((finished +. released) /. 2.))
@@ -180,7 +239,7 @@ let audit_orders ~case ~run_trial ~records ~blind =
   count "the remaining five orders stay in the denominator" 5 (int (single partial) "missing")
 ;;
 
-type fixture_mode = Healthy | Refusal | Harness_failure | Request_timeout
+type fixture_mode = Separate_sources | Corrected_handoff | Refusal | Harness_failure | Request_timeout
 
 let evidence_case mode =
   Eio_main.run @@ fun env ->
@@ -190,13 +249,20 @@ let evidence_case mode =
     | None -> Fs_compat.clear_fs ()
     | Some fs -> Fs_compat.set_fs fs) @@ fun () ->
   let fail_branch = mode = Refusal in
-  let case = Yojson.Safe.from_string {|
-    {"case_id":"revision","goal":"Report the corrected count.","stages":[
-      {"id":"draft","instruction":"Extract the recorded count.","sources":[
-        {"id":"one","text":"count 10"},{"id":"two","text":"count 4"}]},
-      {"id":"correct","instruction":"Apply the correction to the combined count.","sources":[
-        {"id":"audit","text":"The second count should be 3."}]}
-    ]}|} |> Keeper_fork_evidence_trial.of_json |> require in
+  let stage id instruction sources =
+    let source (name, text) = `Assoc ["id", `String name; "text", `String text] in
+    `Assoc ["id", `String id; "instruction", `String instruction;
+            "sources", `List (List.map source sources)] in
+  let extract = stage "draft" "Extract the count." ["one","count 10"; "two","count 4"] in
+  let case_id, goal, expected_text, stages = match mode with
+    | Separate_sources -> "sources", "Give the counts in order.", "10\n\n4", [extract]
+    | Corrected_handoff | Refusal | Harness_failure | Request_timeout ->
+      let audit = stage "correct" "Apply the correction."
+          ["audit","The second count should be 3."] in
+      let publish = stage "handoff" "Report the reviewed count." ["target","in pairs"] in
+      "revision", "Report the corrected count.", "13 pairs", [extract; audit; publish] in
+  let case = `Assoc ["case_id", `String case_id; "goal", `String goal; "stages", `List stages]
+      |> Keeper_fork_evidence_trial.of_json |> require in
   let module J = Yojson.Safe.Util in
   let field json name = J.member name json in
   let string json name = field json name |> J.to_string in
@@ -210,12 +276,17 @@ let evidence_case mode =
     let context = Yojson.Safe.from_string row.input.context in
     let draft text = Ok F.{text;runtime="lab.fixture";input_tokens=Some 4;output_tokens=Some 2} in
     match field context "stages" with
-    | `List [first; last] ->
+    | `List [first] ->
+      sample "the single request sees both independent inputs" ["count 10"; "count 4"]
+        (text_list first "sources");
+      draft "10\n\n4"
+    | `List [first; audit; last] ->
       sample "single request sees both first-stage sources" ["count 10"; "count 4"]
         (text_list first "sources");
       sample "single request sees the correction" ["The second count should be 3."]
-        (text_list last "sources");
-      draft "13"
+        (text_list audit "sources");
+      sample "single request sees the unit" ["in pairs"] (text_list last "sources");
+      draft "13 pairs"
     | `Null ->
       let source = field context "source" in
       let previous = text_list context "previous_answers" in
@@ -234,6 +305,10 @@ let evidence_case mode =
          text "frozen correction" "The second count should be 3." (string source "text");
          sample "correction receives earlier answers in source order" ["10"; "4"] previous;
          draft "13"
+       | "target" ->
+         sample "handoff sees the corrected count alone" ["13"] previous;
+         text "handoff receives the unit" "in pairs" (string source "text");
+         draft "13 pairs"
        | _ -> Alcotest.fail "unexpected source")
     | _ -> Alcotest.fail "single request changed the stage layout" in
   let waves = ref 0 in
@@ -267,7 +342,7 @@ let evidence_case mode =
     records := row :: !records in
   let deadline_s = match mode with
     | Request_timeout -> Some 1.5
-    | Healthy | Refusal | Harness_failure -> None in
+    | Separate_sources | Corrected_handoff | Refusal | Harness_failure -> None in
   let run_trial ~trial ~new_candidate_id ~record ~blind =
     Keeper_fork_evidence_trial.run ?deadline_s env ~case ~trial ~new_candidate_id ~worker
       ~run_id:"batch" ~runtime:"lab.fixture" ~max_output_tokens:64 ~record ~blind in
@@ -276,11 +351,13 @@ let evidence_case mode =
   let deliveries = List.concat_map (fun row -> elements row "deliveries") records in
   let receipts = List.map (fun row -> string row "parent_queue_receipt") deliveries in
   let count, statuses, candidate_ids = match mode with
-    | Healthy -> 7, List.init 3 (fun _ -> "awaiting-blind-score"), ["opaque-a"; "opaque-b"; "opaque-z"]
+    | Separate_sources | Corrected_handoff ->
+      (if mode = Separate_sources then 5 else 9),
+      List.init 3 (fun _ -> "awaiting-blind-score"), ["opaque-a"; "opaque-b"; "opaque-z"]
     | Refusal -> 5, ["awaiting-blind-score"; "failed"; "failed"], ["opaque-z"]
-    | Harness_failure -> 6, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
+    | Harness_failure -> 7, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
       ["opaque-a"; "opaque-z"]
-    | Request_timeout -> 5, ["awaiting-blind-score"; "timed-out"; "awaiting-blind-score"],
+    | Request_timeout -> 6, ["awaiting-blind-score"; "timed-out"; "awaiting-blind-score"],
       ["opaque-a"; "opaque-z"] in
   Alcotest.(check int) "every finished request reached the parent queue" count (List.length receipts);
   Alcotest.(check int) "different requests have different receipts" count
@@ -304,12 +381,13 @@ let evidence_case mode =
     sample "protected cleanup failure preserves earlier wave receipts" ["one"; "two"]
       (List.map (fun row -> string row "call_id") (elements failed "deliveries")));
   List.iter (fun row ->
-    text "the final answer alone is available for review" "13" (string row "text");
+    text "the final answer alone is available for review" expected_text (string row "text");
     sample "blind review exposes only case, candidate and content"
       ["candidate_id"; "case_id"; "text"]
       (J.keys row |> List.sort String.compare)) blind;
   match mode with
-  | Healthy -> audit_orders ~case ~run_trial ~records ~blind
+  | Separate_sources | Corrected_handoff ->
+    audit_orders ~case ~expected_text ~requests_per_trial:count ~run_trial ~records ~blind
   | Refusal | Harness_failure | Request_timeout ->
     let summary = require (Keeper_fork_evidence_score.evaluate ~case ~observations:records
                               ~reviews:[] ~usage:[]) in
@@ -319,6 +397,13 @@ let evidence_case mode =
       (J.to_int (field serial "failed"));
     Alcotest.(check int) "missing orders stay distinct" 5 (J.to_int (field serial "missing"));
     let failed = List.find (fun row -> string row "mode" = "serial-forks") records in
+    let detail = List.find (fun row -> field row "arm_id" = field failed "arm_id")
+        (elements summary "arms") in
+    if field detail "decision_excluding_batch_wait_ms" <> `Null
+       || field detail "release_to_decision_ms" <> `Null
+    then Alcotest.fail "failed run has no decision";
+    if (mode = Harness_failure || mode = Request_timeout) && field detail "peak_active" <> `Null
+    then Alcotest.fail "an interrupted stage cannot report a complete peak";
     let prior = List.find (fun d -> string d "status" = "answered") (elements failed "deliveries") in
     let usage = [`Assoc ["request_id", field prior "request_id"; "receipt_ref", `String "ledger";
                          "attempt_count", `Int 0; "attempts", `List []]] in
@@ -331,7 +416,10 @@ let () =
   Alcotest.run "fork metrics" ["outcomes",[
     Alcotest.test_case "durable settlement and answer quality" `Quick mixed;
     Alcotest.test_case "matched modes grade all joined evidence" `Quick compared_batches;
-    Alcotest.test_case "correction sees committed prior answers" `Quick (fun () -> evidence_case Healthy);
+    Alcotest.test_case "compare two independent sources through review" `Quick
+      (fun () -> evidence_case Separate_sources);
+    Alcotest.test_case "compare a correction and the final handoff through review" `Quick
+      (fun () -> evidence_case Corrected_handoff);
     Alcotest.test_case "failed branch cannot advance or enter blind scoring" `Quick (fun () -> evidence_case Refusal);
     Alcotest.test_case "harness failure preserves other arms and their candidates" `Quick
       (fun () -> evidence_case Harness_failure);

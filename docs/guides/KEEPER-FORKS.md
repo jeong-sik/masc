@@ -426,17 +426,50 @@ the batch, the provider trace may be the only record of those attempts.
 Scoring is offline. An empty input file contributes no observations of its
 kind. The report keeps all 18 planned positions, distinguishes missing runs,
 ungraded answers, rejections and execution failures, and shows known token
-subtotals. Contradictory or duplicate receipts fail the join. The decision
-clock starts at each configuration's input preparation and includes time
-waiting for the blind batch and reviewer. The separate parent intake time
-ends at queue admission. Only six complete triples permit rates. Sum the
-cost of accepted and rejected work, including review, and divide by accepted
-results for each mode. No approvals means no rate. An execution failure
-cannot receive a blind verdict, so even one such failure withholds the
-rates for this run. Keep every report, including failed and partial runs.
-Do not combine positions across runs or select the first success-only run.
-Compare failure and rejection counts before considering a change to the
-production workflow.
+subtotals. Contradictory or duplicate receipts fail the join.
+
+#### Read a paired result
+
+Group `arms` by trial within one case and run. Compare serial and independent
+forks to study concurrency. Use the single request to see the cost of dividing
+the work. The runner tries every order once. This balances positions for one
+case. Six repetitions still represent one task.
+
+The runner releases the answers together after the last configuration has
+finished. The first answer waits while the other two run. Read the following
+intervals together to see where a difference comes from.
+
+| Field on each observed arm | Interval or observation |
+| --- | --- |
+| `run_wall_ms` | Input preparation to the end of this run, including workspace cleanup. |
+| `batch_wait_ms` | End of the run to publication of the blind batch, including writing the answers. |
+| `release_to_decision_ms` | Batch publication to the independent verdict, including any reviewer queue. |
+| `decision_ms` | Input preparation to verdict. This is the sum of the three wall-clock intervals. |
+| `decision_excluding_batch_wait_ms` | Run plus time from publication to verdict. Use this to check sensitivity to the shared release. |
+| `run_elapsed_ms` | Monotonic duration of this run, measured independently of the wall clock. |
+| `last_parent_intake_ms` | Monotonic time to the latest recorded queue entry. Null until an entry exists. An interrupted run may have delivered only part of its work. |
+| `peak_active` | Maximum overlapping worker preparations in any one stage. A peak of one is possible with independent forks. An interruption leaves this unknown. |
+
+Use the observations from the same runner version for all arms. The scorer
+requires `run_finished_at` and `peak_active`. Keep the original wall timestamps.
+The scorer rejects out-of-order runs, a stage that starts before all earlier
+answers arrive, and a last intake that disagrees with the deliveries.
+Worker overlap cannot establish simultaneous inference at the
+provider. Queue entry also leaves the parent's actual read unmeasured.
+
+For each mode, `ms_per_accepted` retains all wall time through the verdict.
+The three parts have separate `*_ms_per_accepted` fields.
+`ms_excluding_batch_wait_per_accepted` removes only the shared release wait.
+A difference between the two measures can reveal an order effect. Neither
+one predicts a live operator's queue.
+
+Only six complete triples permit rates. Sum the cost of accepted and rejected
+work, including review, and divide by accepted results for each mode. No
+approvals means no rate. An execution failure cannot receive a blind verdict,
+so even one such failure withholds the rates for this run. Keep every report,
+including failed and partial runs. Do not combine positions across runs or
+select the first success-only run. Check failure and rejection counts before
+comparing time and tokens. Repeat on held-out tasks before changing production.
 
 ### Exercise the station and parent queue together
 

@@ -12,4 +12,9 @@ val evaluate :
     reviewer, the decision receipt and its wall-clock time. Each usage row
     covers one started worker or review, including all provider attempts.
     Rates require all orders, complete independent decisions and complete
-    disjoint token counts. A configuration with no approvals has no rate. *)
+    disjoint token counts. A configuration with no approvals has no rate.
+    The report separates each run from the wait for blind release and the
+    time from release to a verdict. The original decision clock includes
+    both intervals. The clock excluding release wait is a diagnostic, not
+    a measurement of a live Keeper. Observations must respect the trial
+    order and identify the last recorded parent queue admission. *)

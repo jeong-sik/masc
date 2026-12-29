@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<d697df51a2dbdea48b1af99ffdf1103e>>
- * @relayHash 819c95a2f87d74bae60e4b2ad936729b
+ * @generated SignedSource<<1fa940a75b9509e0c1af4bfd3bbd60c2>>
+ * @relayHash 391e9a2ca0daa12cd3cb3e8191fccd3a
  * @lightSyntaxTransform
  */
 
@@ -8,21 +8,21 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e4a8608523b26eb00ac1da334b1a6ece86bf988bac4a5bda2445d9417a1f1ba6
+// @relayRequestID af34c5adbff3feac44e6a2dcc0661bc76ae83ee56eaafed097ba88d9bfa0f137
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataShellQuery$variables = Record<PropertyKey, never>;
 export type PulseDataShellQuery$data = {
   readonly dashboardShell: {
-    readonly counts: {
-      readonly configuredKeepers: number | null | undefined;
-    };
     readonly generatedAt: string;
-    readonly groups: ReadonlyArray<{
-      readonly group: string | null | undefined;
-      readonly keeperCount: number;
-      readonly keepers: ReadonlyArray<string>;
-    }> | null | undefined;
+    readonly keeperDirectory: {
+      readonly configuredKeepers: number;
+      readonly groups: ReadonlyArray<{
+        readonly group: string | null | undefined;
+        readonly keeperCount: number;
+        readonly keepers: ReadonlyArray<string>;
+      }>;
+    } | null | undefined;
     readonly scorecard24h: {
       readonly oldestUnansweredRejectionAt: string | null | undefined;
       readonly tasksAwaitingVerification: number | null | undefined;
@@ -91,24 +91,6 @@ var v0 = [
             "args": null,
             "kind": "ScalarField",
             "name": "version",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "DashboardShellCounts",
-        "kind": "LinkedField",
-        "name": "counts",
-        "plural": false,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "configuredKeepers",
             "storageKey": null
           }
         ],
@@ -251,30 +233,48 @@ var v0 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "DashboardShellGroup",
+        "concreteType": "DashboardShellKeeperDirectory",
         "kind": "LinkedField",
-        "name": "groups",
-        "plural": true,
+        "name": "keeperDirectory",
+        "plural": false,
         "selections": [
           {
             "alias": null,
             "args": null,
             "kind": "ScalarField",
-            "name": "group",
+            "name": "configuredKeepers",
             "storageKey": null
           },
           {
             "alias": null,
             "args": null,
-            "kind": "ScalarField",
-            "name": "keeperCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "keepers",
+            "concreteType": "DashboardShellGroup",
+            "kind": "LinkedField",
+            "name": "groups",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "group",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "keeperCount",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "keepers",
+                "storageKey": null
+              }
+            ],
             "storageKey": null
           }
         ],
@@ -302,16 +302,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "819c95a2f87d74bae60e4b2ad936729b",
-    "id": "e4a8608523b26eb00ac1da334b1a6ece86bf988bac4a5bda2445d9417a1f1ba6",
+    "cacheID": "391e9a2ca0daa12cd3cb3e8191fccd3a",
+    "id": "af34c5adbff3feac44e6a2dcc0661bc76ae83ee56eaafed097ba88d9bfa0f137",
     "metadata": {},
     "name": "PulseDataShellQuery",
     "operationKind": "query",
-    "text": "query PulseDataShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    counts {\n      configuredKeepers\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksAwaitingVerification\n      tasksInProgress\n      unansweredRejections\n      oldestUnansweredRejectionAt\n      turns24h\n      turns24hCoverage {\n        asOf\n        windowStart\n        targetKeepers\n        invalidDeclarations\n        observedKeepers\n        completeKeepers\n        latestKnownSince\n        observedTurns\n      }\n      verificationsPassed24h\n      verificationsRejected24h\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
+    "text": "query PulseDataShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksAwaitingVerification\n      tasksInProgress\n      unansweredRejections\n      oldestUnansweredRejectionAt\n      turns24h\n      turns24hCoverage {\n        asOf\n        windowStart\n        targetKeepers\n        invalidDeclarations\n        observedKeepers\n        completeKeepers\n        latestKnownSince\n        observedTurns\n      }\n      verificationsPassed24h\n      verificationsRejected24h\n    }\n    keeperDirectory {\n      configuredKeepers\n      groups {\n        group\n        keeperCount\n        keepers\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "aaf4d6c24a1f2d5a2c35577cb621d669";
+(node as any).hash = "76b897892ab8129eaea420935f72b84c";
 
 export default node;

@@ -353,13 +353,12 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
-          # Read the selector, Dune dependency helper and radio inputs from the
-          # same merge commit as the workflow and both test jobs.
+          # Read the selector and radio inputs from the same merge commit as
+          # the workflow and both test jobs.
           decider="$RUNNER_TEMP/pr-source-changes"
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
-          git -C "$work" show "$GITHUB_SHA:scripts/ci/dune_deps.py" > "$decider/dune_deps.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
           # A late lookup can expand the top's comparison. It cannot turn
           # this run into a skipped layer. Keep the direct diff until a
@@ -549,7 +548,7 @@ jobs:
       # serve the station and the receiver over HTTP skip, and those were the
       # only proof of the receiver's page follow (#60904). A skip reads as a
       # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
-      # test skips, except the one named in run-radio-tests.sh. It needs
+      # test skips, except the one named in run_radio_tests.py. It needs
       # ffmpeg, which the runner image does not carry. A failure fails `changes`, and
       # `type-check` is then skipped until a push fixes it. Every other job
       # waits for these tests, so what the radio's OCaml programs are built
@@ -598,10 +597,7 @@ jobs:
 
       - name: Run the radio add-on web tests
         if: steps.filter.outputs.radio_web == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/ci/run-radio-tests.sh web "$RUNNER_TEMP/radio-venv/bin/python"
+        run: '"$RUNNER_TEMP/radio-venv/bin/python" scripts/ci/run_radio_tests.py web'
 
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure
@@ -928,17 +924,7 @@ jobs:
       # does for the radio web tests in `changes`.
       - name: Run the radio add-on's tests with this commit's programs
         if: needs.changes.outputs.radio_programs == 'true' && (steps.compiled.outcome != 'success' || steps.compiled.outputs.radio_verified != 'true')
-        shell: bash
-        run: |
-          set -euo pipefail
-          opam exec -- dune build --root . bin/masc_radio_recording.exe bin/masc_addon_worker.exe \
-            lib/radio_store/test/radio_store_driver.exe
-          mkdir "$RUNNER_TEMP/radio-bin"
-          ln -s "$PWD/_build/default/bin/masc_radio_recording.exe" "$RUNNER_TEMP/radio-bin/masc-radio-recording"
-          ln -s "$PWD/_build/default/bin/masc_addon_worker.exe" "$RUNNER_TEMP/radio-bin/masc-addon-worker"
-          ln -s "$PWD/_build/default/lib/radio_store/test/radio_store_driver.exe" "$RUNNER_TEMP/radio-bin/radio-store-driver"
-          export PATH="$RUNNER_TEMP/radio-bin:$PATH"
-          bash scripts/ci/run-radio-tests.sh programs "$RUNNER_TEMP/radio-venv/bin/python"
+        run: opam exec -- "$RUNNER_TEMP/radio-venv/bin/python" scripts/ci/run_radio_tests.py programs
 
   rocq-proofs:
     needs: [changes]

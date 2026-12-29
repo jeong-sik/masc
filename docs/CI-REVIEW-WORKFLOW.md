@@ -32,16 +32,20 @@ cannot delay it.
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
 add-on's receiver, installer and CLI web tests. Every other job waits for
-them, so only the files they read select them. They compile nothing, and an
-OCaml change does not run them.
+them. They compile nothing, and an OCaml change does not run them.
 Register radio tests in [radio-pr.json](../scripts/ci/radio-pr.json).
 Use `web` for the tests run in `changes`, `programs` for tests that need
-the built executables and `inputs` for files those tests read.
+the built executables, `inputs` for files those tests read and `executables`
+for the programs they ask.
+`scripts/ci/run_radio_tests.py` runs a group. It builds `executables` for
+`programs`.
 The selector and both jobs use the manifest from the merge commit.
 A change to the manifest runs both radio groups. It does not by itself
 select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
-`radio_programs` selects the second group. It is true for every file of the
-radio and for the OCaml libraries its programs link.
+Only the radio's own files run its tests. `radio_programs` selects the second
+group for all of them, `lib/radio_*` and `bin/masc_radio_*` included. A change
+to another library that those programs link does not run it: the compiler still
+checks the radio against it, and the next radio pull request runs the tests.
 
 `type-check` runs `dune build @check` for changes to build inputs.
 Changes confined to the folders in `NOT_BUILD_INPUTS`
@@ -55,9 +59,9 @@ is.
 Changes confined to Python files directly under `scripts/review/` keep
 the Python and review suites and skip OCaml compilation. Both paths
 of a move count, including the old name of an embedded file.
-When `radio_programs` is true, the job also builds
-`masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
-A change to the radio's Python alone builds those three and skips the tree.
+When `radio_programs` is true, the job also builds the radio's `executables`
+and runs the tests that ask them.
+A change to the radio's Python alone builds those programs and skips the tree.
 A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main

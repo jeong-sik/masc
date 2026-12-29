@@ -40,10 +40,12 @@ jobs:
           # run side by side, the longest first. One after another they took
           # 85 s on 2026-12-29, 33 of them in the first. A log is printed whole
           # when its suite ends. All of them run, and xargs fails if one did.
+          # A suite that hangs is stopped with status 124, so its log is printed
+          # before the job's limit ends the run without one.
           suite() {
             local log status=0
             log=$(mktemp)
-            python3 "$@" >"$log" 2>&1 || status=$?
+            timeout 240 python3 "$@" >"$log" 2>&1 || status=$?
             {
               flock 9
               echo "::group::$* (exit $status)"

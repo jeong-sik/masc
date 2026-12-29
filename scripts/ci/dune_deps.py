@@ -2,23 +2,17 @@
 # pyright: strict
 """Parse Dune S-expressions and derive transitive local target inputs.
 
-Shared by `targeted_suites.py` (test suite discovery) and `pr_source_changes.py`
-(CI change classification for OCaml executables). Reads Dune stanzas from either
-a repository checkout on disk or a Git commit tree (including `--filter=blob:none`
-promisor clones, bulk-prefetching missing `dune` blobs instead of lazy-fetching
-one per file).
+`targeted_suites.py` finds the test suites with it. `test_radio_source_paths.py`
+compares what the radio's deciders link with the list in `radio-source-id.sh`.
 """
 
 from __future__ import annotations
 
 import os
 import pathlib
-import posixpath
 import re
-import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from io import BytesIO
 from typing import TypeAlias
 
 Sexp: TypeAlias = "str | list[Sexp]"
@@ -37,9 +31,6 @@ _SKIP_DIR_NAMES = frozenset(
     }
 )
 _VAR_RE = re.compile(r"%\{")
-_SHA = re.compile(r"[0-9a-f]{40}")
-_REGULAR_MODES = (b"100644", b"100755")
-_FETCH_CHUNK = 250
 
 DUNE_LIBRARY_ROOTS: tuple[str, ...] = ("bin", "lib", "packages")
 
@@ -429,266 +420,6 @@ def program_inputs_from_repo(
             forms_by_dir[rel_dir] = forms
             if included:
                 included_by_dir[rel_dir] = included
-
-    return compute_program_inputs(
-        forms_by_dir, resolved_targets, included_files_by_dir=included_by_dir
-    )
-
-
-def _git_bytes(git_dir: str, *args: str) -> bytes:
-    done = subprocess.run(
-        ["git", "--literal-pathspecs", "-C", git_dir, *args],
-        check=True,
-        stdout=subprocess.PIPE,
-    )
-    return done.stdout
-
-
-def _promisor_remote(git_dir: str) -> str | None:
-    done = subprocess.run(
-        ["git", "-C", git_dir, "config", "-z", "--get-regexp", r"^remote\..*\.promisor$"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if done.returncode == 1:
-        return None
-    if done.returncode != 0:
-        raise RuntimeError(
-            f"git config --get-regexp failed with status {done.returncode}: "
-            f"{done.stderr.decode('utf-8', errors='replace').strip()}"
-        )
-    remotes: list[str] = []
-    for item in done.stdout.split(b"\0"):
-        if not item:
-            continue
-        key_bytes, sep, val_bytes = item.partition(b"\n")
-        if not sep:
-            continue
-        val = val_bytes.decode("utf-8", errors="replace").strip().lower()
-        if val not in ("true", "1", "yes", "on"):
-            continue
-        key = key_bytes.decode("utf-8", errors="replace")
-        if key.startswith("remote.") and key.endswith(".promisor"):
-            remote_name = key[len("remote.") : -len(".promisor")]
-            if remote_name:
-                remotes.append(remote_name)
-    if not remotes:
-        return None
-    return "origin" if "origin" in remotes else remotes[0]
-
-
-def _missing_blobs(git_dir: str, unique_shas: Sequence[str]) -> list[str]:
-    if not unique_shas:
-        return []
-    env = dict(os.environ)
-    env["GIT_NO_LAZY_FETCH"] = "1"
-    payload = "".join(f"{sha}\n" for sha in unique_shas).encode("ascii")
-    done = subprocess.run(
-        ["git", "-C", git_dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
-        input=payload,
-        stdout=subprocess.PIPE,
-        env=env,
-        check=True,
-    )
-    lines = done.stdout.splitlines()
-    if len(lines) != len(unique_shas):
-        raise RuntimeError(
-            f"unexpected line count from git cat-file --batch-check: "
-            f"expected {len(unique_shas)}, got {len(lines)}"
-        )
-    missing: list[str] = []
-    for expected_sha, line in zip(unique_shas, lines):
-        parts = line.split(b" ")
-        if len(parts) != 2 or parts[0] != expected_sha.encode("ascii"):
-            raise RuntimeError(
-                f"unexpected git cat-file --batch-check line for {expected_sha}: {line!r}"
-            )
-        if parts[1] == b"missing":
-            missing.append(expected_sha)
-    return missing
-
-
-def _prefetch_missing_blobs(git_dir: str, shas: Sequence[str]) -> None:
-    unique_shas = list(dict.fromkeys(shas))
-    if not unique_shas:
-        return
-    remote = _promisor_remote(git_dir)
-    if remote is None:
-        return
-    missing = _missing_blobs(git_dir, unique_shas)
-    if not missing:
-        return
-    for start in range(0, len(missing), _FETCH_CHUNK):
-        chunk = missing[start : start + _FETCH_CHUNK]
-        payload = "".join(f"{sha}\n" for sha in chunk).encode("ascii")
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                git_dir,
-                "-c",
-                "fetch.negotiationAlgorithm=noop",
-                "fetch",
-                "-q",
-                remote,
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--recurse-submodules=no",
-                "--filter=blob:none",
-                "--stdin",
-            ],
-            input=payload,
-            check=True,
-        )
-
-
-def _read_git_blobs(git_dir: str, shas: Sequence[str]) -> dict[str, str]:
-    unique_shas = list(dict.fromkeys(shas))
-    if not unique_shas:
-        return {}
-    _prefetch_missing_blobs(git_dir, unique_shas)
-    # cat-file can fill stdout before it reads the last request. Let run()
-    # drain replies while it sends the IDs. Only Dune declarations are read.
-    batch = subprocess.run(
-        ["git", "-C", git_dir, "cat-file", "--batch"],
-        input="".join(f"{sha}\n" for sha in unique_shas).encode("ascii"),
-        stdout=subprocess.PIPE,
-        check=True,
-    )
-    stream = BytesIO(batch.stdout)
-    texts: dict[str, str] = {}
-    for sha in unique_shas:
-        header = stream.readline()
-        parts = header.removesuffix(b"\n").split(b" ")
-        if not header.endswith(b"\n") or len(parts) != 3 or parts[:2] != [sha.encode("ascii"), b"blob"]:
-            raise RuntimeError(f"unexpected git cat-file header for {sha}: {header!r}")
-        size = int(parts[2])
-        if size < 0:
-            raise RuntimeError(f"negative git blob size for {sha}: {size}")
-        body = stream.read(size)
-        if len(body) != size or stream.read(1) != b"\n":
-            raise RuntimeError(f"incomplete git blob for {sha}")
-        texts[sha] = body.decode("utf-8")
-    if stream.read(1):
-        raise RuntimeError("unexpected trailing bytes from git cat-file --batch")
-    return texts
-
-
-def _git_tree_regular_blobs(
-    git_dir: str, commit: str, paths: Sequence[str]
-) -> dict[str, str]:
-    raw = _git_bytes(git_dir, "ls-tree", "-r", "-z", commit, "--", *paths)
-    if not raw:
-        return {}
-    entries = raw.split(b"\0")
-    if entries[-1] != b"":
-        raise RuntimeError("unexpected non-NUL-terminated git ls-tree output")
-    entries.pop()
-    blobs: dict[str, str] = {}
-    for entry in entries:
-        header, sep, path_bytes = entry.partition(b"\t")
-        if not sep:
-            raise RuntimeError(f"unexpected git ls-tree entry: {entry!r}")
-        parts = header.split(b" ")
-        if len(parts) != 3:
-            raise RuntimeError(f"unexpected git ls-tree header: {header!r}")
-        mode, obj_type, sha_bytes = parts
-        if mode not in _REGULAR_MODES or obj_type != b"blob":
-            continue
-        sha = sha_bytes.decode("ascii")
-        if _SHA.fullmatch(sha) is None:
-            raise RuntimeError(f"unexpected blob sha in ls-tree: {sha!r}")
-        rel_path = os.fsdecode(path_bytes)
-        if any(_skip_dir(part) for part in rel_path.split("/")[:-1]):
-            continue
-        blobs[rel_path] = sha
-    return blobs
-
-
-def program_inputs_from_git(
-    git_dir: str,
-    commit: str,
-    targets: Sequence[ExecutableTarget | str],
-) -> ProgramInputs:
-    """Compute transitive Dune inputs for `targets` from a Git commit tree.
-
-    When the commit holds neither `dune-project` nor any `dune` file under the
-    library roots (e.g. a minimal non-Dune test fixture repository), returns an
-    empty `ProgramInputs`. Otherwise fails closed if any target is missing or
-    any `dune` file cannot be parsed.
-    """
-    resolved_targets = _normalize_targets(targets)
-    roots = _search_roots(resolved_targets)
-    query_paths: list[str] = ["dune-project", *roots]
-    if any(t.directory == "." for t in resolved_targets):
-        query_paths.append("dune")
-    regular_blobs = _git_tree_regular_blobs(git_dir, commit, tuple(dict.fromkeys(query_paths)))
-
-    has_dune_project = "dune-project" in regular_blobs
-    dune_paths = sorted(
-        path for path in regular_blobs if path == "dune" or path.endswith("/dune")
-    )
-    if not has_dune_project and not dune_paths:
-        return ProgramInputs(directories=(), files=(), module_prefixes=())
-
-    parsed_cache: dict[str, list[list[Sexp]]] = {}
-
-    def ensure_parsed(paths_to_load: Sequence[str]) -> None:
-        needed_paths = [p for p in dict.fromkeys(paths_to_load) if p not in parsed_cache]
-        if not needed_paths:
-            return
-        shas = [regular_blobs[p] for p in needed_paths]
-        texts = _read_git_blobs(git_dir, shas)
-        for path in needed_paths:
-            parsed_cache[path] = parse_forms(texts[regular_blobs[path]])
-
-    ensure_parsed(dune_paths)
-
-    forms_by_dir: dict[str, list[list[Sexp]]] = {}
-    included_by_dir: dict[str, tuple[str, ...]] = {}
-
-    def expand_includes(rel_path: str, ancestors: tuple[str, ...], out_forms: list[list[Sexp]], out_inc: list[str], *, is_root: bool) -> None:
-        if rel_path in ancestors:
-            raise StanzaError("include cycle: " + " -> ".join((*ancestors, rel_path)))
-        if rel_path not in regular_blobs:
-            raise StanzaError(f"cannot read {rel_path} in {commit}")
-        ensure_parsed((rel_path,))
-        if not is_root:
-            out_inc.append(rel_path)
-        forms = parsed_cache[rel_path]
-        out_forms.extend(forms)
-        include_targets: list[str] = []
-        parent_dir = posixpath.dirname(rel_path)
-        for form in forms:
-            if form[0] != "include":
-                continue
-            target = form[1] if len(form) == 2 else None
-            if not isinstance(target, str) or _VAR_RE.search(target):
-                raise StanzaError(f"unsupported include in {rel_path}: {form}")
-            joined = posixpath.normpath(posixpath.join(parent_dir, target)) if parent_dir else posixpath.normpath(target)
-            if joined == ".." or joined.startswith("../") or joined.startswith("/"):
-                raise StanzaError(f"include escapes repository root in {rel_path}: {target!r}")
-            include_targets.append(joined)
-        if include_targets:
-            missing_in_tree = [p for p in include_targets if p not in regular_blobs]
-            if missing_in_tree:
-                extra = _git_tree_regular_blobs(git_dir, commit, missing_in_tree)
-                regular_blobs.update(extra)
-                still_missing = [p for p in missing_in_tree if p not in regular_blobs]
-                if still_missing:
-                    raise StanzaError(f"cannot read {still_missing[0]} in {commit}")
-            ensure_parsed(include_targets)
-            for inc_path in include_targets:
-                expand_includes(inc_path, (*ancestors, rel_path), out_forms, out_inc, is_root=False)
-
-    for dune_path in dune_paths:
-        rel_dir = posixpath.dirname(dune_path) or "."
-        collected: list[list[Sexp]] = []
-        included: list[str] = []
-        expand_includes(dune_path, (), collected, included, is_root=True)
-        forms_by_dir[rel_dir] = collected
-        if included:
-            included_by_dir[rel_dir] = tuple(dict.fromkeys(included))
 
     return compute_program_inputs(
         forms_by_dir, resolved_targets, included_files_by_dir=included_by_dir

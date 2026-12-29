@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 
 from boot_plan import BootPlan, Refusal, Volume
-from fc_guest import CURRENT, Guest, load_guest, next_guest, records, select_guest, slot_for
+from fc_guest import CURRENT, Guest, guest_slots, load_guest, next_guest, select_guest, slot_for
 import fc_policy
 import fc_process as vm
 from fc_store import directory, image_at, locked, owned_file, private, sync_directory, tap_lease, write_json
@@ -183,17 +183,34 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
 
 def inspect_guests(store: Path, workspace: str | None, name: str | None,
                    *, keeper: str | None = None) -> list[dict[str, object]]:
-    def read(slot: Path, guest: Guest) -> dict[str, object]:
-        with locked(slot, shared=True):
-            if guest != load_guest(slot):
-                raise Refusal("guest changed while reading inventory")
-            with _observe(store, guest) as fd:
-                return guest.row(store, running=fd is not None)
+    def observe(guest: Guest) -> dict[str, object]:
+        with _observe(store, guest) as fd:
+            return guest.row(store, running=fd is not None)
 
-    if name is None:
-        return [read(slot, guest) for slot, guest in records(store, workspace, None, keeper=keeper)]
-    match = select_guest(store, workspace, name, keeper=keeper)
-    return [] if match is None else [read(*match)]
+    if name is not None:
+        match = select_guest(store, workspace, name, keeper=keeper)
+        if match is None:
+            return []
+        slot, selected = match
+        with locked(slot, shared=True):
+            if selected != load_guest(slot):
+                raise Refusal("guest changed while reading inventory")
+            return [observe(selected)]
+
+    # A list has no preselected generation. Skip empty slots without
+    # waiting for disk preparation. Read each published record under the
+    # same lock as its VMM check: launch fills in the child before unlock.
+    rows: list[dict[str, object]] = []
+    for slot, volume in guest_slots(store, workspace, keeper=keeper):
+        try:
+            (slot / CURRENT).lstat()
+        except FileNotFoundError:
+            continue
+        with locked(slot, shared=True):
+            guest = load_guest(slot, expected=volume)
+            if guest is not None:
+                rows.append(observe(guest))
+    return rows
 
 
 def stop(store: Path, workspace: str | None, name: str, generation: str | None,

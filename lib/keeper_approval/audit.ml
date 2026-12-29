@@ -1318,10 +1318,6 @@ let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_
   =
   let empty = resolved_history_empty ~limit ~window_minutes in
   let window_start = now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute) in
-  let window = match turn_ref with
-    | None -> Audit_recent_index.All_events
-    | Some _ -> Audit_recent_index.Resolutions
-  in
   let rec collect history newest = function
     | [] ->
       project_resolved_rows (List.map snd newest)
@@ -1329,11 +1325,7 @@ let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_
     | name :: rest ->
       let page =
         Result.bind captured (fun (index, refused) ->
-          Audit_recent_index.select_with_omission
-            index
-            ~refused
-            ~keeper_name:name ~window
-            ~n:read_recent_max_rows)
+          Audit_recent_index.recent_resolutions index ~refused ~keeper_name:name)
       in
       (match page with
        | Error detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
@@ -1343,7 +1335,7 @@ let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_
            rows
            |> List.filter_map (fun json ->
              match Safe_ops.json_float_opt "ts" json with
-             | Some ts when ts >= window_start && resolved_history_event json -> Some (ts, json)
+             | Some ts when ts >= window_start -> Some (ts, json)
              | Some _ | None -> None)
            |> List.stable_sort newest_resolution
          in

@@ -130,6 +130,11 @@ async function checkRecipeRoutes(baseline, readback) {
   async function exercise(key, source, expected) {
     check = key
     await id('trial-from').selectOption(source)
+    const verdict = source.startsWith('domain:verifier.')
+    if (verdict) {
+      await id('trial-producer').waitFor()
+      assert.equal(await id('trial-actor').count(), 0)
+    }
     const [response] = await Promise.all([
       page.waitForResponse(row => row.url() === origin + '/api/v1/auth/patch-plans/rehearse'
         && row.request().method() === 'POST'),
@@ -142,6 +147,11 @@ async function checkRecipeRoutes(baseline, readback) {
     const reply = await response.json()
     assert.equal(reply.kind, 'rehearsed')
     assert.equal(reply.sample.from, source)
+    if (verdict) {
+      assert.equal(body.sample.actor, null)
+      assert.equal(reply.sample.actor, null)
+      assert.equal(reply.sample.producer, undefined)
+    }
     assert.equal(patch.patch.enabled, false)
     const got = []
     for (const { kind, cables } of reply.sample.effects) {

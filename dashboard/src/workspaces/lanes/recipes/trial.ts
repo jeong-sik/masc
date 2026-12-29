@@ -3,6 +3,7 @@ import type { PlanExample, Rehearse, Rehearsal } from '../../../api/patchbay-pla
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
 import { parseOutJack, shortJackLabel } from '../../../patchbay/patchbay-model'
+import { trialInput } from '../patchbay-trial-input'
 import { ExampleEvent } from './example-event'
 import type { Ports } from './ports'
 import { Endpoint } from './route-editor'
@@ -62,15 +63,12 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   readonly revision: string | null
 }) {
   const { drop, loading, run } = useLatestRead()
-  const jack = parseOutJack(from)
-  const owner = jack?.owner
-  const turn = jack?.port.kind === 'turn_closed'
-  const workspaceVerdict = owner?.kind === 'domain' && owner.source === 'verifier'
+  const { owner, kind, workspaceVerdict, note, sampleFor } = trialInput(from)
+  const turn = kind === 'turn_closed'
   const canScope = context === 'task' || context === 'check' || context === 'work'
   const requiredActor = context === 'check' || context === 'member' || context === 'work'
   const fixedWorker = context === 'work' && owner?.kind === 'keeper' ? owner.name : null
-  const [actor, setActor] = useState(fixedWorker ?? '')
-  const [producer, setProducer] = useState('')
+  const [keeper, setKeeper] = useState(fixedWorker ?? '')
   const [goal, setGoal] = useState(canScope ? scope : '')
   const [answer, setAnswer] = useState<Rehearsal | null>(null)
   const [error, report] = useState<string | null>(null)
@@ -78,12 +76,11 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   const members = (context === 'member' || context === 'work') && owner?.kind === 'group'
     ? ports.groups.find(g => g.id === owner.id)?.members ?? [] : null
   const choices = ports.keepers.filter(name => !members || members.some(m => m.name === name))
-  const missing = actor ? !choices.includes(actor) : requiredActor
-  const complete = !missing && (!producer || choices.includes(producer)) && (goal ? ports.goals.has(goal) : context !== 'goal')
+  const missing = keeper ? !choices.includes(keeper) : requiredActor
+  const complete = !missing && (goal ? ports.goals.has(goal) : context !== 'goal')
   const people = choices.map(value => ({ value, label: value }))
-  const actorLabel = workspaceVerdict ? '판정한 Keeper'
+  const keeperLabel = workspaceVerdict || context === 'work' ? '작업한 Keeper'
     : context === 'member' ? turn ? '턴을 마친 그룹 멤버' : '승인을 요청한 그룹 멤버'
-    : context === 'work' ? '작업한 Keeper'
     : context === 'check' ? '검사를 시작한 Keeper' : '사건 작성자'
   const clear = () => { drop(); setAnswer(null); report(null) }
   const test = () => {
@@ -93,7 +90,7 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
       try {
         const res = await trial.rehearse(trial.account, {
           patchId: patch.id, expectedRevision: revision, draftToml: patch.toml, context,
-          sample: { from, actor: actor || null, ...(producer && { producer }), goalId: goal || null },
+          sample: sampleFor(keeper, goal),
           cableIds: new Set(patch.cables.map(cable => cable.id)),
         }, signal)
         if (!wanted()) return
@@ -109,14 +106,9 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   return html`
     <div className="pb-recipe-controls">
       ${fixedWorker ? html`<p>작업한 Keeper · ${fixedWorker}</p>` : (requiredActor || context === 'task') && html`
-        <${Endpoint} label=${actorLabel} id="recipe-trial-actor" choices=${people}
-          value=${actor} empty=${requiredActor ? undefined : workspaceVerdict ? '판정자 지정 안 함' : '작성자 지정 안 함'}
-          onPick=${(value: string) => { clear(); setActor(value) }} />
-      `}
-      ${workspaceVerdict && html`
-        <${Endpoint} label="작업한 Keeper" id="recipe-trial-producer" choices=${people}
-          value=${producer} empty="작업자 지정 안 함"
-          onPick=${(value: string) => { clear(); setProducer(value) }} />
+        <${Endpoint} label=${keeperLabel} id=${workspaceVerdict ? 'recipe-trial-producer' : 'recipe-trial-actor'} choices=${people}
+          value=${keeper} empty=${requiredActor ? undefined : workspaceVerdict ? '작업자 지정 안 함' : '작성자 지정 안 함'}
+          onPick=${(value: string) => { clear(); setKeeper(value) }} />
       `}
       ${(canScope || context === 'goal') && html`
         <${Endpoint} label=${canScope ? '사건에 연결한 목표' : '사건이 생긴 목표'} id="recipe-trial-goal"
@@ -124,7 +116,7 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
           empty=${canScope ? '목표 연결 없음' : undefined} onPick=${(value: string) => { clear(); setGoal(value) }} />
       `}
     </div>
-    ${workspaceVerdict && html`<p>작성자 제외는 판정한 쪽에 적용합니다. 작업한 Keeper를 지정하면 그 Keeper와 소속 그룹의 판정 출력도 함께 시험합니다.</p>`}
+    ${note && html`<p>${note}</p>`}
     ${requiredActor && (!choices.length || (fixedWorker && missing)) && html`<p className="pb-recipe-warn">선택할 수 있는 Keeper가 없습니다.</p>`}
     ${!turn && (context === 'member' || (owner?.kind === 'keeper' && context === 'fixed')) && html`
       <p>승인 예시는 작업에 연결되지 않은 가상 도구 요청입니다.</p>
@@ -136,7 +128,7 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
     <div aria-live="polite" aria-busy=${loading}>
       ${answer && complete && html`<${TrialReport} answer=${answer} ports=${ports} composition=${composition} />`}
     </div>
-    <p>이 초안만 켰다고 가정합니다. 지금의 그룹과 권한으로 이전 전달 이력이나 지정 담당자가 없는 새 사건을 판정합니다. 패치 저장, 실제 전달과 모델·도구 실행은 없습니다.</p>
+    <p>이 초안만 켰다고 가정합니다. 지금의 그룹과 권한으로 전달 이력이 없는 새 사건을 판정합니다. 패치 저장, 실제 전달과 모델·도구 실행은 없습니다.</p>
   `
 }
 

@@ -254,7 +254,7 @@ describe('choosing work recipes in the rack', () => {
     expect(q('patchbay-unsaved-tag')).toBeNull()
   })
 
-  it('keeps the distinct verdict roles, request and result across live status updates', async () => {
+  it('keeps the verdict producer and result across live status updates without inventing a reviewer', async () => {
     authSession.value = makeSignedInSession()
     const first = available()
     const verdict = outJack('domain:verifier', 'verdict_approved')
@@ -268,24 +268,24 @@ describe('choosing work recipes in the rack', () => {
     select('recipe-to-2', 'keeper:coordinator')
     click('recipe-trial')
     select('recipe-trial-goal', 'pilot')
-    fireEvent.change(sheet.getByLabelText('판정한 Keeper'), { target: { value: 'auditor' } })
+    expect(q('recipe-trial-actor')).toBeNull()
     fireEvent.change(sheet.getByLabelText('작업한 Keeper'), { target: { value: 'coordinator' } })
     click('recipe-trial-run')
     const [, request, signal] = rehearse.mock.calls[0]!
-    expect(request.sample).toEqual({ from: verdict, actor: 'auditor', producer: 'coordinator', goalId: 'pilot' })
+    expect(request.sample).toEqual({ from: verdict, actor: null, producer: 'coordinator', goalId: 'pilot' })
     next.current = { ...initial, groups: initial.groups.map(group => ({
       ...group, members: group.members.map(member => ({ ...member, status: 'BUSY' as const })),
     })) }
     await listener.send(patchbayChanged())
     expect(signal.aborted).toBe(false)
-    const sample = { from: verdict, actor: 'auditor', producer: 'coordinator', effects: [{ kind: 'wake', cables: [...request.cableIds] }] }
+    const sample = { from: verdict, actor: null, producer: 'coordinator', effects: [{ kind: 'wake', cables: [...request.cableIds] }] }
     await act(async () => finish(ok(readRehearsal({
       kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
     }, request))))
     expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
     next.current = initial
     await listener.send(patchbayChanged())
-    expect(q('recipe-trial-actor')).toHaveProperty('value', 'auditor')
+    expect(q('recipe-trial-actor')).toBeNull()
     expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
     expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
     expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()

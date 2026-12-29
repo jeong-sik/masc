@@ -27,15 +27,15 @@ export function LiveWorld(props: LiveWorldProps) {
   const { scene, refresh } = useScene(props, memoryScope)
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)
+  const shown = draft?.target?.pick ?? pick
   // Start a new guide on a deliberate selection. Binding the first row
   // after a read or clearing a draft must not replace the focused input.
   const [selection, nextSelection] = useReducer((id: number) => id + 1, 0)
   function select(next: Selection | null) {
-    if (sameSelection(pick, next)) return
-    if (draft?.target && !draft.target.pick.collection && sameSelection(draft.target.pick, next)) {
-      // A draft can already point at the row clicked in follow mode.
-      // Pin it without losing the draft, answer or outstanding request.
-      setPick(next)
+    // In follow mode a question pins the displayed record. Reselecting
+    // that row is harmless, but asking to follow again is a real change.
+    if (sameSelection(shown, next)) {
+      if (!sameSelection(pick, next)) setPick(next)
       return
     }
     const switchRange = pick?.place === 'memory' && next?.place === 'memory' && (pick.collection || next.collection)
@@ -78,7 +78,7 @@ export function LiveWorld(props: LiveWorldProps) {
   const connected = observerConnected.value && viewProvenance.value === 'LIVE SSE'
   const lost = observerStreamLost.value
   const title = PICTURE_NAMES[picture].ko
-  const view = { scene: readingScene(scene), picture, pick: draft?.target?.pick ?? pick, select }
+  const view = { scene: readingScene(scene), picture, pick: shown, select }
   function jumpTo(element: HTMLElement | null) {
     element?.focus({ preventScroll: true })
     element?.scrollIntoView?.({ block: 'start' })

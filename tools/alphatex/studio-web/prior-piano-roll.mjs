@@ -1,0 +1,794 @@
+// Both timelines use source ticks. Playheads are DOM overlays so transport
+// updates leave the note canvases, keyboard focus and pointer captures alone.
+import { shifted } from './note-edits.mjs'
+import { noteCandidates, notesFor } from './note-index.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
+
+const ROWS = 25
+const RULER = 25
+// The velocity lane, and the room its bars leave below and above them.
+const VELOCITY = 58
+const BAR_FOOT = 5
+const BAR_HEAD = 9
+const HANDLE_WIDTH = 6
+const HANDLE_HEIGHT = 4
+// How near its end a note is taken to change its length, and how near its bar
+// in the velocity lane to change its velocity, in pixels.
+const NOTE_END = 6
+const BAR_REACH = 8
+// Stable track hues are shared by the track list, clips, notes and velocity lane.
+const trackTokens = ['--k-8', '--k-11', '--k-3', '--k-6', '--k-1', '--k-5']
+export const trackColor = (index) => 'var(' + trackTokens[index % trackTokens.length] + ')'
+
+// Canvas stores painted pixels. Resolve the Dashboard palette once per theme change.
+export function studioPalette(host) {
+  const style = getComputedStyle(host)
+  const token = (name) => style.getPropertyValue(name).trim()
+  const light = style.colorScheme === 'light'
+  return {
+    page: token('--bg-0'), surface: token('--bg-1'), panel: token('--bg-2'), raised: token('--bg-3'),
+    grid: token('--line-1'), beat: token('--line-2'), bar: token('--line-3'),
+    ink: token('--fg-1'), secondary: token('--fg-2'), muted: token('--fg-3'),
+    accent: token('--brass-1'), selection: token('--brass-soft'),
+    naturalKey: token(light ? '--bg-1' : '--fg-2'), accidentalKey: token(light ? '--fg-2' : '--bg-2'),
+    keyLabel: token(light ? '--fg-1' : '--bg-0'), tracks: trackTokens.map(token),
+  }
+}
+export const drumNames = new Map([
+  [35, 'Kick 2'],
+  [36, 'Kick'],
+  [37, 'Stick'],
+  [38, 'Snare'],
+  [39, 'Clap'],
+  [40, 'Snare 2'],
+  [41, 'Low tom'],
+  [42, 'HH closed'],
+  [43, 'Floor tom'],
+  [44, 'HH pedal'],
+  [45, 'Mid tom'],
+  [46, 'HH open'],
+  [47, 'Tom'],
+  [48, 'High tom'],
+  [49, 'Crash'],
+  [50, 'High tom'],
+  [51, 'Ride'],
+  [52, 'China'],
+  [53, 'Ride bell'],
+  [54, 'Tambourine'],
+  [55, 'Splash'],
+  [56, 'Cowbell'],
+  [57, 'Crash 2'],
+  [58, 'Vibraslap'],
+  [59, 'Ride 2'],
+  [60, 'High bongo'],
+  [61, 'Low bongo'],
+  [62, 'Mute conga'],
+  [63, 'Open conga'],
+  [64, 'Low conga'],
+  [65, 'High timbale'],
+  [66, 'Low timbale'],
+  [67, 'High agogo'],
+  [68, 'Low agogo'],
+  [69, 'Cabasa'],
+  [70, 'Maracas'],
+  [71, 'Short whistle'],
+  [72, 'Long whistle'],
+  [73, 'Short guiro'],
+  [74, 'Long guiro'],
+  [75, 'Claves'],
+  [76, 'High block'],
+  [77, 'Low block'],
+  [78, 'Mute cuica'],
+  [79, 'Open cuica'],
+  [80, 'Mute triangle'],
+  [81, 'Open triangle'],
+])
+export const pitchName = (value) =>
+  ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][value % 12] + (Math.floor(value / 12) - 1)
+export const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
+const limit = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+function paint(canvas, { width, height } = canvas.getBoundingClientRect()) {
+  const ratio = devicePixelRatio || 1
+  if (!width || !height) return
+  const w = Math.round(width * ratio),
+    h = Math.round(height * ratio)
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  ctx.clearRect(0, 0, width, height)
+  ctx.font = '10px "SFMono-Regular", Consolas, monospace'
+  return { ctx, width, height }
+}
+function button(text, label, fn) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.textContent = text
+  b.setAttribute('aria-label', label)
+  b.title = label
+  b.onclick = fn
+  return b
+}
+function overlay(className) {
+  const el = document.createElement('i')
+  el.className = className
+  el.setAttribute('aria-hidden', 'true')
+  return el
+}
+
+// Ignore the small hand movement of a normal click when inferring a drag
+// on a surface that has no drag handler of its own.
+function movedPointer(x, y, endX, endY) {
+  return Math.hypot(endX - x, endY - y) >= 5
+}
+
+export function observeStudioGestures(host, unsupported) {
+  const trackRows = '.ms-track-row, .ms-cpr-heads li'
+  let start
+  function down(event) {
+    if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed], canvas[data-range]')) return
+    start = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  }
+  function up(event) {
+    if (!start || start.id !== event.pointerId) return
+    const from = start
+    start = null
+    if (movedPointer(from.x, from.y, event.clientX, event.clientY)) unsupported('track_drag')
+  }
+  function cancel(event) {
+    if (start?.id === event.pointerId) start = null
+  }
+  function menu(event) {
+    if (!event.defaultPrevented && event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score], .ms-cpr-lanes')) unsupported('context_menu')
+  }
+  // Listen at the window on release so a drag may end outside the row.
+  // Changing pointer capture would redirect existing select/seek clicks.
+  host.addEventListener('pointerdown', down)
+  host.addEventListener('contextmenu', menu)
+  window.addEventListener('pointerup', up, true)
+  window.addEventListener('pointercancel', cancel, true)
+  return () => {
+    host.removeEventListener('pointerdown', down)
+    host.removeEventListener('contextmenu', menu)
+    window.removeEventListener('pointerup', up, true)
+    window.removeEventListener('pointercancel', cancel, true)
+  }
+}
+
+// One row per actual track. The strip shows its sounding interval and pitches;
+// it does not synthesize clips or claim clip boundaries absent from the file.
+export function arrangementView(root, ruler, palette, actions) {
+  const rows = new Map(),
+    head = overlay('ms-arr-head'),
+    range = overlay('ms-arr-loop')
+  const rulerCanvas = document.createElement('canvas')
+  ruler.append(rulerCanvas, range, head)
+  // One line crosses all lanes. Its containing block uses the width inside
+  // the vertical scrollbar and grows with the rows, even while scrolled.
+  const list = document.createElement('div')
+  list.className = 'ms-track-list'
+  const guide = overlay('ms-lane-guide'), cursor = overlay('ms-lane-head')
+  guide.append(cursor)
+  list.append(guide)
+  root.append(list)
+  let state,
+    tick = 0
+  function locate(ev, element) {
+    const r = element.getBoundingClientRect()
+    return Math.round(limit((ev.clientX - r.left) / r.width, 0, 1) * state.length)
+  }
+  rulerCanvas.onpointerdown = (e) => {
+    if (state && e.button === 0) actions.seek(locate(e, rulerCanvas))
+  }
+  function paintRuler(marks) {
+    if (!state) return
+    const result = paint(rulerCanvas)
+    if (!result) return
+    const { ctx, width, height } = result
+    const colors = palette()
+    for (const mark of marks(width)) {
+      const x = Math.round((mark.tick / state.length) * width) + 0.5
+      ctx.fillStyle = colors.bar
+      ctx.fillRect(x, height - 7, 1, 7)
+      ctx.fillStyle = colors.secondary
+      ctx.fillText(String(mark.bar), x + 4, height - 9)
+    }
+  }
+  function paintLane(row, rect, marks) {
+    const result = paint(row.canvas, rect)
+    if (!result) return
+    const { ctx, width, height } = result,
+      { track, index } = row
+    const colors = palette()
+    const color = colors.tracks[index % colors.tracks.length]
+    const scale = width / state.length
+    ctx.fillStyle = colors.grid
+    for (const mark of marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
+    if (!track.notes.length) return
+    let low = 127,
+      high = 0,
+      start = Infinity,
+      end = 0
+    for (const n of track.notes) {
+      low = Math.min(low, n.pitch)
+      high = Math.max(high, n.pitch)
+      start = Math.min(start, n.tick)
+      end = Math.max(end, n.tick + n.duration)
+    }
+    const x = start * scale,
+      w = Math.max(1, (end - start) * scale)
+    ctx.globalAlpha = 0.17
+    ctx.fillStyle = color
+    ctx.fillRect(x, 3, w, height - 6)
+    ctx.globalAlpha = 0.85
+    ctx.fillRect(x, 3, Math.max(w, 1), 2)
+    for (const n of track.notes) {
+      const y = height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15)
+      ctx.fillRect(n.tick * scale, Math.round(y), Math.max(1.5, n.duration * scale - 0.6), 2)
+    }
+    ctx.globalAlpha = 1
+  }
+  const laneLabel = name => name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +
+    (actions.rangeMenu ? ' Enter로 편곡 요청.' : '')
+  function create(track) {
+    const row = document.createElement('div')
+    row.className = 'ms-track-row'
+    const info = document.createElement('div')
+    info.className = 'ms-track-info'
+    const select = button(track.name, track.name, () => actions.choose(track.id))
+    const mute = button('M', track.name + ' 음소거', () => actions.mix(track.id, 'mute'))
+    const solo = button('S', track.name + ' 솔로', () => actions.mix(track.id, 'solo'))
+    const lane = document.createElement('div')
+    lane.className = 'ms-track-lane'
+    const canvas = document.createElement('canvas')
+    canvas.setAttribute('aria-hidden', 'true')
+    const selection = overlay('ms-lane-selection')
+    selection.hidden = true
+    let drag
+    if (actions.range) {
+      canvas.dataset.range = ''
+      canvas.tabIndex = 0
+      canvas.removeAttribute('aria-hidden')
+      canvas.setAttribute('aria-label', laneLabel(track.name))
+      canvas.onpointermove = event => {
+        if (drag?.id !== event.pointerId || !movedPointer(drag.x, drag.y, event.clientX, event.clientY)) return
+        if (drag.pending) {
+          if (Math.abs(event.clientY - drag.y) >= Math.abs(event.clientX - drag.x)) return
+          drag.pending = false
+          actions.beginRange(track.id, drag.tick)
+        }
+        actions.range(track.id, drag.tick, locate(event, canvas))
+      }
+      canvas.onpointerup = event => {
+        if (drag?.id !== event.pointerId) return
+        const start = drag
+        drag = null
+        if (start.pending) {
+          if (!movedPointer(start.x, start.y, event.clientX, event.clientY)) actions.beginRange(track.id, start.tick)
+        } else actions.range(track.id, start.tick, locate(event, canvas))
+      }
+      canvas.onpointercancel = canvas.onlostpointercapture = () => { drag = null }
+      canvas.onkeydown = event => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          actions.rangeKey(track.id, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
+        } else if ((event.key === 'Enter' || event.key === 'ContextMenu') && actions.rangeMenu?.(track.id)) {
+          event.preventDefault()
+        }
+      }
+      if (actions.rangeMenu) row.oncontextmenu = event => {
+        const tick = event.target === canvas ? locate(event, canvas) : undefined
+        if (actions.rangeMenu(track.id, tick)) event.preventDefault()
+      }
+    }
+    canvas.onpointerdown = (e) => {
+      if (e.button !== 0 || drag) return
+      const t = locate(e, canvas)
+      // Let a vertical touch scroll the track list without moving the song.
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tick: t, pending: e.pointerType === 'touch' }
+      if (!drag.pending) actions.beginRange(track.id, t)
+      canvas.setPointerCapture?.(e.pointerId)
+    }
+    const number = document.createElement('span')
+    number.className = 'ms-track-number'
+    info.append(number, select, mute, solo)
+    lane.append(canvas, selection)
+    row.append(info, lane)
+    return { row, number, select, mute, solo, canvas, selection }
+  }
+  function selectRange(selected) {
+    if (!state) return
+    const item = rows.get(state.selected)
+    if (!item) return
+    updateControl(item.selection, { hidden: !selected })
+    if (!selected) return
+    item.selection.style.left = (100 * selected.startTick / state.length) + '%'
+    item.selection.style.width = (100 * (selected.endTick - selected.startTick) / state.length) + '%'
+  }
+  function draw(next) {
+    const gridChanged = !state || state.length !== next.length || state.bars !== next.bars ||
+      state.meters !== next.meters || state.ppq !== next.ppq
+    const changed = []
+    state = next
+    const live = new Set()
+    next.tracks.forEach((t, index) => {
+      let item = rows.get(t.id)
+      if (!item) {
+        item = create(t)
+        rows.set(t.id, item)
+      }
+      live.add(t.id)
+      if (gridChanged || item.index !== index || item.track.notes !== t.notes) changed.push(item)
+      if (item.index !== index) {
+        writeLabel(item.number, String(index + 1).padStart(2, '0'))
+        item.row.style.setProperty('--track', trackColor(index))
+      }
+      if (item.track && item.track.name !== t.name) {
+        writeLabel(item.select, t.name)
+        item.select.setAttribute('aria-label', t.name)
+        item.mute.title = t.name + ' 음소거'
+        item.mute.setAttribute('aria-label', item.mute.title)
+        item.solo.title = t.name + ' 솔로'
+        item.solo.setAttribute('aria-label', item.solo.title)
+        if (actions.range) item.canvas.setAttribute('aria-label', laneLabel(t.name))
+      }
+      if (!item.track || item.track.name !== t.name || item.track.channel !== t.channel)
+        item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
+      const selected = next.selected === t.id, muted = next.mute.has(t.id), solo = next.solo.has(t.id)
+      if (item.selected !== selected) {
+        item.select.setAttribute('aria-current', String(selected))
+        item.row.classList.toggle('is-selected', selected)
+        if (!selected) updateControl(item.selection, { hidden: true })
+      }
+      updateControl(item.mute, { pressed: muted })
+      updateControl(item.solo, { pressed: solo })
+      const dimmed = muted || (next.solo.size > 0 && !solo)
+      if (item.dimmed !== dimmed) item.row.classList.toggle('is-muted', dimmed)
+      Object.assign(item, { track: t, index, selected, dimmed })
+      if (list.children[index] !== item.row) list.insertBefore(item.row, list.children[index] ?? guide)
+    })
+    for (const [id, item] of rows)
+      if (!live.has(id)) {
+        item.row.remove()
+        rows.delete(id)
+      }
+    selectRange(next.range)
+    // The selection and playhead are overlays. Only the notes, their grid
+    // and the track colour contribute to a lane's pixels.
+    paintRows(changed, gridChanged)
+    updateControl(range, { hidden: !next.loop })
+    if (next.loop) {
+      range.style.left = (100 * next.loop.startTick) / next.length + '%'
+      range.style.width = (100 * (next.loop.endTick - next.loop.startTick)) / next.length + '%'
+    }
+    if (gridChanged) position(tick)
+  }
+  function position(value) {
+    tick = value
+    if (!state) return
+    const transform = 'translateX(' + 100 * limit(tick / state.length, 0, 1) + '%)'
+    head.style.transform = cursor.style.transform = transform
+  }
+  function paintRows(changed, gridChanged) {
+    if (!changed.length && !gridChanged) return
+    // Read the layout once before touching any canvas backing dimensions.
+    const sizes = changed.map(row => row.canvas.getBoundingClientRect())
+    // The ruler and lanes share a grid except for the scrollbar width.
+    const grids = new Map()
+    const marks = width => {
+      if (!grids.has(width)) grids.set(width, state.marks(width))
+      return grids.get(width)
+    }
+    if (gridChanged) paintRuler(marks)
+    changed.forEach((row, i) => paintLane(row, sizes[i], marks))
+  }
+  function repaint() {
+    paintRows([...rows.values()], true)
+  }
+  const resize = new ResizeObserver(repaint)
+  resize.observe(ruler)
+  return {
+    draw,
+    selectRange,
+    repaint,
+    position,
+    close() {
+      resize.disconnect()
+    },
+  }
+}
+
+// The letter of a key also while the keyboard writes another alphabet.
+export function keyName({ key, code }) {
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase()
+  return /^Key[A-Z]$/.test(code) ? code.at(-1).toLowerCase() : key
+}
+
+export function pianoRoll(container, palette, actions) {
+  const canvas = document.createElement('canvas')
+  canvas.tabIndex = 0
+  canvas.setAttribute(
+    'aria-label',
+    '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
+  )
+  const head = overlay('ms-roll-head')
+  const cursor = overlay('ms-entry-cursor')
+  const frame = overlay('ms-roll-frame')
+  cursor.hidden = frame.hidden = true
+  container.append(canvas, cursor, frame, head)
+  let state,
+    drag,
+    windowNotes,
+    // Where the notes are painted, for the playhead that moves over them.
+    painted,
+    tick = 0
+  function metrics(rect = canvas.getBoundingClientRect()) {
+    const gutter = state?.drum ? 100 : 62
+    const bottom = rect.height - VELOCITY
+    return {
+      rect,
+      gutter,
+      bottom,
+      beat: (rect.width - gutter) / (state?.beats ?? 16),
+      row: (bottom - RULER) / ROWS,
+    }
+  }
+  // Include sustained notes that began before the visible beats. The
+  // velocity rail also needs attacks of zero length at the left edge.
+  function inWindow(note) {
+    return note.tick < state.first + state.beats * state.ppq &&
+      (note.tick >= state.first || note.tick + note.duration > state.first)
+  }
+  function visibleNotes() {
+    return windowNotes ??= noteCandidates(state.notes, state.first, state.first + state.beats * state.ppq).filter(inWindow)
+  }
+  function redraw() {
+    if (!state || container.hidden) return
+    const result = paint(canvas)
+    if (!result) return
+    const { ctx, width, height } = result,
+      { gutter, bottom, beat, row } = metrics({ width, height })
+    if (row <= 0 || beat <= 0) return
+    painted = { gutter, beat }
+    const { ppq, first, high, picked, step, trackIndex } = state
+    // A group can move onto the page from either side. Keep the original
+    // stacking order even when its members started outside the window.
+    const notes = drag?.change
+      ? drag.window.map(n => picked.has(n.id) ? drag.change(n) : n)
+      : visibleNotes()
+    const colors = palette()
+    const color = colors.tracks[trackIndex % colors.tracks.length]
+    ctx.fillStyle = colors.page
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = colors.panel
+    ctx.fillRect(0, 0, width, RULER)
+    for (let r = 0; r < ROWS; r++) {
+      const pitch = high - r,
+        y = RULER + r * row,
+        isBlack = blackKey(pitch)
+      ctx.fillStyle = isBlack ? colors.panel : colors.surface
+      ctx.fillRect(gutter, y, width - gutter, row)
+      ctx.fillStyle = pitch % 12 === 0 ? colors.beat : colors.grid
+      ctx.fillRect(gutter, y, width - gutter, 1)
+      if (state.drum) {
+        ctx.fillStyle = colors.raised
+        ctx.fillRect(0, y, gutter, row - 1)
+        const name = drumNames.get(pitch)
+        ctx.fillStyle = name ? colors.ink : colors.muted
+        ctx.fillText(pitch + (name ? '  ' + name : ''), 6, y + row * 0.72)
+      } else {
+        ctx.fillStyle = colors.naturalKey
+        ctx.fillRect(0, y, gutter, row - 1)
+        if (isBlack) {
+          ctx.fillStyle = colors.accidentalKey
+          ctx.fillRect(0, y, gutter * 0.63, row - 1)
+        }
+        if (pitch % 12 === 0) {
+          ctx.fillStyle = colors.keyLabel
+          ctx.fillText(pitchName(pitch), gutter - 23, y + row * 0.73)
+        }
+      }
+    }
+    ctx.fillStyle = colors.panel
+    ctx.fillRect(0, bottom, width, VELOCITY)
+    ctx.fillStyle = colors.secondary
+    ctx.fillText('Velocity', 5, bottom + 20)
+    ctx.fillStyle = colors.muted
+    ctx.fillText('127', 5, bottom + 36)
+    const lineStep = Math.max(step, Math.ceil(((4 / beat) * ppq) / step) * step)
+    const last = first + state.beats * ppq
+    ctx.fillStyle = colors.grid
+    for (let t = Math.ceil(first / lineStep) * lineStep; t <= last; t += lineStep) {
+      ctx.fillRect(Math.round(gutter + ((t - first) / ppq) * beat), RULER, 1, height - RULER)
+    }
+    // Dotted grids can cross beat and bar lines. Keep the meter ruler independent.
+    for (let t = first; t <= last;) {
+      const pos = state.meter(t), boundary = t === pos.barStart
+      const x = Math.round(gutter + ((t - first) / ppq) * beat)
+      ctx.fillStyle = boundary ? colors.bar : colors.beat
+      ctx.fillRect(x, RULER, 1, height - RULER)
+      if (boundary || beat >= 65) {
+        ctx.fillStyle = boundary ? colors.ink : colors.muted
+        ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
+      }
+      const minTicks = (4 / beat) * ppq
+      const spacing = pos.beatTicks >= minTicks ? pos.beatTicks
+        : pos.barTicks * Math.max(1, Math.ceil(minTicks / pos.barTicks))
+      const next = Math.min(pos.nextMeter, pos.meterStart + (Math.floor((t - pos.meterStart) / spacing) + 1) * spacing)
+      if (!(next > t)) break
+      t = next
+    }
+    const at = state.entry
+    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - ROWS
+    if (!cursor.hidden) {
+      Object.assign(cursor.style, {
+        left: gutter + ((at.tick - first) / ppq) * beat + 'px',
+        top: RULER + (high - at.pitch) * row + 'px',
+        width: Math.max(3, (step / ppq) * beat) + 'px',
+        height: row + 'px',
+      })
+    }
+    ctx.fillStyle = colors.bar
+    ctx.fillRect(0, bottom, width, 1)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(gutter, RULER, width - gutter, bottom - RULER)
+    ctx.clip()
+    for (const n of notes) {
+      if (
+        n.tick + n.duration <= first ||
+        n.tick >= first + state.beats * ppq ||
+        n.pitch > high ||
+        n.pitch <= high - ROWS
+      )
+        continue
+      const x = gutter + ((n.tick - first) / ppq) * beat,
+        y = RULER + (high - n.pitch) * row,
+        w = Math.max(3, (n.duration / ppq) * beat - 1)
+      ctx.fillStyle = color
+      ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
+      if (picked.has(n.id)) {
+        ctx.fillStyle = colors.ink
+        ctx.globalAlpha = 0.4
+        ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
+        ctx.globalAlpha = 1
+        // The outside edge reads against the grid; the inside edge reads against the note.
+        ctx.strokeStyle = colors.ink
+        ctx.strokeRect(x + 0.5, y + 0.5, w + 1, Math.max(2, row - 1))
+        ctx.strokeStyle = colors.surface
+        ctx.strokeRect(x + 1.5, y + 1.5, w - 1, Math.max(1, row - 3))
+      }
+      if (w > 38 && row > 12) {
+        ctx.fillStyle = colors.surface
+        ctx.fillText(pitchName(n.pitch), x + 4, y + row * 0.74)
+      }
+    }
+    ctx.restore()
+    // The bars of picked notes lie on top, where the pointer finds them first.
+    for (const onTop of [false, true]) {
+      ctx.fillStyle = onTop ? colors.ink : color
+      for (const n of notes) {
+        if (picked.has(n.id) !== onTop || !hasBar(n)) continue
+        const x = barMiddle(n.tick, { gutter, beat }), y = barTop(n.velocity, height, bottom)
+        ctx.fillRect(x - 1, y, 2, height - BAR_FOOT - y)
+        ctx.fillRect(x - HANDLE_WIDTH / 2, y - HANDLE_HEIGHT / 2, HANDLE_WIDTH, HANDLE_HEIGHT)
+      }
+    }
+    position(tick)
+  }
+  function point(event, grid) {
+    return pointAt(event.clientX - grid.rect.left, event.clientY - grid.rect.top, grid)
+  }
+  function pointAt(x, y, { rect, gutter, beat, row, bottom }) {
+    return {
+      time: state.first + Math.max(0, (x - gutter) / beat) * state.ppq,
+      pitch: state.high - Math.floor((y - RULER) / row),
+      x,
+      y,
+      velocity: limit(Math.round(((rect.height - BAR_FOOT - y) / (rect.height - bottom - BAR_FOOT - BAR_HEAD)) * 127), 1, 127),
+    }
+  }
+  // A bar stands a little to the right of the line its note starts on, on the page that has that line.
+  const hasBar = ({ tick }) => tick >= state.first && tick < state.first + state.beats * state.ppq
+  const barMiddle = (at, { gutter, beat }) => gutter + ((at - state.first) / state.ppq) * beat + HANDLE_WIDTH / 2
+  const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
+  const noteAt = p => visibleNotes().findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
+  // A short note is all middle: it is moved, not stretched.
+  function atEnd(note, p, grid) {
+    const pixels = ticks => (ticks / state.ppq) * grid.beat
+    return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
+  }
+  // Notes struck together have their bars in one place. The pointer takes a handle
+  // it is on, or else any bar near it, and in both cases a picked note first. To
+  // pick more notes or let go of one, it takes the nearest, or a picked note where
+  // several are as near.
+  function velocityAt(p, more, grid) {
+    const { rect, bottom } = grid
+    const choose = bars => !more && bars.find(({ note }) => state.picked.has(note.id)) || bars[0]
+    const near = visibleNotes().filter(hasBar).map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
+      .filter(({ x }) => Math.abs(x) <= BAR_REACH)
+      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || state.picked.has(b.note.id) - state.picked.has(a.note.id))
+    const under = near.filter(({ x, y }) => Math.abs(x) <= HANDLE_WIDTH / 2 + 1 && Math.abs(y) <= HANDLE_HEIGHT / 2 + 1)
+    return (choose(under) ?? choose(near))?.note
+  }
+  // What a drag does to every picked note, in grid steps, keys and velocity.
+  function effect({ kind, time, y, note }, p, grid) {
+    const ticks = Math.round((p.time - time) / state.step) * state.step
+    if (kind === 'velocity') return { velocity: p.velocity - note.velocity }
+    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: Math.round((y - p.y) / grid.row) }
+  }
+  // A frame ends at the edges of the notes on view, so it picks only what it shows.
+  function onView({ x, y }, grid) {
+    const { rect, gutter, bottom } = grid
+    return pointAt(limit(x, gutter, rect.width), limit(y, RULER, bottom - 1), grid)
+  }
+  function framed(from, to) {
+    const [start, end] = [from.time, to.time].sort((a, b) => a - b), [low, high] = [from.pitch, to.pitch].sort((a, b) => a - b)
+    return visibleNotes().filter(n => n.tick < end && n.tick + n.duration > start && n.pitch >= low && n.pitch <= high).map(n => n.id)
+  }
+  canvas.onpointerdown = (e) => {
+    // Another finger leaves the drag alone.
+    if (!state || e.button !== 0 || drag && drag.id !== e.pointerId) return
+    const grid = metrics(), p = point(e, grid), { gutter, bottom } = grid
+    canvas.focus({ preventScroll: true })
+    if (p.x < gutter) {
+      if (p.y >= RULER && p.y < bottom) actions.key(p.pitch)
+      return
+    }
+    if (p.y < RULER) {
+      actions.seek(Math.round(p.time))
+      return
+    }
+    const more = e.shiftKey || e.ctrlKey || e.metaKey, picked = [...state.picked]
+    const strength = p.y >= bottom, note = strength ? velocityAt(p, more, grid) : noteAt(p)
+    if (strength && !note) return
+    if (note && more) {
+      const others = picked.filter(id => id !== note.id)
+      actions.pick(others.length < picked.length ? others : [...others, note.id], others.length === picked.length)
+      return
+    }
+    // A picked note takes the others along, and any other note is picked alone.
+    if (note) actions.pick(state.picked.has(note.id) ? [...picked.filter(id => id !== note.id), note.id] : [note.id], !strength)
+    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note', id: e.pointerId }
+    canvas.setPointerCapture(e.pointerId)
+  }
+  canvas.onpointermove = (e) => {
+    if (!state || drag && drag.id !== e.pointerId) return
+    const grid = metrics(), p = point(e, grid)
+    if (!drag) {
+      const note = state.writable && p.x >= grid.gutter && noteAt(p)
+      const cursor = note && atEnd(note, p, grid) ? 'ew-resize' : ''
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor
+      return
+    }
+    drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
+    if (!drag.moved) return
+    if (drag.kind === 'frame') {
+      const { x, y } = onView(p, grid)
+      Object.assign(frame.style, { left: Math.min(drag.x, x) + 'px', top: Math.min(drag.y, y) + 'px',
+        width: Math.abs(drag.x - x) + 'px', height: Math.abs(drag.y - y) + 'px' })
+      frame.hidden = false
+    } else if (state.writable) {
+      const current = drag, next = effect(drag, p, grid), last = drag.delta
+      // Movement within a grid cell leaves the same pixels on the roll.
+      if (last && last.tick === next.tick && last.pitch === next.pitch &&
+          last.velocity === next.velocity && last.duration === next.duration) return
+      current.delta = next
+      if (current.frame !== undefined) return
+      current.frame = requestAnimationFrame(() => {
+        current.frame = undefined
+        if (drag !== current || !state.writable) return
+        current.window ??= state.picked.size === 1 ? visibleNotes()
+          : state.notes.filter(n => inWindow(n) || state.picked.has(n.id))
+        current.chosen ??= notesFor(state.notes, state.picked)
+        current.change = shifted(current.chosen, current.delta, state.step)
+        redraw()
+      })
+    }
+  }
+  function endDrag(restore = true) {
+    const ended = drag
+    drag = undefined
+    if (ended?.frame !== undefined) cancelAnimationFrame(ended.frame)
+    if (!frame.hidden) frame.hidden = true
+    if (restore && ended?.change) redraw()
+    return ended
+  }
+  canvas.onpointerup = (e) => {
+    if (!drag || drag.id !== e.pointerId || !state) return
+    const grid = metrics(), p = point(e, grid),
+      start = endDrag(false),
+      moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
+    if (start.kind === 'frame') {
+      const picked = [...state.picked]
+      if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p, grid))])], false)
+      // Release the selection before a second click can write a new note.
+      else if (picked.length && !start.more) actions.pick([], false)
+      else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)
+      return
+    }
+    // A click is for the one note under it, and in the velocity lane sets it.
+    if (!moved && state.picked.size > 1) actions.pick([start.note.id], false)
+    if (moved || start.kind === 'velocity') {
+      const before = state
+      actions.change(effect(start, p, grid), moved || p.velocity !== start.velocity)
+      // An accepted edit already painted the new state. Restore a preview
+      // when the edit was refused or the pointer returned to its origin.
+      if (start.change && state === before) redraw()
+    }
+  }
+  canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
+    if (drag?.id === e.pointerId) endDrag()
+  }
+  canvas.onkeydown = (e) => {
+    if (!state || e.altKey) return
+    const name = keyName(e)
+    if (e.ctrlKey || e.metaKey) {
+      const action = !e.shiftKey && { a: actions.pickAll, c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[name]
+      if (action) {
+        e.preventDefault()
+        action()
+      }
+      return
+    }
+    const moves = {
+      ArrowLeft: { tick: -state.step },
+      ArrowRight: { tick: state.step },
+      ArrowUp: { pitch: 1 },
+      ArrowDown: { pitch: -1 },
+    }
+    const action = moves[name] ? () => actions.move(moves[name])
+      : { Enter: actions.enter, r: actions.rest, t: actions.tie, q: actions.quantize, Delete: actions.remove, Backspace: actions.remove,
+        Escape: () => { if (!endDrag()?.moved) actions.pick([], false) } }[name]
+    if (action) {
+      e.preventDefault()
+      action()
+    }
+  }
+  function position(value) {
+    tick = value
+    if (!painted || container.hidden) return
+    const { beat, gutter } = painted
+    const hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
+    if (head.hidden !== hidden) head.hidden = hidden
+    if (!hidden) head.style.transform = 'translateX(' + (gutter + ((tick - state.first) / state.ppq) * beat) + 'px)'
+  }
+  const observer = new ResizeObserver(redraw)
+  observer.observe(canvas)
+  return {
+    repaint: redraw,
+    draw(next) {
+      if (!state || next.notes !== state.notes || next.first !== state.first || next.beats !== state.beats || next.ppq !== state.ppq) {
+        windowNotes = undefined
+        if (drag) {
+          const interrupted = endDrag(false)
+          if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
+          if (interrupted.moved) actions.interrupted()
+        }
+      }
+      state = next
+      redraw()
+    },
+    position,
+    dragging: () => drag !== undefined,
+    close() {
+      if (drag?.frame !== undefined) cancelAnimationFrame(drag.frame)
+      drag = undefined
+      observer.disconnect()
+    },
+  }
+}
+
+// Both Studio editors use the source PPQ. An unavailable duration must not
+// accumulate rounding error when the musician repeats the same step.
+const rhythmRatios = new Map([
+  ['straight', [1, 1]], ['dotted', [3, 2]], ['double-dotted', [7, 4]], ['triplet', [2, 3]],
+])
+
+export function rhythmTicks(ppq, denominator, feel) {
+  const ratio = rhythmRatios.get(feel)
+  if (!ratio || !Number.isSafeInteger(ppq) || ppq <= 0 || ![1, 2, 4, 8, 16, 32, 64].includes(denominator)) return null
+  const ticks = (4 * ppq * ratio[0]) / (denominator * ratio[1])
+  return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : null
+}

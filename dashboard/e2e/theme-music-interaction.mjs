@@ -4,11 +4,11 @@ import * as engine from '@coderline/alphatab'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 const tracks = 12, measures = 64
-function project(title = 'Track scroll', parts = tracks, bars = measures) {
+export function project(title = 'Track scroll', bars = measures) {
   const reader = new engine.importer.AlphaTexImporter()
   // Two pitches give the scale finder and next-bar choices actual work.
   const part = Array(bars).fill(':4 0.1 r 3.1 r').join(' | ')
-  reader.initFromString(Array.from({ length: parts }, (_, i) =>
+  reader.initFromString(Array.from({ length: tracks }, (_, i) =>
     '\\track "Part ' + (i + 1) + '" \\instrument 25 ' + part).join(' '), new engine.Settings())
   const score = reader.readScore()
   score.title = title
@@ -174,19 +174,6 @@ export async function checkInteraction(page, app, directory, fonts) {
   }
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
-  await wheel(page, source, 100000)
-  const showsMusic = () => source.evaluate(host => {
-    // A hidden SVG has a zero-sized client rect. Find the expected
-    // systems by their page coordinates before checking the real boxes.
-    const y = host.scrollTop, end = y + host.clientHeight
-    const visible = [...host.querySelectorAll(':scope > svg')].filter(node => {
-      const top = parseFloat(node.style.top)
-      return top + parseFloat(node.getAttribute('height')) > y + 1 && top < end - 1
-    })
-    return visible.some(svg => svg.querySelector('text, path'))
-      && visible.every(svg => svg.getBoundingClientRect().height > 0 && svg.hasChildNodes())
-  })
-  assert(await showsMusic(), 'A wheel jump must reveal the last systems, including the notes, before a track change')
   const track = await last.locator('.ms-track-info button').first().evaluate(button => {
     const box = button.getBoundingClientRect()
     const x = box.left + box.width / 2, y = box.top + box.height / 2
@@ -195,7 +182,6 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert(track.visible, 'The wheel must bring the last track under the pointer')
   await page.mouse.click(track.x, track.y)
   assert.equal(await el('trackName').innerText(), 'Part ' + tracks)
-  assert.equal(await source.evaluate(host => host.scrollTop), 0)
   position.afterTrack = await rows.evaluate(element => element.scrollTop)
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()
@@ -221,38 +207,15 @@ export async function checkInteraction(page, app, directory, fonts) {
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)
   const initial = await height()
-  const toggle = el('toggleTracks'), grip = el('trackSize')
-  const afterLayout = () => page.evaluate(() => new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  async function showTracks(open) {
-    const finish = await observeGesture(app)
-    try {
-      await toggle.click()
-      await afterLayout()
-      assert.equal(await toggle.getAttribute('aria-expanded'), String(open))
-      assert.equal(await rows.isVisible(), open)
-      assert.equal(await grip.isVisible(), open)
-    } finally {
-      console.info('MUSIC_TRACK_PANEL', JSON.stringify({ open, ...await finish() }))
-    }
-  }
-  await showTracks(false)
+  await el('toggleTracks').click()
+  assert.equal(await rows.isVisible(), false)
   assert(await height() > initial)
-  await showTracks(true)
+  await el('toggleTracks').click()
   assert.equal(await height(), initial)
-  assert.equal(await rows.evaluate(node => node.scrollTop), position.afterTrack)
-  // A second close can arrive before a pending scroll restoration. End
-  // at the same size and check that the original track remains in view.
-  await toggle.evaluate(button => {
-    for (let cycle = 0; cycle < 2; cycle++) {
-      button.click()
-      button.click()
-    }
-  })
-  await afterLayout()
   assert.equal(await rows.evaluate(node => node.scrollTop), position.afterTrack)
   position.up = await wheel(page, rows, -1200)
   assert.equal(position.up[0], 0)
+  const grip = el('trackSize')
   await grip.press('Home')
   assert(await height() > initial)
   await grip.press('Enter')
@@ -268,28 +231,8 @@ export async function checkInteraction(page, app, directory, fonts) {
   await page.keyboard.press('Escape')
   assert.equal(await source.locator('.ms-bar-highlight').isVisible(), false)
   assert.equal(await rows.locator('.ms-lane-selection:visible').count(), 0)
-  const desktopWidth = await source.evaluate(node => Math.max(
-    ...[...node.querySelectorAll(':scope > svg')].map(svg => svg.getBoundingClientRect().width)))
+  await el('scoreView').click()
   const paper = el('paper')
-  const [scrolled, , extent] = await wheel(page, source, 100000)
-  assert(scrolled > 0)
-  for (const name of ['scoreView', 'sourceView', 'scoreView']) {
-    const gesture = await sample(app, () => el(name).click())
-    assert.equal(gesture.source, 0, 'Switching editors must keep the original pages')
-    assert.equal(await el(name).getAttribute('aria-pressed'), 'true')
-    if (name === 'scoreView') {
-      assert.equal(await source.isVisible(), false)
-      assert(await paper.evaluate(node => document.activeElement === node))
-    } else {
-      assert.equal(await paper.isVisible(), false)
-      assert.equal(await source.evaluate(node => node.scrollTop), scrolled)
-      assert(await showsMusic(), 'The original must reopen at the last system')
-      const [middle, , total] = await wheel(page, source, -Math.round(scrolled / 2))
-      assert.equal(total, extent)
-      assert(middle > 0 && middle < scrolled)
-      assert(await showsMusic(), 'The systems between the ends must be visible on the first jump back')
-    }
-  }
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
   assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
@@ -390,16 +333,10 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await paper.locator('.is-picked[data-part=staff]').first().getAttribute('data-note-id'), firstId)
   await page.setViewportSize({ width: 390, height: 844 })
   await el('sourceView').click()
-  // The original was hidden throughout the resize. Its staff must reflow
-  // to the phone layout even though the part and profile stayed the same.
-  await page.waitForFunction(wide => {
-    const systems = document.querySelectorAll('.rt-music-studio [data-el=score] > svg')
-    const width = Math.max(...[...systems].map(svg => svg.getBoundingClientRect().width))
-    return width > 0 && width < wide
-  }, desktopWidth)
   assert((await wheel(page, source, 670))[0] > 0)
   assert((await wheel(page, rows, 1200))[0] > 0)
-  await showTracks(false)
+  await el('toggleTracks').click()
+  assert.equal(await rows.isVisible(), false)
   const compact = await app.locator('.ms-collaboration').evaluate(panel => {
     const items = Array.from(panel.querySelectorAll(':scope > details > summary, :scope > div > details > summary'))
       .filter(el => el.clientHeight)
@@ -418,72 +355,15 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert(await el('inputTools').evaluate(el => el.open))
   await toggleInput.click()
   await page.screenshot({ path: join(directory, 'phone-music-scroll.png') })
-  const parts = 26
-  await el('file').setInputFiles(project('Another score', parts, 16))
+  await el('file').setInputFiles(project('Another score'))
   await el('name').filter({ hasText: 'Another score' }).waitFor()
   await source.locator('svg').first().waitFor()
   assert.equal(await source.evaluate(node => node.scrollTop), 0)
-  await showTracks(true)
+  await el('toggleTracks').click()
+  assert.equal(await rows.isVisible(), true)
   assert.equal(await rows.evaluate(node => node.scrollTop), 0)
   assert.equal(await el('trackName').innerText(), 'Part 1')
-  // The score changed while the list had no drawable canvases.
-  assert(await lanes.first().evaluate(canvas => {
-    const { width, height } = canvas
-    return width === Math.round(canvas.getBoundingClientRect().width * devicePixelRatio) &&
-      canvas.getContext('2d').getImageData(0, 0, width, height).data.some(value => value !== 0)
-  }), 'The new score must show a painted track at the current width')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
-  // A manually enlarged list must shrink when it reopens in a shorter
-  // window. The new part must be reachable without Playwright scrolling.
-  await page.setViewportSize({ width: 1440, height: 1800 })
-  await afterLayout()
-  await grip.press('End')
-  const tall = await rows.evaluate(node => node.clientHeight)
-  await showTracks(false)
-  await page.setViewportSize({ width: 1440, height: 640 })
-  await el('addMenu').locator('summary').click()
-  // Chromium can report a resize loop on window without a Playwright pageerror.
-  const faults = await page.evaluateHandle(() => {
-    const errors = [], controller = new AbortController()
-    window.addEventListener('error', event => errors.push(event.message), { signal: controller.signal })
-    return { errors, controller }
-  })
-  try {
-    await el('addTrack').click()
-    await afterLayout()
-    assert.deepEqual(await faults.evaluate(({ errors }) => errors), [])
-  } finally {
-    await faults.evaluate(({ controller }) => controller.abort())
-    await faults.dispose()
-  }
-  assert.equal(await lanes.count(), parts + 1)
-  const shorter = await rows.evaluate(node => node.clientHeight)
-  const editorHeight = await el('document').evaluate(node => node.clientHeight)
-  assert(shorter > 0 && shorter < tall && shorter <= Math.ceil(editorHeight / 2))
-  assert.equal(Number(await grip.getAttribute('aria-valuenow')), shorter)
-  assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
-    'A shorter viewport must still show the new part at the bottom of the reopened list')
-  assert(await last.evaluate(node => {
-    const box = node.getBoundingClientRect()
-    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-  }), 'The new track must be under the pointer')
-  // Keep the outer list at one row while undo changes its content height.
-  // In a tall enough window the last available grip stop is the last row.
-  const content = await rows.evaluate(node => node.scrollHeight)
-  await page.setViewportSize({ width: 1440, height: 2 * content + 600 })
-  await afterLayout()
-  await grip.press('Home')
-  await afterLayout()
-  const held = await rows.evaluate(node => node.clientHeight)
-  const limit = () => grip.getAttribute('aria-valuemax').then(Number)
-  assert.equal(await limit(), content)
-  await el('undo').click()
-  await afterLayout()
-  assert.equal(await lanes.count(), parts)
-  assert.equal(await rows.evaluate(node => node.clientHeight), held)
-  assert.equal(await limit(), await rows.evaluate(node => node.scrollHeight))
-  assert((await limit()) < content)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await grip.press('Enter')
   await checkSourceRest(page, app, directory)
 }

@@ -18,6 +18,16 @@ const StageSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('measuring', 'http', 'client'), slot_id: Schema.String }),
 )
 
+const InventorySchema = Schema.Union(
+  Schema.Struct({ kind: Schema.Literal('not_collected', 'collected') }),
+  Schema.Struct({
+    kind: Schema.Literal('partial'),
+    ordinary: Schema.NonNegativeInt,
+    source_bound: Schema.NonNegativeInt,
+    departures: Schema.NonNegativeInt,
+  }),
+)
+
 const ActivitySchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('waiting', 'reading_stores') }),
   Schema.Struct({
@@ -57,10 +67,12 @@ const PhaseSchema = Schema.Struct({
 const AnswerSchema = Schema.Struct({
   owner: Schema.NullOr(Schema.Union(PhaseSchema, Schema.Struct({
     pending: Schema.Boolean,
+    observation_retry: Schema.optional(Schema.Boolean),
     set_aside: Schema.NonNegativeInt,
     activity: ActivitySchema,
     last_pass: Schema.NullOr(Schema.Struct({
       ended_at: Schema.String,
+      inventory: Schema.optional(InventorySchema),
       coverage: Schema.optional(CoverageSchema),
       outcome: Schema.Union(
         Schema.Struct({ kind: Schema.Literal('ended'), classification: PassEndSchema }),
@@ -99,9 +111,24 @@ function currentStage(stage: Schema.Schema.Type<typeof StageSchema>) {
   }
 }
 
-function doing({ activity, pending }: Owner) {
+// One Keeper can be missing from several observations. Keep the units separate.
+function unread(inventory: LastPass['inventory']) {
+  if (inventory?.kind !== 'partial') return null
+  const { ordinary, source_bound, departures } = inventory
+  return html`<span role="status">
+    일부 자료를 확인하지 못했습니다.
+    ${ordinary > 0 && html`<span>일반 기억 ${count(ordinary)}곳. </span>`}
+    ${source_bound > 0 && html`<span>파일에 연결된 기억 ${count(source_bound)}곳. </span>`}
+    ${departures > 0 && html`<span>변경 이력 ${count(departures)}곳. </span>`}
+  </span>`
+}
+
+function doing({ activity, pending, observation_retry }: Owner) {
   switch (activity.kind) {
-    case 'waiting': return pending ? '곧 시작합니다.' : '새 기억을 기다리고 있습니다.'
+    case 'waiting':
+      if (pending) return '곧 시작합니다.'
+      if (observation_retry) return '다음 점검 때 다시 시도합니다.'
+      return '새 기억을 기다리고 있습니다.'
     case 'reading_stores': return 'Keeper들의 기억을 읽고 있습니다.'
     case 'preparing_request': return `기억 ${activity.facts}건을 모델에 물을 준비를 하고 있습니다.`
     case 'walking_lane': {
@@ -127,17 +154,22 @@ function doing({ activity, pending }: Owner) {
 }
 
 /** What follows "마지막 정리(3분 전)", and whether that pass did what it was for. */
-function ending({ outcome }: LastPass): { readonly words: string; readonly well: boolean } {
+function ending(last: LastPass): { readonly words: string; readonly well: boolean } {
+  const { outcome } = last
   if (outcome.kind === 'raised') return { words: `는 도중에 멈췄습니다: ${outcome.detail}`, well: false }
   const { classification } = outcome
   switch (classification.kind) {
-    case 'drained': return { words: '는 끝까지 마쳤습니다.', well: true }
+    case 'drained': return { words: '에서는 읽은 기억의 검토를 마쳤습니다.', well: true }
+    case 'nothing_pending': return { words: '에서 읽은 기억 중 새로 분류할 항목이 없었습니다.', well: true }
     case 'withdrawn': return { words: '에서는 조건이 바뀌어 진행 중이던 요청을 거두었습니다.', well: true }
-    case 'nothing_pending': return { words: '에는 새로 분류할 기억이 없었습니다.', well: true }
-    case 'lane_silent': return { words: '에서는 모델이 답하지 않았습니다. 잠시 뒤 다시 묻습니다.', well: false }
-    case 'not_asked': return classification.reason === 'replacing'
-      ? { words: '에서는 모델 순서를 바꾸는 중이라 묻지 않았습니다. 잠시 뒤 다시 묻습니다.', well: true }
-      : { words: `에서는 모델에 묻지 못했습니다: ${classification.detail}`, well: false }
+    case 'lane_silent': return { words: '에서는 모델이 답하지 않았습니다.', well: false }
+    case 'not_asked':
+      if (turnedOff(last)) {
+        return { words: '에서는 분류 기능이 꺼져 있었습니다.', well: true }
+      }
+      return classification.reason === 'replacing'
+        ? { words: '에서는 모델 순서를 바꾸는 중이라 묻지 않았습니다.', well: true }
+        : { words: `에서는 모델에 묻지 못했습니다: ${classification.detail}`, well: false }
     case 'host_failed': return { words: `는 실패했습니다: ${classification.detail}`, well: false }
   }
 }
@@ -183,7 +215,7 @@ export function CuratorStatus({ readAt }: { readonly readAt: number }) {
   const line = (words: unknown, well = true) => html`
     <p className=${well ? 'kn-curator-status kn-row-meta' : 'kn-curator-status kn-notice kn-notice--warn'} aria-busy=${busy}>
       <span>${words}</span>
-      <button type="button" className="btn-ghost kn-btn-compact" disabled=${busy} onClick=${refresh}
+      <button type="button" className="btn-ghost kn-btn-compact" aria-disabled=${busy} onClick=${busy ? undefined : refresh}
         aria-label="공유 기억 정리 상태 새로고침">상태 새로고침</button>
     </p>`
   // An earlier diagnostic may no longer belong to the reader. Withdraw
@@ -194,13 +226,16 @@ export function CuratorStatus({ readAt }: { readonly readAt: number }) {
   const { owner } = reading.value
   if (owner === null) return line('이 서버에는 지금 공유 기억을 정리하는 작업이 없습니다.')
   if ('phase' in owner) return line(html`<span role="status">${phaseWords[owner.phase]}</span>`)
-  const off = turnedOff(owner.last_pass)
-  if (off && owner.activity.kind === 'waiting') return line('공유 기억 정리가 꺼져 있습니다.')
-  const last = off ? null : owner.last_pass
+  const last = owner.last_pass
+  const gaps = unread(last?.inventory)
+  if (!gaps && turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending) {
+    return line('공유 기억 정리가 꺼져 있습니다.')
+  }
   const end = last && ending(last)
   return line(html`
     공유 기억 정리: ${doing(owner)}
     ${last && end ? html` 마지막 정리(<${TimeAgo} timestamp=${last.ended_at} />)${end.words}${limits(last.coverage)}` : ' 아직 끝난 정리가 없습니다.'}
+    ${gaps}
     ${owner.set_aside > 0 && ` 모든 모델이 거절한 기억 ${owner.set_aside}건은 빼 두었습니다.`}
-  `, end?.well ?? true)
+  `, !gaps && (end?.well ?? true))
 }

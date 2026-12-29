@@ -315,6 +315,18 @@ let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
 ;;
 
+let check_read_failure ~base_path ~inventory =
+  match Curator.Status.read ~base_path with
+  | Ok (Some { observation_retry; last_pass = Some pass; _ }) ->
+    check bool "the tick will retry the failed read" true observation_retry;
+    check bool "only this pass supplies the inventory" true (pass.inventory = inventory);
+    (match pass.outcome with
+     | Ended (Host_failed (step, _)) -> check bool "failed at read time" true (step = Reading)
+     | Raised _ | Ended (Nothing_pending | Not_asked _ | Drained | Withdrawn | Lane_silent) ->
+       fail "expected a failure to read")
+  | Ok (Some { last_pass = None; _ } | None) | Error _ -> fail "missing result after read failure"
+;;
+
 (* The first slot answers the wrong subject. The next finds an old claim
    with different words. An oversized classification then renumbers both
    subjects, without repeating the searches or applying either plan as data. *)
@@ -595,8 +607,15 @@ let test_withdraw_waiting_requests () =
       set Authz_keeper_event.Owner_only);
     check int "revoking access releases the wait without another memory write" 0 (queue ());
     check int "the revoked source did not get a fallback assignment" 1 (claim_count base_path);
+    commit_facts ~base_path ~keeper_id:"harbor" ["new fact"];
+    blocked Curator.Choosing_queries;
+    Rbac.with_unreadable_zone (fun () ->
+      await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
+      check int "a stopped authority cancels the wait with every seat still held" 0 (queue ());
+      check int "no assignment when authority cannot be checked" 1 (claim_count base_path);
+      check_read_failure ~base_path ~inventory:Curator.Collected);
     after_pass ~clock base_path (fun () ->
-      commit_facts ~base_path ~keeper_id:"harbor" ["new fact"];
+      Curator.retry_pending_observations ~base_path;
       blocked Curator.Choosing_queries;
       free_lane ());
     check int "replacing the lane releases the search wait" 0 (queue ());
@@ -1164,6 +1183,28 @@ let test_vanished_refusal_is_forgotten () =
       check int "the returned fact reached the ledger" 1 (claim_count base_path)))
 ;;
 
+(* Read the projection sent to the operator, after the actual owner settles.
+   Model silence and a failed inventory are separate reasons for a retry. *)
+let last_inventory base_path =
+  let open Yojson.Safe.Util in
+  let status = match Curator.Status.read ~base_path with
+    | Ok (Some status) -> Curator.Status.to_json status
+    | Ok None | Error _ -> fail "missing operator status"
+  in
+  let last = member "last_pass" status in
+  let inventory = member "inventory" last in
+  let gaps = match member "kind" inventory with
+    | `String "collected" -> None
+    | `String "partial" ->
+      let n key = member key inventory |> to_int in
+      Some (n "ordinary", n "source_bound", n "departures")
+    | _ -> fail "expected an observed inventory"
+  in
+  gaps, (member "observation_retry" status |> to_bool)
+;;
+
+let inventory_check label = check (pair (option (triple int int int)) bool) label
+
 let test_unreadable_is_not_removed () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
@@ -1173,6 +1214,7 @@ let test_unreadable_is_not_removed () =
     commit_facts ~base_path ~keeper_id [ "Unchanged" ];
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
     let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    let files = Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id in
     let bytes = In_channel.with_open_bin path In_channel.input_all in
     let other claims =
       after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"second" claims)
@@ -1182,11 +1224,30 @@ let test_unreadable_is_not_removed () =
       get (Fs_compat.save_file_atomic_strict path "{");
       other [];
       check int "empty readable inventory is inconclusive" 1 (set_aside base_path);
-      check bool "partial observation wakes the tick" true (snapshot base_path).observation_retry;
+      inventory_check "unconfirmed snapshot and history with nothing pending"
+        (Some (1, 0, 1), true) (last_inventory base_path);
+      get (Fs_compat.save_file_atomic_strict files "{");
       other [ "Available" ];
       check int "partial inventory retains earlier evidence" 1 (set_aside base_path);
       check int "the healthy store still progresses" 1 (claim_count base_path);
+      check bool "the readable work drained" true
+        ((snapshot base_path).classification = Some Curator.Drained);
+      inventory_check "one Keeper can have three gaps even when the batch drains"
+        (Some (1, 1, 1), true) (last_inventory base_path);
       get (Fs_compat.save_file_atomic_strict path bytes);
+      tick ~clock base_path;
+      inventory_check "only the file-bound store is still unreadable"
+        (Some (0, 1, 0), true) (last_inventory base_path);
+      Sys.remove files;
+      let saved = keepers_dir ^ ".saved" in
+      Unix.rename keepers_dir saved;
+      Fun.protect ~finally:(fun () -> Unix.rename saved keepers_dir) (fun () ->
+        tick ~clock base_path;
+        check int "losing the whole inventory cannot retire support" 1 (claim_count base_path);
+        check_read_failure ~base_path ~inventory:Curator.Not_collected);
+      tick ~clock base_path;
+      inventory_check "a missing file is a confirmed absence"
+        (None, false) (last_inventory base_path);
       other [ "Available"; "Another" ];
       check int "the restored refusal was not retried" 1 (count_of [ "Unchanged" ] (asked ()));
       check int "the restored refusal still stands" 1 (set_aside base_path)))
@@ -1201,7 +1262,7 @@ let test_departure_retry () =
     commit_facts ~base_path ~keeper_id [ claim ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check int "the fact supports one claim" 1 (claim_count base_path);
-      check bool "standalone snapshots do not spin" false (snapshot base_path).observation_retry;
+      inventory_check "standalone snapshots do not spin" (None, false) (last_inventory base_path);
       retract_fixture ~base_path ~config ~keeper_id claim;
       let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
       let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
@@ -1209,12 +1270,14 @@ let test_departure_retry () =
       Unix.mkdir path 0o700;
       after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
       check int "the read failure is not a departure" 1 (claim_count base_path);
-      check bool "unreadable history alone needs a retry" true (snapshot base_path).observation_retry;
+      inventory_check "unreadable history alone needs a retry"
+        (Some (0, 0, 1), true) (last_inventory base_path);
       Unix.rmdir path;
       Unix.rename (path ^ ".saved") path;
       tick ~clock base_path;
       check int "the next tick sees the durable retraction" 0 (claim_count base_path);
-      check bool "reconciliation cleared the retry" false (snapshot base_path).observation_retry;
+      inventory_check "reconciliation cleared the retry and the warning"
+        (None, false) (last_inventory base_path);
       check int "the classified claim was never resubmitted" 1 (count_of [ claim ] (asked ()))))
 ;;
 

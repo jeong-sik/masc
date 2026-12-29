@@ -53,6 +53,44 @@ it('does not report a job that was never turned on as a failure', async () => {
   expect(view.container.textContent).not.toContain('the lane is off')
 })
 
+it('keeps gaps with their pass through a retry, recovery and reader change', async () => {
+  const observed = (classification: Record<string, string>, inventory: unknown, retry = true) => {
+    const { owner } = ended(classification)
+    return { owner: { ...owner, observation_retry: retry, last_pass: { ...owner.last_pass, inventory } } }
+  }
+  const gaps = { kind: 'partial', ordinary: 2, source_bound: 1, departures: 3 }
+  answer = observed({ kind: 'drained' }, gaps)
+  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
+  const refresh = () => fireEvent.click(view.getByRole('button'))
+  const warning = () => view.container.querySelector('.kn-notice--warn')
+  await waitFor(() => expect(counts()).toEqual([2, 1, 3]))
+  expect(warning()).not.toBeNull()
+  answer = observed({ kind: 'nothing_pending' }, { ...gaps, ordinary: 0, source_bound: 0 })
+  refresh()
+  await waitFor(() => expect(counts()).toEqual([3]))
+  expect(warning()).not.toBeNull()
+  answer = observed({ kind: 'lane_silent' }, { kind: 'collected' })
+  refresh()
+  await waitFor(() => expect(warning()).not.toBeNull())
+  expect(counts()).toEqual([])
+  expect(view.queryByRole('status')).toBeNull()
+  answer = observed({ kind: 'drained' }, { kind: 'collected' }, false)
+  refresh()
+  await waitFor(() => expect(view.container.querySelector('time')).not.toBeNull())
+  expect(warning()).toBeNull()
+  answer = observed({ kind: 'not_asked', reason: 'off', detail: 'fixture' }, gaps)
+  refresh()
+  await waitFor(() => expect(counts()).toEqual([2, 1, 3]))
+  expect(warning()).not.toBeNull()
+  answer = { owner: { phase: 'idle' } }
+  refresh()
+  expect(counts()).toEqual([])
+  await view.findByRole('status')
+  expect(view.container.querySelector('time')).toBeNull()
+  expect(warning()).toBeNull()
+})
+
 it('rechecks a slot wait without a memory change and withdraws the prior slot on a scoped read', async () => {
   const waiting = '2026-12-29T14:12:03.000Z'
   const started = '2026-12-29T14:14:08.000Z'
@@ -74,11 +112,20 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   expect(view.container.querySelector('code')?.textContent).toBe(slot)
   let release!: (value: Response) => void
   vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
-  fireEvent.click(view.getByRole('button'))
+  const button = view.getByRole('button')
+  button.focus()
+  fireEvent.click(button)
+  const requests = vi.mocked(fetch).mock.calls.length
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(button)
+  expect(vi.mocked(fetch).mock.calls.length).toBe(requests)
+  expect(document.activeElement).toBe(button)
   expect(view.container.textContent).not.toContain(slot)
   expect(since()).toBeUndefined()
   release(Response.json({ owner: { phase: 'asking' } }))
   await view.findByRole('status')
+  expect(document.activeElement).toBe(button)
+  expect(button.getAttribute('aria-disabled')).toBe('false')
   expect(view.container.textContent).not.toContain(slot)
   expect(since()).toBeUndefined()
   for (const [url, init] of vi.mocked(fetch).mock.calls) {

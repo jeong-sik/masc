@@ -452,6 +452,20 @@ workspace-wide counts and diagnostics. An admin's PAT needs the explicit
 operator Keeper effect for that view. Responses are private and must not
 be stored.
 
+The operator's `last_pass.inventory` describes the read that supplied
+that pass. Its `kind` is `not_collected` if collection failed, `collected`
+if every observation was available or known missing, or `partial`. A
+partial read counts unavailable observations by Keeper in `ordinary`,
+`source_bound` and `departures`. A Keeper can contribute to several
+counts. The diagnostic contains no Keeper names, paths or store errors.
+A standalone snapshot can be readable with bounded history.
+
+`drained` and `nothing_pending` describe the work found in the readable
+inventory. Either can accompany a partial read. The maintenance tick
+retries a partial read even if classification was off. Other reasons
+such as a silent model can also require a retry. The operator's
+`observation_retry` and the tick use the same finished pass.
+
 During search planning or classification, the owner reports the current
 step and its start time. A wait for provider capacity names no model.
 Input measurement and HTTP dispatch name the candidate from the flow

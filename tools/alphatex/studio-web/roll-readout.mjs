@@ -17,6 +17,11 @@ export function rollReadout(container, pitchName, drumNames) {
   strip.append(row)
   container.after(strip)
 
+  function position(state, tick) {
+    const pos = state.meter(tick)
+    const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks
+    return pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : '')
+  }
   function show(state, action, note, help) {
     writeLabel(mode, action)
     writeLabel(hint, help)
@@ -25,11 +30,9 @@ export function rollReadout(container, pitchName, drumNames) {
       return
     }
     const { tick, pitch, duration, velocity } = note
-    const pos = state.meter(tick)
-    const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks
     const name = state.drum ? drumNames.get(pitch) : pitchName(pitch)
     writeLabel(key, name ? name + ' (' + pitch + ')' : 'MIDI ' + pitch)
-    writeLabel(when, pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : ''))
+    writeLabel(when, position(state, tick))
     writeLabel(length, '길이 ' + duration + '틱')
     writeLabel(strength, '세기 ' + velocity)
   }
@@ -44,6 +47,16 @@ export function rollReadout(container, pitchName, drumNames) {
   }
   return {
     selection,
+    loop(state, range, moving) {
+      if (!range) return show(state, '눈금자', null, moving
+        ? '곡 안에서 한 칸 이상 끌어 주세요' : '클릭해 이동 · 끌어서 A–B 반복')
+      writeLabel(mode, moving ? '반복 설정' : '반복 구간')
+      writeLabel(key, 'A ' + position(state, range.startTick))
+      writeLabel(when, 'B ' + position(state, range.endTick))
+      writeLabel(length, '')
+      writeLabel(strength, '')
+      writeLabel(hint, moving ? '놓아서 설정 · Esc 취소' : '끌어서 변경 · L 해제')
+    },
     point(state, note, input) {
       if (note) show(state, state.writable ? '음표' : '읽기 전용', note,
         state.writable ? '끌어서 이동 · 끝을 끌어 길이 조절' : '원본 트랙')

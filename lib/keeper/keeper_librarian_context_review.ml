@@ -34,7 +34,12 @@ type skip_reason = No_contexts | Unavailable of System_one_config.unavailable_re
 type observation =
   | Skipped of skip_reason
   | Checking of request
-  | Complete of { request : request; result : result; elapsed_s : float }
+  | Complete of
+      { request : request
+      ; result : result
+      ; elapsed_s : float
+      ; resumed_after_settings_change : bool
+      }
 
 let source_json (s : Context.source) =
   `Assoc ["reference", `String s.reference; "content", (Context.public_source s).content]
@@ -96,12 +101,15 @@ let observation_to_yojson = function
       | Unavailable r -> System_one_config.unavailable_reason_to_string r
       | Invalid_question detail -> detail)]
   | Checking request -> `Assoc ["status", `String "incomplete"; "request", request_json request]
-  | Complete {request; result; elapsed_s} ->
+  | Complete {request; result; elapsed_s; resumed_after_settings_change} ->
     let fields = match result with
       | Judged {receipt; verdict} -> ["status", `String "judged"; "verdict", `String (label verdict); "response", receipt_json receipt]
       | Invalid_answer {receipt; detail} -> ["status", `String "invalid_answer"; "detail", `String detail; "response", receipt_json receipt]
       | Failed failure -> ["status", `String "failed"; "failure", System_one_client.failure_to_yojson failure]
-    in `Assoc (fields @ ["elapsed_s", `Float elapsed_s; "request", request_json request])
+    in `Assoc (fields @
+      [ "elapsed_s", `Float elapsed_s
+      ; "resumed_after_settings_change", `Bool resumed_after_settings_change
+      ; "request", request_json request ])
 
 type withholding_kind =
   | Not_withheld
@@ -136,18 +144,20 @@ let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
     observe (Checking request);
     let now () = Eio.Time.now clock in
     let started = now () in
-    let complete result = finish (Complete {request; result; elapsed_s = now () -. started}) in
     let ask destinations =
       System_one_client.evaluate ~clock ~destinations
         ~state:request.state ~questions:[question_id, request.question] ()
     in
-    let reviewed =
+    let reviewed, resumed_after_settings_change =
       match ask armed with
-      | Ok _ as answered -> answered
+      | Ok _ as answered -> answered, false
       | Error failure as original ->
         (match System_one_config.refresh_unsent policy Context_review ~keeper_id armed failure with
-         | None -> original
-         | Some fresh -> ask fresh)
+         | None -> original, false
+         | Some fresh -> ask fresh, true)
+    in
+    let complete result =
+      finish (Complete {request; result; elapsed_s = now () -. started; resumed_after_settings_change})
     in
     match reviewed with
       | Error failure when System_one_client.withdrawn_before_dispatch failure ->

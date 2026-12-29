@@ -1065,8 +1065,10 @@ Saving `runtime.toml` withdraws questions still waiting for an account and
 stops the remaining attempts. A context review withdrawn before its first
 request checks the new settings once. It can proceed if the Keeper still
 has permission and the order, accounts and models remain the same. Otherwise
-the review is skipped. If a target has already refused the review, withdrawing
-the reserve keeps the failure and the proposed summary stays on hold.
+the review is skipped. Completed reviews record this in
+`context_review.resumed_after_settings_change`. If a target has already
+refused the review, withdrawing the reserve keeps the failure and the
+proposed summary stays on hold.
 
 **Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`
 sets the review steps independently. When a comment has no addressee,

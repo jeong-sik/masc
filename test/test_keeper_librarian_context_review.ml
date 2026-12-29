@@ -75,6 +75,8 @@ let check_withdrawn_review ~policy ~clock ~keeper_id ~input ~proposed ~requests 
   let _, recorded = after_change { policy with board_attention = not policy.board_attention } in
   Alcotest.(check int) "a Board edit still lets exactly one request reach the reviewer"
     (previous + 1) (List.length !requests);
+  Alcotest.(check bool) "the single request was admitted after a settings change" true
+    Yojson.Safe.Util.(member "resumed_after_settings_change" recorded |> to_bool);
   Alcotest.(check string) "the reviewer's actual verdict was used" "faithful"
     (member "verdict" recorded |> text)
 
@@ -256,6 +258,9 @@ let test_case ~base_path ~registry scenario () =
     Alcotest.(check string) "explicit Context-only result" "skipped_context_only"
       (member "memory_write" output |> text);
   let review = member "context_review" output and write = member "context_write" output in
+  if scenario = Faithful then
+    Alcotest.(check bool) "the ordinary review did not need a fresh grant" false
+      Yojson.Safe.Util.(member "resumed_after_settings_change" review |> to_bool);
   Alcotest.(check string) "publication outcome is explicit"
     (if scenario = Cancel_review then "not_attempted"
      else if scenario = Rejected || scenario = Missing || scenario = Invalid || scenario = Http_failure then "withheld"

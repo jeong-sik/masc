@@ -4,6 +4,9 @@ type verdict = Faithful | Needs_revision | Insufficient_evidence
 
 type observation
 val observation_to_yojson : observation -> Yojson.Safe.t
+(** Completed reviews record whether they resumed after a settings change.
+    Elapsed time covers the entire wait, including reauthorization. *)
+
 type withholding_kind =
   | Not_withheld
   | Needs_revision

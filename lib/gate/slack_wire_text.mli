@@ -48,6 +48,12 @@ val valid_subteam_id : string -> bool
 val valid_channel_id : string -> bool
 (** Exact IDs for structured mentions and channel destinations. *)
 
+val fold_direct_mentions :
+  ('a -> start:int -> stop:int -> string -> 'a) -> 'a -> string -> 'a
+(** In order, the bare [<@U…>] or [<@W…>] and strict [<!subteam^S…|label>]
+    tokens a Keeper may preserve in prose. A group label is optional. Byte
+    offsets delimit the original token, [stop] excluded. No entity decoding. *)
+
 val escape : string -> string
 (** Plain text as Slack writes it: [&], [<] and [>] as entities, nothing else
     changed, so it holds no escape. [render ~user (escape s) = s] for every
@@ -71,6 +77,10 @@ val pieces : string -> piece list
 
 val user_ids : string -> string list
 (** The user ids the text mentions, in first-mention order, each once. *)
+
+val web_link : ?https_only:bool -> string -> string option
+(** An HTTP(S) address suitable for display, without a userinfo field.
+    Does not initiate or authorize any request. *)
 
 val markdown_link : url:string -> label:string option -> string
 (** A link as {!render} writes it. *)

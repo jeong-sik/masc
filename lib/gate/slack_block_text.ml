@@ -17,14 +17,6 @@ let nonempty text = if String.trim text = "" then None else Some text
 
 open Option.Syntax
 
-let map_all f xs =
-  let rec loop rev = function
-    | [] -> Some (List.rev rev)
-    | x :: rest ->
-      (match f x with None -> None | Some value -> loop (value::rev) rest)
-  in
-  loop [] xs
-
 (* What a piece says of the message it stands in. *)
 type standing =
   | Whole
@@ -71,20 +63,10 @@ let rec get_text ~render (item : Yojson.Safe.t) =
   | Some (`Assoc _ as object_) -> get_text ~render object_
   | _ -> None
 
-let public_link raw =
-  match Url_text.read raw with
-  | None -> None
-  | Some uri ->
-  match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
-  | Some ("https" | "http"), Some host, None
-    when host <> "" && not (String.exists (function
-      | '<' | '>' | '\\' | '\127' -> true | c -> c <= ' ') raw) -> Some raw
-  | _ -> None
-
 (* Slack may escape an address in a block, and never the words beside it. *)
 let address key item = Option.map Slack_wire_text.decode_entities (string key item)
 
-let public_address key item = Option.bind (address key item) public_link
+let public_address key item = Option.bind (address key item) (Slack_wire_text.web_link ~https_only:false)
 
 let visible_link ~render item =
   let label = get_text ~render item in
@@ -188,54 +170,6 @@ let rich_text ?(format = Markdown) ~render item =
   in
   Slack_rich_text.read item |> List.map row |> List.filter says_something |> concat "\n"
 
-(* Slack's data is labelled. Order each series by the categories, never
-   silently zip differently ordered observations onto the wrong labels. *)
-let data_point point =
-  let* label = string "label" point in
-  match field "value" point with
-  | Some (`Int _ as number) -> Some (label, number)
-  | Some (`Float f as number) when Float.is_finite f -> Some (label, number)
-  | _ -> None
-
-let axis_series labels item =
-  let* name = string "name" item in
-  let* data = map_all data_point (list "data" item) in
-  if List.compare_lengths data labels <> 0 then None
-  else
-    let by_label = Hashtbl.create (List.length labels) in
-    List.iter (fun (label, point) -> Hashtbl.replace by_label label point) data;
-    (* Categories are unique. A repeated point leaves a category missing. *)
-    let* points = map_all (Hashtbl.find_opt by_label) labels in
-    Some (`Assoc ["label", `String name; "values", `List points])
-
-let as_text = function `String s -> Some s | _ -> None
-
-let chart item =
-  let* title = string "title" item in
-  let* chart = field "chart" item in
-  let* kind = string "type" chart in
-  let* labels, series, axes =
-    match kind with
-    | "pie" ->
-      let* slices = map_all data_point (list "segments" chart) in
-      let labels, values = List.split slices in
-      Some (labels, [`Assoc ["label", `String title; "values", `List values]], [])
-    | "line" | "area" | "bar" ->
-      let* axis = field "axis_config" chart in
-      let* labels = map_all as_text (list "categories" axis) in
-      if List.length (List.sort_uniq String.compare labels) <> List.length labels then None
-      else
-        let* series = map_all (axis_series labels) (list "series" chart) in
-        let axes = List.filter_map (fun k ->
-          Option.map (fun s -> k, `String s) (string k axis)) ["x_label";"y_label"] in
-        Some (labels, series, axes)
-    | _ -> None
-  in
-  if labels = [] || series = [] then None else
-    let data = `Assoc (["type", `String kind; "title", `String title
-      ; "labels", `List (List.map (fun s -> `String s) labels); "series", `List series] @ axes) in
-    Some ("```chart\n" ^ Yojson.Safe.to_string data ^ "\n```")
-
 let cell ~render item =
   match string "type" item with
   | Some ("raw_text" | "raw_number") -> known_or_unread item (get_text ~render item)
@@ -248,7 +182,7 @@ let cell ~render item =
 
 let table ~render item =
   let row = function `List cells -> Some (List.map (cell ~render) cells) | _ -> None in
-  let* rows = map_all row (list "rows" item) in
+  let* rows = Connector_choice.Wire.traverse row (list "rows" item) in
   let cells = List.concat rows in
   match List.map texts rows with
   | header :: rows ->
@@ -277,7 +211,7 @@ let image item =
     Some (String.concat " " (Option.to_list (nonempty alt) @ ["[Slack image without a file ID]"]))
   | None | Some (Hosted_id _) -> nonempty alt
   | Some (Public raw) ->
-    match public_link (Slack_wire_text.decode_entities raw) with
+    match Slack_wire_text.web_link (Slack_wire_text.decode_entities raw) with
     | Some url -> Some (Printf.sprintf "![%s](<%s>)" (Connector_markdown.escape_cell alt) url)
     | None -> nonempty alt
 
@@ -327,7 +261,9 @@ let video ~render item =
     | Some _ as title, None -> title
     | None, _ -> string "alt_text" item
   in
-  Option.to_list title @ optional (get_text ~render) "description" item
+  let credit = List.filter_map (fun key -> Option.bind (string key item) nonempty)
+      ["author_name"; "provider_name"] |> String.concat " · " |> nonempty in
+  Option.to_list title @ optional (get_text ~render) "description" item @ Option.to_list credit
 
 let task ~render item =
   let title =
@@ -354,7 +290,8 @@ let leaf ~render projection item =
   | Some "markdown" when projection = Notifications ->
     List.map (fun text -> known (render text)) (Option.to_list (string "text" item))
   | Some ("data_table" | "table") -> figure (table ~render item)
-  | Some "data_visualization" -> figure (Option.map known (chart item))
+  | Some "data_visualization" when projection = Notifications -> []
+  | Some "data_visualization" -> figure (Option.map known (Slack_chart.fence item))
   | Some "card" -> card ~render projection item
   | Some "carousel" -> List.concat_map (card ~render projection) (list "elements" item)
   | Some "video" -> List.map known (video ~render item)

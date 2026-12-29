@@ -29,7 +29,12 @@ val escaped_angle : string
 
 val mention_of_slack_id : string -> string
 
-val escape_keeping_mentions : ?allow_subteam:bool -> mentionable:string list -> escape:(string -> string) -> string -> string
+val notification_text :
+  ?mention_user_ids:string list -> allow_subteam:bool -> mentionable:string list ->
+  chart:bool -> string -> string
+(** Slack's message fallback and file comment use the same escaping and
+    prefix. Supplying [mention_user_ids], even [[]], limits inline groups to
+    that post's checked recipients. A chart description is literal data. *)
 
 val fallback_chars : string -> int
 (** How much of {!slack_post_text_limit} a text takes once it is escaped, in
@@ -37,10 +42,9 @@ val fallback_chars : string -> int
 
 val draw_reply : ?mask:(string -> string) -> ?block_budget:int -> open_fence:Keeper_chat_slack_chart.open_fence -> string -> Keeper_chat_slack_chart.split
 
-val called_user_ids : string -> string list
-(** The people a post's [content] calls with a bare [<@ID>], sorted, each once:
-    the ids {!escape_keeping_mentions} keeps when they are mentionable. An id
-    in the data of a drawn chart calls nobody. *)
+val called_ids : string -> string list
+(** The people and groups called by strict tokens in a post's prose, sorted
+    and unique. A drawn chart's data calls nobody. *)
 
 val uncalled : mention_user_ids:string list -> string -> string list
 (** The ids of [mention_user_ids] that the content does not call itself. They

@@ -9,8 +9,7 @@
     A check that can only refuse counts other text in code points
     ([String_util.utf8_length]), the smaller number: it also reads posts that
     were approved earlier, questions already in Slack and messages that Slack
-    took, and must not turn one of them away for the larger number. Button
-    values are counted in bytes. *)
+    took, and must not turn one of them away for the larger number. *)
 
 val message_blocks : int
 val block_id_chars : int
@@ -49,6 +48,15 @@ val section_text_chars : int
 (** 3,000: the [text] of a [section] block
     (https://docs.slack.dev/reference/block-kit/blocks/section-block). *)
 
+val video_credit_chars : int
+val video_text_chars : int
+(** Video credits use fewer than 50 characters, titles and descriptions
+    fewer than 200. https://docs.slack.dev/reference/block-kit/blocks/video-block/ *)
+
+val button_label_chars : int
+val button_url_chars : int
+val button_prompt_chars : int
+val button_disabled_reason_chars : int
 val button_value_chars : int
 (** 2,000: the [value] of a button element
     (https://docs.slack.dev/reference/block-kit/block-elements/button-element). *)
@@ -59,6 +67,12 @@ val alt_text_chars : int
     (https://docs.slack.dev/reference/block-kit/blocks/image-block). *)
 
 val charts_per_message : int
+val chart_title_chars : int
+val chart_axis_label_chars : int
+val chart_name_chars : int
+val chart_series : int
+val chart_points : int
+val chart_slices : int
 (** Data visualizations in a message. Home tabs have a different limit.
     https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/ *)
 

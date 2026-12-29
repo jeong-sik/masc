@@ -121,7 +121,8 @@ let test_group_fields () =
                "elements":[{"type":"text","text":"one"}]}]}|}
     ; section "details"
     ; json {|{"type":"table","rows":[[{"type":"raw_text","text":"summary"}]]}|}
-    ; fallback "video" ] in
+    ; json {|{"type":"video","alt_text":"tour","title":{"type":"plain_text","text":"Tour"},
+              "video_url":"https://example.org/embed","thumbnail_url":"https://example.org/t.png"}|} ] in
   check (result int string) "the default view counts the layout and its child"
     (Ok 2) (Tree.message_block_count [grid (`List [])]);
   check (result int string) "fallback replaces the layout and its child"
@@ -209,12 +210,60 @@ let test_cumulative_limits () =
   let data_button = cells "data_table" [[text 1]; [action]] in
   valid "count only the button text" [data 19_996; data_button];
   refused "button text overflows" [data 19_997; data_button];
+  let alternate n fallback =
+    `Assoc ["type", `String "action_cell";
+            "element", `Assoc ["type", `String "button"; "text", plain (String.make n 'a')];
+            "fallback", fallback] in
+  let pair = cells "data_table" [[text 1; text 1]; [alternate 75 (text 1); alternate 1 (text 75)]] in
+  valid "budget counts one coherent client view" [data 19_921; pair];
+  refused "fallback must fit across the message"
+    [data 19_996; cells "data_table" [[text 1]; [alternate 1 (text 3)]]];
+  refused "button text must fit even if the replacement is short"
+    [cells "data_table" [[text 1]; [alternate 76 (text 1)]]];
+  refused "action cells cannot be nested in fallbacks"
+    [cells "data_table" [[text 1]; [alternate 1 action]]];
   refused "column count changes" [cells "data_table" [[text 1]; [text 1; text 1]]];
   refused "a data table needs a body" [cells "data_table" [[text 1]]];
   refused "a formatted header is not sortable"
     [cells "data_table" [[json {|{"type":"rich_text","elements":[]}|}]; [text 1]]];
   refused "number cell needs a sorting value"
     [cells "data_table" [[text 1]; [json {|{"type":"raw_number","text":"5건"}|}]]]
+
+let test_authored_charts_and_embeds () =
+  let refused name block =
+    check bool name true (Result.is_error (Tree.message_block_count [block])) in
+  let point label value = `Assoc ["label", `String label; "value", `Int value] in
+  let series name points = `Assoc ["name", `String name; "data", `List points] in
+  let plotted body = `Assoc ["type", `String "data_visualization"; "title", `String "Sales"; "chart", body] in
+  let axes rows = plotted (`Assoc ["type", `String "area"; "series", `List rows;
+    "axis_config", `Assoc ["categories", `List [`String "Mon"; `String "Tue"]]]) in
+  let reversed = [point "Tue" 7; point "Mon" (-1)] in
+  let good = axes [series "orders" reversed] in
+  check bool "area charts allow negative data" true (Result.is_ok (Tree.message_block_count [good]));
+  refused "missing category" (axes [series "orders" [point "Mon" 3]]);
+  refused "duplicate observation" (axes [series "orders" [point "Tue" 3; point "Tue" 4]]);
+  refused "duplicate series name" (axes [series "orders" reversed; series "orders" reversed]);
+  refused "measures the same emoji units as the chart fence"
+    (axes [series (String.concat "" (List.init 11 (fun _ -> "📈"))) reversed]);
+  refused "nonpositive pie slice" (plotted (`Assoc ["type", `String "pie";
+      "segments", `List [point "X" 0]]));
+  let video url title =
+    `Assoc ["type", `String "video"; "alt_text", `String "Demo"; "title", title;
+            "author_name", `String "Min"; "provider_name", `String "Studio";
+            "thumbnail_url", `String "https://example.org/poster";
+            "video_url", `String url] in
+  let embed = "https://example.org/embed" in
+  let demo = video embed (plain "Demo") in
+  check bool "published video" true (Result.is_ok (Tree.message_block_count [demo]));
+  reads "a video shows people and provider, not its iframe URL" ["Demo"; "Min · Studio"] (wire [demo]);
+  refused "a video needs an HTTPS player" (video "http://example.org/embed" (plain "Demo"));
+  refused "video title is a plain text object" (video embed (`String "Demo"));
+  refused "video title takes fewer than 200 characters" (video embed (plain (String.make 200 'v')));
+  refused "card actions must be buttons" (json {|{"type":"card","actions":[{"type":"image"}]}|});
+  refused "a disabled tooltip needs a disabled button" (json {|{"type":"actions","elements":[
+    {"type":"button","text":{"type":"plain_text","text":"go"},
+     "disabled_reason":{"type":"plain_text","text":"try tomorrow"}}]}|})
+;;
 
 let test_styled_text () =
   let rich = json {|{"type":"rich_text","elements":[
@@ -503,6 +552,7 @@ let () =
       ; test_case "layout fallback and container headings" `Quick test_group_fields
       ; test_case "plain table rows and nested error paths" `Quick test_plain_tables
       ; test_case "fallback table budgets" `Quick test_fallback_table_limits
+      ; test_case "authored chart data, video and buttons" `Quick test_authored_charts_and_embeds
       ; test_case "shared message budgets" `Quick test_cumulative_limits
       ; test_case "rich content and notifications" `Quick test_rich_content_and_notifications
       ; test_case "authored message fields" `Quick test_invalid_rich_text_and_message_fields

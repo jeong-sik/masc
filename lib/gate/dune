@@ -41,6 +41,7 @@
   slack_gateway_state
   slack_file_object
   slack_rich_text
+  slack_chart
   slack_web_method
   slack_ts
   slack_wire_text

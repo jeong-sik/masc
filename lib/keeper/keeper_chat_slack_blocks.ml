@@ -170,14 +170,8 @@ let message_blocks_of_text ~mention_user_ids text =
   mention_blocks @ content_blocks_of_text ~reserved:(List.length mention_blocks) ~mentionable:mention_user_ids text
 
 let file_comment_text ~mention_user_ids content =
-  let text =
-    Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
-      ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
-  in
-  match Keeper_chat_slack_text.uncalled ~mention_user_ids content with
-  | [] -> text
-  | user_ids ->
-    (user_ids |> List.map Keeper_chat_slack_text.mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
+  Keeper_chat_slack_text.notification_text ~mention_user_ids ~allow_subteam:true
+    ~mentionable:[] ~chart:false content
 
 let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
   content_blocks_of_text ?base_url ~expand_images ~allow_subteam

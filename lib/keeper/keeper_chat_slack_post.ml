@@ -105,29 +105,12 @@ let merge_mentionable base extra =
   | _ :: _ -> List.sort_uniq String.compare (base @ extra)
 
 let build_message_body
-    ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
+    ?thread_ts ?(allow_subteam = false) ?mention_user_ids ?(mentionable = [])
     ~channel ~content ~blocks () =
-  let fallback_content, first_line =
-    (* A chart label can be a literal Slack id. The fallback combines
-       data with prose. Only the authored block can address a reader, so
-       the first line names everyone. *)
-    if List.exists (fun block ->
-        Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
-    then (Keeper_chat_slack_text.escape_mrkdwn_text content, mention_user_ids)
-    else
-      let mentionable = merge_mentionable mentionable mention_user_ids in
-      ( Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
-      , Keeper_chat_slack_text.uncalled ~mention_user_ids content )
-  in
-  let content =
-    match first_line with
-    | [] -> fallback_content
-    | user_ids ->
-      let mentions =
-        user_ids |> List.map Keeper_chat_slack_text.mention_of_slack_id |> String.concat " "
-      in
-      mentions ^ "\n" ^ fallback_content
-  in
+  let chart = List.exists (fun block ->
+      Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks in
+  let content = Keeper_chat_slack_text.notification_text ?mention_user_ids
+      ~allow_subteam ~mentionable ~chart content in
   let content = Slack_limits.cut ~limit:Keeper_chat_slack_text.slack_post_text_limit content in
   let blocks = Keeper_chat_slack_blocks.limit_blocks_for_slack blocks in
   message_body_json ~channel ~content ~blocks ?thread_ts ()

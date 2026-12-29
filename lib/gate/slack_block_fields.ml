@@ -40,13 +40,66 @@ let length max path value =
   if String_util.utf8_length value <= max then Ok ()
   else error path (Printf.sprintf "exceeds %d characters" max)
 
-let text ?(plain = false) max path item =
+let text_value ~plain max path item =
   match Wire.string "type" item, plain with
   | Some "plain_text", _ | Some "mrkdwn", false ->
     let* value = required path item "text" in
-    length max (at path "text") value
+    let+ () = length max (at path "text") value in value
   | (Some _ | None), _ ->
     error (at path "type") (if plain then "requires plain_text" else "requires plain_text or mrkdwn")
+
+let text ?(plain = false) max path item =
+  Result.map ignore (text_value ~plain max path item)
+
+let plain_label ~path ~key ~limit item =
+  let path = at path key in
+  match Wire.field key item with
+  | Some label -> text_value ~plain:true limit path label
+  | None -> error path "requires a plain text label"
+
+let bounded limit path = function
+  | `String value -> length limit path value
+  | _ -> error path "requires a string"
+
+let button_text ~path item =
+  let* () = if Wire.string "type" item = Some "button" then Ok ()
+    else error (at path "type") "requires a button" in
+  let* label = plain_label ~path ~key:"text" ~limit:Limits.button_label_chars item in
+  let opt = optional path item in
+  let* () = opt "accessibility_label" (bounded Limits.button_label_chars) in
+  let* () = opt "action_id" (bounded Limits.block_id_chars) in
+  let* () = opt "url" (bounded Limits.button_url_chars) in
+  let* () = opt "value" (bounded Limits.button_value_chars) in
+  let* () = opt "style" (fun path -> function
+    | `String ("primary" | "danger") -> Ok () | _ -> error path "requires primary or danger") in
+  let* () = opt "agent_prompt" (bounded Limits.button_prompt_chars) in
+  let* () = opt "agent_prompt_display" (fun path -> function
+    | `String _ when has "agent_prompt" item -> Ok ()
+    | _ -> error path "requires a string and agent_prompt") in
+  let* () = opt "disabled" (fun path -> function
+    | `Bool _ -> Ok () | _ -> error path "requires a boolean") in
+  let+ () = opt "disabled_reason" (fun path reason ->
+    if Wire.field "disabled" item = Some (`Bool true)
+    then text ~plain:true Limits.button_disabled_reason_chars path reason
+    else error path "requires disabled=true") in
+  label
+
+let button path item = Result.map ignore (button_text ~path item)
+
+let video path item =
+  let url ~https_only path = function
+    | `String s when Option.is_some (Slack_wire_text.web_link ~https_only s) -> Ok ()
+    | _ -> error path (if https_only then "requires an HTTPS URL" else "requires an HTTP(S) URL")
+  in
+  let* _ = required path item "alt_text" in
+  let* _ = plain_label ~path ~key:"title" ~limit:Limits.video_text_chars item in
+  let* thumbnail = required path item "thumbnail_url" in
+  let* () = url ~https_only:false (at path "thumbnail_url") (`String thumbnail) in
+  let* embed = required path item "video_url" in
+  let* () = url ~https_only:true (at path "video_url") (`String embed) in
+  let* () = optional path item "title_url" (url ~https_only:true) in
+  let* () = optional path item "description" (text ~plain:true Limits.video_text_chars) in
+  optional path item "author_name" (bounded Limits.video_credit_chars)
 
 let image path item =
   let* () = match Wire.field "alt_text" item with
@@ -58,9 +111,12 @@ let image path item =
     | None -> error path "requires exactly one of image_url, slack_file.id or slack_file.url" in
   optional path item "title" (text ~plain:true Limits.image_title_chars)
 
-let optional_image path item key =
-  optional path item key (fun path child ->
-    if Wire.string "type" child = Some "image" then image path child else Ok ())
+let control path item =
+  match Wire.string "type" item with
+  | Some "button" -> button path item
+  | Some "image" -> image path item
+  | Some _ -> Ok ()
+  | None -> error (at path "type") "requires an element type"
 
 let section path item =
   let* () = if has "text" item || has "fields" item then Ok ()
@@ -68,7 +124,7 @@ let section path item =
   let* () = optional path item "text" (text Limits.section_text_chars) in
   let* () = optional path item "fields"
     (array ~maximum:Limits.section_fields (text Limits.section_field_chars)) in
-  optional_image path item "accessory"
+  optional path item "accessory" control
 
 let context path item =
   if Wire.string "type" item = Some "image" then image path item
@@ -90,7 +146,7 @@ let card path item =
   let* () = opt "subtext" (text Limits.card_body_chars) in
   let* () = opt "icon" image in
   let* () = opt "hero_image" image in
-  opt "actions" (array ~maximum:Limits.card_actions (fun _ _ -> Ok ()))
+  opt "actions" (array ~maximum:Limits.card_actions button)
 
 let source path item =
   let* () = if Wire.string "type" item = Some "url" then Ok ()
@@ -122,15 +178,12 @@ let plan path item =
   required_array ~maximum:Limits.plan_tasks child path item "tasks"
 
 let validate ~path item =
-  let* () = optional path item "block_id" (fun path -> function
-    | `String id -> length Limits.block_id_chars path id
-    | _ -> error path "requires a string") in
-  let controls maximum = required_array ~maximum (fun _ _ -> Ok ()) path item "elements" in
+  let* () = optional path item "block_id" (bounded Limits.block_id_chars) in
+  let controls maximum = required_array ~maximum control path item "elements" in
   match Wire.string "type" item with
-  | Some "header" ->
-    (match Wire.field "text" item with
-     | Some title -> text ~plain:true Limits.heading_chars (at path "text") title
-     | None -> error (at path "text") "requires a title")
+  | Some "data_visualization" -> Slack_chart.validate ~path item
+  | Some "video" -> video path item
+  | Some "header" -> Result.map ignore (plain_label ~path ~key:"text" ~limit:Limits.heading_chars item)
   | Some "section" -> section path item
   | Some "context" -> required_array ~maximum:Limits.context_elements context path item "elements"
   | Some "image" -> image path item

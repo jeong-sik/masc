@@ -38,7 +38,7 @@
 - [코드](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-preformatted-element/)는 `text`와 `link`만 받는다. 코드에 적힌 사람 이름은 알림을 위한 멘션으로 바꾸지 않는다.
 - [글자 서식](https://docs.slack.dev/reference/block-kit/block-elements/text-element/)은 `style`에 불리언으로 넣는다. `bold`, `italic`, `strike`, `code`, `underline`, `highlight`, `client_highlight`, `unlink`를 쓸 수 있다. 링크를 해제할 때는 표시할 `text`도 적는다.
 - [날짜](https://docs.slack.dev/reference/block-kit/block-elements/date-element/)에는 정수 초 단위 `timestamp`와 `format`이 필요하다. 예를 들어 `{"type":"date","timestamp":1700000000,"format":"{date_long} {time}","fallback":"2023-11-14 22:13 UTC"}`처럼 표시가 안 될 때의 글도 준다. 필요하면 `timezone`이나 `url`을 넣는다.
-- [문단 안의 요소](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-section-element/)에는 `emoji`, `channel`, `user`, `usergroup`과 파일·캔버스·메시지·워크플로 참조도 있다. 실제로 알릴 때만 사용자 또는 그룹 ID를 쓴다. 블록과 대체 레이아웃의 멘션도 승인 대상에 포함된다. 채널 전체 알림은 요청하지 않는다.
+- [문단 안의 요소](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-section-element/)에는 `emoji`, `channel`, `user`, `usergroup`과 파일·캔버스·메시지·워크플로 참조도 있다. 실제로 알릴 때만 사용자 또는 그룹 ID를 쓴다. 본문, 파일 댓글, 블록, 대체 레이아웃의 멘션도 승인 대상에 포함된다. 명시한 그룹을 본문에도 적으면 본문에서 한 번만 부른다. 채널 전체 알림은 요청하지 않는다.
 - `data_table`의 본문과 `table`의 칸에도 같은 `rich_text` 구조를 쓴다. `data_table` 머리줄은 `raw_text`로 두고, 행 식별 열에 맞게 `row_header_column_index`를 0부터 센다.
 
 ## 그림과 작업의 출처
@@ -103,6 +103,33 @@
 
 원 차트는 `"chart": {"type": "pie", "segments": [{"label": "열림", "value": 12}, {"label": "닫힘", "value": 30}]}` 이다. `value` 는 0보다 커야 한다.
 
+## 표 안의 버튼과 동영상
+
+[정렬 표](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)의 `action_cell`에는 [버튼](https://docs.slack.dev/reference/block-kit/block-elements/button-element/) 한 개를 넣는다. `text`는 `plain_text`로 75자까지다. 버튼이 없는 화면에서도 행을 이해할 수 있도록 `fallback`에 `raw_text`나 `raw_number`를 준다. 버튼을 누르면 열릴 링크는 실제 자료를 확인한 뒤 정한다. 동의를 받거나 답변을 기다리는 질문은 `masc_ask`로 보낸다.
+
+```json
+[
+  {"type":"data_table","caption":"검토할 문서","rows":[
+    [{"type":"raw_text","text":"문서"},{"type":"raw_text","text":"관련 자료"}],
+    [{"type":"raw_text","text":"운영 가이드"},{"type":"action_cell",
+      "element":{"type":"button","text":{"type":"plain_text","text":"가이드 열기"},
+        "url":"https://example.org/guide","action_id":"open_guide"},
+      "fallback":{"type":"raw_text","text":"운영 가이드 참조"}}]
+  ]}
+]
+```
+
+[동영상 블록](https://docs.slack.dev/reference/block-kit/blocks/video-block/)은 앱에 등록된 재생 도메인과 `links.embed:write` 권한이 필요하다. `video_url`은 HTTPS로 열리는 재생용 주소다. 시청 페이지가 따로 있으면 `title_url`에 쓴다. 공개 가능한 썸네일 주소와 대체 설명이 필요하다. 제목과 설명은 각각 199자까지, 작성자 이름은 49자까지다. 임시 다운로드 주소는 쓰지 않는다. 이 블록을 읽어도 영상 속 장면을 확인한 것은 아니다.
+
+```json
+[
+  {"type":"video","title":{"type":"plain_text","text":"대시보드 사용법"},
+   "alt_text":"대시보드에서 새 작업을 등록하는 방법",
+   "video_url":"https://example.org/embed/guide","thumbnail_url":"https://example.org/poster.png",
+   "title_url":"https://example.org/watch/guide","provider_name":"팀 교육 자료"}
+]
+```
+
 ## 링크 카드
 
 Slack 은 Keeper 가 쓴 메시지의 링크를 펼치지 않는다. 주소를 글에 넣어도 미리보기 카드가 붙지 않는다.
@@ -123,7 +150,7 @@ Slack 은 Keeper 가 쓴 메시지의 링크를 펼치지 않는다. 주소를 �
 ]
 ```
 
-링크가 여럿이면 `carousel` 에 카드를 담는다:
+링크가 여럿이면 `carousel`에 카드를 담는다.
 
 ```json
 [

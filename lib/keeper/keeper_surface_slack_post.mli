@@ -25,7 +25,7 @@ val slack_files_prepare :
 
 val mentions_of_post : mention_user_ids:string list -> string -> (string list, string) result
 (** Everyone a Slack post mentions: [mention_user_ids] and the people its
-    content calls with [<@ID>], sorted, each once. The whole list is checked
+    content calls with [<@ID>] or [<!subteam^ID>], sorted, each once. The whole list is checked
     against the channel's people and shown to whoever approves the post. *)
 
 val slack_question_blocks : string -> Yojson.Safe.t list

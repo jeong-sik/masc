@@ -170,7 +170,13 @@ let top ~posting path block =
 
 let read block = top ~posting:false "block" block
 
-type usage = { blocks : int; charts : int; markdown : int; table : int; data_table : int }
+(* Slack clients without action cells show their fallback text. Compare
+   the total for each client instead of mixing longer cells from both. *)
+type cell_cost = { interactive : int; static : int }
+let both n = { interactive = n; static = n }
+let add a b = { interactive = a.interactive + b.interactive; static = a.static + b.static }
+
+type usage = { blocks : int; charts : int; markdown : int; table : int; data_table : cell_cost }
 
 let checked path label limit value =
   if value <= limit then Ok value
@@ -183,26 +189,35 @@ let required_text path cell =
 
 type table_kind = Plain | Data
 
+let raw_cell path typ cell =
+  let* () = match typ with
+    | "raw_text" -> Ok ()
+    | "raw_number" ->
+      (match field "value" cell with
+       | Some (`Int _ | `Intlit _) -> Ok ()
+       | Some (`Float n) when Float.is_finite n -> Ok ()
+       | Some _ | None -> error (path ^ ".value") "must be a finite number")
+    | _ -> error path "requires a raw_text or raw_number cell" in
+  Result.map Slack_limits.utf_16_units (required_text path cell)
+
 let cell_chars ~kind ~header path cell =
   let* typ = name path cell in
   match kind, typ with
-  | (Plain | Data), "raw_text" -> Result.map Slack_limits.utf_16_units (required_text path cell)
-  | (Plain | Data), "raw_number" ->
-    (match field "value" cell with
-     | Some (`Int _ | `Intlit _) -> Result.map Slack_limits.utf_16_units (required_text path cell)
-     | Some (`Float n) when Float.is_finite n ->
-       Result.map Slack_limits.utf_16_units (required_text path cell)
-     | Some _ | None -> error (path ^ ".value") "must be a finite number")
+  | (Plain | Data), ("raw_text" | "raw_number") -> Result.map both (raw_cell path typ cell)
   | Data, "action_cell" ->
-    (match field "element" cell with
-     | Some button when field "type" button = Some (`String "button") ->
-       (match field "text" button with
-        | Some label ->
-          Result.map Slack_limits.utf_16_units (required_text (path ^ ".element.text") label)
-        | None -> error path "needs a button label")
-     | Some _ | None -> error path "needs a button element")
+    let* label = match Connector_choice.Wire.field "element" cell with
+      | Some button -> Slack_block_fields.button_text ~path:(path ^ ".element") button
+      | None -> error path "needs a button element" in
+    let interactive = Slack_limits.utf_16_units label in
+    (match field "fallback" cell with
+     | None -> Ok (both interactive)
+     | Some fallback ->
+       let path = path ^ ".fallback" in
+       let* typ = name path fallback in
+       let+ static = raw_cell path typ fallback in
+       {interactive; static})
   | Data, "rich_text" when header -> error path "cannot be rich_text in a data_table header"
-  | (Plain | Data), "rich_text" -> Slack_rich_text.measure ~path cell
+  | (Plain | Data), "rich_text" -> Result.map both (Slack_rich_text.measure ~path cell)
   | (Plain | Data), _ -> error path "has an unsupported table cell type"
 
 let measure_rows kind path block =
@@ -236,11 +251,16 @@ let measure_rows kind path block =
         if kind = Data && List.compare_length_with cells width <> 0 then
           error path "must have the same number of cells as the header"
         else
-          let* sizes = map_at path (cell_chars ~kind ~header:(i = 0)) cells in
-          sum (i+1) (List.fold_left ( + ) total sizes) rest
+          let rec measure j total = function
+            | [] -> sum (i+1) total rest
+            | cell :: cells ->
+              let* cost = cell_chars ~kind ~header:(i = 0) (index path j) cell in
+              measure (j+1) (add total cost) cells
+          in
+          measure 0 total cells
       | _ -> error path (Printf.sprintf "requires 1 to %d cells" Slack_limits.max_columns)
   in
-  sum 0 0 rows
+  sum 0 (both 0) rows
 
 let account path usage block =
   let open Slack_limits in
@@ -255,11 +275,13 @@ let account path usage block =
     Ok { usage with markdown }
   | Some (`String "data_table") ->
     let* chars = measure_rows Data path block in
-    let* data_table = checked path "data_table characters" data_table_chars (usage.data_table + chars) in
+    let data_table = add usage.data_table chars in
+    let* _ = checked path "data_table characters" data_table_chars
+        (max data_table.interactive data_table.static) in
     Ok { usage with data_table }
   | Some (`String "table") ->
     let* chars = measure_rows Plain path block in
-    let* table = checked path "table characters" table_chars (usage.table + chars) in
+    let* table = checked path "table characters" table_chars (usage.table + chars.interactive) in
     Ok { usage with table }
   | Some _ | None -> Ok usage
 
@@ -277,10 +299,17 @@ and count_children ~fallback usage children =
 
 let message_block_count blocks =
   let* nodes = map_at "blocks" (top ~posting:true) blocks in
-  let empty = { blocks = 0; charts = 0; markdown = 0; table = 0; data_table = 0 } in
+  let empty = { blocks = 0; charts = 0; markdown = 0; table = 0; data_table = both 0 } in
   let* primary = count_children ~fallback:false empty nodes in
-  let+ alternative = count_children ~fallback:true empty nodes in
-  max primary.blocks alternative.blocks
+  let rec substitutes = function
+    | Leaf _ -> false
+    | Layout {fallback; _} -> fallback <> []
+    | Container {children; _} -> List.exists substitutes children
+  in
+  if not (List.exists substitutes nodes) then Ok primary.blocks
+  else
+    let+ alternative = count_children ~fallback:true empty nodes in
+    max primary.blocks alternative.blocks
 
 let rec find_action_id matches (json : Yojson.Safe.t) =
   match json with

@@ -645,6 +645,38 @@ let test_approved_discord_input_carries_reply () =
   | Ok _ -> fail "a Discord post decoded as another connector"
   | Error detail -> fail detail
 
+(* Exercise the examples the built-in Skill actually ships, through the
+   same Markdown parser, post validation and approval replay as a Keeper. *)
+let test_shipped_slack_block_examples () =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let guide =
+    match Embedded_skills.read "slack-keeper/references/blocks.md" with
+    | Some text -> text
+    | None -> fail "the shipped Slack Skill has no block guide"
+  in
+  let examples =
+    Masc.Keeper_chat_blocks.parse_text_to_blocks guide
+    |> List.filter_map (function
+      | Masc.Keeper_chat_blocks.Code { cap = Some "json"; source = Some body; _ } -> Some body
+      | _ -> None)
+  in
+  if examples = [] then fail "the Slack Skill gave no usable JSON examples";
+  List.iteri (fun i example ->
+    let expect = function
+      | Ok result -> result
+      | Error detail -> failf "Slack example %d: %s" (i + 1) detail
+    in
+    let blocks = expect (posted_blocks (Yojson.Safe.from_string example |> Yojson.Safe.Util.to_list)) in
+    let mention_user_ids = expect (SP.slack_mention_targets ~mention_user_ids:[] blocks) in
+    let approved = Replay.connector_post_gate_input ~connector:"slack" ~channel_id:"CDOCS"
+        ~content:"Example" ~mention_user_ids ~blocks () in
+    match expect (Replay.connector_post_replay_of_gate_input approved) with
+    | Replay.Replay_slack_post post ->
+      check bool "a reader can see the approved content" true
+        (post.blocks = blocks && String.trim (Slack_block_text.document post.blocks) <> "")
+    | _ -> fail "a Slack example replayed on another service") examples
+;;
+
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true
     (SP.blocks_of_args ~surface:"slack" (`Assoc []) = Ok None);
@@ -708,8 +740,8 @@ let test_template_args_become_blocks () =
 let test_nested_block_limits_and_replay () =
   let module R = Masc.Keeper_connector_post_replay in
   let direct = posted_blocks in
-  let replay ?ask_id ?(mention_user_ids = []) blocks =
-    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
+  let replay ?ask_id ?(mention_user_ids = []) ?(content = "분기 매출") blocks =
+    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content
       ~mention_user_ids ?ask_id ~blocks ()
     |> R.connector_post_replay_of_gate_input in
   let container children =
@@ -729,6 +761,11 @@ let test_nested_block_limits_and_replay () =
     (Result.is_error (replay ~mention_user_ids:["U1"] calls));
   check bool "exact recipients replay" true
     (Result.is_ok (replay ~mention_user_ids:(Result.get_ok targets) calls));
+  let content = "check <!subteam^S1|@dev> with <@W2>" in
+  check bool "replay checks the fallback even without a block recipient" true
+    (Result.is_error (replay ~content ~mention_user_ids:["W2"] [divider]));
+  check bool "a complete prose roster can replay" true
+    (Result.is_ok (replay ~content ~mention_user_ids:["S1"; "W2"] [divider]));
   let members = List.init SP.max_user_mentions (fun i -> "U" ^ string_of_int (100 + i)) in
   check bool "the recipient cap spans content and blocks" true
     (Result.is_error (SP.slack_mention_targets ~mention_user_ids:members calls));
@@ -749,7 +786,8 @@ let test_nested_block_limits_and_replay () =
     [`Assoc ["type", `String "container"; "title", `Assoc ["type", `String "mrkdwn"; "text", `String "title"];
              "child_blocks", `List [divider]]];
   let controls id =
-    let button = `Assoc ["type", `String "button"; "action_id", `String id] in
+    let button = `Assoc ["type", `String "button"; "action_id", `String id;
+                         "text", `Assoc ["type", `String "plain_text"; "text", `String "Go"]] in
     [container [`Assoc ["type", `String "actions"; "elements", `List [button]]]] in
   let ask_id = "ask0123456789abcdef" in
   let question = controls (Slack_ask_choice.action_id 1) in
@@ -819,6 +857,8 @@ let suites =
   [ ( "thread and blocks args"
     , [ test_case "thread_ts decode closes its domain" `Quick
             test_thread_ts_args_decode
+      ; test_case "the shipped Slack examples survive approval" `Quick
+        test_shipped_slack_block_examples
       ; test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode
       ; test_case "a template becomes blocks or is refused" `Quick

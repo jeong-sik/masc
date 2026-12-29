@@ -5,3 +5,9 @@
   image sources and plan tasks before posting. Notifications in blocks
   are included in the approved recipients. Templates and authored tables
   share the same text budget.
+- Direct Slack charts and generated charts share the same limits and label
+  checks. Video, button and data table fallback fields are checked before
+  posting and on approval replay.
+- File comments and notifications use one recipient list. A group named
+  in the text is no longer mentioned a second time in a prefix. Questions
+  treat group tokens as ordinary text.

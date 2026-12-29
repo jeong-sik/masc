@@ -120,9 +120,12 @@ let user_mentions_of_args ~surface args =
   Result.bind values (validated_mentions ~surface)
 ;;
 
-let slack_mention_targets ~mention_user_ids blocks =
+let slack_mention_targets ?content ~mention_user_ids blocks =
   let open Result.Syntax in
   let* recipients = Slack_block_text.notification_targets blocks in
+  let mention_user_ids = match content with
+    | None -> mention_user_ids
+    | Some prose -> List.rev_append (Keeper_chat_slack_text.called_ids prose) mention_user_ids in
   validated_mentions ~surface:"slack" (List.rev_append recipients mention_user_ids)
 ;;
 

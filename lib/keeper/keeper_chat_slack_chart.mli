@@ -53,6 +53,10 @@ val split :
     Prose after a completed table streams together with it. The end of the
     turn uses [Keep]. *)
 
+val prose : string -> string
+(** Authored text left for mentions after drawing complete visuals, without
+    formatting their accessible descriptions. *)
+
 val table_pages :
   fallback_chars:(string -> int) -> fallback_limit:int ->
   source:string -> Keeper_chat_blocks.table_block -> string list option

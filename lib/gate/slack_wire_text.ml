@@ -167,6 +167,41 @@ let rec close_of text from =
     | '<' -> None
     | _ -> close_of text (from + 1)
 
+(* Authored prose has a narrower grammar than received wire text. A live
+   word boundary cannot split a group label or smuggle another escape. *)
+let fold_direct_mentions f init text =
+  let label_char c =
+    let n = Char.code c in
+    n > 0x20 && n <> 0x7f && c <> '&' && c <> '|' in
+  let group = "!subteam^" in
+  let direct first last =
+    let len = last - first in
+    if len > 1 && text.[first] = '@' then
+      let id = String.sub text (first + 1) (len - 1) in
+      if valid_user_id id then Some id else None
+    else if len > String.length group
+         && String.equal (String.sub text first (String.length group)) group then
+      let id, label = split_label (String.sub text (first + String.length group)
+          (len - String.length group)) in
+      let valid s = s <> "" && String.for_all label_char s in
+      if valid_subteam_id id && Option.fold ~none:true ~some:valid label
+      then Some id else None
+    else None
+  in
+  let rec next acc pos =
+    match String.index_from_opt text pos '<' with
+    | None -> acc
+    | Some start ->
+      match close_of text (start + 1) with
+      | None -> next acc (start + 1)
+      | Some last ->
+        let stop = last + 1 in
+        match direct (start + 1) last with
+        | None -> next acc stop
+        | Some id -> next (f acc ~start ~stop id) stop
+  in
+  next init 0
+
 let pieces text =
   let len = String.length text in
   let run = Buffer.create len in
@@ -216,6 +251,16 @@ let broadcast_text = function
   | Here -> "@here"
   | Channel_members -> "@channel"
   | Everyone -> "@everyone"
+
+let web_link ?(https_only = false) raw =
+  match Url_text.read_as_written raw with
+  | None -> None
+  | Some uri ->
+  match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
+  | Some (("https" | "http") as scheme), Some host, None
+    when (not https_only || scheme = "https") && host <> "" && not (String.exists (function
+      | '<' | '>' | '\\' | '\127' -> true | c -> c <= ' ') raw) -> Some raw
+  | _ -> None
 
 let markdown_link ~url ~label =
   match label with

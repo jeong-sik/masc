@@ -66,10 +66,10 @@ let originals depth pending =
   let selected = List.mapi (fun i item -> string_of_int i, item) pending in
   searches selected (List.map (fun (id, _) -> lookup id depth []) selected)
 
-(* Three other Keepers hold the same claim text, so a limit of three takes
-   exactly those; the unrelated fact never becomes a neighbor. *)
-let prepare ?(neighbors = 3) pending =
-  get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals neighbors pending) ~render ~ledger ~current ~pending
+(* At depth three the two exact peers leave one place for the fact
+   sharing only "is". It is context and has no claim membership. *)
+let prepare pending =
+  get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 3 pending) ~render ~ledger ~current ~pending
          ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))
 
 let ids_of field batch = batch.Request.input |> member field |> to_list |> List.map (member "id")
@@ -85,8 +85,18 @@ let local_id batch (fact : Ledger.pending_fact) =
 let test_each_fact_and_entry_is_listed_once () =
   let batch = prepare [changed; second] in
   let facts = ids_of "facts" batch in
-  Alcotest.(check int) "two new facts and two shared neighbors, each listed once" 4 (List.length facts);
-  Alcotest.(check int) "no id repeats" 4 (List.length (List.sort_uniq compare facts));
+  let peers = [shared; disputed; third] in
+  List.iter (fun (row : Request.row) ->
+    Alcotest.(check bool) "the full depth is available outside the subjects" true
+      (row.neighbors = peers)) batch.rows;
+  let shown = batch.input |> member "facts" |> to_list in
+  let owners = List.map (fun (f : Ledger.pending_fact) -> Ledger.fact_keeper_id f.fact) (batch.selected @ peers) in
+  Alcotest.(check (list string)) "each source appears once"
+    (List.sort String.compare owners)
+    (List.map (fun item -> member "keeper" item |> Yojson.Safe.Util.to_string) shown |> List.sort String.compare);
+  Alcotest.(check int) "no id repeats" (List.length owners) (List.length (List.sort_uniq compare facts));
+  let partial = List.find (fun item -> member "claim" item = `String third.claim) shown in
+  Alcotest.check json "a partial match supplies no claim id" `Null (member "member_of" partial);
   let shared_id = batch.input |> member "facts" |> to_list |> List.filter (fun fact ->
       member "keeper" fact = `String "reviewer") |> List.map (member "id") in
   Alcotest.(check int) "the neighbor both rows share has one entry" 1 (List.length shared_id);
@@ -346,9 +356,18 @@ let test_mixed_backlog_recovers_peers_after_bisection () =
       ("Changed claim number " ^ string_of_int i)) in
   let search = originals 1 facts in
   let within size frame =
-    get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search ~render
+    let probes = ref 0 in
+    let measure (batch : Request.batch) =
+      let count = List.length batch.selected in
+      probes := !probes + count;
+      Ok count
+    in
+    let batch = get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search ~render
            ~ledger:Ledger.empty ~current:facts ~pending:facts ~size ~frame
-           ~measure:(fun (batch : Request.batch) -> Ok (List.length batch.selected)))
+           ~measure) in
+    Alcotest.(check bool) "at most one original lookup per subject per measured prefix" true
+      (batch.index_stats.queries_executed <= !probes);
+    batch
   in
   (* Growing past five and cutting back must find the same evidence as a
      direct five-subject request, including queries with short numbers. *)

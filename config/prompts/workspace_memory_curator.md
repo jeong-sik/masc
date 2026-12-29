@@ -13,8 +13,7 @@ The batch lists every fact once in facts, with its id, Keeper, source path
 existing claim (in claims) or conflict (in conflicts) the fact already
 belongs to, or null. new_facts lists the facts to classify, oldest first;
 each names its neighbors, related facts from other Keepers, by id in facts.
-Neighbors are context: do not classify or alter a neighbor unless it also
-appears in new_facts.
+Neighbors are context. Do not classify or alter them.
 Retrieval can find partial matches, exceptions and contradictions. Search
 rank never establishes agreement. Compare the actual statements, including
 the other new facts. omitted_neighbors counts retrieved neighbors that did

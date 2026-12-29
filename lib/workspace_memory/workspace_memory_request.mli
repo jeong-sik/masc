@@ -97,7 +97,9 @@ val prepare
     Renumbering and changes to eligible neighbors can shrink the request as
     the prefix grows. Return a measured fit, not necessarily the longest. Ranking
     is bounded by the chosen facts or by [n], never by the backlog.
-    [index_stats] counts the build and every query, including alternatives.
+    Each measured prefix runs at most one lookup for each subject and
+    distinct expression. A mixed-owner batch can repeat lookups at each
+    bisection. [index_stats] counts the build and every such lookup.
     This is the declared protocol frame, not an estimate of provider input
     capacity. No pending facts return [Ok None] without building an index or
     rendering a prompt.

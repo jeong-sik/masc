@@ -74,12 +74,13 @@
 /* A card is set off by its fill, and what lies in it by a tint of the ink over that fill. */
 .mdl-card, .mdl-job-list {
   --card-fill: var(--card-bg);
-  border: 1px solid var(--card-border);
+  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
   border-radius: var(--card-radius);
   background: var(--card-fill);
 }
 .mdl-card {
   background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -156,7 +157,7 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
   min-inline-size: 148px;
   max-inline-size: 100%;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   color: var(--fg-1);
@@ -352,3 +353,20 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 :where(:root[data-mobile="true"]) .mdl-keeper::after { content: ""; position: absolute; inset-inline: min(0px, calc((100% - var(--mobile-touch-target-min)) / 2)); inset-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }
 :where(:root[data-mobile="true"]) .mdl-more { margin-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }
 :where(:root[data-mobile="true"]) .mdl-close { inline-size: var(--mobile-touch-target-min); block-size: var(--mobile-touch-target-min); }
+
+:root[data-contrast="high"] :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
+@media (prefers-contrast: more) {
+  .mdl-card, .mdl-job-list, .mdl-step { border-color: var(--card-border); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mdl-ghost { animation: none; }
+  .mdl-card, button.mdl-step { transition: none; }
+}
+:root[data-reduce-motion="on"] .mdl-ghost { animation: none; }
+:root[data-reduce-motion="on"] :is(.mdl-card, button.mdl-step) { transition: none; }
+
+@media (forced-colors: active) {
+  .mdl-card[data-lit="true"], .mdl-card[data-drop="true"] { border-inline-start: 3px solid Highlight; }
+  .mdl-step[aria-expanded="true"], .mdl-keeper[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

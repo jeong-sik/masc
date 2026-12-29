@@ -289,6 +289,15 @@
   line-height: 1.7;
 }
 
+.kn-md-panel .markdown-content > :where(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: 72ch;
+}
+
+.kn-md-panel .markdown-content > :is(h1, h2, h3) {
+  text-wrap: balance;
+  letter-spacing: var(--track-heading, -0.015em);
+}
+
 .kn-md-panel .markdown-content > :is(h1, h2) {
   margin-block: var(--sp-5) var(--sp-2);
   padding-bottom: var(--sp-2);
@@ -305,6 +314,13 @@
 
 .kn-md-panel .markdown-content > :where(p, ul, ol, pre, blockquote, .markdown-table-scroll, .rich-code-preview) {
   margin-block: var(--sp-3);
+}
+
+.kn-md-panel .markdown-content blockquote {
+  padding: var(--sp-2) var(--sp-4);
+  border-inline-start: 3px solid var(--brass-border);
+  background: var(--bg-2);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
 
@@ -426,6 +442,7 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .kn-row-btn:hover {
@@ -531,12 +548,13 @@
 .kn-select,
 .kn-textarea {
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--field-radius);
   border: 1px solid var(--input-border);
   background: var(--input-bg);
   color: var(--input-fg);
   font-size: var(--fs-13);
   min-width: 0;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .kn-input:focus,
@@ -552,7 +570,7 @@
   width: 100%;
   min-height: 112px;
   resize: vertical;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .kn-textarea--editor {
@@ -594,8 +612,9 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -614,7 +633,7 @@
   font-size: var(--fs-12);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--track-caps, 0.06em);
   color: var(--fg-3);
 }
 
@@ -737,9 +756,10 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -759,7 +779,7 @@
   gap: var(--sp-1);
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--button-danger-border);
   background: var(--button-danger-bg);
   color: var(--button-danger-fg);
@@ -767,6 +787,7 @@
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .kn-btn-danger:hover:not(:disabled) { background: var(--button-danger-bg-hover); }
 .kn-btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -778,7 +799,7 @@
   gap: var(--sp-1);
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--button-warn-border);
   background: var(--button-warn-bg);
   color: var(--button-warn-fg);
@@ -786,6 +807,7 @@
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .kn-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .kn-btn-warn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -797,5 +819,39 @@
 
   .kn-md-panel {
     padding: var(--sp-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-pane-col,
+  .kn-row-btn,
+  .kn-input,
+  .kn-select,
+  .kn-textarea,
+  .kn-btn-danger,
+  .kn-btn-warn {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kn-pane-col,
+  .kn-row-btn,
+  .kn-input,
+  .kn-select,
+  .kn-textarea,
+  .kn-btn-danger,
+  .kn-btn-warn {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kn-row-btn[data-selected="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .kn-md-panel .markdown-content blockquote {
+    border-inline-start-color: Highlight;
   }
 }

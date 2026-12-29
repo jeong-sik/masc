@@ -161,14 +161,26 @@
   flex: 1 1 280px;
   align-items: baseline;
   min-width: 0;
-  padding: 0;
+  padding: var(--sp-1) var(--sp-2);
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.rp-file-toggle:hover {
+  background: var(--bg-2);
+}
+
+.rp-file-toggle:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 
 .rp-file-toggle:hover .rp-file-name {
@@ -274,14 +286,14 @@
 .rp-diff {
   display: grid;
   margin: 0;
-  padding: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   overflow-x: auto;
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-0);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
-  line-height: 1.45;
+  line-height: 1.55;
 }
 
 .rp-diff:focus-visible {
@@ -299,3 +311,38 @@
 .rp-diff > span[data-line="del"] { background: var(--err-soft); color: var(--err-fg); }
 .rp-diff > span[data-line="hunk"] { color: var(--info-fg); }
 .rp-diff > span[data-line="cut"] { margin-top: var(--sp-1); color: var(--fg-3); }
+
+:where(:root[data-mobile="true"]) .rp-file-toggle {
+  min-height: var(--mobile-touch-target-min);
+  align-items: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-file-toggle {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .rp-file-toggle {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .rp-repos .dtable tbody tr[data-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .rp-file-toggle:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .rp-diff > span[data-line="add"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .rp-diff > span[data-line="del"] {
+    border-inline-start: 3px dashed CanvasText;
+  }
+}

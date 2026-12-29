@@ -41,6 +41,7 @@
   font-size: var(--fs-12);
   font-weight: 700;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .ct-conv-head .ct-conv-svc[data-provider="discord"] {
@@ -65,7 +66,9 @@
   color: inherit;
 }
 
-.ct-conv-head .ct-conv-svc:hover { filter: brightness(0.96); }
+.ct-conv-head .ct-conv-svc:hover {
+  background: color-mix(in oklch, var(--ct-svc-tint, var(--info-fg)) 22%, var(--bg-1));
+}
 .ct-conv-head :is(button, a):focus-visible,
 .ct-conversation-toggle:focus-visible {
   outline: 2px solid var(--focus);
@@ -158,9 +161,10 @@
 .ct-conv-head .ct-conv-action:hover { background: var(--bg-2); color: var(--ct-ink); }
 
 .ct-chat-surface {
-  background: light-dark(#ffffff, var(--bg-1));
+  background: var(--bg-1);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
@@ -342,12 +346,12 @@
   min-height: 30px;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
-  background: light-dark(#ffffff, var(--bg-1));
+  background: var(--bg-1);
   color: var(--info-fg);
   font-size: var(--fs-13);
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .ct-conversation-toggle:hover { background: var(--bg-2); border-color: var(--line-2); }
@@ -405,5 +409,31 @@
     min-height: var(--mobile-touch-target-min);
     display: inline-flex;
     align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-conv-head .ct-conv-svc,
+  .ct-chat-msg,
+  .ct-conversation-toggle,
+  .ct-conversation-toggle svg {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ct-conv-head .ct-conv-svc,
+  .ct-chat-msg,
+  .ct-conversation-toggle,
+  .ct-conversation-toggle svg {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ct-burst[data-flow="out"],
+  .ct-burst[data-issue="unsettled"],
+  .ct-burst[data-issue="failed"] {
+    border-inline-start: 3px solid Highlight;
   }
 }

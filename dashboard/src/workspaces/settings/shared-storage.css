@@ -44,8 +44,9 @@
 .storage-example {
   padding: var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
 }
 
 .storage-row h2 span,
@@ -89,8 +90,10 @@
   gap: var(--sp-3);
   margin-top: var(--sp-3);
   padding: var(--sp-3);
+  border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
 }
 
 .storage-editor select {
@@ -117,6 +120,17 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.storage-editor label:not(.storage-field, .storage-s3-checkbox):hover {
+  border-color: var(--line-2);
+  background: var(--bg-2);
+}
+
+.storage-editor label:not(.storage-field, .storage-s3-checkbox):focus-within {
+  border-color: var(--input-border-focus);
+  box-shadow: var(--focus-ring);
 }
 
 .storage-editor label:has(:checked) {
@@ -276,7 +290,7 @@
   height: 100%;
   border-radius: inherit;
   background: var(--fg-3);
-  transition: width 160ms var(--ease);
+  transition: width var(--t-med) var(--ease-out);
 }
 
 .storage-volume-fill[data-tone="ok"] { background: var(--ok); }
@@ -287,4 +301,31 @@
   margin: 0;
   color: var(--fg-3);
   font-size: var(--fs-12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .storage-editor label,
+  .storage-volume-fill {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.storage-editor label, .storage-volume-fill) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .storage-editor label:has(:checked) {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+
+  .storage-volume-track {
+    border: 1px solid CanvasText;
+  }
+
+  .storage-volume-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }

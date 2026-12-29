@@ -13,7 +13,10 @@
   margin-inline: calc(-1 * var(--sp-2));
   padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
+  transition: background-color var(--t-fast) var(--ease);
 }
+.mdl-account:hover { background: var(--card-inset-bg); }
+.mdl-account:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-account[draggable="true"] { cursor: grab; user-select: none; }
 .mdl-account[draggable="true"]:hover { background: var(--card-inset-bg); }
 .mdl-account[data-linked="true"] { background: var(--card-inset-bg); box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border); }
@@ -65,19 +68,21 @@
 .mdl-answers li > .btn-ghost { margin-block-start: var(--sp-1); }
 
 /* The same widths in every card, so the bars can be compared by eye. */
-.mdl-usages { display: grid; grid-template-columns: minmax(3em, max-content) minmax(32px, 1fr) minmax(4.6em, max-content) minmax(8.2em, max-content); gap: 2px var(--sp-2); color: var(--fg-3); font-size: var(--fs-11); }
+.mdl-usages { display: grid; grid-template-columns: minmax(3em, max-content) minmax(32px, 1fr) minmax(4.6em, max-content) minmax(8.2em, max-content); gap: var(--sp-0) var(--sp-2); color: var(--fg-3); font-size: var(--fs-11); }
 .mdl-usage { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .mdl-usage[data-kind="balance"] > :last-child { grid-column: 2 / -1; }
 .mdl-bar { block-size: 4px; border-radius: var(--radius-pill); background: var(--bg-4); overflow: hidden; }
 .mdl-bar > span { display: block; block-size: 100%; border-radius: inherit; background: var(--fg-3); }
 .mdl-usage[data-level="high"] .mdl-bar > span { background: var(--warn); }
-.mdl-usage-part, .mdl-usage-back { text-align: end; }
+.mdl-usage-part, .mdl-usage-back { text-align: end; font-variant-numeric: tabular-nums; }
 
 .mdl-aside { display: flex; flex-direction: column; gap: var(--sp-1); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-1); }
 .mdl-aside h4 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
 
 /* ── Internal jobs ── */
-.mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); }
+.mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); transition: background-color var(--t-fast) var(--ease); }
+.mdl-job:hover { background: color-mix(in oklch, var(--bg-2) 55%, transparent); }
+.mdl-job:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-job[hidden] { display: none; }
 .mdl-job:not([hidden]) ~ .mdl-job { border-block-start: 1px solid var(--line-1); }
 /* With an editor or a note under the steps, the name stays next to the steps. */
@@ -99,3 +104,14 @@
   .mdl-job-side { grid-row: 1; grid-column: 2; }
 }
 :where(:root[data-mobile="true"]) .mdl-job-side .btn-ghost { min-inline-size: var(--mobile-touch-target-min); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mdl-account, .mdl-job { transition: none; }
+}
+:root[data-reduce-motion="on"] :is(.mdl-account, .mdl-job) { transition: none; }
+
+@media (forced-colors: active) {
+  .mdl-account[data-linked="true"] { border-inline-start: 3px solid Highlight; }
+  .mdl-bar { border: 1px solid CanvasText; }
+  .mdl-bar > span { forced-color-adjust: none; background: Highlight; }
+}

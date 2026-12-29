@@ -140,11 +140,16 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-2);
+  padding: var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   flex-wrap: wrap;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.ap-provider-row:hover {
+  border-color: var(--line-2);
 }
 
 .ap-provider-row-name {
@@ -169,6 +174,14 @@
 
 .ap-provider-row-remove {
   color: var(--err-fg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.ap-provider-row-remove:hover:not(:disabled) {
+  background: var(--err-soft);
+  border-color: var(--err-border);
 }
 
 .ap-provider-verify-form {
@@ -239,5 +252,24 @@
 
   .ap-acct-filter-hint {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-provider-row,
+  .ap-provider-row-remove {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.ap-provider-row, .ap-provider-row-remove) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .ap-acct-row[data-kbd-cursor="true"],
+  .ap-provider-row[data-kbd-cursor="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

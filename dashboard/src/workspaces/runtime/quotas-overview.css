@@ -12,7 +12,7 @@
   display: flex;
   flex-direction: column;
   padding: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
 }
@@ -47,7 +47,7 @@
 }
 .qo-table-toggle:hover { color: var(--fg-1); }
 
-.qo-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-inline-end: var(--sp-1); vertical-align: -1px; }
+.qo-swatch { display: inline-block; width: 9px; height: 9px; border-radius: var(--radius-xs); margin-inline-end: var(--sp-1); vertical-align: -1px; }
 
 /* Status pills */
 
@@ -91,7 +91,7 @@
   gap: var(--sp-2);
   min-width: 0;
   padding: var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
@@ -127,7 +127,7 @@
 .qo-group-label {
   font-size: var(--fs-10);
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: var(--track-caps);
   color: var(--ok-fg, var(--ok));
   text-transform: uppercase;
 }
@@ -139,7 +139,7 @@
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   transition: border-color var(--t-fast) var(--ease);
@@ -229,7 +229,7 @@
   height: 20px;
   padding: 0;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--qo-track);
   overflow: hidden;
   cursor: pointer;
@@ -248,7 +248,7 @@
 .qo-acct-cell-fill {
   display: block;
   width: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-xs);
 }
 .qo-cell-info { background: var(--qo-cache); }
 
@@ -341,7 +341,7 @@
   display: inline-block;
   width: 34px;
   height: 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
   background: var(--qo-track);
   overflow: hidden;
 }
@@ -395,8 +395,8 @@
 .qo-limit-left { color: var(--fg-1); text-align: end; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qo-limit-reset { color: var(--fg-3); font-size: var(--fs-11); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 
-.qo-meter { display: block; height: 8px; border-radius: 4px; background: var(--qo-track); overflow: hidden; }
-.qo-meter-fill { display: block; height: 100%; border-radius: 4px; background: var(--qo-meter); }
+.qo-meter { display: block; height: 8px; border-radius: var(--radius-pill); background: var(--qo-track); overflow: hidden; }
+.qo-meter-fill { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--qo-meter); }
 .qo-meter-ok { background: var(--ok); }
 .qo-meter-warn { background: var(--warn); }
 .qo-meter-err { background: var(--err); }
@@ -446,8 +446,9 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   min-width: 11rem;
   padding: var(--sp-2);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
+  box-shadow: var(--shadow-2);
   color: var(--fg-1);
   font-size: var(--fs-11);
   transform: translateX(-50%);
@@ -468,7 +469,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   font-size: var(--fs-12);
 }
 .qo-rank-track { display: block; min-width: 0; }
-.qo-rank-bar { display: flex; gap: var(--sp-0); min-width: 2px; border-radius: 4px; overflow: hidden; }
+.qo-rank-bar { display: flex; gap: var(--sp-0); min-width: 2px; border-radius: var(--radius-sm); overflow: hidden; }
 .qo-rank-bar > span { flex-basis: 0; min-width: 0; }
 .qo-rank-text { color: var(--fg-2); text-align: end; font-variant-numeric: tabular-nums; }
 
@@ -490,8 +491,15 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   .qo-pool-expander, .qo-table-toggle { min-height: var(--mobile-touch-target-min, 44px); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .qo-provider-row { transition: none; }
+}
+
+:root[data-reduce-motion="on"] .qo-provider-row { transition: none; }
+
 @media (forced-colors: active) {
   .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span { forced-color-adjust: none; }
+  .qo-meter, .qo-mini-meter { border: 1px solid CanvasText; }
   .qo-part-cache { fill: CanvasText; background: CanvasText; }
   .qo-part-fresh { fill: Canvas; background: Canvas; stroke: CanvasText; box-shadow: inset 0 0 0 1px CanvasText; }
 }

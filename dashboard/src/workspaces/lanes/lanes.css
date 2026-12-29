@@ -105,9 +105,20 @@
   border-radius: var(--radius-md);
   min-width: 0;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.ln-spot-card:hover { background: var(--bg-3); }
+.ln-spot-card:hover {
+  background: var(--bg-3);
+  border-block-color: var(--line-2);
+  border-inline-end-color: var(--line-2);
+  box-shadow: var(--shadow-1);
+}
+
+.ln-spot-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 
 .ln-spot-card[data-kbd-cursor="true"] {
   outline: var(--sp-0) solid var(--focus);
@@ -229,15 +240,15 @@
   min-width: 28px;
 }
 
-.ap-shell[data-mobile="true"] .ln-icon-btn { min-width: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .ln-icon-btn { min-width: var(--mobile-touch-target-min); }
 
 /* A phone opens a Keeper's chat from anywhere on its card, as a list row
    dives into its detail: the chat button covers the card instead of taking
    a 44px row of its own under what the card says. */
-.ap-shell[data-mobile="true"] .ln-spot-card { position: relative; }
-.ap-shell[data-mobile="true"] .ln-spot-foot { display: contents; }
+:where(:root[data-mobile="true"]) .ln-spot-card { position: relative; }
+:where(:root[data-mobile="true"]) .ln-spot-foot { display: contents; }
 
-.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn {
+:where(:root[data-mobile="true"]) .ln-spot-foot > .ln-wake-btn {
   position: absolute;
   inset: 0;
   min-width: 0;
@@ -247,9 +258,9 @@
   touch-action: manipulation;
 }
 
-.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn > svg { visibility: hidden; }
+:where(:root[data-mobile="true"]) .ln-spot-foot > .ln-wake-btn > svg { visibility: hidden; }
 
-.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn:active {
+:where(:root[data-mobile="true"]) .ln-spot-foot > .ln-wake-btn:active {
   background: color-mix(in oklch, var(--fg-1) 6%, transparent);
 }
 
@@ -273,7 +284,7 @@
 }
 
 /* A phone taps the card's fault mark in a 44px box and draws the same ring inside it. */
-.ap-shell[data-mobile="true"] button.ln-fault-mark {
+:where(:root[data-mobile="true"]) button.ln-fault-mark {
   position: relative;
   width: var(--mobile-touch-target-min);
   height: var(--mobile-touch-target-min);
@@ -285,7 +296,7 @@
   z-index: 1;
 }
 
-.ap-shell[data-mobile="true"] button.ln-fault-mark::before {
+:where(:root[data-mobile="true"]) button.ln-fault-mark::before {
   content: "";
   position: absolute;
   inset: calc((var(--mobile-touch-target-min) - var(--ln-fault-ring)) / 2);
@@ -406,6 +417,8 @@
 @media (prefers-reduced-motion: reduce) {
   .ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
   .ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] { animation: none; }
+  .ln-spot-card,
+  .ln-pill--interactive { transition: none; }
 }
 
 :root[data-reduce-motion="on"] .ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
@@ -413,15 +426,60 @@
   animation: none;
 }
 
+:root[data-reduce-motion="on"] :is(.ln-spot-card, .ln-pill--interactive) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .ln-spot-card[data-tone] {
+    border-inline-start-width: 4px;
+    border-inline-start-color: Highlight;
+  }
+  .ln-spot-card[data-tone="bad"] {
+    border-inline-start-color: Mark;
+  }
+  .ln-spot-card[data-kbd-cursor="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .ln-lamp {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    box-sizing: border-box;
+  }
+  .ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
+  .ln-lamps[data-act="lit"] .ln-lamp[data-lamp="act"],
+  .ln-lamps[data-act="amber"] .ln-lamp[data-lamp="act"],
+  .ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .ln-lamps[data-act="dim"] .ln-lamp[data-lamp="act"] {
+    background: CanvasText;
+  }
+  .ln-lamps[data-act="off"] .ln-lamp[data-lamp="act"] {
+    background: Canvas;
+    box-shadow: none;
+  }
+  .ln-lamp[data-lamp="err"] {
+    background: Mark;
+    border-color: Mark;
+  }
+}
+
 /* A chip that is a button: the chip's look, with no button border. */
 .ln-pill--interactive {
   border: 0;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .ln-pill--interactive:hover {
   text-decoration: underline;
-  filter: brightness(1.06);
+  background-image: linear-gradient(
+    color-mix(in oklch, var(--fg-1) 8%, transparent),
+    color-mix(in oklch, var(--fg-1) 8%, transparent)
+  );
 }
 
 .ln-wake-btn {

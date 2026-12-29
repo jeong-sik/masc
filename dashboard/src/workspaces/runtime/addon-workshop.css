@@ -48,6 +48,7 @@
   background: transparent;
   border: 0;
   padding: var(--sp-2) var(--sp-3);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .lw-switch button:hover { color: var(--fg-1); background: var(--bg-3); }
 .lw-switch button[aria-pressed="true"] {
@@ -187,6 +188,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--sp-1);
+  border: 1px solid var(--line-1);
   background: var(--bg-2);
   border-radius: var(--radius-md);
 }
@@ -199,7 +201,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   font-size: var(--fs-12);
 }
 .lw-outcomes dt { color: var(--fg-2); }
-.lw-outcomes dd { margin: 0; font-weight: 660; font-size: var(--fs-13); }
+.lw-outcomes dd { margin: 0; font-weight: 660; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
 .lw-outcomes [data-tone="failed"], .lw-outcomes [data-tone="disabled"] { color: var(--warn-fg); }
 .lw-outcomes :is([data-tone="ok"], [data-tone="passed"], [data-tone="published"]) { color: var(--ok-fg); }
 .lw-links { display: flex; gap: var(--sp-2) var(--sp-3); flex-wrap: wrap; align-items: center; }
@@ -300,6 +302,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
   margin-right: var(--sp-1);
+  transition: transform var(--t-fast) var(--ease);
 }
 details[open] > .lw-run-summary::after { transform: rotate(225deg); }
 details:not([open]) > .lw-run-summary b {
@@ -315,4 +318,40 @@ details:not([open]) > .lw-run-summary b {
   .lw-hero > .lw-switch button { flex: 1 1 auto; }
   .lw-compose button, .lw-confirm button { flex: 1 0 100%; }
   .lw-shell button { min-height: 40px; }
+}
+
+:where(:root[data-mobile="true"]) {
+  .lw-switch button,
+  .lw-list > li > button,
+  .lw-list > li > details > summary {
+    min-height: var(--mobile-touch-target-min);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lw-switch button,
+  .lw-run-summary::after {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.lw-switch button, .lw-run-summary::after) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .lw-switch button[aria-pressed="true"] {
+    border-bottom: 2px solid Highlight;
+  }
+
+  .lw-brief .lw-switch button[aria-pressed="true"] {
+    border: 1px solid Highlight;
+  }
+
+  .lw-steps li[aria-current] span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
 }

@@ -5,7 +5,7 @@
   position: relative;
   min-height: 220px;
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--pb-chassis-bg);
 }
 
@@ -80,8 +80,13 @@
   column-gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--pb-surface);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+:where(.pb-stage-card:not([data-arrived="true"], [data-pulsed="true"])):hover {
+  box-shadow: var(--shadow-1);
 }
 
 .pb-stage-face {
@@ -183,7 +188,7 @@
   --cord-color: var(--stage-wire-color);
   cursor: pointer;
   outline: none;
-  transition: opacity 150ms ease;
+  transition: opacity var(--t-fast) var(--ease);
 }
 
 .pb-stage-wire[data-tone="addon"] {
@@ -234,14 +239,14 @@
   stroke-width: 8.5px;
   opacity: 0.2;
   pointer-events: none;
-  transition: opacity 150ms ease, stroke-width 150ms ease, stroke 150ms ease;
+  transition: opacity var(--t-fast) var(--ease), stroke-width var(--t-fast) var(--ease), stroke var(--t-fast) var(--ease);
 }
 
 .pb-stage-wire-line {
   stroke: var(--stage-wire-color);
   stroke-width: calc(2.75px + var(--pb-wire-extra, 0px));
   pointer-events: none;
-  transition: stroke-width 140ms ease, stroke 140ms ease;
+  transition: stroke-width var(--t-fast) var(--ease), stroke var(--t-fast) var(--ease);
 }
 
 .pb-stage-wire-sheen {
@@ -339,12 +344,13 @@
   align-items: center;
   gap: var(--sp-1);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--pb-ink-soft);
   font-size: var(--fs-11);
   padding: var(--sp-0) var(--sp-2);
   cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 
 .pb-stage-link:hover:not(:disabled),
@@ -448,7 +454,7 @@
 
 .pb-stage-card[data-pulsed="true"] {
   border-color: var(--pb-orange);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pb-orange) 45%, transparent), 0 0 18px color-mix(in srgb, var(--pb-orange) 28%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--pb-orange) 45%, transparent), 0 0 18px color-mix(in oklch, var(--pb-orange) 28%, transparent);
 }
 
 /* 「+ 모듈 꽂기」 and the list of modules it opens. The row is as tall as the
@@ -475,9 +481,9 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--pb-surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+  box-shadow: var(--shadow-2);
 }
 
 .pb-stage-drawer-item {
@@ -486,11 +492,12 @@
   gap: var(--sp-0);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--pb-ink);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .pb-stage-drawer-item:hover,
@@ -514,7 +521,7 @@
 .pb-stage-slot,
 .pb-stage-first {
   border: 1px dashed var(--pb-green);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--pb-green);
   font-size: var(--fs-12);
@@ -619,7 +626,7 @@
   max-width: 220px;
   padding: var(--sp-0) var(--sp-2);
   border: 1px solid var(--pb-orange);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);
   font-size: var(--fs-11);
@@ -677,13 +684,13 @@
   margin-top: var(--sp-0);
   padding: 0 var(--sp-2);
   border: 1px dashed var(--pb-orange);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-10);
   color: var(--pb-orange);
 }
 
 .pb-stage-card--webhook {
-  border-color: color-mix(in srgb, var(--pb-blue) 45%, var(--pb-hairline-strong));
+  border-color: color-mix(in oklch, var(--pb-blue) 45%, var(--pb-hairline-strong));
 }
 
 .pb-stage-wh-meta {
@@ -697,13 +704,28 @@
 @media (prefers-reduced-motion: reduce) {
   .pb-stage-wire,
   .pb-stage-wire-line,
-  .pb-stage-wire-glow {
+  .pb-stage-wire-glow,
+  .pb-stage-card,
+  .pb-stage-link,
+  .pb-stage-drawer-item {
     transition: none;
     animation: none;
   }
 }
 
-:root[data-reduce-motion="on"] :is(.pb-stage-wire, .pb-stage-wire-line, .pb-stage-wire-glow) {
+:root[data-reduce-motion="on"] :is(.pb-stage-wire, .pb-stage-wire-line, .pb-stage-wire-glow, .pb-stage-card, .pb-stage-link, .pb-stage-drawer-item) {
   transition: none;
   animation: none;
+}
+
+@media (forced-colors: active) {
+  .pb-stage-card[data-arrived="true"],
+  .pb-stage-card[data-pulsed="true"],
+  .pb-stage-card[data-held="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .pb-stage-wire:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }

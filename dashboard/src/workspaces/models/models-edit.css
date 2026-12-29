@@ -10,7 +10,7 @@
 .mdl-editor {
   container: editor / inline-size;
   padding: var(--sp-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--line-1);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   scroll-margin-block: var(--sp-3) calc(var(--sp-3) + var(--mdl-foot, 0px));
@@ -33,6 +33,7 @@
   gap: var(--sp-2);
   margin-block: auto calc(-1 * var(--edge));
   padding-block: var(--sp-2) var(--edge);
+  border-top: 1px solid var(--line-1);
   background: linear-gradient(var(--card-inset-bg), var(--card-inset-bg)), linear-gradient(var(--card-fill), var(--card-fill)), var(--bg-0);
 }
 /* What scrolls here has a padding of its own, and sticking starts inside it. */
@@ -76,7 +77,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 }
 /* The list has a surface of its own: the shared scroll shadow is covered at the ends with one solid colour. */
 /* Its rows hold words for screen readers. Those are placed, so the list has to be what they are placed in: else they go on below it. */
-.mdl-options { --scroll-bg: var(--bg-1); position: relative; max-block-size: 264px; overflow-y: auto; padding: var(--sp-1); border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background-color: var(--bg-1); }
+.mdl-options { --scroll-bg: var(--bg-1); position: relative; max-block-size: 264px; overflow-y: auto; padding: var(--sp-1); border: 1px solid var(--line-1); border-radius: var(--card-inset-radius); background-color: var(--bg-1); }
 .mdl-options-head { padding: var(--sp-2) var(--sp-2) var(--sp-0); color: var(--fg-3); font-size: var(--fs-11); }
 /* What the two sides of a row are. It stands over the list, in line with the words in it. */
 .mdl-options-columns { display: flex; justify-content: space-between; margin-block-end: calc(-1 * var(--sp-1)); padding-inline: calc(var(--sp-3) + 1px); color: var(--fg-3); font-size: var(--fs-11); }
@@ -97,7 +98,9 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   font-size: var(--fs-13);
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
+.mdl-option:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 /* The pointer moves the active row of a list that is searched, so there is never a second one that looks chosen. */
 .mdl-option[data-active="true"], button.mdl-option:hover { background: var(--button-ghost-bg-hover); }
 .mdl-option:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--selection-bg); }
@@ -130,7 +133,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   font: inherit;
   font-size: var(--fs-12);
 }
-.mdl-toggle { cursor: pointer; }
+.mdl-toggle { cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .mdl-toggle:hover { background: var(--button-ghost-bg-hover); color: var(--fg-1); }
 .mdl-toggle[aria-pressed="true"], .mdl-choices .ap-seg-btn[aria-checked="true"] { background: var(--selection-bg); box-shadow: inset 0 0 0 1px var(--selection-border); color: var(--fg-1); font-weight: 600; }
 .mdl-choices .ap-seg-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
@@ -226,3 +229,25 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 :where(:root[data-mobile="true"]) .mdl-value-drop { min-inline-size: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
 :where(:root[data-mobile="true"]) :is(.mdl-choices, .mdl-inline) > button { min-inline-size: var(--mobile-touch-target-min); }
 :where(:root[data-mobile="true"]) :is(.mdl-undo, .mdl-head-acts) .ap-kbd { display: none; }
+
+:root[data-contrast="high"] :is(.mdl-editor, .mdl-options) { border-color: var(--card-border); }
+@media (prefers-contrast: more) {
+  .mdl-editor, .mdl-options { border-color: var(--card-border); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.mdl, .mdl-dialog, .mdl-undo) button[aria-disabled="true"],
+  .mdl-fields[aria-disabled="true"] > *,
+  .mdl-option,
+  .mdl-toggle { transition: none; }
+  .mdl-undo--late { animation: none; }
+}
+:root[data-reduce-motion="on"] :is(:is(.mdl, .mdl-dialog, .mdl-undo) button[aria-disabled="true"], .mdl-fields[aria-disabled="true"] > *, .mdl-option, .mdl-toggle) { transition: none; }
+:root[data-reduce-motion="on"] .mdl-undo--late { animation: none; }
+
+@media (forced-colors: active) {
+  .mdl-toggle[aria-pressed="true"],
+  .mdl-choices .ap-seg-btn[aria-checked="true"],
+  .mdl-picked li[data-on="true"] { border: 1px solid Highlight; }
+  .mdl-option:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}

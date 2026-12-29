@@ -46,11 +46,17 @@
 }
 
 .kn-wiki-toc-fold > summary {
-  padding-inline: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
   color: var(--fg-1);
   font-size: var(--fs-13);
   font-weight: 600;
   cursor: pointer;
+}
+
+.kn-wiki-toc-fold > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kn-wiki-toc-fold > nav {
@@ -72,6 +78,7 @@
   padding: var(--sp-1) var(--sp-2);
   padding-inline-start: calc(var(--sp-2) + var(--kn-toc-depth, 0) * var(--sp-3));
   border: none;
+  border-inline-start: 2px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-2);
@@ -79,11 +86,23 @@
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+:where(.kn-wiki-toc-list > li[style*="--kn-toc-depth"]:not([style*="--kn-toc-depth: 0"]):not([style*="--kn-toc-depth:0"])) > .kn-wiki-toc-entry {
+  border-inline-start-color: color-mix(in oklch, var(--line-2) 45%, transparent);
 }
 
 .kn-wiki-toc-entry:hover {
   background: var(--bg-3);
   color: var(--fg-1);
+}
+
+.kn-wiki-toc-entry:is([aria-current="true"], [data-active="true"]) {
+  background: var(--selection-bg);
+  border-inline-start-color: var(--focus);
+  color: var(--fg-1);
+  font-weight: 600;
 }
 
 .kn-wiki-toc-entry:focus-visible {
@@ -114,5 +133,25 @@
     position: sticky;
     top: var(--sp-3);
     max-block-size: 70dvh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-wiki-toc-entry {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kn-wiki-toc-entry {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kn-wiki-toc-entry:is([aria-current="true"], [data-active="true"]) {
+    border-inline-start-color: Highlight;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 }

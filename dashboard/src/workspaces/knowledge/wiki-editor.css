@@ -8,7 +8,7 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -72,10 +72,18 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
   min-width: 0;
   min-height: 260px;
   max-height: 560px;
   overflow-y: auto;
+}
+
+.kn-editor-preview-pane .markdown-content > :where(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: 72ch;
 }
 
 .kn-editor-preview-head {
@@ -89,7 +97,7 @@
   font-weight: 600;
   color: var(--fg-3);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--track-caps, 0.06em);
 }
 
 .kn-editor-hint {
@@ -218,11 +226,18 @@
   max-width: 220px;
   min-width: 0;
   flex: 0 1 auto;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.kn-doc-tab-wrap:hover {
+  background: var(--bg-2);
+  border-color: var(--line-2);
 }
 
 .kn-doc-tab-wrap--active {
   background: var(--bg-0);
   border-color: var(--line-3);
+  box-shadow: inset 0 -2px 0 0 var(--focus);
 }
 
 .kn-doc-tab-wrap--drop {
@@ -340,7 +355,7 @@
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -595,6 +610,8 @@
   color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
   overflow-x: auto;
 }
@@ -794,14 +811,6 @@
   min-width: 0;
 }
 
-.ap-shell[data-mobile="true"] .kn-check-btn,
-.ap-shell[data-mobile="true"] .kn-slash-item,
-.ap-shell[data-mobile="true"] .kn-format-bar button,
-.ap-shell[data-mobile="true"] .kn-draft-shell button {
-  min-height: var(--mobile-touch-target-min, 44px);
-  touch-action: manipulation;
-}
-
 @media (max-width: 1080px) {
   .kn-draft-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -819,5 +828,23 @@
 
   .kn-diff-3way-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-doc-tab-wrap {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kn-doc-tab-wrap {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kn-doc-tab-wrap--active {
+    border: 2px solid Highlight;
   }
 }

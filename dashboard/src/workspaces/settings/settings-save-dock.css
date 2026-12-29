@@ -52,9 +52,9 @@
   overflow-y: auto;
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-1);
-  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
+  box-shadow: var(--shadow-2);
 }
 
 .set-dry-run h3 {
@@ -71,13 +71,14 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
-  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
+  box-shadow: var(--shadow-2);
 }
 
 .set-save-bar[data-edited] {
   border-color: var(--warn-border);
+  background: color-mix(in oklch, var(--warn) 10%, var(--bg-2));
 }
 
 .set-save-bar-text {
@@ -148,4 +149,11 @@
   cursor: pointer;
   color: var(--fg-2);
   font-size: var(--fs-12);
+}
+
+@media (forced-colors: active) {
+  .set-save-bar[data-edited] {
+    border-width: 2px;
+    border-color: Highlight;
+  }
 }

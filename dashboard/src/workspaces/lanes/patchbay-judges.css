@@ -5,16 +5,19 @@
   box-sizing: border-box;
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);
   font: inherit;
   resize: vertical;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .pb-approval .pb-judge-instructions textarea:focus-visible,
 .pb-approval .pb-judge-id:focus-visible {
+  border-color: var(--input-border-focus, var(--focus));
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+  box-shadow: var(--focus-ring);
 }
 .pb-approval .pb-judge-id {
   box-sizing: border-box;
@@ -22,9 +25,10 @@
   max-width: 100%;
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .pb-approval .pb-judge-id[aria-invalid="true"] { border-color: var(--err-border); }
 .pb-approval .pb-judge-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -36,7 +40,7 @@
   color: var(--pb-ink-soft);
   background: var(--pb-chassis-bg);
   border: 1px solid var(--pb-hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   font-size: var(--fs-13);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -47,7 +51,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
+  margin-top: var(--sp-2);
   padding-block: var(--sp-2);
+  border-top: 1px solid var(--pb-hairline);
 }
 .pb-tool-wiring p { margin: 0; }
 .pb-tool-wiring [role="note"] {
@@ -65,10 +71,14 @@
 .pb-tool-wiring .pb-node-path > :is(label, div) {
   flex: 1 1 0;
   min-width: 0;
-  padding: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   background: var(--pb-surface);
-  border: 1px solid var(--pb-hairline-strong);
-  border-radius: 6px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-md);
+  transition: border-color var(--t-fast) var(--ease);
+}
+.pb-tool-wiring .pb-node-path > :is(label, div):hover {
+  border-color: var(--pb-hairline-strong);
 }
 .pb-tool-wiring .pb-node-path label {
   display: grid;
@@ -100,6 +110,16 @@
 :where(:root[data-mobile="true"]) .pb-approval :is(button, summary, select, .pb-judge-id) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pb-approval .pb-judge-instructions textarea,
+  .pb-approval .pb-judge-id,
+  .pb-tool-wiring .pb-node-path > :is(label, div) {
+    transition: none;
+  }
+}
+:root[data-reduce-motion="on"] :is(.pb-approval .pb-judge-instructions textarea, .pb-approval .pb-judge-id, .pb-tool-wiring .pb-node-path > :is(label, div)) {
+  transition: none;
 }
 @media (forced-colors: active) {
   .pb-approval .pb-judge-id[aria-invalid="true"] {

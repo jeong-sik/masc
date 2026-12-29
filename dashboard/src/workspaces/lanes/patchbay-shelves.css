@@ -7,7 +7,7 @@
   padding: var(--sp-2) var(--sp-3);
   background: var(--pb-chassis-bg);
   border: 1px solid var(--pb-hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
@@ -32,10 +32,17 @@
   .pb-shelf {
     scroll-behavior: auto;
   }
+  .pb-shelf-more {
+    transition: none;
+  }
 }
 
 :root[data-reduce-motion="on"] .pb-shelf {
   scroll-behavior: auto;
+}
+
+:root[data-reduce-motion="on"] .pb-shelf-more {
+  transition: none;
 }
 
 /* Zero-width sticky item at each end of a shelf: it holds the "N more" button without taking room.
@@ -67,7 +74,7 @@
   height: 22px;
   padding: 0 var(--sp-2);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: var(--pb-surface);
   color: var(--pb-ink);
   font-family: var(--font-sans);
@@ -76,14 +83,20 @@
   white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--pb-popover-shadow);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .pb-shelf-more:hover {
   background: var(--pb-surface-hover);
 }
 
-.pb-shelf-cue[data-edge="start"] .pb-shelf-more { left: 6px; }
-.pb-shelf-cue[data-edge="end"] .pb-shelf-more { right: 6px; }
+.pb-shelf-more:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.pb-shelf-cue[data-edge="start"] .pb-shelf-more { left: var(--sp-2); }
+.pb-shelf-cue[data-edge="end"] .pb-shelf-more { right: var(--sp-2); }
 
 /* Railway-style bounded functional zones (headers strictly outside corridor) */
 .pb-zone {
@@ -95,8 +108,8 @@
   flex: 1 1 auto;
   min-width: min-content;
   border: 1px dashed var(--pb-hairline-strong);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--pb-surface) 32%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--pb-surface) 32%, transparent);
 }
 
 .pb-zone--top {
@@ -109,7 +122,7 @@
 
 .pb-zone--fault {
   flex: 0.45 0 auto;
-  border-color: color-mix(in srgb, var(--pb-orange) 44%, transparent);
+  border-color: color-mix(in oklch, var(--pb-orange) 44%, transparent);
 }
 
 .pb-zone-head {
@@ -120,6 +133,8 @@
   font-size: var(--fs-11);
   font-weight: 600;
   line-height: 1.25;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
   color: var(--pb-muted);
   white-space: nowrap;
   user-select: none;
@@ -162,4 +177,13 @@
   font-size: var(--fs-12);
   font-weight: 500;
   color: var(--pb-muted);
+}
+
+@media (forced-colors: active) {
+  .pb-zone--fault {
+    border-color: Mark;
+  }
+  .pb-shelf-more {
+    border-color: ButtonText;
+  }
 }

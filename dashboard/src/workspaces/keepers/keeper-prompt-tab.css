@@ -96,7 +96,7 @@
   overflow-y: hidden;
   padding: var(--sp-1) var(--sp-1) var(--sp-2);
   min-width: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background:
     linear-gradient(90deg, var(--bg-1) 30%, transparent) left center,
@@ -125,14 +125,14 @@
   align-items: flex-start;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   color: var(--fg-1);
   cursor: pointer;
   text-align: left;
   font-variant-numeric: tabular-nums;
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 
 .kpt-turn-option:hover {
@@ -242,7 +242,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   min-width: 0;
@@ -700,13 +700,6 @@ summary.kpt-diff-card-head {
   box-shadow: var(--focus-ring);
 }
 
-.ap-shell[data-mobile="true"] .kpt-turn-option,
-.ap-shell[data-mobile="true"] .kpt-compare-select,
-.ap-shell[data-mobile="true"] .kpt-companion-turn-btn {
-  min-height: var(--mobile-touch-target-min, 44px);
-  touch-action: manipulation;
-}
-
 :where(:root[data-mobile="true"]) {
   .kpt-turn-option,
   .kpt-compare-select,
@@ -908,7 +901,7 @@ summary.kpt-diff-card-head {
   display: grid;
   height: 4px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--line-2);
 }
 
@@ -1063,7 +1056,7 @@ summary.kpt-diff-card-head {
 
 .kpt-world-wording-change dd {
   margin: 0;
-  line-height: 1.5;
+  line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1125,7 +1118,7 @@ summary.kpt-diff-card-head {
   margin: 0;
   color: var(--fg-1);
   font-size: var(--fs-13);
-  line-height: 1.5;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
@@ -1196,11 +1189,11 @@ summary.kpt-diff-card-head {
 }
 
 .kpt-formation-event[data-event-kind="revised"] > time::before {
-  border-radius: 1px;
+  border-radius: var(--radius-xs);
 }
 
 .kpt-formation-event[data-event-kind="merged"] > time::before {
-  border-radius: 1px;
+  border-radius: var(--radius-xs);
   rotate: 45deg;
 }
 
@@ -1242,4 +1235,30 @@ summary.kpt-diff-card-head {
   font-size: var(--fs-11);
   text-decoration: underline;
   text-underline-offset: 0.24em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kpt-turn-option,
+  .kpt-meter-fill {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kpt-turn-option,
+  .kpt-meter-fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kpt-turn-option.is-selected,
+  .kpt-companion-turn-btn.is-selected {
+    border: 2px solid Highlight;
+  }
+
+  .kpt-diff-line[data-kind='added'],
+  .kpt-diff-line[data-kind='removed'] {
+    border-inline-start: 3px solid Highlight;
+  }
 }

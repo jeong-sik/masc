@@ -24,17 +24,18 @@
   margin: 0;
   font-size: var(--fs-16, 1rem);
   font-weight: 700;
+  letter-spacing: var(--track-heading, -0.015em);
   color: var(--fg-1);
 }
 
 .ln-view-switch {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--sp-0);
+  padding: var(--sp-0);
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .ln-view-btn {
@@ -44,17 +45,23 @@
   min-height: var(--btn-h);
   padding-inline: var(--sp-2);
   border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-3);
   font-size: var(--fs-12);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .ln-view-btn:hover {
   background: var(--bg-3);
   color: var(--fg-1);
+}
+
+.ln-view-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .ln-view-btn[aria-pressed="true"] {
@@ -91,12 +98,30 @@
 
 /* Leave room for the practice link beside the view switch. Keep both
    groups free to wrap when the window narrows or the text grows. */
-.ap-shell[data-mobile="true"] .ln-hero {
+:where(:root[data-mobile="true"]) .ln-hero {
   gap: var(--sp-2);
 }
 
-.ap-shell[data-mobile="true"] .ln-view-btn {
+:where(:root[data-mobile="true"]) .ln-view-btn {
   gap: var(--sp-1);
   padding-inline: var(--sp-1);
   min-height: var(--mobile-touch-target-min);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ln-view-btn {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .ln-view-btn {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .ln-view-btn[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

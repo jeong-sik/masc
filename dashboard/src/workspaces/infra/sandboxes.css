@@ -30,7 +30,11 @@
 }
 .sbx-fc {
   padding: var(--sp-4);
+  border: 1px solid var(--line-1);
   border-inline-start: 3px solid var(--info-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  background-image: var(--look-panel, none);
 }
 .sbx-fc p, .sbx-fc-guide p {
   margin: var(--sp-1) 0;
@@ -73,6 +77,8 @@
 .sbx-fc-guide code {
   display: block;
   background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
   padding: var(--sp-2) var(--sp-3);
   margin-block: var(--sp-2);
   user-select: all;
@@ -225,7 +231,7 @@
 .sbx-pool-name {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-0);
   min-width: 0;
 }
 
@@ -259,6 +265,19 @@
 .sbx-filter-kbd {
   position: absolute;
   right: var(--sp-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--sp-4);
+  height: var(--chip-h);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: 1;
   pointer-events: none;
 }
 
@@ -286,5 +305,20 @@
 
   .sbx-filter-query {
     padding-right: var(--sp-3);
+  }
+}
+
+@media (forced-colors: active) {
+  .sbx-fc {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .sbx-pill {
+    border-color: CanvasText;
+  }
+
+  .sbx-pill[data-tone="warn"],
+  .sbx-pill[data-tone="bad"] {
+    border-color: Highlight;
   }
 }

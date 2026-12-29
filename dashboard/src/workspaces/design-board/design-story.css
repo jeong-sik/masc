@@ -3,8 +3,8 @@
 .db-story {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
-  gap: 52px var(--sp-6);
-  margin: 52px 0 0;
+  gap: calc(var(--sp-6) + var(--sp-4)) var(--sp-6);
+  margin: calc(var(--sp-6) + var(--sp-4)) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -94,6 +94,7 @@
   font-size: var(--fs-16);
   font-weight: 600;
   line-height: 1;
+  text-wrap: balance;
 }
 
 .db-drawn h2 > b {
@@ -126,7 +127,8 @@
   display: inline-flex;
   align-items: center;
   padding: var(--sp-0) var(--sp-2);
-  border-radius: 3px;
+  border: 1px solid color-mix(in oklch, var(--db-ink) 16%, transparent);
+  border-radius: var(--radius-xs);
   color: var(--db-ink);
   background: var(--db-beam);
   font-size: var(--fs-12);
@@ -369,5 +371,15 @@
 @container db-room (width >= 860px) {
   .db-put {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+
+@media (forced-colors: active) {
+  .db-branch-badge {
+    border: 1px solid CanvasText;
+  }
+  .db-drawn > a:hover:not(:focus-visible) .db-leaf {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

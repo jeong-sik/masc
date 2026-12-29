@@ -26,7 +26,7 @@
   padding-inline: var(--sp-3);
   color: var(--db-ink);
   background-color: var(--db-beam);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-16);
 }
 
@@ -47,6 +47,13 @@
   gap: var(--sp-2);
   margin-top: var(--sp-2);
   list-style: none;
+}
+
+.db-findings ul li {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid color-mix(in oklch, var(--db-ink) 12%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--db-soft);
 }
 
 .db-findings :is(li, pre) {
@@ -108,8 +115,15 @@
 
 .db-pick-element {
   padding-inline: var(--sp-3);
+  border: 1px solid color-mix(in oklch, var(--db-focus) 40%, transparent);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-14);
   color: var(--db-focus);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.db-pick-element:hover:not([aria-expanded="true"]) {
+  background: color-mix(in oklch, var(--db-focus) 12%, transparent);
 }
 
 .db-pick-element[aria-expanded="true"] {
@@ -154,7 +168,7 @@
 .db-pick-action kbd {
   padding: 0 var(--sp-1);
   border: 1px solid currentColor;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   font-size: var(--fs-12);
 }
 
@@ -166,7 +180,7 @@
   padding-inline: var(--sp-3);
   background: var(--db-soft);
   color: var(--db-ink);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-16);
 }
 
@@ -199,7 +213,7 @@
   color: var(--db-ink);
   background: var(--db-beam);
   border: 1px solid var(--db-quiet);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .db-file {
@@ -239,7 +253,7 @@
   padding-inline: var(--sp-3);
   color: var(--db-ink);
   background-color: var(--db-soft);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-16);
 }
 
@@ -298,7 +312,20 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .db-pick-element {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .db-pick-element {
+  transition: none;
+}
+
 @media (forced-colors: active) {
+  .db-findings ul li {
+    border-color: CanvasText;
+  }
   .db-pick-element[aria-expanded="true"] {
     border: 1px solid Highlight;
   }

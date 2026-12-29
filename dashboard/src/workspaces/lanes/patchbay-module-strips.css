@@ -9,9 +9,14 @@
   display: flex;
   flex-direction: column;
   background: var(--pb-surface);
+  background-image: var(--look-panel, none);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
-  transition: opacity 150ms ease, border-color 150ms ease;
+  border-radius: var(--radius-md);
+  transition: opacity var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+:where(.pb-strip-card:not(.pb-strip-card--empty)):hover {
+  border-color: var(--pb-hairline-strong);
 }
 
 .pb-strip-card--gate {
@@ -72,7 +77,7 @@
 }
 
 .pb-strip-card--fault {
-  border-color: color-mix(in srgb, var(--pb-orange) 50%, var(--pb-hairline));
+  border-color: color-mix(in oklch, var(--pb-orange) 50%, var(--pb-hairline));
 }
 
 /* In 편집 a card the patch does not use yet has a dashed subtle face; a flow or goal focus (data-dimmed) wins. */
@@ -190,7 +195,7 @@
   height: 22px;
   padding: 0 var(--sp-2);
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--pb-muted);
   font-family: var(--font-sans);
@@ -198,11 +203,17 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .pb-more-btn:hover {
   background: var(--pb-surface-hover);
   color: var(--pb-ink);
+}
+
+.pb-more-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .pb-subtle-note,
@@ -308,7 +319,7 @@
   max-width: 100%;
   min-width: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   font-family: inherit;
   font-size: var(--fs-12);
@@ -316,6 +327,7 @@
   color: var(--pb-ink-soft);
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .pb-member .pb-member-name {
@@ -327,4 +339,37 @@
 .pb-member[aria-expanded="true"] {
   background: var(--pb-surface-hover);
   color: var(--pb-ink);
+}
+
+.pb-member:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-strip-card,
+  .pb-more-btn,
+  .pb-member {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.pb-strip-card, .pb-more-btn, .pb-member) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .pb-strip-card--fault {
+    border-width: 2px;
+    border-color: Mark;
+  }
+  .pb-strip-card[data-pulsed="true"],
+  .pb-strip-card[data-blocked="true"] {
+    border-width: 2px;
+    border-color: Highlight;
+  }
+  .pb-member[aria-expanded="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

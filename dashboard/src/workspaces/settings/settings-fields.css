@@ -104,9 +104,10 @@
 .set-section {
   min-width: 0;
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .set-section-head {
@@ -166,6 +167,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .set-section-toggle:hover {
@@ -190,7 +192,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 20rem);
   align-items: center;
   gap: var(--sp-1) var(--sp-4);
-  padding: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid var(--line-1);
   min-width: 0;
 }
@@ -201,6 +203,7 @@
 
 .set-row.is-modified {
   background: var(--brass-soft);
+  box-shadow: inset 3px 0 0 var(--brass-1);
 }
 
 .set-field-words {
@@ -364,7 +367,7 @@
   align-items: center;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .set-change-name {
@@ -424,6 +427,9 @@
   padding: var(--sp-3) var(--sp-3) 0;
   color: var(--fg-3);
   font-size: var(--fs-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
 }
 
 /* Sets the page that edits the file itself apart in the menu. */
@@ -524,4 +530,25 @@
 :where(:root[data-mobile="true"]) .set-key-path-toggle {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-section-toggle {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .set-section-toggle {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .set-row.is-modified {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .set-key-path-toggle[aria-pressed='true'] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
 }

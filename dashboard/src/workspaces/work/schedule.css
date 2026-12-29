@@ -104,15 +104,15 @@
 /* A phone's list keeps the height the four tiles took (105px at 428 wide):
    the counts read as a line or two of caption over it, each label then its
    number. */
-.ap-shell[data-mobile="true"] .wk-schedule-summary { padding-block: var(--sp-2); }
+:where(:root[data-mobile="true"]) .wk-schedule-summary { padding-block: var(--sp-2); }
 
-.ap-shell[data-mobile="true"] .wk-schedule-metrics {
+:where(:root[data-mobile="true"]) .wk-schedule-metrics {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1) var(--sp-4);
 }
 
-.ap-shell[data-mobile="true"] .wk-schedule-metrics > div {
+:where(:root[data-mobile="true"]) .wk-schedule-metrics > div {
   flex-direction: row;
   align-items: baseline;
   padding: 0;
@@ -120,8 +120,8 @@
   background: none;
 }
 
-.ap-shell[data-mobile="true"] .wk-schedule-metrics dt { font-size: var(--fs-12); }
-.ap-shell[data-mobile="true"] .wk-schedule-metrics dd { font-size: var(--fs-13); }
+:where(:root[data-mobile="true"]) .wk-schedule-metrics dt { font-size: var(--fs-12); }
+:where(:root[data-mobile="true"]) .wk-schedule-metrics dd { font-size: var(--fs-13); }
 
 .wk-schedule-day {
   display: flex;
@@ -158,6 +158,11 @@
 }
 
 .wk-schedule-row:hover { border-color: var(--schedule-edge); background: var(--bg-3); }
+
+.wk-schedule-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 
 .wk-schedule-row[aria-current="true"] {
   border-color: var(--schedule-edge);
@@ -236,15 +241,15 @@
    the date, and the zone is the phone's own. The row's detail keeps both.
    Where the row is wide enough for the status beside the title, the
    Keeper, the last run and the recurrence also take the width under it. */
-.ap-shell[data-mobile="true"] .wk-schedule-row .wk-schedule-clock-date { display: none; }
+:where(:root[data-mobile="true"]) .wk-schedule-row .wk-schedule-clock-date { display: none; }
 
 @container schedule-master (min-width: 346px) {
-  .ap-shell[data-mobile="true"] .wk-schedule-row { row-gap: var(--sp-1); }
-  .ap-shell[data-mobile="true"] .wk-schedule-row-body { display: contents; }
-  .ap-shell[data-mobile="true"] .wk-schedule-row > .wk-schedule-clock { grid-area: 1 / 1; }
-  .ap-shell[data-mobile="true"] .wk-schedule-row-title { grid-area: 1 / 2; }
-  .ap-shell[data-mobile="true"] .wk-schedule-row > .wk-badge { grid-area: 1 / 3; }
-  .ap-shell[data-mobile="true"] .wk-schedule-row :is(.wk-schedule-row-meta, .wk-schedule-recurrence) { grid-column: 2 / -1; }
+  :where(:root[data-mobile="true"]) .wk-schedule-row { row-gap: var(--sp-1); }
+  :where(:root[data-mobile="true"]) .wk-schedule-row-body { display: contents; }
+  :where(:root[data-mobile="true"]) .wk-schedule-row > .wk-schedule-clock { grid-area: 1 / 1; }
+  :where(:root[data-mobile="true"]) .wk-schedule-row-title { grid-area: 1 / 2; }
+  :where(:root[data-mobile="true"]) .wk-schedule-row > .wk-badge { grid-area: 1 / 3; }
+  :where(:root[data-mobile="true"]) .wk-schedule-row :is(.wk-schedule-row-meta, .wk-schedule-recurrence) { grid-column: 2 / -1; }
 }
 
 .wk-schedule-pager,
@@ -473,6 +478,8 @@
   border: 1px solid var(--line-1);
   border-radius: var(--schedule-radius);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .wk-schedule-result[data-tone="err"] {
@@ -534,6 +541,8 @@
   border: 1px solid var(--line-1);
   border-radius: var(--schedule-radius);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .wk-schedule-history h3,
@@ -545,12 +554,13 @@
   color: var(--fg-1);
   font-size: var(--fs-14);
   font-weight: 650;
-  letter-spacing: -.02em;
+  letter-spacing: var(--track-tight, -0.02em);
 }
 
 .wk-schedule-coverage { margin: var(--sp-1) 0 var(--sp-3); }
 
 .wk-schedule-prompt {
+  max-width: 72ch;
   margin: var(--sp-3) 0 0;
   padding: var(--sp-3);
   border: 1px solid var(--line-1);
@@ -586,6 +596,10 @@
 
 .wk-schedule-run summary::-webkit-details-marker { display: none; }
 .wk-schedule-run summary:hover { background: var(--info-soft); }
+.wk-schedule-run summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 
 .wk-schedule-run-time {
   display: flex;
@@ -647,11 +661,26 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .wk-schedule-row,
-  .wk-schedule-run summary {
+  :root:not([data-reduce-motion="on"]) .wk-schedule-row,
+  :root:not([data-reduce-motion="on"]) .wk-schedule-run summary {
     transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
   }
-  .wk-schedule-run-time .ap-icon { transition: transform var(--t-fast) var(--ease-out); }
+  :root:not([data-reduce-motion="on"]) .wk-schedule-run-time .ap-icon {
+    transition: transform var(--t-fast) var(--ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wk-schedule-row,
+  .wk-schedule-run summary,
+  .wk-schedule-run-time .ap-icon,
+  .wk-schedule-calendar-plane {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.wk-schedule-row, .wk-schedule-run summary, .wk-schedule-run-time .ap-icon, .wk-schedule-calendar-plane) {
+  transition: none;
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -661,6 +690,23 @@
 
   :root:not([data-reduce-motion="on"]) .wk-schedule-hero:hover .wk-schedule-calendar-plane {
     transform: translateY(8px) perspective(34rem) rotateX(49deg) rotateZ(-23deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .wk-schedule-row[aria-current="true"] {
+    border-color: Highlight;
+    border-inline-start: 4px solid Highlight;
+  }
+  .wk-schedule-timeline li::before {
+    forced-color-adjust: none;
+    background: Highlight;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+  .wk-schedule-hero,
+  .wk-schedule-calendar-plane i {
+    border-color: CanvasText;
   }
 }
 

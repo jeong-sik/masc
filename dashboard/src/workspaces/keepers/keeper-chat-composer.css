@@ -7,6 +7,12 @@
   border-top: 1px solid var(--line-1);
   background: var(--bg-1);
   min-width: 0;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.kp-composer:focus-within {
+  border-top-color: color-mix(in oklch, var(--focus) 50%, var(--line-1));
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--focus) 32%, transparent);
 }
 
 .kp-composer-footer {
@@ -36,15 +42,22 @@
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-2);
   background: var(--bg-3);
+  box-shadow: var(--shadow-1);
   color: var(--fg-1);
   font-size: var(--fs-12);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .kp-scroll-bottom-btn:hover {
   background: var(--bg-4);
   border-color: var(--line-3);
+}
+
+.kp-scroll-bottom-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kp-scroll-bottom-btn[data-has-unseen="true"] {
@@ -78,6 +91,7 @@
 
 .kp-unsent:not(.ap-error) {
   padding: var(--sp-3);
+  border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   font-size: var(--fs-13);
@@ -93,10 +107,6 @@
   .kp-chat-main {
     overflow-y: auto;
     scroll-padding-bottom: 7.5rem;
-  }
-
-  .kp-chat-list {
-    overscroll-behavior: auto;
   }
 
   .kp-chat-stage {
@@ -311,8 +321,31 @@
   stroke: var(--ok);
   stroke-width: 3;
   stroke-linecap: round;
+  transition: stroke-dashoffset var(--t-med) var(--ease-out);
 }
 
 .kp-ring-fill[data-tone="warn"] { stroke: var(--warn); }
 .kp-ring-fill[data-tone="bad"] { stroke: var(--err); }
 .kp-ring-fill[data-tone="absent"] { stroke: var(--line-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-composer,
+  .kp-scroll-bottom-btn,
+  .kp-ring-fill {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-composer,
+  .kp-scroll-bottom-btn,
+  .kp-ring-fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-scroll-bottom-btn[data-has-unseen="true"] {
+    border: 2px solid Highlight;
+  }
+}

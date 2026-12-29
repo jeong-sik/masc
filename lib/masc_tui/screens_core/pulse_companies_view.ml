@@ -242,24 +242,26 @@ let columns_of ~(inner : Rect.t) ~pad ~compact ~lang rows =
   let gutter = Int.max 2 pad in
   let available = Int.max 0 (inner.w - gutter - pad - active_w - 2) in
   let budget = Int.max 0 (available - name_min) in
-  let output_w =
-    List.fold_left (fun width (_, text) ->
+  let wanted_name, output_w =
+    List.fold_left (fun (name, width) ((group : Keeper_companies.company_group), text) ->
       let cells = Grapheme.display_width text in
-      if cells > budget then width else Int.max width cells)
-      (Int.min budget (Grapheme.display_width (output_label lang))) rows
+      let width = if cells > budget then width else Int.max width cells in
+      Int.max name (Grapheme.display_width group.company), width)
+      (name_min, Int.min budget (Grapheme.display_width (output_label lang))) rows
   in
+  let name_w = Int.min wanted_name (available - output_w) in
   let take left w gap =
     if left >= w + gap then Some w, left - w - gap else None, left
   in
   let spark_w = if compact then 8 else Int.max 8 (Int.min 12 (inner.w / 6)) in
-  let spark, left = take (budget - output_w) spark_w 2 in
+  let spark, left = take (available - name_w - output_w) spark_w 2 in
   let counts, left = take left counts_w 2 in
   let infra, left = take left infra_w 1 in
   let place x gap = function
     | None -> (None, x)
     | Some w -> (Some { x; w }, x + w + gap)
   in
-  let name = { x = inner.x + gutter; w = Int.min available name_min + left } in
+  let name = { x = inner.x + gutter; w = name_w + left } in
   let active = { x = name.x + name.w + 1; w = active_w } in
   let counts, x = place (active.x + active.w + 1) 2 counts in
   let spark, x = place x 2 spark in

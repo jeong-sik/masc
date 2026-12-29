@@ -1774,10 +1774,13 @@ let test_settings_tree_slides_at_its_last_row () =
     overlay_sizes
 
 let test_pulse_company_readings_survive_refresh () =
-  let amounts = [ "Alpha", 10.23; "Beta", 0.; "Delta", 0.0001234; "Omega", Float.max_float ] in
-  let keepers = List.map (fun (name, _) ->
-    mk_keeper ~name ~company:name ~health:Wire_keepers_roster.Keeper_working ()) amounts in
-  let readings = obs (List.map (fun (name, usd) -> name, Keeper_companies.Measured usd) amounts) in
+  let amounts = [ "Alpha Logistics", 10.23; "Beta", 0.; "Delta", 0.0001234; "Omega", Float.max_float ] in
+  let owner i = Printf.sprintf "owner-%d" i in
+  let keepers = List.mapi (fun i (company, _) ->
+    mk_keeper ~name:(owner i) ~company ~health:Wire_keepers_roster.Keeper_working ()) amounts in
+  let readings =
+    obs (List.mapi (fun i (_, usd) -> owner i, Keeper_companies.Measured usd) amounts)
+  in
   let draw ~cols ~bp ~lang ~stale =
     let rows = 14 in
     let model = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
@@ -1818,7 +1821,11 @@ let test_pulse_company_readings_survive_refresh () =
             | Cell_grid.Ascii _ | Empty | Braille _ | Utf8 _ | Continuation -> x
         in
         let edge = read (dollar + 1) in
-        Some (float_of_string (Buffer.contents digits), edge)
+        let price = float_of_string (Buffer.contents digits) in
+        let company, _ = List.find (fun (_, expected) -> Float.equal price expected) amounts in
+        assert_contains ~label:"a charge stays with its whole company name" ~needle:company
+          (grid_row_text grid y);
+        Some (price, edge)
     in
     let values, edges = List.filter_map charge (List.init rows Fun.id) |> List.split in
     Alcotest.(check int) "only the oversized reading is omitted" 1 !omitted;

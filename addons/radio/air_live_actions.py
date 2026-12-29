@@ -15,6 +15,7 @@ import reserve_desk
 from air_playback import _Booth, _safe_unlink
 from chapter_break import ChapterAd, ChapterSignal
 from inputs import (
+    GuestQuestionFields,
     NoAirtime,
     PermanentRefusal,
     PermanentRefusalCode,
@@ -390,10 +391,17 @@ class AirLiveActionsMixin:
         def check_panel_turn(station: StationConfig, current: ChannelConfig, at: float):
             show = current.current_show(at, station.tz())[0]
             opener = clean_guest and not thread_id and show and show.review_panel_sources
-            if approval is None and opener and report is None:
+            missing_report = approval is None and opener and report is None
+            extra_report = report is not None and not opener
+            # Show both rules together. A question may need a source even
+            # when a music editor also reviews this programme's songs.
+            if (actor and approval is None and clean_guest and not track
+                    and (break_note is not None or missing_report or extra_report)):
+                raise GuestQuestionFields(report_required=bool(opener))
+            if missing_report:
                 raise ValueError("This programme opens a panel with a checked report. Check radio_newsroom leads. "
                                  "Supply panel_report with publisher, published_on (YYYY-MM-DD), url and fact.")
-            if report is not None and not opener:
+            if extra_report:
                 raise ValueError("Use panel_report only on a new question in a show with review_panel_sources")
             # An approved copy already has an immutable invitation decision.
             # A question mark cannot tell us who should be asked to answer.

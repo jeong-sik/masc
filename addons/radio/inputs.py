@@ -24,6 +24,16 @@ class Refusal(InvalidInput):
         self.code = code
 
 
+class GuestQuestionFields(Refusal):
+    """Rules for a guest question without a track. Never echo private copy."""
+
+    def __init__(self, *, report_required: bool):
+        report = ("Supply panel_report with publisher, published_on (YYYY-MM-DD), url and fact. "
+                  "Check radio_newsroom leads." if report_required else "Omit panel_report too.")
+        super().__init__("refused", "For this question without a song, omit break_note. " + report)
+        self.question_fields = {"break_note": "omit", "panel_report": "required" if report_required else "omit"}
+
+
 class PermanentRefusal(Refusal):
     """A refusal whose policy, wiring, or input-invariant condition cannot clear on retry."""
 

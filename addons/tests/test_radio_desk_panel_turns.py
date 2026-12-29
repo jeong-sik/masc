@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+from pathlib import Path
+import sys
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from models import (AskState, FillSource, RequestStatus, SegmentKind, SegmentStatus, TrackSource)
@@ -1571,11 +1574,43 @@ class PanelTurns(ScriptDeskCase):
                         "url": "https://press.example/politics/1", "fact": "The committee deferred a vote.",
                     })
 
+    async def test_song_review_does_not_require_a_note_or_report_for_a_question(self):
+        self.music_review_show()
+        question = dict(channel="main", consent=True, delivery="scripted", ask_guest="guest-c",
+                        text="계단 소리가 왜 기억에 남았나요?")
+        note = "Private choice for a later song."
+        report = dict(publisher="Daily Press", published_on="2026-06-15",
+                      url="https://press.example/politics/1", fact="The committee deferred a vote.")
+        corrected = []
+        for wrong in (dict(break_note=note), dict(panel_report=report), dict(break_note=note, panel_report=report)):
+            refused = await self.call("host-a", "radio_speak", **question, **wrong, rejected=True)
+            self.assertEqual(refused["code"], "refused")
+            self.assertNotIn(note, str(refused))
+            self.assertNotIn(report["url"], str(refused))
+            rules = refused["question_fields"]
+            self.assertEqual(rules["break_note"], "omit")
+            self.assertEqual(rules["panel_report"], "omit")
+            corrected.append({k: v for k, v in {**question, **wrong}.items() if rules.get(k) != "omit"})
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        for request in corrected:
+            self.assertEqual(request, question)
+        ref = await self.call("host-a", "radio_speak", **corrected[0])
+        self.assertIsNotNone(self.event(ref))
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+
     async def test_panel_report_only_reaches_invited_guest_after_independent_check(self):
         speech = self.current_affairs()
         report = speech["panel_report"]
-        await self.call("host-a", "radio_speak", **{k: v for k, v in speech.items() if k != "panel_report"},
-                        delivery="ad_lib", rejected=True)
+        missing = await self.call("host-a", "radio_speak",
+                                  **{k: v for k, v in speech.items() if k != "panel_report"},
+                                  delivery="ad_lib", rejected=True)
+        self.assertEqual(missing["question_fields"]["panel_report"], "required")
+        with_note = await self.call("host-a", "radio_speak", **speech, delivery="scripted",
+                                    break_note="We have no track.", rejected=True)
+        self.assertEqual(with_note["question_fields"]["break_note"], "omit")
+        self.assertEqual(with_note["question_fields"]["panel_report"], "required")
         ref = await self.draft(track_id=None, delivery="ad_lib", **speech)
         self.assertFalse(self.store.queued_segments("main"))
         view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
@@ -1599,7 +1634,8 @@ class PanelTurns(ScriptDeskCase):
         await self.air.tick()
         follow = dict(channel="main", consent=True, thread_id=first["thread_id"], ask_guest="guest-c",
                       text="어떤 자료가 필요하다고 보세요?")
-        await self.call("host-a", "radio_speak", **follow, panel_report=report, rejected=True)
+        extra = await self.call("host-a", "radio_speak", **follow, panel_report=report, rejected=True)
+        self.assertEqual(extra["question_fields"]["panel_report"], "omit")
         ref = await self.draft(track_id=None, **follow)
         await self.review(EDITOR, **ref, decision="approve")
         self.now += 7

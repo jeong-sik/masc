@@ -51,7 +51,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
     }
     case 'asks': {
       const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions')
-      return { ...decisionPage(asks.rows.map(askRow)), earlierQuestions: asks.older }
+      return { ...decisionPage(asks.rows.map(askRow)), earlierByKeeper: asks.earlierByKeeper }
     }
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal, noStore: force })

@@ -46,10 +46,16 @@ let trace_row ~keeper_name row =
     | (Recorded_succeeded | Recorded_deferred | Recorded_failed | Recorded_unsettled | Recorded_malformed), _ ->
         []
   in
-  let required key = Option.value ~default:`Null (Safe_ops.json_member_opt key row) in
+  let number key =
+    match Safe_ops.json_member_opt key row with
+    | Some (`Float n) when Float.is_finite n -> `Float n
+    | Some (`Int n) -> `Int n
+    | Some _ | None -> `Null
+  in
+  let tool = Json_encode.string_opt (Safe_ops.json_string_opt "tool" row) in
   `Assoc
     ([ "keeper", `String keeper_name; "record_kind", `String "tool_call"
-     ; "ts", required "ts"; "tool", required "tool"; "duration_ms", required "duration_ms"
+     ; "ts", number "ts"; "tool", tool; "duration_ms", number "duration_ms"
      ; "outcome", `String (Tool_result.recorded_call_outcome_to_string outcome) ]
      @ receipt @ reference @ failure_effect)
 ;;

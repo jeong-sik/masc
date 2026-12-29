@@ -2,6 +2,24 @@ type delegation =
   | No_receipt
   | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
 
+let delegation_of_row row =
+  match Keeper_delegate_receipt.of_ledger row with
+  | None -> No_receipt
+  | Some { target; operation_id; admission } ->
+    let admission = match admission with New -> `New | Existing -> `Existing in
+    Receipt { target; operation_id; admission }
+;;
+
+let delegation_json = function
+  | No_receipt -> None
+  | Receipt { target; operation_id; admission } ->
+    Some (`Assoc
+      [ "admission", `String (match admission with `New -> "new" | `Existing -> "existing")
+      ; "target", `String target
+      ; "operation_id", `String operation_id
+      ])
+;;
+
 type outcome =
   | Ok_call
   | Delegate_call of delegation
@@ -127,11 +145,7 @@ let outcome_of_row ~tool json =
   match Tool_result.recorded_call_outcome json with
   | Tool_result.Recorded_succeeded
     when String.equal tool (Keeper_tool_name.to_string Keeper_delegate) ->
-    (match Keeper_delegate_receipt.of_ledger json with
-     | None -> Delegate_call No_receipt
-     | Some { target; operation_id; admission } ->
-       let admission = match admission with New -> `New | Existing -> `Existing in
-       Delegate_call (Receipt { target; operation_id; admission }))
+    Delegate_call (delegation_of_row json)
   | Tool_result.Recorded_succeeded ->
     (match Keeper_surface_post.recorded_post json with
      | None -> Ok_call

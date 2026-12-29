@@ -581,8 +581,8 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               `}
 
               ${loadError && html`
-                <div className="kp-card" role="alert" data-testid="ma-conversation-error">
-                  <div className="ap-error">${loadError}</div>
+                <div className="kp-card" data-testid="ma-conversation-error">
+                  <div className="ap-error" role="alert">${loadError}</div>
                   <div className="kp-lifecycle-bar">
                     <button
                       type="button"

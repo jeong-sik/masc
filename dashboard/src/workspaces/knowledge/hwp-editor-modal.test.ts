@@ -400,7 +400,12 @@ describe('<HwpEditorModal>', () => {
     `)
 
     const errBox = await view.findByTestId('hwp-editor-error')
-    expect(errBox.textContent).toContain('연결 시간이 초과되었습니다')
+    expect(errBox.getAttribute('role')).toBeNull()
+    const errAlert = errBox.querySelector<HTMLElement>('[role="alert"]')!
+    expect(errAlert.textContent).toContain('연결 시간이 초과되었습니다')
+    for (const btn of errBox.querySelectorAll('button')) {
+      expect(errAlert.contains(btn)).toBe(false)
+    }
 
     // Click Retry -> recovers and loads document
     fireEvent.click(view.getByTestId('hwp-editor-retry-btn'))
@@ -411,7 +416,12 @@ describe('<HwpEditorModal>', () => {
     // Trigger export error -> shows save error and never invokes notifySaved
     fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
     const saveErr = await view.findByTestId('hwp-editor-save-error')
-    expect(saveErr.textContent).toContain('WASM export failure')
+    expect(saveErr.getAttribute('role')).toBeNull()
+    const saveAlert = saveErr.querySelector<HTMLElement>('[role="alert"]')!
+    expect(saveAlert.textContent).toContain('WASM export failure')
+    for (const btn of saveErr.querySelectorAll('button')) {
+      expect(saveAlert.contains(btn)).toBe(false)
+    }
     expect(mockEditor.notifySaved).not.toHaveBeenCalled()
 
     // Escape closes modal

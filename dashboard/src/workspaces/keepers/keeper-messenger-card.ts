@@ -127,10 +127,9 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
               <div
                 className="kp-notice kp-identity-unread"
                 data-tone="warn"
-                role=${failure !== null ? 'alert' : 'status'}
                 data-testid="keeper-messenger-notice"
               >
-                <span>${notices.join(' · ')}</span>
+                <span role=${failure !== null ? 'alert' : 'status'}>${notices.join(' · ')}</span>
                 <${RefreshButton}
                   targetLabel="메신저 연결"
                   label="다시 시도"

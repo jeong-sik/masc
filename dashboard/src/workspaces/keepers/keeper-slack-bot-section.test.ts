@@ -249,6 +249,21 @@ describe('KeeperSlackBotSection', () => {
     expect(alert.contains(action(view, 'cancel-remove'))).toBe(false)
   })
 
+  it('places role="alert" strictly on the read-failure text span outside the retry button', async () => {
+    vi.mocked(fetchGateConnectorsGql).mockResolvedValueOnce(
+      err({ kind: 'server', status: 503, code: 'unavailable', message: 'slack connector offline', retryable: true }),
+    )
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
+
+    const failed = await view.findByTestId('keeper-slack-bot-read-failed')
+    expect(failed.getAttribute('role')).toBeNull()
+    const alert = within(failed).getByRole('alert')
+    const retryBtn = within(failed).getByRole('button', { name: 'Slack 전용 봇 다시 시도' })
+    expect(alert.tagName).toBe('SPAN')
+    expect(alert.textContent).toContain('slack connector offline')
+    expect(alert.contains(retryBtn)).toBe(false)
+  })
+
   it('reads the connector again when the section goes away mid-removal', async () => {
     answerConnector(slackRow([keeperApp('luna')]))
     const pending: { resolve?: (res: Response) => void } = {}

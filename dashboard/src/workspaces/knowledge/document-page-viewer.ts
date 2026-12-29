@@ -906,8 +906,8 @@ function DocumentPageSlot({
           <div className="dpv-page-placeholder">${pageNumber}쪽 대기 중</div>
         `}
         ${loadState.kind === 'error' && html`
-          <div className="dpv-page-placeholder" role="alert">
-            <span>${pageNumber}쪽을 불러오지 못했습니다: ${loadState.message}</span>
+          <div className="dpv-page-placeholder">
+            <span role="alert">${pageNumber}쪽을 불러오지 못했습니다: ${loadState.message}</span>
             <button type="button" className="dpv-btn" onClick=${() => setRetrySeq((n) => n + 1)}>
               다시 불러오기
             </button>
@@ -1312,9 +1312,11 @@ export function DocumentPageViewerModal({
 
           ${unavailable && unavailable.kind !== 'image_missing' && html`
             <div className="dpv-empty-center">
-              <div className="dpv-banner dpv-banner--err" role="alert">
-                <div className="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
-                <div className="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+              <div className="dpv-banner dpv-banner--err">
+                <div role="alert">
+                  <div className="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
+                  <div className="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+                </div>
                 <div>
                   <button type="button" className="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
                     다시 시도
@@ -1335,9 +1337,11 @@ export function DocumentPageViewerModal({
 
           ${canPreview && state.kind === 'error' && html`
             <div className="dpv-empty-center">
-              <div className="dpv-banner dpv-banner--err" role="alert">
-                <div className="dpv-banner-title">문서를 열 수 없습니다</div>
-                <div className="dpv-banner-detail">${state.message}</div>
+              <div className="dpv-banner dpv-banner--err">
+                <div role="alert">
+                  <div className="dpv-banner-title">문서를 열 수 없습니다</div>
+                  <div className="dpv-banner-detail">${state.message}</div>
+                </div>
                 <div>
                   <button type="button" className="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
                     다시 시도
@@ -1377,8 +1381,8 @@ export function DocumentPageViewerModal({
                 <div className="dpv-page-placeholder">추출 텍스트 불러오는 중…</div>
               `}
               ${textState.kind === 'error' && html`
-                <div className="dpv-page-placeholder" role="alert">
-                  <span>${textState.message}</span>
+                <div className="dpv-page-placeholder">
+                  <span role="alert">${textState.message}</span>
                   <button type="button" className="dpv-btn" onClick=${() => setTextReloadSeq((n) => n + 1)}>
                     다시 불러오기
                   </button>

@@ -82,7 +82,9 @@ describe('retained runtime trace', () => {
   it('rejects rows from a different turn', async () => {
     vi.stubGlobal('fetch', async () => response({ ...page(7, [], null), manifest_rows: page(9, ['wrong'], null).manifest_rows }))
     const view = render(pane(7))
-    await view.findByRole('alert')
+    const alert = await view.findByRole('alert')
+    const retryBtn = view.getByRole('button', { name: '다시 시도' })
+    expect(alert.contains(retryBtn)).toBe(false)
     expect(view.queryByText(/· wrong ·/)).toBeNull()
   })
 })

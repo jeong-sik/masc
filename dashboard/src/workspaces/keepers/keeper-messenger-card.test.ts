@@ -264,7 +264,12 @@ describe('KeeperMessengerCard', () => {
       expect(within(card).getByTestId('keeper-messenger-notice').textContent)
         .toContain('메신저 연결 조회 실패: gateway down')
     })
-    expect(within(card).getByTestId('keeper-messenger-notice').getAttribute('role')).toBe('alert')
+    const notice = within(card).getByTestId('keeper-messenger-notice')
+    expect(notice.getAttribute('role')).toBeNull()
+    const noticeAlert = within(notice).getByRole('alert')
+    const retryBtn = within(notice).getByRole('button', { name: '메신저 연결 다시 시도' })
+    expect(noticeAlert.textContent).toContain('메신저 연결 조회 실패: gateway down')
+    expect(noticeAlert.contains(retryBtn)).toBe(false)
     expect(within(card).getByText('조회 실패').getAttribute('data-tone')).toBe('warn')
     expect(within(card).queryByTestId('keeper-messenger-empty')).toBeNull()
 

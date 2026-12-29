@@ -121,8 +121,8 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
         return html`<p className="kp-empty" role="status">전용 봇 상태 확인 중…</p>`
       case 'failed':
         return html`
-          <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="keeper-slack-bot-read-failed">
-            <span>Slack 커넥터 조회 실패: ${readFailureMessage(read.error)}</span>
+          <div className="ap-inline-alert ap-inline-alert--err" data-testid="keeper-slack-bot-read-failed">
+            <span role="alert">Slack 커넥터 조회 실패: ${readFailureMessage(read.error)}</span>
             <${RefreshButton} targetLabel="Slack 전용 봇" label="다시 시도" onRefresh=${readAgain} />
           </div>
         `

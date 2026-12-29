@@ -291,12 +291,25 @@ describe('KeeperFilesTab', () => {
     const view = render(html`<${KeeperFilesTab} keeperName="gone" />`)
     const note = await waitFor(() => view.getByTestId(shown))
     expect(note.querySelector('button') !== null).toBe(shown === 'files-tree-absent')
+    if (shown === 'files-tree-absent') {
+      expect(note.getAttribute('role')).toBeNull()
+      const alert = note.querySelector<HTMLElement>('[role="alert"]')
+      expect(alert).not.toBeNull()
+      expect(alert!.contains(note.querySelector('button')!)).toBe(false)
+    }
   })
 
   it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {
     serve(() => ({ status: 503, body: { ok: false, error: "The Keeper's sandbox could not be read" } }))
     const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
     await waitFor(() => expect(view.getByTestId('files-tree-failed').textContent).toContain('샌드박스가 떠 있지 않거나'))
+    const failed = view.getByTestId('files-tree-failed')
+    expect(failed.getAttribute('role')).toBeNull()
+    const failedAlert = failed.querySelector<HTMLElement>('[role="alert"]')
+    const retryBtn = failed.querySelector<HTMLButtonElement>('button')
+    expect(failedAlert).not.toBeNull()
+    expect(retryBtn).not.toBeNull()
+    expect(failedAlert!.contains(retryBtn!)).toBe(false)
     expect(view.queryByTestId('files-tree-empty')).toBeNull()
   })
 

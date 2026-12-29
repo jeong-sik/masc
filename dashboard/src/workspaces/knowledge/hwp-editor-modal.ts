@@ -494,8 +494,8 @@ export function HwpEditorModal({
         ${(saveError || savedAttachment) && html`
           <div className="hem-status-bar">
             ${saveError && html`
-              <div className="hem-banner hem-banner--err" role="alert" data-testid="hwp-editor-save-error">
-                <div className="hem-banner-copy">
+              <div className="hem-banner hem-banner--err" data-testid="hwp-editor-save-error">
+                <div className="hem-banner-copy" role="alert">
                   <div className="hem-banner-title">저장하지 못했습니다</div>
                   <div className="hem-banner-detail">${saveError}</div>
                 </div>
@@ -589,10 +589,12 @@ export function HwpEditorModal({
           `}
 
           ${loadState.kind === 'error' && html`
-            <div className="hem-state-overlay" role="alert" data-testid="hwp-editor-error">
+            <div className="hem-state-overlay" data-testid="hwp-editor-error">
               <div className="hem-state-card hem-state-card--err">
-                <div className="hem-banner-title">${loadState.title}</div>
-                <div className="hem-banner-detail">${loadState.detail}</div>
+                <div role="alert">
+                  <div className="hem-banner-title">${loadState.title}</div>
+                  <div className="hem-banner-detail">${loadState.detail}</div>
+                </div>
                 <div className="hem-banner-actions">
                   <button
                     type="button"

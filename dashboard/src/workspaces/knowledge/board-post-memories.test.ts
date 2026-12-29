@@ -70,8 +70,10 @@ it('reads again after a failed read', async () => {
 
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Board posts cannot be read')
+  const reload = screen.getByRole('button', { name: '다시 불러오기' })
+  expect(alert.contains(reload)).toBe(false)
   fails = false
-  fireEvent.click(alert.querySelector('button')!)
+  fireEvent.click(reload)
   await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   expect(screen.getByText('Release plan')).toBeTruthy()
 })

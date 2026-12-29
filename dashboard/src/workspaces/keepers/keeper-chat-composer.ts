@@ -121,9 +121,8 @@ export function KeeperChatComposer(props: {
               <div
                 key=${message.operationId}
                 className=${`kp-unsent${message.reason === null ? '' : ' ap-error'}`}
-                role=${message.reason === null ? 'status' : 'alert'}
               >
-                <div>
+                <div role=${message.reason === null ? 'status' : 'alert'}>
                   <div className="kp-unsent-text" title=${wrote}>${wrote}</div>
                   ${message.reason ?? '보내기를 취소했습니다.'}
                 </div>

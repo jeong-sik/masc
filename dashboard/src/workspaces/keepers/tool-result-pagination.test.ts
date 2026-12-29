@@ -629,6 +629,13 @@ describe('A stored reference in the chat tool card', () => {
     fireEvent.click(chat.getByRole('button', { name: '더 불러오기 (+16KB)' }))
     await waitFor(() => expect(chat.getByTestId('tool-result-load-more-error').textContent)
       .toContain('저장소에 이 원본이 더 이상 없습니다.'))
+    const loadMoreErr = chat.getByTestId('tool-result-load-more-error')
+    expect(loadMoreErr.getAttribute('role')).toBeNull()
+    const loadMoreAlert = loadMoreErr.querySelector('[role="alert"]')
+    const loadMoreRetry = loadMoreErr.querySelector('button')
+    expect(loadMoreAlert).not.toBeNull()
+    expect(loadMoreRetry).not.toBeNull()
+    expect(loadMoreAlert?.contains(loadMoreRetry!)).toBe(false)
     // The page that was read stays, under the reference's label.
     expect(shownText(card)).toBe(head)
     expect(chat.getByText('저장 참조 · 80.0 KB · 일부 표시')).toBeTruthy()
@@ -1848,7 +1855,12 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       expect(view.container.textContent).toContain('처음부터 다시 불러오기')
     })
 
+    const inspectorErr = view.getByTestId('tool-call-inspector-load-more-error')
+    expect(inspectorErr.getAttribute('role')).toBeNull()
+    const inspectorAlert = inspectorErr.querySelector('[role="alert"]')
     const resetBtn = Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '처음부터 다시 불러오기')!
+    expect(inspectorAlert).not.toBeNull()
+    expect(inspectorAlert?.contains(resetBtn)).toBe(false)
     fireEvent.click(resetBtn)
 
     await waitFor(() => {

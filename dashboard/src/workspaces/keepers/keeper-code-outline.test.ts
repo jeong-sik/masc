@@ -149,6 +149,13 @@ describe('KeeperSourcePayload', () => {
     const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     fireEvent.click(getByTestId('code-outline-toggle'))
     await waitFor(() => expect(getByTestId('code-outline-failed').textContent).toContain('운영자 세션'))
+    const failed = getByTestId('code-outline-failed')
+    expect(failed.getAttribute('role')).toBeNull()
+    const alert = failed.querySelector<HTMLElement>('[role="alert"]')
+    const retryBtn = failed.querySelector<HTMLButtonElement>('button')
+    expect(alert).not.toBeNull()
+    expect(retryBtn).not.toBeNull()
+    expect(alert!.contains(retryBtn!)).toBe(false)
   })
 
   it('keeps the picks off when the preview does not number its rows', async () => {

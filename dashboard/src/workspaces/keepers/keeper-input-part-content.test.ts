@@ -982,4 +982,38 @@ describe('automatic memory formation in a captured reply', () => {
     view.unmount()
     await waitFor(() => expect(signals[1]?.aborted).toBe(true))
   })
+
+  it('keeps the part-load retry button outside the live alert region when reading a provider input part fails', async () => {
+    const snapshot: ProviderInputSnapshot = {
+      keeper: 'alpha',
+      traceId: 'trace-1',
+      absoluteTurn: 1,
+      turnRef: 'trace-1#1',
+      runtimeProfile: 'default',
+      capturedAt: 1795000000,
+      wire: {
+        phase: 'Pre_dispatch_serialization',
+        captureId: null,
+        provider: 'ollama',
+        model: 'model',
+        httpCodec: 'chat',
+        stream: false,
+        bodyBytes: 12,
+        bodySha256: 'c'.repeat(64),
+      },
+      parts: [{ kind: 'message', role: 'user', index: 0, bytes: 12, sha256: 'd'.repeat(64) }],
+      replyRequest: null,
+      automaticMemoryDigest: null,
+      automaticWorldRecall: null,
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'part store unavailable' }, { status: 503 })))
+    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} />`)
+    const details = view.getByTestId('keeper-prompt-part') as HTMLDetailsElement
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    const alert = await view.findByRole('alert')
+    const retryBtn = view.getByRole('button', { name: '다시 시도' })
+    expect(alert.textContent).toContain('읽지 못했습니다:')
+    expect(alert.contains(retryBtn)).toBe(false)
+  })
 })

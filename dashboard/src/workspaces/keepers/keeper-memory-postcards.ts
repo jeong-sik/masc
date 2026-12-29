@@ -13,8 +13,8 @@ sessionEpoch.subscribe(() => unansweredDraws.clear())
 function PostcardImage({ src, label }: { readonly src: string; readonly label: string }) {
   const [failed, setFailed] = useState(false)
   if (failed) return html`
-    <div role="alert" className="kp-lifecycle-bar">
-      엽서 그림을 불러오지 못했습니다.
+    <div className="kp-lifecycle-bar">
+      <span role="alert">엽서 그림을 불러오지 못했습니다.</span>
       <button type="button" className="btn-ghost" onClick=${() => setFailed(false)}>그림 다시 열기</button>
     </div>
   `

@@ -43,8 +43,8 @@ export function useBoardAuthorWrite(action: string, onDone: () => void) {
     }
   }
   const notice = failure && html`
-    <div className="kn-notice kn-notice--err" role="alert">
-      ${failure}
+    <div className="kn-notice kn-notice--err">
+      <span role="alert">${failure}</span>
       <button type="button" className="btn-ghost" onClick=${readAgain}>글 다시 읽기</button>
     </div>
   `

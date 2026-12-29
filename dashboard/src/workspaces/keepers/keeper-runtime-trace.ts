@@ -48,8 +48,8 @@ function TraceHistory({ keeper, trace, turn, epoch }: Props) {
             onClick=${() => setTrail(trail.slice(0, -1))}>다음 기록</button>
         </div>
       </div>
-      ${error ? html`<div className="ap-error" role="alert">
-        ${error.status === 409 ? '보관 파일이 바뀌어 이전 위치가 만료되었습니다.' : error.message}
+      ${error ? html`<div className="ap-error">
+        <span role="alert">${error.status === 409 ? '보관 파일이 바뀌어 이전 위치가 만료되었습니다.' : error.message}</span>
         <button type="button" className="btn-ghost" onClick=${error.status === 409 ? restart : () => {
           setSettled(null)
           setAttempt(n => n + 1)

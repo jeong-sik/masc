@@ -99,8 +99,8 @@ function RetryNotice({ message, testId, onRetry }: {
   readonly onRetry: () => void
 }) {
   return html`
-    <div className="kn-notice kn-notice--err" role="alert" data-testid=${testId}>
-      <span>${message}</span>
+    <div className="kn-notice kn-notice--err" data-testid=${testId}>
+      <span role="alert">${message}</span>
       <button
         type="button"
         className="btn-ghost kn-btn-compact"

@@ -15,7 +15,7 @@ import {
 } from './patchbay-rack.test-fixture'
 import { traceSignalFlow } from './patchbay-signal-flow'
 import { recipes } from './recipes/catalog'
-import { recipePorts } from './patchbay-recipes.test-fixture'
+import { exampleOutput, recipePorts } from './patchbay-recipes.test-fixture'
 import { compose, newRoute } from './recipes/wiring'
 
 const submit = outJack('domain:tasks', 'task_submitted')
@@ -436,7 +436,7 @@ it('can wire and trace every suggested route with a populated inventory', () => 
     const { patch } = result
     expect(patch.enabled).toBe(false)
     for (const row of routes) {
-      const wave = traceSignalFlow(row.source, patch.cables, patch.utilities, { crossAsyncBoundaries: false })
+      const wave = traceSignalFlow(exampleOutput[row.signal], patch.cables, patch.utilities, { crossAsyncBoundaries: false })
       expect(parseOutJack(row.source)).not.toBeNull()
       const cable = patch.cables.find(c => c.fromJack === row.source && wave.reachedJacks.includes(c.toJack)
         && c.toJack === inJack(row.target, ports.targets.get(row.target)?.group ? 'dispatch_one' : 'inbox'))

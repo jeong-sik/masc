@@ -1,12 +1,12 @@
 /**
- * Zero-JS semantic `<figure data-masc-chart="column|bar|line|pie">` table
- * parser and inline `<svg>` chart synthesizer for HTML artifact previews.
+ * Zero-JS semantic `<figure data-masc-chart="column|stacked|bar|line|area|pie|heatmap">`
+ * table parser and inline `<svg>` chart synthesizer for HTML artifact previews.
  *
  * The document renderer image draws exported charts with this same file, so a
  * server that takes a change here runs `masc document-renderer-setup` again.
  */
 
-export type MascChartKind = 'column' | 'bar' | 'line' | 'pie'
+export type MascChartKind = 'column' | 'stacked' | 'bar' | 'line' | 'area' | 'pie' | 'heatmap'
 
 export interface MascChartSeries {
   readonly name: string
@@ -47,12 +47,18 @@ function parseMascChartKind(raw: string | null): MascChartKind | null {
   switch (raw?.trim().toLowerCase()) {
     case 'column':
       return 'column'
+    case 'stacked':
+      return 'stacked'
     case 'bar':
       return 'bar'
     case 'line':
       return 'line'
+    case 'area':
+      return 'area'
     case 'pie':
       return 'pie'
+    case 'heatmap':
+      return 'heatmap'
     default:
       return null
   }
@@ -99,6 +105,28 @@ function getRowCells(row: HTMLTableRowElement): HTMLTableCellElement[] {
   })
 }
 
+function sumOfValues(values: readonly (number | null)[]): number {
+  return values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+}
+
+/** Whether the shape can show these columns without misreading them. */
+function canDraw(kind: MascChartKind, columns: ReadonlyArray<readonly (number | null)[]>): boolean {
+  const hasNegative = columns.some((column) => column.some((value) => value !== null && value < 0))
+  switch (kind) {
+    case 'column':
+    case 'bar':
+    case 'line':
+      return true
+    case 'area':
+      return columns.length === 1
+    case 'stacked':
+    case 'heatmap':
+      return !hasNegative
+    case 'pie':
+      return columns.length === 1 && !hasNegative && sumOfValues(columns[0]!) > 0
+  }
+}
+
 export function parseMascChartTable(
   table: HTMLTableElement,
   kind: MascChartKind,
@@ -114,8 +142,6 @@ export function parseMascChartTable(
   if (!categoryHeader) return null
 
   const seriesCount = headerCells.length - 1
-  if (kind === 'pie' && seriesCount !== 1) return null
-
   const seriesNames: string[] = []
   for (let i = 1; i < headerCells.length; i += 1) {
     const name = headerCells[i]!.textContent?.trim() ?? ''
@@ -152,16 +178,7 @@ export function parseMascChartTable(
 
   if (categories.length === 0 || nonNullCount === 0) return null
 
-  if (kind === 'pie') {
-    const pieValues = columns[0]!
-    let sum = 0
-    for (const v of pieValues) {
-      if (v === null) continue
-      if (v < 0) return null
-      sum += v
-    }
-    if (sum <= 0) return null
-  }
+  if (!canDraw(kind, columns)) return null
 
   return {
     kind,
@@ -454,6 +471,22 @@ interface SeriesLegendLayout {
 }
 
 const LEGEND_ROW_STEP = 18
+const AREA_OPACITY = 0.16
+const STACK_GAP = 2
+const STACK_LABEL_HEIGHT = 15
+const HEAT_COLOR = 'var(--info)'
+/**
+ * How much of the colour each step of a heatmap takes. Steps 0.56 to 0.82 are
+ * left out: there neither the text colour nor the surface colour reaches a
+ * contrast of 4.5 on the cell in both themes.
+ */
+const HEAT_STEPS = [
+  { opacity: 0.1, text: 'var(--fg-1)' },
+  { opacity: 0.24, text: 'var(--fg-1)' },
+  { opacity: 0.38, text: 'var(--fg-1)' },
+  { opacity: 0.54, text: 'var(--fg-1)' },
+  { opacity: 0.88, text: 'var(--bg-1)' },
+] as const
 
 function layoutSeriesLegend(
   series: readonly MascChartSeries[],
@@ -532,6 +565,49 @@ function collectFiniteValues(series: readonly MascChartSeries[]): number[] {
   return vals
 }
 
+function appendValueAxis(
+  doc: Document,
+  svg: SVGElement,
+  scale: AxisScale,
+  tickLabels: readonly string[],
+  yOf: (value: number) => number,
+  left: number,
+  right: number,
+): void {
+  for (let i = 0; i < scale.ticks.length; i += 1) {
+    const tick = scale.ticks[i]!
+    const label = tickLabels[i]!
+    const y = yOf(tick)
+    const isZero = tick === 0
+    svg.appendChild(
+      createSvgEl(doc, 'line', {
+        x1: left,
+        y1: y.toFixed(1),
+        x2: right,
+        y2: y.toFixed(1),
+        stroke: isZero ? 'var(--line-2)' : 'var(--line-1)',
+        'stroke-width': isZero ? 1.25 : 1,
+        'stroke-dasharray': isZero ? 'none' : '3 3',
+      }),
+    )
+    svg.appendChild(
+      createSvgEl(
+        doc,
+        'text',
+        {
+          x: left - 8,
+          y: (y + 3.5).toFixed(1),
+          'text-anchor': 'end',
+          fill: 'var(--fg-3)',
+          'font-size': 11,
+          style: 'font-variant-numeric: tabular-nums;',
+        },
+        label,
+      ),
+    )
+  }
+}
+
 function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData): number {
   const width = 640
   const allVals = collectFiniteValues(data.series)
@@ -556,38 +632,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData):
 
   appendSeriesLegend(doc, svg, legendLayout, 20)
 
-  for (let i = 0; i < scale.ticks.length; i += 1) {
-    const tick = scale.ticks[i]!
-    const label = tickLabels[i]!
-    const y = yOf(tick)
-    const isZero = tick === 0
-    svg.appendChild(
-      createSvgEl(doc, 'line', {
-        x1: marginLeft,
-        y1: y.toFixed(1),
-        x2: width - marginRight,
-        y2: y.toFixed(1),
-        stroke: isZero ? 'var(--line-2)' : 'var(--line-1)',
-        'stroke-width': isZero ? 1.25 : 1,
-        'stroke-dasharray': isZero ? 'none' : '3 3',
-      }),
-    )
-    svg.appendChild(
-      createSvgEl(
-        doc,
-        'text',
-        {
-          x: marginLeft - 8,
-          y: (y + 3.5).toFixed(1),
-          'text-anchor': 'end',
-          fill: 'var(--fg-3)',
-          'font-size': 11,
-          style: 'font-variant-numeric: tabular-nums;',
-        },
-        label,
-      ),
-    )
-  }
+  appendValueAxis(doc, svg, scale, tickLabels, yOf, marginLeft, width - marginRight)
 
   const catCount = data.categories.length
   const seriesCount = data.series.length
@@ -789,7 +834,9 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
   const allVals = collectFiniteValues(data.series)
   const rawMin = Math.min(...allVals)
   const rawMax = Math.max(...allVals)
-  const includeZero = rawMin >= 0 && rawMax > 0 && rawMin <= rawMax * 0.35
+  const filled = data.kind === 'area'
+  // The height of a filled area is read from zero.
+  const includeZero = filled || (rawMin >= 0 && rawMax > 0 && rawMin <= rawMax * 0.35)
   const scale = computeNiceScale(rawMin, rawMax, includeZero, 4)
   const tickLabels = formatAxisTicks(scale.ticks, scale.step)
   const maxTickWidthPx = tickLabels.reduce(
@@ -810,38 +857,7 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
 
   appendSeriesLegend(doc, svg, legendLayout, 20)
 
-  for (let i = 0; i < scale.ticks.length; i += 1) {
-    const tick = scale.ticks[i]!
-    const label = tickLabels[i]!
-    const y = yOf(tick)
-    const isZero = tick === 0
-    svg.appendChild(
-      createSvgEl(doc, 'line', {
-        x1: marginLeft,
-        y1: y.toFixed(1),
-        x2: width - marginRight,
-        y2: y.toFixed(1),
-        stroke: isZero ? 'var(--line-2)' : 'var(--line-1)',
-        'stroke-width': isZero ? 1.25 : 1,
-        'stroke-dasharray': isZero ? 'none' : '3 3',
-      }),
-    )
-    svg.appendChild(
-      createSvgEl(
-        doc,
-        'text',
-        {
-          x: marginLeft - 8,
-          y: (y + 3.5).toFixed(1),
-          'text-anchor': 'end',
-          fill: 'var(--fg-3)',
-          'font-size': 11,
-          style: 'font-variant-numeric: tabular-nums;',
-        },
-        label,
-      ),
-    )
-  }
+  appendValueAxis(doc, svg, scale, tickLabels, yOf, marginLeft, width - marginRight)
 
   const catCount = data.categories.length
   const xOfIndex = (idx: number) =>
@@ -898,6 +914,16 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
       const d = seg
         .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
         .join(' ')
+      if (filled) {
+        const zero = yOf(0).toFixed(1)
+        svg.appendChild(
+          createSvgEl(doc, 'path', {
+            d: `${d} L ${seg[seg.length - 1]!.x.toFixed(1)} ${zero} L ${seg[0]!.x.toFixed(1)} ${zero} Z`,
+            fill: color,
+            'fill-opacity': AREA_OPACITY,
+          }),
+        )
+      }
       svg.appendChild(
         createSvgEl(doc, 'path', {
           d,
@@ -923,6 +949,217 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
       })
       appendTitle(doc, pt, `${data.categories[c]!} · ${ser.name}: ${val}`)
       svg.appendChild(pt)
+    }
+  }
+
+  return height
+}
+
+function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData): number {
+  const width = 640
+  const totals = data.categories.map((_, c) => sumOfValues(data.series.map((ser) => ser.values[c] ?? null)))
+  const scale = computeNiceScale(0, Math.max(...totals), true, 4)
+  const tickLabels = formatAxisTicks(scale.ticks, scale.step)
+  const maxTickWidthPx = Math.max(...tickLabels.map((label) => estimateTextWidthPx(label, 11)))
+
+  const marginLeft = Math.max(56, Math.min(140, Math.ceil(maxTickWidthPx) + 16))
+  const marginRight = 20
+  const marginBottom = 46
+  const legendLayout = layoutSeriesLegend(data.series, marginLeft, width - marginRight)
+  const marginTop = (legendLayout.rowCount > 0 ? legendLayout.height + 6 : 18) + STACK_LABEL_HEIGHT
+  const plotH = 212
+  const height = marginTop + plotH + marginBottom
+  const plotW = width - marginLeft - marginRight
+  const yOf = (v: number) => marginTop + ((scale.max - v) / (scale.max - scale.min)) * plotH
+
+  appendSeriesLegend(doc, svg, legendLayout, 20)
+  appendValueAxis(doc, svg, scale, tickLabels, yOf, marginLeft, width - marginRight)
+
+  const catCount = data.categories.length
+  const slotW = plotW / catCount
+  const barW = Math.max(1, Math.min(56, slotW * 0.68))
+  const labelStride = catCount > 12 ? Math.ceil(catCount / 10) : 1
+  const maxLabelUnits = Math.max(4, Math.floor((slotW * labelStride) / 7.5))
+  const totalLabels = totals.map((total) => formatDataValueNumber(total, scale.step))
+  // Totals stand over every bar or over none, so a bare bar never looks special.
+  const totalsFit = totalLabels.every((label) => estimateTextWidthPx(label, 11) + 4 <= slotW)
+  const valueLabel = (x: number, y: number, text: string, fill: string) =>
+    createSvgEl(
+      doc,
+      'text',
+      {
+        x: x.toFixed(1),
+        y: y.toFixed(1),
+        'text-anchor': 'middle',
+        fill,
+        'font-size': 11,
+        'font-weight': 600,
+        style: 'font-variant-numeric: tabular-nums;',
+      },
+      text,
+    )
+
+  for (let c = 0; c < catCount; c += 1) {
+    const cat = data.categories[c]!
+    const center = marginLeft + slotW * (c + 0.5)
+    let below = 0
+
+    for (let s = 0; s < data.series.length; s += 1) {
+      const value = data.series[s]!.values[c]
+      if (value === null || value === undefined || value === 0) continue
+      const bottom = yOf(below) - (below > 0 ? STACK_GAP : 0)
+      below += value
+      const segmentH = Math.max(1, bottom - yOf(below))
+      const rect = createSvgEl(doc, 'rect', {
+        x: (center - barW / 2).toFixed(1),
+        y: (bottom - segmentH).toFixed(1),
+        width: barW.toFixed(1),
+        height: segmentH.toFixed(1),
+        fill: seriesColor(s),
+      })
+      appendTitle(doc, rect, `${cat} · ${data.series[s]!.name}: ${value}`)
+      svg.appendChild(rect)
+
+      const text = formatDataValueNumber(value, scale.step)
+      if (data.series.length > 1 && segmentH >= STACK_LABEL_HEIGHT && estimateTextWidthPx(text, 11) + 6 <= barW) {
+        svg.appendChild(valueLabel(center, bottom - segmentH / 2 + 4, text, 'var(--bg-1)'))
+      }
+    }
+
+    if (totalsFit && data.series.some((ser) => ser.values[c] !== null)) {
+      svg.appendChild(valueLabel(center, yOf(below) - 6, totalLabels[c]!, 'var(--fg-1)'))
+    }
+
+    if (c % labelStride === 0) {
+      const labelEl = createSvgEl(
+        doc,
+        'text',
+        {
+          x: center.toFixed(1),
+          y: (height - 18).toFixed(1),
+          'text-anchor': 'middle',
+          fill: 'var(--fg-2)',
+          'font-size': 11,
+        },
+        truncateToVisualWidth(cat, maxLabelUnits),
+      )
+      appendTitle(doc, labelEl, cat)
+      svg.appendChild(labelEl)
+    }
+  }
+
+  return height
+}
+
+/** Rows are the table's rows and columns its columns, so the picture reads like the table. */
+function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData): number {
+  const width = 640
+  const values = collectFiniteValues(data.series)
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  const stepOf = (value: number) =>
+    high === low
+      ? HEAT_STEPS[2]
+      : HEAT_STEPS[Math.min(HEAT_STEPS.length - 1, Math.floor(((value - low) / (high - low)) * HEAT_STEPS.length))]!
+
+  const rowLabelPx = Math.max(...data.categories.map((cat) => estimateTextWidthPx(cat, 11.5)))
+  const marginLeft = Math.max(56, Math.min(170, Math.ceil(rowLabelPx) + 14))
+  const rowLabelRoom = marginLeft - 14
+  const marginRight = 20
+  const marginTop = 58
+  const rowH = 30
+  const gap = 2
+  const cellW = (width - marginLeft - marginRight) / data.series.length
+  const height = marginTop + rowH * data.categories.length + 14
+
+  // Key: the steps from the lowest to the highest value.
+  const swatch = 18
+  const lowText = formatDataValueNumber(low)
+  const keyX = marginLeft + Math.ceil(estimateTextWidthPx(lowText, 11)) + 8
+  const keyLabel = (x: number, text: string) =>
+    createSvgEl(doc, 'text', { x, y: 20, fill: 'var(--fg-2)', 'font-size': 11 }, text)
+  svg.appendChild(keyLabel(marginLeft, lowText))
+  HEAT_STEPS.forEach((step, i) => {
+    svg.appendChild(
+      createSvgEl(doc, 'rect', {
+        x: keyX + i * (swatch + gap),
+        y: 11,
+        width: swatch,
+        height: 10,
+        rx: 2,
+        fill: HEAT_COLOR,
+        'fill-opacity': step.opacity,
+      }),
+    )
+  })
+  svg.appendChild(keyLabel(keyX + HEAT_STEPS.length * (swatch + gap) + 6, formatDataValueNumber(high)))
+
+  const labelStride = Math.max(1, Math.ceil(30 / cellW))
+  for (let s = 0; s < data.series.length; s += labelStride) {
+    const name = data.series[s]!.name
+    const labelEl = createSvgEl(
+      doc,
+      'text',
+      {
+        x: (marginLeft + cellW * (s + 0.5)).toFixed(1),
+        y: marginTop - 8,
+        'text-anchor': 'middle',
+        fill: 'var(--fg-2)',
+        'font-size': 11,
+      },
+      truncateToVisualWidth(name, Math.max(4, Math.floor((cellW * labelStride) / 7.5))),
+    )
+    appendTitle(doc, labelEl, name)
+    svg.appendChild(labelEl)
+  }
+
+  for (let c = 0; c < data.categories.length; c += 1) {
+    const cat = data.categories[c]!
+    const y = marginTop + rowH * c
+    const rowLabel = createSvgEl(
+      doc,
+      'text',
+      { x: marginLeft - 8, y: y + rowH / 2 + 4, 'text-anchor': 'end', fill: 'var(--fg-2)', 'font-size': 11.5 },
+      estimateTextWidthPx(cat, 11.5) <= rowLabelRoom ? cat : truncateToVisualWidth(cat, Math.floor(rowLabelRoom / 6)),
+    )
+    appendTitle(doc, rowLabel, cat)
+    svg.appendChild(rowLabel)
+
+    for (let s = 0; s < data.series.length; s += 1) {
+      const value = data.series[s]!.values[c]
+      const missing = value === null || value === undefined
+      const step = missing ? null : stepOf(value)
+      const cell = createSvgEl(doc, 'rect', {
+        x: (marginLeft + cellW * s + gap / 2).toFixed(1),
+        y: y + gap / 2,
+        width: Math.max(1, cellW - gap).toFixed(1),
+        height: rowH - gap,
+        rx: 3,
+        ...(step === null
+          ? { fill: 'none', stroke: 'var(--line-1)', 'stroke-dasharray': '3 3' }
+          : { fill: HEAT_COLOR, 'fill-opacity': step.opacity }),
+      })
+      appendTitle(doc, cell, `${cat} · ${data.series[s]!.name}: ${missing ? '값 없음' : value}`)
+      svg.appendChild(cell)
+      if (missing || step === null) continue
+
+      const text = formatDataValueNumber(value)
+      if (estimateTextWidthPx(text, 11) + 6 > cellW - gap) continue
+      svg.appendChild(
+        createSvgEl(
+          doc,
+          'text',
+          {
+            x: (marginLeft + cellW * (s + 0.5)).toFixed(1),
+            y: y + rowH / 2 + 4,
+            'text-anchor': 'middle',
+            fill: step.text,
+            'font-size': 11,
+            style: 'font-variant-numeric: tabular-nums;',
+          },
+          text,
+        ),
+      )
     }
   }
 
@@ -1100,14 +1337,21 @@ function buildMascChartSvg(doc: Document, data: MascChartData, caption: string):
     case 'column':
       height = renderColumnChart(doc, svg, data)
       break
+    case 'stacked':
+      height = renderStackedChart(doc, svg, data)
+      break
     case 'bar':
       height = renderBarChart(doc, svg, data)
       break
     case 'line':
+    case 'area':
       height = renderLineChart(doc, svg, data)
       break
     case 'pie':
       height = renderPieChart(doc, svg, data)
+      break
+    case 'heatmap':
+      height = renderHeatmap(doc, svg, data)
       break
   }
 

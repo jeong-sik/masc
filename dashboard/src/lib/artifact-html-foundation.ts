@@ -4,7 +4,7 @@
  * Bridges the active dashboard OKLCH theme tokens into sandboxed (`sandbox=""`)
  * HTML artifact previews via a low-precedence `@layer masc-foundation` stylesheet,
  * and synthesizes accessible inline `<svg>` previews for semantic
- * `<figure data-masc-chart="column|bar|line|pie">` data tables.
+ * `<figure data-masc-chart="column|stacked|bar|line|area|pie|heatmap">` data tables.
  *
  * Invariants:
  * - Zero network requests (`fetch`, `url(...)`, external fonts/CDNs are never emitted).

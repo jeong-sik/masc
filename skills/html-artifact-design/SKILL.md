@@ -39,7 +39,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 | 구분 | 항목 | 이유 |
 |---|---|---|
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
-| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|bar\|line\|pie">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 내보낸 PDF와 문서에도 차트로 들어간다. 공유 링크에서는 표로 보인다 |
+| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 내보낸 PDF와 문서에도 차트로 들어간다. 공유 링크에서는 표로 보인다 |
 | **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 작업 공간 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
 | **차단** | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
 | **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
@@ -73,7 +73,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 | 2 | **아키텍처·데이터 흐름·상태 머신** | `.masc-diagram` + `.masc-kv` | 인라인 `<svg viewBox>` (`<defs><marker>` 화살표, 계층 박스, `--info`/`--ok`/`--brass-1` 상태 색) |
 | 3 | **비교·대안 평가·전후(Before/After)** | `.masc-split` + 매트릭스 표 + `.masc-callout` | 2열 카드 대조, 항목별 `.masc-badge` 판정, 하단 권장 결론 박스 |
 | 4 | **사건 타임라인·장애 RCA·로드맵** | `.masc-timeline` + `.masc-step` | 시각/단계별 점 색(`err`→`warn`→`ok`) + 원문 로그·증거는 `<details>` 접이식 |
-| 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|bar\|line\|pie">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 PDF와 문서에도 차트와 표가 함께 들어간다) |
+| 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 PDF와 문서에도 차트와 표가 함께 들어간다) |
 | 6 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
 | 7 | **다섹션 탐색형 문서 (No-JS)** | 순수 CSS `:checked` 라디오 탭 + `<details>/<summary>` 아코디언 | `<input type="radio">` + `:checked ~ .panel` 탭 전환 + `<details>/<summary>` 드릴다운 (`<a href="#...">` 앵커 링크는 `srcdoc` iframe이 부모 대시보드 URL로 이동해 프리뷰를 비우므로 사용 금지) |
 | 8 | **형식 증명·이항 관계·상태 머신(FSM)·기술 강의** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
@@ -98,10 +98,18 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 </figure>
 ```
 
-- `data-masc-chart` 값은 `column`, `bar`, `line`, `pie` 중 하나다.
+- `data-masc-chart` 값은 보여 줄 것에 맞춰 하나를 고른다. 표 모양은 모두 같다.
+
+  | 보여 줄 것 | 값 |
+  |---|---|
+  | 항목끼리 크기 비교 | `column`, 이름이 길면 `bar` |
+  | 합계와 그 안의 구성 | `stacked` |
+  | 시간에 따른 변화 | `line`, 계열이 하나이고 양이 중요하면 `area` |
+  | 전체에서 차지하는 비율 | `pie` |
+  | 행과 열이 만나는 자리마다의 크기(요일×시간대) | `heatmap` |
 - 첫 열 헤더는 범주 이름(예: `항목`), 나머지 열 헤더는 계열 이름, 각 데이터 행 첫 셀은 범주명이다.
 - 수치 셀은 순수 숫자(`12`, `-4.5`, `0`) 또는 결측 빈 셀만 허용한다(`12건`, `1,200`, `45%`처럼 단위·쉼표를 섞지 않는다). `line` 차트는 빈 셀에서 선을 자연스럽게 끊는다.
-- `pie`는 단일 계열·음수 불가·합계 양수 조건을 지켜야 한다.
+- `pie`와 `area`는 계열이 하나여야 한다. `pie`, `stacked`, `heatmap`은 음수를 받지 않고, `pie`는 합계가 양수여야 한다. 맞지 않으면 차트 없이 표만 보인다.
 - 차트 표에서는 `rowspan`/`colspan` 병합이나 중첩 서식을 쓰지 않는다(일반 본문 표에서는 사용 가능).
 - 같은 `<figure>` 안에 직접 만든 `<svg>`를 넣으면 자동 차트 합성은 건너뛴다.
 - 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.

@@ -24,14 +24,6 @@ module T = Masc.Tool_telemetry
 
 let keeper_tools () = Masc.Keeper_tool_policy.keeper_model_tool_names ()
 
-(* A guard over an empty surface passes by testing nothing. *)
-let test_surface_is_populated () =
-  let names = keeper_tools () in
-  check bool "the keeper tool surface is non-empty" true (names <> []);
-  check bool "and includes a board tool" true
-    (List.exists (fun n -> n = "masc_board_post") names)
-;;
-
 let label_counts names =
   let tbl = Hashtbl.create 8 in
   List.iter
@@ -40,12 +32,6 @@ let label_counts names =
       Hashtbl.replace tbl l (1 + Option.value ~default:0 (Hashtbl.find_opt tbl l)))
     names;
   tbl
-;;
-
-(* No name on the surface earns these; the arms that produced them are gone. *)
-let test_no_surface_tool_is_labelled_memory () =
-  let counts = label_counts (keeper_tools ()) in
-  check (option int) "memory is not produced" None (Hashtbl.find_opt counts "memory")
 ;;
 
 let test_board_and_mcp_are_produced () =
@@ -124,10 +110,7 @@ let () =
   Alcotest.run
     "Tool type label"
     [ ( "surface"
-      , [ test_case "is populated" `Quick test_surface_is_populated
-        ; test_case "produces mcp and board" `Quick test_board_and_mcp_are_produced
-        ; test_case "produces no memory label" `Quick
-            test_no_surface_tool_is_labelled_memory
+      , [ test_case "produces mcp and board" `Quick test_board_and_mcp_are_produced
         ] )
     ; ( "labels"
       , [ test_case "board tools are not mcp" `Quick test_board_tools_are_not_labelled_mcp

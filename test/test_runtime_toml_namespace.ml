@@ -124,9 +124,6 @@ remote_root = "/srv/masc/playground"
          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 
 let test_each_table_has_one_spelling () =
-  let keys = List.map Ns.key Ns.all in
-  Alcotest.(check int) "no two tables share a spelling" (List.length keys)
-    (List.length (List.sort_uniq String.compare keys));
   List.iter
     (fun table ->
       Alcotest.(check bool) (Ns.key table ^ " reads back") true

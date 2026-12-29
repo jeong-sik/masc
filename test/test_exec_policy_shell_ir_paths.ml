@@ -95,18 +95,9 @@ let test_cwd_that_is_not_there_is_judged_by_its_path () =
     | Error msg -> Alcotest.failf "a cwd inside the workdir must be allowed, got: %s" msg)
 ;;
 
-(* The token a refusal opens with, taken from the module that defines it
-   rather than spelled here.
-
-   Matched case-insensitively: [message_prefix] is documented as a prefix of
-   the lowercase form of [to_message], and [to_message] opens with a capital. *)
-let outside_whitelist_prefix =
-  Keeper_path_check_error.message_prefix
-    (* Built the way exec_policy.ml builds it at the site under test; the
-       prefix does not read the payload, the message around it does. *)
-    (Keeper_path_check_error.Path_outside_whitelist
-       { path = ""; for_keeper_command = true })
-;;
+(* The words a refusal opens with when the path is outside the allowed
+   folders. *)
+let outside_whitelist_prefix = "path blocked:"
 
 let stage ~bin_name ~workdir args =
   let bin =

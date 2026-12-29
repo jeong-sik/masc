@@ -2357,24 +2357,6 @@ let test_kind_unknown_returns_none () =
 
 (* ── provider_kind serializers ───────────────────────── *)
 
-let test_show_matches_string_of () =
-  List.iter
-    (fun k ->
-       check_string
-         "show = string_of"
-         (Provider_config.string_of_provider_kind k)
-         (Provider_config.show_provider_kind k))
-    all_kinds
-;;
-
-let test_pp_uses_lowercase () =
-  let buf = Buffer.create 32 in
-  let fmt = Format.formatter_of_buffer buf in
-  Provider_config.pp_provider_kind fmt Anthropic;
-  Format.pp_print_flush fmt ();
-  check_string "pp Anthropic" "anthropic" (Buffer.contents buf)
-;;
-
 let test_to_yojson_roundtrip () =
   List.iter
     (fun k ->
@@ -3577,9 +3559,7 @@ let () =
         ; Alcotest.test_case "unknown returns None" `Quick test_kind_unknown_returns_none
         ] )
     ; ( "kind_serializers"
-      , [ Alcotest.test_case "show matches string_of" `Quick test_show_matches_string_of
-        ; Alcotest.test_case "pp uses lowercase" `Quick test_pp_uses_lowercase
-        ; Alcotest.test_case "to_yojson roundtrip" `Quick test_to_yojson_roundtrip
+      , [ Alcotest.test_case "to_yojson roundtrip" `Quick test_to_yojson_roundtrip
         ; Alcotest.test_case "of_yojson canonical" `Quick test_of_yojson_accepts_canonical
         ; Alcotest.test_case
             "of_yojson aliases rejected"

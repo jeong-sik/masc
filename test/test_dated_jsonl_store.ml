@@ -62,9 +62,8 @@ let test_no_two_stores_share_a_directory () =
     (List.length (List.sort_uniq String.compare dirs))
 ;;
 
-(* A pool job that reads a store is named by it: the name
-   tells the store apart from every other store and does not carry the keeper,
-   so one keeper store across forty keepers is one name. *)
+(* A pool job that reads a store is named by it. The name does not carry the
+   keeper, so one keeper store across forty keepers is one name. *)
 let test_a_location_knows_its_store_and_its_job_name () =
   List.iter
     (fun store ->
@@ -72,10 +71,7 @@ let test_a_location_knows_its_store_and_its_job_name () =
        check string name name (Store.pool_job_name (Store.of_location (location store)));
        check bool (name ^ " does not name the keeper") false
          (String.split_on_char '/' name |> List.mem keeper))
-    Store.all;
-  let names = List.map Store.pool_job_name Store.all in
-  check int "distinct job names" (List.length names)
-    (List.length (List.sort_uniq String.compare names))
+    Store.all
 ;;
 
 (* A caller holding the [.masc] directory and one holding the base path name

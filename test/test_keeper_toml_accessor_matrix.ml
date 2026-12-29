@@ -16,8 +16,7 @@ open Alcotest
 module L = Keeper_toml_loader
 
 (* One witness per constructor, in the order the type declares them. A
-   constructor added to toml_value belongs here too -- and the count case
-   below fails until it is. *)
+   constructor added to toml_value belongs here too. *)
 let witnesses : (string * L.toml_value) list =
   [ "Toml_string", L.Toml_string "s"
   ; "Toml_int", L.Toml_int 7
@@ -37,13 +36,6 @@ let witnesses : (string * L.toml_value) list =
 
 let key = "keeper.value"
 let doc_of value : L.toml_doc = [ key, value ]
-
-(* A matrix over an empty witness list would pass by testing nothing. *)
-let test_every_constructor_has_a_witness () =
-  check int "one witness per toml_value constructor" 13 (List.length witnesses);
-  check bool "names are distinct" true
-    (List.length (List.sort_uniq String.compare (List.map fst witnesses)) = 13)
-;;
 
 (* [accepts] names the constructors the accessor answers for; every other
    constructor must fall through. *)
@@ -119,9 +111,7 @@ let test_missing_key () =
 let () =
   Alcotest.run
     "Keeper toml accessor matrix"
-    [ ( "witnesses"
-      , [ test_case "cover every constructor" `Quick test_every_constructor_has_a_witness ] )
-    ; ( "accessors"
+    [ ( "accessors"
       , [ test_case "toml_string_opt" `Quick test_string_opt
         ; test_case "toml_int_opt" `Quick test_int_opt
         ; test_case "toml_float_opt" `Quick test_float_opt

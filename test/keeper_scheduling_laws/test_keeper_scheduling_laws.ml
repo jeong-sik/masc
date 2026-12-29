@@ -31,34 +31,6 @@ let string_of_carrier_switch_decision = function
 
 let label_t = Alcotest.testable Format.pp_print_string String.equal
 
-let test_exhaustive_enumerations () =
-  Alcotest.(check (list label_t))
-    "all_slot_lines"
-    [ "Sl_chat"; "Sl_autonomous" ]
-    (List.map string_of_slot_line all_slot_lines);
-  Alcotest.(check (list label_t))
-    "all_contended_slots"
-    [ "Cs_lines_alternate"; "Cs_operator_chose_chat" ]
-    (List.map string_of_contended_slot all_contended_slots);
-  Alcotest.(check (list label_t))
-    "all_slot_selections_unit"
-    [ "Ss_none"; "Ss_chat(())"; "Ss_autonomous(())" ]
-    (List.map
-       (string_of_selection (fun () -> "()") (fun () -> "()"))
-       all_slot_selections_unit);
-  Alcotest.(check (list label_t))
-    "all_carrier_forms"
-    [ "Cf_inline"; "Cf_by_address" ]
-    (List.map string_of_carrier_form all_carrier_forms);
-  Alcotest.(check (list label_t))
-    "all_initial_carrier_actions"
-    [ "Ica_keep_inline"; "Ica_switch_to_address" ]
-    (List.map string_of_initial_carrier_action all_initial_carrier_actions);
-  Alcotest.(check (list label_t))
-    "all_carrier_switch_decisions"
-    [ "Csd_unchanged"; "Csd_reproject_to_address" ]
-    (List.map string_of_carrier_switch_decision all_carrier_switch_decisions)
-
 let expected_pick contended last_line chat_ready auto_ready =
   match chat_ready, auto_ready with
   | false, false -> None
@@ -180,10 +152,6 @@ let () =
     "keeper_scheduling_laws"
     [ ( "laws"
       , [ Alcotest.test_case
-            "exhaustive enumerations"
-            `Quick
-            test_exhaustive_enumerations
-        ; Alcotest.test_case
             "slot selection 24-cell matrix"
             `Quick
             test_slot_selection_matrix

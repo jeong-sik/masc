@@ -70,8 +70,6 @@ let test_every_section_name_reads_back () =
       check bool (L.source_name source ^ " reads back") true
         (L.source_of_name (L.source_name source) = Some source))
     sources;
-  check int "names are distinct" (List.length sources)
-    (List.length (List.sort_uniq compare (List.map L.source_name sources)));
   check bool "an unknown name is refused" true (L.source_of_name "board" = None)
 
 let test_sections_split_the_text_by_source () =

@@ -51,6 +51,11 @@ let declared_int schema_name ~field ~key =
 let test_artifact_read_bounds_match_their_owner () =
   check
     (option int)
+    "keeper_artifact_read declares Keeper_artifact_read.minimum_max_bytes"
+    (Some Masc.Keeper_artifact_read.minimum_max_bytes)
+    (declared_int "keeper_artifact_read" ~field:"max_bytes" ~key:"minimum");
+  check
+    (option int)
     "keeper_artifact_read declares Keeper_artifact_read.maximum_max_bytes"
     (Some Masc.Keeper_artifact_read.maximum_max_bytes)
     (declared_int "keeper_artifact_read" ~field:"max_bytes" ~key:"maximum");

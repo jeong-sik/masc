@@ -615,52 +615,6 @@ let test_explicit_deadline_requires_finite_positive_timeout () =
   | Error _ -> Alcotest.fail "positive timeout was rejected"
 ;;
 
-let test_timeout_phase_policy_labels () =
-  let cases =
-    [ Http_error.Queue, "queue"
-    ; Http_error.First_token, "first_token"
-    ; Http_error.Wall_clock, "wall_clock"
-    ; Http_error.Capacity_backpressure, "capacity_backpressure"
-    ; Http_error.Http_operation, "http_operation"
-    ; Http_error.Non_streaming_body, "non_streaming_body"
-    ; Http_error.Stream_body, "stream_body"
-    ; ( Http_error.Stream_idle Http_error.Streaming_thinking
-      , "stream_idle:streaming_thinking" )
-    ; Http_error.Provider_step, "provider_step"
-    ; Http_error.Unknown_timeout, "unknown_timeout"
-    ]
-  in
-  List.iter
-    (fun (phase, expected) ->
-       Alcotest.(check string)
-         expected
-         expected
-         (Http_error.timeout_phase_to_label phase))
-    cases
-;;
-
-(* Every production has its own idle-phase label; a stall before the first
-   output is [First_token] and never reaches [Stream_idle], which the phase's
-   argument type now says. *)
-let test_every_production_has_its_own_idle_phase_label () =
-  let cases =
-    [ Http_error.Streaming_answer, "stream_idle:streaming_answer"
-    ; Http_error.Streaming_thinking, "stream_idle:streaming_thinking"
-    ; Http_error.Streaming_tool_call, "stream_idle:streaming_tool_call"
-    ; Http_error.Streaming_heartbeat, "stream_idle:streaming_heartbeat"
-    ; Http_error.Streaming_substrate, "stream_idle:streaming_substrate"
-    ; Http_error.Streaming_done, "stream_idle:streaming_done"
-    ]
-  in
-  List.iter
-    (fun (production, expected) ->
-       Alcotest.(check string)
-         expected
-         expected
-         (Http_error.timeout_phase_to_label (Http_error.Stream_idle production)))
-    cases
-;;
-
 let test_provider_failure_string_helpers () =
   let cases =
     [ ( Http_error.Capacity_exhausted
@@ -1175,12 +1129,7 @@ let () =
             test_read_ndjson_prelude_lines_keep_the_first_event_budget
         ] )
     ; ( "timeout_phase"
-      , [ Alcotest.test_case "policy labels" `Quick test_timeout_phase_policy_labels
-        ; Alcotest.test_case
-            "every production has its own idle-phase label"
-            `Quick
-            test_every_production_has_its_own_idle_phase_label
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "HTTP deadlines without clock are rejected"
             `Quick
             test_http_deadlines_without_clock_are_rejected

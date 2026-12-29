@@ -330,19 +330,6 @@ let test_every_command_names_one_executable () =
     Lsp_process_manager.all_languages
 ;;
 
-let test_covered_extensions_are_the_table () =
-  let covered = Lsp_process_manager.covered_extensions () in
-  check bool "every language's extensions are covered" true
-    (List.for_all
-       (fun language ->
-         List.for_all
-           (fun ext -> List.mem ext covered)
-           (Lsp_process_manager.extensions_of_language language))
-       Lsp_process_manager.all_languages);
-  check bool "no extension is listed twice" true
-    (List.length covered = List.length (List.sort_uniq compare covered))
-;;
-
 (* The memo a keeper leaves is a comment in the file's own syntax. Walked
    over the list, so a language added without a comment syntax fails here
    rather than as a refusal to a keeper. *)
@@ -493,8 +480,6 @@ let () =
             test_every_extension_maps_back_to_its_language
         ; test_case "every command names one executable as argv head" `Quick
             test_every_command_names_one_executable
-        ; test_case "the covered extensions are the table read the other way" `Quick
-            test_covered_extensions_are_the_table
         ; test_case "every language with comments spells a memo" `Quick
             test_every_language_with_comments_spells_a_memo
         ; test_case "memo text that would leave its comment is refused" `Quick

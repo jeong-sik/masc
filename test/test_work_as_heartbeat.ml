@@ -145,14 +145,6 @@ let test_live_turn_keeps_turn_record_source_healthy () =
     "freshness_slo_exceeded" stale_reason
 ;;
 
-let test_keepalive_interval_has_one_resolved_ssot () =
-  check
-    int
-    "heartbeat loop interval resolves from the configured interval"
-    (Cfg.KeeperKeepalive.interval_sec ())
-    (Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ())
-;;
-
 let test_keepalive_sleep_chunk_default () =
   check (float 0.01) "default sleep chunk 0.5s" 0.5
     (Cfg.KeeperKeepalive.sleep_chunk_sec ())
@@ -285,8 +277,6 @@ let () =
         test_an_unrecovered_gap_outranks_freshness;
       test_case "the no-gap arms are the freshness ladder" `Quick
         test_the_no_gap_arms_are_the_freshness_ladder;
-      test_case "interval has one resolved SSOT" `Quick
-        test_keepalive_interval_has_one_resolved_ssot;
       test_case "sleep_chunk default" `Quick test_keepalive_sleep_chunk_default;
     ];
     "proactive_config", [

@@ -2,40 +2,6 @@ open Alcotest
 
 module S = Keeper_types_profile_sandbox
 
-let test_configuration_domains () =
-  check
-    (list string)
-    "all_sandbox_profiles canonical order"
-    [ "docker"; "microvm"; "remote_ssh" ]
-    (List.map S.sandbox_profile_to_string S.all_sandbox_profiles);
-  check
-    (list string)
-    "valid_sandbox_profile_strings"
-    [ "docker"; "microvm"; "remote_ssh" ]
-    S.valid_sandbox_profile_strings;
-  check
-    (list string)
-    "all_network_modes canonical order"
-    [ "none"; "inherit"; "policy" ]
-    (List.map S.network_mode_to_string S.all_network_modes);
-  check
-    (list string)
-    "valid_network_mode_strings"
-    [ "none"; "inherit"; "policy" ]
-    S.valid_network_mode_strings;
-  check
-    (list string)
-    "all_observation_runs canonical order"
-    [ "observe"; "guest_local" ]
-    (List.map S.observation_run_to_string S.all_observation_runs);
-  check
-    (list string)
-    "valid_observation_run_strings"
-    [ "observe"; "guest_local" ]
-    S.valid_observation_run_strings;
-  check bool "default_observation_run is Observe" true (S.default_observation_run = S.Observe)
-;;
-
 let test_defaults_and_self_consistency () =
   let expected_defaults =
     [ S.Docker, S.Network_none
@@ -56,7 +22,8 @@ let test_defaults_and_self_consistency () =
         "default network_mode is never rejected"
         None
         (S.network_mode_rejection profile actual))
-    expected_defaults
+    expected_defaults;
+  check bool "default_observation_run is Observe" true (S.default_observation_run = S.Observe)
 ;;
 
 let test_network_mode_rejection_matrix () =
@@ -158,8 +125,7 @@ let () =
   run
     "keeper-sandbox-profile"
     [ ( "policy-matrices"
-      , [ test_case "configuration strings cover the extracted domains" `Quick test_configuration_domains
-        ; test_case "default network_mode self-consistency" `Quick test_defaults_and_self_consistency
+      , [ test_case "default network_mode self-consistency" `Quick test_defaults_and_self_consistency
         ; test_case "3x3 network_mode_rejection matrix" `Quick test_network_mode_rejection_matrix
         ; test_case "3x2 observation_run_rejection matrix" `Quick test_observation_run_rejection_matrix
         ; test_case

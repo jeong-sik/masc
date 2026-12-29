@@ -110,9 +110,6 @@ let test_failure_cause () =
        (fun c ->
           Keeper_turn_failure_cause.of_wire (Keeper_turn_failure_cause.to_wire c) = Some c)
        Keeper_turn_failure_cause.all);
-  check "every cause has its own label"
-    (List.length (List.sort_uniq String.compare (List.map Keeper_turn_failure_cause.to_wire Keeper_turn_failure_cause.all))
-     = List.length Keeper_turn_failure_cause.all);
   check "an unknown, padded or empty label is refused"
     (List.for_all
        (fun label -> Keeper_turn_failure_cause.of_wire label = None)

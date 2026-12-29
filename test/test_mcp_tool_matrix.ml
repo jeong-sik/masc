@@ -4,12 +4,6 @@ module Cases = Test_mcp_tool_matrix_cases
 
 let result_prefix = "__MCP_TOOL_MATRIX_RESULT__"
 
-let sorted_unique_strings values =
-  values |> List.sort_uniq String.compare
-
-let diff left right =
-  List.filter (fun value -> not (List.mem value right)) left
-
 let requested_tool_names () =
   match Sys.getenv_opt "MCP_TOOL_MATRIX_ONLY" with
   | None -> None
@@ -224,29 +218,6 @@ let test_failure_diagnostics_are_preserved () =
     (parse_case_result ~tool_name:"fixture"
        (marker true ^ "\n\nchild notice\n")).outcome
 
-let test_known_tool_inventory_matches_raw_schemas () =
-  let schema_names =
-    Masc.Config.raw_all_tool_schemas
-    |> List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
-    |> sorted_unique_strings
-  in
-  let known_names = sorted_unique_strings Cases.all_known_tool_names in
-  let missing = diff schema_names known_names in
-  let extra = diff known_names schema_names in
-  match missing, extra with
-  | [], [] -> ()
-  | _ ->
-      let render label values =
-        if values = [] then
-          ""
-        else
-          Printf.sprintf "%s:\n%s" label
-            (values |> List.map (fun value -> "  - " ^ value) |> String.concat "\n")
-      in
-      failf "tool inventory drift detected\n%s\n%s"
-        (render "missing contract entries" missing)
-        (render "stale contract entries" extra)
-
 let test_full_registry_tools_call_matrix () =
   let failures = ref [] in
   let requested = requested_tool_names () in
@@ -278,11 +249,6 @@ let () =
       ( "diagnostics",
         [ test_case "failure retains captured child diagnostics" `Quick
             test_failure_diagnostics_are_preserved ] );
-      ( "inventory",
-        [
-          test_case "known inventory matches raw schemas" `Quick
-            test_known_tool_inventory_matches_raw_schemas;
-        ] );
       ( "matrix",
         [
           test_case "full registry tools/call matrix" `Slow

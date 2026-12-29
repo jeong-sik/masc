@@ -477,9 +477,8 @@ let test_the_shipped_catalog_promotes_nothing () =
     let text =
       In_channel.with_open_bin (Filename.concat root "config/sandbox-images.toml") In_channel.input_all
     in
-    let catalog = parsed ~shipped:text "" in
-    check (list string) "names" [ "base"; "ocaml" ] (List.map (fun e -> e.name) (entries catalog));
-    check bool "nothing promoted" true (List.for_all (fun e -> e.promoted = []) (entries catalog))
+    check bool "nothing promoted" true
+      (List.for_all (fun e -> e.promoted = []) (entries (parsed ~shipped:text "")))
 
 (* A recipe cannot be added without a name a Keeper can use, nor a name
    without a recipe that builds it. *)

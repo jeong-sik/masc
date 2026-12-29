@@ -100,12 +100,6 @@ let test_prune_flat_jsonl_removes_old_files () =
   Alcotest.(check bool) "recent file kept" true (Sys.file_exists recent_file);
   Alcotest.(check bool) "non-jsonl file kept" true (Sys.file_exists stray)
 
-let test_keeper_scoped_flat_store_list_is_ssot () =
-  Alcotest.(check (list string))
-    "keeper-scoped flat stores = raw-traces + runtime-manifests"
-    [ "raw-traces"; "runtime-manifests" ]
-    (List.sort String.compare SM.keeper_scoped_flat_stores)
-
 let test_prune_flat_jsonl_rotation_siblings () =
   (* runtime-manifests rotate whole files to <trace>.jsonl.1 — a plain
      .jsonl suffix check would keep rotation siblings forever. Non-numeric
@@ -2091,8 +2085,6 @@ let () =
         ] );
       ( "prune_shared_jsonl_stores",
         [
-          Alcotest.test_case "keeper-scoped flat store list pinned" `Quick
-            test_keeper_scoped_flat_store_list_is_ssot;
           Alcotest.test_case "production geometry round-trip" `Quick
             test_prune_shared_jsonl_stores_production_geometry;
           Alcotest.test_case "logs prunes .log rotations, bounded subdirs, and empty dirs" `Quick

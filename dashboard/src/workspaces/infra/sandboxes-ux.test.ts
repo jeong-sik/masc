@@ -250,7 +250,8 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     expect(manual?.textContent).toContain('직접 선택')
     expect(manual?.textContent).toContain('배정 Keeper 0')
     expect(manual?.textContent).toContain('배정된 Keeper가 없습니다')
-    expect(manual?.textContent).not.toContain('응답 확인 ')
+    expect(manual?.querySelector('.sbx-fc-evidence .sbx-word')?.getAttribute('data-tone')).toBe('muted')
+    expect(manual?.textContent).toContain('게스트 응답 확인 전')
     summary.querySelector('summary')!.click()
     expect(summary.querySelector('details')?.open).toBe(true)
     expect(summary.textContent).toContain('--workspace-pool status')
@@ -300,6 +301,19 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
       expect(row?.textContent).toContain('최근 실행 확인 필요')
       expect(row?.textContent).not.toContain('배정된 Keeper가 없습니다')
     }
+  })
+
+  it('offers the setup guide with a complete shell-only inventory, without inventing a pool', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      jsonResponse(isSandboxesFleetGqlUrl(String(input)) ? sandboxesFleetFromLegacy(SAMPLE_FLEET) : {}),
+    ) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-help summary')).not.toBeNull())
+    expect(container.querySelector('.sbx-fc-row')).toBeNull()
+    container.querySelector<HTMLElement>('.sbx-fc-help summary')!.click()
+    expect(container.querySelector('.sbx-fc-help details')?.hasAttribute('open')).toBe(true)
+    await setFilter('tokyo-pool')
+    expect(container.querySelector('.sbx-fc-help')).toBeNull()
   })
 
   it('says which SSH server runs another shim, and which machine folder kept its old one', async () => {

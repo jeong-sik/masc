@@ -412,9 +412,10 @@ function indexIndependentTracks(source) {
   const header = headerChunk(1, tracks.length, timing.ppq)
   const single = headerChunk(0, 1, timing.ppq)
   const originalTracks = tracks.map(encodeTrack)
+  let padded
   return {
-    end, owners,
-    encode(edits) {
+    owners,
+    encode(edits, lasts) {
       const changes = new Map(), named = new Set()
       for (const edit of edits) {
         // Structural changes and edits referring to an earlier round must
@@ -430,10 +431,26 @@ function indexIndependentTracks(source) {
       // All edits are relative to the saved file, including after undo.
       // Never transfer a cached buffer or apply a delta to the previous mix.
       const output = originalTracks.slice()
+      let horizon = end, first
       for (const [index, local] of changes) {
         const track = importMidiSource(join([single, originalTracks[index]]))
-        const updated = editMidiSourceNotes(track, local)
-        output[index] = exportMidiSource(updated).subarray(single.byteLength)
+        const updated = materialize(editMidiSourceNotes(track, local)).tracks[0]
+        horizon = Math.max(horizon, updated.at(-1).tick)
+        if (index === 0) first = updated
+        else output[index] = encodeTrack(updated)
+      }
+      // The editor may round a short final bar up. As in performanceMidi,
+      // extend only the first end marker, and only beyond the edited song.
+      if (first) {
+        if (lasts > horizon) first.at(-1).tick = lasts
+        output[0] = encodeTrack(first)
+      } else if (lasts > horizon) {
+        if (lasts !== padded?.lasts) {
+          const track = parse(join([single, originalTracks[0]])).tracks[0]
+          track.at(-1).tick = lasts
+          padded = { lasts, bytes: encodeTrack(track) }
+        }
+        output[0] = padded.bytes
       }
       return join([header, ...output])
     },
@@ -453,9 +470,9 @@ export function independentMidiTracks() {
       independent = indexIndependentTracks(source)
       original = source.original
     }
-    if (!independent || lasts > independent.end) return
+    if (!independent) return
     for (const [channel, track] of independent.owners) if (!audible(track, channel)) return
-    return independent.encode(edits)
+    return independent.encode(edits, lasts)
   }
 }
 function fallbackTrackNamePrefix(events, name) {

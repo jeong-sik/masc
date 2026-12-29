@@ -35,11 +35,13 @@ export function playbackPreparation(start = () =>
     worker?.terminate()
     worker = undefined
   }
-  function fallback() {
+  function fallback(stage) {
     unavailable = true
     terminate()
     for (const { request, resolve } of pending.values()) resolve(playbackBytes(request))
     pending.clear()
+    // Keep the draft, filename and any URLs out of the console.
+    console.warn('[Music Studio] Preparing MIDI on the page. Worker unavailable during ' + stage + '.')
   }
   function open() {
     if (closed || unavailable || worker) return
@@ -48,7 +50,7 @@ export function playbackPreparation(start = () =>
       worker = current
       current.onerror = current.onmessageerror = event => {
         event.preventDefault()
-        if (worker === current) fallback()
+        if (worker === current) fallback('delivery')
       }
       current.onmessage = ({ data }) => {
         if (worker !== current) return
@@ -61,7 +63,7 @@ export function playbackPreparation(start = () =>
       }
     } catch {
       // A browser or its content policy can disable module workers.
-      fallback()
+      fallback('startup')
     }
   }
   const cancelled = () => new DOMException('MIDI 준비를 취소했습니다.', 'AbortError')
@@ -83,7 +85,7 @@ export function playbackPreparation(start = () =>
       return new Promise((resolve, reject) => {
         pending.set(id, { request, resolve, reject })
         try { worker.postMessage({ id, request }) }
-        catch { fallback() }
+        catch { fallback('dispatch') }
       })
     },
     cancel,

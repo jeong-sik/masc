@@ -41,7 +41,8 @@ test('mix and part answers are independent, including a rejected edit and a late
   assert.equal(workers.length, 2)
 })
 
-test('a worker load failure completes each mix on the page and keeps validation in force', async () => {
+test('a worker load failure completes each mix on the page and keeps validation in force', async t => {
+  const warning = t.mock.method(console, 'warn', () => {})
   const source = midiSourceFromTracks([[{ kind: 'meta', tick: 480, type: 0x2f, data: [] }]], { ppq: 480 })
   const request = { doc: { kind: 'midi' }, source, edits: [], parts: [] }
   const { playback, workers } = player()
@@ -52,9 +53,12 @@ test('a worker load failure completes each mix on the page and keeps validation 
   await assert.rejects(playback.make({ ...request, edits: null }), /list/)
   assert.ok(workers[0].stopped)
   assert.equal(workers.length, 1)
+  assert.equal(warning.mock.callCount(), 1)
   playback.close()
   const blocked = playbackPreparation(() => { throw new Error('No workers') })
   assert.deepEqual(await blocked.make(request), await playbackBytes(request))
+  assert.deepEqual(await blocked.make(longer), await playbackBytes(longer))
+  assert.equal(warning.mock.callCount(), 2)
   blocked.close()
 })
 
@@ -105,6 +109,22 @@ test('the worker can transfer the full mix, change two tracks, undo, save and op
     const next = { ...request, ...changes }
     const result = await mix(structuredClone(next))
     assert.deepEqual(structuredClone(result, { transfer: [result.buffer] }), await playbackBytes(next))
+  }
+})
+
+test('a partial final bar keeps the edited first track, silent tail and longer notes on other tracks', async () => {
+  const request = example(), encoded = independentMidiTracks()
+  const source = midiSourceFromTracks([
+    [channel(0, 0x90, 60, 90), channel(240, 0x80, 60, 5), end],
+    [channel(0, 0x91, 48, 90), channel(240, 0x81, 48, 5), end],
+  ], { ppq: 480 })
+  const first = { kind: 'change', id: '0:0', pitch: 63, duration: 480 }
+  const long = { kind: 'change', id: '1:0', duration: 2400 }
+  const tracks = ['track-0-0', 'track-1-1']
+  for (const [lasts, edits] of [[1920, []], [1920, [first]], [1920, [long]], [1920, [first, long]],
+    [1920, []], [3840, [long]], [960, []], [1920, [{ ...first, duration: 2880 }]]]) {
+    const actual = encoded(source, edits, lasts, () => true)
+    assert.deepEqual(actual, await playbackBytes({ ...request, tracks, source, lasts, edits }))
   }
 })
 

@@ -106,17 +106,17 @@ export function usePatchSaves(input: {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
     const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     for (const cable of draft.cables) {
-      const error = bringsOwnerMentions(cable)
+      const reason = bringsOwnerMentions(cable)
         ? channelSelectionError(cable.whenFilter, 'owner')
         : writerDraft(cable.whenFilter).error
-      if (error === null) continue
+      if (reason === null) continue
       // Compare the exact documents the editor would send. The server
       // checks the typed cables and current authority under the store lock.
       if (!draft.enabled && previous?.enabled && currentPatchEdit(draft, isNew, previous)
         && renderPatchToml({ ...previous, enabled: false }) === renderPatchToml(draft)) break
+      const error = `${cable.id} · ${reason}`
       focus.selectCable(cable.id)
-      setNotice(`저장하지 않았습니다. ${cable.id} · ${error}`)
-      return false
+      return fail(`저장하지 않았습니다. ${error}`)
     }
     inFlightRef.current = true
     input.closePopover()

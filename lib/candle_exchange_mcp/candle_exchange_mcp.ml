@@ -104,9 +104,8 @@ let escrowed_milli_for_actor ex ~corp_id ~actor_id =
          else acc)
        Z.zero
 
-let dispatch_tool ex ~tool_name ~args =
+let apply_command ex ~tool_name fields =
   let open Result.Syntax in
-  let* fields = get_assoc args in
   match tool_of_string tool_name with
   | Some Fund_wallet ->
       let* actor_id = req_string fields "actor_id" in
@@ -143,7 +142,6 @@ let dispatch_tool ex ~tool_name ~args =
           map_ex_err
             (Candle_exchange.incorporate
                ~corp_id:symbol
-               ~charter_digest:("charter:" ^ symbol)
                ~quorum_bps
                ~founder_allocations:[ (founder_id, authorized_shares) ]
                ~seed_capital_from:[ (founder_id, initial_capital_mc) ]
@@ -167,8 +165,7 @@ let dispatch_tool ex ~tool_name ~args =
       let* side = parse_side fields in
       let* limit_price_mc = req_z fields "limit_price_mc" in
       let* qty = req_z fields "qty" in
-      let* _timestamp_seq = opt_int fields "timestamp_seq" ~default:0 in
-      let* ex', fills =
+      let* ex', placement =
         map_ex_err
           (Candle_exchange.place_limit_order
              ~order_id
@@ -196,7 +193,8 @@ let dispatch_tool ex ~tool_name ~args =
             [
               ("ok", `Bool true);
               ("order_id", `String order_id);
-              ("fills_count", `Int (List.length fills));
+              ("placed_seq", `Int placement.placed_seq);
+              ("fills_count", `Int (List.length placement.fills));
               ("resting_qty", `String resting_qty);
               ("actor_escrowed_mc", `String (Z.to_string escrowed_mc));
             ] )
@@ -277,6 +275,32 @@ let dispatch_tool ex ~tool_name ~args =
             ] )
   | None -> Error (Printf.sprintf "unknown corporate exchange tool %S" tool_name)
 
+let replay_committed ex ~tool_name ~args =
+  let open Result.Syntax in
+  let* fields = get_assoc args in
+  (* Order annotations in a verified journal must still be well formed.
+     They cannot supply the exchange's sequence number. *)
+  match tool_of_string tool_name, List.assoc_opt "timestamp_seq" fields with
+  | Some Order_place, Some (`Bool _ | `Intlit _ | `String _ | `Float _ | `List _ | `Assoc _) ->
+    Error "invalid order annotation in committed record"
+  | (Some (Fund_wallet | Incorporate | Order_place | Order_cancel
+          | Dividend_distribute | Governance_check | Exchange_snapshot) | None), _ ->
+    apply_command ex ~tool_name fields
+
+(* The ledger already has its order. New callers cannot override it or
+   attach a claim about a charter that the simulation never reads. *)
+let dispatch_tool ex ~tool_name ~args =
+  let open Result.Syntax in
+  let* fields = get_assoc args in
+  match tool_of_string tool_name with
+  | Some Order_place when List.mem_assoc "timestamp_seq" fields || List.mem_assoc "placed_seq" fields ->
+    Error "order priority belongs to the exchange, omit timestamp_seq and placed_seq"
+  | Some Incorporate when List.mem_assoc "charter_digest" fields || List.mem_assoc "charter" fields ->
+    Error "incorporation does not accept a charter or charter_digest"
+  | None | Some (Fund_wallet | Incorporate | Order_place | Order_cancel
+                | Dividend_distribute | Governance_check | Exchange_snapshot) ->
+    apply_command ex ~tool_name fields
+
 type telemetry_sample = {
   corporation_id : string;
   keeper_id : string;
@@ -290,71 +314,41 @@ type telemetry_sample = {
   unchanged_source_refreshes : int;
 }
 
-type optimization_directive =
-  | Enable_lazy_tool_morphism of { schema_share_bps : int }
-  | Demote_passive_memory_to_graph_tool of { memory_share_bps : int }
-  | Gate_source_with_sha256_cursor of { wasted_refreshes : int }
-  | Improve_prefix_cache_locality of { cache_hit_bps : int }
-  | Healthy_efficiency
+type 'a observation = Observed of 'a | No_observations | Inconsistent
 
 type efficiency_report = {
   corporation_id : string;
   keeper_id : string;
-  cache_hit_bps : int;
-  schema_share_bps : int;
-  memory_share_bps : int;
-  tokens_per_verified_goal : int option;
-  directives : optimization_directive list;
+  cache_hit_bps : int observation;
+  schema_share_bps : int observation;
+  memory_share_bps : int observation;
+  tokens_per_verified_goal : Z.t observation;
+  unchanged_source_refreshes : int observation;
 }
 
+let share_bps part whole =
+  if whole < 0 || part < 0 || part > whole then Inconsistent
+  else if whole = 0 then No_observations
+  else
+    let scaled = Z.mul (Z.of_int part) (Z.of_int 10_000) in
+    Observed (Z.to_int (Z.div scaled (Z.of_int whole)))
+
 let evaluate_token_efficiency (s : telemetry_sample) : efficiency_report =
-  let denom_in = max 1 s.total_input_tokens in
-  let denom_bytes = max 1 s.total_prompt_bytes in
-  let cache_hit_bps =
-    (min s.cached_input_tokens s.total_input_tokens * 10000) / denom_in
-  in
-  let schema_share_bps = (s.tool_schema_bytes * 10000) / denom_bytes in
-  let memory_share_bps = (s.memory_recall_bytes * 10000) / denom_bytes in
-  let total_tokens = s.total_input_tokens + s.total_output_tokens in
   let tokens_per_verified_goal =
-    if s.verified_goals_completed <= 0 then None
-    else Some (total_tokens / s.verified_goals_completed)
+    if s.verified_goals_completed < 0 || s.total_input_tokens < 0 || s.total_output_tokens < 0
+    then Inconsistent
+    else if s.verified_goals_completed = 0 then No_observations
+    else
+      let total = Z.add (Z.of_int s.total_input_tokens) (Z.of_int s.total_output_tokens) in
+      Observed (Z.div total (Z.of_int s.verified_goals_completed))
   in
-  let directives = [] in
-  let directives =
-    if schema_share_bps >= 3000 then
-      Enable_lazy_tool_morphism { schema_share_bps } :: directives
-    else directives
-  in
-  let directives =
-    if memory_share_bps >= 2000 then
-      Demote_passive_memory_to_graph_tool { memory_share_bps } :: directives
-    else directives
-  in
-  let directives =
-    if s.unchanged_source_refreshes >= 50 then
-      Gate_source_with_sha256_cursor
-        { wasted_refreshes = s.unchanged_source_refreshes }
-      :: directives
-    else directives
-  in
-  let directives =
-    if s.total_input_tokens >= 10000 && cache_hit_bps < 4000 then
-      Improve_prefix_cache_locality { cache_hit_bps } :: directives
-    else directives
-  in
-  let directives =
-    match List.rev directives with
-    | [] -> [ Healthy_efficiency ]
-    | xs -> xs
-  in
-  {
-    corporation_id = s.corporation_id;
-    keeper_id = s.keeper_id;
-    cache_hit_bps;
-    schema_share_bps;
-    memory_share_bps;
-    tokens_per_verified_goal;
-    directives;
+  { corporation_id = s.corporation_id
+  ; keeper_id = s.keeper_id
+  ; cache_hit_bps = share_bps s.cached_input_tokens s.total_input_tokens
+  ; schema_share_bps = share_bps s.tool_schema_bytes s.total_prompt_bytes
+  ; memory_share_bps = share_bps s.memory_recall_bytes s.total_prompt_bytes
+  ; tokens_per_verified_goal
+  ; unchanged_source_refreshes =
+      (if s.unchanged_source_refreshes < 0 then Inconsistent else Observed s.unchanged_source_refreshes)
   }
 

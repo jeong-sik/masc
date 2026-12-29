@@ -1,7 +1,6 @@
 (include_subdirs no)
 
-;; Deterministic JSON/MCP tool dispatcher for the Candle Corporate Stock
-;; Exchange plus token/resource statistical self-improvement analyzer.
+;; Corporate exchange commands and sample measurements.
 
 (library
  (name candle_exchange_mcp)

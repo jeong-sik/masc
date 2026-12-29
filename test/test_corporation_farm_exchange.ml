@@ -67,7 +67,6 @@ let test_exchange_mcp_rbac_and_world_pack () =
                 ("side", `String "ask");
                 ("limit_price_mc", `String "500");
                 ("qty", `String "400");
-                ("timestamp_seq", `Int 1);
               ]))
   in
   let ex, fill_json =
@@ -85,7 +84,6 @@ let test_exchange_mcp_rbac_and_world_pack () =
                 ("side", `String "bid");
                 ("limit_price_mc", `String "550");
                 ("qty", `String "200");
-                ("timestamp_seq", `Int 2);
               ]))
   in
   (match fill_json with
@@ -97,15 +95,17 @@ let test_exchange_mcp_rbac_and_world_pack () =
           | Some (`Int n) -> Some n
           | Some _ | None -> None)
    | _ -> Alcotest.fail "expected order receipt");
+  Alcotest.(check int) "filled order carries the assigned sequence" 2
+    Yojson.Safe.Util.(fill_json |> member "placed_seq" |> to_int);
   let corp_view : Rbac_projection.corp_runtime_view =
     {
       corporation_id = "corp-mascx";
-      display_name = "MASC Autonomous Exchange Corp";
+      display_name = Some "MASC Autonomous Exchange Corp";
       ticker = "MASCX";
-      active_keepers = 8;
+      operations = Some { active_keepers = 8;
       keeper_queue_depths = [ ("keeper:founder", 2); ("keeper:auditor", 0) ];
       ssh_endpoint_uris = [ "ssh://ops@builder.internal:2222" ];
-      operator_audit_notes = [ "all systems nominal" ];
+      operator_audit_notes = [ "all systems nominal" ] };
     }
   in
   let pub_json =
@@ -114,11 +114,14 @@ let test_exchange_mcp_rbac_and_world_pack () =
       ~exchange:ex
       ~corporations:[ corp_view ]
   in
-  let pub_str = Yojson.Safe.to_string pub_json in
-  Alcotest.(check bool)
-    "Public_spectator JSON contains zero SSH URIs"
-    false
-    (String.contains pub_str '@');
+  let public_fields =
+    Yojson.Safe.Util.(pub_json |> member "corporations" |> to_list |> List.hd |> to_assoc)
+  in
+  Alcotest.(check bool) "public summary includes observed count" true
+    (List.assoc "active_keepers" public_fields = `Int 8);
+  Alcotest.(check bool) "no operational detail in public summary" false
+    (List.exists (fun name -> List.mem_assoc name public_fields)
+      ["ssh_endpoints"; "keeper_queue_depths"; "operator_audit_notes"]);
   let eff_report =
     Candle_exchange_mcp.evaluate_token_efficiency
       {
@@ -134,10 +137,15 @@ let test_exchange_mcp_rbac_and_world_pack () =
         unchanged_source_refreshes = 28_029;
       }
   in
-  Alcotest.(check bool)
-    "detects all 4 empirical inefficiency bottlenecks"
-    true
-    (List.length eff_report.directives >= 4);
+  let open Candle_exchange_mcp in
+  Alcotest.(check bool) "reported cache share" true (eff_report.cache_hit_bps = Observed 2500);
+  Alcotest.(check bool) "observed schema bytes" true
+    (eff_report.schema_share_bps = Observed (66_271 * 10_000 / 152_600));
+  Alcotest.(check bool) "observed recall bytes" true
+    (eff_report.memory_share_bps = Observed (40_761 * 10_000 / 152_600));
+  Alcotest.(check bool) "refresh count" true (eff_report.unchanged_source_refreshes = Observed 28_029);
+  Alcotest.(check bool) "tokens per verified Goal" true
+    (eff_report.tokens_per_verified_goal = Observed (Z.of_int 52_000));
   let charter_toml =
     read_file "../docs/examples/corporation-farm/corporation_farm.toml"
   in
@@ -194,6 +202,40 @@ let test_world_pack_import_shape () =
   reject "duplicate logical_path \"prompt.md\" in world_bundle"
     { bundle with assets = bundle.assets @ bundle.assets }
 
+let test_evidence_boundaries () =
+  let open Candle_exchange_mcp in
+  let sample : telemetry_sample =
+    { corporation_id = "A"; keeper_id = "K"; total_input_tokens = 0
+    ; cached_input_tokens = 0; total_output_tokens = 0; tool_schema_bytes = 0
+    ; memory_recall_bytes = 0; total_prompt_bytes = 0; verified_goals_completed = 0
+    ; unchanged_source_refreshes = 0 }
+  in
+  let empty = evaluate_token_efficiency sample in
+  Alcotest.(check bool) "no artificial denominators" true
+    (empty.cache_hit_bps = No_observations && empty.schema_share_bps = No_observations
+     && empty.memory_share_bps = No_observations && empty.tokens_per_verified_goal = No_observations);
+  let measured =
+    evaluate_token_efficiency
+      { sample with total_input_tokens = max_int; total_output_tokens = max_int
+                  ; cached_input_tokens = max_int; total_prompt_bytes = max_int
+                  ; tool_schema_bytes = max_int; verified_goals_completed = 1 }
+  in
+  Alcotest.(check bool) "exact 100% with a measured zero" true
+    (measured.cache_hit_bps = Observed 10_000 && measured.schema_share_bps = Observed 10_000
+     && measured.memory_share_bps = Observed 0);
+  Alcotest.(check bool) "goal cost does not wrap" true
+    (measured.tokens_per_verified_goal = Observed (Z.add (Z.of_int max_int) (Z.of_int max_int)));
+  let bad =
+    evaluate_token_efficiency
+      { sample with cached_input_tokens = 1; total_prompt_bytes = 4; tool_schema_bytes = 5
+                  ; memory_recall_bytes = -1; total_output_tokens = -1
+                  ; unchanged_source_refreshes = -1 }
+  in
+  Alcotest.(check bool) "contradictions are not clamped" true
+    (bad.cache_hit_bps = Inconsistent && bad.schema_share_bps = Inconsistent
+     && bad.memory_share_bps = Inconsistent && bad.tokens_per_verified_goal = Inconsistent
+     && bad.unchanged_source_refreshes = Inconsistent)
+
 let () =
   Alcotest.run
     "corporation_farm_exchange"
@@ -204,6 +246,7 @@ let () =
             "MCP stock exchange, RBAC projection, efficiency telemetry, worldview bundle"
             `Quick
             test_exchange_mcp_rbac_and_world_pack;
+          Alcotest.test_case "measurement boundaries" `Quick test_evidence_boundaries;
           Alcotest.test_case
             "World Pack rejects invalid import structure" `Quick test_world_pack_import_shape;
         ] );

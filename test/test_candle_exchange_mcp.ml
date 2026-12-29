@@ -49,7 +49,51 @@ let incorporation_quorum () =
   let _, explicit = call exchange "masc_corp_governance_check" (("quorum_bps", `Int 6000) :: votes) in
   field "required_bps" (`Int 6000) explicit
 
+let exchange_priority () =
+  let module M = Candle_exchange_mcp in
+  let seeded = fst (fund Candle_exchange.empty "founder" 500) in
+  let pretend =
+    [ "symbol", `String "A"; "founder_id", `String "founder";
+      "initial_capital_mc", `Int 100; "authorized_shares", `Int 100;
+      "quorum_bps", `Int 5000; "charter_digest", `String "charter:A" ]
+  in
+  Alcotest.(check bool) "unaccepted charter" true
+    (Result.is_error (M.dispatch_tool seeded ~tool_name:"masc_corp_incorporate" ~args:(`Assoc pretend)));
+  let exchange = incorporate seeded "A" 5000 in
+  let exchange = fst (fund exchange "buyer" 100) in
+  let order symbol id =
+    [ "order_id", `String id; "actor_id", `String "founder";
+      "symbol", `String symbol; "side", `String "ask";
+      "limit_price_mc", `Int 10; "qty", `Int 2 ]
+  in
+  let tool_name = "masc_corp_order_place" in
+  let ask = order "A" "ask-1" in
+  let priority seq = `Assoc (("timestamp_seq", `Int seq) :: ask) in
+  Alcotest.(check bool) "external order sequence rejected" true
+    (Result.is_error (M.dispatch_tool exchange ~tool_name ~args:(priority 900)));
+  Alcotest.(check bool) "corrupt journal annotation" true
+    (Result.is_error (M.replay_committed exchange ~tool_name
+       ~args:(`Assoc (("timestamp_seq", `String "bad") :: ask))));
+  let held, receipt =
+    match M.replay_committed exchange ~tool_name ~args:(priority 900) with
+    | Error e -> Alcotest.fail e
+    | Ok pair -> pair
+  in
+  field "placed_seq" (`Int 1) receipt;
+  let held, next = call held tool_name (order "A" "ask-2") in
+  field "placed_seq" (`Int 2) next;
+  let rest, fill = call held tool_name
+      [ "order_id", `String "bid-1"; "actor_id", `String "buyer";
+        "symbol", `String "A"; "side", `String "bid";
+        "limit_price_mc", `Int 10; "qty", `Int 2 ] in
+  field "placed_seq" (`Int 3) fill;
+  field "resting_qty" (`String "0") fill;
+  Alcotest.(check (list string)) "first accepted at this price fills first" ["ask-2"]
+    (List.map (fun (o : Candle_exchange.resting_order) -> o.order_id)
+       (Candle_exchange.resting_orders_for ~corp_id:"A" rest))
+
 let () =
   Alcotest.run "candle_exchange_mcp"
-    [ "rpc", [ Alcotest.test_case "wallet reports escrow across corporations" `Quick wallet_escrow;
+    [ "rpc", [ Alcotest.test_case "exchange order survives replay" `Quick exchange_priority;
+               Alcotest.test_case "wallet reports escrow across corporations" `Quick wallet_escrow;
                Alcotest.test_case "governance defaults to incorporation quorum" `Quick incorporation_quorum ] ]

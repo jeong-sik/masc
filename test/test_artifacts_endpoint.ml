@@ -435,6 +435,39 @@ let test_corporation_farm_http () =
           role "?lens=shareholder" "shareholder_observer";
           role "?lens=director&corp_id=unknown" "public_spectator";
           role "?lens=director&corp_id=CORP" "corp_director";
+          let company () =
+            match Yojson.Safe.Util.(snapshot "?lens=director&corp_id=CORP"
+              |> member "projection" |> member "corporations" |> to_list) with
+            | [row] -> Yojson.Safe.Util.to_assoc row
+            | _ -> Alcotest.fail "the founder should see one corporation"
+          in
+          let initial = company () in
+          Alcotest.(check bool) "operational data not observed" true
+            (List.assoc "runtime_status" initial = `String "not_observed"
+             && List.assoc "active_keepers" initial = `Null
+             && List.assoc "display_name" initial = `Null);
+          List.iter (fun key ->
+            Alcotest.(check bool) key false (List.mem_assoc key initial))
+            ["keeper_queue_depths"; "operator_audit_notes"; "ssh_endpoints"];
+          let order =
+            [ "symbol", `String "CORP"; "order_id", `String "seller-1"; "actor_id", `String actor
+            ; "side", `String "ask"; "qty", `Int 2; "limit_price_mc", `Int 5 ]
+          in
+          let place ?expected args = rpc ?expected "order-1" "masc_corp_order_place" args in
+          let before = read () in
+          List.iter (fun key ->
+            ignore (place ~expected:400 ((key, `Int 400) :: order));
+            Alcotest.(check string) "refusal left no entry" before (read ()))
+            ["timestamp_seq"; "placed_seq"];
+          let sequence json = Yojson.Safe.Util.(json |> member "result" |> member "placed_seq" |> to_int) in
+          let accepted = place order in
+          check_replay false accepted;
+          Alcotest.(check int) "exchange sequence" 1 (sequence accepted);
+          let replayed = place order in
+          check_replay true replayed;
+          Alcotest.(check int) "same sequence on replay" (sequence accepted) (sequence replayed);
+          Alcotest.(check bool) "observed market still present" true
+            (List.assoc "best_ask_mc" (company ()) = `String "5");
           let prefix = read () in
           write (prefix ^ "{\"request_id\":");
           check_replay true (rpc "fund" "masc_corp_fund_wallet" (fund 100));

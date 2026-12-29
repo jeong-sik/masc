@@ -51,6 +51,11 @@ type trade_fill = {
   price_milli : Z.t;
 }
 
+type placement = {
+  placed_seq : int;
+  fills : trade_fill list;
+}
+
 type resting_order = {
   order_id : string;
   corp_id : string;
@@ -64,7 +69,6 @@ type resting_order = {
 
 type corporation = {
   corp_id : string;
-  charter_digest : string;
   quorum_bps : int;
   total_shares : Z.t;
   last_price_milli : Z.t option;
@@ -277,14 +281,12 @@ let remove_shares ~corp_id ~holder_id delta cap_table =
 
 let incorporate
       ~corp_id
-      ~charter_digest
       ?(quorum_bps = 5_000)
       ~founder_allocations
       ~seed_capital_from
       state
   =
   let* () = check_non_empty "corp_id" corp_id in
-  let* () = check_non_empty "charter_digest" charter_digest in
   if quorum_bps < 1 || quorum_bps > 10_000
   then Error (Invalid_quorum_bps quorum_bps)
   else if String_map.mem corp_id state.corps
@@ -303,7 +305,6 @@ let incorporate
     let* () = check_positive "total_shares" total_shares in
     let meta =
       { corp_id
-      ; charter_digest
       ; quorum_bps
       ; total_shares
       ; last_price_milli = None
@@ -589,7 +590,7 @@ let place_limit_order
           :: resting_bids
       in
       let book = { book with orders = next_bids @ surviving_asks } in
-      Ok ({ state with corps = String_map.add corp_id book state.corps }, fills)
+      Ok ({ state with corps = String_map.add corp_id book state.corps }, { placed_seq; fills })
     | Ask ->
       let* cap_table =
         remove_shares ~corp_id ~holder_id:trader_id shares book.cap_table
@@ -625,7 +626,7 @@ let place_limit_order
           :: resting_asks
       in
       let book = { book with orders = surviving_bids @ next_asks } in
-      Ok ({ state with corps = String_map.add corp_id book state.corps }, fills))
+      Ok ({ state with corps = String_map.add corp_id book state.corps }, { placed_seq; fills }))
 ;;
 
 let find_order_across_corps order_id state =
@@ -890,7 +891,7 @@ let corporation_to_yojson (corp : corporation) =
   in
   `Assoc
     [ "corp_id", `String corp.corp_id
-    ; "charter_digest", `String corp.charter_digest
+    ; "quorum_bps", `Int corp.quorum_bps
     ; "total_shares", `String (Z.to_string corp.total_shares)
     ; "last_price_milli", last_price_json
     ; "cumulative_volume_shares", `String (Z.to_string corp.cumulative_volume_shares)

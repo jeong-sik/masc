@@ -34,12 +34,11 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
     unwrap
       (Candle_exchange.incorporate
          ~corp_id:"corp-kernel"
-         ~charter_digest:"sha256:abc123"
          ~founder_allocations:[ "alice", Z.of_int 60; "bob", Z.of_int 40 ]
          ~seed_capital_from:[ "alice", Z.of_int 30_000; "bob", Z.of_int 20_000 ]
          ex)
   in
-  let ex, fills_0 =
+  let ex, first =
     unwrap
       (Candle_exchange.place_limit_order
          ~order_id:"ask-1"
@@ -50,8 +49,9 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
          ~shares:(Z.of_int 10)
          ex)
   in
-  Alcotest.check Alcotest.int "resting ask does not self-fill" 0 (List.length fills_0);
-  let ex, fills_1 =
+  Alcotest.check Alcotest.int "first accepted order" 1 first.placed_seq;
+  Alcotest.check Alcotest.int "resting ask does not self-fill" 0 (List.length first.fills);
+  let ex, second =
     unwrap
       (Candle_exchange.place_limit_order
          ~order_id:"bid-1"
@@ -62,17 +62,19 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
          ~shares:(Z.of_int 15)
          ex)
   in
-  Alcotest.check Alcotest.int "one fill executed" 1 (List.length fills_1);
-  let fill_json =
-    Yojson.Safe.to_string (Candle_exchange.trade_fill_to_yojson (List.hd fills_1))
-  in
-  Alcotest.check Alcotest.bool "fill serializes" true (String.length fill_json > 20);
+  Alcotest.check Alcotest.int "second accepted order" 2 second.placed_seq;
+  Alcotest.check Alcotest.int "one fill executed" 1 (List.length second.fills);
+  let fill_json = Candle_exchange.trade_fill_to_yojson (List.hd second.fills) in
+  let text key json = Yojson.Safe.Util.(json |> member key |> to_string) in
+  Alcotest.(check string) "resting order is maker" "ask-1" (text "maker_order_id" fill_json);
+  Alcotest.(check string) "incoming order is taker" "bid-1" (text "taker_order_id" fill_json);
+  Alcotest.(check string) "matched at maker price" "1200" (text "price_milli" fill_json);
   let resting = Candle_exchange.resting_orders_for ~corp_id:"corp-kernel" ex in
   Alcotest.check Alcotest.int "one partial bid rests" 1 (List.length resting);
-  let resting_json =
-    Yojson.Safe.to_string (Candle_exchange.resting_order_to_yojson (List.hd resting))
-  in
-  Alcotest.check Alcotest.bool "resting order serializes" true (String.length resting_json > 20);
+  let resting_json = Candle_exchange.resting_order_to_yojson (List.hd resting) in
+  Alcotest.(check string) "unfilled shares" "5" (text "remaining_shares" resting_json);
+  Alcotest.(check int) "resting and incoming sequence agree" second.placed_seq
+    Yojson.Safe.Util.(resting_json |> member "placed_seq" |> to_int);
   Alcotest.check
     Alcotest.string
     "carol wallet reflects 12,000 spent + 7,500 still escrowed = 30,500 left"
@@ -117,10 +119,11 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
     "every single milli-credit distributed cleanly"
     "1001"
     (Z.to_string dividend_sum);
-  let div_json =
-    Yojson.Safe.to_string (Candle_exchange.dividend_payout_to_yojson (List.hd payouts))
-  in
-  Alcotest.check Alcotest.bool "dividend payout serializes" true (String.length div_json > 15);
+  List.iter (fun (p : Candle_exchange.dividend_payout) ->
+    let div_json = Candle_exchange.dividend_payout_to_yojson p in
+    Alcotest.(check string) "payment recipient" p.holder_id (text "holder_id" div_json);
+    Alcotest.(check string) "exact payment" (Z.to_string p.paid_milli) (text "paid_milli" div_json))
+    payouts;
   let passed, approval_bps =
     unwrap
       (Candle_exchange.check_governance_quorum
@@ -138,13 +141,16 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
     "251001"
     (Z.to_string circulating);
   let corp = unwrap (Candle_exchange.get_corporation ~corp_id:"corp-kernel" ex) in
-  let corp_json = Yojson.Safe.to_string (Candle_exchange.corporation_to_yojson corp) in
-  Alcotest.check Alcotest.bool "corp serializes" true (String.length corp_json > 20);
+  let fields = Candle_exchange.corporation_to_yojson corp |> Yojson.Safe.Util.to_assoc in
+  Alcotest.(check bool) "no invented charter" false (List.mem_assoc "charter_digest" fields);
+  Alcotest.(check int) "reported incorporation quorum" corp.quorum_bps
+    (Yojson.Safe.Util.to_int (List.assoc "quorum_bps" fields));
   let entries = Candle_exchange.journal_entries ex in
-  let entry_json =
-    Yojson.Safe.to_string (Candle_exchange.journal_entry_to_yojson (List.hd entries))
-  in
-  Alcotest.check Alcotest.bool "journal entry serializes" true (String.length entry_json > 15)
+  List.iter (fun (entry : Candle_exchange.journal_entry) ->
+    let row = Candle_exchange.journal_entry_to_yojson entry in
+    Alcotest.(check int) "posting sequence" entry.seq Yojson.Safe.Util.(row |> member "seq" |> to_int);
+    Alcotest.(check string) "posting amount" (Z.to_string entry.amount_milli) (text "amount_milli" row))
+    entries
 ;;
 
 let () =

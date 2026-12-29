@@ -1035,9 +1035,36 @@ let login_with_token_argv ~hostname =
 (* gh can revoke OAuth tokens and clear HTTPS credentials from configured
    Git helpers during logout. This action owns just the Keeper's gh login.
    An empty helper resets Git's inherited helper list on this invocation. *)
-let logout_argv ~hostname =
-  [ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"
-  ; "GIT_CONFIG_VALUE_0="; "gh"; "auth"; "logout"; "--no-revoke"; "--hostname"; hostname ]
+let logout_version_argv = [ "gh"; "--version" ]
+
+let logout_argv ~hostname ~user ~version =
+  (* GitHub CLI 2.106.0 introduced revocation and --no-revoke together.
+     Only a stable 2.x version before that boundary can safely omit it.
+     Never retry a failed logout with weaker arguments. *)
+  let digit_part s = s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s in
+  let malformed = Error "Cannot establish local-only logout support from gh --version" in
+  let* flags =
+    let line = match String.split_on_char '\n' version with line :: _ -> line | [] -> "" in
+    match String.split_on_char ' ' (String.trim line) with
+    | "gh" :: "version" :: release :: _ ->
+      (match String.split_on_char '.' release with
+       | [major; minor; patch] when List.for_all digit_part [major; minor; patch] ->
+         (match int_of_string_opt major, int_of_string_opt minor with
+          | Some 2, Some n when n < 106 -> Ok []
+          | Some n, Some _ when n >= 2 -> Ok ["--no-revoke"]
+          | _ -> malformed)
+       | _ -> malformed)
+    | _ -> malformed
+  in
+  let* selected =
+    match user with
+    | None -> Ok []
+    | Some login when String.trim login <> "" -> Ok ["--user"; String.trim login]
+    | Some _ -> Error "GitHub logout user must not be empty"
+  in
+  Ok ([ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"
+      ; "GIT_CONFIG_VALUE_0="; "gh"; "auth"; "logout" ]
+      @ flags @ ["--hostname"; hostname] @ selected)
 ;;
 
 (* Only the GitHub token names: the observer reads nothing else from the
@@ -1649,14 +1676,23 @@ let run_cli_status ~observe =
   if print_observation_result (observe ()) then 0 else 1
 ;;
 
-let local_logout ~config ~keeper_name ~hostname =
+let local_logout ~config ~keeper_name ~hostname ~user =
   let* existing = existing_config_dir ~config ~keeper_name in
   match existing with
   | None -> Error "Keeper GitHub CLI login is not configured on this host"
   | Some config_dir ->
     let env = overlay_config_env ~config_dir (minimal_host_process_env ()) in
-    match run_inherited ~timeout_sec:login_timeout_sec ~env (logout_argv ~hostname) with
-    | Unix.WEXITED 0 -> observe ~config ~keeper_name ~hostname
+    let* version =
+      match run_capture ~env logout_version_argv with
+      | Unix.WEXITED 0, version, _ -> Ok version
+      | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ ->
+        Error "gh --version failed. No login was removed."
+    in
+    let* argv = logout_argv ~hostname ~user ~version in
+    match run_inherited ~timeout_sec:login_timeout_sec ~env argv with
+    | Unix.WEXITED 0 ->
+      observe ~config ~keeper_name ~hostname
+      |> Result.map_error (fun _ -> "Login removed. Recheck remaining accounts with keeper-github status.")
     | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
-      Error ("gh auth logout --no-revoke failed: " ^ Process_exit_text.short status)
+      Error ("gh auth logout failed: " ^ Process_exit_text.short status)
 ;;

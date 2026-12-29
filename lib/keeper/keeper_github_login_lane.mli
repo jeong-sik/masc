@@ -35,10 +35,12 @@ val logout
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> hostname:string
+  -> user:string option
   -> (Keeper_github_identity.observation, string) result
 (** Remove a saved login on the same machine as {!observe}, then observe that
-    same location. No bootstrap, host fallback or token revocation. A client
-    without support for local-only logout must refuse the operation. *)
+    same location. No bootstrap, host fallback or token revocation. [user]
+    selects one account when the Keeper has several saved on this host.
+    An unknown version refuses the operation before any change. *)
 
 type account = { host : string; login : string }
 (** Public account identity observed by the caller. The host is compared

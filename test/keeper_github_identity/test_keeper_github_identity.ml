@@ -89,6 +89,7 @@ if [ -n "${KEEP_SECRET-}" ]; then
   exit 42
 fi
 case "${1-}:${2-}" in
+  --version:) echo "gh version 2.106.0 (2026-11-25)" ;;
   auth:logout)
     [ "$3" = "--no-revoke" ] && [ "$4" = "--hostname" ] && [ "$5" = "github.com" ] || exit 63
     [ "$GIT_CONFIG_KEY_0" = credential.helper ] && [ "$GIT_CONFIG_VALUE_0" = "" ] || exit 62
@@ -235,7 +236,7 @@ let test_local_logout_preserves_other_logins () =
       let status, _, _ = lane.run_login ~scopes:[] ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore in
       Alcotest.check process_status_testable "fixture signed in" (Unix.WEXITED 0) status;
       require (lane.secure_after_login ())) [first; other];
-    let observed = require (Github.local_logout ~config ~keeper_name:first ~hostname) in
+    let observed = require (Github.local_logout ~config ~keeper_name:first ~hostname ~user:None) in
     Alcotest.(check bool) "selected login is gone" false observed.stored.authenticated;
     let unchanged = require (Github.observe ~config ~keeper_name:other ~hostname) in
     Alcotest.(check bool) "other Keeper stays signed in" true unchanged.stored.authenticated)

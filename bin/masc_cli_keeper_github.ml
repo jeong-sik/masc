@@ -150,12 +150,19 @@ let status =
         Identity.run_cli_status ~observe:(fun () -> Login_lane.observe ~config ~meta ~hostname)))
 
 let logout =
-  action_cmd
-    "logout"
-    "Remove the Keeper's saved GitHub CLI login on its machine without revoking it at GitHub."
-    (fun ~config ~meta ~hostname ->
+  let user =
+    let doc = "Account to remove when this Keeper has multiple logins on the same host." in
+    Arg.(value & opt (some string) None & info [ "user" ] ~docv:"LOGIN" ~doc)
+  in
+  let invoke base_path keeper_name hostname user =
+    with_effective_meta base_path keeper_name (fun ~config ~meta ->
       in_runtime (fun () ->
-        Identity.run_cli_status ~observe:(fun () -> Login_lane.logout ~config ~meta ~hostname)))
+        Identity.run_cli_status ~observe:(fun () -> Login_lane.logout ~config ~meta ~hostname ~user)))
+  in
+  Cmd.v
+    (Cmd.info "logout"
+       ~doc:"Remove a saved GitHub CLI login on the Keeper's machine without revoking it at GitHub.")
+    Term.(const invoke $ Masc_cli_workspace.base_path $ keeper_arg $ hostname_arg $ user)
 
 let cmd =
   Cmd.group

@@ -1,0 +1,247 @@
+{
+  "base": "3c3b143f1af14358ae906ece400e387410731fff",
+  "head": "d14c99dbe358259b46de10c47901d446fb14c158",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "60cf910f1429d265728b27322474bbf0fcaaa725",
+      "change": "b91e8e667972075ac76267e727985ebc4c41fe29",
+      "table": [
+        [
+          426,
+          1,
+          "  const readout = rollReadout(container, pitchName, drumNames)"
+        ]
+      ]
+    },
+    "roll-readout.css": {
+      "base": "6de22293f7dcf7b21fdfea2eb71296a0f773fc52",
+      "change": "b6dc708c8dc4065b55bb21887e79a64e9fa078de",
+      "table": [
+        [
+          40,
+          1,
+          "    display:grid;grid-template-columns:minmax(0, 1fr) auto auto;grid-template-rows:19px 19px;"
+        ],
+        [
+          28,
+          5
+        ]
+      ]
+    },
+    "roll-readout.mjs": {
+      "base": "0758260d3a6af1036b9c89499d81e13cac7fbf30",
+      "change": "ffe1ede2ed215347e21a55d522cdae98fcbbada4",
+      "table": [
+        [
+          81,
+          1,
+          "      show(state, labels[kind] + count(state), note, '놓아서 적용 · Esc 취소')"
+        ],
+        [
+          67,
+          1,
+          "      writeLabel(mode, moving ? '반복 설정' : '반복 구간')"
+        ],
+        [
+          56,
+          4,
+          "    const name = !state.writable ? '읽기 전용' : state.lead ? '선택' + count(state) : at ? '입력' : '피아노 롤'",
+          "    show(state, name, at, !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'",
+          "      : at ? '4분음표 = ' + state.ppq + '틱' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택')"
+        ],
+        [
+          32,
+          7,
+          "  function show(state, action, note, help) {",
+          "    writeLabel(mode, action)"
+        ],
+        [
+          10,
+          8
+        ],
+        [
+          4,
+          1,
+          "export function rollReadout(container, pitchName, drumNames) {"
+        ],
+        [
+          0,
+          1,
+          "import { writeLabel } from './studio-labels.mjs'"
+        ]
+      ]
+    },
+    "score-tools.mjs": {
+      "base": "4b3101dc9db4ca343e22ff6aeaeb6852ac71fbb6",
+      "change": "0b612777bdf0a035331de7124bd6eaf5d27aa638",
+      "table": [
+        [
+          231,
+          1
+        ],
+        [
+          177,
+          1
+        ],
+        [
+          33,
+          1
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "89fb6e03971e97b9c4b10fbdd61d6932d7b2cb80",
+      "change": "8fe5f28b05047c73ce51280a75811f320263c4ca",
+      "table": [
+        [
+          2599,
+          1,
+          "      if (!busy && !e.repeat && !held.size && !roll.dragging()) {"
+        ],
+        [
+          2597,
+          1,
+          "        (e.target === ui.paper || ui.roll.contains(e.target) || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {"
+        ],
+        [
+          2574,
+          22
+        ],
+        [
+          2572,
+          1,
+          "    // Fields that take text keep these keys for it. A slider does not.",
+          "    if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return"
+        ],
+        [
+          2560,
+          7
+        ],
+        [
+          2383,
+          1,
+          "  listen(ui.exportGp, () => operation(async () => {"
+        ],
+        [
+          2364,
+          1,
+          "    if (waveExport || busy || !song || song.kind === 'audio') return"
+        ],
+        [
+          2361,
+          2,
+          "    }),",
+          "  )"
+        ],
+        [
+          2348,
+          10,
+          "    }),",
+          "  )",
+          "  listen(ui.copy, () =>",
+          "    operation(async () => {",
+          "      const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()",
+          "      if (title) await open({ op: 'save-as', ...body(), title })",
+          "    }),",
+          "  )",
+          "  listen(ui.export, () =>",
+          "    operation(async () => {"
+        ],
+        [
+          2315,
+          4,
+          "  listen(ui.save, () =>",
+          "    operation(async () => {"
+        ],
+        [
+          1922,
+          1
+        ],
+        [
+          1915,
+          1,
+          "    const drawn = shown()"
+        ],
+        [
+          1913,
+          1,
+          "    const shown = () => fields.map((name) => ui[name].value), typed = shown()"
+        ],
+        [
+          1817,
+          1,
+          "    return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')"
+        ],
+        [
+          1561,
+          0,
+          "    writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')"
+        ],
+        [
+          1543,
+          1,
+          "    ui.save.disabled = !song || inspecting || busy || !dirty()"
+        ],
+        [
+          1367,
+          1
+        ],
+        [
+          1355,
+          3
+        ],
+        [
+          1311,
+          10
+        ],
+        [
+          1297,
+          1,
+          "    for (const field of mixed) if (ui[field].value === '') n[field] = lead()[field]"
+        ],
+        [
+          1209,
+          24,
+          "    changeNotes((n) => ({ ...move(n), ...typed }))"
+        ],
+        [
+          756,
+          1
+        ],
+        [
+          675,
+          1
+        ],
+        [
+          427,
+          4,
+          "      if (view === 'roll') drawRoll()"
+        ],
+        [
+          384,
+          1,
+          "    if (song && dirty() || gpEditor?.dirty()) {"
+        ],
+        [
+          197,
+          1,
+          "            <button data-el=\"apply\">적용</button><button data-el=\"delete\">삭제</button>"
+        ],
+        [
+          187,
+          5,
+          "          <div class=\"ms-inspector\"><span class=\"ms-note-name\" data-el=\"noteName\"></span>",
+          "            <label>음높이 <input data-el=\"pitch\" type=\"number\" min=\"0\" max=\"127\"></label>",
+          "            <label>시작 박 <input data-el=\"tick\" type=\"number\" min=\"0\" step=\"any\"></label>",
+          "            <label>길이(박) <input data-el=\"duration\" type=\"number\" min=\"0\" step=\"any\"></label>",
+          "            <label>세기 <input data-el=\"velocity\" type=\"number\" min=\"1\" max=\"127\"></label>"
+        ],
+        [
+          103,
+          1,
+          "      <button class=\"ms-primary\" data-el=\"save\">저장</button>"
+        ]
+      ]
+    }
+  }
+}

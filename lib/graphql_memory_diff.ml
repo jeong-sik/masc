@@ -164,6 +164,17 @@ let world_change_typ () =
         ]
   in
   let added_edge =
+    let endpoints =
+      let required name (read : World_memory_changes.relation -> string) =
+        required name Schema.string read
+      in
+      Schema.obj "WorldMemoryDiffEndpoints"
+        ~fields:
+          [ required "toFactId" (fun r -> r.edge.to_fact_id)
+          ; required "fromClaim" (fun r -> r.from_claim)
+          ; required "toClaim" (fun r -> r.to_claim)
+          ]
+    in
     let replacement =
       let required name (read : World_memory_changes.public_replacement -> string) =
         required name Schema.string read
@@ -185,6 +196,10 @@ let world_change_typ () =
         ; required "fromFactId" Schema.string (fun edge -> edge.from_fact_id)
         ; field "replacement" replacement (fun edge ->
             Option.bind edge.relation World_memory_changes.replacement)
+        ; field "endpoints" endpoints (fun edge ->
+            match edge.relation with
+            | Some relation when not relation.replaces_retired -> Some relation
+            | Some _ | None -> None)
         ]
   in
   let updated_index =

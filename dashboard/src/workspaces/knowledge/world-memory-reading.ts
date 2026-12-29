@@ -7,7 +7,9 @@ import { WORLD_LIVE_PATH } from '../../routes/paths'
 import { unixSecondsToDate } from '../../lib/format-time'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { WorldMemoryHistoryCoverage } from './world-memory-chronology'
-import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from './world-memory-chronology-model'
+import {
+  WORLD_MEMORY_CHANGE_LABELS, missingRelation, recordedStatement, type WorldMemoryChronicleEvent, type WorldMemoryChronology,
+} from './world-memory-chronology-model'
 import type { WorldMemoryHistoryStatus } from './world-memory-diff-reads'
 import type { WorldClaimRow } from './types'
 import './world-memory-reading.css'
@@ -50,7 +52,7 @@ function collectMemories(claims: readonly WorldClaimRow[], participation: Readon
   }
   for (const event of chronology?.events ?? []) {
     if (event.kind === 'index_upserted') continue
-    if (event.kind === 'edge_added' && (!event.relation || !event.currentClaimId)) {
+    if (missingRelation(event)) {
       unresolvedRelations++
       continue
     }
@@ -78,7 +80,7 @@ function RecordText({ event, heading }: { event: WorldMemoryChronicleEvent; head
     </p>
     ${event.previousClaimText && html`<p><span>이전</span> ${event.previousClaimText}</p>`}
     ${statement && statement !== heading && html`<p><span>기록된 문장</span> ${statement}</p>`}
-    ${event.relation && html`<p><span>연결된 기억</span> ${event.relation.sourceTitle} ${event.relation.kind === 'contradicts' ? '↔' : '→'} ${event.relation.resultTitle}</p>
+    ${event.relation && html`<p><span>관계 기록 당시</span> ${event.relation.sourceTitle} ${event.relation.kind === 'contradicts' ? '↔' : '→'} ${event.relation.resultTitle}</p>
       ${event.relation.reason && html`<p><span>기록된 사유</span> ${event.relation.reason}</p>`}`}
   </div>`
 }
@@ -143,8 +145,8 @@ export function WorldMemoryReading(props: {
     ${rows.length > 0 && html`<ol className="wm-reading-list">
         ${rows.slice(start, start + PAGE_SIZE).map(row => {
           const event = ranking === 'changed' ? row.changes.find(isRevision) : row.changes[0]
-          const heading = (ranking === 'participants' || event?.kind === 'edge_added' ? row.claim?.claim : event?.claimLabel)
-            || row.claim?.claim || event?.summary || '기억 본문 미기록'
+          const heading = (ranking === 'participants' ? row.claim?.claim : event && recordedStatement(event))
+            || '기억 본문 미기록'
           return html`<li key=${row.id}>
             <h2>${heading}</h2>
             ${ranking === 'participants' ? html`<p className="wm-reading-meta">${row.participants.length

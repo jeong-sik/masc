@@ -9267,6 +9267,7 @@ type WorldMemoryDiffAddedEdge {
   recordedAt: Float
   fromFactId: String!
   replacement: WorldMemoryDiffReplacement
+  endpoints: WorldMemoryDiffEndpoints
 }
 
 union WorldMemoryDiffChange = WorldMemoryDiffAddedEdge | WorldMemoryDiffClaimChange | WorldMemoryDiffUpdatedIndex
@@ -9287,6 +9288,12 @@ enum WorldMemoryDiffClaimChangeKind {
   ADDED
   UPDATED
   RETRACTED
+}
+
+type WorldMemoryDiffEndpoints {
+  toFactId: String!
+  fromClaim: String!
+  toClaim: String!
 }
 
 type WorldMemoryDiffReplacement {

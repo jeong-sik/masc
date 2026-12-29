@@ -82,24 +82,39 @@ describe('World Memory chronology', () => {
       fromFactId: 'visible-fact', toFactId: 'source', kind: 'refines' as const, reason: 'Recorded verification',
       createdSeq: 20 ,
     }
-    const { events } = buildWorldMemoryChronology(answered({
+    const endpoints = { toFactId: 'source', fromClaim: 'Recorded finding', toClaim: 'Recorded source' }
+    const diff = answered({
       changes: [
-        addedEdge({ seq: 20, at: '2026-12-02T14:00:00Z', fromFactId: 'visible-fact' }),
-        addedEdge({ seq: 21, at: '2026-12-02T14:00:01Z', fromFactId: 'source' }),
-        addedEdge({ seq: 22, at: '2026-12-02T14:00:02Z', fromFactId: 'visible-fact' }),
+        addedEdge({ seq: 20, at: '2026-12-02T14:00:00Z', fromFactId: 'visible-fact', endpoints }),
+        addedEdge({ seq: 21, at: '2026-12-02T14:00:01Z', fromFactId: 'source', endpoints }),
+        addedEdge({ seq: 22, at: '2026-12-02T14:00:02Z', fromFactId: 'visible-fact', endpoints }),
+        addedEdge({ seq: 23, at: '2026-12-02T14:00:03Z', fromFactId: 'visible-fact' }),
+        addedEdge({ seq: 24, at: '2026-12-02T14:00:04Z', fromFactId: 'visible-fact',
+          endpoints: { ...endpoints, toFactId: 'other' } }),
+        addedEdge({ seq: 25, at: '2026-12-02T14:00:05Z', fromFactId: 'visible-fact', endpoints }),
       ],
-    }), indexWorldMemoryNow(
+    })
+    const now = indexWorldMemoryNow(
       [visibleClaim, { ...visibleClaim, claimId: 'source', claim: 'Source wording' }],
-      [edge, { ...edge, createdSeq: 21 }],
+      [edge, { ...edge, createdSeq: 21 }, { ...edge, createdSeq: 23 }, { ...edge, createdSeq: 24 },
+        { ...edge, kind: 'contradicts', createdSeq: 25 }],
       30,
-    ))
+    )
+    const { events } = buildWorldMemoryChronology(diff, now)
     const event = (seq: number) => events.find((entry) => entry.seq === seq)
     expect(event(20)).toMatchObject({
       kind: 'edge_added',
       timestampSec: Date.parse('2026-12-02T14:00:00Z') / 1000,
-      relation: { kind: 'refines', sourceTitle: 'Source wording', resultTitle: 'Current wording', reason: 'Recorded verification' },
+      relation: { kind: 'refines', sourceTitle: 'Recorded source', resultTitle: 'Recorded finding', reason: 'Recorded verification' },
     })
     expect(event(21)?.relation).toBeUndefined()
     expect(event(22)?.relation).toBeUndefined()
+    expect(event(23)?.relation).toBeUndefined()
+    expect(event(24)?.relation).toBeUndefined()
+    expect(event(25)?.relation).toMatchObject({
+      kind: 'contradicts', sourceTitle: 'Recorded finding', resultTitle: 'Recorded source',
+    })
+    const stale = buildWorldMemoryChronology(diff, { ...now, observedRev: 31 })
+    expect(stale.events.every(row => row.relation === undefined)).toBe(true)
   })
 })

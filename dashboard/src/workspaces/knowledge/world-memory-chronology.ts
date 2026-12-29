@@ -19,6 +19,8 @@ import { useChronicleActionFocus, type ChronicleActionFocus } from './world-memo
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
   chronicleDisplayFactId,
+  recordedStatement,
+  RELATION_GAP_NOTICE,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
@@ -184,7 +186,7 @@ export function WorldMemorySelectionCaption({ claim, event, linked }: {
   const { recordTime } = chronologyFormatsByLanguage[currentUiLang()]
   const date = event ? unixSecondsToDate(event.timestampSec) : null
   const title = event
-    ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
+    ? recordedStatement(event) ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
     : claim?.claim
   return html`
     <span className="mg-selection-point" aria-hidden="true"></span>
@@ -226,13 +228,13 @@ export function WorldMemoryReplacementRoute({
   return html`
     <section className="mg-replacement-route" aria-label="선택한 대체 관계" ref=${anchor} tabIndex=${-1}>
       <header className="mg-replacement-header">
-        <h4>기억의 대체 관계</h4>
+        <h4>기억의 대체 관계 · 대체 당시 문장</h4>
         <div className="mg-replacement-date mono">
           <time dateTime=${date.toISOString()}>${dayKey(date)} ${formats.recordTime.format(date)}</time>
           <span aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>
         </div>
       </header>
-      <div className="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공유 기억'}>
+      <div className="mg-replacement-endpoints" role="group" aria-label="대체 당시 두 기억">
         ${priorId === null ? html`
           <div className="mg-replacement-endpoint mg-replacement-endpoint--retired">
             <span>이전 기억 · 대체됨</span>
@@ -377,12 +379,13 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         <h6 className="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
         ${relation ? html`
-          <dl className="wc-entry-relation" aria-label=${relation.retiredPredecessorId ? '공개 대체 관계의 두 기억' : '현재 공유 기억'}>
+          <dl className="wc-entry-relation" aria-label="관계를 기록할 당시 두 기억">
             <div><dt>${relation.retiredPredecessorId ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
             <div><dt>${relation.retiredPredecessorId ? DATED_SUCCESSOR : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
-        ` : !claimLabel && !summary && factId && html`<p className="wc-entry-id">${factId}</p>`}
+        ` : kind === 'edge_added' ? html`<p>${RELATION_GAP_NOTICE}</p>`
+          : !claimLabel && !summary && factId && html`<p className="wc-entry-id">${factId}</p>`}
         ${previousClaimText && html`
           <details className="wc-entry-before">
             <summary>수정 전 기록</summary>

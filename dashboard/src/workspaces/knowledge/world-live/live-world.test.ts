@@ -435,6 +435,20 @@ it('sends only a visible post and its last reply, and withdraws the answer with 
   expect(view.queryByText('배 시간')).toBeNull()
 })
 
+it('marks missing relation texts as a gap even with a current map and a successful log read', async () => {
+  const { host, view, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  log.changes = [addedEdge({ seq: 3, at: '2026-12-02T09:05:00Z', fromFactId: 'wf-1' })]
+  log.observedRev = host.revision = 3
+  click('다시 읽기')
+  const district = within(view.getByRole('region', { name: '장소 기록' }))
+  await district.findByText(/관계 1건은 기록 당시의 두 문장을 확인할 수 없습니다/)
+  expect(district.queryByText('부두 개방')).toBeNull()
+  click('지금 해설')
+  await waitFor(() => expect(host.requests[0]?.incomplete).toContain('memory'))
+  expect(host.requests[0]?.evidence).toHaveLength(1)
+})
+
 it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {
   const { view, host, click } = openWorld({ revision: 3, ledger: false })
   host.answer = async () => reply('지어낸 답', [90], [1], ['selector'])

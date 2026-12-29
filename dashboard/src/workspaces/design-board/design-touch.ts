@@ -272,5 +272,6 @@ export function Outlines({ hand, pinning, draft, shot, scale }: {
       ${held !== undefined && html`<${SelectionBox} key=${held.mark} item=${held} shot=${shot} />`}
     </span>
     ${now.kind === 'carries' && html`
-      <${InTheAir} shelf=${pinning.board.shelf} item=${now.item} shot=${shot} by=${now.by} scale=${scale} />`}`
+      <${InTheAir} shelf=${pinning.board.shelf} item=${now.item} shot=${shot} by=${now.by} scale=${scale}
+        preview=${now.item === chosen&&(globalThis as any).dragVariant!=='idle' ? arrangement?.preview : undefined} />`}`
 }

@@ -1,7 +1,7 @@
 /** What lies at a place: the innermost box, and those around it. A new word is
  *  about the one that is chosen. Looking around changes nothing about a word that was left. */
 import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
@@ -153,12 +153,30 @@ function axis(label: string, start: number, delta = 0) {
   </div>`
 }
 
-// Only these values follow the handle. The picker and the properties
-// of the measured drawing have no reason to update on a pointer sample.
-function Dimensions({ item, move }: { item: MeasuredElement; move?: ReadonlySignal<Point | null> }) {
-  const by = move?.value
+interface Offsets {
+  move?: ReadonlySignal<Point | null>
+  preview?: ReadonlySignal<Point | null>
+}
+
+// A direct drag supersedes an earlier placement only until release or Escape.
+function Dimensions({ item, move, preview }: { item: MeasuredElement } & Offsets) {
+  const fast = (globalThis as any).dragVariant==='bound'
+  const by = (fast?undefined:preview?.value) ?? move?.value
+  const geometry=useRef<HTMLDListElement>(null)
+  useLayoutEffect(()=>{
+    if(!fast||!geometry.current||!preview)return
+    const [x,y]=geometry.current.querySelectorAll('data')
+    const set=(field:HTMLDataElement,n:number)=>{
+      const value=String(n)
+      if(field.value!==value){field.value=value;field.textContent=value}
+    }
+    return preview.subscribe(shift=>{
+      set(x!,shiftedPixel(item.x,shift?.x??by?.x??0))
+      set(y!,shiftedPixel(item.y,shift?.y??by?.y??0))
+    })
+  },[fast,item,preview,by])
   return html`
-    <dl className="db-geometry" aria-label="요소 위치와 크기">
+    <dl ref=${geometry} className="db-geometry" aria-label="요소 위치와 크기">
       ${axis('X', item.x, by?.x)}
       ${axis('Y', item.y, by?.y)}
       <div><dt>폭 × 높이</dt><dd>${item.width} × ${item.height}</dd></div>
@@ -166,9 +184,9 @@ function Dimensions({ item, move }: { item: MeasuredElement; move?: ReadonlySign
 }
 
 /** `word` was left here before. */
-export function ElementProperties({ inspection, word, move, children }: {
-  inspection: Inspection; word?: Word; move?: ReadonlySignal<Point | null>; children?: ReactNode
-}) {
+export function ElementProperties({ inspection, word, move, preview, children }: {
+  inspection: Inspection; word?: Word; children?: ReactNode
+} & Offsets) {
   if (!inspection) return null
   if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
   if (inspection.kind === 'reading') return html`<p className="db-inspect" role="status">요소를 찾고 있습니다.</p>`
@@ -183,7 +201,7 @@ export function ElementProperties({ inspection, word, move, children }: {
       <div className="db-inspect-head">
         <h2>요소 속성</h2>
         <span>시안 왼쪽 위 (0, 0) · X 오른쪽 · Y 아래 · px</span>
-        <${Dimensions} item=${item} move=${move} />
+        <${Dimensions} item=${item} move=${move} preview=${preview} />
       </div>
       <div className="db-ancestors" role="group" aria-label="상위 요소와 선택한 요소">
         ${path.map((box, index) => html`

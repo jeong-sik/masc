@@ -30,6 +30,8 @@ export interface Arrangement {
   readonly target: MeasuredElement
   readonly parents: readonly MeasuredElement[]
   readonly edit: Signal<Proposal | null>
+  /** Only for the coordinates while dragging. Never part of a submitted note. */
+  readonly preview: Signal<Point | null>
   readonly open: ReadonlySignal<boolean>
   toggle(): void
   readonly words: ReadonlySignal<string>
@@ -60,7 +62,7 @@ export function arrange(
     beforeToggle()
     edit.value = open.peek() ? null : original
   }
-  return { ...selection, edit, open, words, ready, toggle }
+  return { ...selection, edit, open, words, ready, toggle, preview: signal<Point | null>(null) }
 }
 
 /** Keep an item on the page. An edge already cut off must not jump when the other axis moves. */
@@ -142,8 +144,9 @@ function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement,
 }
 
 /** What the pointer carries, before it is let go. */
-export function InTheAir({ shelf, item, shot, by, scale }: {
+export function InTheAir({ shelf, item, shot, by, scale, preview }: {
   shelf: Shelf; item: MeasuredElement; shot: Shot; by: ReadonlySignal<Point>; scale: number
+  preview?: Signal<Point | null>
 }) {
   const piece = useRef<HTMLSpanElement>(null)
   const position = useRef<HTMLSpanElement>(null)
@@ -152,14 +155,19 @@ export function InTheAir({ shelf, item, shot, by, scale }: {
   useLayoutEffect(() => {
     const box = piece.current, label = position.current
     if (!box || !label) return
-    return by.subscribe(shift => {
+    const stop = by.subscribe(shift => {
       const x = shiftedPixel(item.x, shift.x), y = shiftedPixel(item.y, shift.y)
       box.style.translate = translation(shift, scale)
       label.style.left = `clamp(0px, ${x * scale}px, 100% - 12em)`
       label.style.top = `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`
       label.textContent = `X ${x}　Y ${y}`
+      if (preview) preview.value = shift
     })
-  }, [by, item, scale])
+    return () => {
+      stop()
+      if (preview) preview.value = null
+    }
+  }, [by, item, scale, preview])
   return html`
     <span className="db-move-preview db-in-the-air" aria-hidden="true">
       <span className="db-move-box" data-lifted="true" ref=${piece} style=${pieceOf(shelf, shot, scale, item)}></span>

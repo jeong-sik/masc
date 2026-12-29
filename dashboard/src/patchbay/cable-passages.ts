@@ -17,7 +17,11 @@ export type CablePassageOutcome =
 
 export interface CablePassageLine {
   /** Only server rows that identify their event can participate in a trace. */
-  readonly event?: { readonly ref: string; readonly turn: PassageTurn }
+  readonly event?: {
+    readonly ref: string
+    readonly verificationId: string | null
+    readonly history: PassageTurnHistory | null
+  }
   /** Unix seconds. */
   readonly at: number
   readonly subjectKey: string
@@ -57,34 +61,38 @@ export type ReadCablePassages = (
 type Payload = PatchbayCablePassagesQuery$data['patchbayCablePassages']
 type WireLine = Extract<Payload, { readonly __typename: 'PatchbayCablePassageLines' }>['newest'][number]
 
-export type PassageTurn =
-  | { readonly kind: 'unobserved' }
-  | { readonly kind: 'unreadable' }
-  | { readonly kind: 'running'; readonly at: number }
-  | {
-      readonly kind: 'finished'
-      readonly keeper: string
-      readonly start: number
-      readonly end: number
-      readonly until: number
-      readonly ref: string
-      readonly outcome: Exclude<KeeperTurnOutcome, '%future added value'>
-    }
+export interface PassageAttempt {
+  readonly start: number
+  readonly end: number
+  readonly until: number
+  readonly ref: string
+  readonly outcome: Exclude<KeeperTurnOutcome, '%future added value'>
+}
 
-function decodeTurn(line: WireLine): Result<PassageTurn, string> {
-  const { turnOpenedAt: start, turnClosedAt: end, turnCallsUntil: until, turnRef: ref, turnOutcome: outcome,
-    turnLogUnreadable: unreadable, keeperName: keeper } = line
+export interface PassageTurnHistory {
+  readonly keeper: string
+  readonly runningSince: number | null
+  readonly attempts: readonly PassageAttempt[]
+  readonly boundary: Exclude<NonNullable<WireLine['turnHistory']>['boundary'], '%future added value'>
+}
+
+function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string> {
   const malformed = '신호를 받은 턴의 상태를 확인할 수 없습니다.'
-  if (typeof line.eventRef !== 'string' || !line.eventRef.trim() || typeof unreadable !== 'boolean') return err(malformed)
-  const noClose = end === null && until === null && ref === null && outcome === null
-  if (start === null && noClose && !unreadable) return ok({ kind: 'unobserved' })
-  if (!keeper || line.outcome !== 'DELIVERED') return err(malformed)
-  if (unreadable) return start === null && noClose ? ok({ kind: 'unreadable' }) : err(malformed)
-  if (start == null || !Number.isFinite(start)) return err(malformed)
-  if (noClose) return line.inQueue === true ? ok({ kind: 'running', at: start }) : err(malformed)
-  if (end == null || !Number.isFinite(end) || until == null || !Number.isFinite(until) || until <= Math.max(start, end)
-    || !ref || !outcome || outcome === '%future added value' || line.inQueue === true) return err(malformed)
-  return ok({ kind: 'finished', start, end, until, ref, keeper, outcome })
+  if (typeof line.eventRef !== 'string' || !line.eventRef.trim()) return err(malformed)
+  if (line.turnHistory === null) return ok(null)
+  if (!line.turnHistory || !line.keeperName || line.outcome !== 'DELIVERED') return err(malformed)
+  const { runningSince, boundary, attempts } = line.turnHistory
+  if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
+  if (runningSince !== null && (runningSince === undefined || !Number.isFinite(runningSince) || line.inQueue !== true)) {
+    return err(malformed)
+  }
+  const turns: PassageAttempt[] = []
+  for (const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } of attempts) {
+    if (!ref || !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(until)
+      || until <= Math.max(start, end) || !outcome || outcome === '%future added value') return err(malformed)
+    turns.push({ ref, start, end, until, outcome })
+  }
+  return ok({ keeper: line.keeperName, runningSince, boundary, attempts: turns })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {
@@ -117,10 +125,10 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
       for (const line of payload.newest) {
         const outcome = passageOutcome(line)
         if (!outcome.ok) return outcome
-        const turn = decodeTurn(line)
-        if (!turn.ok) return turn
+        const history = decodeHistory(line)
+        if (!history.ok) return history
         newest.push({
-          event: { ref: line.eventRef, turn: turn.value },
+          event: { ref: line.eventRef, verificationId: line.verificationId ?? null, history: history.value },
           at: line.at,
           subjectKey: line.subjectKey,
           channelId: line.channelId ?? null,

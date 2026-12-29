@@ -25,6 +25,7 @@ const patchbayCablePassagesQuery = graphql`
         newest {
           at
           subjectKey
+          verificationId
           channelId
           keeperName
           outcome
@@ -32,12 +33,17 @@ const patchbayCablePassagesQuery = graphql`
           refusalDetail
           inQueue
           eventRef
-          turnOpenedAt
-          turnClosedAt
-          turnCallsUntil
-          turnRef
-          turnOutcome
-          turnLogUnreadable
+          turnHistory {
+            runningSince
+            boundary
+            attempts {
+              turnRef
+              openedAt
+              closedAt
+              callsUntil
+              outcome
+            }
+          }
         }
         waiting {
           rowCount

@@ -20,12 +20,8 @@ function linesWith(line: Partial<WireLine>): Payload {
       refusalDetail: null,
       inQueue: null,
       eventRef: 'event-1',
-      turnOpenedAt: null,
-      turnClosedAt: null,
-      turnCallsUntil: null,
-      turnRef: null,
-      turnOutcome: null,
-      turnLogUnreadable: false,
+      verificationId: null,
+      turnHistory: null,
       ...line,
     }],
     waiting: null,
@@ -43,23 +39,33 @@ describe('decodeCablePassages', () => {
   it('keeps the event identity separate from the subject and refuses an empty reference', () => {
     const decoded = decodeCablePassages(linesWith({ subjectKey: 'same-task', eventRef: 'event-b' }))
     if (!decoded.ok || decoded.value.kind !== 'lines') throw new Error('Expected a delivery record')
-    expect(decoded.value.newest[0]?.event).toEqual({ ref: 'event-b', turn: { kind: 'unobserved' } })
+    expect(decoded.value.newest[0]?.event).toEqual({ ref: 'event-b', verificationId: null, history: null })
     expect(decodeCablePassages(linesWith({ eventRef: ' ' })).ok).toBe(false)
   })
 
-  it('keeps an unreadable log, a running turn and a failed turn distinct from delivery', () => {
-    const take = (fields: Partial<WireLine>) => {
-      const result = decodeCablePassages(linesWith({ keeperName: 'alpha', ...fields }))
-      if (!result.ok || result.value.kind !== 'lines') throw new Error('expected cable records')
-      return result.value.newest[0]?.event?.turn
-    }
-    expect(take({ inQueue: false })).toEqual({ kind: 'unobserved' })
-    expect(take({ turnLogUnreadable: true })).toEqual({ kind: 'unreadable' })
-    expect(take({ inQueue: true, turnOpenedAt: 10 })).toEqual({ kind: 'running', at: 10 })
-    expect(take({ turnOpenedAt: 10, turnClosedAt: 11, turnCallsUntil: 12, turnOutcome: 'ERRORED', turnRef: 't' }))
-      .toMatchObject({ kind: 'finished', outcome: 'ERRORED', ref: 't' })
-    expect(decodeCablePassages(linesWith({ turnOutcome: 'COMPLETED' })).ok).toBe(false)
-    expect(decodeCablePassages(linesWith({ keeperName: 'alpha', turnRef: 't', turnOpenedAt: 10 })).ok).toBe(false)
+  it('keeps earlier failures when the exact submission is running again', () => {
+    const turnHistory = {
+      boundary: 'READ_ERROR',
+      runningSince: 30,
+      attempts: [
+        { turnRef: 't1', openedAt: 10, closedAt: 11, callsUntil: 12, outcome: 'ERRORED' },
+        { turnRef: 't2', openedAt: 20, closedAt: 19, callsUntil: 21, outcome: 'CANCELLED' },
+      ],
+    } as const
+    const line = { keeperName: 'alpha', verificationId: 'vrf-one', inQueue: true, turnHistory }
+    const result = decodeCablePassages(linesWith(line))
+    if (!result.ok || result.value.kind !== 'lines') throw new Error('expected cable records')
+    const event = result.value.newest[0]?.event
+    expect(event?.verificationId).toBe('vrf-one')
+    expect(event?.history).toMatchObject({
+      keeper: 'alpha', runningSince: 30, boundary: 'READ_ERROR',
+      attempts: [{ ref: 't1', outcome: 'ERRORED' }, { ref: 't2', outcome: 'CANCELLED' }],
+    })
+    expect(decodeCablePassages(linesWith({ ...line, inQueue: false })).ok).toBe(false)
+    expect(decodeCablePassages(linesWith({ ...line, outcome: 'ALREADY_HELD' })).ok).toBe(false)
+    expect(decodeCablePassages(linesWith({ ...line, keeperName: null })).ok).toBe(false)
+    const invalid = { ...turnHistory.attempts[0], callsUntil: 11 }
+    expect(decodeCablePassages(linesWith({ ...line, turnHistory: { ...turnHistory, attempts: [invalid] } })).ok).toBe(false)
   })
   it('refuses a line not delivered that names no reason or an unknown one, and an unknown outcome', () => {
     expect(decodeCablePassages(linesWith({ outcome: 'UNDELIVERED', undelivered: 'GATE_SHUT' })).ok).toBe(true)

@@ -2858,13 +2858,14 @@ type KeeperEffectiveMetaError {
 
 type KeeperEfficiencyFleet {
   turnsTotal: Int!
-  callsPerTurn: Float
-  toolSPerTurn: Float
-  outputTokensPerTurn: Float
-  inputTokensPerTurn: Float
-  costUsdPerTurn: Float
+  callsPerTurn: Float!
+  toolSPerTurn: Float!
+  outputTokensPerTurn: Float!
+  inputTokensPerTurn: Float!
+  costUsdPerTurn: Float!
   costComplete: Boolean!
   cacheHitPct: Float
+  rates: KeeperEfficiencyRates!
 }
 
 type KeeperEfficiencyMonth {
@@ -2879,6 +2880,14 @@ type KeeperEfficiencyMonth {
   costFieldsComplete: Boolean!
   fleet: KeeperEfficiencyFleet!
   keepers: [KeeperEfficiencyRow!]!
+}
+
+type KeeperEfficiencyRates {
+  callsPerTurn: Float
+  toolSPerTurn: Float
+  outputTokensPerTurn: Float
+  inputTokensPerTurn: Float
+  costUsdPerTurn: Float
 }
 
 type KeeperEfficiencyRow {

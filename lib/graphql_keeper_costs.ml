@@ -123,43 +123,46 @@ let keeper_efficiency_row_typ =
       ]
 
 let keeper_efficiency_fleet_typ =
+  let rates : (string * (Keeper_efficiency.fleet -> float option)) list =
+    [ "callsPerTurn", (fun f -> f.calls_per_turn)
+    ; "toolSPerTurn", (fun f -> f.tool_s_per_turn)
+    ; "outputTokensPerTurn", (fun f -> f.output_tokens_per_turn)
+    ; "inputTokensPerTurn", (fun f -> f.input_tokens_per_turn)
+    ; "costUsdPerTurn", (fun f -> f.cost_usd_per_turn)
+    ]
+  in
+  let rates_typ =
+    Schema.obj "KeeperEfficiencyRates"
+      ~fields:(List.map (fun (name, read) ->
+        Schema.field name ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ f -> read f)) rates)
+  in
+  (* Published direct fields require a number. They must report a field
+     error if the evidence is incomplete. Selecting rates lets clients
+     retain all the other available measurements in the same response. *)
+  let required (name, read) =
+    Schema.io_field name ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+      ~resolve:(fun _ f ->
+        read f |> Option.to_result ~none:(Gql_field_error.failed (name ^ " unavailable")))
+  in
   Schema.obj "KeeperEfficiencyFleet"
     ~fields:
-      [ Schema.field "turnsTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.turns_total)
-      ; Schema.field "callsPerTurn"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.calls_per_turn)
-      ; Schema.field "toolSPerTurn"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.tool_s_per_turn)
-      ; Schema.field "outputTokensPerTurn"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
-            f.output_tokens_per_turn)
-      ; Schema.field "inputTokensPerTurn"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
-            f.input_tokens_per_turn)
-      ; Schema.field "costUsdPerTurn"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_usd_per_turn)
-      ; Schema.field "costComplete"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_complete)
-      ; Schema.field "cacheHitPct"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cache_hit_pct)
-      ]
+      (Schema.field "turnsTotal"
+         ~typ:(Schema.non_null Schema.int)
+         ~args:Arg.[]
+         ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.turns_total)
+       :: List.map required rates
+       @ [ Schema.field "costComplete"
+             ~typ:(Schema.non_null Schema.bool)
+             ~args:Arg.[]
+             ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_complete)
+         ; Schema.field "cacheHitPct"
+             ~typ:Schema.float
+             ~args:Arg.[]
+             ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cache_hit_pct)
+         ; Schema.field "rates" ~typ:(Schema.non_null rates_typ)
+             ~args:Arg.[] ~resolve:(fun _ f -> f)
+         ])
 
 let keeper_efficiency_month_typ =
   Schema.obj "KeeperEfficiencyMonth"

@@ -177,7 +177,7 @@ let test_keeper_costs_filters_by_reads_keeper () =
 let test_keeper_efficiency_filters_by_reads_keeper () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  let ts = Unix.gettimeofday () -. 30.0 in
+  let ts = Unix.gettimeofday () in
   let tm = Unix.gmtime ts in
   let timestamp =
     Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
@@ -223,7 +223,8 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       (`Assoc ["keeper", `String "beta"; "record_kind", `String "unrecognized"]));
   let query =
     "{ keeperEfficiency { daysCovered toolRowsRejected costRowsDecoded costRowsRejected costRowsUnattributed \
-     costFieldsComplete fleet { turnsTotal costUsdPerTurn costComplete callsPerTurn toolSPerTurn } \
+     costFieldsComplete fleet { turnsTotal costComplete rates { costUsdPerTurn callsPerTurn \
+     toolSPerTurn inputTokensPerTurn outputTokensPerTurn } } \
      keepers { keeper turns costUsd failed unsettled malformed \
      toolTiming { rowsComplete measured missing invalid overflowed subtotalMs totalMs } } } }"
   in
@@ -238,7 +239,7 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   Alcotest.(check int) "full reader sees tool damage" 1
     (full |> member "toolRowsRejected" |> to_int);
   Alcotest.(check bool) "damaged tool rows prevent complete call rate" true
-    ((full |> member "fleet" |> member "callsPerTurn") = `Null);
+    ((full |> member "fleet" |> member "rates" |> member "callsPerTurn") = `Null);
   Alcotest.(check int) "full fleet turnsTotal" 3
     (full |> member "fleet" |> member "turnsTotal" |> to_int);
   List.iter
@@ -252,9 +253,9 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       Alcotest.(check (float 0.)) "reported zero subtotal" 0.
         (duration |> member "subtotalMs" |> to_float);
       Alcotest.(check bool) "incomplete time and per-turn time stay null" true
-        (member "totalMs" duration = `Null && (scoped |> member "fleet" |> member "toolSPerTurn") = `Null);
+        (member "totalMs" duration = `Null && (scoped |> member "fleet" |> member "rates" |> member "toolSPerTurn") = `Null);
       Alcotest.(check (float 0.)) "intact scoped calls per turn" 3.
-        (scoped |> member "fleet" |> member "callsPerTurn" |> to_float);
+        (scoped |> member "fleet" |> member "rates" |> member "callsPerTurn" |> to_float);
       Alcotest.(check int) (label ^ ": source count scoped") 1
         (scoped |> member "costRowsDecoded" |> to_int);
       Alcotest.(check int) (label ^ ": daysCovered") 1
@@ -265,7 +266,7 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       Alcotest.(check int) (label ^ ": fleet turnsTotal") 1
         (scoped |> member "fleet" |> member "turnsTotal" |> to_int);
       Alcotest.(check (float 1e-9)) (label ^ ": fleet costUsdPerTurn") 0.5
-        (scoped |> member "fleet" |> member "costUsdPerTurn" |> to_float))
+        (scoped |> member "fleet" |> member "rates" |> member "costUsdPerTurn" |> to_float))
     [ ("worker", worker); ("admin with narrow reads_keeper", admin) ];
   let none = run ~caller:worker ~reads_keeper:(Fun.const false) in
   Alcotest.(check int) "denied all: daysCovered is 0" 0
@@ -273,12 +274,25 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   Alcotest.(check int) "denied all: fleet turnsTotal is 0" 0
     (none |> member "fleet" |> member "turnsTotal" |> to_int);
   Alcotest.(check bool) "no rate for a zero denominator" true
-    ((none |> member "fleet" |> member "costUsdPerTurn") = `Null);
-  let strict = Masc_test_graphql.handle_query ~config ~caller:admin
-      ~reads_keeper:(String.equal "alpha")
-      ~query:"{ keeperEfficiency { keepers { toolMs } } }" () in
-  Alcotest.(check bool) "requesting a required duration fails explicitly" true
-    (Yojson.Safe.from_string strict.body |> member "errors" |> to_list <> []);
+    ((none |> member "fleet" |> member "rates" |> member "costUsdPerTurn") = `Null);
+  let strict query =
+    let response = Masc_test_graphql.handle_query ~config ~caller:admin
+        ~reads_keeper:(String.equal "alpha") ~query () in
+    Yojson.Safe.from_string response.body
+  in
+  List.iter
+    (fun query ->
+      Alcotest.(check bool) "a required measurement fails explicitly" true
+        (strict query |> member "errors" |> to_list <> []))
+    [ "{ keeperEfficiency { keepers { toolMs } } }"
+    ; "{ keeperEfficiency { fleet { toolSPerTurn } } }"
+    ];
+  let intact = strict
+      "{ keeperEfficiency { fleet { callsPerTurn costUsdPerTurn inputTokensPerTurn outputTokensPerTurn } } }" in
+  let observed = intact |> member "data" |> member "keeperEfficiency" |> member "fleet" in
+  Alcotest.(check (list (float 1e-9))) "intact required rates" [3.; 0.5; 100.; 50.]
+    (List.map (fun key -> member key observed |> to_float)
+       ["callsPerTurn"; "costUsdPerTurn"; "inputTokensPerTurn"; "outputTokensPerTurn"]);
   Alcotest.(check int) "denied all: keepers empty" 0
     (none |> member "keepers" |> to_list |> List.length)
 

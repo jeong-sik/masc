@@ -264,7 +264,8 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   ]
   log.observedRev = host.revision = 13
   click('다시 읽기')
-  const search = await view.findByRole('searchbox', { name: '변경 목록 검색' })
+  await view.findByRole('button', { name: /· 월드 메모리 · 13건/ })
+  const search = view.getByRole('searchbox', { name: '변경 목록 검색' })
   const find = (value: string) => fireEvent.change(search, { target: { value } })
   expect(view.queryByRole('button', { name: /정비반/ })).toBeNull()
   find('R1')
@@ -286,6 +287,16 @@ it('finds a change beyond the first page and crosses claim ids only for a record
     kind: 'memory', text: expect.stringMatching(/동쪽 문 개방.*부두 폐쇄/),
   }])
   expect(JSON.stringify(host.requests)).not.toMatch(/검색어|다른 항구/)
+  find('r3')
+  click(/부두 폐쇄.*r3/)
+  log.changes = log.changes.filter(row => row.seq === 3 || row.seq === 5)
+  click('다시 읽기')
+  await view.findByText(/이 기간의 기록에서는 후속 기억을 확인할 수 없습니다/)
+  expect(view.queryByRole('button', { name: /후속 기억/ })).toBeNull()
+  search.focus()
+  find('')
+  expect(document.activeElement).toBe(search)
+  expect(within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')).toHaveLength(2)
   expect(log.faults).toEqual([])
 })
 

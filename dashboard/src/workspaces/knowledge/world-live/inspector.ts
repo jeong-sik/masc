@@ -43,6 +43,7 @@ function Replacements({ scene, row, select }: Reading) {
   // Only a replacement explicitly identified by this reader's log can carry
   // the visitor across claim ids. Never join on text, author, or proximity.
   const links = scene.memory.records.filter(item => item.replaces === claim.factId)
+  if (!links.length) return html`<small>이 기간의 기록에서는 후속 기억을 확인할 수 없습니다.</small>`
   return links.map(link => html`<button type="button" className="btn-ghost btn-sm" key=${link.key}
     onClick=${() => select(choose(link))}>후속 기억 · ${link.title}</button>`)
 }
@@ -84,16 +85,17 @@ function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
     return rows.filter(row => matchesSearchQuery(term,
       [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
   }, [rows, term])
-  if (rows.length === 0) return null
+  // A short result or an incoming read must not unmount a focused search.
+  if (!history && rows.length === 0) return null
   return html`<div>
-    ${history && (rows.length > PAGE || filter) && html`<div className="wl-flex">
+    ${history && html`<div className="wl-flex">
       <input type="search" aria-label="변경 목록 검색" data-shortcut-search="true"
         placeholder="내용, Keeper, 기록 번호로 찾기" value=${filter}
         onChange=${(event: ChangeEvent<HTMLInputElement>) => {
           setFilter(event.currentTarget.value)
           setCount(PAGE)
         }} />
-      <small role="status">${term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>
+      ${rows.length > 0 && html`<small role="status">${term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
     </div>`}
     ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
       ${found.slice(0, count).map(row => html`<li key=${row.key}>

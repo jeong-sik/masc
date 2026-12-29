@@ -4,8 +4,11 @@
 
 ### Upgrade notes
 
+- Resolve pending approvals before upgrading. Tool descriptions changed since 0.93.1, so Keepers using Codex or an ACP client (Kimi Code, Mistral Vibe, Grok Build, Antigravity, or Muse Code) cannot resume a pending approval in the original client conversation after the upgrade. Claude Code is unaffected by this tool-description change.
+- Back up the workspace before upgrading. If you roll back to 0.93.1, Slack messages received on 0.94.0 that carry the new `slack_secondary_content` field will be missing from the Keeper's chat history because 0.93.1 skips those rows.
+
 - On a supported Apple Silicon Mac with Lima 2, the installer now defaults to `--workspace-pool auto`. It can start a Linux worker VM that stays running (2 CPUs, 3 GiB of RAM, 16 GiB virtual disk). After a successful guest check and configuration save, new Keepers created without sandbox options get offline Firecracker guests on demand. An operator-configured pool and a saved opt-out are respected. Use an explicit sandbox for a Keeper that needs internet access, or install with `--workspace-pool off` to skip automatic provisioning and assignment. (#64519, #64528)
-- An Apple container Keeper may wait for your work-volume choice before its sandbox starts. Keep the original volume if you may roll back to 0.93.0. See the [0.93 to 0.94 upgrade guide (Korean)](https://github.com/jeong-sik/masc/blob/v0.94.0/docs/guides/upgrade-0.93-to-0.94.ko.md) for volume choices and rollback details. (#63116)
+- An Apple container Keeper may wait for your work-volume choice before its sandbox starts. Keep the original volume if you may roll back to 0.93.x. See the [0.93 to 0.94 upgrade guide (Korean)](https://github.com/jeong-sik/masc/blob/v0.94.0/docs/guides/upgrade-0.93-to-0.94.ko.md) for volume choices and rollback details. (#63116)
 
 ### Added
 

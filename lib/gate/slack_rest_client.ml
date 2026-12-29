@@ -235,8 +235,8 @@ let call ?on_post ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse requ
 
 (* Read responses can carry private data. [call] already checks before each
    request, including a retry. Withhold a result if access changed in flight. *)
-let call_read ?authorize ?clock ~timeout_sec ~parse request =
-  let result = call ?authorize ?clock ~timeout_sec ~parse request in
+let call_read ?authorize ?wait ?clock ~timeout_sec ~parse request =
+  let result = call ?authorize ?wait ?clock ~timeout_sec ~parse request in
   match authorize with
   | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
   | Some _ | None -> result
@@ -642,10 +642,10 @@ let files_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   let (url, headers, body) = build_files_info_request ~token ~file_id in
   call ?authorize ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
 
-let users_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
+let users_info ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =
   let (url, headers, body) = build_users_info_request ~token ~user_id in
-  call_read ?authorize ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
+  call_read ?authorize ?wait ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
 
 type bots_info_ok = { app_id : string }
 

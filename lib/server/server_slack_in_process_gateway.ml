@@ -29,7 +29,7 @@ let keeper_bot_identity ~clock ~bot_token ~on_scopes =
       Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
         Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ()))
     ~users_info:(fun ~user_id ->
-      Slack_rest_client.users_info ~clock ~token:bot_token ~user_id ())
+      Slack_rest_client.users_info ~wait:Return_at_once ~clock ~token:bot_token ~user_id ())
   |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
 (* ---------------------------------------------------------------- *)

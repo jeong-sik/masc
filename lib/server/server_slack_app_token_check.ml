@@ -34,7 +34,7 @@ let slack_api ~clock =
           ~bots_info:(fun ~bot_id ->
             once (Slack_rest_client.bots_info ~wait:Return_at_once ~clock ~token:bot_token ~bot_id ()))
           ~users_info:(fun ~user_id ->
-            Slack_rest_client.users_info ~clock ~token:bot_token ~user_id ()))
+            Slack_rest_client.users_info ~wait:Return_at_once ~clock ~token:bot_token ~user_id ()))
   ; ask_app = (fun ~app_token -> Slack_socket_client.fetch_wss_url ~clock ~app_token ())
   }
 ;;

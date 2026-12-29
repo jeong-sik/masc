@@ -670,9 +670,11 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
   unknown Keeper and `409` (`slack_app_already_assigned` with `keeper_name`)
   for a duplicate token or a known ID of another Keeper's app. The save
   checks [auth.test](https://docs.slack.dev/reference/methods/auth.test/),
-  [bots.info](https://docs.slack.dev/reference/methods/bots.info/) and
+  [bots.info](https://docs.slack.dev/reference/methods/bots.info/),
+  [users.info](https://docs.slack.dev/reference/methods/users.info/) for a
+  best-effort display name, and
   [apps.connections.open](https://docs.slack.dev/reference/methods/apps.connections.open/)
-  in that order. A refusal returns `400`. No answer, a rate limit or
+  in that order. A refusal during a required check returns `400`. No answer, a rate limit or
   unusable metadata returns `503`. These preflight errors leave the previous
   app in place. A successful save writes the private file atomically and
   reloads the gateway. Its first connection consumes the URL obtained at

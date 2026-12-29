@@ -454,13 +454,14 @@ val parse_files_info_response :
 
 val users_info :
   ?authorize:(unit -> bool) ->
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   user_id:string ->
   unit ->
   (user_info_ok, error) result
-(** [users.info] for one Slack user id. Bounded by [timeout_sec] (default
+(** [users.info] for one Slack user id. [wait] defaults to [Wait_once]. Bounded by [timeout_sec] (default
     {!default_http_timeout_sec}) when [~clock] is supplied. A missing
     [users:read] scope surfaces as [Slack_api]. *)
 

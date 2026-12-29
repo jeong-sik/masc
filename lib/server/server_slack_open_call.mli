@@ -1,7 +1,7 @@
-(** Calls on the way to opening a Slack app ([auth.test], [bots.info], [users.info]) that
-    are tried again while the failure may pass (RFC
-    a-keeper-has-its-own-slack-app §3.3). The caller runs this in the app's
-    own fiber, so a retry holds back only that app. *)
+(** App opening retries [auth.test] and [bots.info] while the failure may
+    pass (RFC a-keeper-has-its-own-slack-app §3.3). The caller runs this in
+    the app's own fiber, so a retry holds back only that app. [users.info]
+    is a best-effort name lookup made at most once. *)
 
 val until_settled :
   what:string ->

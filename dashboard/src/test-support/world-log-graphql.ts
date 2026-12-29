@@ -4,7 +4,7 @@ import { buildSchema, graphqlSync } from 'graphql'
 import type { WorldMemoryChronologyModel_diff$data } from '../__generated__/WorldMemoryChronologyModel_diff.graphql'
 import { SECONDS_PER_DAY } from '../lib/format-time'
 import { graphqlText, parseGraphqlRequest } from './graphql-request'
-import { exampleObserverLimits } from './world-memory-graphql'
+import { exampleObserverLimits, type WorldMemorySaid } from './world-memory-graphql'
 
 const schema = buildSchema(readFileSync(resolve(import.meta.dirname, '../../../schema.graphql'), 'utf8'))
 
@@ -69,6 +69,7 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
     observedRev: Math.max(0, ...changes.map(({ seq }) => seq)),
     storeState: 'AVAILABLE' as 'AVAILABLE' | 'MISSING',
     observerLimits: exampleObserverLimits,
+    myReviews: null as WorldMemorySaid['myReviews'],
     /** The nullable GraphQL field is projected after selecting events by log time or revision. */
     recordedAt: (change: LoggedChange): number | null => change.recordedAt,
     /** A malformed answer can contain a different change or an extra row. */
@@ -107,6 +108,7 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
         observedRev: log.observedRev,
         storeState: log.storeState,
         observerLimits: log.observerLimits,
+        myReviews: log.myReviews,
         range: {
           endTotal: log.endTotal, fromRev, toRev: toRev ?? log.observedRev,
           fromUnix: start, toUnix: start === null ? null : end,

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<43298d9dd34f5fce80e316fc4f41ec18>>
- * @relayHash 28a5fdae195347f7dddebc9820dc8da2
+ * @generated SignedSource<<914d737dec1d5ddc324a88aba321fca8>>
+ * @relayHash 736227bacaf506f74d20318ba1fd8c82
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 17873ef2d6b96a6ef35a499fe94ddb885f30c7c543f38429dd6af5770d6e1ffb
+// @relayRequestID 07c7f780bffd00f1ee315ecb84bf9923d576237557f6c6c5b02579aeb76c73e2
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type MemoryDiffWindow = "WINDOW_24H" | "WINDOW_30D" | "WINDOW_7D" | "%future added value";
+export type WorldMemoryReviewDecision = "CHECKED" | "LATER" | "UNREVIEWED" | "%future added value";
 export type WorldMemoryState = "AVAILABLE" | "MISSING" | "%future added value";
 export type WorldReaderQuery$variables = {
   seq?: number | null | undefined;
@@ -23,6 +24,13 @@ export type WorldReaderQuery$data = {
     readonly __typename: string;
     readonly detail?: string;
     readonly diff: {
+      readonly myReviews: ReadonlyArray<{
+        readonly changeId: string | null | undefined;
+        readonly decision: WorldMemoryReviewDecision;
+        readonly generation: number;
+        readonly seq: number;
+        readonly version: string;
+      }> | null | undefined;
       readonly observerLimits: {
         readonly excerptChars: number;
         readonly questionChars: number;
@@ -108,24 +116,71 @@ v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "observedRev",
+  "name": "seq",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
-  "kind": "ScalarField",
-  "name": "missingEvidence",
+  "concreteType": "WorldMemoryReview",
+  "kind": "LinkedField",
+  "name": "myReviews",
+  "plural": true,
+  "selections": [
+    (v6/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "version",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "decision",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "generation",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "changeId",
+      "storageKey": null
+    }
+  ],
   "storageKey": null
 },
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "retainedFromSeq",
+  "name": "observedRev",
   "storageKey": null
 },
 v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "missingEvidence",
+  "storageKey": null
+},
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "retainedFromSeq",
+  "storageKey": null
+},
+v11 = {
   "alias": null,
   "args": null,
   "concreteType": "MemoryDiffRange",
@@ -150,42 +205,35 @@ v9 = {
   ],
   "storageKey": null
 },
-v10 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "seq",
-  "storageKey": null
-},
-v11 = {
+v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "recordedAt",
   "storageKey": null
 },
-v12 = {
+v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "kind",
   "storageKey": null
 },
-v13 = {
+v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "claimId",
   "storageKey": null
 },
-v14 = {
+v15 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "revision",
   "storageKey": null
 },
-v15 = {
+v16 = {
   "alias": null,
   "args": null,
   "concreteType": "WorldMemoryDiffCurrentRef",
@@ -193,8 +241,8 @@ v15 = {
   "name": "currentRef",
   "plural": false,
   "selections": [
-    (v13/*:: as any*/),
     (v14/*:: as any*/),
+    (v15/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -205,7 +253,7 @@ v15 = {
   ],
   "storageKey": null
 },
-v16 = {
+v17 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -217,11 +265,11 @@ v16 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v10/*:: as any*/),
-        (v11/*:: as any*/),
+        (v6/*:: as any*/),
         (v12/*:: as any*/),
         (v13/*:: as any*/),
         (v14/*:: as any*/),
+        (v15/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -250,7 +298,7 @@ v16 = {
           "name": "previousClaim",
           "storageKey": null
         },
-        (v15/*:: as any*/)
+        (v16/*:: as any*/)
       ],
       "type": "WorldMemoryDiffClaimChange",
       "abstractKey": null
@@ -258,8 +306,8 @@ v16 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v10/*:: as any*/),
-        (v11/*:: as any*/),
+        (v6/*:: as any*/),
+        (v12/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -267,7 +315,7 @@ v16 = {
           "name": "fromFactId",
           "storageKey": null
         },
-        (v15/*:: as any*/),
+        (v16/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -329,7 +377,7 @@ v16 = {
               "name": "toClaim",
               "storageKey": null
             },
-            (v12/*:: as any*/),
+            (v13/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -347,8 +395,8 @@ v16 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v10/*:: as any*/),
-        (v11/*:: as any*/),
+        (v6/*:: as any*/),
+        (v12/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -363,7 +411,7 @@ v16 = {
   ],
   "storageKey": null
 },
-v17 = {
+v18 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -402,15 +450,16 @@ return {
               "selections": [
                 (v4/*:: as any*/),
                 (v5/*:: as any*/),
+                (v7/*:: as any*/),
                 {
                   "kind": "InlineDataFragmentSpread",
                   "name": "WorldMemoryChronologyModel_diff",
                   "selections": [
-                    (v6/*:: as any*/),
-                    (v7/*:: as any*/),
                     (v8/*:: as any*/),
                     (v9/*:: as any*/),
-                    (v16/*:: as any*/)
+                    (v10/*:: as any*/),
+                    (v11/*:: as any*/),
+                    (v17/*:: as any*/)
                   ],
                   "args": null,
                   "argumentDefinitions": []
@@ -422,7 +471,7 @@ return {
             "kind": "AliasedInlineFragmentSpread",
             "name": "diff"
           },
-          (v17/*:: as any*/)
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -453,32 +502,33 @@ return {
             "selections": [
               (v4/*:: as any*/),
               (v5/*:: as any*/),
-              (v6/*:: as any*/),
               (v7/*:: as any*/),
               (v8/*:: as any*/),
               (v9/*:: as any*/),
-              (v16/*:: as any*/)
+              (v10/*:: as any*/),
+              (v11/*:: as any*/),
+              (v17/*:: as any*/)
             ],
             "type": "WorldMemoryDiff",
             "abstractKey": null
           },
-          (v17/*:: as any*/)
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "28a5fdae195347f7dddebc9820dc8da2",
-    "id": "17873ef2d6b96a6ef35a499fe94ddb885f30c7c543f38429dd6af5770d6e1ffb",
+    "cacheID": "736227bacaf506f74d20318ba1fd8c82",
+    "id": "07c7f780bffd00f1ee315ecb84bf9923d576237557f6c6c5b02579aeb76c73e2",
     "metadata": {},
     "name": "WorldReaderQuery",
     "operationKind": "query",
-    "text": "query WorldReaderQuery(\n  $window: MemoryDiffWindow\n  $seq: Int\n) {\n  worldMemoryDiff(window: $window, fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on WorldMemoryDiff {\n      storeState\n      observerLimits {\n        questionChars\n        excerptChars\n      }\n      ...WorldMemoryChronologyModel_diff\n    }\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n      currentRef {\n        claimId\n        revision\n        category\n      }\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      currentRef {\n        claimId\n        revision\n        category\n      }\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n      endpoints {\n        toFactId\n        fromClaim\n        toClaim\n        kind\n        reason\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n"
+    "text": "query WorldReaderQuery(\n  $window: MemoryDiffWindow\n  $seq: Int\n) {\n  worldMemoryDiff(window: $window, fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on WorldMemoryDiff {\n      storeState\n      observerLimits {\n        questionChars\n        excerptChars\n      }\n      myReviews {\n        seq\n        version\n        decision\n        generation\n        changeId\n      }\n      ...WorldMemoryChronologyModel_diff\n    }\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n      currentRef {\n        claimId\n        revision\n        category\n      }\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      currentRef {\n        claimId\n        revision\n        category\n      }\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n      endpoints {\n        toFactId\n        fromClaim\n        toClaim\n        kind\n        reason\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5689c6a50de1a90d56401da3acf92336";
+(node as any).hash = "81e70d7a0d935f5ec47c0251764b437c";
 
 export default node;

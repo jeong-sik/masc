@@ -61,6 +61,8 @@ export type RecordView = {
   readonly detail?: string | null
   readonly at: number | null
   readonly href: string
+  /** Sequence only. Personal review data never becomes question material. */
+  readonly reviewSeq?: number
   /** The entry that wrote this current version, independent of the period. */
   readonly changeHref?: string
   /** A precise revision for an answer, or its current neighbour on the graph. */
@@ -228,7 +230,7 @@ function change(event: WorldMemoryLogEntry): RecordView {
   const { factId, revision, seq, relation, currentClaimId, currentRevision } = event
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
-    key: `memory:${seq}`, place: 'memory', address: { seq },
+    key: `memory:${seq}`, place: 'memory', address: { seq }, reviewSeq: seq,
     state: relation?.kind ?? event.kind, publicRef: `r${seq}`, actor: event.authorKeeper,
     version: JSON.stringify([factId, revision, event.timestampSec, event.authorKeeper, currentClaimId,
       event.claimLabel, event.previousClaimText, event.summary, relation]),

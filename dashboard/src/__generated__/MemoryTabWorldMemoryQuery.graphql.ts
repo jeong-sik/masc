@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<0729d9e8b78dc6b8a6789e8c27e3822c>>
- * @relayHash 40b2cf929a626a2e91afab8bad0f05c8
+ * @generated SignedSource<<6d8b9ff0f6796ee5a861a5e37e095a27>>
+ * @relayHash 9d40939ad7fa9052b98c5d4127e7ff39
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 49e03cb4bb52e11e2c8ed018f723add98e9c5970e01f552323c872aab9f1f516
+// @relayRequestID 7103922b8350e82459c0c931840d62a14f49cd51956013548241a5f445929f99
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WorldMemoryAct = "ADOPT" | "RESTART_READING" | "RESUME" | "SKIP_ITEM" | "SKIP_LINE" | "%future added value";
 export type WorldMemoryEdgeKind = "CONTRADICTS" | "REFINES" | "SUPERSEDES" | "%future added value";
+export type WorldMemoryReviewDecision = "CHECKED" | "LATER" | "UNREVIEWED" | "%future added value";
 export type WorldMemorySnapshotKind = "ABSENT" | "NOT_A_SNAPSHOT_FILE" | "NOT_READ" | "PRESENT" | "%future added value";
 export type WorldMemoryStage = "CANONICAL" | "CONSOLIDATED" | "MOLTED" | "SUPERSEDED" | "WORKING" | "%future added value";
 export type WorldMemoryState = "AVAILABLE" | "MISSING" | "%future added value";
@@ -57,6 +58,13 @@ export type MemoryTabWorldMemoryQuery$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     } | null | undefined;
+    readonly myReviews?: ReadonlyArray<{
+      readonly changeId: string | null | undefined;
+      readonly decision: WorldMemoryReviewDecision;
+      readonly generation: number;
+      readonly seq: number;
+      readonly version: string;
+    }> | null | undefined;
     readonly observerLimits: {
       readonly excerptChars: number;
       readonly questionChars: number;
@@ -140,6 +148,59 @@ v3 = [
           }
         ],
         "storageKey": null
+      },
+      {
+        "condition": "includeWriters",
+        "kind": "Condition",
+        "passingValue": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "WorldMemoryReview",
+            "kind": "LinkedField",
+            "name": "myReviews",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "seq",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "version",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "decision",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "generation",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "changeId",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ]
       },
       {
         "alias": null,
@@ -453,16 +514,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "40b2cf929a626a2e91afab8bad0f05c8",
-    "id": "49e03cb4bb52e11e2c8ed018f723add98e9c5970e01f552323c872aab9f1f516",
+    "cacheID": "9d40939ad7fa9052b98c5d4127e7ff39",
+    "id": "7103922b8350e82459c0c931840d62a14f49cd51956013548241a5f445929f99",
     "metadata": {},
     "name": "MemoryTabWorldMemoryQuery",
     "operationKind": "query",
-    "text": "query MemoryTabWorldMemoryQuery(\n  $includeWriters: Boolean!\n) {\n  worldMemory {\n    state\n    observerLimits {\n      questionChars\n      excerptChars\n    }\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      updatedSeq\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers @include(if: $includeWriters) {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
+    "text": "query MemoryTabWorldMemoryQuery(\n  $includeWriters: Boolean!\n) {\n  worldMemory {\n    state\n    observerLimits {\n      questionChars\n      excerptChars\n    }\n    myReviews @skip(if: $includeWriters) {\n      seq\n      version\n      decision\n      generation\n      changeId\n    }\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      updatedSeq\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers @include(if: $includeWriters) {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "c008fda9b82fd9f35f4ba845abcdb39a";
+(node as any).hash = "af82bf0ab10b9c056e3706ef4f474be5";
 
 export default node;

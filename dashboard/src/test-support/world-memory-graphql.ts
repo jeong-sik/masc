@@ -25,6 +25,7 @@ export function worldMemoryGraphqlBody({ claims = [], edges = [], ...said }: Wor
     observerLimits: exampleObserverLimits,
     digest: null,
     writers: null,
+    myReviews: null,
     log: null,
     ...said,
     claims: claims.map((claim) => ({

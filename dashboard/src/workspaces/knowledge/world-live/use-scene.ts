@@ -26,6 +26,7 @@ export interface LiveWorldProps {
   readonly limits: MemoryTabWorldMemoryQuery$data['worldMemory']['observerLimits'] | null
   readonly memory: WorldMemoryHistory | 'loading' | 'unavailable' | 'stale'
   readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'
+  readonly reviews: Exclude<MemoryTabWorldMemoryQuery$data['worldMemory']['myReviews'], undefined>
   readonly onRefresh: () => void
 }
 

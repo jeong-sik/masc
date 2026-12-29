@@ -6,6 +6,7 @@ import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { useReadingResults, type ReadingResults } from './reading-results'
+import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
@@ -87,6 +88,7 @@ export function Selected({ scene, row, select, reader = false, exact = false }: 
     ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
+    ${row.place === 'memory' && html`<${ReviewControls} row=${row} />`}
     ${reader && row.state === 'current' && row.detail
       ? html`<details><summary>기억 분류</summary><p>${row.detail}</p></details>`
       : row.detail && html`<p>${row.detail}</p>`}
@@ -198,7 +200,8 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
 }) {
   const { records: rows, state } = district
   const { found, filter, term, count, setCount, filterBy, pick } = results
-  const scroll = useReadingPosition(term, state === 'ready' || !!district.reportRead, { rows: found, count, show: setCount })
+  const narrowed = results.reviewFilter !== 'ALL'
+  const scroll = useReadingPosition(JSON.stringify([term, results.reviewFilter]), state === 'ready' || !!district.reportRead, { rows: found, count, show: setCount })
   const busy = state === 'stale' || state === 'loading'
   if (!memory && (rows.length === 0 || (rows.length === 1 && focus))) return null
   return html`<div className="wl-index">
@@ -217,6 +220,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
             filterBy('')
           }
         }} />
+      <${ReviewChoice} results=${results} />
       <div className="wl-result-count" role="status">
         ${results.additions > 0
           ? html`<button type="button" className="btn-ghost btn-sm" onClick=${() => {
@@ -224,9 +228,10 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
             scroll.onScroll()
             results.reveal()
           }}>
-            ${term ? '새 결과' : history ? '새 변경' : '새 기억'} ${results.additions}건 보기</button>`
+            ${term || narrowed ? '새 결과' : history ? '새 변경' : '새 기억'} ${results.additions}건 보기</button>`
           : html`<small>${state !== 'ready' ? report(district, 'memory')
-            : term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
+            : narrowed && !results.reviews?.available ? '내 표시 확인 불가'
+              : term ? `검색 결과 ${found.length}건` : narrowed ? `결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
       </div>
     </div>`}
     <div className="wl-results" ...${scroll} aria-busy=${busy}>
@@ -235,7 +240,14 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
       ${state === 'unavailable' && recovery}
       ${memory && state === 'ready' && !found.length && (results.additions
         ? html`<p className="wl-empty">위 버튼을 눌러 새로 도착한 기록을 확인하세요.</p>`
-        : term ? html`<div className="wl-empty">
+        : narrowed ? html`<div className="wl-empty">
+          <p>${!results.reviews?.available ? '내 표시를 읽지 못했습니다. 다시 읽어 주세요.'
+            : results.unknownMarks ? '표시를 확인할 수 없는 기록은 전체에서 볼 수 있습니다.' : '이 조건에 맞는 표시가 없습니다.'}</p>
+          <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+            results.filterReviews('ALL')
+            searchRef.current?.focus()
+          }}>내 표시 전체 보기</button>
+        </div>` : term ? html`<div className="wl-empty">
         <p>검색 조건에 맞는 기록이 없습니다.</p>
         <button type="button" className="btn-ghost btn-sm" onClick=${() => {
           filterBy('')
@@ -246,7 +258,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
         ${found.slice(0, count).map(row => html`<li key=${row.key}>
           <button type="button" aria-pressed=${focus === row} aria-disabled=${!!district.reportRead}
             onClick=${() => { if (!district.reportRead) pick(row) }}>
-            <span>${row.title}</span> <small>${row.line} ${timestamp(row)}
+            <span>${row.title}</span> <small>${memory && html`<${ReviewLabel} row=${row} results=${results} />`}${row.line} ${timestamp(row)}
               ${row.place === 'memory' && row.peers?.some(link => link.kind === 'contradicts')
                 && html`<b className="wl-contradiction">충돌</b>`}</small>
           </button>
@@ -254,6 +266,8 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
       </ol>`}
       ${count < found.length && html`<button type="button" className="btn-ghost btn-sm"
         onClick=${results.more}>기록 더 보기</button>`}
+      ${found.length > 0 && results.unknownMarks > 0 && html`<small>
+        표시를 대조할 수 없는 ${results.unknownMarks}건은 전체에서 볼 수 있습니다.</small>`}
     </div>
   </div>`
 }
@@ -304,11 +318,11 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
             기억 전체 선택</button>
         </div>`}
         <div className="wl-paper" ...${scroll}>
-          ${memory && focus && index < 0 && results.term && html`<div className="wl-outside wl-flex">
-            <small>검색 결과 밖의 선택${source?.publicRef && focus.publicRef
+          ${memory && focus && index < 0 && !results.outsideReview && (results.term || source) && html`<div className="wl-outside wl-flex">
+            <small>${results.term ? '검색 결과 밖의 선택' : '목록 밖의 연결된 기억'}${source?.publicRef && focus.publicRef
               ? ` · ${source.publicRef} → ${focus.publicRef}` : ''}</small>
             <button type="button" className="btn-ghost btn-sm" onClick=${results.back}>
-              ${source?.publicRef ? `${source.publicRef} ` : ''}검색 결과로 돌아가기</button>
+              ${source?.publicRef ? `${source.publicRef} ` : ''}${results.term ? '검색 결과로 돌아가기' : '목록으로 돌아가기'}</button>
           </div>`}
           ${pick.key && html`<div className="wl-flex">
             <small>${!history ? '선택한 기록' : pick.compareTo ? '두 변경 비교' : '기록 고정'}
@@ -319,6 +333,7 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
                 onClick=${() => later && select({ place, key: pick.key, compareTo: later.key })}>이후 변화 비교</button>`}
             <button type="button" className="btn-ghost btn-sm" onClick=${() => {
               if (history) results.filterBy('')
+              results.filterReviews('ALL')
               select({ place, key: null, follow: true })
             }}>
               ${history ? '최신 기록 따라가기' : '선택 해제'}

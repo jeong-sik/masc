@@ -76,6 +76,8 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = unde
     requests: [] as RequestBody[],
     compare: async () => new Response(null, { status: 404 }),
     comparisons: [] as unknown[],
+    review: async () => new Response(null, { status: 503 }),
+    writes: [] as unknown[],
   }
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -91,6 +93,9 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = unde
     const operation = graphqlOperation(input, init)
     host.operations.push(operation)
     switch (operation) {
+      case 'WorldReviewSaveMutation':
+        host.writes.push(graphqlVariables(input, init))
+        return host.review()
       case 'WorldProposalQuery':
         host.comparisons.push(graphqlVariables(input, init))
         return host.compare()
@@ -379,6 +384,159 @@ it('opens current memory alone, keeps the chosen sentence across sections and se
   ])
   expect(JSON.stringify(host.requests)).not.toMatch(/mist|분류 원문|점검은 정오/)
   expect(view.queryByRole('button', { name: /근거 .* 지도에서 보기/ })).toBeNull()
+})
+
+type PersonalMark = NonNullable<WorldMemorySaid['myReviews']>[number]
+const mark = (seq: number, decision: PersonalMark['decision'] = 'UNREVIEWED', generation = 0): PersonalMark => ({
+  seq, version: seq.toString(16).padStart(64, '0'), decision, generation,
+  changeId: generation ? generation.toString(16).padStart(64, 'a') : null,
+})
+const receipt = (review: PersonalMark) => Response.json({ data: { saveWorldMemoryReview: { outcome: 'SAVED', review } } })
+
+it('keeps the paper and draft in place, steps on demand and shares a confirmed mark with the exact change', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { view, host, log, click } = openWorld({ initial: {
+    claims: [
+      { claimId: 'wf-1', revision: 2, updatedSeq: 2, claim: '부두 개방' },
+      { claimId: 'wf-2', revision: 1, updatedSeq: 1, claim: '부두 점검' },
+    ],
+    myReviews: [mark(1), mark(2)],
+  } })
+  const title = await view.findByRole('heading', { name: '부두 개방' })
+  const choice = () => view.getByRole('combobox', { name: '내 표시로 거르기' })
+  const filter = (value: string) => fireEvent.change(choice(), { target: { value } })
+  const list = () => within(view.getByRole('list', { name: '기록 목록' }))
+  click('AI에 질문')
+  const draft = view.getByRole('textbox')
+  fireEvent.change(draft, { target: { value: '선박은요?' } })
+  fireEvent.change(view.getByRole('searchbox'), { target: { value: '부두' } })
+  filter('UNREVIEWED')
+  expect(host.writes).toEqual([])
+  let finish!: (response: Response) => void
+  host.review = () => new Promise(resolve => { finish = resolve })
+  const button = view.getByRole('button', { name: '나중에 보기' })
+  button.focus()
+  fireEvent.click(button)
+  await view.findByText('내 표시 저장 중…')
+  click('이 판 확인')
+  expect(button.getAttribute('aria-pressed')).toBe('false')
+  expect(list().getAllByRole('button')).toHaveLength(2)
+  await waitFor(() => expect(host.writes).toEqual([{
+    seq: 2, version: mark(2).version, decision: 'LATER', expectedChangeId: null, scope: 'CURRENT',
+  }]))
+  const later = mark(2, 'LATER', 1)
+  await act(async () => finish(receipt(later)))
+  await view.findByRole('button', { name: '나중에 보기', pressed: true })
+  expect(view.getByRole('heading', { name: '부두 개방' })).toBe(title)
+  expect(document.activeElement).toBe(button)
+  expect(list().getAllByRole('button')).toHaveLength(1)
+  expect(draft).toHaveProperty('value', '선박은요?')
+  click('다음 결과')
+  expect(view.getByRole('heading', { name: '부두 점검' })).toBeTruthy()
+  filter('LATER')
+  fireEvent.click(list().getByRole('button', { name: /부두 개방.*나중에 보기/ }))
+  expect(host.maps).toHaveLength(1)
+  expect(host.requests).toEqual([])
+  expect(host.comparisons).toEqual([])
+  // A slower history read still carries the first, unchecked generation.
+  log.myReviews = [mark(2)]
+  act(() => { navigate(worldMemoryEventHref(2).slice(1)) })
+  await view.findByRole('button', { name: '나중에 보기', pressed: true })
+  const checked = mark(2, 'CHECKED', 2)
+  host.review = async () => receipt(checked)
+  click('이 변경 확인')
+  await view.findByRole('button', { name: '이 변경 확인', pressed: true })
+  expect(host.writes[1]).toEqual({
+    seq: 2, version: later.version, decision: 'CHECKED', expectedChangeId: later.changeId, scope: 'HISTORY',
+  })
+  act(() => { navigate(ROUTE.knowledgeMemory) })
+  await view.findByRole('button', { name: '이 판 확인', pressed: true })
+  expect(choice()).toHaveProperty('value', 'LATER')
+  expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
+  click('내 표시 전체 보기')
+  expect(list().getByRole('button', { name: /부두 개방.*확인함/ })).toBeTruthy()
+  host.review = async () => receipt(mark(2, 'UNREVIEWED', 3))
+  click('이 판 확인')
+  await view.findByRole('button', { name: '이 판 확인', pressed: false })
+  expect(host.writes[2]).toEqual({
+    seq: 2, version: later.version, decision: 'UNREVIEWED', expectedChangeId: checked.changeId, scope: 'CURRENT',
+  })
+  expect(host.writes).toHaveLength(3)
+  expect(view.getByRole('textbox')).toHaveProperty('value', '선박은요?')
+  click('물어보기')
+  await waitFor(() => expect(host.requests).toHaveLength(1))
+  expect(JSON.stringify(host.requests)).not.toContain(later.version)
+  expect(JSON.stringify(host.requests)).not.toContain(checked.changeId)
+  expect(host.requests[0]?.question).toBe('선박은요?')
+  expect(log.faults).toEqual([])
+})
+
+it.each([
+  ['CONFLICT', /다른 창/], ['STALE', /판이나 권한/], ['UNAVAILABLE', /저장할 수/],
+  ['UNCERTAIN', /저장 여부/], ['wrong version', /저장 여부/], ['lost reply', /저장 여부/],
+] as const)('reconciles %s with a fresh authorized read and never repeats the mutation', async (outcome, notice) => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { view, host, click } = openWorld({ initial: {
+    claims: [{ claimId: 'wf-1', claim: '부두 개방' }], myReviews: [mark(1)],
+  } })
+  host.review = async () => outcome === 'wrong version' ? receipt({ ...mark(1, 'LATER', 1), version: mark(2).version })
+    : outcome === 'lost reply' ? new Response(null, { status: 503 })
+      : Response.json({ data: { saveWorldMemoryReview: { outcome, review: null } } })
+  fireEvent.click(await view.findByRole('button', { name: '나중에 보기' }))
+  await view.findByText(notice)
+  expect(view.getByRole('button', { name: '나중에 보기' }).getAttribute('aria-pressed')).toBe('false')
+  click('이 판 확인')
+  click('나중에 보기')
+  expect(host.writes).toHaveLength(1)
+  expect(host.maps).toHaveLength(1)
+  host.world = { ...host.world, myReviews: [mark(1, 'CHECKED', 1)] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: '이 판 확인', pressed: true })
+  expect(host.writes).toHaveLength(1)
+  expect(host.maps).toHaveLength(2)
+  expect(view.queryByText(notice)).toBeNull()
+  expect(host.requests).toEqual([])
+})
+
+it('does not carry marks across a revision, an unreadable list, ambiguous rows or a session change during save', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  const { view, host, click } = openWorld({ initial: {
+    claims: [{ claimId: 'wf-1', claim: '부두 공사' }], myReviews: [mark(1, 'CHECKED', 1)],
+  } })
+  await view.findByRole('button', { name: '이 판 확인', pressed: true })
+  expect(view.queryByRole('button', { name: 'AI에 질문' })).toBeNull()
+  host.world = { claims: [{ claimId: 'wf-1', claim: '부두 개방', revision: 2, updatedSeq: 2 }], myReviews: null }
+  click('다시 읽기')
+  await view.findByText(/내 표시를 읽지 못했습니다/)
+  expect(view.getByRole('heading', { name: '부두 개방' })).toBeTruthy()
+  expect(view.queryByRole('button', { name: '나중에 보기' })).toBeNull()
+  host.world = { ...host.world, myReviews: [mark(2), mark(2, 'CHECKED', 1)] }
+  click('다시 읽기')
+  await view.findByText(/판을 대조할 수 없어/)
+  expect(view.queryByRole('button', { name: '이 판 확인' })).toBeNull()
+  host.world = { ...host.world, myReviews: [mark(2)] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: '이 판 확인', pressed: false })
+  let finish!: (response: Response) => void
+  host.review = () => new Promise(resolve => { finish = resolve })
+  click('나중에 보기')
+  await waitFor(() => expect(host.writes).toHaveLength(1))
+  act(() => {
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ accountId: 'other' })
+  })
+  await view.findByRole('button', { name: '나중에 보기', pressed: false })
+  await act(async () => finish(receipt(mark(2, 'LATER', 1))))
+  expect(view.getByRole('button', { name: '나중에 보기', pressed: false })).toBeTruthy()
+  act(() => {
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ accountId: 'guest', contentAccess: 'shared_read_only' })
+  })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(view.queryByRole('group', { name: '내 표시' })).toBeNull()
+  expect(view.queryByRole('combobox', { name: '내 표시로 거르기' })).toBeNull()
+  expect(host.writes).toHaveLength(1)
 })
 
 it('follows the exact writing of a current claim and restores its own filtered list without losing a draft', async () => {
@@ -758,6 +916,55 @@ it.each([
     expect(document.activeElement).toBe(search)
   } finally {
     release?.()
+    await close()
+  }
+})
+
+it('counts only matching arrivals, blocks changes on the last read and keeps a later session decision over a slow receipt', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { notify, close } = liveUpdates()
+  let release!: () => void
+  let saved!: (response: Response) => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const first = { claimId: 'wf-1', claim: '부두 공사', updatedSeq: 1 }
+    const { view, host, click } = openWorld({ initial: { claims: [first], myReviews: [mark(1)] } })
+    const title = await view.findByRole('heading', { name: '부두 공사' })
+    const choice = view.getByRole('combobox', { name: '내 표시로 거르기' })
+    fireEvent.change(choice, { target: { value: 'UNREVIEWED' } })
+    host.holdWorld = new Promise<void>(resolve => { release = resolve })
+    host.world = {
+      claims: [first, { claimId: 'wf-2', claim: '등불 점검', updatedSeq: 2 }, { claimId: 'wf-3', claim: '운항표', updatedSeq: 3 }],
+      myReviews: [mark(1), mark(2, 'CHECKED', 1), mark(3)],
+    }
+    host.revision = 3
+    notify(1, { dataset: 'world_memory', impact: 'added_only' })
+    await view.findByText(/마지막 조회 .*갱신 중/)
+    click('이 판 확인')
+    expect(host.writes).toEqual([])
+    release()
+    fireEvent.click(await view.findByRole('button', { name: '새 결과 1건 보기' }))
+    expect(view.getByRole('button', { name: /운항표/ })).toBeTruthy()
+    expect(view.queryByRole('button', { name: /등불 점검/ })).toBeNull()
+    expect(view.getByRole('heading', { name: '부두 공사' })).toBe(title)
+    host.review = () => new Promise(resolve => { saved = resolve })
+    click('나중에 보기')
+    await waitFor(() => expect(host.writes).toHaveLength(1))
+    fireEvent.change(choice, { target: { value: 'ALL' } })
+    click(/운항표/)
+    host.world = { ...host.world, myReviews: [mark(1, 'CHECKED', 2), mark(2, 'CHECKED', 1), mark(3)] }
+    click('다시 읽기')
+    await view.findByRole('button', { name: /부두 공사.*확인함/ })
+    await act(async () => saved(receipt(mark(1, 'LATER', 1))))
+    expect(view.getByRole('heading', { name: '운항표' })).toBeTruthy()
+    expect(view.getByRole('button', { name: '나중에 보기', pressed: false })).toBeTruthy()
+    click(/부두 공사.*확인함/)
+    expect(view.getByRole('button', { name: '이 판 확인', pressed: true })).toBeTruthy()
+    expect(host.writes).toHaveLength(1)
+    expect(host.requests).toEqual([])
+  } finally {
+    release?.()
+    saved?.(receipt(mark(1, 'LATER', 1)))
     await close()
   }
 })

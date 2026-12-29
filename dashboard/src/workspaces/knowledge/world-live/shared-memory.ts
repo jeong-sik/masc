@@ -19,7 +19,7 @@ import { RecordQueue, Replacements, Selected, timestamp, useReadingPosition } fr
 import { choose } from './map'
 import { findFocus, laterChange, type Selection } from './narration'
 import { draftAfterSelection, memoryRange, type Draft } from './question-target'
-import { useReadingResults } from './reading-results'
+import { useReadingResults, type ReadingPosition } from './reading-results'
 import { unread, type District, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
 import { ProposalSources } from './world-proposal'
@@ -42,7 +42,7 @@ const sections = [
 const notes = {
   current: '지금 공유하는 문장입니다. 기록을 고르면 제안한 Keeper와 연결된 문장을 볼 수 있습니다.',
   history: '선택한 기간에 바뀐 문장과 관계입니다. 목록에서 기록을 고르면 당시 내용을 볼 수 있습니다.',
-  conflicts: '서로 충돌한다고 원장에 연결된 문장입니다. 정리 모델의 분류는 아래에서 따로 확인할 수 있습니다.',
+  conflicts: '원장에 충돌로 연결된 문장입니다. 확인 표시는 선택한 문장에만 남습니다. 정리 모델의 분류는 아래에서 대조하세요.',
 } satisfies Record<ReaderSection, string>
 
 // A memory question is always scoped. No other live feeds need to mount.
@@ -71,7 +71,7 @@ export function SharedMemory(props: Reader) {
   const singleOpen = useRef(false)
   const [previousList, rememberList] = useState<ReaderSection>('history')
   const origin = sections.find(([id]) => id === previousList) ?? sections[1]
-  const [positions] = useState(() => new Map<ReaderSection, { filter: string; count: number }>())
+  const [positions] = useState(() => new Map<ReaderSection, ReadingPosition>())
   const [picks, remember] = useState<Partial<Record<ReaderSection, Selection>>>({})
   const district = useMemo(() => section !== 'conflicts' ? memory : {
     ...memory, records: memory.records.filter(row =>
@@ -123,7 +123,7 @@ interface PagesProps extends LiveWorldProps {
   readonly section: ReaderSection
   readonly origin: typeof sections[number]
   readonly singleOpen: RefObject<boolean>
-  readonly positions: Map<ReaderSection, { filter: string; count: number }>
+  readonly positions: Map<ReaderSection, ReadingPosition>
   readonly district: District
   readonly scene: Scene
   readonly pick: Selection
@@ -158,9 +158,10 @@ function Pages({
   const results = useReadingResults({ district, focus, history, pinned: !!pick.key, select, searchRef,
     initial: exact ? undefined : positions.get(section) })
   useLayoutEffect(() => {
-    if (!exact) positions.set(section, { filter: results.filter, count: results.count })
-  }, [positions, section, results.filter, results.count, exact])
-  const { found, index, older, newer } = results
+    if (!exact) positions.set(section, { filter: results.filter, count: results.count, reviewFilter: results.reviewFilter })
+  }, [positions, section, results.filter, results.count, results.reviewFilter, exact])
+  const { found, index, older, newer, nextMatch, outsideReview } = results
+  const next = older ?? nextMatch
   const canAsk = canManageWorkspaceContent(authSession.value)
   useLayoutEffect(() => {
     // A numbered link replaces Pages, including the link that had focus.
@@ -202,17 +203,17 @@ function Pages({
             ${exact ? html`<a href=${'#' + origin[2]}>← ${origin[1]}${origin[0] === 'conflicts' ? '로' : '으로'}</a>` : html`
             <button type="button" ref=${back} className="btn-ghost btn-sm wr-back"
               onClick=${() => { requested.current = 'list'; showPaper(false) }}>← 목록으로</button>
-            <small>${index < 0 ? '선택한 기록' : `${index + 1} / ${found.length}`}</small>
+            <small>${outsideReview ? '필터 밖' : index < 0 ? '선택한 기록' : `${index + 1} / ${found.length}`}</small>
             <div className="wl-actions">
               <button type="button" className="btn-ghost btn-sm" disabled=${!newer}
                 onClick=${() => newer && results.pick(newer)}>↑ 위 기록</button>
-              <button type="button" className="btn-ghost btn-sm" disabled=${!older}
-                onClick=${() => older && results.pick(older)}>↓ 아래 기록</button>
+              <button type="button" className="btn-ghost btn-sm" disabled=${!next}
+                onClick=${() => next && results.pick(next)}>${outsideReview ? '다음 결과' : '↓ 아래 기록'}</button>
             </div>
             `}
           </div>
           <div className="wl-paper" ...${scroll} tabIndex=${-1} role="region" aria-label="기억 본문">
-            ${focus && index < 0 && html`<div className="wl-outside wl-flex">
+            ${focus && index < 0 && !outsideReview && html`<div className="wl-outside wl-flex">
               <small>${results.term ? '검색 결과 밖의 선택' : '목록 밖의 연결된 기억'}</small>
               <button type="button" className="btn-ghost btn-sm" onClick=${() => {
                 if (results.source) results.back()

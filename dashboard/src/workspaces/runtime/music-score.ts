@@ -38,19 +38,63 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
     onFragment?.(part.x, part.y)
   }
 
-  function reveal(all = false) {
-    const { scrollLeft: x, scrollTop: y, clientWidth: w, clientHeight: h } = target
-    // Include one neighbouring viewport in both directions, including row layout.
-    const right = x + w, bottom = y + h
-    for (const [node, part] of pending) {
-      if (!all && (part.x + part.width < x - w || part.x > right + w ||
-                   part.y + part.height < y - h || part.y > bottom + h)) continue
-      paint(node, sheet.svg(part))
-      pending.delete(node)
+  const mode:string=(window as any).__mode??'base'
+  const prepped=new Map<SVGSVGElement, SVGSVGElement>()
+  let spare: [SVGSVGElement, Part] | undefined
+  function reveal(all=false,background=false){
+    const {scrollLeft:x,scrollTop:y,clientWidth:w,clientHeight:h}=target
+    const ready=mode==='base'||mode==='buffer'?1:0
+    const ahead=mode==='buffer'?2:1
+    let nearest=Infinity
+    spare=undefined
+    for(const [node,part] of pending){
+      const xgap=Math.max(0,x-part.x-part.width,part.x-(x+w))
+      const ygap=Math.max(0,y-part.y-part.height,part.y-(y+h))
+      if(all||xgap<=w*ready&&ygap<=h*ready){
+        const cached=prepped.get(node)
+        if(cached){
+          for(const attr of cached.attributes)node.setAttribute(attr.name,attr.value)
+          node.replaceChildren(...cached.childNodes)
+          prepped.delete(node)
+        }else paint(node,sheet.svg(part))
+        pending.delete(node)
+      }else if(w&&h&&mode!=='base'&&xgap<=w*ahead&&ygap<=h*ahead&&!prepped.has(node)&&xgap+ygap<nearest){
+        spare=[node,part]
+        nearest=xgap+ygap
+      }
+    }
+    if(background&&spare){
+      const [node,part]=spare
+      if(mode==='buffer'){
+        const cached=frame(part)
+        paint(cached,sheet.svg(part))
+        prepped.set(node,cached)
+      }else{
+        paint(node,sheet.svg(part))
+        pending.delete(node)
+      }
     }
     return pending.size
   }
-  return { page, reveal }
+  let cancel:(()=>void)|undefined
+  function queue(work:()=>void){
+    if(!spare||cancel)return
+    const done=()=>{cancel=undefined; work()}
+    if(mode==='idle'&&typeof window.requestIdleCallback==='function'){
+      const id=window.requestIdleCallback(done)
+      cancel=()=>window.cancelIdleCallback(id)
+    }else if(mode==='frame'){
+      const id=requestAnimationFrame(done)
+      cancel=()=>cancelAnimationFrame(id)
+    }else {
+      const id=requestAnimationFrame(()=>{
+        const timer=window.setTimeout(done,0)
+        cancel=()=>window.clearTimeout(timer)
+      })
+      cancel=()=>cancelAnimationFrame(id)
+    }
+  }
+  return {page,reveal,queue,cancel:()=>cancel?.()}
 }
 
 export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal) {
@@ -94,20 +138,24 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
           if (!ownsPage()) close()
         })
         const close = () => {
+          next.cancel()
           children.disconnect()
           resize.unobserve(target)
           target.removeEventListener('scroll', reveal)
           active.delete(target)
           sheet.destroy()
         }
-        const reveal = () => {
+        const reveal = () => dispatch(false)
+        const prepare = () => dispatch(true)
+        const dispatch = (background:boolean) => {
           // A scroll can arrive before the mutation observer runs.
           if (!ownsPage()) {
             close()
             return
           }
           try {
-            if (!next.reveal()) close()
+            if (!next.reveal(false,background)) close()
+            else next.queue(prepare)
           } catch (error) {
             close()
             const alert = document.createElement('p')
@@ -120,6 +168,7 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
         children.observe(target, { childList: true })
         target.addEventListener('scroll', reveal, { passive: true })
         resize.observe(target)
+        next.queue(prepare)
       } else sheet.destroy()
       return bars
     } catch (error) {

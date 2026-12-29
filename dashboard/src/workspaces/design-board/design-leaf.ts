@@ -31,7 +31,7 @@ export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | und
       className="db-leaf" data-coming=${picture === null || undefined} data-sha=${shot?.picture}
       style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
     >
-      ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
+      ${picture?.kind === 'here' && html`<img decoding=${(window as any).__mode==='late'?'async':undefined} loading=${(window as any).__mode==='lazy'?'lazy':undefined} src=${picture.url} alt="" draggable=${false} />`}
       ${picture?.kind === 'failed' && html`<span>${picture.say}</span>`}
       ${children}
     </span>`

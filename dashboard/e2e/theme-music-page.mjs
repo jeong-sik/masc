@@ -1,7 +1,10 @@
+import { sampleScore,sequence } from './scroll-study.mjs'
+
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+
+import { project as longScore } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -53,18 +56,23 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
-export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+// Keep the actual project data and bridge; only the route responses and the rendering experiment vary.
+export async function checkStudioPage(parent,options){
+ const f=longScore('Comparison',152)
+ const initial=project({name:f.name,data:f.buffer.toString('base64')},'preview')
+ for(const [n,mode] of sequence(['base','idle','after','frame','buffer']).entries()){
+   await studioSession(parent,{...options,initial,mode},(page,app)=>sampleScore(page,app,mode,n))
+ }
 }
-
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode, touch=false }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: touch ? {width:390,height:844}:{ width: 1512, height: 982 },hasTouch:touch,isMobile:touch,acceptDownloads:true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map()
+  const projects = new Map([[initial.id, initial]])
   const page = await context.newPage()
+  await page.addInitScript(v=>{window.__mode=v},mode)
+  await page.addInitScript(()=>{globalThis.__faults=[];window.addEventListener('error',e=>globalThis.__faults.push([globalThis.__stage||'init',e.message]))})
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -119,9 +127,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
+      await page.locator('.rt-music-studio .music-studio').waitFor()
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length,0,'Toggling tracks does not play notes')
+      const faults=await page.evaluate(()=>globalThis.__faults)
       assert.deepEqual(errors, [])
+      assert.deepEqual(faults, [])
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')

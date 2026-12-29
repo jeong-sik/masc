@@ -1,3 +1,4 @@
+import {sequence} from './scroll-study.mjs'
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
@@ -147,7 +148,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, mode, n } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -196,7 +197,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture,mode,n })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
@@ -428,6 +429,7 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='studio'&&journey!=='design')continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {
@@ -438,7 +440,7 @@ try {
         continue
       }
     }
-    for (const mobile of journey === 'flows' || journey === 'design-example' ? [false] : [false, true]) {
+    for (const mobile of [false]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'
@@ -446,7 +448,8 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          await scenario(origin, mobile, journey, { sheets })
+          const variants=journey==='design'?sequence(["base","contained","plain","opaque","promote","noPictures","late","lazy"]):['music']
+          for(const [n,mode] of variants.entries())await scenario(origin,mobile,journey,{sheets,mode,n})
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

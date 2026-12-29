@@ -643,8 +643,9 @@ let sample_server_snapshot =
   in
   let pool =
     { sp_pool_name = "gpu-box"; sp_host = "10.0.0.7"; sp_port = 2222; sp_unix_user = "masc"
-    ; sp_remote_root = "/srv/masc"; sp_note = Some "primary build host"
-    ; sp_private_home = true; sp_max_sessions = 4; sp_active_sessions = None
+    ; sp_channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = true }
+    ; sp_remote_root = "/masc-work"; sp_note = Some "offline workspace pool"
+    ; sp_private_home = false; sp_max_sessions = 4; sp_active_sessions = None
     ; sp_reachability = Ssh_reachable { rtt_ms = 3.2; measured_at = 1700000120. }
     ; sp_shim_probe =
         Spr_answered
@@ -862,6 +863,7 @@ let test_server_reader_hook_states_and_selection () =
               }
               sshPools {
                 poolName
+                channel
                 port
                 privateHome
                 reachability { __typename ... on SandboxSshReachable { rttMs } }
@@ -890,6 +892,8 @@ let test_server_reader_hook_states_and_selection () =
         (List.map (fun field -> stats |> member field |> to_float) ["totalMs"; "maxMs"]);
       Alcotest.(check string) "probe kind FRESH" "FRESH"
         (snap |> member "probeState" |> member "kind" |> to_string);
+      Alcotest.(check string) "the workspace pool can have any name" "FIRECRACKER_DEFAULT"
+        (snap |> member "sshPools" |> index 0 |> member "channel" |> to_string);
       Alcotest.(check string) "shimParity matched buildIdentity" "abc123def"
         (snap |> member "shimParity" |> member "buildIdentity" |> to_string);
       Alcotest.(check string) "volumeGcReportJson preserved"
@@ -911,7 +915,7 @@ let test_server_reader_hook_states_and_selection () =
                   ... on SandboxSshBoundKeeper {
                     keeper
                     backend
-                    pool { poolName host }
+                    pool { poolName host channel }
                     session {
                       keeper
                       lastDispatch {
@@ -935,6 +939,8 @@ let test_server_reader_hook_states_and_selection () =
         (sb |> member "__typename" |> to_string);
       Alcotest.(check string) "ssh-live poolName" "gpu-box"
         (sb |> member "pool" |> member "poolName" |> to_string);
+      Alcotest.(check string) "the assigned Keeper sees the same channel" "FIRECRACKER_DEFAULT"
+        (sb |> member "pool" |> member "channel" |> to_string);
       Alcotest.(check string) "ssh-live dispatch failure" "REMOTE_TIMEOUT"
         (sb |> member "session" |> member "lastDispatch" |> member "failure"
        |> to_string))

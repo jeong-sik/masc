@@ -135,7 +135,10 @@ let opt_out_revision path =
           ~owner_uid:(Unix.geteuid ()) ~ownership_root:(Filename.dirname path) path with
   | Ok None -> Ok None
   | Ok (Some marker) when String.equal marker.content "off\n" -> Ok (Some marker.snapshot)
-  | Ok (Some _) -> Error "unrecognized workspace pool opt-out file. Preserved the selection."
+  | Ok (Some _) ->
+    Error (Printf.sprintf
+      "Unrecognized workspace pool opt-out file %s. Inspect its contents and move it aside before retrying."
+      path)
   | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
 ;;
 
@@ -180,7 +183,9 @@ let configure ~base_path ~port mode =
       with_selection_lock disabled (fun () ->
         let* current_opt_out = opt_out_revision disabled in
         if not (Option.equal Fs_compat.equal_owned_regular_file_snapshot current_opt_out initial_opt_out) then
-          Error "workspace pool preference changed during setup. Preserved the selection."
+          Error (Printf.sprintf
+            "workspace pool preference changed during setup. Preserved the selection. The verified Linux worker may still be running. Check %s for its name."
+            (Filename.concat base_path ".masc/ssh/firecracker/worker.json"))
         else
           let* () = save ~worker_port ~selected:true in
           if mode = Firecracker && Option.is_some initial_opt_out

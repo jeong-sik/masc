@@ -111,6 +111,7 @@ export const sandboxesRelayFleetQuery = graphql`
         }
         sshPools {
           poolName
+          channel
           host
           port
           unixUser
@@ -308,6 +309,7 @@ export const sandboxesRelayKeeperQuery = graphql`
             backend
             pool {
               poolName
+              channel
               host
               port
               unixUser
@@ -729,6 +731,7 @@ function projectKeeperSandboxDetail(
           backend: sandbox.backend,
           pool: {
             pool_name: sandbox.pool.poolName,
+            channel: sandbox.pool.channel,
             host: sandbox.pool.host,
             port: sandbox.pool.port,
             unix_user: sandbox.pool.unixUser,

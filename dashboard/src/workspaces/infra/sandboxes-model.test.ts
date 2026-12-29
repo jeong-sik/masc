@@ -54,6 +54,7 @@ function makeGuest(overrides: Partial<FleetSnapshot['microvmGuests'][number]> = 
 function makePool(overrides: Partial<FleetSnapshot['sshPools'][number]> = {}): FleetSnapshot['sshPools'][number] {
   return {
     poolName: 'p',
+    channel: 'SHELL',
     host: 'host',
     port: 22,
     unixUser: 'masc',

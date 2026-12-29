@@ -20,6 +20,49 @@
 
 .sbx-inline { display: inline-flex; }
 
+.sbx-fc, .sbx-fc-guide {
+  min-width: 0;
+  font-size: var(--fs-13);
+  color: var(--fg-1);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sbx-fc {
+  padding: var(--sp-4);
+  border-inline-start: 3px solid var(--info-border);
+}
+.sbx-fc p, .sbx-fc-guide p {
+  margin: var(--sp-1) 0;
+  color: var(--fg-2);
+  text-wrap: pretty;
+}
+.sbx-fc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  margin-block: var(--sp-2);
+  padding-block: var(--sp-2);
+  border-block-start: 1px solid var(--line-1);
+  font-variant-numeric: tabular-nums;
+}
+.sbx-fc-row > :first-child { margin-inline-end: auto; }
+.sbx-fc-guide summary {
+  cursor: pointer;
+  padding-block: var(--sp-2);
+  color: var(--info-fg);
+  font-weight: 600;
+}
+.sbx-fc-guide code {
+  display: block;
+  background: var(--bg-2);
+  padding: var(--sp-2) var(--sp-3);
+  margin-block: var(--sp-2);
+  user-select: all;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ── Words: text in a tone, or a pill when it is the cell's point ── */
 .sbx-word { color: var(--fg-2); }
 .sbx-word[data-tone="ok"] { color: var(--ok-fg); }

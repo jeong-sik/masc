@@ -9,6 +9,7 @@ import { type ReactNode, useMemo } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
+import { poolChannelLabel } from './firecracker-workspaces'
 import { sortByPriority, toneRank } from './sandboxes-keyboard'
 import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
 import {
@@ -287,6 +288,7 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       cell: (pool) => html`
         <span className="sbx-pool-name">
           <span>${pool.name ?? pool.host ?? '—'}</span>
+          ${poolChannelLabel(pool) && html`<span className="sbx-sub">${poolChannelLabel(pool)}</span>`}
           ${pool.note !== null && html`
             <span className="sbx-sub" data-testid="ssh-pool-note">${pool.note}</span>
           `}

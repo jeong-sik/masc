@@ -103,6 +103,8 @@ export type PoolShim =
 
 export interface SshPool {
   readonly name: string | null
+  /** Declared channel, independent of the SSH probe and guest lifecycle. */
+  readonly channel: RelayPool['channel']
   readonly host: string | null
   readonly port: number | null
   readonly user: string | null
@@ -543,6 +545,7 @@ export function decodeSandboxFleetResult(
           })),
           pools: rawPools.map((pool) => ({
             name: text(pool.poolName),
+            channel: pool.channel,
             host: text(pool.host),
             port: asFiniteNumber(pool.port),
             user: text(pool.unixUser),

@@ -7353,6 +7353,12 @@ type SandboxSshBoundKeeper {
   session: SandboxSshKeeperSession!
 }
 
+enum SandboxSshChannel {
+  SHELL
+  FIRECRACKER_POOL
+  FIRECRACKER_DEFAULT
+}
+
 type SandboxSshKeeperSession {
   keeper: String!
   lastDispatch: SandboxDispatchRecord
@@ -7361,6 +7367,7 @@ type SandboxSshKeeperSession {
 
 type SandboxSshPool {
   poolName: String!
+  channel: SandboxSshChannel!
   host: String!
   port: Int!
   unixUser: String!

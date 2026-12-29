@@ -1,10 +1,13 @@
-# Linux에서 Keeper를 Firecracker로 실행하기
+# Keeper의 Firecracker 작업 공간
+
+Mac에서 새 Keeper의 기본 환경을 설정하려면 [Mac 설치와 새 Keeper](#mac-설치와-새-keeper)를
+따른다. Linux에서 MASC를 직접 실행한다면 [호스트 준비](#호스트-준비)로 이동한다.
 
 한 Keeper에 게스트 한 대를 할당한다. MASC와 Firecracker는 같은 Linux
 호스트에서 같은 일반 사용자로 실행한다. 기본 구성에는 네트워크 카드가 없다.
 명령과 파일은 [vsock](https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md)으로 오간다.
 이 구성에는 Docker 데몬, containerd, Kata, SSH 서버가 필요 없다.
-macOS 기본값은 `apple_container`다.
+macOS에서 직접 실행하는 microVM의 기본값은 `apple_container`다.
 
 Mac에서 Linux 워커에 작업 공간을 맡길 때는
 [요청 시 열리는 SSH 작업 공간](../../addons/compute/README.md#give-a-keeper-a-persistent-working-directory-on-demand)을
@@ -14,16 +17,50 @@ Mac에서 Linux 워커에 작업 공간을 맡길 때는
 
 ## Mac 설치와 새 Keeper
 
+**Mac → Lima Linux 워커 → Keeper별 Firecracker 게스트** 순서로 연결한다.
+워커에는 CPU 2개, 메모리 3 GiB, 디스크 16 GiB를 지정한다. 기본 설정에서는
+게스트마다 1 vCPU와 메모리 512 MiB를 사용하고 최대 두 대가 함께 실행된다.
+작업 디스크는 Keeper마다 2 GiB다. 게스트가 모두 꺼져도 Linux 워커는 유지된다.
+
+### 1. 설치본과 작업 공간 확인
+
+아래 명령은 `$HOME/me/.masc`를 쓰는 경우다. 다른 작업 공간은 `base`만 바꾼다.
+
+```sh
+base="$HOME/me"
+masc build-commit
+masc setup --help
+limactl --version
+```
+
+도움말에 `--workspace-pool`이 없으면 이 기능이 포함된 MASC를 설치한다.
+실행 중인 서버는 설치 전 빌드를 계속 쓸 수 있다. 서버 교체가 필요하면
+진행 중인 작업을 확인하고 `masc restart --base-path "$base"`로 새 설치본을 시작한다.
+버전 숫자가 같아도 빌드 커밋은 다를 수 있다.
+
 중첩 가상화를 지원하는 Apple Silicon Mac에 Lima 2와 같은 빌드의 Linux ARM64
 실행 파일이 있으면 설치 프로그램이 전용 Linux 워커를 준비한다. 설치할 때
 `--workspace-pool off`로 생략할 수 있다. `--workspace-pool firecracker`를 지정하면
 실제 게스트 검증에 실패했을 때 설치 프로그램이 실패를 알린다. 이 단계는 MASC
 바이너리를 설치한 뒤에 실행한다. 자세한 조건은 [설치 안내](../INSTALL.md#firecracker-workspaces-on-apple-silicon)를 본다.
 
+### 2. 현재 선택을 확인하고 필요하면 활성화
+
 ```sh
 masc setup --base-path "$base" --workspace-pool status
+```
+
+| 확인한 값 | 의미와 다음 행동 |
+| --- | --- |
+| `default_endpoint`가 `masc-firecracker` | 관리 워커가 새 Keeper의 기본값이다. 3단계로 이동한다. |
+| 다른 이름 | 직접 등록한 기본 풀이 있다. 설치 프로그램은 이 선택을 유지한다. |
+| `null`이고 `automatic_disabled`가 `true` | 자동 배정을 꺼 둔 상태다. 원할 때 아래 명령으로 다시 켠다. |
+| `null`이고 `automatic_disabled`가 `false` | 기본 풀이 없다. 아래 명령으로 워커를 준비한다. |
+| `guest_checked`가 `false` | 상태 조회는 VM을 깨우지 않는다. 검증 실패를 뜻하지 않는다. |
+
+```sh
 masc setup --base-path "$base" --workspace-pool firecracker
-masc keeper-create --base-path "$base" --name review-local --instructions '로컬 파일을 검토하세요.'
+masc setup --base-path "$base" --workspace-pool status
 ```
 
 `status`는 저장된 기본 연결을 읽는다. `firecracker`는 Linux 서비스와 게스트를
@@ -31,18 +68,46 @@ masc keeper-create --base-path "$base" --name review-local --instructions '로�
 포트가 있다. 호스트 키가 달라지면 설치를 중단한다. 작업 디스크가 있는
 인스턴스와 고정한 키가 맞는지 먼저 확인한다.
 
-이 모드에서 대시보드의 새 Keeper는 `remote_ssh`와 `masc-firecracker` 연결을
-제안받는다. `network_mode = "inherit"`은 이 연결의 네트워크를 따른다.
-게스트는 인터넷을 사용할 수 없다. 다른 환경이 필요한 Keeper는 생성할 때
-명시적으로 선택한다. `masc setup --base-path "$base" --workspace-pool off`는
-이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다. 아직 관리 풀이 없으면
-`.masc/workspace-pool.disabled`에 선택을 기록한다. 다음 설치도 이 선택을
+### 3. 대시보드 또는 CLI로 새 Keeper 만들기
+
+서버가 실행 중인 Mac에서 `masc dashboard --base-path "$base"`를 실행한다.
+관리자 화면에서 **관측 → 인프라 → 샌드박스**를 열고 **다시 재기**를 누른다.
+Firecracker 작업 공간의 **새 Keeper 기본** 표시와 풀 이름을 확인한다.
+**직접 선택**은 해당 풀을 명시한 Keeper만 사용한다는 뜻이다.
+SSH 응답은 워커에 대한 관측이다. 배정된 Keeper 수나 동시 요청 한도로
+현재 실행 중인 게스트 수를 판단할 수 없다.
+
+**Keepers → 새 Keeper 만들기**에서 실행 환경 **원격 SSH**와
+`masc-firecracker · Firecracker · 오프라인`을 확인한다. 이름과 역할을
+적고 생성한다. CLI를 쓰면 샌드박스 옵션을 모두 생략한다. 같은 이름이 이미
+있으면 생성을 거절한다.
+
+```sh
+masc keeper-create --base-path "$base" --name review-local \
+  --activation-mode manual --instructions '요청한 로컬 파일을 읽고 요약하세요.'
+```
+
+`.masc/config/keepers/review-local.toml`의 `sandbox_profile`은 `remote_ssh`,
+`remote_endpoint`는 `masc-firecracker`다. 모델을 연결한 뒤 Keeper에게
+작업 파일을 읽도록 요청한다. 도구 승인이 필요하면 대기 중인 요청과 인자를
+검토한다. 게스트가 켜져도 승인이 필요한 명령은 대기할 수 있다.
+
+### 4. 자동 배정 끄기
+
+```sh
+masc setup --base-path "$base" --workspace-pool off
+masc setup --base-path "$base" --workspace-pool status
+```
+
+`off`는 이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다.
+`.masc/workspace-pool.disabled`에 선택을 기록해 다음 설치도 이 선택을
 따른다. `--workspace-pool firecracker`로 검증과 설정 저장을 마치면 표시를 지운다.
+`network_mode = "inherit"`은 이 연결의 네트워크를 따른다. 게스트는 인터넷을
+사용할 수 없다. 네트워크가 필요한 Keeper는 생성할 때 다른 환경을 고른다.
 
 서버가 요청을 받을 준비를 마치면 이미 설치된 Linux 워커를 다시 켠다.
 설치가 끝난 워커의 패키지와 shim은 이 재개 과정에서 갱신되지 않는다.
-내부 게스트는 작업이
-들어오면 시작하며 두 자리가 모두 사용 중이면 새 요청을 거절한다. 유휴
+내부 게스트는 작업이 들어오면 시작하며 두 자리가 모두 사용 중이면 새 요청을 거절한다. 유휴
 게스트는 30초 뒤 또는 다른 요청을 처리해야 할 때 먼저 회수한다.
 Linux 워커 자체는 계속 켜져 있다. 아래 섹션들은 Linux에서 MASC가 직접
 Firecracker를 실행하는 경우에 해당한다.

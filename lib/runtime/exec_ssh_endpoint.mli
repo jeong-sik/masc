@@ -29,8 +29,9 @@ val default_connect_timeout_sec : int
 (** [10] — maps to ssh [ConnectTimeout]. *)
 
 val default_max_concurrent_sessions : int
-(** [8] — concurrent SSH requests admitted for this endpoint across Keepers.
-    They share one connection. *)
+(** [8] concurrent SSH requests across all Keepers of this endpoint.
+    A shell shares one connection. A Firecracker pool opens one per Keeper
+    and counts guest startup against the same limit. *)
 
 val validate_destination : host:string -> user:string -> (unit, string) result
 (** Reject values that OpenSSH could parse as an option instead of the single
@@ -79,7 +80,7 @@ type t =
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
     (** Concurrent SSH requests admitted for this endpoint across Keepers.
-        They share one connection. Default
+        Firecracker guests share the limit across separate connections. Default
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)

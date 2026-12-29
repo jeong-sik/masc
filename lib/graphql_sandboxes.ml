@@ -629,6 +629,17 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~resolve:(fun _ (s : ssh_keeper_session) -> inject_metrics s.sks_tool_metrics_24h)
         ]
   in
+  let ssh_channel =
+    let open Exec_ssh_endpoint in
+    Schema.enum "SandboxSshChannel"
+      ~values:
+        [ Schema.enum_value "SHELL" ~value:Shell
+        ; Schema.enum_value "FIRECRACKER_POOL"
+            ~value:(Firecracker_pool { default_for_new_keepers = false })
+        ; Schema.enum_value "FIRECRACKER_DEFAULT"
+            ~value:(Firecracker_pool { default_for_new_keepers = true })
+        ]
+  in
   let ssh_pool_typ =
     Schema.obj "SandboxSshPool"
       ~fields:
@@ -636,6 +647,10 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : ssh_pool) -> p.sp_pool_name)
+        ; Schema.field "channel"
+            ~typ:(Schema.non_null ssh_channel)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : ssh_pool) -> p.sp_channel)
         ; Schema.field "host"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

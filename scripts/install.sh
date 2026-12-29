@@ -1135,7 +1135,7 @@ install_guest_shim() {
     log "[dry-run] would place $dest and $sidecar"
     return 0
   fi
-  mkdir -p "$dest_dir"
+  (umask go-w && mkdir -p "$dest_dir")
   tmp=$(mktemp "$dest_dir/.masc-exec-shim.XXXXXX")
   PARTIAL_FILES+=("$tmp")
   fetch_release_checksums
@@ -1255,7 +1255,7 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
     # and no checksum is needed for files that arrived inside a verified binary.
     # `init` writes what is missing and leaves the rest; --force overwrites.
     log "seeding configs to $CONFIG_DIR from the binary"
-    mkdir -p "$CONFIG_DIR"
+    (umask go-w && mkdir -p "$CONFIG_DIR")
     # --record-default only when a person runs the installer on a terminal:
     # that workspace is theirs, so later commands should find it without being
     # told again. A scripted install (release verification, CI, provisioning)

@@ -338,14 +338,18 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it.each(['use', 'override'])('offers the installed workspace pool and respects the chosen sandbox (%s)', async (choice) => {
-    const pool = field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'pool'] }, 'pool')
+    const pool = { ...field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'pool'] }, 'pool'), workspace_pools: ['pool'] }
     schema([instructions, { ...profile, default_value: 'remote_ssh' }, image, pool])
     const { view, create, onCreated, enterRole, chooseDocker } = form()
     const selected = await view.findByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
     expect(selected.value).toBe('pool')
-    expect(view.getByText(/Firecracker 작업 공간/)).toBeTruthy()
+    expect(selected.selectedOptions[0]?.textContent).toBe('pool · Firecracker · 오프라인')
+    expect(view.getByText(/새 Keeper 기본 · Firecracker 작업 공간/)).toBeTruthy()
     enterRole()
-    if (choice === 'override') await chooseDocker()
+    if (choice === 'override') {
+      await chooseDocker()
+      expect(view.queryByText(/Firecracker 작업 공간/)).toBeNull()
+    }
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({

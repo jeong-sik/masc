@@ -1414,7 +1414,7 @@ describe('KeeperConfigTab categories', () => {
 
   it('requires a listed connection when switching to SSH with a missing endpoint', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'remote_ssh'] }
-    const endpoint = { ...keeperField('remote_endpoint', 'enum', 'former'), enum_values: ['builder'] }
+    const endpoint = { ...keeperField('remote_endpoint', 'enum', 'former'), enum_values: ['builder'], workspace_pools: ['builder'] }
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
       categories: [category('sandbox_infra', [profile, endpoint])],
@@ -1425,6 +1425,7 @@ describe('KeeperConfigTab categories', () => {
     expect(api.patchBodies).toHaveLength(0)
     const picker = view.getByRole('combobox', { name: nameOf(endpoint) }) as HTMLSelectElement
     expect(picker.value).toBe('former')
+    expect(view.getByRole('option', { name: 'builder · Firecracker · 오프라인' })).toBeTruthy()
     fireEvent.change(picker, { target: { value: 'builder' } })
     apply()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([

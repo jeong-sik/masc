@@ -163,7 +163,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   try {
     await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), origin).href)
     const table = board.locator('.db-table')
-    await table.locator('.db-drawn .db-leaf img').first().waitFor()
+    await table.locator('.db-drawn .db-leaf img').first().waitFor({state:'attached'})
     const result=await table.evaluate(async el=>{
       const height=el.clientHeight,end=el.scrollHeight-height, count=el.querySelectorAll('.db-drawn').length
       if(!height||end<=0)throw new Error('History needs to scroll')
@@ -190,9 +190,29 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         const last=[...el.querySelectorAll('.db-drawn')].at(-1)?.getBoundingClientRect()
         runs.push({step,gaps,elapsed,y:el.scrollTop,seen:!!last&&last.top<innerHeight&&last.bottom>0,added})
       }
-      return{height,end,count,initial,imgs,ready,finish:active(),runs}
+      return{height,end,count,initial,imgs,ready,finish:active(),runs,mount:window.__historyView}
     })
     console.info('FRAME_BOARD '+JSON.stringify({mode,n,...result}))
+    if (mode!=='noPictures'&&mode!=='bg') {
+      const last=table.locator('.db-drawn>a').last()
+      await last.evaluate(node=>{
+        node.addEventListener('click',()=>{
+          const d=window.__move={at:performance.now()}
+          const obs=new MutationObserver(()=>{
+            const img=document.querySelector('img.db-page[src]')
+            if(!img)return
+            d.show=+(performance.now()-d.at).toFixed(1)
+            obs.disconnect()
+            img.decode().then(()=>{d.decoded=+(performance.now()-d.at).toFixed(1)})
+          })
+          obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['src']})
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{d.show2=+(performance.now()-d.at).toFixed(1)}))
+        },{once:true})
+      })
+      await last.click()
+      await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined)
+      console.info('FRAME_DRAFT '+JSON.stringify({mode,n,...await page.evaluate(()=>window.__move)}))
+    }
     assert(result.count===160&&result.runs[0].seen&&result.runs[2].seen)
   } finally {
     designs.pop()
@@ -316,9 +336,20 @@ export async function checkDesignBoard({ page, origin, size, capture, mode,n }) 
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  const styles={"base":"","contained":".db-story>li{contain:layout style}","plain":".db-drawn{text-wrap:wrap!important}","opaque":".db-room{background-image:none!important}","promote":".db-table{will-change:scroll-position}","noPictures":".db-story img{visibility:hidden!important}","late":"","lazy":""}
+  const styles={"base":"","contained":".db-story>li{contain:layout style}","plain":".db-drawn{text-wrap:wrap!important}","opaque":".db-room{background-image:none!important}","promote":".db-table{will-change:scroll-position}","noPictures":".db-story img{visibility:hidden!important}","late":"","lazy":"","strict":".db-story .db-leaf{contain:strict}","sheet":".db-room .db-table{contain:layout paint style}","flat":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}","noWatch":"","clip":".db-story .db-leaf{overflow:clip}","bg":""}
   await page.addInitScript(({mode,style})=>{
     window.__mode=mode
+    const d=window.__historyView={}
+    const obs=new MutationObserver(()=>{
+      const now=()=>+(performance.now()).toFixed(1)
+      if(!d.story&&document.querySelector('.db-story .db-drawn'))d.story=now()
+      if(d.story&&!d.picture&&document.querySelector('.db-story .db-leaf img')){
+        d.picture=now()
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{d.next=now()}))
+        obs.disconnect()
+      }
+    })
+    obs.observe(document,{childList:true,subtree:true})
     if(style)document.addEventListener('DOMContentLoaded',()=>{
       const tag=document.createElement('style');tag.textContent=style;document.head.append(tag)
     },{once:true})

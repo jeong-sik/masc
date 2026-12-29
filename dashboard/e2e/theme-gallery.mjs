@@ -448,8 +448,8 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          const variants=journey==='design'?sequence(["base","contained","plain","opaque","promote","noPictures","late","lazy"]):['music']
-          for(const [n,mode] of variants.entries())await scenario(origin,mobile,journey,{sheets,mode,n})
+          const variants=journey==='design'?sequence(["base","contained","plain","opaque","promote","noPictures","late","lazy","strict","sheet","flat","noWatch","clip","bg"]):['music']
+          for(const [n,mode] of variants.entries()){try{await scenario(origin,mobile,journey,{sheets,mode,n})}catch(e){recordFailure(journey,mode,e); if(n===0)break}}
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

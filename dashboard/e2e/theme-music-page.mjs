@@ -60,7 +60,7 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 export async function checkStudioPage(parent,options){
  const f=longScore('Comparison',152)
  const initial=project({name:f.name,data:f.buffer.toString('base64')},'preview')
- for(const [n,mode] of sequence(['base','idle','after','frame','buffer']).entries()){
+ for(const [n,mode] of sequence(["base","paced","quiet","split","strict","pacedStrict","svg"]).entries()){
    await studioSession(parent,{...options,initial,mode},(page,app)=>sampleScore(page,app,mode,n))
  }
 }

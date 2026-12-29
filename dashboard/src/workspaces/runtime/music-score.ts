@@ -38,59 +38,64 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
     onFragment?.(part.x, part.y)
   }
 
+
   const mode:string=(window as any).__mode??'base'
-  const prepped=new Map<SVGSVGElement, SVGSVGElement>()
-  let spare: [SVGSVGElement, Part] | undefined
+  const base=mode==='base'||mode==='strict'
+  if(mode==='strict'||mode==='pacedStrict')target.style.contain='strict'
+  if(mode==='svg')for(const node of pending.keys())node.style.contain='strict'
+  type Candidate={node:SVGSVGElement,part:Part,gap:number}
+  let spare:Candidate[]=[]
+  let cached:{node:SVGSVGElement,svg:SVGSVGElement}|undefined
+  function draw(node:SVGSVGElement,part:Part){
+    if(cached?.node===node){
+      for(const attr of cached.svg.attributes)node.setAttribute(attr.name,attr.value)
+      node.replaceChildren(...cached.svg.childNodes)
+      cached=undefined
+    }else paint(node,sheet.svg(part))
+    pending.delete(node)
+  }
   function reveal(all=false,background=false){
+    if(background){
+      const row=spare[0]
+      if(row){
+        if(mode==='split'&&cached?.node!==row.node){
+          const svg=frame(row.part)
+          paint(svg,sheet.svg(row.part))
+          cached={node:row.node,svg}
+        }else{
+          spare.shift()
+          draw(row.node,row.part)
+        }
+      }
+      return pending.size
+    }
     const {scrollLeft:x,scrollTop:y,clientWidth:w,clientHeight:h}=target
-    const ready=mode==='base'||mode==='buffer'?1:0
-    const ahead=mode==='buffer'?2:1
-    let nearest=Infinity
-    spare=undefined
+    const ready=base?1:0
+    spare=[]
     for(const [node,part] of pending){
       const xgap=Math.max(0,x-part.x-part.width,part.x-(x+w))
       const ygap=Math.max(0,y-part.y-part.height,part.y-(y+h))
-      if(all||xgap<=w*ready&&ygap<=h*ready){
-        const cached=prepped.get(node)
-        if(cached){
-          for(const attr of cached.attributes)node.setAttribute(attr.name,attr.value)
-          node.replaceChildren(...cached.childNodes)
-          prepped.delete(node)
-        }else paint(node,sheet.svg(part))
-        pending.delete(node)
-      }else if(w&&h&&mode!=='base'&&xgap<=w*ahead&&ygap<=h*ahead&&!prepped.has(node)&&xgap+ygap<nearest){
-        spare=[node,part]
-        nearest=xgap+ygap
-      }
+      if(all||xgap<=w*ready&&ygap<=h*ready)draw(node,part)
+      else if(w&&h&&!base&&xgap<=w&&ygap<=h)spare.push({node,part,gap:xgap+ygap})
     }
-    if(background&&spare){
-      const [node,part]=spare
-      if(mode==='buffer'){
-        const cached=frame(part)
-        paint(cached,sheet.svg(part))
-        prepped.set(node,cached)
-      }else{
-        paint(node,sheet.svg(part))
-        pending.delete(node)
-      }
-    }
+    spare.sort((a,b)=>a.gap-b.gap)
     return pending.size
   }
   let cancel:(()=>void)|undefined
   function queue(work:()=>void){
-    if(!spare||cancel)return
+    if(!spare.length||cancel)return
     const done=()=>{cancel=undefined; work()}
-    if(mode==='idle'&&typeof window.requestIdleCallback==='function'){
+    if(mode==='quiet'&&typeof window.requestIdleCallback==='function'){
       const id=window.requestIdleCallback(done)
       cancel=()=>window.cancelIdleCallback(id)
-    }else if(mode==='frame'){
-      const id=requestAnimationFrame(done)
-      cancel=()=>cancelAnimationFrame(id)
-    }else {
+    }else if(mode==='quiet'||(mode==='split'&&!cached)){
       const id=requestAnimationFrame(()=>{
         const timer=window.setTimeout(done,0)
         cancel=()=>window.clearTimeout(timer)
       })
+      cancel=()=>cancelAnimationFrame(id)
+    }else{
+      const id=requestAnimationFrame(done)
       cancel=()=>cancelAnimationFrame(id)
     }
   }

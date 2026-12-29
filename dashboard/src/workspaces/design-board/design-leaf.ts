@@ -29,9 +29,9 @@ export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | und
   return html`
     <span
       className="db-leaf" data-coming=${picture === null || undefined} data-sha=${shot?.picture}
-      style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
+      style=${{ background: (window as any).__mode==='bg'&&picture?.kind==='here'?'url('+picture.url+') center top/100% auto no-repeat':undefined, aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
     >
-      ${picture?.kind === 'here' && html`<img decoding=${(window as any).__mode==='late'?'async':undefined} loading=${(window as any).__mode==='lazy'?'lazy':undefined} src=${picture.url} alt="" draggable=${false} />`}
+      ${picture?.kind === 'here' && html`<img decoding=${(window as any).__mode==='late'?'async':undefined} loading=${(window as any).__mode==='lazy'?'lazy':undefined} src=${picture.url} alt="" style=${(window as any).__mode==='bg'?{display:'none'}:undefined} draggable=${false} />`}
       ${picture?.kind === 'failed' && html`<span>${picture.say}</span>`}
       ${children}
     </span>`
@@ -68,7 +68,7 @@ export function useNear(table: RefObject<HTMLElement | null>, shelf: Pick<Shelf,
       drop = next.length ? shelf.want(next) : undefined
     }
     const watcher = new IntersectionObserver(entries => {
-      if (!active) return
+      if (!active || ((window as any).__mode==='noWatch'&&wanted.length)) return
       for (const { target, isIntersecting } of entries) {
         if (isIntersecting && root.contains(target) && target.hasAttribute('data-sha')) visible.add(target)
         else visible.delete(target)

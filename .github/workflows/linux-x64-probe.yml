@@ -34,6 +34,7 @@ on:
           - radio-credit
           - radio-audio
           - radio-latecut
+          - radio-sync
           - radio-codec
 
       aircheck_run:
@@ -85,7 +86,10 @@ permissions:
 
 jobs:
   radio-audio:
-    if: inputs.target == 'radio-audio' || inputs.target == 'radio-latecut'
+    if: inputs.target == 'radio-audio' || inputs.target == 'radio-latecut' || inputs.target == 'radio-sync'
+    permissions:
+      actions: read
+      contents: read
     name: Exercise the studio encoder and approved sound
     runs-on: ubuntu-24.04
     timeout-minutes: 7
@@ -114,6 +118,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
       - name: Check approved samples or inject a single late cut
+        if: inputs.target != 'radio-sync'
         env:
           PROBE: ${{ inputs.target }}
         run: |
@@ -122,8 +127,21 @@ jobs:
           driver_name=audio
           if [[ "$PROBE" == "radio-latecut" ]]; then driver_name=latecut; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Use the original 540p output if measuring a previously received marker clip
+        if: inputs.target == 'radio-sync' && inputs.aircheck_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AIR_RUN: ${{ inputs.aircheck_run }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ ]]
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "audio-$SOURCE" --dir "$RUNNER_TEMP/previous"
+          test "$(head -1 "$RUNNER_TEMP/previous/source.txt")" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/proof/sync/studio"
+          cp "$RUNNER_TEMP/previous/sync/studio/received."{mp4,m4a} "$RUNNER_TEMP/proof/sync/studio/"
+          sha256sum "$RUNNER_TEMP/proof/sync/studio/received."{mp4,m4a} > "$RUNNER_TEMP/proof/inputs.txt"
       - name: Locate one-frame audio and video markers in all three formats
-        if: inputs.target == 'radio-latecut'
+        if: inputs.target == 'radio-sync'
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/sync.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/sync.log"

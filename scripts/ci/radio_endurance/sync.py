@@ -10,7 +10,7 @@ from studio_hls import Simulcast,State
 from studio_sound import Cue,Speech
 
 out=Path(sys.argv[1])/"sync"
-out.mkdir()
+out.mkdir(exist_ok=True)
 points=(1,3,5,7,9)
 def run(*args,content=None):
     return subprocess.check_output(["ffmpeg","-v","error","-nostdin","-xerror","-threads","1","-filter_threads","1",*args],input=content)
@@ -26,8 +26,9 @@ def sound(file,fps):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 def inspect(directory,fps):
     file=directory/"received.mp4"
-    run("-i",str(directory/"tv.m3u8"),"-map","0","-c","copy",str(file))
-    run("-i",str(directory/"radio.m3u8"),"-map","0:a","-c","copy",str(directory/"received.m4a"))
+    if not file.exists():
+        run("-i",str(directory/"tv.m3u8"),"-map","0","-c","copy",str(file))
+        run("-i",str(directory/"radio.m3u8"),"-map","0:a","-c","copy",str(directory/"received.m4a"))
     frames=run("-i",str(file),"-an","-vf","scale=1:1:flags=area,format=rgb24","-fps_mode:v","passthrough","-threads","1","-f","rawvideo","pipe:1")
     timing=json.loads(subprocess.check_output(["ffprobe","-v","error","-threads","1","-select_streams","v:0",
        "-show_frames","-show_entries","frame=best_effort_timestamp_time","-of","json",str(file)]))["frames"]
@@ -56,9 +57,23 @@ def inspect(directory,fps):
         stamp=float(timing[n]["best_effort_timestamp_time"])
         onset=start+hit[0]*.001
         cycles=sum(x<=0<y for x,y in pairwise(pcm[hit[0]*48:(hit[-1]+1)*48]))
-        assert abs(cycles-1000/fps)<2
+        # At the gate edges, tiny oscillations near zero after MP3/AAC
+        # can add sign changes. Keep the original count. Measure pitch
+        # and power from 20 whole cycles inside each received pulse.
+        middle=(hit[0]+hit[-1]+1)*24
+        core=pcm[middle-480:middle+480]
+        def power(hz):
+            w=math.tau*hz/48000
+            a=sum(value*math.cos(w*j) for j,value in enumerate(core))
+            b=sum(value*math.sin(w*j) for j,value in enumerate(core))
+            return 2*(a*a+b*b)/(len(core)*sum(value*value for value in core))
+        peak_hz=max(range(900,1101),key=power)
+        ref_level=power(1000)
+        inner=sum(x<=0<y for x,y in pairwise(core))
+        print("measured",second,n,hit[0],hit[-1],cycles,inner,peak_hz,ref_level,flush=True)
         samples.append(dict(index=n,video_s=stamp,audio_s=round(onset,6),duration_ms=len(hit),
-            audio_minus_video_ms=round(1000*(onset-stamp),3),peak_rms=round(top,2),positive_crossings=cycles))
+            audio_minus_video_ms=round(1000*(onset-stamp),3),peak_rms=round(top,2),positive_crossings=cycles,
+            interior_cycles=inner,interior_peak_hz=peak_hz,interior_1khz_fraction=round(ref_level,6)))
     return dict(fps=fps,decoded_frames=len(timing),common_mono_pcm=common,markers=samples)
 async def perform(profile,fps,home):
     folder=out/profile
@@ -102,9 +117,15 @@ async def perform(profile,fps,home):
     return row
 all_rows={}
 for name,fps in [("studio",12),("hd",24),("full-hd",30)]:
-    with tempfile.TemporaryDirectory() as temp:
-        data=asyncio.run(perform(name,fps,Path(temp)))
+    if (out/name/"received.mp4").is_file():
+        data=inspect(out/name,fps)
+        data["read_existing"]=True
+    else:
+        with tempfile.TemporaryDirectory() as temp:
+            data=asyncio.run(perform(name,fps,Path(temp)))
     print(name,data,flush=True)
     all_rows[name]=data
     (out/"result.json").write_text(json.dumps(all_rows,indent=2))
+assert all(abs(p["interior_cycles"]-20)<=1 and abs(p["interior_peak_hz"]-1000)<=2 and p["interior_1khz_fraction"]>.98
+    for row in all_rows.values() for p in row["markers"])
 assert all(-5<=point["audio_minus_video_ms"]<=15 for row in all_rows.values() for point in row["markers"])

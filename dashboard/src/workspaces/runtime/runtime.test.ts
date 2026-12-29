@@ -2096,10 +2096,20 @@ describe('workspaces/runtime', () => {
     server.revision += 1
     await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
     await vi.waitFor(() => expect(facts().querySelector('[data-move-subscription="ronin"]')).not.toBeNull())
+    expect(facts().querySelector('[data-move-subscription="ronin"]')?.parentElement?.textContent).toContain('처음부터 읽음')
     await act(() => facts().querySelector<HTMLButtonElement>('[data-move-subscription="ronin"]')!.click())
     await vi.waitFor(() => expect(server.subscriptions).toContainEqual(wire('ronin', 'changes')))
     expect(server.subscriptions).not.toContainEqual({ ...wire('ronin', 'changes'), run_id: 'old-run' })
     await vi.waitFor(() => expect(subscribers()).toContain('ronin'))
+
+    server.subscriptions = [...server.subscriptions, { ...wire('ronin', 'changes'), run_id: 'old-run', wake: true }]
+    server.revision += 1
+    await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
+    const move = () => facts().querySelector<HTMLButtonElement>('[data-move-subscription="ronin"]')
+    await vi.waitFor(() => expect(move()?.parentElement?.textContent).toContain('읽은 위치와 참조만 설정 유지'))
+    await act(() => move()!.click())
+    await vi.waitFor(() => expect(move()).toBeNull())
+    expect(server.subscriptions.filter(row => row.keeper_name === 'ronin')).toEqual([wire('ronin', 'changes')])
 
     // The declaration file names a run the server has yet to apply. A subscription made now would name the run the
     // module leaves, so none is made here until the list states the new run; one that is there can still be removed.

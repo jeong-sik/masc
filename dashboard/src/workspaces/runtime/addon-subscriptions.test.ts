@@ -188,6 +188,17 @@ describe('saving subscriptions', () => {
     expect(withSubscriptionMoved(left, at('deshi', 'old'), 'study')).toEqual([at('sensei', 'old'), at('deshi', 'study'), at('sensei', 'old', 'summary')])
   })
 
+  it.each([false, true])('keeps the destination wake=%s in either file order', (wake) => {
+    const old = subscription('sensei', 'old', 'documents', 'changes', !wake)
+    const target = subscription('sensei', 'study', 'documents', 'changes', wake)
+    for (const subscriptions of [[old, target], [target, old]]) {
+      const file = decodeSubscriptionConfig({ source_revision: 'a'.repeat(64), subscriptions, reader_states: [] })
+      const from = file.entries.find(entry => entry.subscription.runId === 'old')!.subscription
+      expect(saveRequest(file, withSubscriptionMoved(file, from, 'study')).subscriptions).toEqual([target])
+      expect(saveRequest(file, withSubscriptionMoved(file, from, 'old')).subscriptions).toEqual(subscriptions)
+    }
+  })
+
   it('does not add a subscription that is there, and removes exactly the one named', () => {
     expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false })).toBeNull()
     expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: true })).toBeNull()

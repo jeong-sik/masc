@@ -131,13 +131,20 @@ export function withoutSubscription(config: SubscriptionConfig, removed: LaneSub
   return config.entries.map((entry) => entry.subscription).filter((subscription) => keyOf(subscription) !== keyOf(removed))
 }
 
-/**
- * The configuration with one subscription naming another run, as the list a save sends. Where the Keeper already
- * subscribes to that output in that run, the two are one.
- */
+export function subscriptionAtDestination(
+  entries: readonly SubscriptionEntry[], moved: LaneSubscription, runId: string,
+): LaneSubscription | undefined {
+  const destination = keyOf({ ...moved, runId })
+  return entries.find(entry => keyOf(entry.subscription) === destination)?.subscription
+}
+
+/** The destination owns both its saved reading position and its wake setting, in either file order. */
 export function withSubscriptionMoved(config: SubscriptionConfig, moved: LaneSubscription, runId: string): readonly LaneSubscription[] {
-  const next = config.entries.map((entry) => (keyOf(entry.subscription) === keyOf(moved) ? { ...moved, runId } : entry.subscription))
-  return [...new Map(next.map((subscription) => [keyOf(subscription), subscription])).values()]
+  if (runId !== moved.runId && subscriptionAtDestination(config.entries, moved, runId)) {
+    return withoutSubscription(config, moved)
+  }
+  const from = keyOf(moved)
+  return config.entries.map(({ subscription }) => keyOf(subscription) === from ? { ...subscription, runId } : subscription)
 }
 
 export function withSubscriptionWake(

@@ -14,7 +14,7 @@ import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
-  reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
+  reachesKeeper, subscribedKeepers, subscriptionAtDestination, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
 import { isServingWorker, type LaneAddonConfiguration } from './types'
 import { workshopOffer } from './addon-workshop-model'
@@ -204,6 +204,13 @@ function effectLine(effect: RackEffect) {
 }
 
 /** Where a Keeper stands in the observations of an output it subscribes to. */
+function moveNote(links: readonly SubscriptionLink[], subscription: LaneSubscription, runId: string): string {
+  const target = subscriptionAtDestination(links, subscription, runId)
+  return target
+    ? ` · 이 묶음의 기존 구독을 유지함 (읽은 위치와 ${target.wake ? '깨우기 켜짐' : '참조만'} 설정 유지)`
+    : ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'
+}
+
 function readingText(link: SubscriptionLink): string {
   const { reading } = link
   if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
@@ -707,7 +714,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               ${strays.map(({ subscription }) => html`
                 <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} className="rack-reason">
                   Keeper <span className="mono">${subscription.keeperName}</span> 가 묶음 <span className="mono">${subscription.runId}</span> 의
-                  <span className="mono"> ${subscription.outputId}</span>을(를) 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
+                  <span className="mono"> ${subscription.outputId}</span>을(를) 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && moveNote(subscriptions ?? [], subscription, subscribable.runId)}
                   ${subscribable !== null && html`
                     <button type="button" className="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
                       data-move-subscription=${subscription.keeperName}

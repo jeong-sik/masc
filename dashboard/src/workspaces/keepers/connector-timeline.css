@@ -12,6 +12,8 @@
 .ct-view {
   --ct-gap: clamp(var(--sp-3), 2.6vw, 48px);
   --ct-hit: 28px;
+  --ct-pick-space: 0px;
+  --ct-leading: calc(var(--ct-pick-space) + max(5.8rem, 6 * var(--fs-13) + var(--sp-3)));
   --identity-mark-size: 18px;
   background: var(--bg-1);
   color: var(--ct-ink);
@@ -140,13 +142,8 @@
 .ct-empty { color: var(--ct-muted); padding: 10vh var(--sp-3); text-align: center; }
 .ct-day { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-4) 0; color: var(--ct-muted); font-size: var(--fs-13); font-weight: 570; }
 .ct-day::after { content: ''; height: 1px; background: var(--line-1); flex: 1; }
-/* Only reserve a selection column when the reader can attach records.
-   Rows the reader cannot select still share the same time and content edges. */
-:is(.ct-list, .ct-cited-outside) {
-  --ct-pick-space: 0px;
-  --ct-leading: calc(var(--ct-pick-space) + max(5.8rem, 6 * var(--fs-13) + var(--sp-3)));
-}
-:is(.ct-list, .ct-cited-outside):has(.ct-stamp > .ct-attach) { --ct-pick-space: calc(var(--ct-hit) + var(--sp-2)); }
+/* Share the time column even if only the out-of-filter citation can be selected. */
+.ct-view:has(.ct-stamp > .ct-attach) { --ct-pick-space: calc(var(--ct-hit) + var(--sp-2)); }
 .ct-stamp {
   display: inline-flex;
   align-items: center;
@@ -167,7 +164,7 @@
 .ct-row, .ct-conversation { display: grid; grid-template-columns: var(--ct-leading) minmax(0, 1fr); }
 .ct-row { scroll-margin-top: 11rem; }
 .ct-list > div + div > .ct-row:only-child { border-block-start: 1px solid var(--ct-rule); }
-.ct-list .ct-row { padding-block: var(--sp-1); }
+:is(.ct-list, .ct-cited-outside) .ct-row { padding-block: var(--sp-1); }
 .ct-list .ct-row:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ct-line { grid-column: 1 / -1; gap: var(--sp-2) var(--sp-3); padding-block: var(--sp-2) var(--sp-3); overflow-wrap: anywhere; }
 .ct-event-sub { display: contents; }

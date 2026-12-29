@@ -184,13 +184,13 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
       tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
   in
-  let resolved_row ~agent ~turn ~cost_usd =
+  let row usage_projection ~agent ~turn ~cost_usd =
     Cost_ledger.to_json
       { Cost_ledger.agent
       ; task_id = None
       ; model = "eff_fixture"
       ; usage = Cost_ledger.Usage_reported { input_tokens = 100; output_tokens = 50; cost_usd }
-      ; usage_projection = Cost_ledger.Resolved_delta
+      ; usage_projection
       ; timestamp
       ; ts_unix = ts
       ; source =
@@ -201,10 +201,13 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
             }
       }
   in
+  let resolved_row = row Cost_ledger.Resolved_delta in
   let store = Cost_ledger.store_of_base_path ~base_path in
   Fun.protect
     ~finally:(fun () -> Dated_jsonl.close store)
     (fun () ->
+      Dated_jsonl.append_at store ~ts (row (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
+        ~agent:"pending" ~turn:1 ~cost_usd:2.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"alpha" ~turn:1 ~cost_usd:0.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:1 ~cost_usd:4.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:2 ~cost_usd:5.5));
@@ -225,7 +228,7 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
     "{ keeperEfficiency { daysCovered toolRowsRejected costRowsDecoded costRowsRejected costRowsUnattributed \
      costFieldsComplete fleet { turnsTotal costComplete rates { costUsdPerTurn callsPerTurn \
      toolSPerTurn inputTokensPerTurn outputTokensPerTurn } } \
-     keepers { keeper turns costUsd failed unsettled malformed \
+     keepers { keeper turns costUsd costSubtotalUsd costComplete rawOnlyTurns manualRows inputTokensComplete outputTokensComplete failed unsettled malformed \
      toolTiming { rowsComplete measured missing invalid overflowed subtotalMs totalMs } } } }"
   in
   let run ~caller ~reads_keeper =
@@ -240,7 +243,19 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
     (full |> member "toolRowsRejected" |> to_int);
   Alcotest.(check bool) "damaged tool rows prevent complete call rate" true
     ((full |> member "fleet" |> member "rates" |> member "callsPerTurn") = `Null);
-  Alcotest.(check int) "full fleet turnsTotal" 3
+  let pending = run ~caller:worker ~reads_keeper:(String.equal "pending") in
+  let row = pending |> member "keepers" |> index 0 in
+  Alcotest.(check bool) "a raw-only price has no subtotal" true
+    (List.assoc_opt "costSubtotalUsd" (to_assoc row) = Some `Null);
+  Alcotest.(check int) "automatic reading is linked" 0 (row |> member "manualRows" |> to_int);
+  Alcotest.(check int) "raw turn is visible" 1 (row |> member "rawOnlyTurns" |> to_int);
+  List.iter (fun key -> Alcotest.(check bool) "no settlement coverage" false (member key row |> to_bool))
+    ["costComplete"; "inputTokensComplete"; "outputTokensComplete"];
+  let rates = pending |> member "fleet" |> member "rates" in
+  List.iter (fun key -> Alcotest.(check bool) "no rate without settlement" true
+    (List.assoc_opt key (to_assoc rates) = Some `Null))
+    ["inputTokensPerTurn"; "outputTokensPerTurn"; "costUsdPerTurn"];
+  Alcotest.(check int) "full fleet turnsTotal" 4
     (full |> member "fleet" |> member "turnsTotal" |> to_int);
   List.iter
     (fun (label, caller) ->
@@ -301,6 +316,17 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   Alcotest.(check (list (float 1e-9))) "intact required rates" [3.; 0.5; 100.; 50.]
     (List.map (fun key -> member key observed |> to_float)
        ["callsPerTurn"; "costUsdPerTurn"; "inputTokensPerTurn"; "outputTokensPerTurn"]);
+  let more = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect ~finally:(fun () -> Dated_jsonl.close more) (fun () ->
+    Dated_jsonl.append_at more ~ts (resolved_row ~agent:"pending" ~turn:2 ~cost_usd:0.75));
+  let mixed = run ~caller:worker ~reads_keeper:(String.equal "pending") in
+  let partial = mixed |> member "keepers" |> index 0 in
+  Alcotest.(check (float 0.)) "partial price is measurable" 0.75
+    (member "costSubtotalUsd" partial |> to_float);
+  Alcotest.(check bool) "the amount is marked incomplete" false
+    (member "costComplete" partial |> to_bool);
+  Alcotest.(check bool) "no price per turn for the mixed month" true
+    ((mixed |> member "fleet" |> member "rates" |> member "costUsdPerTurn") = `Null);
   Alcotest.(check int) "denied all: keepers empty" 0
     (none |> member "keepers" |> to_list |> List.length)
 

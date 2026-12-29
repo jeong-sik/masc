@@ -631,8 +631,8 @@ let populated_model ~cols ~rows ~lang =
             cache_creation_tokens = obs 12_000;
             output_tokens = 48_000;
             cache_hit_pct = obs 95.7;
-            cost_usd = 21.4;
-            cost_complete = true;
+            cost_subtotal_usd = Some 21.4;
+            cost_complete = true; raw_only_turns = 0; manual_rows = 0;
             calls = 11_420;
             failed = 120;
             deferred = 5;

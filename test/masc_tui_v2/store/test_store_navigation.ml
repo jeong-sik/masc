@@ -528,8 +528,8 @@ let test_p2_grouped_top_header_row0_restoration () =
       cache_creation_tokens = Observed.known ~observed_at:t0 0;
       output_tokens = 100;
       cache_hit_pct = Observed.known ~observed_at:t0 50.0;
-      cost_usd = float_of_int (20 - i);
-      cost_complete = true;
+      cost_subtotal_usd = Some (float_of_int (20 - i));
+      cost_complete = true; raw_only_turns = 0; manual_rows = 0;
       calls = 10;
       failed = 0;
       deferred = 0;

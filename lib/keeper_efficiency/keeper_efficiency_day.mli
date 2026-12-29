@@ -18,6 +18,18 @@ type tool_timing = {
 (** [measured] includes a reported zero. The subtotal covers only measured
     calls and is absent when none were measured or addition overflowed. *)
 
+type usage_coverage = {
+  raw_only_turns : int;
+  manual_rows : int;
+  input_complete : bool;
+  output_complete : bool;
+}
+(** A raw reading proves a turn occurred but cannot settle the spend of
+    that turn by itself. Manual entries can supply totals but lack a turn
+    identity. Input and output can be absent independently. *)
+
+type cost_observation = No_amount | Priced | Amount_overflow
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -29,7 +41,9 @@ type keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : cost_observation;
   cost_complete : bool;
+  usage_coverage : usage_coverage;
   calls : int;
   failed : int;
   deferred : int;

@@ -24,8 +24,10 @@ type keeper_efficiency_row = {
   cache_creation_tokens : int Observed.t;
   output_tokens : int;
   cache_hit_pct : float Observed.t;
-  cost_usd : float;
+  cost_subtotal_usd : float option;
   cost_complete : bool;
+  raw_only_turns : int;
+  manual_rows : int;
   calls : int;
   failed : int;
   deferred : int;

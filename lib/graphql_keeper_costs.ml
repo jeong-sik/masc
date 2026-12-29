@@ -85,11 +85,29 @@ let keeper_efficiency_row_typ =
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.cost_usd)
+      ; Schema.field "costSubtotalUsd"
+          ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ k -> Keeper_efficiency.cost_subtotal_usd k)
       ; Schema.field "costComplete"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
             k.cost_complete)
+      ; Schema.field "rawOnlyTurns"
+          ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.usage_coverage.raw_only_turns)
+      ; Schema.field "manualRows"
+          ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.usage_coverage.manual_rows)
+      ; Schema.field "inputTokensComplete"
+          ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.usage_coverage.input_complete)
+      ; Schema.field "outputTokensComplete"
+          ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) ->
+            k.usage_coverage.output_complete)
       ; Schema.field "calls"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

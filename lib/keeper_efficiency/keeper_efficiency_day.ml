@@ -8,6 +8,15 @@ type tool_timing = {
   overflowed : bool;
 }
 
+type usage_coverage = {
+  raw_only_turns : int;
+  manual_rows : int;
+  input_complete : bool;
+  output_complete : bool;
+}
+
+type cost_observation = No_amount | Priced | Amount_overflow
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -19,7 +28,9 @@ type keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : cost_observation;
   cost_complete : bool;
+  usage_coverage : usage_coverage;
   calls : int;
   failed : int;
   deferred : int;
@@ -37,7 +48,8 @@ type gateway_row = {
   allowance_usd : float;
 }
 
-module Int_set = Set.Make (Int)
+type turn_state = Raw_only | Has_delta
+module Turn_map = Map.Make (Int)
 module Keeper_map = Map.Make (String)
 
 module Gateway_map = Map.Make (struct
@@ -50,10 +62,9 @@ module Gateway_map = Map.Make (struct
     ;;
   end)
 
-(* [totals.turns] is the size of [turn_ids]. The ids stay because a later row
-   can name a turn again, and a turn counts once. *)
+(* One entry per named turn. A raw row cannot undo a later settlement. *)
 type keeper_day = {
-  turn_ids : Int_set.t;
+  by_turn : turn_state Turn_map.t;
   totals : keeper_totals;
 }
 
@@ -92,6 +103,8 @@ let tool_ms (row : keeper_totals) =
   else t.subtotal_ms
 ;;
 
+let intact = { raw_only_turns = 0; manual_rows = 0; input_complete = true; output_complete = true }
+
 let zero keeper : keeper_totals =
   { keeper
   ; turns = 0
@@ -103,7 +116,9 @@ let zero keeper : keeper_totals =
   ; cache_paired_input_tokens = 0
   ; cache_hit_pct = None
   ; cost_usd = 0.0
+  ; cost_observation = No_amount
   ; cost_complete = true
+  ; usage_coverage = intact
   ; calls = 0
   ; failed = 0
   ; deferred = 0
@@ -148,6 +163,13 @@ let cache_hit_pct ~paired_read_tokens ~paired_input_tokens =
 ;;
 
 let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
+  let cost_observation =
+    match a.cost_observation, b.cost_observation with
+    | Amount_overflow, _ | _, Amount_overflow -> Amount_overflow
+    | No_amount, other | other, No_amount -> other
+    | Priced, Priced ->
+      if Float.is_finite (a.cost_usd +. b.cost_usd) then Priced else Amount_overflow
+  in
   let paired_read_tokens = add_int a.cache_paired_read_tokens b.cache_paired_read_tokens in
   let paired_input_tokens =
     add_int a.cache_paired_input_tokens b.cache_paired_input_tokens
@@ -162,7 +184,15 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; cache_paired_input_tokens = paired_input_tokens
   ; cache_hit_pct = cache_hit_pct ~paired_read_tokens ~paired_input_tokens
   ; cost_usd = add_float a.cost_usd b.cost_usd
-  ; cost_complete = a.cost_complete && b.cost_complete
+  ; cost_observation
+  ; cost_complete = a.cost_complete && b.cost_complete && cost_observation <> Amount_overflow
+  ; usage_coverage =
+      { raw_only_turns = add_int a.usage_coverage.raw_only_turns b.usage_coverage.raw_only_turns
+      ; manual_rows = add_int a.usage_coverage.manual_rows b.usage_coverage.manual_rows
+      ; input_complete = a.usage_coverage.input_complete && b.usage_coverage.input_complete
+                         && a.input_tokens <= max_int - b.input_tokens
+      ; output_complete = a.usage_coverage.output_complete && b.usage_coverage.output_complete
+                          && a.output_tokens <= max_int - b.output_tokens }
   ; calls = add_int a.calls b.calls
   ; failed = add_int a.failed b.failed
   ; deferred = add_int a.deferred b.deferred
@@ -215,13 +245,11 @@ let gateway day = labels day.by_label
 (* ------------------------------------------------------------------ *)
 (* Rows *)
 
-let count n = Int.max 0 n
-
 let change_keeper day name change =
   let keeper =
     match Keeper_map.find_opt name day.by_keeper with
     | Some keeper -> keeper
-    | None -> { turn_ids = Int_set.empty; totals = zero name }
+    | None -> { by_turn = Turn_map.empty; totals = zero name }
   in
   { day with by_keeper = Keeper_map.add name (change keeper) day.by_keeper }
 ;;
@@ -230,13 +258,29 @@ let add_totals day (row : keeper_totals) =
   change_keeper day row.keeper (fun keeper -> { keeper with totals = add keeper.totals row })
 ;;
 
-let add_turn day name turn =
+(* The denominator is one daily turn per Keeper. Update its settlement
+   state as rows arrive so a warm monthly read never scans the turn map. *)
+let add_turn day name turn projection =
+  let incoming =
+    match projection with
+    | Cost_ledger.Raw_observation _ -> Raw_only
+    | Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _ -> Has_delta
+  in
   change_keeper day name (fun keeper ->
-      if Int_set.mem turn keeper.turn_ids then keeper
-      else
-        { turn_ids = Int_set.add turn keeper.turn_ids
-        ; totals = add keeper.totals { (zero name) with turns = 1 }
-        })
+    let update ~new_turn ~raw_delta =
+      let totals = keeper.totals in
+      let coverage = totals.usage_coverage in
+      let usage_coverage =
+        { coverage with raw_only_turns = coverage.raw_only_turns + raw_delta }
+      in
+      { by_turn = Turn_map.add turn incoming keeper.by_turn
+      ; totals = { totals with turns = totals.turns + new_turn; usage_coverage } }
+    in
+    match Turn_map.find_opt turn keeper.by_turn, incoming with
+    | None, Raw_only -> update ~new_turn:1 ~raw_delta:1
+    | None, Has_delta -> update ~new_turn:1 ~raw_delta:0
+    | Some Raw_only, Has_delta -> update ~new_turn:0 ~raw_delta:(-1)
+    | Some Raw_only, Raw_only | Some Has_delta, (Raw_only | Has_delta) -> keeper)
 ;;
 
 (* A damaged value skips the row, as a malformed row is skipped everywhere. *)
@@ -253,18 +297,6 @@ let add_gateway_spend day keeper json =
       { keeper; billing_source; requests = 1; requests_with_allowance; allowance_usd }
     in
     { day with by_label = add_label day.by_label row }
-;;
-
-let cost_is_complete json =
-  match Cost_ledger.cost_reporting_of_json json with
-  | Cost_ledger.Cost_complete -> true
-  | Cost_ledger.Cost_incomplete -> false
-;;
-
-let reported_tokens json name =
-  match Json_util.get_int json name with
-  | Some tokens when tokens >= 0 -> Some tokens
-  | Some _ | None -> None
 ;;
 
 let no_cost_rows = { decoded=0; rejected=0; unattributed=0 }
@@ -307,7 +339,7 @@ let add_cost_row day json =
       | Some
           ( Cost_ledger.Turn_inference turn
           | Cost_ledger.Attempt_inference { turn; attempt = _ } ) ->
-        add_turn day keeper turn.Cost_ledger.keeper_turn_id
+        add_turn day keeper turn.Cost_ledger.keeper_turn_id row.usage_projection
       | None -> day
     in
     (match row.Cost_ledger.usage_projection with
@@ -320,11 +352,24 @@ let add_cost_row day json =
      | Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _ ->
        (match row.Cost_ledger.usage with
         | Cost_ledger.Usage_missing ->
-          add_totals day { (zero keeper) with cost_complete = false }
-        | Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd } ->
-          let cost_complete = cost_is_complete json in
-          let input_tokens = count input_tokens in
-          let cache_read_tokens = reported_tokens json "cache_read_tokens" in
+          add_totals day
+            { (zero keeper) with cost_complete = false
+            ; usage_coverage = { intact with input_complete = false; output_complete = false } }
+        | Cost_ledger.Usage_reported _ ->
+          let measured = Cost_ledger.observed_usage row json in
+          let manual_rows =
+            match row.source with
+            | Cost_ledger.Manual_cli -> 1
+            | Cost_ledger.Auto_trajectory _ -> 0
+          in
+          let usage_coverage =
+            { raw_only_turns = 0; manual_rows; input_complete = Option.is_some measured.input
+            ; output_complete = Option.is_some measured.output }
+          in
+          (* Missing values contribute nothing to known subtotals. Their
+             individual gaps remain in the corresponding completeness flags. *)
+          let input_tokens = Option.value ~default:0 measured.input in
+          let cache_read_tokens, cache_creation_tokens = Cost_ledger.observed_cache_tokens json in
           let paired_read, paired_input =
             match cache_read_tokens with
             | Some read when input_tokens > 0 && read <= input_tokens -> read, input_tokens
@@ -333,13 +378,15 @@ let add_cost_row day json =
           add_totals day
             { (zero keeper) with
               input_tokens
-            ; output_tokens = count output_tokens
+            ; output_tokens = Option.value ~default:0 measured.output
             ; cache_read_tokens
-            ; cache_creation_tokens = reported_tokens json "cache_creation_tokens"
+            ; cache_creation_tokens
             ; cache_paired_read_tokens = paired_read
             ; cache_paired_input_tokens = paired_input
-            ; cost_usd = if cost_complete then cost_usd else 0.
-            ; cost_complete
+            ; usage_coverage
+            ; cost_usd = Option.value ~default:0. measured.price
+            ; cost_observation = (match measured.price with None -> No_amount | Some _ -> Priced)
+            ; cost_complete = Option.is_some measured.price
             }))
 ;;
 
@@ -421,10 +468,20 @@ let add_tool_row day json =
 (* ------------------------------------------------------------------ *)
 (* Stored form *)
 
-let keeper_to_json (_name, { turn_ids; totals }) =
+let keeper_to_json (_name, { by_turn; totals }) =
+  let raw, settled =
+    Turn_map.fold (fun id state (raw, settled) ->
+      match state with
+      | Raw_only -> `Int id :: raw, settled
+      | Has_delta -> raw, `Int id :: settled) by_turn ([], [])
+  in
   `Assoc
     [ "keeper", `String totals.keeper
-    ; "turn_ids", `List (List.map (fun id -> `Int id) (Int_set.elements turn_ids))
+    ; "raw_only_turn_ids", `List (List.rev raw)
+    ; "resolved_turn_ids", `List (List.rev settled)
+    ; "manual_rows", `Int totals.usage_coverage.manual_rows
+    ; "input_complete", `Bool totals.usage_coverage.input_complete
+    ; "output_complete", `Bool totals.usage_coverage.output_complete
     ; "input_tokens", `Int totals.input_tokens
     ; "output_tokens", `Int totals.output_tokens
     ; "cache_read_tokens", Json_encode.int_opt totals.cache_read_tokens
@@ -432,6 +489,8 @@ let keeper_to_json (_name, { turn_ids; totals }) =
     ; "cache_paired_read_tokens", `Int totals.cache_paired_read_tokens
     ; "cache_paired_input_tokens", `Int totals.cache_paired_input_tokens
     ; "cost_usd", `Float totals.cost_usd
+    ; "cost_observation", `String (match totals.cost_observation with
+        | No_amount -> "none" | Priced -> "priced" | Amount_overflow -> "overflow")
     ; "cost_complete", `Bool totals.cost_complete
     ; "calls", `Int totals.calls
     ; "failed", `Int totals.failed
@@ -487,9 +546,25 @@ let keeper_of_json json =
   let open Result.Syntax in
   let int = Decode.required_nonnegative_int_field json in
   let* keeper = Decode.required_string_field json "keeper" in
-  let* turn_ids = Decode.required_list_field json "turn_ids" in
-  let* turn_ids = Decode.decode_list "turn_ids" turn_id_of_json turn_ids in
-  let turn_ids = Int_set.of_list turn_ids in
+  let read_turns field =
+    let* entries = Decode.required_list_field json field in
+    Decode.decode_list field turn_id_of_json entries
+  in
+  let* raw = read_turns "raw_only_turn_ids" in
+  let* settled = read_turns "resolved_turn_ids" in
+  let add_ids state acc ids =
+    List.fold_left (fun map id -> Turn_map.add id state map) acc ids
+  in
+  let by_turn = add_ids Has_delta (add_ids Raw_only Turn_map.empty raw) settled in
+  let raw_only_turns = List.length raw in
+  let turns = raw_only_turns + List.length settled in
+  let* () =
+    if Turn_map.cardinal by_turn = turns && Turn_map.for_all (fun id _ -> id > 0) by_turn
+    then Ok () else Error "duplicate or nonpositive turn"
+  in
+  let* manual_rows = int "manual_rows" in
+  let* input_complete = Decode.required_bool_field json "input_complete" in
+  let* output_complete = Decode.required_bool_field json "output_complete" in
   let* input_tokens = int "input_tokens" in
   let* output_tokens = int "output_tokens" in
   let* cache_read_tokens = Decode.required_nullable_int_field json "cache_read_tokens" in
@@ -500,6 +575,14 @@ let keeper_of_json json =
   let* cache_paired_input_tokens = int "cache_paired_input_tokens" in
   let* cost_usd = required_amount json "cost_usd" in
   let* cost_complete = Decode.required_bool_field json "cost_complete" in
+  let* observation = Decode.required_string_field json "cost_observation" in
+  let* cost_observation =
+    match observation with
+    | "none" when cost_usd = 0. -> Ok No_amount
+    | "priced" -> Ok Priced
+    | "overflow" when not cost_complete && cost_usd = Float.max_float -> Ok Amount_overflow
+    | _ -> Error "invalid saved cost observation"
+  in
   let* calls = int "calls" in
   let* failed = int "failed" in
   let* deferred = int "deferred" in
@@ -528,7 +611,8 @@ let keeper_of_json json =
   let tool_timing = { measured; missing; invalid; subtotal_ms; overflowed } in
   let totals : keeper_totals =
     { keeper
-    ; turns = Int_set.cardinal turn_ids
+    ; turns
+    ; usage_coverage = { raw_only_turns; manual_rows; input_complete; output_complete }
     ; input_tokens
     ; output_tokens
     ; cache_read_tokens
@@ -540,6 +624,7 @@ let keeper_of_json json =
           ~paired_read_tokens:cache_paired_read_tokens
           ~paired_input_tokens:cache_paired_input_tokens
     ; cost_usd
+    ; cost_observation
     ; cost_complete
     ; calls
     ; failed
@@ -550,7 +635,7 @@ let keeper_of_json json =
     ; tool_rows_complete = true
     }
   in
-  Ok (keeper, { turn_ids; totals })
+  Ok (keeper, { by_turn; totals })
 ;;
 
 let gateway_row_of_json json =

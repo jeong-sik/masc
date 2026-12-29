@@ -119,7 +119,7 @@
 
 (executable
  (name masc_cost)
- (modules masc_cost masc_cost_goal masc_cost_goal_usage)
+ (modules masc_cost masc_cost_goal masc_cost_goal_usage masc_cost_readings)
  (public_name masc-cost)
  (package masc)
  (libraries

@@ -297,14 +297,39 @@ type cost_reporting =
   | Cost_complete
   | Cost_incomplete
 
+let manual_input = "manual_input_tokens_reported"
+let manual_output = "manual_output_tokens_reported"
+let manual_cost = "manual_cost_reported"
+
+let occurrences fields key =
+  List.filter_map (fun (name, value) ->
+    if String.equal key name then Some value else None) fields
+;;
+
+let usable_counters fields =
+  match occurrences fields "usage_trust", occurrences fields "usage_anomaly",
+        occurrences fields "usage_anomaly_reasons" with
+  | ([] | [`String "trusted"]), ([] | [`Bool false]), ([] | [`List []]) -> true
+  | _ -> false
+;;
+
+let observed_cache_tokens json =
+  let fields = match json with `Assoc fields -> fields | _ -> [] in
+  let read key =
+    match occurrences fields key with
+    | [`Int n] when n >= 0 -> Some n
+    | _ -> None
+  in
+  if occurrences fields "usage_missing" = [`Bool false] && usable_counters fields
+  then read "cache_read_tokens", read "cache_creation_tokens"
+  else None, None
+;;
+
 (* This predicate also reads earlier ledger rows. A label describes the
    amount on that row. It cannot turn a rejected amount into a charge. *)
 let cost_reporting_of_json json =
   let fields = match json with `Assoc fields -> fields | _ -> [] in
-  let field key =
-    List.filter_map (fun (name, value) ->
-      if String.equal key name then Some value else None) fields
-  in
+  let field = occurrences fields in
   let amount =
     match field "cost_usd" with
     | [`Float n] when n >= 0. && Float.is_finite n -> Some n
@@ -316,21 +341,26 @@ let cost_reporting_of_json json =
     let source = field "cost_usd_source" in
     let status = field "cost_status" in
     let complete condition = if condition then Cost_complete else Cost_incomplete in
-    (match field "cost_status_reason" with
-     | [`String "no_billable_tokens"] ->
+    (match field manual_cost, field "cost_status_reason" with
+     | [`Bool true], [] when field "source" = [`String "manual_cli"]
+                              && source = [] && status = [] -> Cost_complete
+     | _ :: _, _ -> Cost_incomplete
+     | [], reason when field "source" = [`String "manual_cli"] ->
+       complete (source = [] && status = [] && reason = [] && cost > 0.)
+     | [], [`String "no_billable_tokens"] ->
        let zero key = match field key with [`Int 0] -> true | _ -> false in
        let no_cache key =
          match field key with [] | [`Null] | [`Int 0] -> true | _ -> false
        in
        complete
-         (cost = 0. && zero "input_tokens" && zero "output_tokens"
+         (cost = 0. && usable_counters fields && zero "input_tokens" && zero "output_tokens"
           && no_cache "cache_read_tokens" && no_cache "cache_creation_tokens"
           && (match source with
               | [] | [`String "reported_zero"] | [`String "agent_core_cost_unreported"] -> true
               | _ -> false)
           && (match status with [] | [`String "no_tokens"] -> true | _ -> false)
           && (match field "pricing_issues" with [] | [`List []] -> true | _ -> false))
-     | ([] | [`String "agent_core_reported_cost"]) as reason ->
+     | [], (([] | [`String "agent_core_reported_cost"]) as reason) ->
        let reported =
          match source with
          | [`String "computed"] -> cost > 0.
@@ -341,6 +371,39 @@ let cost_reporting_of_json json =
        complete (reported && (match status with [] | [`String "reported"] -> true | _ -> false))
      | _ -> Cost_incomplete)
   | _ -> Cost_incomplete
+;;
+
+type observed_usage = {
+  input : int option;
+  output : int option;
+  price : float option;
+}
+
+let observed_usage row json =
+  match row.usage with
+  | Usage_missing -> { input = None; output = None; price = None }
+  | Usage_reported { input_tokens; output_tokens; cost_usd } ->
+    let fields = match json with `Assoc fields -> fields | _ -> [] in
+    let usable = usable_counters fields in
+    let tokens key name value =
+      if not usable || value < 0 || occurrences fields name <> [`Int value] then None
+      else
+        match row.source with
+        | Auto_trajectory _ -> Some value
+        | Manual_cli ->
+          match occurrences fields key with
+          | [`Bool true] -> Some value
+          | [] when value > 0 -> Some value
+          | _ -> None
+    in
+    let price =
+      match cost_reporting_of_json json with
+      | Cost_complete -> Some cost_usd
+      | Cost_incomplete -> None
+    in
+    { input = tokens manual_input "input_tokens" input_tokens
+    ; output = tokens manual_output "output_tokens" output_tokens
+    ; price }
 ;;
 
 let reserved_fields =
@@ -416,6 +479,35 @@ let to_json ?(extra_fields = []) row =
      ]
      @ attempt_fields
      @ extra_fields)
+;;
+
+let manual_json ~agent ~task_id ~model ~ts_unix reading =
+  let agent = String.trim agent and model = String.trim model in
+  if agent = "" then Error "--agent is required for --log"
+  else if model = "" then Error "--model is required for --log"
+  else if Option.is_none reading.input && Option.is_none reading.output && Option.is_none reading.price
+  then Error "--log requires at least one token count or charge"
+  else if not (Float.is_finite ts_unix) then Error "manual cost timestamp must be finite"
+  else if Option.exists (fun n -> n < 0) reading.input then Error "--input-tokens must be non-negative"
+  else if Option.exists (fun n -> n < 0) reading.output then Error "--output-tokens must be non-negative"
+  else if Option.exists (fun n -> not (Float.is_finite n) || n < 0.) reading.price
+  then Error "--cost must be a finite non-negative number"
+  else
+    let usage = Usage_reported
+      { input_tokens = Option.value ~default:0 reading.input
+      ; output_tokens = Option.value ~default:0 reading.output
+      ; cost_usd = Option.value ~default:0. reading.price }
+    in
+    let row =
+      { agent; task_id; model; usage; usage_projection = Resolved_delta
+      ; timestamp = Masc_domain.iso8601_of_unix_seconds ts_unix
+      ; ts_unix; source = Manual_cli }
+    in
+    let provided v = `Bool (Option.is_some v) in
+    Ok (to_json ~extra_fields:
+      [ manual_input, provided reading.input
+      ; manual_output, provided reading.output
+      ; manual_cost, provided reading.price ] row)
 ;;
 
 let store_of_masc_root masc_root =

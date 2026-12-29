@@ -16,9 +16,10 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - page-frame
 
       dashboard_browser:
-        description: Browser for dashboard-looks only
+        description: Browser for dashboard-looks and page-frame only
         type: choice
         default: chromium
         options:
@@ -113,6 +114,34 @@ jobs:
           name: dashboard-looks-${{ github.sha }}${{ inputs.dashboard_browser != 'chromium' && format('-{0}', inputs.dashboard_browser) || '' }}
           path: artifacts/dashboard/looks/
           if-no-files-found: warn
+
+  page-frame:
+    if: inputs.target == 'page-frame'
+    name: Try to leave the frame of a page with scripts in ${{ inputs.dashboard_browser }}
+    runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    env:
+      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser == 'webkit-macos' && 'webkit' || inputs.dashboard_browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install the selected browser
+        working-directory: dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          if [ "$RUNNER_OS" = Linux ]; then
+            pnpm exec playwright install --with-deps "$DASHBOARD_BROWSER"
+          else
+            pnpm exec playwright install "$DASHBOARD_BROWSER"
+          fi
+      - name: Open pages that try to reach outside
+        working-directory: dashboard
+        run: node e2e/page-frame.mjs --browser "$DASHBOARD_BROWSER"
 
   exec-shim-probe:
     if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'

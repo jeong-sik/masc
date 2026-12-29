@@ -1,0 +1,13 @@
+sandbox allow-scripts
+default-src 'none'
+frame-ancestors 'self'
+base-uri 'none'
+form-action 'none'
+connect-src 'none'
+frame-src 'none'
+script-src 'unsafe-inline'
+style-src 'unsafe-inline'
+img-src data:
+font-src data:
+media-src data:
+webrtc 'block'

@@ -6,6 +6,7 @@
  (wrapped false)
  (private_modules
   artifact_foundation_source
+  page_frame_source
   play_page_source
   music_companion_expected
   keeper_stream_media_state
@@ -274,6 +275,18 @@
     (echo "|foundation}\nlet component_css = {foundation|")
     (cat %{dep:../../dashboard/src/lib/artifact-foundation/components.css})
     (echo "|foundation}\n")))))
+
+; The frame in which a page with scripts runs (Server_page_frame).
+(rule
+ (target page_frame_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let document = {frame|")
+    (cat %{dep:page_frame.html})
+    (echo "|frame}\nlet policy = {frame|")
+    (cat %{dep:page_frame_policy.txt})
+    (echo "|frame}\n")))))
 
 ; The script of the Play page. The page admits only its own inline script, so
 ; its parts are joined into one module and share one scope. A part that needs

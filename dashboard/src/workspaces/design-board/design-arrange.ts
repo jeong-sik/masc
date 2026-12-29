@@ -31,6 +31,7 @@ export interface Arrangement {
   readonly parents: readonly MeasuredElement[]
   readonly edit: Signal<Proposal | null>
   readonly open: ReadonlySignal<boolean>
+  toggle(): void
   readonly words: ReadonlySignal<string>
   readonly ready: ReadonlySignal<boolean>
 }
@@ -45,7 +46,9 @@ export const carriedBy = (mark: string, { x, y }: Point): Carried => ({ mark, ed
 
 // Each inspection belongs to one point, one drawing and one selected ancestor.
 // Returning to the same coordinates on another drawing must not revive a proposal.
-export function arrange({ item, path }: Extract<Inspection, { kind: 'found' }>, carried?: Carried): Arrangement {
+export function arrange(
+  { item, path }: Extract<Inspection, { kind: 'found' }>, beforeToggle: () => void, carried?: Carried,
+): Arrangement {
   const selection = { target: item, parents: path.slice(0, path.indexOf(item)) }
   const edit = carried?.mark === item.mark ? carried.edit : signal<Proposal | null>(null)
   // The other pins only need to know which handle to show. The submit
@@ -53,7 +56,11 @@ export function arrange({ item, path }: Extract<Inspection, { kind: 'found' }>, 
   const open = computed(() => edit.value !== null)
   const words = computed(() => edit.value ? suggested(selection, edit.value) : '')
   const ready = computed(() => words.value !== '')
-  return { ...selection, edit, open, words, ready }
+  function toggle() {
+    beforeToggle()
+    edit.value = open.peek() ? null : original
+  }
+  return { ...selection, edit, open, words, ready, toggle }
 }
 
 /** Keep an item on the page. An edge already cut off must not jump when the other axis moves. */
@@ -280,7 +287,7 @@ export function ArrangeToggle({ arrangement }: { arrangement: Arrangement }) {
   const open = arrangement.open.value
   return html`
     <button type="button" className="db-arrange-toggle" aria-expanded=${open}
-      onClick=${() => { arrangement.edit.value = open ? null : original }}>${open ? '제안 취소' : '배치·부품 제안'}</button>`
+      onClick=${arrangement.toggle}>${open ? '제안 취소' : '배치·부품 제안'}</button>`
 }
 
 export function ArrangeOptions({ arrangement }: { arrangement: Arrangement }) {

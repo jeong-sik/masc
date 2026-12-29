@@ -165,15 +165,13 @@
   text-underline-offset: 3px;
 }
 
-/* It falls in, goes a little too deep, and trembles. */
+/* The tip marks the selected point and the head is an immediate drag target. */
 .db-pin[data-in-hand] {
   z-index: 2;
   cursor: grab;
   touch-action: none;
   /* The clip lies over the end of the view. Across, only the place itself has to be seen. */
   scroll-margin: 48px -34px 96px -10px;
-  transform-origin: 10px 40px;
-  animation: db-stick 255ms ease-out;
   /* It is held by its head. A press at its tip is one on the page: the pointer that stuck it in is still there. */
   pointer-events: none;
 }
@@ -194,17 +192,9 @@
   }
 }
 
-@keyframes db-stick {
-  from { translate: -10px -66px; opacity: 0; }
-  38% { translate: -10px -37px; opacity: 1; rotate: 0deg; }
-  55% { translate: -10px -40px; rotate: -4.8deg; }
-  76% { rotate: 2.4deg; }
-}
-
 .db-pin[data-in-hand]:active {
   cursor: grabbing;
 }
-
 
 /* Where it would go in. */
 .db-pin[data-in-hand]::after {
@@ -217,23 +207,15 @@
   border: 2px solid #ffffff;
   border-radius: 50%;
   outline: 2px solid var(--db-metal);
-  animation: db-here 1.4s var(--ease-out) 85ms infinite backwards;
-}
-
-@keyframes db-here {
-  from { opacity: 1; scale: 0.3; }
-  to { opacity: 0; scale: 1.3; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .db-pin[data-way="sending"] > i,
-  .db-pin[data-in-hand]::after {
+  .db-pin[data-way="sending"] > i {
     animation: none;
   }
 }
 
-:root[data-reduce-motion="on"] .db-pin[data-way="sending"] > i,
-:root[data-reduce-motion="on"] .db-pin[data-in-hand]::after {
+:root[data-reduce-motion="on"] .db-pin[data-way="sending"] > i {
   animation: none;
 }
 

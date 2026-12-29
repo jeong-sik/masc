@@ -812,6 +812,7 @@ module Comment_page = struct
       ; returned : int
       ; total : int
       ; next_offset : int option
+      ; next_after_comment_id : Comment_id.t option
       }
 
     let of_page (page : 'a page) =
@@ -819,11 +820,23 @@ module Comment_page = struct
       ; returned = List.length page.items
       ; total = page.total
       ; next_offset = page.next_offset
+      ; next_after_comment_id = None
       }
     ;;
 
+    let of_comments (page : comment page) =
+      let position = of_page page in
+      match position.next_offset with
+      | None -> position
+      | Some _ ->
+        (* Use selection order, before the formatter nests replies or the
+           next read drops an expired comment earlier in this thread. *)
+        let last = List.fold_left (fun _ (c : comment) -> Some c.id) None page.items in
+        { position with next_after_comment_id = last }
+    ;;
+
     let to_yojson position =
-      `Assoc
+      let fields =
         [ "offset", `Int position.offset
         ; "returned", `Int position.returned
         ; "total", `Int position.total
@@ -833,6 +846,11 @@ module Comment_page = struct
             | Some next -> `Int next
             | None -> `Null )
         ]
+      in
+      match position.next_after_comment_id with
+      | None -> `Assoc fields
+      | Some id ->
+        `Assoc (("next_after_comment_id", `String (Comment_id.to_string id)) :: fields)
     ;;
 
     let int_field fields name =
@@ -847,10 +865,20 @@ module Comment_page = struct
       | `Assoc fields ->
         (match int_field fields "offset", int_field fields "returned", int_field fields "total" with
          | Some offset, Some returned, Some total ->
-           (match List.assoc_opt "next_offset" fields with
-            | Some (`Int next) -> Some { offset; returned; total; next_offset = Some next }
-            | Some `Null | None -> Some { offset; returned; total; next_offset = None }
-            | Some (`Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) -> None)
+           let make next_offset next_after_comment_id =
+             Some { offset; returned; total; next_offset; next_after_comment_id }
+           in
+           (match List.assoc_opt "next_offset" fields, List.assoc_opt "next_after_comment_id" fields with
+            | Some (`Int next), None -> make (Some next) None
+            | (Some `Null | None), None -> make None None
+            | Some (`Int next), Some (`String value)
+              when offset >= 0 && next > offset && next < total && returned = next - offset
+                   && List.assoc_opt "has_more" fields = Some (`Bool true) ->
+              (match Comment_id.of_string value with
+               | Ok id when String.equal value (Comment_id.to_string id) ->
+                 make (Some next) (Some id)
+               | Ok _ | Error _ -> None)
+            | _ -> None)
          | (None | Some _), _, _ -> None)
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
     ;;
@@ -867,9 +895,14 @@ module Comment_page = struct
              total)
       | returned ->
         let following =
-          match position.next_offset with
-          | Some next -> Printf.sprintf " Read the rest with comment_offset=%d." next
-          | None -> " No comments after this page."
+          match position.next_offset, position.next_after_comment_id with
+          | Some next, Some id ->
+            let later = position.total - next in
+            Printf.sprintf
+              " %d later comment%s. Check for corrections with the same post_id and after_comment_id=%s."
+              later (if later = 1 then "" else "s") (Comment_id.to_string id)
+          | Some next, None -> Printf.sprintf " Read the rest with comment_offset=%d." next
+          | None, _ -> " No comments after this page."
         in
         (* The newest page has no forward cursor, but it may have older
            comments. Name a non-overlapping page immediately before this

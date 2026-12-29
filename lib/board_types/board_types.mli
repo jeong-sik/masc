@@ -558,20 +558,30 @@ module Comment_page : sig
       ; returned : int
       ; total : int
       ; next_offset : int option
+      ; next_after_comment_id : Comment_id.t option
+        (** Last returned comment of a live page with later replies. Use
+            [after_comment_id] on that post to follow it across offset shifts. *)
       }
 
     val of_page : 'a page -> t
+    (** Numeric position, also used for immutable submitted evidence. *)
+
+    val of_comments : comment page -> t
+    (** Live Board position. A forward anchor refers only to a comment on
+        this page. If it expires, the next read rejects the missing ID. *)
 
     val to_yojson : t -> Yojson.Safe.t
     (** [{offset, returned, total, has_more, next_offset}]; [next_offset] is
-        [null] on the last page. *)
+        [null] on the last page. [next_after_comment_id] is added only for a
+        live page with a forward anchor. *)
 
     val of_yojson : Yojson.Safe.t -> t option
     (** Total decoder: [None] for anything this module did not write. *)
 
     val line : t -> string
     (** The one line a text page carries, naming its range, a forward
-        [comment_offset] when present, and the preceding non-overlapping
+        [after_comment_id] (or [comment_offset] without an anchor) when
+        present, and the preceding non-overlapping
         [comment_offset]/[comment_limit] when older comments exist. A page at
         the end of a non-empty thread names the thread's size at the read.
         Every text rendering of a page uses this printer. *)

@@ -2575,6 +2575,7 @@ type page_view =
   ; returned : int
   ; total : int
   ; next_offset : int option
+  ; next_after_comment_id : string option
   }
 
 let page_view_of ~body ~metadata =
@@ -2598,6 +2599,8 @@ let page_view_of ~body ~metadata =
   ; returned = position.Board.Comment_page.Position.returned
   ; total = position.Board.Comment_page.Position.total
   ; next_offset = position.Board.Comment_page.Position.next_offset
+  ; next_after_comment_id =
+      Option.map Board.Comment_id.to_string position.next_after_comment_id
   }
 
 let read_page ~result_boundary ~label post_id args =
@@ -3413,13 +3416,15 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
   let comment_count = 4 in
   let page_limit = 2 in
   let post_id = create_post_with_comments ~count:comment_count in
+  let read ~label args =
+    read_page ~result_boundary:Tool_output.Sent_to_client ~label post_id args
+  in
+  let before =
+    read ~label:"before the sweep"
+      [ "comment_offset", `Int 0; "comment_limit", `Int page_limit ]
+  in
   check_page
-    ~label:"before the sweep"
-    (read_page
-       ~result_boundary:Tool_output.Sent_to_client
-       ~label:"before the sweep"
-       post_id
-       [ "comment_offset", `Int 0; "comment_limit", `Int page_limit ])
+    ~label:"before the sweep" before
     ~offset:0
     ~returned:page_limit
     ~total:comment_count
@@ -3439,6 +3444,16 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
     (Tool_result.is_success found
      && contains (Tool_result.message found) post_id
      && contains (Tool_result.message found) target_id);
+  let hit = read ~label:"selected comment before expiry" [ "comment_id", `String target_id ] in
+  let first =
+    read ~label:"oldest comment before expiry"
+      [ "comment_offset", `Int 0; "comment_limit", `Int 1 ]
+  in
+  let follow page =
+    match page.next_after_comment_id with
+    | None -> Alcotest.fail "there was a following comment"
+    | Some id -> [ "after_comment_id", `String id; "comment_limit", `Int 1 ]
+  in
   let comment_key = Board.Comment_id.to_string oldest.Board.id in
   (* Expired at epoch + 1s, then swept, the way the sweeper finds it. *)
   Hashtbl.replace store.Board.comments comment_key { oldest with Board.expires_at = 1.0 };
@@ -3449,11 +3464,23 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
     (Board.Rewrites.equal store.Board.rewrites_due
        (Board.Rewrites.of_list [ Posts; Comments ]));
   let remaining = comment_count - 1 in
-  let read ~label args =
-    read_page ~result_boundary:Tool_output.Sent_to_client ~label post_id args
-  in
   let by_position = read ~label:"old position" [ "comment_offset", `Int 1; "comment_limit", `Int 1 ] in
   let neighbour_id = Board.Comment_id.to_string neighbour.id in
+  check_get_rejected ~label:"an expired forward anchor has no substitute"
+    post_id (follow first) "names no comment of";
+  List.iter
+    (fun page ->
+       let continued = read ~label:"follow after expiry" (follow page) in
+       check_page ~label:"the immediate successor moved back one position" continued
+         ~offset:1 ~returned:1 ~total:remaining ~next_offset:(Some 2);
+       Alcotest.(check bool) "the immediate successor was read" true
+         (contains continued.body neighbour_id && not (contains continued.body target_id));
+       let last = read ~label:"follow the new anchor" (follow continued) in
+       check_page ~label:"the last comment" last
+         ~offset:2 ~returned:1 ~total:remaining ~next_offset:None;
+       Alcotest.(check (option string)) "no continuation past the last comment"
+         None last.next_after_comment_id)
+    [before; hit];
   Alcotest.(check bool) "the old position would now open a different reply" true
     (contains by_position.body neighbour_id && not (contains by_position.body target_id));
   let by_id = read ~label:"search hit" [ "comment_id", `String target_id ] in

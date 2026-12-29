@@ -26,6 +26,7 @@ on:
           - radio-paths
           - radio-reserve
           - radio-audio
+          - radio-latecut
           - radio-codec
 
       radio_base:
@@ -72,8 +73,8 @@ permissions:
 
 jobs:
   radio-audio:
-    if: inputs.target == 'radio-audio'
-    name: Receive the spot skipped without FFmpeg and exercise approved vault audio
+    if: inputs.target == 'radio-audio' || inputs.target == 'radio-latecut'
+    name: Exercise the studio encoder and approved sound
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     env:
@@ -100,11 +101,15 @@ jobs:
           sudo apt-get -qq install -y --no-install-recommends ffmpeg
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-      - name: Check spot mixing, vault approval and sample boundaries
+      - name: Check approved samples or inject a single late cut
+        env:
+          PROBE: ${{ inputs.target }}
         run: |
           set -euo pipefail
           umask 077
-          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/audio.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+          driver_name=audio
+          if [[ "$PROBE" == "radio-latecut" ]]; then driver_name=latecut; fi
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

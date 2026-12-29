@@ -171,6 +171,18 @@ async function stage(page){
   assert(observations.featured,"The media must be visible in the primary picture position");
   await page.click("#picture-fullscreen");
   await page.waitForFunction(()=>document.fullscreenElement===document.getElementById("broadcast-stage"));
+  // Seek only the local fixture to the tail and let it end naturally.
+  // The playout cue is deliberately still active when the clip ends.
+  await page.evaluate(()=>{
+    const video=document.getElementById("vault-video");
+    video.currentTime=video.duration-.45;
+  });
+  await page.waitForFunction(()=>document.getElementById("vault-video").ended);
+  observations.earlyEnd=await page.evaluate(()=>({
+    fullscreen:document.fullscreenElement?.id==="broadcast-stage",
+    stage:!document.getElementById("stage-jump").hidden,auto:!document.getElementById("studio-screen").hidden
+  }));
+  await page.screenshot({path:path.join(out,"stage-end.png")});
   const nextURL=publicOrigin+"/media/"+second;
   let release;
   const hold=new Promise(done=>{release=done});
@@ -198,7 +210,7 @@ async function stage(page){
   observations.nextSignal=await page.evaluate(()=>sampleSignal("vault-video"));
   await page.screenshot({path:path.join(out,"stage-switch.png")});
   assert(Math.abs(observations.nextSignal.hz-1000)<12&&observations.nextSignal.rms>0);
-  for(const state of [observations.pending,observations.loaded]){
+  for(const state of [observations.earlyEnd,observations.pending,observations.loaded]){
     assert(state.fullscreen&&state.stage&&!state.auto,"Fullscreen lost during the stage change");
   }
   await page.evaluate(()=>document.exitFullscreen());

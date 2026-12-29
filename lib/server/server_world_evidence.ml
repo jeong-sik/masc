@@ -15,7 +15,7 @@ type record =
   { kind : kind
   ; state : string
   ; heading : (string * Yojson.Safe.t) list
-  ; text : string
+  ; text : String_util.truncation
   ; next : int option
   ; relations : Ledger.link list
   }
@@ -79,7 +79,12 @@ let nonblank json name =
 ;;
 
 (* A protected value can cross the cut. Always mask a complete field first. *)
-let excerpt text = String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
+let excerpt text = String_util.utf8_truncate ~max_chars:720 ~suffix:"…" text
+
+let provider_field name part =
+  let value = name, `String (String_util.to_string part) in
+  if String_util.was_truncated part then [ value; name ^ "_truncated", `Bool true ] else [ value ]
+;;
 
 let optional name encode = function
   | None -> []
@@ -129,10 +134,14 @@ let observation kind json =
   if not (List.for_all String.is_valid_utf_8 (title :: List.filter_map Fun.id [ ref_id; actor ]))
   then Error "invalid world record"
   else (
-    let field value = string (excerpt (mask value)) in
+    let optional_field name = function
+      | None -> []
+      | Some value -> provider_field name (excerpt (mask value))
+    in
     let heading =
-      [ "kind", string (kind_name kind); "state", string state; "title", field title ]
-      @ optional "ref" field ref_id @ optional "actor" field actor
+      [ "kind", string (kind_name kind); "state", string state ]
+      @ provider_field "title" (excerpt (mask title))
+      @ optional_field "ref" ref_id @ optional_field "actor" actor
       @ optional "at" integer at @ optional "next" integer next
     in
     Ok (Observed { kind; state; heading; text = excerpt text; next; relations = [] }))
@@ -168,7 +177,8 @@ let memory (item : Ledger.item) =
     @ (match item.supporters with [] -> [] | names -> [ "supporters", `List (List.map field names) ])
     @ (match item.links with [] -> [] | links -> [ "relations", `List (List.map link links) ])
   in
-  { kind = Memory; state = item.state; heading; text = mask item.detail
+  (* A free-form reason for linking two facts has no claim-size bound. *)
+  { kind = Memory; state = item.state; heading; text = excerpt (mask item.detail)
   ; next = None; relations = item.links }
 ;;
 
@@ -327,7 +337,7 @@ let with_links scene selected =
 let numbered scene ~details n =
   let row = scene.rows.(n - 1) in
   let fields = ("n", integer n) :: row.heading in
-  `Assoc (if details then ("text", string row.text) :: fields else fields)
+  `Assoc (if details then provider_field "text" row.text @ fields else fields)
 ;;
 
 let citation_numbers ~allowed json =

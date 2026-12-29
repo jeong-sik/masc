@@ -229,7 +229,7 @@ let run scenario ~base_path ~serve ~configure ~ask =
       | 1 ->
         conflict := Some (Masc.World_memory_facts.add_edge ~base_path ~now:202. ~actor:"writer"
           ~from_fact_id:active.fact_id ~to_fact_id:other.fact_id ~kind:Contradicts
-          ~reason:"conflicting observations" |> written)
+          ~reason:(String.concat " " (List.init 50 (fun i -> Printf.sprintf "Conflicting observation %d." i))) |> written)
       | _ -> ());
     ignore (request 409 just_active [ narrate "혼자 남은 기록" [ 1 ] ]);
     on_response := ignore;
@@ -250,7 +250,12 @@ let run scenario ~base_path ~serve ~configure ~ask =
       in
       let row = List.hd rows in
       check string "the raw from statement" active.claim (field "title" row);
-      check string "the dated opposing statement" other.claim (field "opposing_claim" row)) sent;
+      check string "the dated opposing statement" other.claim (field "opposing_claim" row);
+      if field "stage" input = "select" then
+        check bool "the selector did not receive the reason" true (Json.member "text" row = `Null)
+      else
+        check bool "the free-form reason is marked as an excerpt" true
+          (Json.member "text_truncated" row = `Bool true)) sent;
     let whole = scene [ current active; current other; board ] in
     let _, sent = request 200 whole [ select [ 1 ]; narrate "충돌하는 기록" [ 1; 2 ]; supported ] in
     (match sent with

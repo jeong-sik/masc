@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
+import { PERIOD_WORDS } from '../../../components/common/period-switch'
+import { timeWindow, type TimeWindow } from '../../../core/time-window'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
@@ -19,18 +21,32 @@ interface Edition {
 
 export interface Draft {
   readonly words: string
-  readonly target: { readonly pick: Selection; readonly records: readonly RecordView[] } | null
+  readonly target: {
+    readonly pick: Selection
+    readonly records: readonly RecordView[]
+    readonly range?: TimeWindow | 'current'
+  } | null
 }
 
-function bind(pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
+export function memoryRange(scene: Scene): TimeWindow | 'current' {
+  return scene.memory.memoryScope === 'current' ? 'current' : timeWindow.value
+}
+
+function bind(scene: Scene, pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
+  if (pick?.collection) return { pick, records: [], range: memoryRange(scene) }
   if (!pick || !rows[0]) return null
   return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
+}
+
+export function retarget(scene: Scene, pick: Selection, words: string): Draft {
+  return { words, target: words.trim() ? bind(scene, pick, evidence(scene, pick)) : null }
 }
 
 // Offer the edited version of the same record first. If it disappeared,
 // offer the current lead by name. Neither can replace the draft on its own.
 function alternative(scene: Scene, requested: Selection | null, rows: readonly RecordView[], moved: boolean) {
   if (!requested) return []
+  if (requested.collection) return moved ? rows : []
   if (moved && rows.length > 0) return rows
   if (requested.compareTo || (!moved && requested.key !== null)) return []
   return evidence(scene, { place: requested.place, key: null })
@@ -146,7 +162,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const { run, loading, drop } = useLatestRead()
   const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
   const rows = evidence(scene, pick)
-  const moved = target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
+  const range = memoryRange(scene)
+  const collectionName = range === 'current' ? '현재 공유 기억 전체' : `최근 ${PERIOD_WORDS[range]} 변경 전체`
+  const moved = target?.range !== undefined ? target.range !== range
+    : target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
   const fresh = target ? alternative(scene, requested, rows, moved) : []
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
   const gaps = incomplete(scene, pick?.place)
@@ -246,7 +265,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ask(words.trim() || null)
     }}>
       <div className="wl-flex">
-        <label htmlFor="wl-question">${pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
+        <label htmlFor="wl-question">${pick?.collection ? collectionName : pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
         <label><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
           onChange=${(event: ChangeEvent<HTMLInputElement>) => {
             setAutomatic(false)
@@ -258,22 +277,24 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ${target && scene[target.pick.place].reportRead ? html`<small id="wl-subject">질문할 기록을 다시 읽고 있습니다.</small>`
         : moved ? html`<small className="wl-warning" id="wl-subject" role="status">
         작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
+      </small>` : pick?.collection && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">
+        기억 ${rows.length}건에서 질문에 맞는 근거를 찾습니다. 다른 장소의 기록은 보내지 않습니다.
       </small>` : pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
         ${target && '질문 대상 고정 · '}${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}
       </small>`}
       ${rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
           disabled=${loading || lost} onClick=${() => {
-            compose({ words, target: bind(requested, fresh) })
+            compose({ words, target: bind(scene, requested, fresh) })
             setEdition(null)
             setProblem(null)
-          }}>질문 대상 변경 · ${fresh[0].title} · ${fresh[0].line}</button>`}
+          }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
       <textarea ref=${questionRef} id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
         rows="2" maxLength=${2048} value=${words} disabled=${pick && !rows[0] && !words}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
           const value = event.currentTarget.value
-          compose({ words: value, target: value.trim() ? target ?? bind(pick, rows) : null })
+          compose({ words: value, target: value.trim() ? target ?? bind(scene, pick, rows) : null })
         }} />
       <${Scope} gaps=${gaps} />
       <div className="wl-flex">
@@ -286,10 +307,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     <small>${(!pick || pick.place === 'memory') && (scene.memory.memoryScope === 'current'
       ? '서버가 현재 공유 중인 기억과 판, 제안한 Keeper, 연결을 원장에서 확인합니다. '
       : '서버가 변경 번호로 당시 기록을 원장에서 확인합니다. ')}
-      ${!pick && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
-      ${(!pick || pick.place === 'memory') && '기억의 문장은 비밀값을 가린 후 전체를 사용합니다. '}
+      ${(!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
+      ${(!pick || pick.place === 'memory') && '기억의 문장은 비밀값을 가린 후 전체를 사용하고 관계 사유는 720자까지 발췌합니다. '}
       ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 발췌는 각각 720자 이내입니다. '}
-      ${pick ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.
+      ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.
       ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

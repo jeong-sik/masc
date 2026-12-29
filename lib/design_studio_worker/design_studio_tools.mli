@@ -94,6 +94,14 @@ type import = {
   see : string list option;
 }
 
+(** Words of a Keeper at an element of a draft, for whoever reads the design. *)
+type remark = {
+  draft : at_draft;
+  mark : string;  (** Of an element that is on the page. *)
+  frame : string option;
+  say : string;
+}
+
 (** With the arguments by which the same call is known when it comes again. *)
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
@@ -105,6 +113,8 @@ type asked =
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
   | Colours of { design : string; picture : a_file }  (** For whoever begins this design. *)
+  | Invite of { design : string; keeper : string }
+  | Remark of remark
 
 val what_text : what -> string
 
@@ -118,6 +128,8 @@ val look_name : string
 val show_name : string
 val release_name : string
 val import_name : string
+val invite_name : string
+val pin_name : string
 
 val to_read : ?what:what -> ?find:string -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)

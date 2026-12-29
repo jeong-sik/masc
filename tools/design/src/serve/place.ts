@@ -29,7 +29,8 @@ export function placeAt(facts: Remembered, x: number, y: number): Answers['place
 
 export function named({ nodes }: Remembered, mark: string): Answers['named'] {
   const node = nodes.find(one => one.mark === mark)
-  return node ? { say: said(node) } : refuse('no_place', `there is no ${mark} in the drawing`)
+  return node ? { say: said(node), x: node.x, y: node.y, width: node.w, height: node.h }
+    : refuse('no_place', `there is no ${mark} in the drawing`)
 }
 
 function measured({ worn, built }: Remembered, node: Placed): MeasuredElement {

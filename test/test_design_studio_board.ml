@@ -434,8 +434,37 @@ let words_are_about_what_was_picked ~sw folder =
   has text "slow-bread/1#e7";
   has text "slow-bread/1#e9"
 
+let let_in run enabled =
+  changes run Argument_shape.(closed Board.readers) "reader" [ "keeper", string "miller"; "enabled", `Bool enabled ]
+let remarks run of_ say =
+  not (call ~keeper:"miller" run "design_pin" [ "of", string of_; "say", string say ]).refused
+
+let another_keeper_says_what_it_sees ~sw folder =
+  let run = two_drafts ~sw folder and small = "제목이 작습니다" in
+  let invites ?keeper guest = not (call ?keeper run "design_invite" (show [ "keeper", string guest ])).refused in
+  is "nobody says anything there who is not let in" false (remarks run "slow-bread/1#e7" small);
+  is "the Keeper that made the design lets one in" true (invites "miller");
+  is "who lets no others in" false (invites ~keeper:"miller" "sign-painter");
+  is "and says what it sees" true (remarks run "slow-bread/1#e7" small);
+  is "once, however often the call comes" true (remarks run "slow-bread/1#e7" small);
+  is "of an element that is on the page" false (remarks run "slow-bread/1#e404" small);
+  is "even of one that lies beside it" true (remarks run "slow-bread/1#e9" "여기는 안 보입니다");
+  ignore (leaves run small : int * string);
+  texts "each word has its place, and a person's stays apart from the same one of a Keeper"
+    [ "1 at 390 (195, 40) [e1 h1]: 제목이 작습니다";
+      "1 at 390 (0, 864) [e9 section] by miller: 여기는 안 보입니다";
+      "1 at 390 (195, 70) [e7 section] by miller: 제목이 작습니다" ] (left run);
+  let read = (does run "design_read" [ "of", string "slow-bread"; "what", string "pins" ]).text in
+  List.iter (has read) [ "slow-bread/1#e7"; "slow-bread/1#e9"; "miller" ];
+  texts "the operator takes the Keeper out" [] (let_in run false);
+  is "who says nothing more" false (remarks run "slow-bread/1#e7" "더 있습니다");
+  is "and is let in by nobody else" false (invites "miller");
+  texts "until the operator does" [ "miller" ] (let_in run true);
+  is "as it was" true (remarks run "slow-bread/1#e7" "더 있습니다")
+
 let whoever_ends_a_question_hears_what_was_left_on_it ~sw folder =
   let run = two_drafts ~sw folder in
+  ignore (let_in run true : string list);
   (* Each of them a minute after the one before. *)
   let person say = pass run.clock 60.; ignore (leaves run say : int * string)
   and keeper arguments = pass run.clock 60.; (does run "design_show" arguments).text in
@@ -443,8 +472,10 @@ let whoever_ends_a_question_hears_what_was_left_on_it ~sw folder =
   person "답답합니다";
   ignore (keeper (ask [ 1; 2 ]) : string);
   person "더 크게";
+  is "a Keeper looks at it, too" true (remarks run "slow-bread/1#e7" "제목이 작습니다");
   let replaced = keeper (ask [ 1 ]) in
   tells replaced "slow-bread/1#e1" true; tells replaced "더 크게" true; tells replaced "답답합니다" false;
+  tells replaced "제목이 작습니다" false;
   person "더 작게";
   let withdrawn = keeper (show [ "withdraw", `Int 2; "because", string "전화로 들었습니다" ]) in
   tells withdrawn "더 작게" true; tells withdrawn "더 크게" false
@@ -818,6 +849,7 @@ let () =
       test "leaves words at a place" words_stay_at_their_place;
       test "leaves words about the element that was picked there" words_are_about_what_was_picked;
       test "leaves words on a question that a Keeper ends" whoever_ends_a_question_hears_what_was_left_on_it;
+      test "sees what other Keepers say, and whom a Keeper let in" another_keeper_says_what_it_sees;
       test "pins keep the picture a person saw" only_the_original_picture_identifies_an_element;
       test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;
       test "waits for nothing" words_wait_for_nothing;

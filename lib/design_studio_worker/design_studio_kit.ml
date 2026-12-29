@@ -68,8 +68,8 @@ let records kit act = down (Store.read kit.store act)
 (* -- Who comes in. -- *)
 
 let not_let_in (design : Designs.t) =
-  Reply.Wrong (Printf.sprintf "%s is a design of %s, and you were not let in. A design of your own needs another name."
-                 design.name design.owner)
+  Reply.Wrong (Printf.sprintf "%s is a design of %s, and you were not let in: %s does that with %s. A design of your own \
+                               needs another name." design.name design.owner design.owner Tools.invite_name)
 
 let known kit ~keeper name =
   let* door = records kit (fun db -> Designs.door db ~keeper name) in

@@ -77,21 +77,22 @@ let choice (asked : Rounds.t) =
 let choices asked = String.concat "\n" (List.concat_map choice asked)
 
 (* An element is named as other calls take it. What a person picked is known also where nobody can say what it is. *)
-let pin ({ design; place = { draft; frame; x; y }; picked; say; there; id = _; at = _; picture = _ } : Pins.t) =
+let pin ({ design; by; place = { draft; frame; x; y }; picked; say; there; id = _; at = _; picture = _ } : Pins.t) =
   let draft = Address.draft design draft in
   let on = match there, picked with
     | Some { mark = Some mark; words }, (Some _ | None) -> [ Address.element draft mark; Address.one_line words ]
     | Some { mark = None; words }, (Some _ | None) -> [ draft; words ]
     | None, Some mark -> [ Address.element draft mark ]
     | None, None -> [ draft ] in
-  Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)
+  let by = match by with A_person -> "" | A_keeper name -> ", said by the Keeper " ^ name in
+  Printf.sprintf "%s, at %s (%d, %d)%s: %s" (String.concat ", " on) frame x y by (Address.one_line say)
 
 let pins all = String.concat "\n" (List.map pin all)
 
-let where_words_lie = "in px from the left and the top of the page"
+let left_at = Printf.sprintf "What was said at places of %s, in px from the left and the top of the page, by a person \
+                              where no Keeper is named"
 
 let left_there whose all ~call = match all with
   | [] -> []
   | _ :: _ ->
-    let title = Printf.sprintf "What people said at places of %s, %s:" whose where_words_lie in
-    [ Reply.Long { title = Some title; text = pins all; from = 0; call } ]
+    [ Reply.Long { title = Some (left_at whose ^ ":"); text = pins all; from = 0; call } ]

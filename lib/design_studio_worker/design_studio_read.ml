@@ -73,8 +73,8 @@ let pins kit (design : Designs.t) ~from =
   match pins with
   | [] -> only [ Printf.sprintf "Nobody left words at a place of a picture of %s." design.name ]
   | _ :: _ ->
-    let title = Printf.sprintf "What people said at places of the pictures of %s, %s" design.name Said.where_words_lie in
-    Reply.one_text title (Said.pins (Places.of_all kit design pins)) ~from ~call:(to_the_pins design.name)
+    Reply.one_text (Said.left_at ("the pictures of " ^ design.name)) (Said.pins (Places.of_all kit design pins)) ~from
+      ~call:(to_the_pins design.name)
 
 (* The operator lets Keepers in to the drafts. What people were asked, and what
    they said, is open to everybody, as it is at the host. *)

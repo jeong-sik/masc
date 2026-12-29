@@ -29,9 +29,13 @@ test('the board and a pin agree, and only measured parents and visual properties
     font: { family: 'system-ui', size: 16, weight: 800, style: 'italic', ink: '#b6c8df' },
   })
   assert.deepEqual(await told({ ask: 'place', ...point }), { mark: 'e4', say: 'i "VS"' })
-  // Whoever picks the group around it hears of the group, in the same words.
-  assert.deepEqual(await told({ ask: 'named', facts: point.facts, mark: 'e4' }), { say: 'i "VS"' })
-  assert.deepEqual(await told({ ask: 'named', facts: point.facts, mark: 'e1' }), { say: 'main' })
+  // Whoever picks the group around it hears of the group, in the same words, and where the board has it.
+  for (const [mark, say] of [['e4', 'i "VS"'], ['e1', 'main']] as const) {
+    const box = path.find(one => one.mark === mark)
+    assert.ok(box)
+    const { x, y, width, height } = box
+    assert.deepEqual(await told({ ask: 'named', facts: point.facts, mark }), { say, x, y, width, height })
+  }
   const nobody = await ask({ ask: 'named', facts: point.facts, mark: 'e9' })
   assert.ok('no' in nobody && nobody.no.why === 'no_place')
   assert.deepEqual(await told({ ask: 'inspect', ...point, x: 0 }), { path: [] })

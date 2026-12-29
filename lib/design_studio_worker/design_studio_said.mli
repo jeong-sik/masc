@@ -23,10 +23,12 @@ val reached_nobody : string -> string
 (** Of a round, for this reason. *)
 
 val pins : Pins.t list -> string
-(** One a line, with what lies there and the words that a person left. *)
+(** One a line, with what lies there, the words, and the Keeper that left them
+    when no person did. *)
 
-val where_words_lie : string
-(** What the two numbers of a place are. *)
+val left_at : string -> string
+(** The title of such a list, for these pictures. It says whose the words are
+    that name no Keeper, and what the two numbers of a place are. *)
 
 val left_there : string -> Pins.t list -> call:(int -> string) -> Reply.part list
 (** The same as a part of an answer, under the name of the pictures. *)

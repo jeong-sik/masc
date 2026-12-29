@@ -47,6 +47,10 @@
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
 | `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
+| `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
+| `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |
+| `.masc-tabs` | 스크립트 없는 탭 | `<input type="radio">` + `<label for>` + `.masc-tab`, `data-side="bottom"` |
+| `.masc-course` | 강좌 | `.masc-path`, `.masc-aims`, `.masc-term`, `.masc-steps`, `.masc-side`, `.masc-quiz`. `lessons.md` |
 | `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
 
 ## 카드 질감과 버튼 색을 함께 쓰기

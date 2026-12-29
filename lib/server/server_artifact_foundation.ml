@@ -50,7 +50,11 @@ let layered body =
   String.concat "\n"
     ([ "@layer masc-fallback, masc-foundation;"; ""; "@layer masc-foundation {" ]
      @ body
-     @ [ ""; indent_css Artifact_foundation_source.component_css; "}" ])
+     @ [ "";
+         indent_css Artifact_foundation_source.component_css;
+         "";
+         indent_css Artifact_foundation_source.kind_css;
+         "}" ])
 
 (* The Dashboard bridges its own light or dark theme; a shared link has none, so
    the reader's colour scheme picks the token set. *)

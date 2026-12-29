@@ -1,0 +1,437 @@
+/* Three kinds of page beside the report: a paper, a sheet and a course.
+   A rule for a bare element inside one stays in :where(), so it wins over
+   elements.css only and every other primitive keeps its own look. */
+
+/* ── Paper: a document that is read from top to bottom, printed or signed ── */
+/* 794px is the width of A4 at 96 pixels an inch. */
+.masc-paper {
+  max-width: 794px;
+  margin: 0 auto;
+  padding: clamp(20px, 8%, 72px);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
+  box-shadow: 0 18px 40px -28px rgb(0 0 0 / 0.55);
+}
+
+.masc-paper-head {
+  display: flow-root;
+  margin-block-end: 28px;
+  padding-block-end: 18px;
+  border-bottom: 2px solid var(--fg-1);
+}
+
+.masc-paper-head > h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 4vw, 1.9rem);
+}
+
+.masc-paper-head > h1 + * { margin-block-start: 14px; }
+
+:where(.masc-paper h2) {
+  margin: 2em 0 0.7em;
+  padding-block-end: 6px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 1.2rem;
+}
+
+:where(.masc-paper h3) { margin: 1.6em 0 0.5em; }
+
+:where(.masc-paper table) {
+  background: transparent;
+  border: 0;
+  border-block: 2px solid var(--fg-2);
+  border-radius: 0;
+}
+
+:where(.masc-paper) :where(th, td):not(:last-child) { border-right: 0; }
+:where(.masc-paper tbody tr:nth-child(even) td) { background: transparent; }
+
+.masc-paper .masc-kv {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 24px;
+}
+
+/* The approval box: a row of names over a row of empty cells to sign. */
+.masc-sign {
+  width: auto;
+  margin: 0 0 18px auto;
+  border: 1px solid var(--line-3);
+  border-radius: 0;
+  font-size: 12px;
+  text-align: center;
+}
+
+.masc-sign :is(th, td) {
+  min-width: 68px;
+  padding: 5px 8px;
+  border-right: 1px solid var(--line-3);
+  border-bottom: 1px solid var(--line-3);
+  background: transparent;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.masc-sign th[rowspan] { min-width: 0; }
+.masc-sign td { height: 52px; }
+.masc-sign tr > :last-child { border-right: 0; }
+.masc-sign tr:last-child > *, .masc-sign th[rowspan] { border-bottom: 0; }
+
+.masc-notes {
+  margin-block-start: 36px;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--line-2);
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+
+/* ── Sheet: a table that is searched and compared ── */
+.masc-doc:has(.masc-sheet) { max-width: 1160px; }
+
+.masc-sheet {
+  max-height: 72vh;
+  overflow: auto;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  border: 1px solid var(--line-2);
+}
+
+:where(.masc-sheet table) {
+  /* As wide as its words, up to the width of a cell; the frame scrolls. */
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  /* A table that clips its own overflow would hold its header back. */
+  overflow: visible;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.masc-sheet) :where(th, td) {
+  max-width: 26em;
+  padding: 6px 10px;
+  overflow-wrap: normal;
+}
+
+:where(.masc-sheet caption) {
+  padding: 8px 10px;
+  color: var(--fg-2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.masc-sheet thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.masc-sheet tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+:where(.masc-sheet thead th) {
+  background: var(--bg-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+:where(.masc-sheet tfoot) :where(th, td) {
+  background: var(--bg-3);
+  border-top: 2px solid var(--line-3);
+  border-bottom: 0;
+  font-weight: 700;
+}
+
+/* The names of the rows stay while the columns scroll by. */
+.masc-sheet tbody th,
+.masc-sheet table:has(tbody th) :is(thead, tfoot) tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+:where(.masc-sheet tbody th) {
+  background: var(--bg-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.masc-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A bar behind the number of a cell: <td class="masc-num masc-fill" style="--fill:42%">. */
+.masc-fill { background: linear-gradient(to right, var(--info-soft) var(--fill, 0%), transparent 0); }
+
+td[data-tone="ok"] { background-color: var(--ok-soft); color: var(--ok-fg); }
+td[data-tone="warn"] { background-color: var(--warn-soft); color: var(--warn-fg); }
+td[data-tone="err"] { background-color: var(--err-soft); color: var(--err-fg); }
+td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg); }
+
+/* Tabs without a script: input, its label, its .masc-tab, then the next three.
+   The input keeps its place beside the label at no size. Moved off the page it
+   would take the scroll position with it when a tab is chosen. */
+.masc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+.masc-tabs > input {
+  appearance: none;
+  width: 0;
+  height: 0;
+  margin: 0;
+  border: 0;
+  outline: 0;
+}
+
+.masc-tabs > label {
+  padding: 7px 14px;
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.masc-tabs > input:checked + label {
+  background: var(--bg-1);
+  color: var(--fg-1);
+  box-shadow: inset 0 2px 0 var(--brass-1);
+}
+
+.masc-tabs > input:focus-visible + label {
+  outline: 2px solid var(--focus, var(--brass-1));
+  outline-offset: -2px;
+}
+
+.masc-tab {
+  order: 1;
+  display: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.masc-tabs > input:checked + label + .masc-tab { display: block; }
+.masc-tabs[data-side="bottom"] > :is(input, label) { order: 2; }
+.masc-tabs[data-side="bottom"] > input:checked + label { box-shadow: inset 0 -2px 0 var(--brass-1); }
+
+/* ── Course: a lesson that is studied ── */
+.masc-course {
+  max-width: 760px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.masc-course > * + * { margin-block-start: 28px; }
+
+/* Where this lesson stands: <li data-done>, <li aria-current="step">, <li>. */
+.masc-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+.masc-path > li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+
+.masc-path > li::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--line-3);
+  border-radius: 50%;
+}
+
+.masc-path > li:not(:last-child)::after {
+  content: "";
+  width: 22px;
+  margin-inline: 3px 10px;
+  border-top: 1px solid var(--line-2);
+}
+
+.masc-path > [data-done] { color: var(--fg-2); }
+.masc-path > [data-done]::before { background: var(--fg-3); border-color: var(--fg-3); }
+.masc-path > [aria-current] { color: var(--fg-1); font-weight: 700; }
+.masc-path > [aria-current]::before { background: var(--brass-1); border-color: var(--brass-1); }
+
+/* What the reader can do afterwards. */
+.masc-aims {
+  padding-block: 16px;
+  border-block: 1px solid var(--line-2);
+}
+
+/* The hero above already ends in a line. */
+.masc-hero + .masc-aims {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.masc-aims > :is(h2, h3) { margin: 0 0 8px; font-size: 1rem; }
+.masc-aims > ul { margin: 0; padding: 0; list-style: none; }
+.masc-aims li { position: relative; margin: 5px 0; padding-inline-start: 26px; }
+
+.masc-aims li::before {
+  content: "\2713";
+  position: absolute;
+  inset-inline-start: 2px;
+  color: var(--brass-1);
+  font-weight: 700;
+}
+
+/* A new word and what it means: <p class="masc-term"><dfn>word</dfn> meaning</p>. */
+.masc-term {
+  margin-block: 18px;
+  padding: 14px 18px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  border-radius: var(--radius-lg);
+}
+
+.masc-term > dfn {
+  display: block;
+  color: var(--brass-1);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.masc-steps {
+  margin-block-end: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: masc-step;
+}
+
+.masc-steps > li {
+  position: relative;
+  min-height: 34px;
+  margin: 0;
+  padding: 2px 0 22px 46px;
+  counter-increment: masc-step;
+}
+
+.masc-steps > li::before {
+  content: counter(masc-step);
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--brass-border);
+  border-radius: 50%;
+  background: var(--brass-soft);
+  color: var(--fg-1);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.masc-steps > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: 34px auto 4px 15px;
+  border-inline-start: 1px solid var(--line-2);
+}
+
+/* A question whose answers explain themselves. Each label is followed by its
+   [data-answer="yes|no"]; the words stay in the page, so an export has them. */
+.masc-quiz {
+  padding: 18px 20px;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+}
+
+.masc-quiz > * { margin-block: 0; }
+.masc-quiz > * + * { margin-block-start: 8px; }
+
+.masc-quiz > label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.masc-quiz > label:hover { background: var(--bg-2); }
+.masc-quiz > label:has(:focus-visible) { outline: 2px solid var(--focus, var(--brass-1)); outline-offset: 1px; }
+.masc-quiz input { accent-color: var(--brass-1); }
+.masc-quiz > [data-answer] { display: none; padding: 2px 12px 6px 36px; color: var(--fg-2); }
+.masc-quiz > [data-answer]::before { margin-inline-end: 7px; font-weight: 700; }
+.masc-quiz > [data-answer="yes"]::before { content: "\2713"; color: var(--ok-fg); }
+.masc-quiz > [data-answer="no"]::before { content: "\2715"; color: var(--err-fg); }
+.masc-quiz > label:has(:checked) + [data-answer] { display: block; }
+.masc-quiz > label:has(:checked):has(+ [data-answer="yes"]) { border-color: var(--ok-border); background: var(--ok-soft); }
+.masc-quiz > label:has(:checked):has(+ [data-answer="no"]) { border-color: var(--err-border); background: var(--err-soft); }
+
+/* A remark beside the text, and inside it where there is no room beside. */
+.masc-side {
+  margin-block: 14px;
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--line-2);
+  color: var(--fg-2);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+@media screen and (min-width: 1060px) {
+  .masc-course:has(.masc-side) {
+    max-width: 996px;
+    padding-inline-end: 236px;
+  }
+
+  .masc-course .masc-side {
+    float: right;
+    clear: right;
+    width: 204px;
+    margin: 4px -236px 14px 0;
+  }
+
+  /* A section that holds its floats would clip the remark's column. */
+  .masc-course :is(.masc-section, .masc-steps > li) { display: block; }
+}
+
+@media (max-width: 640px) {
+  .masc-paper { padding: 20px 16px; }
+  .masc-steps > li { padding-inline-start: 40px; }
+}
+
+@media print {
+  .masc-paper { max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; }
+  .masc-sheet { max-height: none; overflow: visible; }
+  .masc-sheet :is(thead, tfoot, th, td) { position: static; }
+  .masc-sheet tfoot { display: table-row-group; }
+  .masc-tabs { display: block; }
+  .masc-tabs > input { display: none; }
+  .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; box-shadow: none; }
+  .masc-tab, .masc-quiz > [data-answer] { display: block; }
+  .masc-quiz, .masc-term, .masc-steps > li { break-inside: avoid; }
+}

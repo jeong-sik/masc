@@ -53,11 +53,16 @@ export async function measurePanel({page,trial,primary,board,card,press,studio})
   const picker=board.getByRole('combobox',{name:'시안 1 요소 선택'})
   await picker.locator('option[value="'+heading.mark+'"]').waitFor({state:'attached'})
   const steps={}
+  const stablePin=()=>primary.locator(pin).evaluate(async button=>{
+    await Promise.all(button.getAnimations().map(animation=>animation.finished))
+    const rect=button.getBoundingClientRect(),sheet=button.parentElement.getBoundingClientRect()
+    return (rect.top+40-sheet.top)*276/sheet.height
+  })
   steps.pick=await measure('change',pin,()=>picker.selectOption(heading.mark))
-  const original=await primary.locator(pin).boundingBox()
+  const original=await stablePin()
   steps.arrow=await measure('keydown',pin,()=>page.keyboard.press('ArrowDown'))
-  const moved=await primary.locator(pin).boundingBox()
-  assert(Math.abs(moved.y-original.y-8)<1)
+  const moved=await stablePin()
+  assert(Math.abs(moved-original-8)<1,JSON.stringify({trial,original,moved,steps}))
   const coords=()=>board.locator('.db-geometry data').evaluateAll(nodes=>nodes.map(n=>Number(n.innerText)))
   assert.deepEqual(await coords(),[heading.x,heading.y])
   for(let n=1;n<=2;n++){
@@ -65,6 +70,7 @@ export async function measurePanel({page,trial,primary,board,card,press,studio})
     await page.keyboard.press('ArrowRight')
     assert.deepEqual(await coords(),[heading.x+1,heading.y])
     steps['cancel'+n]=await measure('click',pin,()=>press('제안 취소'))
+    assert(Math.abs((await stablePin())-moved)<1,'Keep the shifted pin when reverting a proposal')
     assert.deepEqual(await coords(),[heading.x,heading.y])
   }
   assert.equal(studio.calls.filter(a=>a.kind==='pin').length,0)

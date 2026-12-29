@@ -4,6 +4,7 @@
     Provider attempts, stream events, and tool hooks write this projection. *)
 
 type activity = Preparing | Awaiting_response | Receiving_response | Tool_observed | Failed
+[@@deriving enumerate]
 
 type response_channel =
   | No_content
@@ -1044,12 +1045,17 @@ let status_text preview =
        ; Option.map (fun name -> "last observed tool: " ^ name) preview.last_tool
        ; Option.map (fun detail -> "last failure: " ^ detail) preview.last_failure ])
 
-let activity_to_json = function
-  | Preparing -> `String "preparing"
-  | Awaiting_response -> `String "waiting"
-  | Receiving_response -> `String "streaming"
-  | Tool_observed -> `String "tool"
-  | Failed -> `String "failed"
+let activity_name = function
+  | Preparing -> "preparing"
+  | Awaiting_response -> "waiting"
+  | Receiving_response -> "streaming"
+  | Tool_observed -> "tool"
+  | Failed -> "failed"
+
+let activity_to_json activity = `String (activity_name activity)
+
+let activity_of_string name =
+  List.find_opt (fun activity -> String.equal name (activity_name activity)) all_of_activity
 
 let open_activity_to_json = function
   | Response_open { channel; started_at; since } ->

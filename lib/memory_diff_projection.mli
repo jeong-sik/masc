@@ -59,6 +59,8 @@ type claim_change_kind =
   | Retracted
 [@@deriving enumerate]
 
+val claim_change_kind_name : claim_change_kind -> string
+
 (** In every change, [recorded_at] is [None] when the stored time is not a
     date. *)
 type world_claim_change =
@@ -90,6 +92,11 @@ type world_change =
   | World_claim of world_claim_change
   | World_edge of world_added_edge
   | World_index of world_updated_index
+
+val world_change
+  : World_memory_types.change_event -> World_memory_changes.shared_change -> world_change option
+(** One entry from [World_memory_changes.read_balance_snapshot], as shown in
+    the World diff. [None] for private or unproven changes. *)
 
 type world_diff =
   { observed_rev : int  (** The newest change this reader gets, [0] for none. *)

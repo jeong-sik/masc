@@ -162,6 +162,14 @@ val multi_account_binding_active
   -> Auth_gate.binding
   -> bool
 
+val active_binding_state
+  :  permission:Masc_domain.permission
+  -> Auth_gate.binding
+  -> Authz_state.t option
+(** The same check as {!multi_account_binding_active}, returning the snapshot
+    used to admit the binding so subsequent reader decisions use that state.
+    [None] for a refused binding or an unavailable authorization zone. *)
+
 (** Compute the expiry instant (seconds since epoch) of [binding] from [state]:
     [Some] for [Player_credential], [Session] ([issued_at_ms + lifetime_ms]),
     and bounded [Pat]; [None] for non-expiring [Pat] and [Service_credential]. *)

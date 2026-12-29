@@ -251,7 +251,8 @@ let test_who_may_change_them () =
 let test_observer () =
   with_variable "OPENROUTER_API_KEY" "synthetic-loopback"
   @@ fun () ->
-  with_route (fun { fx; post; write; serve; on_disk; _ } ->
+  with_route (fun { fx; post; write; serve; on_disk; base_path; _ } ->
+    Masc_test_rbac_fixture.register_operator_keeper fx "writer";
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
     Prompt_registry.load_prompts_from_directory prompts;
@@ -287,7 +288,7 @@ steps = [
     in
     let ask = post ~headers ~path:world_observer in
     let saved = ref None in
-    World_observer_http_cases.run ~serve ~ask ~configure:(fun endpoint ->
+    World_observer_http_cases.run ~base_path ~serve ~ask ~configure:(fun endpoint ->
       configure endpoint;
       saved := Some (on_disk ()));
     check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))

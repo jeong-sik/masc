@@ -42,11 +42,26 @@ let sent call =
   Yojson.Safe.from_string words
 ;;
 
-let run ~serve ~configure ~ask =
+let written = function
+  | Ok x -> x
+  | Error error -> fail (Masc.World_memory_db.error_to_string error)
+;;
+
+let change (fact : Masc.World_memory_types.world_fact) =
+  `Assoc [ "kind", `String "memory"; "seq", `Int fact.updated_seq ]
+;;
+
+let current (fact : Masc.World_memory_types.world_fact) =
+  `Assoc [ "kind", `String "memory"; "fact_id", `String fact.fact_id; "revision", `Int fact.revision ]
+;;
+
+let run ~base_path ~serve ~configure ~ask =
   let calls = ref [] and remaining = ref [] in
+  let on_response = ref (fun _ -> ()) in
   let endpoint =
     serve (fun _ body ->
       calls := Yojson.Safe.from_string body :: !calls;
+      !on_response (List.length !calls);
       match !remaining with
       | response :: rest -> remaining := rest; response
       | [] -> reply [])
@@ -62,7 +77,14 @@ let run ~serve ~configure ~ask =
     if status <> 200 then check bool "a refused draft stays private" true (Json.member "text" answer = `Null);
     answer, List.map sent requests
   in
-  let memory n = row "memory" "updated" (Printf.sprintf "r%d" n) in
+  let put ?(keeper = "writer") ?(scope = "workspace") fact_id claim =
+    Masc.World_memory_facts.put ~base_path ~now:201. ~actor:keeper ~fact_id ~claim ~scope
+      ~category:Fact ~facets:[] ~lifecycle:Working
+      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [ "local-fact" ] })
+    |> written
+  in
+  let versions = Array.init 8 (fun i -> put "wf-harbor" (Printf.sprintf "항구 %d" (i + 1))) in
+  let memory n = change versions.(n - 1) in
   let board = row "board" "public" "광장" in
   let compare first second = scene ~focus:(`Int 1) ~compare_to:second [ first; memory 8 ] in
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
@@ -71,10 +93,17 @@ let run ~serve ~configure ~ask =
     [ "{}"; scene []; scene ~focus:(`Int 3) [ board ]; scene [ row "private" "sent" "letter" ]
     ; scene [ row "board" "direct" "letter" ]; scene [ row "board" "unlisted" "letter" ]
     ; scene [ row "goal" "free-form" "status" ]; scene [ row "task" "executing" "wrong kind" ]
+    ; scene [ row "turn" "completed" "state from another source" ]
+    ; scene [ row "candle" "running" "state from another source" ]
     ; scene ~mode:"imagine" [ board ]; compare board 2; compare (memory 7) 1; compare (memory 7) 3
     ; scene ~question:(`String (String.make 2049 'q')) [ board ]
     ; scene [ row ~next:2 "turn" "waiting" "dawn"; memory 8 ]
     ; scene [ row ~next:2 "task" "done" "work" ]
+    ; scene [ row "memory" "updated" "a browser cannot supply a memory" ]
+    ; scene [ `Assoc [ "kind", `String "memory"; "seq", `Int versions.(0).updated_seq;
+                      "title", `String "injected heading" ] ]
+    ; scene [ memory 7; memory 7 ]; scene [ current versions.(7); memory 8 ]
+    ; scene ~focus:(`Int 1) ~compare_to:2 [ memory 8; memory 7 ]
     ];
   let limit = Env_config_runtime.Transport.max_body_bytes_env in
   Masc_test_deps.with_process_env limit None (fun () ->
@@ -171,5 +200,78 @@ let run ~serve ~configure ~ask =
      the other page fails, even when it names positions from the left. *)
   ignore (request 503 pages [ too_large; too_large; select [ 2 ]; select [ 1 ]; select [ 1 ] ]);
   ignore (request 413 (scene [ board ]) [ too_large; too_large ]);
-  ignore (request 413 pages [ select [ 1 ]; too_large; too_large ])
+  ignore (request 413 pages [ select [ 1 ]; too_large; too_large ]);
+  let other = put "wf-other" "항구 7" in
+  let private_ = put ~scope:"keeper:writer" "wf-private" "personal" in
+  let denied = put ~keeper:"unregistered" "wf-denied" "not shared with this reader" in
+  ignore (request 400 (compare (change other) 2) []);
+  List.iter (fun item -> ignore (request 409 (scene [ item ]) []))
+    [ change private_; current private_; change denied; current denied; current versions.(6) ];
+  let _, sent = request 200 (compare (memory 7) 2) [ narrate "바뀌었습니다." [ 1; 2 ]; supported ] in
+  List.iter (fun input ->
+    let rows = entries "evidence" input in
+    check (list string) "original two sentences in order" [ "항구 7"; "항구 8" ]
+      (List.map (field "title") rows);
+    check (list int) "the stored revisions" [ 7; 8 ]
+      (List.map (fun row -> Json.(member "revision" row |> to_int)) rows)) sent;
+  let active = versions.(7) in
+  let just_active = scene ~focus:(`Int 1) [ current active ] in
+  (* Both revisions stay the same. A new direct objection must nevertheless
+     stop review of a draft that never saw the second memory. *)
+  let conflict = ref None in
+  on_response := (function
+    | 1 ->
+      conflict := Some (Masc.World_memory_facts.add_edge ~base_path ~now:202. ~actor:"writer"
+        ~from_fact_id:active.fact_id ~to_fact_id:other.fact_id ~kind:Contradicts
+        ~reason:"conflicting observations" |> written)
+    | _ -> ());
+  ignore (request 409 just_active [ narrate "혼자 남은 기록" [ 1 ] ]);
+  on_response := ignore;
+  ignore (request 409 just_active []);
+  ignore (request 409 (scene [ current active ]) []);
+  let edge = match !conflict with Some edge -> edge | None -> fail "edge write did not run" in
+  let dated = `Assoc [ "kind", `String "memory"; "seq", `Int edge.created_seq ] in
+  let _, sent = request 200 (scene [ dated; memory 8; row "candle" "disabled" "유통량" ])
+      [ select [ 1 ]; narrate "두 관측이 다릅니다." [ 1 ]; supported ] in
+  List.iter (fun input ->
+    let rows =
+      if field "stage" input = "select" then (
+        let catalog = entries "catalog" input in
+        check string "the prior claim can inform selection" versions.(6).claim
+          (field "previous_claim" (List.nth catalog 1));
+        catalog)
+      else entries "evidence" input
+    in
+    let row = List.hd rows in
+    check string "the raw from statement" active.claim (field "title" row);
+    check string "the dated opposing statement" other.claim (field "opposing_claim" row)) sent;
+  let whole = scene [ current active; current other; board ] in
+  let _, sent = request 200 whole [ select [ 1 ]; narrate "충돌하는 기록" [ 1; 2 ]; supported ] in
+  (match sent with
+   | [ choose; draft; judge ] ->
+     let offered = List.hd (entries "catalog" choose) in
+     check string "the active statement" "항구 8" (field "title" offered);
+     check (list string) "proposers without local ids" [ "writer" ] (Json.filter_string (entries "supporters" offered));
+     check bool "store identifiers stay local" true
+       (List.for_all (fun json -> Json.member "fact_id" json = `Null) (entries "catalog" choose));
+     check (list int) "contradicting claim follows selection" [ 1; 2 ] (numbers "evidence" draft);
+     let edge = List.hd (entries "relations" (List.hd (entries "evidence" judge))) in
+     check string "the ledger relation" "contradicts" (field "kind" edge)
+   | _ -> fail "expected current facts and the recorded contradiction");
+  let _, sent = request 409 whole
+      [ select [ 1 ]; narrate "모두 동의합니다." [ 1 ]; review "insufficient" ] in
+  (match sent with
+   | [ _; _; judge ] ->
+     check (list int) "the draft cited only the first claim" [ 1 ] (numbers "evidence" judge);
+     check (list int) "the reviewer still sees the opposing claim" [ 2 ]
+       (numbers "counterevidence" judge)
+   | _ -> fail "expected a review of the one-sided claim");
+  (* Withdrawal between two calls must prevent the next dispatch, even when
+     a draft would have received a valid citation and verdict. *)
+  on_response := (function 1 -> ignore (put ~scope:"keeper:writer" active.fact_id "now private") | _ -> ());
+  ignore (request 409 whole [ select [ 1 ] ]);
+  ignore (request 409 (scene [ memory 7 ]) []);
+  on_response := (function 2 -> ignore (put other.fact_id "new wording") | _ -> ());
+  ignore (request 409 (scene ~focus:(`Int 1) [ current other ])
+    [ narrate "이전 문장" [ 1 ]; supported ])
 ;;

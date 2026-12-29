@@ -1,4 +1,5 @@
 module Fields = Json_decode_fields
+module Ledger = Server_world_memory
 module Positions = Set.Make (Int)
 module States = Map.Make (struct
     type t = string * string
@@ -16,6 +17,16 @@ type record =
   ; heading : (string * Yojson.Safe.t) list
   ; text : string
   ; next : int option
+  ; relations : Ledger.link list
+  }
+
+type input = Observed of record | Stored of Ledger.reference
+
+type request =
+  { scope : (string * Yojson.Safe.t) list
+  ; inputs : input array
+  ; mandatory : int list
+  ; incomplete : kind list
   }
 
 type t =
@@ -30,6 +41,7 @@ type draft =
   { selected : int list
   ; text : string
   ; sources : int list
+  ; objections : int list
   }
 
 type verdict = Supported | Unsupported | Insufficient
@@ -91,26 +103,21 @@ let read_state kind json =
       (match Board.visibility_of_string value with
        | Some (Board.Public | Board.Internal) -> true
        | Some (Board.Direct | Board.Unlisted) | None -> false)
-    | Memory ->
-      (match value with
-       | "added" | "updated" | "retracted" | "edge_added" | "index_upserted" -> true
-       | _ -> Option.is_some (World_memory_types.edge_kind_of_string value))
+    | Memory -> false  (* Only the ledger can name a memory's state. *)
     | Turn ->
-      (match value with
-       | "running" | "preparing" | "waiting" | "streaming" | "tool" | "failed" -> true
-       | _ -> false)
-    | Candle -> (match value with "enabled" | "disabled" | "off" -> true | _ -> false)
+      (* The turn can be live before any preview has arrived. *)
+      String.equal value "running" || Option.is_some (Keeper_turn_preview.activity_of_string value)
+    | Candle -> Graphql_candle.is_configuration_state value
   in
   if valid then Ok value else Error "unknown or ineligible world record state"
 ;;
 
-let record json =
+let observation kind json =
   let* _ =
     Fields.object_fields ~context:"world record"
       ~required:[ "kind"; "state"; "title"; "text" ]
       ~optional:[ "next"; "actor"; "ref"; "at" ] json
   in
-  let* kind = kind (Fields.member "kind" json) in
   let* state = read_state kind json in
   let* title = Fields.required_string_field json "title" in
   let* text = nonblank json "text" in
@@ -127,7 +134,39 @@ let record json =
       @ optional "ref" field ref_id @ optional "actor" field actor
       @ optional "at" integer at @ optional "next" integer next
     in
-    Ok { kind; state; heading; text = fit text; next })
+    Ok (Observed { kind; state; heading; text = fit text; next; relations = [] }))
+;;
+
+let record json =
+  let* source = kind (Fields.member "kind" json) in
+  match source with
+  | Memory -> Result.map (fun key -> Stored key) (Ledger.reference json)
+  | Turn | Task | Goal | Board | Candle -> observation source json
+;;
+
+let memory (item : Ledger.item) =
+  let field value = string (fit (mask value)) in
+  let link (link : Ledger.link) =
+    `Assoc
+      [ "from", integer link.source; "to", integer link.target
+      ; "kind", string (World_memory_types.edge_kind_to_string link.kind) ]
+  in
+  let heading =
+    [ "kind", string (kind_name Memory); "state", string item.state; "title", field item.title
+    ; "scope", string (if Option.is_some item.sequence then "change" else "current") ]
+    @ optional "ref" (fun seq -> string ("r" ^ string_of_int seq)) item.sequence
+    @ optional "revision" (fun (_, revision) -> integer revision) item.version
+    @ (if item.missing_relation then [ "incomplete_relations", `Bool true ] else [])
+    @ (match item.context with
+       | None -> []
+       | Some (Ledger.Previous claim) -> [ "previous_claim", field claim ]
+       | Some (Ledger.Opposing claim) -> [ "opposing_claim", field claim ])
+    @ optional "actor" field item.actor @ optional "at" integer item.at_ms
+    @ (match item.supporters with [] -> [] | names -> [ "supporters", `List (List.map field names) ])
+    @ (match item.links with [] -> [] | links -> [ "relations", `List (List.map link links) ])
+  in
+  { kind = Memory; state = item.state; heading; text = fit (mask item.detail)
+  ; next = None; relations = item.links }
 ;;
 
 let valid rows n = n >= 1 && n <= Array.length rows
@@ -184,11 +223,11 @@ let read body =
     match focus, compare_to, rows with
     | None, None, _ -> Ok []
     | Some n, None, _ when valid rows n -> Ok [ n ]
-    | Some 1, Some 2, [| first; second |] when first.kind = Memory && second.kind = Memory ->
+    | Some 1, Some 2, [| Stored _; Stored _ |] ->
       Ok [ 1; 2 ]
     | _ -> Error "the focus or comparison does not match the records"
   in
-  if Array.length rows = 0 || not (Array.for_all (linked rows) rows)
+  if Array.length rows = 0
   then Error "expected a nonempty scene with valid paths"
   else if String_util.utf8_length theme > 128
           || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words
@@ -206,11 +245,47 @@ let read body =
       ; "question", Json_encode.option (fun text -> string (mask text)) words
       ; "focus", Json_encode.option integer focus
       ; "compare_to", Json_encode.option integer compare_to
-      ; "counts", `List (counts rows)
-      ; "incomplete", `List (List.map (fun k -> string (kind_name k)) incomplete)
       ]
     in
-    { context; rows; required })
+    { scope = context; inputs = rows; mandatory = required; incomplete })
+;;
+
+let focus request = match request.mandatory with [] -> None | n :: _ -> Some n
+
+let references request =
+  Array.to_list request.inputs
+  |> List.mapi (fun i -> function Stored key -> Some (i + 1, key) | Observed _ -> None)
+  |> List.filter_map Fun.id
+;;
+
+let prepare request ledger =
+  let rec resolve acc i =
+    if i = Array.length request.inputs then Ok (Array.of_list (List.rev acc))
+    else
+      let n = i + 1 in
+      match request.inputs.(i) with
+      | Observed row -> resolve (row :: acc) n
+      | Stored _ ->
+        (match Ledger.find ledger n with
+         | None -> Error "missing memory"
+         | Some item -> resolve (memory item :: acc) n)
+  in
+  let* rows = resolve [] 0 in
+  let* () =
+    match request.mandatory with
+    | [ earlier; later ] when not (Ledger.can_compare ledger ~earlier ~later) ->
+      Error "a comparison needs two ordered changes to one memory"
+    | _ -> Ok ()
+  in
+  let gaps =
+    if Ledger.missing_relation ledger && not (List.mem Memory request.incomplete) then
+      Memory :: request.incomplete
+    else request.incomplete
+  in
+  let incomplete = "incomplete", `List (List.map (fun k -> string (kind_name k)) gaps) in
+  if not (Array.for_all (linked rows) rows) then Error "invalid paths"
+  else Ok { context = ("counts", `List (counts rows)) :: incomplete :: request.scope
+          ; rows; required = request.mandatory }
 ;;
 
 let catalog scene =
@@ -224,6 +299,13 @@ let split { first; last } =
     Some ({ first; last = mid }, { first = mid + 1; last }))
 ;;
 
+let neighbours scene n ~include_link seen =
+  List.fold_left (fun seen (link : Ledger.link) ->
+    if include_link link.kind then
+      Positions.add (if link.source = n then link.target else link.source) seen
+    else seen) seen scene.rows.(n - 1).relations
+;;
+
 let with_links scene selected =
   let rec add seen n =
     if Positions.mem n seen then seen
@@ -233,7 +315,9 @@ let with_links scene selected =
       | None -> seen
       | Some parent -> add seen parent)
   in
-  List.fold_left add Positions.empty selected |> Positions.elements
+  List.fold_left (fun seen n -> neighbours scene n ~include_link:(Fun.const true) (add seen n))
+    Positions.empty selected
+  |> Positions.elements
 ;;
 
 let numbered scene ~details n =
@@ -242,7 +326,7 @@ let numbered scene ~details n =
   `Assoc (if details then ("text", string row.text) :: fields else fields)
 ;;
 
-let references ~allowed json =
+let citation_numbers ~allowed json =
   let* refs = Fields.required_list_field json "sources" in
   let position = function
     | `Int n when allowed n -> Ok n
@@ -278,10 +362,20 @@ let select scene { first; last } =
   let headings = List.init (last - first + 1) (fun i -> numbered scene ~details:false (first + i)) in
   step scene ~prompt:Prompt_names.world_observer_select ~stage:"select"
     ~input:[ "catalog", `List headings ] ~properties:[ sources_property ]
-    (references ~allowed:(fun n -> n >= first && n <= last))
+    (citation_numbers ~allowed:(fun n -> n >= first && n <= last))
 ;;
 
 let evidence scene ns = "evidence", `List (List.map (numbered scene ~details:true) ns)
+
+let objections scene sources =
+  let include_link = function
+    | World_memory_types.Contradicts -> true
+    | Refines | Supersedes -> false
+  in
+  let seen = List.fold_left (fun seen n -> neighbours scene n ~include_link seen)
+      Positions.empty sources in
+  Positions.diff seen (Positions.of_list sources) |> Positions.elements
+;;
 
 let narrate scene selected =
   let selected =
@@ -294,13 +388,23 @@ let narrate scene selected =
     ~properties:[ "text", `Assoc [ "type", string "string" ]; sources_property ]
     (fun json ->
       let* text = nonblank json "text" in
-      let* sources = references ~allowed:(fun n -> Positions.mem n allowed) json in
+      let* sources = citation_numbers ~allowed:(fun n -> Positions.mem n allowed) json in
       if List.is_empty sources || not (List.for_all (fun n -> List.mem n sources) scene.required)
       then Error "expected citations including the focus and both ends of a comparison"
-      else Ok { selected; text; sources })
+      else
+        let objections = objections scene sources in
+        let extra = List.filter (fun n -> not (Positions.mem n allowed)) objections in
+        Ok { selected = selected @ extra; text; sources; objections })
 ;;
 
 let review scene draft =
+  (* The reviewer must see a known objection even when the draft omitted
+     it. It is not a citation and cannot support an otherwise ungrounded claim. *)
+  let input = [ evidence scene draft.sources; "draft", string draft.text ] in
+  let input = match draft.objections with
+    | [] -> input
+    | rows -> ("counterevidence", `List (List.map (numbered scene ~details:true) rows)) :: input
+  in
   let verdict =
     `Assoc
       [ "type", string "string"
@@ -308,7 +412,7 @@ let review scene draft =
       ]
   in
   step scene ~prompt:Prompt_names.world_observer_review ~stage:"review"
-    ~input:[ evidence scene draft.sources; "draft", string draft.text ]
+    ~input
     ~properties:[ "verdict", verdict ]
     (fun json ->
       let* verdict = Fields.required_string_field json "verdict" in

@@ -1,4 +1,6 @@
 module Evidence = Server_world_evidence
+module Ledger = Server_world_memory
+module Access = Server_auth_context
 module Refusal = Server_refusal
 module Slots = Exact_lane_slots
 module Walk = Exact_lane_walk
@@ -67,7 +69,7 @@ let refused_size passed =
 
 type error = Too_large | Refused of Refusal.t
 
-let call ~net ~clock ~base_path ~slots (step : _ Evidence.step) =
+let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
   Eio.Fiber.check ();
   let* system =
     Prompt_registry.render_prompt_template step.prompt []
@@ -89,12 +91,12 @@ let call ~net ~clock ~base_path ~slots (step : _ Evidence.step) =
       ~messages:[ Llm_provider.Types.system_msg system; Llm_provider.Types.user_msg step.message ]
       ~requirement
       ~cli_request:(Some { Slots.system_prompt = system; prompt = step.message })
-      ~before_measurement_dispatch:proceed
+      ~before_measurement_dispatch:(fun _ -> check ())
       ~on_measurement_terminal:proceed
-      ~before_dispatch:proceed
+      ~before_dispatch:(fun _ -> check ())
       ~validate_http
       ~validate_cli:step.decode
-      ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
+      ~before_cli_visit:(fun ~runtime_id:_ -> check ())
       ~on_failed:(fun ~failed ->
         log_failure step.prompt failed;
         proceed ())
@@ -105,6 +107,13 @@ let call ~net ~clock ~base_path ~slots (step : _ Evidence.step) =
     Ok (slot_id, success.accepted)
   | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; _ } ->
     Ok (runtime_id, accepted)
+  | Walk.Stopped { stop = Slots.Record_failed refusal; _ }
+  | Walk.Stopped
+      { stop = Slots.Http_stopped
+          { error = Exact.Flow_execution_terminal
+              { cause = (Exact.Flow_before_measurement_dispatch_callback_failed { cause = refusal; _ }
+                        | Exact.Flow_before_dispatch_callback_failed { cause = refusal; _ }); _ }; _ }; _ } ->
+    Error (Refused refusal)
   | Walk.Stopped { slot; _ } ->
     Log.Server.warn "world observer stage=%s model=%s dispatch stopped" step.prompt (Slots.id slot);
     Error (Refused (unavailable "해설 요청이 중단되었습니다."))
@@ -121,8 +130,8 @@ let call ~net ~clock ~base_path ~slots (step : _ Evidence.step) =
        Error (Refused (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다.")))
 ;;
 
-let observe ~base_path ~net ~clock ~slots scene =
-  let ask step = call ~net ~clock ~base_path ~slots step in
+let observe ~base_path ~net ~clock ~slots ~check scene =
+  let ask step = call ~net ~clock ~base_path ~slots ~check step in
   let rec choose page =
     match ask (Evidence.select scene page) with
     | Ok (runtime, ns) -> Ok ([ runtime ], ns)
@@ -148,14 +157,41 @@ let observe ~base_path ~net ~clock ~slots scene =
      negative verdict is terminal, never a reason to shop for another vote. *)
   let* reviewer, verdict = ask (Evidence.review scene draft) in
   match verdict with
-  | Evidence.Supported -> Ok (Evidence.publish ~selectors ~narrator ~reviewer draft)
+  | Evidence.Supported ->
+    let+ () = check () |> Result.map_error (fun error -> Refused error) in
+    Evidence.publish ~selectors ~narrator ~reviewer draft
   | Evidence.Unsupported -> Error (Refused (withheld "해설과 인용한 기록이 맞지 않아 답을 표시하지 않았습니다."))
   | Evidence.Insufficient -> Error (Refused (withheld "인용한 기록만으로는 답을 뒷받침할 수 없습니다. 다른 근거를 골라 보세요."))
 ;;
 
-let answer ~base_path body =
-  let* scene =
-    Evidence.read body |> Result.map_error (fun _ -> Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요.")
+let invalid _ = Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요."
+let changed () = withheld "선택한 기억이 달라졌거나 확인되지 않습니다. 다시 읽은 뒤 질문해 주세요."
+
+let read_memory ~base_path ~(caller : Auth_gate.authenticated) ~focus references =
+  Eio.Fiber.check ();
+  match Access.active_binding_state ~permission:Masc_domain.CanAdmin caller.binding with
+  | None -> Error (withheld "해설을 요청할 권한을 확인할 수 없습니다.")
+  | Some state ->
+    let reads_keeper keeper = Access.can_read_keeper_private ~state caller ~keeper in
+    Ledger.read ~base_path ~reads_keeper ~focus references
+    |> Result.map_error (function
+      | Ledger.Invalid -> invalid ()
+      | Changed -> changed ()
+      | Unavailable -> unavailable "공유 기억을 읽을 수 없습니다.")
+;;
+
+let answer ~base_path ~caller body =
+  let* request = Evidence.read body |> Result.map_error invalid in
+  let references = Evidence.references request in
+  let focus = Evidence.focus request in
+  let read () = read_memory ~base_path ~caller ~focus references in
+  let* ledger = read () in
+  let* scene = Evidence.prepare request ledger |> Result.map_error invalid in
+  (* A model can wait for a seat, retry on another provider or finish after
+     access was withdrawn. Never replace an old question's evidence in place. *)
+  let check () =
+    let* current = read () in
+    if Ledger.equal ledger current then Ok () else Error (changed ())
   in
   let* order =
     Runtime_order_slots.resolve ~order:None
@@ -165,7 +201,7 @@ let answer ~base_path body =
   | [], _, _ -> Error (unavailable "기본 모델 순서에 내부 작업을 받을 모델이 없습니다.")
   | _ :: _, None, _ | _ :: _, _, None -> Error (unavailable "모델 호출을 준비하고 있습니다.")
   | (_ :: _ as slots), Some net, Some clock ->
-    observe ~base_path ~net ~clock ~slots scene
+    observe ~base_path ~net ~clock ~slots ~check scene
     |> Result.map_error (function
       | Refused refusal -> refusal
       | Too_large ->

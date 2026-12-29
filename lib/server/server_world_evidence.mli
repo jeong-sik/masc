@@ -2,6 +2,7 @@
     Source numbers are scoped to one observation, even across catalog pages.
     The model cannot name a record outside the input of the current call. *)
 
+type request
 type t
 type page
 type draft
@@ -14,7 +15,12 @@ type 'a step = private
   ; decode : Yojson.Safe.t -> ('a, string) result
   }
 
-val read : string -> (t, string) result
+val read : string -> (request, string) result
+val references : request -> (int * Server_world_memory.reference) list
+val focus : request -> int option
+val prepare : request -> Server_world_memory.t -> (t, string) result
+(** Resolve each memory position from the ledger before counting or prompting.
+    A comparison requires two ordered writes of one claim. *)
 
 val catalog : t -> page option
 (** [None] for a pinned observation. A reader's choice needs no model vote. *)

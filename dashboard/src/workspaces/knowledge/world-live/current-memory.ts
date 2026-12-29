@@ -1,0 +1,42 @@
+import type { WorldEdgeKind } from '../memory-graph-model'
+import type { WorldMemoryNow } from '../world-memory-chronology-model'
+import { worldMemoryHash } from '../world-memory-location'
+import { ready, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
+
+/** The current shared claims are a separate read from the period's log.
+ * Show direct relationships only if both ends are in this reader's map. */
+export function currentMemory(now: WorldMemoryNow): District {
+  const peers = new Map<string, MemoryPeer[]>()
+  const key = (id: string) => `claim:${id}`
+  function connect(from: string, to: string, kind: WorldEdgeKind, seq: number, fromHere: boolean) {
+    let list = peers.get(from)
+    if (!list) { list = []; peers.set(from, list) }
+    list.push({ key: key(to), kind, seq, fromHere })
+  }
+  for (const [seq, { fromFactId: from, toFactId: to, kind }] of now.edges) {
+    if (from === to || !now.claims.has(from) || !now.claims.has(to)) continue
+    connect(from, to, kind, seq, true)
+    connect(to, from, kind, seq, false)
+  }
+  const records: RecordView[] = []
+  for (const { claimId, claim, stage, revision, supportingKeepers, category } of now.claims.values()) {
+    if (revision === null || revision < 1) continue
+    const links = (peers.get(claimId) ?? []).sort((a, b) => a.seq - b.seq)
+    records.push({
+      key: key(claimId), place: 'memory', state: 'current', address: { fact_id: claimId, revision },
+      version: JSON.stringify([revision, stage, claim, category, [...supportingKeepers].sort(), links]),
+      title: claim, line: [`현재 기억 · ${revision}판`, ...supportingKeepers].join(' · '),
+      detail: [stage, category?.replaceAll('_', ' ')].filter(Boolean).join(' · '),
+      at: null, peers: links, href: worldMemoryHash({ kind: 'claim', id: claimId }),
+    })
+  }
+  const missing = now.claims.size - records.length
+  return { ...ready(records, missing ? `판을 확인할 수 없는 기억 ${missing}건이 있습니다.` : null, missing > 0),
+    memoryScope: 'current' }
+}
+
+export function relatedMemory(scene: Scene, row: RecordView) {
+  if (row.place !== 'memory' || !row.peers?.length) return []
+  const keys = new Set(row.peers.map(p => p.key))
+  return scene.memory.records.filter(other => keys.has(other.key))
+}

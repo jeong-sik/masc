@@ -11,8 +11,14 @@ operator_surface: primary
 각 기록의 n은 이번 요청에서만 쓰는 번호입니다. state가 기록의 상태이고,
 next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다. 활동이나 도구 호출만으로
 성공이나 완료가 입증되지 않습니다. 작성자의 주장, 실제 관측, 인과관계를 구별하세요.
-건수는 counts의 조회 범위에만 적용됩니다. Board는 최근 목록, memory는 조회 기간으로
-한정됩니다. incomplete의 종류는 빠진 기록이 있습니다. 이름이 같거나 근접한 시각은
+건수는 counts의 조회 범위에만 적용됩니다. Board는 최근 목록입니다. memory의 scope가
+change면 기간 내 변경이고 current면 현재 공유 중인 기억입니다. supporters는 제안자입니다.
+previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
+relations에 contradicts로 연결된 기억이 서로 충돌합니다. counterevidence는 초안이 인용하지
+않은 반대 근거입니다. 이 자료로 초안의 근거를 보충하지 마세요. 관련된 반대 근거를 숨기고
+결론을 확정했는지 확인하세요. incomplete의 종류는 빠진 기록이 있습니다.
+incomplete_relations가 참인 기록은 당시 문장을 확인할 수 없거나 범위 밖에 반대 근거가 있습니다.
+이를 근거로 관계나 합의를 단정한 답은 승인하지 마세요. 이름이 같거나 근접한 시각은
 관계를 입증하지 않습니다. theme의 지명은 비유입니다.
 
 question에 대한 답인지, focus를 실제로 다뤘는지, compare_to가 있다면 두 시점을

@@ -200,6 +200,7 @@ let add_routes ~sw ~clock router =
   (* Uses the host's model order. Reading the World view never starts a model. *)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/dashboard/world-observer" (fun state _operator request reqd ->
+         with_admitted_caller reqd @@ fun caller ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
          let respond (status, json) =
            Http.Response.json_value ~request ~status
@@ -209,7 +210,7 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async_with_limit reqd
            ~max_bytes:(Http.Request.max_body_bytes ())
            ~on_body:(fun body ->
-             match Server_world_observer.answer ~base_path body with
+             match Server_world_observer.answer ~base_path ~caller body with
              | Ok answer -> respond (`OK, answer)
              | Error refusal -> refuse refusal)
            ~on_error:(function

@@ -32,7 +32,7 @@ function page(seq: number, options: {
       observedKeepers: new Set(keeperObserved ? [runningTurn.keeper] : []),
     },
     memory: { ...empty, records: [{
-      place: 'memory', state: 'added', version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
+      place: 'memory', state: 'added', address: { seq }, version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
   }
   return html`<${Guide} scene=${scene} pick=${null} draft=${draft} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${point} />`
@@ -89,10 +89,10 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const advance = async () => act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
   authSession.value = makeSignedInSession()
-  const sent: string[] = []
+  const sent: { evidence: { kind: string; seq?: number }[] }[] = []
   let release!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_input, init) => {
-    sent.push(String(init?.body))
+    sent.push(JSON.parse(String(init?.body)))
     return new Promise<Response>(resolve => { release = resolve })
   }))
   const view = render(page(1))
@@ -106,7 +106,7 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   await act(async () => { release(answer()) })
   await advance()
   expect(sent).toHaveLength(2)
-  expect(sent[1]).toContain('기록 3')
+  expect(sent[1]?.evidence).toContainEqual({ kind: 'memory', seq: 3 })
   await act(async () => { release(answer()) })
   view.rerender(page(3, { turn: { ...runningTurn, line: '답변 수신 중', at: 11 } }))
   await advance()
@@ -125,7 +125,7 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   fireEvent.click(restart)
   await advance()
   expect(sent).toHaveLength(4)
-  expect(sent[3]).toContain('기록 4')
+  expect(sent[3]?.evidence).toContainEqual({ kind: 'memory', seq: 4 })
   fireEvent.click(view.getByRole('button', { name: '중단' }))
   await act(async () => { release(reviewed('취소한 답')) })
   view.rerender(page(5))
@@ -208,12 +208,13 @@ it('refreshes after a non-leading withdrawal or state change and ignores orderin
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const advance = async () => act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
   authSession.value = makeSignedInSession()
-  const sent: { evidence: { title: string; state: string }[] }[] = []
+  const sent: { evidence: { seq?: number; title?: string; state?: string }[] }[] = []
   const point = vi.fn()
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_input, init) => {
     const body = JSON.parse(String(init?.body))
     sent.push(body)
-    const selected = body.evidence.findIndex((row: { title: string }) => row.title === (sent.length === 1 ? 'r9' : 'second'))
+    const selected = body.evidence.findIndex((row: { seq?: number; title?: string }) =>
+      sent.length === 1 ? row.seq === 9 : row.title === 'second')
     return reviewed(`관측 ${sent.length}`, [selected + 1])
   }))
   const empty: District = { state: 'ready', note: null, records: [] }
@@ -221,7 +222,7 @@ it('refreshes after a non-leading withdrawal or state change and ignores orderin
     const scene: Scene = {
       board: empty, candle: empty, task: empty, turn: empty,
       memory: { ...empty, records: revisions.map((n): RecordView => ({
-        place: 'memory', state: 'added', version: String(n), key: `memory:${n}`, title: `r${n}`, line: '추가', at: n, href: `#${n}`,
+        place: 'memory', state: 'added', address: { seq: n }, version: String(n), key: `memory:${n}`, title: `r${n}`, line: '추가', at: n, href: `#${n}`,
       })) },
       goal: { ...empty, records: [
         { place: 'goal', state: 'Completed', version: 'a', key: 'goal:a', title: 'first', line: caption, at: null, href: '#a' },
@@ -238,7 +239,7 @@ it('refreshes after a non-leading withdrawal or state change and ignores orderin
   view.rerender(show([10, 8], 'Executing', '완료'))
   expect(view.queryByText('관측 1')).toBeNull()
   await advance()
-  expect(sent[1]?.evidence.map(row => row.title)).not.toContain('r9')
+  expect(sent[1]?.evidence.map(row => row.seq)).not.toContain(9)
   expect(view.getByText('관측 2')).toBeTruthy()
   view.rerender(show([8, 10], 'Executing', 'done'))
   await advance()

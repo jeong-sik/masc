@@ -1035,9 +1035,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
       : world?.ledgerState !== 'available' || !chronology || log?.__typename !== 'WorldMemoryDiff' ? 'unavailable'
       : !hasFreshDiff || !hasFreshWorld || worldObs.refreshError || diffObs.refreshError
         || log.observedRev !== freshWorldRevision ? 'stale' : chronology
+    const current: LiveWorldProps['current'] = worldObs.kind === 'loading' ? 'loading'
+      : world?.ledgerState !== 'available' || worldObs.kind !== 'value' || worldObs.refreshError ? 'unavailable'
+      : !hasFreshWorld ? 'stale' : worldNow
     return html`<div ref=${memoryRootRef} className="kn-scroll-body">
       <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
-        <${liveWorld.Component} key=${epoch} memory=${memory} onRefresh=${() => void reread('manual')} />
+        <${liveWorld.Component} key=${epoch} memory=${memory} current=${current} onRefresh=${() => void reread('manual')} />
       <//>
     </div>`
   }

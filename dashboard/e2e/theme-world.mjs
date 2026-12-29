@@ -20,7 +20,11 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     claimChange({ at: ago(10), claimId: 'pier', seq: 47, revision: 2, actor: 'tide',
       previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인' }),
   ], ago(0))
-  const claims = [{ claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 }]
+  const claims = [
+    { claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 },
+    { claimId: 'west-tide', claim: '썰물 때도 서쪽 부두를 쓴다.', revision: 4, supportingKeepers: ['mist'] },
+    { claimId: 'west-tide-limit', claim: '썰물 때 서쪽 부두를 비운다.', revision: 1, supportingKeepers: ['moon'] },
+  ]
   let nextShift = false
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
@@ -36,6 +40,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
       case 'MemoryTabWorldMemoryQuery':
         return route.fulfill({ json: worldMemoryGraphqlBody({
           claims,
+          edges: [{ fromFactId: 'west-tide-limit', toFactId: 'west-tide', kind: 'CONTRADICTS', createdSeq: 45 }],
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
       case 'WorldMemoryDiffReadsQuery': {
@@ -74,20 +79,22 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     const asked = route.request().postDataJSON()
     questions.push(asked)
     if (asked.focus === null) {
-      const pier = asked.evidence.findIndex(row => row.ref === 'r47') + 1
+      const pier = asked.evidence.findIndex(row => row.seq === 47) + 1
       return route.fulfill({ json: {
         text: 'tide가 서쪽 부두의 재개방을 알렸습니다.', selected: [pier], sources: [pier],
         runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'], reviewer_runtime_id: 'gallery-reader',
       } })
     }
     const memory = asked.evidence[0].kind === 'memory'
-    const comparison = memory && asked.evidence.length === 2
+    const comparison = asked.compare_to === 2
+    const current = memory && asked.evidence[0].fact_id !== undefined
     return route.fulfill({ json: {
-      text: asked.evidence[0].ref === 'r56' ? '동쪽 등불 7호의 점검이 끝났습니다.'
+      text: current ? '썰물 때 부두를 쓸 수 있는지 두 기억이 엇갈립니다.'
+        : asked.evidence[0].seq === 56 ? '동쪽 등불 7호의 점검이 끝났습니다.'
         : comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
         : memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.'
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
-      sources: comparison ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
+      sources: comparison || current ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
       selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
     } })
   })
@@ -211,7 +218,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.equal(questions[3].focus, null)
-  assert.equal(questions[3].evidence.find(row => row.ref === 'r47').actor, 'tide')
+  assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
   const report = world.locator('.wl-report')
@@ -232,10 +239,29 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
-  assert.deepEqual(questions[4].evidence.map(row => row.ref), ['r56'])
+  assert.deepEqual(questions[4].evidence, [{ kind: 'memory', seq: 56 }])
   await words.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-pinned')
-  assert.deepEqual(log.faults, [])
+  await words.fill('')
+  await world.getByRole('combobox', { name: '기억 범위' }).selectOption('current')
+  const shared = world.getByRole('searchbox', { name: '현재 기억 검색' })
+  await shared.fill('썰물')
+  await world.getByRole('list', { name: '기록 목록' }).getByRole('button', { name: /썰물 때도/ }).click()
+  await world.getByRole('button', { name: /충돌 · 썰물 때 서쪽 부두를 비운다/ }).waitFor()
   assert.equal(questions.length, 5)
+  await words.fill('썰물에도 서쪽 부두를 쓸 수 있어?')
+  await hit('물어보기')
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  assert.equal(questions.length, 6)
+  assert.deepEqual(questions[5].evidence, [
+    { kind: 'memory', fact_id: 'west-tide', revision: 4 },
+    { kind: 'memory', fact_id: 'west-tide-limit', revision: 1 },
+  ])
+  assert.equal(questions[5].compare_to, undefined)
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await world.locator('.wl-report').scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-current')
+  assert.deepEqual(log.faults, [])
+  console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
 }

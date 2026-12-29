@@ -79,6 +79,11 @@ let configuration_state_name = function
   | Ccs_disabled -> "DISABLED"
   | Ccs_enabled -> "ENABLED"
 
+let is_configuration_state name =
+  List.exists
+    (fun state -> String.equal name (String.lowercase_ascii (configuration_state_name state)))
+    all_of_configuration_state
+
 type pricing_mode =
   | Cpm_off
   | Cpm_disabled

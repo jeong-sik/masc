@@ -1600,7 +1600,8 @@ let test_reply_memory_formation () =
   let claim_row = Yojson.Safe.Util.(payload |> member "matches" |> to_list |> List.hd) in
   let forged = replace "matches" (`List [replace "text" (`String "a different claim") claim_row]) payload in
   let mirror = Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:forged () in
-  let duplicate = `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) in
+  let duplicate_payload = `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) in
+  let duplicate_message = plain duplicate_payload in
   let wire_with rows =
     { wire with message_rows = Some { input_message_count = 2; source_indices_by_wire_row = rows } }
   in
@@ -1610,7 +1611,7 @@ let test_reply_memory_formation () =
   capture 7 wrong_owner;
   capture 8 mixed;
   capture 9 mirror;
-  capture 10 (plain duplicate);
+  capture 10 duplicate_message;
   capture 11 (plain forged);
   capture 12 ~input:(replace "query" (`String "other port") input) tool_result;
   capture 13 ~input:(replace "source" (`String "history") input) tool_result;
@@ -1684,7 +1685,7 @@ let test_reply_memory_formation () =
     ; 7, wrong_owner, "envelope and result have different owners"
     ; 8, mixed, "a second block cannot ride on an inline result"
     ; 9, mirror, "the structured claim contradicts the visible claim"
-    ; 10, duplicate, "the visible payload has two queries"
+    ; 10, duplicate_message, "the visible payload has two queries"
     ; 12, tool_result, "the assistant asked a different question"
     ; 13, tool_result, "the assistant chose another scope"
     ; 14, tool_result, "the serializer omitted the result"
@@ -1738,7 +1739,7 @@ let test_reply_memory_formation () =
   in
   actual_search 23 (`Assoc ["query", `String " "]);
   actual_search 24 (`Assoc ["query", `String " 8935 "; "source", `String " ALL "]);
-  capture 25 (Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:duplicate ());
+  capture 25 (Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:duplicate_payload ());
   ignore (expect "duplicate fields in the stored mirror make the artifact unreadable"
             admin (path 25) 503 : string);
   let exact = expect "exact reply evidence" admin (path 1) 200 in

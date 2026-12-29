@@ -61,7 +61,12 @@ export async function benchmark(directory, run) {
   for(const [n,spec] of specs.entries()){
     const work=await mkdtemp(join(tmpdir(),'masc-daw-'))
     const calls=[]
-    const command=async request=>{
+    let workspace
+    const command=async ({expected_workspace,...request})=>{
+      // The HTTP route validates the workspace, then gives only the command to Studio.
+      assert(expected_workspace?.base_path && expected_workspace.masc_root)
+      workspace ??= expected_workspace
+      assert.deepEqual(expected_workspace,workspace)
       const answer=await studioCommand(work,request)
       calls.push(request.op)
       return answer

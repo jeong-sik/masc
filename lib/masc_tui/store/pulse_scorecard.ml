@@ -17,7 +17,7 @@ type pulse_hero_metrics = {
   tasks_done_24h : int Observed.t;
   tasks_done_total : int Observed.t;
   tasks_in_progress : int Observed.t;
-  active_goals_count : int;
+  active_goals_count : int Observed.t;
   verdicts_24h : (int * int) Observed.t;
   candle_circulating_milli : string option;
 }
@@ -60,8 +60,15 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
     | Some c -> Observed.known ~observed_at:obs_at (f c)
     | None -> Observed.unreported
   in
+  let from_shell field =
+    let shell = m.Model.fleet.shell in
+    match field with
+    | Observed.Value { data; _ } when Observed.is_stale shell -> Observed.map (fun _ -> data) shell
+    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
+        Observed.bind shell (fun _ -> field)
+  in
   let turns_24h =
-    let shell_turns = Observed.bind m.Model.fleet.shell (fun _ -> base.turns_24h) in
+    let shell_turns = from_shell base.turns_24h in
     if Observed.is_value shell_turns then shell_turns
     else
       match
@@ -71,29 +78,7 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
       | None -> shell_turns
   in
   let spend_from_rt = Runtime_spend_store.effective_spend_24h_usd m.Model.runtime in
-  let board_posts_fb =
-    match Observed.to_option m.Model.knowledge.board with
-    | None -> Observed.unreported
-    | Some feed ->
-        let now_u = m.Model.freshness.Model.last_wall_unix in
-        let n =
-          if now_u > 0.0 then
-            List.fold_left
-              (fun acc (p : Wire_board.board_post) ->
-                if
-                  Wire_board.is_signal p
-                  && p.created_at_unix >= now_u -. 86400.0
-                then acc + 1
-                else acc)
-              0 feed.posts
-          else
-            List.fold_left
-              (fun acc (p : Wire_board.board_post) ->
-                if Wire_board.is_signal p then acc + 1 else acc)
-              0 feed.posts
-        in
-        Observed.known ~observed_at:obs_at n
-  in
+  let board_posts_24h = from_shell base.board_posts_24h in
   {
     tasks_done_24h = base.tasks_done_24h;
     tasks_done_total =
@@ -115,7 +100,7 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
         (from_backlog (fun c -> c.Wire_planning.cancelled));
     verifications_passed_24h = base.verifications_passed_24h;
     verifications_rejected_24h = base.verifications_rejected_24h;
-    board_posts_24h = or_observed base.board_posts_24h board_posts_fb;
+    board_posts_24h;
     turns_24h;
     cost_24h_usd = or_observed base.cost_24h_usd spend_from_rt;
   }
@@ -161,18 +146,7 @@ let pulse_hero_metrics m =
   in
   let p95_latency_ms = from_daily (fun s -> s.p95_ms) in
   let microvm_count, ssh_count, docker_count = sandbox_counts m in
-  let active_goals_count =
-    List.fold_left
-      (fun acc (g : Wire_goals.goal) ->
-        match g.phase with
-        | Wire_goals.Executing | Wire_goals.Verifying
-        | Wire_goals.Awaiting_confirmation ->
-            acc + 1
-        | Wire_goals.Completed | Wire_goals.Dropped | Wire_goals.Paused _
-        | Wire_goals.Blocked _ ->
-            acc)
-      0 (Work_store.goals m.Model.work)
-  in
+  let active_goals_count = Work_store.pulse_active_goal_count m.Model.work in
   let spend = Runtime_spend_store.effective_spend_24h_usd m.Model.runtime in
   let candle_circulating_milli =
     match Observed.to_option m.Model.work.candle_ledger with

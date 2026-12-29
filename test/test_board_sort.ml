@@ -286,10 +286,18 @@ let test_recent_posts_by_author_lifecycle () =
 ;;
 
 let test_count_posts_in_window_uses_recent_index () =
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-window-" "" in
-  Fun.protect ~finally:(fun () -> Unix.rmdir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Fs_compat.mkdir_p (Workspace.masc_dir (Workspace.default_config base_path));
   let store = Board.create_store ~base_path () in
+  let count () = Board.count_posts_in_window store ~since:0. ~until:500. in
+  Alcotest.(check (option int)) "source not loaded" None (count ());
+  let load () = Masc_board_handlers.Board_votes_json.load_persisted_posts store in
+  Alcotest.(check bool) "empty source loaded" true (load () = Ok 0);
+  Alcotest.(check (option int)) "observed empty source" (Some 0) (count ());
   let add id created_at =
     Board.put_post store
       (make_post ~id ~created_at ~votes_up:0 ~votes_down:0 ~reply_count:0 ())
@@ -310,38 +318,47 @@ let test_count_posts_in_window_uses_recent_index () =
     "stale key is present before window count"
     true
     (Board.Recent_post_set.mem stale_key store.Board.recent_post_index);
-  Alcotest.(check int)
+  Alcotest.(check (option int))
     "counts inclusive bounds and skips stale key"
-    3
+    (Some 3)
     (Board.count_posts_in_window store ~since:200.0 ~until:400.0);
   Alcotest.(check bool)
     "stale key was pruned from recent_post_index"
     false
     (Board.Recent_post_set.mem stale_key store.Board.recent_post_index);
-  Alcotest.(check int)
+  Alcotest.(check (option int))
     "historical window skips newer posts cleanly"
-    2
+    (Some 2)
     (Board.count_posts_in_window store ~since:100.0 ~until:200.0);
-  Alcotest.(check int)
+  Alcotest.(check (option int))
     "narrow interior window counts only matching post"
-    1
+    (Some 1)
     (Board.count_posts_in_window store ~since:250.0 ~until:350.0);
-  Alcotest.(check int)
+  Alcotest.(check (option int))
     "negative-zero upper bound still includes post at +0.0"
-    1
+    (Some 1)
     (Board.count_posts_in_window store ~since:(-1.0) ~until:(-0.0));
-  Alcotest.(check int)
-    "inverted window returns zero"
-    0
+  Alcotest.(check (option int))
+    "inverted window is unavailable"
+    None
     (Board.count_posts_in_window store ~since:400.0 ~until:200.0);
-  Alcotest.(check int)
-    "NaN since bound returns zero"
-    0
+  Alcotest.(check (option int))
+    "NaN since bound is unavailable"
+    None
     (Board.count_posts_in_window store ~since:Float.nan ~until:500.0);
-  Alcotest.(check int)
-    "NaN until bound returns zero"
-    0
-    (Board.count_posts_in_window store ~since:100.0 ~until:Float.nan)
+  Alcotest.(check (option int))
+    "NaN until bound is unavailable"
+    None
+    (Board.count_posts_in_window store ~since:100.0 ~until:Float.nan);
+  let path = Board.persist_path store in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun out -> output_string out "{broken\n");
+  Alcotest.(check bool) "damaged source fails load" true (Result.is_error (load ()));
+  Alcotest.(check (option int)) "partial post table supplies no total" None (count ());
+  Out_channel.with_open_bin path (fun _ -> ());
+  Alcotest.(check (option int)) "an edit alone is not a successful reload" None (count ());
+  Alcotest.(check bool) "reloaded" true (load () = Ok 0);
+  Alcotest.(check (option int)) "zero after recovery" (Some 0) (count ())
 ;;
 
 let () =

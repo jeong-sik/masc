@@ -45,6 +45,9 @@ val draw_sandbox_detail_notice :
 (** Draw the named read's status and the provenance of the displayed rows at
     the top of [rect]. Returns the number of body rows consumed. *)
 
+val snapshot_age_str : model:Model.t -> Clock.Mono.t option -> string option
+(** Elapsed time for an observation with a known monotonic timestamp. *)
+
 val freshness_pill :
   model:Model.t ->
   compact:bool ->

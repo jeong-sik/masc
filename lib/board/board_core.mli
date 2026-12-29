@@ -403,8 +403,9 @@ val recent_posts_by_author :
 
 (** Count posts whose [created_at] lies in [[since, until]] by walking the
     Recent index ([created_at DESC]) and stopping once timestamps fall below
-    [since]. Returns [0] when either bound is NaN or [since > until]. *)
-val count_posts_in_window : store -> since:float -> until:float -> int
+    [since]. [None] for invalid bounds or an incomplete post source. A
+    readable source with no matches gives [Some 0]. *)
+val count_posts_in_window : store -> since:float -> until:float -> int option
 
 (** {1 Comment operations} *)
 

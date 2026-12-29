@@ -20,16 +20,15 @@ type pulse_hero_metrics = {
   tasks_done_24h : int Observed.t;
   tasks_done_total : int Observed.t;
   tasks_in_progress : int Observed.t;
-  active_goals_count : int;
+  active_goals_count : int Observed.t;
   verdicts_24h : (int * int) Observed.t;  (** Passed and rejected. *)
   candle_circulating_milli : string option;
 }
 
 val effective_scorecard : Model.t -> Wire_dashboard_shell.daily_scorecard
-(** Merge [fleet.shell.scorecard_24h] with authoritative live readings from
-    [work.planning]/[backlog_counts], [work.verifications], [fleet.keepers]
-    24h turn pulses, [runtime.models_metrics]/[runtime_metrics]/[keeper_costs],
-    and [knowledge.board] so Pulse never falls back to [—] when live data exists. *)
+(** Use the shell's Board count, including its read state. Feed pages
+    cannot answer the full Board window. Supplement current Task counts
+    and spend from the corresponding live readings. *)
 
 val pulse_hero_metrics : Model.t -> pulse_hero_metrics
 (** The numbers of the band across the top of Pulse that more than one reading

@@ -38,7 +38,7 @@ const query = `query A12Readback { patchbay {
     utilities { id kind fusionPreset modelSeat { order minAnswered } }
   } }
   refusedTemplates { reason }
-  patches { id enabled cables { id fromJack toJack } }
+  patches { id revision enabled outsideText { keeper writers ask } cables { id fromJack toJack } }
   refusedPatches { idOrFile reason }
 } }`
 async function checkDrawing(id, cables) {
@@ -206,6 +206,50 @@ async function checkRecipeRoutes(baseline, readback) {
   verify('recipe-no-save', () => assert.deepEqual(after.patches, baseline.patches))
   const mode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')
   verify('recipe-kept-view', () => assert.equal(mode, 'view'))
+}
+
+// An example save must affect the lesson but leave the installed patch intact.
+async function checkHandbook(baseline, readback) {
+  stage = 'patchbay-handbook'
+  check = 'handbook-open'
+  await page.getByTestId('pb-open-manual').click()
+  const book = page.getByTestId('pb-handbook')
+  const search = book.getByRole('searchbox')
+  await search.fill('공용 승인과 규칙')
+  await search.press('Enter')
+  const lesson = book.locator('[data-reading="approval"]')
+  const run = lesson.getByRole('button', { name: '신호 시험' })
+  check = 'handbook-example-save'
+  await lesson.getByRole('checkbox', { name: '다른 대화에 게시' }).uncheck()
+  await lesson.getByRole('button', { name: '예시 저장' }).click()
+  await run.click()
+  await lesson.locator('p[data-outcome="unmatched"]').waitFor()
+  await lesson.getByRole('combobox').selectOption('answers_here')
+  await run.click()
+  await lesson.locator('p[data-outcome="matched"]').waitFor()
+  const selected = await lesson.getByRole('combobox').inputValue()
+  verify(check, () => assert.equal(selected, 'answers_here'))
+  await lesson.locator('.bench').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture('handbook-approval')
+
+  check = 'handbook-documents'
+  await search.fill('radar-feed')
+  await search.press('Enter')
+  await book.locator('.pb-book-file[open][data-match] pre').waitFor()
+  const sources = await book.locator('.pb-book-file pre').allTextContents()
+  verify(check, () => {
+    const parsed = sources.map(text => parse(text))
+    assert.equal(parsed.length, 7)
+    assert.equal(new Set(parsed.map(example => example.patch.name)).size, parsed.length)
+    for (const example of parsed) {
+      assert.equal(example.patch.enabled, false)
+      assert.ok(example.cables.length > 0)
+    }
+  })
+  await page.keyboard.press('Escape')
+  await book.waitFor({ state: 'detached' })
+  const after = await readback()
+  verify('handbook-no-save', () => assert.deepEqual(after.patches, baseline.patches))
 }
 
 async function checkCourse(baseline, readback) {
@@ -423,6 +467,7 @@ try {
     writeFileSync(`${output}/preset-readback.json`, JSON.stringify({ saved, reopened }, null, 2))
     Object.assign(receipt, { savedId: stored.id, enabled: stored.enabled,
       cableCount: stored.cables.length, reopened: true })
+    await checkHandbook(reopened, readback)
     await checkRecipeRoutes(reopened, readback)
     // An open menu can still put the first or last action off screen. Measure
     // before Playwright has a chance to scroll any of its items into view.

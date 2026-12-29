@@ -24,6 +24,7 @@ import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -38,7 +39,9 @@ import {
   sessionEpoch,
   type Observed,
 } from '../../core'
-import { useUnnamedReads } from '../../core/followed-reads'
+import { useFollowedReads } from '../../core/followed-reads'
+import { noticeNamesFor } from '../../core/observer-notice'
+import { accessLost } from '../../core/transport'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
@@ -130,6 +133,7 @@ interface TimelineTurn {
   readonly ts: number
   readonly indexEntry: PromptCaptureIndexEntry | null
   readonly turnRow: TurnRecordRow | null
+  readonly recordsAvailable: boolean
   readonly prevCapturedRef: string | null
   readonly turnDiffCounts: TurnDiffCounts | null
 }
@@ -137,6 +141,8 @@ interface TimelineTurn {
 const LIMIT_STEPS = [60, 180, 500] as const
 type TurnLimit = (typeof LIMIT_STEPS)[number]
 
+const HISTORY_READS = ['keeper_prompts'] as const
+const HISTORY_TOPICS = noticeNamesFor(HISTORY_READS)
 const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-captures:${limit}`
 const turnRecordsKey = (keeper: string, limit: number) => keeperTurnRecordsCacheKey(keeper, limit)
 // A retry can replace the first-round capture without changing the turn.
@@ -146,21 +152,27 @@ const captureKey = (keeper: string, entry: PromptCaptureIndexEntry | null) =>
   `keeper:${keeper}:prompt-capture:${captureVersion(entry)}`
 const diffKey = (keeper: string, from: PromptCaptureIndexEntry | null, to: PromptCaptureIndexEntry | null) =>
   `keeper:${keeper}:prompt-diff:${captureVersion(from)}->${captureVersion(to)}`
-const providerKey = (keeper: string, turnRef: string) => `keeper:${keeper}:provider-input:${turnRef}`
+// The final provider request can replace the one visible during execution,
+// and another attempt can prepare the very same turn again.
+function providerKey(keeper: string, turn: TimelineTurn | null) {
+  if (!turn) return `keeper:${keeper}:provider-input`
+  const version = turn.turnRow ? `record:${turn.turnRow.record.ts}` : `prepared:${turn.ts}`
+  return `keeper:${keeper}:provider-input:${turn.turnRef}@${version}`
+}
 
-function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual') {
+function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<PromptCaptureIndexPage>(
     indexKey(keeper, limit),
     (signal) => fetchKeeperPromptCapturesApi(keeper, limit, signal),
-    { ttlMs: 30_000, topics: ['keeper-prompt'], reason },
+    { ttlMs: 30_000, topics: HISTORY_TOPICS, reason },
   )
 }
 
-function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manual') {
+function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<TurnRecordsResponse>(
     turnRecordsKey(keeper, limit),
-    () => fetchKeeperTurnRecordsApi(keeper, limit),
-    { ttlMs: 30_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason },
+    (signal) => fetchKeeperTurnRecordsApi(keeper, limit, signal),
+    { ttlMs: 30_000, topics: HISTORY_TOPICS, reason },
   )
 }
 
@@ -180,23 +192,23 @@ function loadDiff(keeper: string, from: PromptCaptureIndexEntry, to: PromptCaptu
   )
 }
 
-function loadProviderInput(keeper: string, turnRef: string, reason: 'mount' | 'manual') {
+function loadProviderInput(keeper: string, turn: TimelineTurn, reason: 'mount' | 'manual') {
   return resourceCache.fetch<ProviderInputSnapshot>(
-    providerKey(keeper, turnRef),
-    (signal) => fetchKeeperProviderInputApi(keeper, turnRef, signal),
+    providerKey(keeper, turn),
+    (signal) => fetchKeeperProviderInputApi(keeper, turn.turnRef, signal),
     { ttlMs: 30_000, topics: ['keeper-prompt'], reason },
   )
 }
 
 function buildTimeline(
   indexEntries: readonly PromptCaptureIndexEntry[],
-  turnRows: readonly TurnRecordRow[],
+  records: TurnRecordsResponse | null,
 ): readonly TimelineTurn[] {
   const byRef = new Map<string, { indexEntry: PromptCaptureIndexEntry | null; turnRow: TurnRecordRow | null }>()
   for (const entry of indexEntries) {
     byRef.set(entry.turn_ref, { indexEntry: entry, turnRow: null })
   }
-  for (const row of turnRows) {
+  for (const row of records?.entries ?? []) {
     const existing = byRef.get(row.record.turn_ref)
     if (existing) {
       // A retry can prepare the same turn again before its new record arrives.
@@ -239,6 +251,7 @@ function buildTimeline(
           : null
     return {
       ...item,
+      recordsAvailable: records !== null,
       prevCapturedRef: prevCaptured?.turn_ref ?? null,
       turnDiffCounts,
     }
@@ -260,12 +273,12 @@ function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): bo
 function timelineUsage(keeper: string, turn: TimelineTurn) {
   const record = turn.turnRow?.record ?? null
   const index = turn.indexEntry
-  if (!record || !index) return { record, reading: undefined }
+  if (!turn.recordsAvailable || !index) return { record, reading: undefined }
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
   if (body && !matchesCapture(index, body)) {
     // A new preparation may already have superseded the record as well.
-    return { record: record.ts < body.captured_at ? null : record, reading: undefined }
+    return { record: record && record.ts < body.captured_at ? null : record, reading: undefined }
   }
   return { record, reading: captureReading(index, body) }
 }
@@ -413,8 +426,8 @@ function TurnTimeline({
           const isBase = t.turnRef === compareBaseRef && !isSelected
           const { record, reading } = timelineUsage(keeper, t)
           const fill = record ? turnContextWindow(record).percent : null
-          const cache = record && promptCacheReading(record, reading)
-          const cacheHit = cache?.main ?? null
+          const cache = promptCacheReading(record, reading)
+          const cacheHit = cache.main
           const latency = record?.request_latency_ms
           const delta = t.turnDiffCounts
           const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0 || delta.reordered)
@@ -450,7 +463,7 @@ function TurnTimeline({
                 ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
-                ${cache?.first && html`
+                ${cache.first && html`
                   <span className="kpt-badge" title=${describeCachePoint(cache.first)}>
                     첫 실측 ${formatSharePercent(cache.first.hitPct)}
                   </span>
@@ -532,7 +545,13 @@ function TurnContextStrip({ turn, keeper, comparison }: {
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>
-        <${TurnCachePanel} record=${record} reading=${reading} />
+      `}
+      <${TurnCachePanel} record=${record} turnRef=${turn.turnRef} reading=${reading} />
+      ${turn.recordsAvailable && !record && reading?.state === 'unreported' && html`
+        <div className="kpt-ctx-box" data-testid="keeper-prompt-no-usage" role="status">
+          <strong>Prompt Cache</strong>
+          <div className="kpt-note-muted">이 준비본에 해당하는 사용량이 없습니다. 정산 기록이 도착하면 갱신됩니다.</div>
+        </div>
       `}
       <div className="kpt-ctx-box">
         <div className="kpt-ctx-head">
@@ -1250,8 +1269,10 @@ export function KeeperPromptView({
   const [view, setView] = useState<View>('blocks')
   const [blockFilter, setBlockFilter] = useState<BlockFilter>('all')
 
-  const rawIndexObs = resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, limit)).value
-  const rawTurnsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, limit)).value
+  const rawIndexObs = resourceCache.observeKeepingLastValue<PromptCaptureIndexPage>(indexKey(keeperName, limit)).value
+  const rawTurnsObs = resourceCache.observeKeepingLastValue<TurnRecordsResponse>(turnRecordsKey(keeperName, limit)).value
+  const lostAccess = (rawIndexObs.kind === 'failed' && accessLost(rawIndexObs.error))
+    || (allowTokenRead && rawTurnsObs.kind === 'failed' && accessLost(rawTurnsObs.error))
   const prevIndexObs =
     prevLimit !== null
       ? resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, prevLimit)).value
@@ -1289,20 +1310,20 @@ export function KeeperPromptView({
     || rawTurnsObs.kind === 'unreported'
 
   useEffect(() => {
-    if (prevLimit !== null && indexSettled && turnsSettled) {
+    if (prevLimit !== null && (lostAccess || (indexSettled && turnsSettled))) {
       setPrevLimit(null)
     }
-  }, [prevLimit, indexSettled, turnsSettled])
+  }, [prevLimit, lostAccess, indexSettled, turnsSettled])
 
   useEffect(() => {
     void loadIndex(keeperName, limit, 'mount')
     if (allowTokenRead) void loadTurnRecords(keeperName, limit, 'mount')
   }, [keeperName, epoch, allowTokenRead, limit])
 
-  const indexEntries = effectiveIndexObs.kind === 'value' ? effectiveIndexObs.data.entries : []
-  const turnRows = allowTokenRead && effectiveTurnsObs.kind === 'value' ? effectiveTurnsObs.data.entries : []
+  const indexEntries = !lostAccess && effectiveIndexObs.kind === 'value' ? effectiveIndexObs.data.entries : []
+  const records = !lostAccess && allowTokenRead && effectiveTurnsObs.kind === 'value' ? effectiveTurnsObs.data : null
 
-  const timeline = useMemo(() => buildTimeline(indexEntries, turnRows), [indexEntries, turnRows])
+  const timeline = useMemo(() => buildTimeline(indexEntries, records), [indexEntries, records])
   const capturedTurns = useMemo(() => timeline.filter((t) => t.indexEntry !== null), [timeline])
 
   const limitIdx = LIMIT_STEPS.indexOf(limit)
@@ -1312,7 +1333,7 @@ export function KeeperPromptView({
     prevLimit !== null && (rawIndexObs.kind === 'loading' || (allowTokenRead && rawTurnsObs.kind === 'loading'))
   const nextLimit: TurnLimit | null = expandFailed
     ? limit
-    : candidateNextLimit !== null && (indexEntries.length >= limit || turnRows.length >= limit)
+    : candidateNextLimit !== null && (indexEntries.length >= limit || (records?.entries.length ?? 0) >= limit)
       ? candidateNextLimit
       : null
 
@@ -1353,23 +1374,31 @@ export function KeeperPromptView({
   const activeIndexDelta = useMemo(() =>
     baseEntry && currentEntry ? compareIndexEntries(baseEntry, currentEntry) : null, [baseEntry, currentEntry])
 
-  const captureObs = resourceCache.observe<PromptCapture>(captureKey(keeperName, currentEntry)).value
-  const providerObs = resourceCache.observe<ProviderInputSnapshot>(providerKey(keeperName, activeTurnRef ?? '')).value
-  const diffObs = resourceCache.observe<PromptDiff>(diffKey(keeperName, baseEntry, currentEntry)).value
+  const captureId = captureKey(keeperName, currentEntry)
+  const providerId = providerKey(keeperName, activeTurn)
+  const diffId = diffKey(keeperName, baseEntry, currentEntry)
+  const captureObs = resourceCache.observe<PromptCapture>(captureId).value
+  const rawProvider = resourceCache.observe<ProviderInputSnapshot>(providerId).value
+  const diffObs = resourceCache.observe<PromptDiff>(diffId).value
 
-  useEffect(() => {
+  // A notice updates the two lists, not every large body in them. Only a
+  // change in which preparation we are showing calls for another body.
+  const readCapture = useEffectEvent(() => {
     if (currentEntry) void loadCapture(keeperName, currentEntry, 'mount')
-  }, [keeperName, currentEntry, epoch])
+  })
+  useEffect(() => { readCapture() }, [captureId, epoch])
 
-  useEffect(() => {
-    if (activeTurnRef !== null) void loadProviderInput(keeperName, activeTurnRef, 'mount')
-  }, [keeperName, activeTurnRef, epoch])
+  const readProvider = useEffectEvent(() => {
+    if (activeTurn) void loadProviderInput(keeperName, activeTurn, 'mount')
+  })
+  useEffect(() => { readProvider() }, [providerId, epoch])
 
-  useEffect(() => {
+  const readDiff = useEffectEvent(() => {
     if (view === 'diff' && currentEntry && baseEntry) {
       void loadDiff(keeperName, baseEntry, currentEntry, 'mount')
     }
-  }, [keeperName, view, baseEntry, currentEntry, epoch])
+  })
+  useEffect(() => { readDiff() }, [view, diffId, epoch])
 
   const captureChanged = currentEntry && captureObs.kind === 'value'
     && !matchesCapture(currentEntry, captureObs.data)
@@ -1377,34 +1406,42 @@ export function KeeperPromptView({
     && (diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
   const capture = currentEntry && !captureChanged && captureObs.kind === 'value' ? captureObs.data : null
 
+  const latestPreparation = currentEntry && captureObs.kind === 'value'
+    && captureObs.data.captured_at > currentEntry.captured_at ? captureObs.data : currentEntry
+  const providerObs: Observed<ProviderInputSnapshot> =
+    rawProvider.kind === 'value' && latestPreparation && rawProvider.data.capturedAt < latestPreparation.captured_at
+      ? { kind: 'absent', reason: '현재 준비본보다 앞선 요청만 기록되어 있습니다.' }
+      : rawProvider
+
   const handleRefresh = async () => {
-    const [idx, turns] = await Promise.all([
-      loadIndex(keeperName, limit, 'manual'),
-      allowTokenRead ? loadTurnRecords(keeperName, limit, 'manual') : Promise.resolve(null),
-    ])
-    const idxEntries = idx.kind === 'value' ? idx.data.entries : []
-    const turnEntries = allowTokenRead && turns !== null && turns.kind === 'value' ? turns.data.entries : []
-    const targetRef =
-      activeTurnRef
-      ?? idxEntries[0]?.turn_ref
-      ?? turnEntries[0]?.record.turn_ref
-      ?? null
-    if (targetRef !== null) {
-      const target = idxEntries.find((e) => e.turn_ref === targetRef)
-      const tasks: Promise<unknown>[] = [loadProviderInput(keeperName, targetRef, 'manual')]
-      if (target) {
-        tasks.push(loadCapture(keeperName, target, 'manual'))
-        if (view === 'diff' && compareBaseRef !== null && compareBaseRef !== targetRef) {
-          const base = idxEntries.find((e) => e.turn_ref === compareBaseRef)
-          if (base) {
-            tasks.push(loadDiff(keeperName, base, target, 'manual'))
-          }
-        }
-      }
-      await Promise.all(tasks)
+    // A newer preparation returned by the index has its own detail keys.
+    // No continuation can start a private read after a session change.
+    const tasks: Promise<unknown>[] = [loadIndex(keeperName, limit, 'manual')]
+    if (allowTokenRead) tasks.push(loadTurnRecords(keeperName, limit, 'manual'))
+    if (activeTurn) tasks.push(loadProviderInput(keeperName, activeTurn, 'manual'))
+    if (currentEntry) {
+      tasks.push(loadCapture(keeperName, currentEntry, 'manual'))
+      if (view === 'diff' && baseEntry) tasks.push(loadDiff(keeperName, baseEntry, currentEntry, 'manual'))
     }
+    await Promise.all(tasks)
   }
-  useUnnamedReads(() => { void handleRefresh() })
+  useFollowedReads(HISTORY_READS, cause => {
+    if (cause === 'maybe_behind') {
+      void handleRefresh()
+      return
+    }
+    // An unknown notice also reaches this view but cannot invalidate a
+    // known topic by name. Queue behind a slow read instead of replacing it.
+    resourceCache.invalidateKey(indexKey(keeperName, limit))
+    void loadIndex(keeperName, limit, 'sse')
+    if (allowTokenRead) {
+      resourceCache.invalidateKey(turnRecordsKey(keeperName, limit))
+      void loadTurnRecords(keeperName, limit, 'sse')
+    }
+  }, keeperName)
+
+  const refreshError = (rawIndexObs.kind === 'value' && rawIndexObs.refreshError)
+    || (allowTokenRead && rawTurnsObs.kind === 'value' && rawTurnsObs.refreshError)
 
   const isInitialLoading =
     timeline.length === 0
@@ -1445,6 +1482,11 @@ export function KeeperPromptView({
 
         ${isInitialLoading && html`<div className="kp-empty">턴 프롬프트 히스토리를 불러오는 중…</div>`}
         ${effectiveIndexObs.kind === 'failed' && html`<div className="ap-error" role="alert">프롬프트 히스토리를 읽지 못했습니다: ${effectiveIndexObs.error.message}</div>`}
+        ${refreshError && html`
+          <div className="ap-error" role="status" data-testid="keeper-prompt-refresh-error">
+            일부 기록을 갱신하지 못해 이전 값을 표시합니다. ${refreshError.message}
+          </div>
+        `}
         ${expandFailed && html`
           <div className="ap-error" role="alert" data-testid="keeper-prompt-expand-error">
             이전 턴(${limit}턴)을 더 불러오지 못했습니다: ${expandErrorMessages.join(' · ')}. 기존 ${prevLimit}턴 목록을 유지합니다.

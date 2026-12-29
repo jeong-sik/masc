@@ -57,6 +57,8 @@ export type ServerRead =
   | 'candle_shop_receipts'
   /** The finished turns that used a connected service, `Query.connectorTurns`. */
   | 'connector_turns'
+  /** A Keeper's prompt preparations and the usage settled for those turns. */
+  | 'keeper_prompts'
   /** Held row and current turn are separately readable on Query.patchbayCablePassages. */
   | 'cable_queue_membership'
   | 'cable_queue_sample'
@@ -89,7 +91,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_row: ['pulse_keepers'],
   keeper_runtime_trace: ['cable_queue_sample'],
   keeper_sandbox: [],
-  keeper_turns: ['connector_turns', 'ask_followup'],
+  keeper_turns: ['connector_turns', 'ask_followup', 'keeper_prompts'],
   keeper_memory_health: ['world_writers'],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.

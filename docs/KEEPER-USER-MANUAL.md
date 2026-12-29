@@ -1440,6 +1440,12 @@ absolute turn together — rather than joining nearby timestamps.
   with the same order, destination, byte length and digest from the beginning.
   The first difference refers to the prepared blocks. The provider can apply
   other tools, instructions and history before that content.
+- While **받은 프롬프트** is open, notices about this Keeper's turns refresh
+  the capture index and turn records together. A turn you selected remains
+  selected while it is in the list. If a retry replaces the preparation,
+  its blocks and provider input are read again. A temporary failure marks
+  the previous values on screen. An access refusal withdraws them.
+  You can also use **새로고침** to reload the selected details.
 - **Prompt Cache** divides cache reads by total input tokens. Input already
   includes reads and writes. Output is separate. For example, reading 186,601
   of 187,087 input tokens gives 99.74% on the last request. The same session
@@ -1451,6 +1457,10 @@ absolute turn together — rather than joining nearby timestamps.
   request counts leaves only a separately measured last request, if available.
   Only a measured zero read with positive input gives 0%. The panel identifies
   excluded attempts and earlier client readings when recorded.
+  A settled capture may arrive before the matching turn record. In that case
+  the panel can show the total and any measured first request. The context
+  window, latency and last request need the turn record. A repeated session
+  counter with no input increase supplies no read percentage for this turn.
 - **First and last requests** show the scope behind that total. A new turn
   can start cold and finish with a high cache read share after tools run.
   Codex supplies a measured request alongside a running count. Its first
@@ -1473,8 +1483,10 @@ absolute turn together — rather than joining nearby timestamps.
   a complete refresh, a snapshot of standing observations and no refresh.
   The other rows describe decisions made while building the User input.
   An observation originally issued as System can appear here when the
-  host routes it through the User prompt. Observations handled by a
-  separate Developer snapshot have no second entry in the User rows.
+  host routes it through the User prompt. Observations omitted from User
+  because a separate Developer snapshot carried them have no User row.
+  If the host cannot split the System text, a full refresh and a User row
+  for the same observation can both appear.
   The host can send a whole block, send selected facts or sections with a
   notice, or omit a block already delivered to the session. Some blocks go
   out every turn even when their contents match. Opaque carriers and World

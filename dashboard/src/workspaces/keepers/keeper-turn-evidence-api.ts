@@ -22,7 +22,7 @@ import {
   type TurnRecordEntry,
   type TurnRecordsResponse,
 } from '../../api/dashboard-turn-records'
-import { type ApiError, apiGet } from '../../core/transport'
+import { type ApiError, apiGet, apiReadOnce } from '../../core/transport'
 import { readRecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { decodeTelemetryFreshnessMetadata } from '../../api/dashboard-shared'
 import type {
@@ -38,10 +38,11 @@ import type {
 import { isRecord } from '../../lib/type-guards'
 import { asCount, asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
-export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60): Promise<Result<TurnRecordsResponse, ApiError>> {
+export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60, signal?: AbortSignal): Promise<Result<TurnRecordsResponse, ApiError>> {
   return apiGet<TurnRecordsResponse>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/turn-records?limit=${limit}`,
     {
+      signal,
       // The turn inspector's decoder: one reading of the record the server
       // writes, with its usage scope and input provenance.
       decode: (raw) => {
@@ -232,11 +233,11 @@ export function fetchKeeperProviderInputApi(
   turnRef: string,
   signal?: AbortSignal,
 ): Promise<Result<ProviderInputSnapshot, ApiError>> {
-  return apiGet<ProviderInputSnapshot>(
-    keeperProviderInputManifestPath(keeper, turnRef),
+  // The same turn URL can now name a later tool round or a new attempt.
+  return apiReadOnce<ProviderInputSnapshot>(
+    { method: 'GET', path: keeperProviderInputManifestPath(keeper, turnRef), cache: 'no-store' },
     {
       signal,
-      cache: 'no-store',
       decode: (raw) => {
         const snapshot = decodeProviderInputSnapshot(raw)
         if (snapshot === null || snapshot.keeper !== keeper || snapshot.turnRef !== turnRef) {

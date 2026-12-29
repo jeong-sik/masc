@@ -72,7 +72,7 @@ export function useTurnCacheHits(
     resourceCache.invalidateKey(cacheKey)
     void resourceCache.fetch(
       cacheKey,
-      () => fetchKeeperTurnRecordsApi(keeperName, TURN_RECORD_ROWS),
+      signal => fetchKeeperTurnRecordsApi(keeperName, TURN_RECORD_ROWS, signal),
       { ttlMs: 12_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason: 'mount' },
     )
   }, [canRead, keeperName, epoch, cacheKey, isMissing, latestTurn, retry])

@@ -394,6 +394,8 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       header: '걸린 시간 (ms)',
       width: '8rem',
       accessor: (r) => r.duration_ms,
+      sortValue: (r) => r.duration_ms ?? undefined,
+      sortUndefined: 'last',
       cell: (r) => toolDurationLabel(r.duration_ms),
       numeric: true,
       sortable: true,

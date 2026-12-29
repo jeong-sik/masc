@@ -6,7 +6,7 @@ import type { PassageAttempt } from './cable-passages'
 
 export interface RunCall {
   readonly tool: string
-  readonly at: number
+  readonly at: number | null
   readonly outcome: RecordedToolOutcome
   readonly durationMs?: number
   readonly post?: PostObservation
@@ -32,7 +32,7 @@ async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: Abort
   if (!window || retained || entries.some(row => row.record_kind !== 'tool_call')) return null
   return {
     entries: entries.map(({ tool, ts, outcome, duration_ms, post }) => ({
-      tool, at: ts, outcome, post, durationMs: duration_ms > 0 ? duration_ms : undefined,
+      tool, at: ts, outcome, post, durationMs: duration_ms ?? undefined,
     })),
     truncated: window.truncated, gap: health === 'coverage_gap', reversed: window.clockReversed === true,
   }

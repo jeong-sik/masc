@@ -363,7 +363,7 @@ describe('the Work tab', () => {
     const history = { health: 'ok', stale_reason: null, coverage_gaps: [{ stale_reason: 'recovered append error' }] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-stats')) return Response.json({ ...history, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
+      if (url.includes('/tool-stats')) return Response.json({ ...history, window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
       if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })

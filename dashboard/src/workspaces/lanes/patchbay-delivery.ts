@@ -8,7 +8,8 @@ export const stepLabel: Record<ApprovalStep['kind'], string> = {
   REQUESTED: '승인 요청', CONSUMED: '승인권 사용', ALLOWED: 'Gate 통과', CLOSED_UNUSED: '미사용 종료',
 }
 
-export function elapsed(from: number, to: number) {
+export function elapsed(from: number, to: number | null) {
+  if (to === null) return '시각 미보고'
   if (to < from || !Number.isFinite(to - from)) return '시각 역전'
   return `${(to - from).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`
 }

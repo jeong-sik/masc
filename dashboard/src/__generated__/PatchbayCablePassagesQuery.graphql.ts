@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<510b6ec4f9c54fbfe17fb6e6eaa427df>>
- * @relayHash df62fa64e9c3d6cbbd25887edfba1fe8
+ * @generated SignedSource<<4858232fd87ff596825a1f021956adaa>>
+ * @relayHash d7aed5eebcdcf942dc94fe57987a5d42
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 74173d8f2a2c08e3f373efb6fb4c7b4cc094714e08dced842e4126c1fd406e42
+// @relayRequestID af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
@@ -18,6 +18,7 @@ export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "
 export type PatchbayCablePassagesQuery$variables = {
   cableId: string;
   fromJack: string;
+  historyForEvent?: string | null | undefined;
   limit: number;
   patchId: string;
   toJack: string;
@@ -82,26 +83,31 @@ v1 = {
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "limit"
+  "name": "historyForEvent"
 },
 v3 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "patchId"
+  "name": "limit"
 },
 v4 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "toJack"
+  "name": "patchId"
 },
 v5 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "toJack"
+},
+v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "outcome",
   "storageKey": null
 },
-v6 = [
+v7 = [
   {
     "alias": null,
     "args": [
@@ -117,6 +123,11 @@ v6 = [
       },
       {
         "kind": "Variable",
+        "name": "historyForEvent",
+        "variableName": "historyForEvent"
+      },
+      {
+        "kind": "Variable",
         "name": "limit",
         "variableName": "limit"
       },
@@ -124,11 +135,6 @@ v6 = [
         "kind": "Variable",
         "name": "patchId",
         "variableName": "patchId"
-      },
-      {
-        "kind": "Literal",
-        "name": "readTurns",
-        "value": true
       },
       {
         "kind": "Variable",
@@ -201,7 +207,7 @@ v6 = [
                 "name": "keeperName",
                 "storageKey": null
               },
-              (v5/*:: as any*/),
+              (v6/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -288,7 +294,7 @@ v6 = [
                         "name": "callsUntil",
                         "storageKey": null
                       },
-                      (v5/*:: as any*/)
+                      (v6/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -359,39 +365,41 @@ return {
       (v1/*:: as any*/),
       (v2/*:: as any*/),
       (v3/*:: as any*/),
-      (v4/*:: as any*/)
+      (v4/*:: as any*/),
+      (v5/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
     "argumentDefinitions": [
-      (v3/*:: as any*/),
+      (v4/*:: as any*/),
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v4/*:: as any*/),
+      (v5/*:: as any*/),
+      (v3/*:: as any*/),
       (v2/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "df62fa64e9c3d6cbbd25887edfba1fe8",
-    "id": "74173d8f2a2c08e3f373efb6fb4c7b4cc094714e08dced842e4126c1fd406e42",
+    "cacheID": "d7aed5eebcdcf942dc94fe57987a5d42",
+    "id": "af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, readTurns: true) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          boundary\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          boundary\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4e8c1bb6bb93c8ef0a5e191dca5d17f7";
+(node as any).hash = "8d9353c177c907b4e39a7886d70b2ab8";
 
 export default node;

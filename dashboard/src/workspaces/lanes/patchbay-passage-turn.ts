@@ -1,8 +1,12 @@
 import type { PassageAttempt, PassageTurnHistory } from '../../patchbay/cable-passages'
-import { formatDateTimeKo } from '../../lib/format-time'
+import { formatDateTimeKo, unixSecondsToDate } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
+
+function attemptTime(at: number) {
+  return html`<time dateTime=${unixSecondsToDate(at).toISOString()}>${formatDateTimeKo(at, true)}</time>`
+}
 
 function attemptLink(keeper: string, attempt: PassageAttempt) {
   const href = connectorTimelinePath({
@@ -10,9 +14,9 @@ function attemptLink(keeper: string, attempt: PassageAttempt) {
   })
   return html`
     <li key=${attempt.ref}>
-      <time>${formatDateTimeKo(attempt.start, true)}</time>
+      ${attemptTime(attempt.start)}
       <span aria-hidden="true">→</span>
-      <time>${formatDateTimeKo(attempt.end, true)}</time>
+      ${attemptTime(attempt.end)}
       <a href=${'#' + href} aria-label=${`${turnOutcomeLabel(attempt.outcome)} 기록 ${attempt.ref}`}>
         ${turnOutcomeLabel(attempt.outcome)} 기록
       </a>
@@ -42,7 +46,7 @@ export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailPro
           ${attempts.map(attempt => attemptLink(keeper, attempt))}
         </ol>
       `}
-      ${runningSince !== null && html`<span>진행 중 · ${formatDateTimeKo(runningSince)} 시작</span>`}
+      ${runningSince !== null && html`<span>진행 중 · ${attemptTime(runningSince)} 시작</span>`}
       ${unreadable && html`<span role="note">턴 기록을 읽다가 중단되어 이전 시도가 빠질 수 있습니다.</span>`}
       ${boundary === 'WINDOW_LIMIT' && html`<span role="note">최근 턴만 조회했습니다. 더 이른 시도는 확인되지 않았습니다.</span>`}
       ${firstStart === null && boundary === 'LOG_START' && html`<span role="note">수신 턴 기록 없음</span>`}

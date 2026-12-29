@@ -31,6 +31,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   let invalidMode = phone
   let readCatalog = false
   const passageReads = []
+  const eventRef = 'a'.repeat(64)
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
@@ -85,9 +86,9 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       passageReads.push(vars)
       return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 1, waiting: null,
         unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: null, keeperName: keeper,
-          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef: 'event-channel-review-sample',
+          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
           verificationId: null,
-          turnHistory: {
+          turnHistory: vars.historyForEvent !== eventRef ? null : {
             boundary: 'LOG_START', runningSince: null,
             attempts: [{ turnRef: 'turn-channel-review-sample', openedAt: 1782522102, closedAt: 1782522110,
               callsUntil: 1782522111, outcome: 'ERRORED' }],
@@ -220,6 +221,8 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack
   const read = passageReads.at(-1)
+  assert.equal(passageReads[0].historyForEvent ?? null, null)
+  assert.equal(read.historyForEvent, eventRef)
   assert.deepEqual([read.patchId, read.cableId, read.fromJack, read.toJack], [patch.id, 'called', fromJack, toJack])
   await reveal(page.getByTestId('pb-cable-passages'))
   await capture(page, size + '-cable-trace')

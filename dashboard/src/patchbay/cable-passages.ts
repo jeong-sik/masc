@@ -1,6 +1,7 @@
 /** Decode the answer for the exact patch, cable and pair of jacks the caller requested. */
 import type { KeeperTurnOutcome, PatchbayCablePassagesQuery$data } from '../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { ApiError } from '../core/transport'
+import { unixSecondsToDate } from '../lib/format-time'
 import { decodeUndeliveredReason, type CableUndeliveredReason } from '../lib/patchbay-delivery'
 import { err, ok, type Result } from '../lib/result'
 import type { PatchbayCableWaiting } from './patchbay-model'
@@ -56,6 +57,7 @@ export type ReadCablePassages = (
   toJack: string,
   limit: number,
   signal: AbortSignal,
+  historyForEvent?: string,
 ) => Promise<Result<CablePassagesOutcome, ApiError>>
 
 type Payload = PatchbayCablePassagesQuery$data['patchbayCablePassages']
@@ -76,6 +78,10 @@ export interface PassageTurnHistory {
   readonly boundary: Exclude<NonNullable<WireLine['turnHistory']>['boundary'], '%future added value'>
 }
 
+function validTurnTime(at: number): boolean {
+  return Number.isFinite(at) && Number.isFinite(unixSecondsToDate(at).getTime())
+}
+
 function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string> {
   const malformed = '신호를 받은 턴의 상태를 확인할 수 없습니다.'
   if (typeof line.eventRef !== 'string' || !line.eventRef.trim()) return err(malformed)
@@ -83,12 +89,12 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
   if (!line.turnHistory || !line.keeperName || line.outcome !== 'DELIVERED') return err(malformed)
   const { runningSince, boundary, attempts } = line.turnHistory
   if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
-  if (runningSince !== null && (runningSince === undefined || !Number.isFinite(runningSince) || line.inQueue !== true)) {
+  if (runningSince !== null && (runningSince === undefined || !validTurnTime(runningSince) || line.inQueue !== true)) {
     return err(malformed)
   }
   const turns: PassageAttempt[] = []
   for (const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } of attempts) {
-    if (!ref || !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(until)
+    if (!ref || !validTurnTime(start) || !validTurnTime(end) || !validTurnTime(until)
       || until <= Math.max(start, end) || !outcome || outcome === '%future added value') return err(malformed)
     turns.push({ ref, start, end, until, outcome })
   }

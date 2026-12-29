@@ -64,6 +64,8 @@ describe('decodeCablePassages', () => {
     expect(decodeCablePassages(linesWith({ ...line, inQueue: false })).ok).toBe(false)
     expect(decodeCablePassages(linesWith({ ...line, outcome: 'ALREADY_HELD' })).ok).toBe(false)
     expect(decodeCablePassages(linesWith({ ...line, keeperName: null })).ok).toBe(false)
+    const outsideClock = { ...turnHistory, runningSince: Number.MAX_VALUE }
+    expect(decodeCablePassages(linesWith({ ...line, turnHistory: outsideClock })).ok).toBe(false)
     const invalid = { ...turnHistory.attempts[0], callsUntil: 11 }
     expect(decodeCablePassages(linesWith({ ...line, turnHistory: { ...turnHistory, attempts: [invalid] } })).ok).toBe(false)
   })

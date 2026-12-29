@@ -10,7 +10,7 @@
  * the cable ever did.
  * A line that added a row to a Keeper's queue also says whether the queue held the row at that read
  * (`patchbay-queued-rows.ts`).
- * The list is read when the reader opens it and on 다시 불러오기. It does not refresh by itself.
+ * Opening or reloading reads the list. Selecting an event also reads its recipients' turn histories.
  * The rack's read of the whole record says from when the record holds lines and how many lines it could not
  * read; the list says both, since its counts depend on them.
  */
@@ -168,8 +168,8 @@ export function CablePassageLog(props: CablePassageLogProps) {
   // A read still out when the strip closes must not answer into a closed strip.
   useEffect(() => () => pending.current?.abort(), [])
 
-  const readNow = useCallback(() => {
-    selectEvent(null)
+  const readNow = useCallback((...history: [] | [string]) => {
+    selectEvent(history[0] ?? null)
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
@@ -181,6 +181,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       toJack,
       CABLE_PASSAGES_SHOWN,
       controller.signal,
+      ...history,
     ).then((res) => {
       if (controller.signal.aborted) return
       setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
@@ -218,9 +219,10 @@ export function CablePassageLog(props: CablePassageLogProps) {
         if (outcome.kind === 'unreadable') {
           return html`<p className="pb-cable-passages-note" role="alert">${cablePassagesFailedText(outcome.detail)}</p>`
         }
-        if (outcome.newest.length === 0) {
+        if (event === null && outcome.newest.length === 0) {
           return html`<p className="pb-cable-passages-note">${CABLE_PASSAGES_TEXT.none}</p>${recordNoteLines}`
         }
+        const visible = event === null ? outcome.newest : outcome.newest.filter(line => line.event?.ref === event)
         return html`
           ${recordNoteLines}
           ${outcome.total > outcome.newest.length && html`
@@ -235,12 +237,14 @@ export function CablePassageLog(props: CablePassageLogProps) {
             <div className="pb-passage-selection">
               <strong>이 케이블에서 같은 사건을 받은 기록</strong>
               <button type="button" className="pb-btn" onClick=${() => selectEvent(null)}>전체 기록 보기</button>
-              <span>불러온 기록에서 같은 사건만 모았습니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>
+              ${visible.length === 0
+                ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
+                : html`<span>같은 사건을 받은 기록입니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>`}
               <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
           `}
           <ol className="pb-cable-passages-list">
-            ${outcome.newest.filter((line) => event === null || line.event?.ref === event).map((line, index) => {
+            ${visible.map((line, index) => {
               const [outcomeLabel, outcomeTone] = passageOutcomeLabel(line.outcome, end)
               // The record says the row was added. While the queue still holds it the line says so, in the
               // tone of work under way: a running turn may be reading it.
@@ -255,7 +259,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                 >
                   ${line.event && event === null ? html`
                     <button type="button" className="pb-cable-passage-subject"
-                      title="이 사건의 전달과 처리 보기" onClick=${() => selectEvent(line.event!.ref)}>
+                      title="이 사건의 전달과 처리 보기" onClick=${() => readNow(line.event!.ref)}>
                       ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
                     </button>
                   ` : html`
@@ -310,7 +314,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           className="pb-btn pb-btn--sm pb-cable-passages-reread"
           data-testid="pb-cable-passages-reread"
           disabled=${state.kind === 'reading'}
-          onClick=${readNow}
+          onClick=${() => event === null ? readNow() : readNow(event)}
         >
           ${CABLE_PASSAGES_TEXT.reread}
         </button>

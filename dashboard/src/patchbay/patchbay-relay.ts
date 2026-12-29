@@ -1484,8 +1484,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
   },
 
-  async cablePassages(patchId, cableId, fromJack, toJack, limit, signal) {
-    const res = await fetchCablePassages({ patchId, cableId, fromJack, toJack, limit }, signal)
+  async cablePassages(patchId, cableId, fromJack, toJack, limit, signal, historyForEvent) {
+    const res = await fetchCablePassages({
+      patchId, cableId, fromJack, toJack, limit, historyForEvent: historyForEvent ?? null,
+    }, signal)
     if (!res.ok) return res
     const outcome = decodeCablePassages(res.value.patchbayCablePassages)
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))

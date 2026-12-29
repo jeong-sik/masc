@@ -237,6 +237,7 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   const NEWEST = [lineOf('t-new', 2, false), lineOf('t-old', 200, true), lineOf('t-older', 300, null)]
 
   it('opens each exact receiving turn, including a failed attempt before recovery', async () => {
+    const requested: (string | undefined)[] = []
     const selected = { ref: 'id-a', verificationId: 'vrf-a' }
     const newest: CablePassageLine[] = [
       { ...lineOf('same-task', 1, false), event: { ...selected, history: {
@@ -257,13 +258,19 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     const view = render(h(CablePassageLog, {
       patchId: 'handoff', cableId: 'ab', fromJack: 'domain:tasks.out.task_submitted',
       toJack: 'group:review.in.broadcast', recordOldestAt: null, unreadableLines: 0, nowSec: NOW_SEC,
-      read: async () => ok({ kind: 'lines', newest, total: newest.length, waiting: null, unreadQueues: [] }),
+      read: async (...args) => {
+        requested.push(args[6])
+        const lines = newest.map(line => line.event && args[6] !== line.event.ref
+          ? { ...line, event: { ...line.event, history: null } }
+          : line)
+        return ok({ kind: 'lines', newest: lines, total: newest.length, waiting: null, unreadQueues: [] })
+      },
     }))
     fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
     const choices = await view.findAllByRole('button', { name: 'same-task' })
     fireEvent.click(choices[0]!)
+    expect(await view.findByText('k-2')).toBeTruthy()
     expect(view.queryByText('other')).toBeNull()
-    expect(view.getByText('k-2')).toBeTruthy()
     const queued = view.getByText('k-3').closest('li')!
     expect(queued.dataset.queued).toBe('true')
     expect(queued.querySelector('[role="note"]')).toBeNull()
@@ -271,6 +278,9 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(reference.open).toBe(false)
     fireEvent.click(reference.querySelector('summary')!)
     expect(reference.open).toBe(true)
+    const timestamps = Array.from(view.getByRole('list', { name: '신호를 받은 턴' })
+      .querySelectorAll('time'), time => Date.parse(time.dateTime) / 1000)
+    expect(timestamps).toEqual([10, 20, 24, 35])
     const destinations = view.getAllByRole('link').map(link => {
       const params = new URLSearchParams(link.getAttribute('href')!.split('?')[1])
       return ['turn', 'turn_ref', 'from', 'until'].map(field => params.get(field))
@@ -284,7 +294,8 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(view.queryByText('id-a')).toBeNull()
     expect(view.queryByRole('link')).toBeNull()
     fireEvent.click(view.getAllByRole('button', { name: 'same-task' }).at(-1)!)
-    const unobserved = view.getByText('other').closest('li')!
+    const unobserved = (await view.findByText('other')).closest('li')!
+    expect(requested).toEqual([undefined, 'id-a', 'id-b'])
     expect(unobserved.dataset.queued).toBe('false')
     expect(unobserved.querySelector('[role="note"]')).not.toBeNull()
     expect(view.queryByRole('link')).toBeNull()

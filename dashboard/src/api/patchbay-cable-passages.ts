@@ -10,6 +10,7 @@ const patchbayCablePassagesQuery = graphql`
     $fromJack: String!
     $toJack: String!
     $limit: Int!
+    $historyForEvent: String
   ) {
     patchbayCablePassages(
       patchId: $patchId
@@ -17,7 +18,7 @@ const patchbayCablePassagesQuery = graphql`
       fromJack: $fromJack
       toJack: $toJack
       limit: $limit
-      readTurns: true
+      historyForEvent: $historyForEvent
     ) {
       __typename
       ... on PatchbayCablePassageLines {

@@ -24,6 +24,7 @@ on:
           - radio-endurance
           - radio-full
           - radio-tour
+          - radio-archive
           - radio-paths
           - radio-reserve
           - radio-programme
@@ -41,6 +42,11 @@ on:
           - radio-latecut
           - radio-sync
           - radio-codec
+
+      radio_sources:
+        description: Source runs of the inspection copy as a JSON object
+        type: string
+        default: "{}"
 
       aircheck_run:
         description: Run number of the received programme for offline playback only
@@ -636,6 +642,73 @@ jobs:
         with:
           name: paths-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-archive:
+    if: inputs.target == 'radio-archive'
+    name: Reopen all original recordings and operate the offline inspection copy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      SOURCE_RUNS: ${{ inputs.radio_sources }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Check provenance before reading each matching artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$RUNNER_TEMP/proof/source.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/collect.py "$RUNNER_TEMP/evidence" | tee "$RUNNER_TEMP/proof/sources.log"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Decode each minute file and compare its content with the live taps
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip
+          out="$RUNNER_TEMP/proof"
+          ffmpeg -version > "$out/environment.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/archive.py "$RUNNER_TEMP/evidence" "$out/masc-aircheck" 2>&1 | tee "$out/compare.log"
+      - name: Operate every minute on three offline viewports and open the programme
+        run: |
+          set -euo pipefail
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          { node --version; python3 --version; pnpm exec playwright --version; } >> "$RUNNER_TEMP/proof/environment.txt"
+          cd ..
+          node driver/scripts/ci/radio_endurance/archive.cjs "$RUNNER_TEMP/proof/masc-aircheck" "$RUNNER_TEMP/proof"
+          cd "$RUNNER_TEMP/proof"
+          zip -qr0 masc-aircheck.zip masc-aircheck
+          unzip -tq masc-aircheck.zip
+          sha256sum masc-aircheck.zip masc-aircheck/programme/recording/tv.mp4 masc-aircheck/programme/recording/radio.m4a > sha256.txt
+      - name: Save the inspection copy and its independent checks
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: archive-${{ inputs.candidate_sha }}
+          path: |
+            ${{ runner.temp }}/proof
+            !${{ runner.temp }}/proof/*.s16le
           retention-days: 14
           if-no-files-found: error
 

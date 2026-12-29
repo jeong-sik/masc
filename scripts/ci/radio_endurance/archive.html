@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>MASC Radio · 송출 수신 기록</title>
+<style>
+:root{--fg:#fcf6e9;--bg:#100f19;--ink:#1a1929;--line:#3d3b4b;--low:#bdb9ce;--amber:#ffd57e;--lilac:#c4b5fd;--mint:#84e6c8}
+*{box-sizing:border-box}html{scroll-padding-top:1.5rem}
+body{margin:0;background:radial-gradient(ellipse at 85% 0,#29243c 0,transparent 31rem),var(--bg);color:var(--fg);font:16px/1.6 "Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main,header,footer{width:min(1160px,92%);margin:auto}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.22;letter-spacing:-.045em;text-wrap:balance}
+h1{font-size:clamp(2.7rem,5vw,4.7rem);font-weight:700}h2{font-size:clamp(1.72rem,3vw,2.55rem);margin:.3em 0}h3{font-size:1.18rem;margin-bottom:.64rem}p{color:var(--low);line-height:1.72}
+a{color:inherit;text-decoration-color:#8a829b;text-underline-offset:4px}a:hover{color:var(--amber)}
+button,.cta{font:inherit;cursor:pointer;color:var(--fg);border:1px solid var(--line);border-radius:8px;background:#252337;padding:10px 16px;text-decoration:none}
+button:hover{background:#37324d}button:disabled{opacity:.48;cursor:default}button:focus-visible,a:focus-visible{outline:3px solid var(--mint);outline-offset:4px}
+img{display:block;width:100%;height:auto;object-fit:cover;aspect-ratio:16/9}
+small,.mono,.key,.date,time,td:not(:first-child),.stat b,output{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-variant-numeric:tabular-nums}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 0;border-bottom:1px solid var(--line)}
+header strong{display:flex;gap:12px;font:bold 1.5rem/1.25 Georgia,serif;align-items:center;white-space:nowrap}
+header svg{width:34px;color:var(--amber)}header nav{display:flex;gap:clamp(.85rem,3vw,2rem);font-size:.91rem}
+nav a{text-decoration:none}.hero{display:grid;grid-template-columns:.82fr 1.18fr;gap:clamp(22px,4vw,62px);align-items:center;padding:44px 0 36px}
+.hero h1{margin:.22em 0 .28em}.hero p{max-width:27em;font-size:1.02rem}
+.actions{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap;margin:22px 0 12px}
+.cta{background:var(--amber);border-color:transparent;color:#281f16;font-weight:700;padding:12px 19px}.cta:hover{color:#16101b;background:#ffe4ac}
+.cover img,.still img{border-radius:13px;border:1px solid #625770}.key,.date,.sub{font-size:.82rem;letter-spacing:.05em;color:var(--low)}
+.key{color:var(--amber);font-weight:700}.date{margin-top:12px}.sub{font-family:inherit;line-height:1.65;letter-spacing:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line);padding:24px 0;gap:1.2rem 0}
+.stat{padding-left:clamp(16px,3vw,44px)}.stat+.stat{border-left:1px solid var(--line)}.stat:first-child{padding-left:0}.stat b{display:block;font-size:clamp(1.35rem,2.3vw,2rem);color:var(--fg);letter-spacing:-.035em;line-height:1.32}.stat span{color:var(--low);font-size:.9rem}
+section.unit{padding:42px 0 32px;border-bottom:1px solid var(--line)}
+.unit>p{max-width:65em}.sweep{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:4px;margin:22px 0 24px}
+.sweep button{font-family:ui-monospace,monospace;font-size:.85rem;min-height:52px;border:1px solid #4a465b;position:relative;padding:2px 0 10px;border-radius:5px;color:var(--low)}
+.sweep button:after{content:"";position:absolute;bottom:5px;left:17%;width:66%;height:3px;background:var(--freq);border-radius:2px}
+.sweep button[aria-pressed=true]{background:var(--fg);border-color:var(--fg);font-weight:750;color:var(--bg)}
+.sweep button[aria-pressed=true]:after{background:#54426b}
+.inspect{display:grid;grid-template-columns:1.05fr 1fr;gap:clamp(20px,3vw,42px);align-items:start;margin-bottom:22px}
+.still{margin:0;min-width:0}.cap{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:.75rem}
+.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:.72rem}
+.line output{font-size:1.11rem;font-weight:700;letter-spacing:.02em;color:var(--mint)}
+.line button{padding:5px 15px;min-height:42px;font-size:1.12rem}.signal h3{font-size:1.38rem}
+#plot{width:100%;height:auto;display:block;background:var(--ink);border-radius:8px;margin:12px 0}
+.tags{display:flex;gap:1rem;flex-wrap:wrap;font-size:.88rem;color:var(--low);margin-bottom:1rem}
+.tags i{display:inline-block;width:.65em;height:.65em;border-radius:50%;background:var(--freq);margin-right:.4em}
+.trace{padding:16px 0;color:var(--fg);font-size:.95rem}
+.split{display:grid;grid-template-columns:1fr 1fr;margin:26px 0 15px;gap:clamp(26px,4vw,60px)}
+.split>div{min-width:0}
+table{border-collapse:collapse;width:100%;font-size:.92rem;line-height:1.45;table-layout:auto}
+th,td{padding:12px 8px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+th{font-weight:500;color:var(--low);font-size:.86rem;border-top:1px solid var(--line)}
+td:not(:first-child){white-space:nowrap;font-size:.87rem}
+p.note{font-size:.89rem;line-height:1.64;margin:14px 0}
+.raw{display:flex;gap:.7em 1.15em;flex-wrap:wrap;margin:.8em 0;font-size:.9rem}.raw a{color:var(--lilac)}
+footer{padding:26px 0 54px;color:var(--low);font-size:.88rem}
+@media(max-width:950px){.sweep{grid-template-columns:repeat(15,minmax(0,1fr))}.inspect{grid-template-columns:1fr 1fr}.hero{gap:20px;grid-template-columns:1fr 1fr}.stat{padding-left:14px}.split{grid-template-columns:1fr}}
+@media(max-width:740px){body{font-size:15px}.hero,.inspect{grid-template-columns:1fr}.hero{padding:30px 0 24px}.cover{grid-row:1}.hero h1{font-size:2.8rem}.stats{grid-template-columns:1fr 1fr;padding:18px 0}.stat:nth-child(3){border:0;padding:0}.stat span{font-size:.82rem}.stat b{font-size:clamp(1.16rem,5.3vw,1.55rem)}header{padding:17px 0}header strong{font-size:1.22rem;gap:8px}header svg{width:27px}header nav{font-size:.82rem}section.unit{padding:32px 0 24px}.sweep{grid-template-columns:repeat(10,minmax(0,1fr));gap:4px 3px}.sweep button{min-height:42px;font-size:.8rem}.line button{min-width:48px}.date{font-size:.75rem}.cap{flex-wrap:wrap}.actions{margin:17px 0 10px}th,td{padding:11px 4px;font-size:.8rem}td:not(:first-child){font-size:.78rem}.tags{gap:.75rem}header nav a:last-child{display:none}}
+@media(max-width:370px){.sweep{grid-template-columns:repeat(6,minmax(0,1fr))}header{flex-wrap:wrap}main,header,footer{width:93%}.stat span{font-size:.76rem}.split td:not(:first-child){font-size:.71rem}}
+</style>
+</head>
+<body>
+<header>
+<strong><svg viewBox="0 0 42 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M7 3 Q-4 16 7 29 M14 8 Q7 16 14 24 M35 3 Q46 16 35 29 M28 8 Q35 16 28 24"/><circle cx="21" cy="16" r="3" fill="currentColor"/></svg>MASC Radio</strong>
+<nav><a href="#tour">30분 수신</a><a href="#reports">품질</a><a href="#files">원본 기록</a></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<div class="key">01 &nbsp; / &nbsp; 한국어 시험 방송</div>
+<h1>새벽 산책</h1>
+<p>비가 그친 골목에서 막차와 첫 빵 사이를 걷습니다. 유진과 지호, 두 합성 진행자의 대화를 영상과 라디오로 들어보세요.</p>
+<div class="actions"><a class="cta" href="programme/index.html" id="show">▶ &nbsp; 47초 방송 보기</a><a href="programme/recording/radio.m4a">음성 파일</a><a href="programme/recording/tv.mp4">영상 파일</a></div>
+<div class="date" id="date"></div>
+</div>
+<a class="cover" href="programme/index.html" aria-label="새벽 산책 재생기 열기"><img src="programme/received-1.png" width="960" height="540" alt="두 번째 대사에서 수신한 도시 야경과 방송 자막"></a>
+</section>
+<div class="stats" id="stats"></div>
+<section class="unit" id="tour">
+<div class="key">02 &nbsp; / &nbsp; 30분 연속 수신</div>
+<h2>1분 단위로 보는 송출 기록</h2>
+<p id="overview"></p>
+<div id="sweep" class="sweep" role="group" aria-label="확인할 분 선택"></div>
+<div class="inspect">
+<figure class="still"><img id="screen" width="896" height="504" alt=""><figcaption class="cap sub"><span id="caption"></span><a id="jpeg" href="images/01.jpg">화면 열기 ↗</a></figcaption></figure>
+<div class="signal">
+<div class="line"><output id="range" aria-live="polite"></output><div><button type="button" id="prev" aria-label="이전 1분">←</button> <button type="button" id="next" aria-label="다음 1분">→</button></div></div>
+<h3 id="hz"></h3><p class="sub" id="check"></p>
+<svg id="plot" role="img" viewBox="0 0 470 88"></svg>
+<div class="tags"><span><i style="--freq:var(--mint)"></i>500 Hz</span><span><i style="--freq:var(--lilac)"></i>1,000 Hz</span><span><i style="--freq:var(--amber)"></i>1,500 Hz</span></div>
+<p class="sub" id="edge"></p>
+</div></div>
+<p class="trace" id="resume"></p>
+<p class="sub">각 MP4를 다시 열어 5초 지점의 화면을 가져왔습니다. 색 막대는 각 분의 1초 지점부터 58초 지점까지 매초 가운데 0.5초에서 검출한 주파수입니다. 전환은 앞뒤 2초의 왼쪽 PCM을 10ms로 나눠 새 기준음이 전력의 80% 이상을 차지하는 구간이 세 번 이어지는 첫 지점으로 잡았습니다. 절대 시각은 수신 파일의 시작에 맞췄습니다.</p>
+<div class="raw"><a href="files.json">분할 파일 해시와 화면 대조</a><a href="edges.json">전환 29회</a><a href="audio.json">음성 비교</a><a href="raw/decoded.jsonl">초별 주파수</a><a href="raw/tour-report.json">송출 기록</a></div>
+</section>
+<section class="unit" id="reports">
+<div class="key">03 &nbsp; / &nbsp; 송출 품질</div>
+<h2>송신과 수신을 따로 측정했습니다</h2>
+<div class="split">
+<div><h3>실시간 스튜디오 · 24초씩</h3>
+<table><thead><tr><th>브라우저</th><th>형식</th><th>수신 영상</th><th>반복 입력</th></tr></thead><tbody id="engines"></tbody></table>
+<p class="note">반복 입력은 녹화기가 동작하는 동안 직전 JPEG를 재사용한 비율입니다. 해상도와 부하가 달라 브라우저 성능을 직접 비교할 수 없습니다.</p><p class="note" id="skew"></p></div>
+<div><h3>독립 수신기 · 16초 전송</h3>
+<table><thead><tr><th>수신 경로</th><th>영상 일치</th><th>음성 일치</th><th>송신 종료</th></tr></thead><tbody id="routes"></tbody></table>
+<p class="note" id="repeat"></p><p class="note">같은 Linux 호스트에서 받았습니다. 마지막 수신기는 4초에 연결을 끊었습니다. 종료 코드 1은 송신 명령이 중단을 감지했다는 뜻입니다.</p></div>
+</div>
+<div class="split">
+<div><h3>보조 인코더 강제 종료 · 5분 시험</h3><p id="soak"></p></div>
+<div><h3>예비 방송 전환 · 웹 오디오</h3><p id="gaps"></p></div>
+</div>
+</section>
+<section class="unit" id="files">
+<div class="key">04 &nbsp; / &nbsp; 실험 자료</div>
+<h2>원본 기록</h2>
+<p>격리된 방송국에서 수신했습니다. 외부 플랫폼, 실제 서비스 음원과 카메라 및 스피커의 동기, 동시 시청자 규모와 24시간 가동률은 측정하지 않았습니다.</p>
+<div class="raw"><a href="receipt.json">전체 측정값</a><a href="programme/cues.json">방송 대본과 시각</a><a href="raw/r-links.json">수신기</a><a href="raw/repeat-repeat.json">RTMP 40회</a><a href="raw/sync-result.json">화면과 소리</a><a href="raw/stop-stops.json">중단 3건</a><a href="raw/s-endurance.json">5분 수신</a><a href="raw/reserve-listeners.json">예비 방송</a></div>
+</section>
+</main>
+<footer>MASC Radio &nbsp; · &nbsp; <span id="source"></span> &nbsp; · &nbsp; 오프라인 수신 기록</footer>
+<script>
+"use strict";
+const d=/*RECEIPT*/;
+const $=id=>document.getElementById(id);
+const put=(id,t)=>{$(id).textContent=t};
+const num=n=>Number(n).toLocaleString("en-US"), pad=n=>String(n).padStart(2,"0");
+const pc=(a,b)=>(a*100/b).toFixed(2)+"%";
+const color=n=>({500:"#84e6c8",1000:"#c4b5fd",1500:"#ffd57e"})[Math.round(n/500)*500]||"#fff";
+const prog=d.programme,l=d.live,m=d.archive;
+put("date",d.recorded+"  ·  1080p30  ·  스테레오");
+put("source","검증 소스 "+d.sha.slice(0,12));
+for(const [v,label] of [
+  [num(prog.frames)+"장","시범 방송 영상"],
+  [prog.lufs+" LUFS","방송 통합 음량"],
+  [prog.peak+" dBTP","방송 트루 피크"],
+  [num(prog.samples),"일치한 PCM 샘플 값"]
+]){
+  const el=document.createElement("div"),b=document.createElement("b"),s=document.createElement("span");
+  el.className="stat";b.textContent=v;s.textContent=label;el.append(b,s);$("stats").append(el);
+}
+put("overview","기준음을 매분 바꾸며 1080p30 영상과 48 kHz 스테레오 음성을 따로 수신했습니다. 저장한 MP4 30개를 다시 열어 원래의 영상 "+num(m.pictures)+"장과 음성 "+num(m.audio.seconds_matching)+"초를 대조했습니다. 아래에서 원하는 분을 선택하세요.");
+let selected=0;
+const buttons=d.files.map((row,i)=>{
+  const b=document.createElement("button");
+  b.type="button";b.textContent=pad(row.minute);
+  b.style.setProperty("--freq",color(row.target));
+  b.setAttribute("aria-label",row.minute+"번째 1분, "+row.target+" 헤르츠");
+  b.addEventListener("click",()=>show(i));
+  b.addEventListener("keydown",ev=>{
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(ev.key))return;
+    ev.preventDefault();
+    const j=ev.key==="Home"?0:ev.key==="End"?29:i+(ev.key==="ArrowLeft"?-1:1);
+    if(j>=0&&j<30){show(j);buttons[j].focus()}
+  });
+  $("sweep").append(b);
+  return b;
+});
+function plot(row){
+  const node=$("plot");
+  node.replaceChildren();
+  node.setAttribute("aria-label","초별 주파수, 목표와 4헤르츠 이내로 일치한 구간 "+row.matches+"개");
+  function add(tag,attrs,label){
+    const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+    if(label)e.textContent=label;
+    node.append(e);
+    return e;
+  }
+  row.hz.forEach((hz,i)=>{
+    const h=Math.max(2,Math.min(54,hz/30)),x=10+i*7.75;
+    const bar=add("rect",{x:x,y:60-h,width:5.8,height:h,rx:1.2,fill:color(hz)});
+    const t=document.createElementNS(node.namespaceURI,"title");
+    t.textContent=pad(i+1)+"초 "+hz+" Hz";bar.append(t);
+  });
+  for(const [time,at] of [[1,10],[15,117],[30,233],[45,350],[58,448]])add("text",{x:at,y:78,fill:"#bbb7cc","font-size":12,"font-family":"monospace","text-anchor":time===1?"start":"middle"},pad(time)+"s");
+}
+function show(i){
+  selected=Math.min(29,Math.max(0,i));
+  const q=d.files[selected],e=q.edge;
+  for(const [j,b] of buttons.entries())b.setAttribute("aria-pressed",j===selected?"true":"false");
+  $("screen").src=q.image;$("screen").alt=q.caption;
+  $("jpeg").href=q.image;
+  put("caption",pad(q.minute)+"번 파일  ·  5초 지점  ·  "+(q.bytes/1e6).toFixed(2)+" MB");
+  put("range",pad(selected)+":00 – "+pad(selected+1)+":00");
+  put("hz",num(q.target)+" Hz  ·  "+num(q.pictures_matching)+"장 일치");
+  put("check","중앙 0.5초의 주파수가 58개 구간 중 "+q.matches+"개에서 목표의 ±4 Hz 안에 들었습니다.");
+  $("prev").disabled=selected===0;$("next").disabled=selected===29;
+  plot(q);
+  const where=e&&(e.offset_ms===0?"경계와 같은 구간":Math.abs(e.offset_ms)+" ms "+(e.offset_ms>0?"뒤":"앞"));
+  put("edge",e?num(e.before)+" Hz에서 "+num(e.after)+" Hz로 바뀌었습니다. 새 신호는 분 경계 "+where+"에 검출됐습니다. 경계 전후 4초에서 −60 dBFS 이하로 이어진 최장 구간은 "+e.max_quiet_ms+" ms입니다.":"첫 1분은 500 Hz로 시작합니다. 두 번째 분부터 각 경계에서 소리가 바뀐 시각과 무음 길이를 볼 수 있습니다.");
+}
+$("prev").onclick=()=>show(selected-1);$("next").onclick=()=>show(selected+1);
+show(1);
+const held=l.last.hold-l.first.hold,frames=l.last.frames-l.first.frames;
+put("resume","영상 시각의 불연속은 "+l.gap_count+"건입니다. 상태 표본 사이에 송출된 "+num(frames)+"장 중 "+num(held)+"장("+pc(held,frames)+")은 입력을 반복했습니다. 영상 일치는 디코딩한 화면을 64 × 36으로 줄인 뒤 SHA-256을 비교했습니다. 양쪽의 디코딩한 음성 "+num(l.decoded_samples)+"개가 보관본과 일치했습니다.");
+function row(id,cells){
+  const line=document.createElement("tr");
+  for(const text of cells){
+    const td=document.createElement("td");td.textContent=text;line.append(td);
+  }
+  $(id).append(line);
+}
+const names={chromium:"Chromium",firefox:"Firefox",webkit:"WebKit"};
+for(const e of d.engines)row("engines",[names[e.name],e.height+"p"+e.rate.split("/")[0],e.frames+"장",pc(e.sample.held_frames,e.sample.frames)]);
+put("skew","동시 입력한 빛과 소리 "+d.marker_count+"쌍의 최대 시간차는 "+d.largest_skew_ms+" ms였습니다. 음성 검출 간격은 1 ms입니다.");
+const routes={srt:"SRT",rtmp:"RTMP","rtmp-slow":"0.87배 RTMP",interrupted:"강제 단절"};
+for(const c of d.relay)row("routes",[routes[c.name],c.video.contiguous_matches+"장",c.audio.contiguous_matches+"블록",String(c.sender_exit)]);
+put("repeat","별도의 RTMP 반복 시험 "+d.attempts+"회 중 "+d.matched+"회에서 모든 영상과 음성 패킷이 원본과 일치했습니다.");
+put("soak","메인 파일은 "+num(d.soak.pictures)+"장입니다. 보조 인코더를 다시 켜고 수신을 확인하기까지 "+(d.soak.restart_ms/1000).toFixed(2)+"초, 보조 채널 승인 회수 후 두 주소에서 HTTP 404를 받기까지 "+d.soak.withdraw_ms+" ms가 걸렸습니다.");
+put("gaps","기존 청취기는 예비 방송 전환 시 "+d.gaps.existing[0]+" ms, 복귀 시 "+d.gaps.existing[1]+" ms가 비었습니다. 중간 접속자의 복귀는 "+d.gaps.new[0]+" ms였습니다. 브라우저가 예약한 재생 시각으로 계산했습니다.");
+</script>
+</body>
+</html>

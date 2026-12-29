@@ -119,8 +119,9 @@ describe('following a saved Keeper input to its own turn', () => {
     const read: PatchbayTransport['cablePassages'] = async () => ok({
       kind: 'lines', newest, total: newest.length, unreadQueues: [], waiting: null,
     })
-    const late = Promise.withResolvers<TurnCalls | null>()
-    const calls = vi.fn<PassageEvidence['calls']>((name) => name === 'alice' ? late.promise : Promise.resolve(null))
+    let resolveLate!: (value: TurnCalls | null) => void
+    const late = new Promise<TurnCalls | null>(resolve => { resolveLate = resolve })
+    const calls = vi.fn<PassageEvidence['calls']>((name) => name === 'alice' ? late : Promise.resolve(null))
     const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
     const base = snapshot('group:builders.in.broadcast')
     const patch = base.patches[0]!
@@ -139,7 +140,7 @@ describe('following a saved Keeper input to its own turn', () => {
     await pick(1)
     expect(calls.mock.calls[0]![2].aborted).toBe(true)
     await act(async () => {
-      late.resolve({ truncated: false, gap: false, reversed: false, entries: [{ at, tool: 'alice-only', outcome: 'succeeded' }] })
+      resolveLate({ truncated: false, gap: false, reversed: false, entries: [{ at, tool: 'alice-only', outcome: 'succeeded' }] })
     })
     expect(trace.getAllByRole('alert').length).toBeGreaterThan(0)
     expect(trace.queryByText('alice-only')).toBeNull()

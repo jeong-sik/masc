@@ -29,13 +29,17 @@ open Result.Syntax
 
 type comparison_side = { draft : int; render : string }
 
+(* A picture or the archive of a release, by the name of its bytes. [most] is
+   for one file out of an archive. *)
+type wanted = { sha : string; from : int; most : int option }
+
 type reading =
   | Flows of { design : string; draft : int; before : int option }
   | Flow of { design : string; draft : int; name : string; revision : int }
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Release_files of { design : string; tar : string }
-  | Picture of { sha : string; from : int; most : int option }
+  | Pictures of wanted list
   | Page of { design : string; draft : int; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
   | Sources of { design : string; draft : int; mark : string }
@@ -109,8 +113,11 @@ let kinds = Argument_shape.(
                     Flow { design; draft; name; revision });
       "save_flow", does (let+ change = Flows.fields in Save_flow change);
       "release_files", reads (let+ design = design and+ tar = need "tar" Words.sha in Release_files { design; tar });
-      "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
-                        Picture { sha; from; most });
+      "pictures", reads (
+          let wanted = closed (
+              let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
+              { sha; from; most }) in
+          let+ asked = need "of" (many ~least:1 wanted) in Pictures asked);
       "page", reads (let+ design = design and+ draft = need "draft" from_one and+ from = from "from" in
                      Page { design; draft; from });
       "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
@@ -183,18 +190,25 @@ let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"�
 let longest_piece = 1024 * 1024
 let bytes_of_a_piece = longest_piece / 4 * 3
 
+(* A dozen pictures of the usual size. Whoever calls meanwhile waits for the
+   answer that is being made. *)
+let bytes_together = bytes_of_a_piece / 3 * 2
+
+type piece = { sha : string; media : string; bytes : string; from : int; whole : int }
+
 let shown sha ~none kept =
   Result.map_error (fun why ->
       prerr_endline (Printf.sprintf "Design Studio cannot show %s: it %s" sha why);
       { code = Missing; message = none }) kept
 
-let piece sha media bytes ~from ~whole : (Yojson.Safe.t, refusal) result =
-  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
-  else
-    let next = from + String.length bytes in
-    Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
-                  "base64", `String (Base64.encode_string bytes) ]
-                @ if next < whole then [ "next", `Int next ] else []))
+let piece sha media bytes ~from ~whole : (piece, refusal) result =
+  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다." else Ok { sha; media; bytes; from; whole }
+
+let piece_json { sha; media; bytes; from; whole } : Yojson.Safe.t =
+  let next = from + String.length bytes in
+  `Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
+            "base64", `String (Base64.encode_string bytes) ]
+          @ if next < whole then [ "next", `Int next ] else [])
 
 let piece_of sha media bytes ~from =
   let whole = String.length bytes in
@@ -237,6 +251,19 @@ let file (kit : Kit.t) sha ~from ~most =
   | true, _ -> tar kit sha ~from ~most
   | false, None -> picture kit sha ~from
   | false, Some _ -> refused Invalid "발행한 파일만 읽을 범위를 지정할 수 있습니다."
+
+(* In the order asked, as many as have room together. The first always has, so
+   whoever asks again for the others comes to an end. One that cannot be read
+   does not hold back those beside it. *)
+let files kit asked : Yojson.Safe.t =
+  let rec take taken : wanted list -> Yojson.Safe.t list = function
+    | [] -> []
+    | { sha; from; most } :: rest ->
+      match file kit sha ~from ~most with
+      | Error { code = _; message } -> `Assoc [ "sha", `String sha; "say", `String message ] :: take taken rest
+      | Ok { bytes; _ } when taken > 0 && taken + String.length bytes > bytes_together -> []
+      | Ok piece -> piece_json piece :: take (taken + String.length piece.bytes) rest in
+  `Assoc [ "pictures", `List (take 0 asked) ]
 
 (* Asked for by the draft: whoever has only the name of some bytes gets a picture. *)
 let page (kit : Kit.t) name n ~from =
@@ -417,8 +444,8 @@ let read kit ~max_reply_bytes = function
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
   | Release_files { design; tar } -> release_files kit ~design ~tar
-  | Picture { sha; from; most } -> file kit sha ~from ~most
-  | Page { design; draft; from } -> page kit design draft ~from
+  | Pictures asked -> Ok (files kit asked)
+  | Page { design; draft; from } -> Result.map piece_json (page kit design draft ~from)
   | Inspect { design; place; picture } -> Result.map snd (inspect kit design place picture)
   | Sources { design; draft; mark } ->
     let+ links = was_read (Store.read kit.store (Links.of_element ~design ~draft ~mark)) in

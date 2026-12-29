@@ -13,17 +13,17 @@ it('joins the pieces of a picture, and shows none that came damaged', async () =
   const bytes = Uint8Array.from({ length: 70 }, (_, index) => index)
   const sha = await sha256(bytes)
   let damaged = true
-  const line = openLine(async ({ from: start }) => {
-    const from = Number(start)
+  const line = openLine(async ({ of }) => {
+    const { from } = (of as readonly { readonly from: number }[])[0]!
     const part = bytes.slice(from, from + 30)
     if (damaged && from === 30) part[0] = 255
     const next = from + part.length
     return ok({
       status: 'confirmed',
-      result: {
+      result: { pictures: [{
         sha, type: 'image/webp', bytes: bytes.length, from, base64: btoa(String.fromCharCode(...part)),
         ...(next < bytes.length ? { next } : {}),
-      },
+      }] },
     })
   })
   const opened: number[][] = []
@@ -68,4 +68,64 @@ it('asks for a page by the draft that it belongs to, and gives it no address tha
   await waitFor(() => expect(shelf.picture(sha).value).toEqual({ kind: 'here', url: 'blob:words', text }))
   expect(asked).toEqual([{ kind: 'page', design: 'slow-bread', draft: 2, from: 0 }])
   expect((made.mock.lastCall?.[0] as Blob).type).toBe('text/plain;charset=utf-8')
+})
+
+type Asked = readonly { readonly sha: string }[]
+
+it('shows what came, says what cannot be read, and asks again for what had no room in the answer', async () => {
+  const bytes = [1, 2, 3, 4].map(n => Uint8Array.of(n))
+  const shas = await Promise.all(bytes.map(one => sha256(one)))
+  const asked: string[][] = []
+  const line = openLine(async ({ of }) => {
+    const wanted = (of as Asked).map(({ sha }) => sha)
+    asked.push(wanted)
+    const pictures = wanted.slice(0, 2).map(sha => (sha === shas[1] ? { sha, say: '그 그림을 읽지 못했습니다.' }
+      : { sha, type: 'image/webp', bytes: 1, from: 0, base64: btoa(String.fromCharCode(...bytes[shas.indexOf(sha)]!)) }))
+    return ok({ status: 'confirmed', result: { pictures } })
+  })
+  const shelf = openShelf(line, async () => ({ url: 'blob:one' }))
+
+  shelf.want(shas)
+  await waitFor(() => expect(shas.map(sha => shelf.picture(sha).value.kind)).toEqual(['here', 'failed', 'here', 'here']))
+  expect(shelf.picture(shas[1]!).value).toEqual({ kind: 'failed', say: '그 그림을 읽지 못했습니다.' })
+  const answered = shas.slice(0, 2)
+  expect(asked.flat().filter(sha => answered.includes(sha))).toEqual(answered)
+})
+
+it('comes to an end when the answers leave out what was asked for first', async () => {
+  let questions = 0
+  const line = openLine(async () => {
+    questions += 1
+    return ok({ status: 'confirmed', result: { pictures: [] } })
+  })
+  const shelf = openShelf(line)
+  const shas = ['a', 'b'].map(letter => letter.repeat(64))
+
+  shelf.want(shas)
+  await waitFor(() => expect(shas.map(sha => shelf.picture(sha).value.kind)).toEqual(['failed', 'failed']))
+  expect(questions).toBeLessThanOrEqual(shas.length)
+})
+
+it('asks for several pictures before one has come, each once, and sends what a person does beside them', async () => {
+  const out: { readonly kind: unknown; readonly shas: readonly string[]; readonly answer: () => void }[] = []
+  const line = openLine(({ kind, of = [] }) => new Promise(resolve => {
+    out.push({ kind, shas: (of as Asked).map(({ sha }) => sha), answer: () => resolve(null) })
+  }))
+  const shelf = openShelf(line)
+  const shas = Array.from({ length: 40 }, (_, index) => index.toString(16).padStart(64, '0'))
+  const asked = () => out.flatMap(one => one.shas)
+
+  shelf.want(shas)
+  expect(out.length).toBeGreaterThan(1)
+  expect(asked().length).toBeGreaterThan(out.length)
+  expect(asked().length).toBeLessThan(shas.length)
+
+  void line.act('unpin', { design: 'bakery', id: 1 })
+  expect(out.at(-1)?.kind).toBe('unpin')
+
+  for (let i = 0; i < out.length; i += 1) {
+    out[i]?.answer()
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  expect(asked()).toEqual(shas)
 })

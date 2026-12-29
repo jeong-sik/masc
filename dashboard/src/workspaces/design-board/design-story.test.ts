@@ -260,8 +260,8 @@ function pauseFirstPiece(tar: string) {
   let resume: (() => void) | undefined
   between = (path, body) => {
     if (path !== '/api/v1/lane-addons/operator') return
-    const { action } = body.arguments as { action: { sha?: string; from?: number } }
-    if (action.sha !== tar || action.from !== 1) return
+    const { action } = body.arguments as { action: { of?: readonly { sha: string; from: number }[] } }
+    if (!action.of?.some(({ sha, from }) => sha === tar && from === 1)) return
     return new Promise(resolve => { resume = () => resolve(undefined) })
   }
   return async () => {

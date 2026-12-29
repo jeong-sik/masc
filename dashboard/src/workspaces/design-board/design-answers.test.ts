@@ -6,10 +6,10 @@ import answers from '../../api/fixtures/design-studio-answers.json'
 import { readers } from './design-answers'
 
 it('reads everything that the worker can say', () => {
-  const { board, design, picture, pin, reader, inspect, flow } = answers
+  const { board, design, pictures, pin, reader, inspect, flow } = answers
   // The reader leaves out a field that it does not know, so that one would be missing here.
   expect({
-    board: readers.board(board), design: readers.design(design), picture: readers.picture(picture),
+    board: readers.board(board), design: readers.design(design), pictures: readers.pictures(pictures),
     pin: readers.pin(pin), reader: readers.reader(reader), inspect: readers.inspect(inspect),
     flow: readers.flow(flow),
   }).toEqual(answers)

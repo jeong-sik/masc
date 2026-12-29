@@ -64,8 +64,8 @@ export function useSheets(
   const front = chosen !== null && reference ? chosen + 1 : chosen
   const stand = useStand({ count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
 
-  // The worker serves one piece at a time. Start with the visible sheets,
-  // then the thumbnails for this frame. Other sizes wait for a frame change.
+  // Start with the visible sheets, then the thumbnails for this frame.
+  // Other sizes wait for a frame change.
   const order = new Set([...stand.standing, ...sheets.keys()])
   const current = [...order].map(index => sheets[index])
     .filter((sheet): sheet is DraftSheet => sheet !== undefined && sheet.draft !== null)

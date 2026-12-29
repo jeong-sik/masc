@@ -136,3 +136,11 @@ let piece = closed (
     let+ sha = need "sha" Words.sha and+ media = need "type" text and+ bytes = need "bytes" from_one
     and+ from = need "from" count and+ base64 = need "base64" text and+ next = may "next" from_one in
     { sha; media; bytes; from; base64; next })
+
+(* A piece of each, or why there is none. *)
+let pictures =
+  let unread = closed (let+ sha = need "sha" Words.sha and+ say = need "say" text in sha, say) in
+  let one = checked (fun value -> match read piece "it" value with
+      | Ok piece -> Ok (Either.Left piece)
+      | Error _ -> Result.map Either.right (read unread "it" value)) anything in
+  closed (need "pictures" (many ~least:1 one))

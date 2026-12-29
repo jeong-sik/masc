@@ -2,7 +2,7 @@
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Piece } from './design-answers'
-import type { Line, Reply, Wanted } from './design-line'
+import type { Errand, Line } from './design-line'
 
 /** What this browser made of a file. */
 interface Opened {
@@ -39,12 +39,16 @@ export interface Shelf {
 interface Coming {
   readonly parts: Uint8Array<ArrayBuffer>[]
   got: number
-  /** Nothing is left to fetch: the bytes are checked and decoded. */
-  whole: boolean
+  /** Nothing of it is to be asked for now: a piece is on its way, or all of them are here and are checked and decoded. */
+  busy: boolean
 }
 
-const broken: Picture = { kind: 'failed', say: '받은 파일이 온전하지 않습니다.' }
+const failed = (say: string): Picture => ({ kind: 'failed', say })
+const broken = failed('받은 파일이 온전하지 않습니다.')
 const WORDS = 'text/plain;charset=utf-8'
+
+/** So many are asked for in one go. The worker has room for them in one answer when they are of the usual size. */
+const PICTURES_AT_ONCE = 8
 
 function bytesOf(base64: string): Uint8Array<ArrayBuffer> | null {
   let text: string
@@ -111,7 +115,7 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
     const picture = pictureOf(sha)
     if (coming.has(sha) || picture.peek().kind === 'here') return
     picture.value = { kind: 'coming', share: 0 }
-    coming.set(sha, { parts: [], got: 0, whole: false })
+    coming.set(sha, { parts: [], got: 0, busy: false })
   }
 
   function settle(sha: string, picture: Picture): void {
@@ -131,35 +135,61 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
     } catch (error) {
       console.error('[design-board] A picture could not be opened:', error)
       // Without a safe connection the browser has nothing to check the bytes with.
-      const say = globalThis.isSecureContext === false ? 'HTTPS 또는 localhost에서만 열 수 있습니다.' : '그림을 열지 못했습니다.'
-      settle(sha, { kind: 'failed', say })
+      settle(sha, failed(globalThis.isSecureContext === false ? 'HTTPS 또는 localhost에서만 열 수 있습니다.' : '그림을 열지 못했습니다.'))
     }
   }
 
-  function take(sha: string, file: Coming, reply: Reply<Piece>): void {
-    if (!reply.ok) { settle(sha, { kind: 'failed', say: reply.error }); return }
-    const { bytes, next, type } = reply.value
-    const part = pieceAt(reply.value, sha, file.got)
+  function take(sha: string, file: Coming, piece: Piece): void {
+    const { bytes, next, type } = piece
+    const part = pieceAt(piece, sha, file.got)
     if (part === null) { settle(sha, broken); return }
     const got = file.got + part.length
     file.parts.push(part)
     file.got = got
-    file.whole = next === undefined
+    file.busy = next === undefined
     pictureOf(sha).value = { kind: 'coming', share: got / bytes }
-    if (file.whole) void open(sha, file, type)
+    if (next === undefined) void open(sha, file, type)
   }
 
-  line.fetchBetween((): Wanted | undefined => {
-    for (const sha of [...wants].reverse().flat()) {
-      const file = coming.get(sha)
-      if (file === undefined || file.whole) continue
-      const from = file.got
-      const page = pages.get(sha)
-      const asked = page === undefined ? { kind: 'picture', fields: { sha, from } } as const
-        : { kind: 'page', fields: { design: page.design, draft: page.draft, from } } as const
-      return { ...asked, take: reply => take(sha, file, reply) }
+  /** What is wanted and not under way, the most wanted first. */
+  const idle = () => [...new Set([...wants].reverse().flat())].flatMap((sha) => {
+    const file = coming.get(sha)
+    return file === undefined || file.busy ? [] : [{ sha, file }]
+  })
+
+  line.fetchBeside((): Errand | undefined => {
+    const waiting = idle()
+    const [first] = waiting
+    if (first === undefined) return undefined
+    const page = pages.get(first.sha)
+    if (page !== undefined) {
+      const { sha, file } = first
+      file.busy = true
+      return async (read) => {
+        const reply = await read('page', { design: page.design, draft: page.draft, from: file.got })
+        if (reply.ok) take(sha, file, reply.value)
+        else settle(sha, failed(reply.error))
+      }
     }
-    return undefined
+    const asked = waiting.filter(({ sha }) => !pages.has(sha)).slice(0, PICTURES_AT_ONCE)
+    for (const { file } of asked) file.busy = true
+    return async (read) => {
+      const reply = await read('pictures', { of: asked.map(({ sha, file }) => ({ sha, from: file.got })) })
+      if (!reply.ok) {
+        for (const { sha } of asked) settle(sha, failed(reply.error))
+        return
+      }
+      const answers = new Map(reply.value.pictures.map(one => [one.sha, one]))
+      for (const { sha, file } of asked) {
+        const answer = answers.get(sha)
+        if (answer === undefined) {
+          // The answer had no room for it. The first always has, so each answer gets on with one of them at least.
+          if (sha === first.sha) settle(sha, broken)
+          else file.busy = false
+        } else if ('say' in answer) settle(sha, failed(answer.say))
+        else take(sha, file, answer)
+      }
+    }
   })
 
   return {

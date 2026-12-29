@@ -166,6 +166,12 @@ export interface Piece {
   readonly next?: number
 }
 
+/** Why there is nothing of a file. */
+export interface Unread {
+  readonly sha: string
+  readonly say: string
+}
+
 export type MixTokenOrigin = 'base' | 'taken' | 'amended'
 
 export interface MixParentPin {
@@ -335,6 +341,7 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
   sha: Sha, type: Schema.NonEmptyString, bytes: FromOne, from: Schema.NonNegativeInt,
   base64: Schema.NonEmptyString, next: Offset,
 })
+const UnreadShape: WireSchema<Unread> = Schema.Struct({ sha: Sha, say: Schema.NonEmptyString })
 
 // Only these two patterns and measured hex colours can reach a swatch.
 const Paint = Schema.String.pipe(Schema.pattern(/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|gradient|picture)$/i))
@@ -437,7 +444,8 @@ export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly release_files: typeof ReleaseFilesShape.Type
-  readonly picture: Piece
+  /** Those of them that had room in one answer. The first that was asked for always has. */
+  readonly pictures: { readonly pictures: readonly (Piece | Unread)[] }
   readonly page: Piece
   readonly inspect: typeof Inspection.Type
   readonly element_sources: SourceSnapshot
@@ -461,7 +469,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   release_files: Schema.decodeUnknownSync(ReleaseFilesShape),
-  picture: Schema.decodeUnknownSync(PieceShape),
+  pictures: Schema.decodeUnknownSync(Schema.Struct({ pictures: Schema.Array(Schema.Union(PieceShape, UnreadShape)) })),
   page: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
   element_sources: Schema.decodeUnknownSync(SourceLinks),

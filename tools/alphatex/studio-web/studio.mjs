@@ -488,7 +488,11 @@ export function mountStudio(host, bridge) {
     const page = first
     updateTime(value, follow)
     player.move(songMidi, wish(), standing())
-    if (!picked.length && (view !== 'roll' || first === page)) refresh()
+    // updateTime already drew both editors if the roll turned a page.
+    if (view === 'roll' && first !== page) return true
+    if (picked.length) return false
+    refresh()
+    return true
   }
   function stop(reset = true) {
     pausedTick = null
@@ -559,17 +563,18 @@ export function mountStudio(host, bridge) {
       made = null
       render()
     }
+    let refreshed = false
     if (fromStart && range) {
       // A loop on the same page moves two overlays. Only the new-note
       // fields follow its start. Paging and clearing the entry still redraw.
       const t = track()
       const refresh = view === 'roll' && !entry && t ? () => drawInspector(t, null, writable()) : drawRoll
-      seek(range.startTick, true, refresh)
+      refreshed = seek(range.startTick, true, refresh)
     } else adjust()
     roll.repeat(range)
-    updateControl(ui.loop, { pressed: !!range })
+    ui.loop.setAttribute('aria-pressed', String(!!range))
     updateArrangement()
-    drawNotation()
+    if (!refreshed) drawNotation()
   }
   function repeatSelection() {
     if (!range || busy) return
@@ -1430,7 +1435,6 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(timing, v),
     })
     drawInspector(t, n, editable)
-    drawNotation()
   }
   function drawInspector(t, n, editable) {
     const at = n ?? insertionPoint(), chosen = pickedNotes()
@@ -1469,6 +1473,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
     showSaveState(!!propertyInput)
+    drawNotation()
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return

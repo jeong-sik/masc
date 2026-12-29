@@ -107,6 +107,7 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
   }
 
   const labels = { note: '이동', length: '길이 조절', velocity: '세기 조절' }
+  const original = '원본 트랙 · 새 파트에서 편집할 수 있습니다'
   const count = state => state.picked.size > 1 ? ' · ' + state.picked.size + '개' : ''
   function loop(state, range, moving) {
     if (!range) return show(state, '눈금자', null, moving
@@ -122,7 +123,7 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
     const at = state.lead ?? (state.entry && { ...state.entry, duration: state.step })
     if (!at && state.loop) return loop(state, state.loop, false)
     const name = !state.writable ? '읽기 전용' : state.lead ? '속성 I' + count(state) : at ? '입력' : '피아노 롤'
-    const help = !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'
+    const help = !state.writable ? original
       : at ? '시작 ' + at.tick + '틱 · 4분음표 ' + state.ppq + '틱 · 곡 처음은 0' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택'
     show(state, name, at, help, state.writable && !!state.lead)
   }
@@ -134,7 +135,7 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
       if (note) show(state, state.writable ? '음표' : '읽기 전용', note,
         state.writable ? '끌어서 이동 · 끝을 끌어 길이 조절' : '원본 트랙')
       else if (state.writable) show(state, '입력 위치', input, '빈 곳을 누르면 입력 · 끌면 여러 음 선택')
-      else selection(state)
+      else show(state, '읽기 전용', null, original)
     },
     preview(state, kind, note) {
       show(state, labels[kind] + count(state), note, '놓을 때 겹침 확인 · Esc 취소')

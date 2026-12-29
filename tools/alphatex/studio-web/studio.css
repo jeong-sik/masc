@@ -128,11 +128,7 @@
 .ms-practice,.ms-loop {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
 .ms-practice {margin-left:auto}
 .ms-practice select {margin-left:6px;min-height:25px}
-/* Fit fractional beats such as 1023.75 alongside the native number controls. */
-.music-studio .ms-loop input {width:calc(7.5ch + 2.25em);padding-inline:4px;min-height:25px}
-@container (max-width:340px) {
-  .music-studio .ms-loop,.music-studio .ms-loop label {gap:3px}
-}
+.ms-loop input {width:4em;min-height:25px}
 .ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-arrangement {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);background:var(--bg-1);border-bottom:1px solid var(--line-2);flex:none}
 .ms-arr-title,.ms-arr-ruler {height:32px;background:var(--bg-2);position:relative}

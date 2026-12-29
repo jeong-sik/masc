@@ -526,7 +526,7 @@ let roll_off_sections ~fits (anchor : compaction_anchor) =
             let queue, bytes =
               match observation with
               | Keeper_compaction_observation.Tool_requested _ -> requests
-              | Tool_result_recorded _ -> results
+              | Tool_result_recorded _ | Delegation_reference _ -> results
               | Assistant_said _ -> statements
             in
             let weight =

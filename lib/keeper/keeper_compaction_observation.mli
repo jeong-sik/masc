@@ -2,11 +2,11 @@
     outcome. File contents, execution receipts and other effect evidence remain
     in the archived turn. Tool names on results require occurrence correlation.
 
-    When the history correlates, a call answered by a result of its own batch
-    keeps only a failed result, which names the tool; a succeeded call keeps
-    nothing, and its request and receipt stay in the archived turn. A request
-    with no result stays a request. When it does not correlate, every request
-    and result stays, since none can be paired. *)
+    For a correlated batch, a failed call keeps its named result. A delegation
+    receipt keeps only the reference needed to check the operation after
+    resuming. All other successes stay in the archive. An unanswered request
+    stays a request. Ambiguous history keeps every request and result without
+    attributing any result to a handler. *)
 type t =
   | Tool_requested of { call_id : string; name : string }
   | Tool_result_recorded of
@@ -14,6 +14,7 @@ type t =
       ; name : string option
       ; outcome : Llm_provider.Types.tool_result_outcome
       }
+  | Delegation_reference of { call_id : string; target : string; operation_id : string }
   | Assistant_said of string
 [@@deriving yojson]
 

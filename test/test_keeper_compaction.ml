@@ -642,6 +642,82 @@ let test_grouped_atom_receipts () =
      && String.ends_with ~suffix:(named first receipt ^ "\n") (body kept))
 ;;
 
+let test_delegation_lookup_after_restart () =
+  let module O = Keeper_compaction_observation in
+  let open Agent_core.Types in
+  with_temp_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "sender" in
+  let request ?(name = "masc_keeper_delegate") id target =
+    let input = `Assoc [ "target", `String target; "prompt", `String "private-work-body" ] in
+    ToolUse { id; name; input }
+  in
+  let receipt ?(extra = []) ?(existing = false) operation_id =
+    Yojson.Safe.to_string
+      (`Assoc
+         ([ "operation_id", `String operation_id
+          ; "existing", `Bool existing
+          ; "state", `String "queued"
+          ; "queued_count", `Int 1
+          ] @ extra))
+  in
+  let result ?(outcome = Tool_succeeded) tool_use_id content =
+    ToolResult { tool_use_id; content; outcome; json = None; content_blocks = None }
+  in
+  let failure = Tool_failed { failure_kind = Reported_tool_error; error_class = None } in
+  let history =
+    [ message ~metadata:(stamped "sender#1") User [ Text "hand off work" ]
+    ; message Assistant
+        [ request "same" "editor"
+        ; request "check" "critic"
+        ; request "denied" "editor"
+        ]
+    ; message Tool
+        [ result "check" (receipt ~extra:[ "target_keeper", `String "critic" ] "kmsg-critique")
+        ; result "same" (receipt "kmsg-edit")
+        ; result ~outcome:failure "denied" (receipt "kmsg-denied")
+        ]
+    ; message Assistant
+        [ request ~name:"masc_keeper_delegate_status" "same" "editor"
+        ; request "mismatch" "editor"
+        ; request "repeat" "editor"
+        ; request "ambiguous" "editor"
+        ; request "partial" "editor"
+        ]
+    ; message Tool
+        [ result "same" (receipt "kmsg-lookup")
+        ; result "mismatch" (receipt ~extra:[ "target_keeper", `String "critic" ] "kmsg-other")
+        ; result "repeat" (receipt ~existing:true "kmsg-resumed")
+        ; result "ambiguous" (receipt ~extra:[ "operation_id", `String "second" ] "first")
+        ; result "partial" {|{"operation_id":"kmsg-incomplete"|}
+        ]
+    ]
+  in
+  let prefix = Array.length (A.atoms_of_messages history) in
+  let _ = committed (compact ~keepers_dir ~keeper_id ~prefix history) in
+  let anchor = ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) |> Option.get in
+  check bool "fresh and resumed receipts survive alongside the actual failure" true
+    (List.map fst anchor.observations
+     = [ O.Delegation_reference
+           { call_id = "check"; target = "critic"; operation_id = "kmsg-critique" }
+       ; O.Delegation_reference
+           { call_id = "same"; target = "editor"; operation_id = "kmsg-edit" }
+       ; O.Tool_result_recorded
+           { call_id = "denied"; name = Some "masc_keeper_delegate"; outcome = failure }
+       ; O.Delegation_reference
+           { call_id = "repeat"; target = "editor"; operation_id = "kmsg-resumed" }
+       ]);
+  let resumed = text_of_content (C.anchor_to_message anchor).content in
+  List.iter
+    (fun needle -> check bool ("resumed model receives " ^ needle) true (contains ~needle resumed))
+    [ "critic"; "kmsg-critique"; "editor"; "kmsg-edit"; "kmsg-resumed" ];
+  check bool "the delegated body stays in the archive" false
+    (contains ~needle:"private-work-body" resumed);
+  let orphan = O.of_messages [ message Tool [ result "same" (receipt "kmsg-unmatched") ] ] in
+  check bool "an unpaired result cannot attest a delegation" true
+    (orphan = [ O.Tool_result_recorded { call_id = "same"; name = None; outcome = Tool_succeeded } ])
+;;
+
 let test_transcript_evidence_survives_restart () =
   let module O = Keeper_compaction_observation in
   let open Agent_core.Types in
@@ -696,7 +772,8 @@ let test_transcript_evidence_survives_restart () =
     List.filter_map
       (function
         | O.Tool_result_recorded { name; outcome; call_id = "reused" } -> Some (name, outcome)
-        | O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _ -> None)
+        | O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _ ->
+          None)
       entries
   in
   check bool "20 failed occurrences and an uncertain writer keep their own tool; the success leaves no line"
@@ -708,7 +785,7 @@ let test_transcript_evidence_survives_restart () =
     (List.filter_map
        (function
          | O.Tool_requested { name; call_id = _ } -> Some name
-         | Tool_result_recorded _ | Assistant_said _ -> None)
+         | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _ -> None)
        entries
      = [ "pending" ]);
   check bool "assistant claim remains attributed prose" true
@@ -724,7 +801,8 @@ let test_transcript_evidence_survives_restart () =
     List.find_map
       (function
         | O.Tool_result_recorded { name = Some "write"; _ }, name -> Some name
-        | (O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _), _ -> None)
+        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _), _ ->
+          None)
       anchor.observations
     |> Option.get
   in
@@ -751,13 +829,13 @@ let test_transcript_evidence_survives_restart () =
     (List.exists
        (function
          | O.Tool_result_recorded _, _ -> true
-         | (Tool_requested _ | Assistant_said _), _ -> false)
+         | (Tool_requested _ | Delegation_reference _ | Assistant_said _), _ -> false)
        bounded.observations
      && not
           (List.exists
              (function
                | O.Assistant_said s, _ -> String.length s = 8192
-               | (Tool_requested _ | Tool_result_recorded _), _ -> false)
+               | (Tool_requested _ | Tool_result_recorded _ | Delegation_reference _), _ -> false)
              bounded.observations));
   let reload () = ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) |> Option.get in
   check bool "typed outcomes survive restart" true ((reload ()).observations = anchor.observations);
@@ -788,7 +866,8 @@ let test_transcript_evidence_survives_restart () =
     List.find_map
       (function
         | O.Tool_result_recorded { name = Some "follow-up"; _ }, name -> Some name
-        | (O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _), _ -> None)
+        | (O.Tool_requested _ | Tool_result_recorded _ | Delegation_reference _ | Assistant_said _), _ ->
+          None)
       next.observations
     |> Option.get
   in
@@ -2869,6 +2948,7 @@ let () =
             test_grouped_atom_receipts
         ; test_case "typed tool evidence survives restart" `Quick
             test_transcript_evidence_survives_restart
+        ; test_case "delegation lookup after restart" `Quick test_delegation_lookup_after_restart
         ; test_case "leading atoms are archived once" `Quick test_leading_atoms_are_archived_once
         ; test_case "a prepared epoch commits only when asked" `Quick
             test_a_prepared_epoch_commits_only_when_asked

@@ -1368,7 +1368,15 @@ yields `roster: null`. If the queue read itself fails, the row carries only
 Pass `name` to `masc_keeper_list` for details such as recent turns or a
 failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
 failure and not its cause. Submit the work with `masc_keeper_delegate`.
-Track the original target and operation ID to confirm the result.
+Use the original `target` and `operation_id` with `masc_keeper_delegate_status`
+to confirm the result. A new delegation can still be waiting when its tool
+call succeeds. When the history contains a structured tool call and its
+matching result, the compacted summary keeps both lookup values alongside
+the call ID. This includes a retry that returned the original receipt.
+The collaboration view counts only the first submission. A text-only
+history supplies no such reference. The delegated text stays in the
+archive. Older entries can roll out of the summary, so check
+the work record before repeating a request whose receipt is missing.
 
 ## Follow an input through a turn
 

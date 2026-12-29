@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote, urlencode
 
+from masc_operator import OperatorError
 from tool_call_log_paths import tool_call_log_paths
 
 
@@ -47,10 +48,25 @@ class Submission:
     reply: str
 
 
-def operation(get: Callable[[str], dict], keeper: str, operation_id: str, operator: str) -> dict:
+def operation(exchange: Callable[[str], tuple[int, dict]], keeper: str,
+              operation_id: str, operator: str) -> dict:
     """Check both the operation and its original requester, even after a lost stream."""
     prefix = f"/api/v1/keepers/{quote(slug(keeper), safe='')}/chat/"
-    op = get(prefix + "operations/" + quote(slug(operation_id), safe=""))
+    path = prefix + "operations/" + quote(slug(operation_id), safe="")
+    unknown = {"operation_id": operation_id, "state": None, "lookup": "unavailable"}
+    try:
+        status, op = exchange(path)
+    except OperatorError:
+        return unknown
+    if status != 200:
+        # Only the exact negative read from Keeper_chat_operation_read is
+        # evidence of absence. Neither outcome authorizes a second dispatch.
+        if (status == 404 and op.get("schema") == "masc.keeper_chat_operation.error.v1"
+                and op.get("error") == "unknown_operation"
+                and all(isinstance(op.get(k), str) and op[k].strip() for k in ("message", "incident_id"))
+                and op.get("absent_operation") == {"keeper_name": keeper, "operation_id": operation_id}):
+            return {**unknown, "lookup": "absent"}
+        return unknown
     require(op["operation_id"] == operation_id and op["source_integrity"] == "intact",
             f"{keeper} operation identity or source mismatch")
     require(op["source"]["submitted_by"] == operator and op["source"]["thread_id"] == "keeper:" + keeper,
@@ -119,8 +135,8 @@ def route(config: dict, spec: dict) -> Route:
             "Live group and assignments differ")
     active = [(p, c) for p in config["patches"] if p["enabled"] for c in p["cables"]]
 
-    def edge(source: str) -> tuple[dict, dict]:
-        found = [(p, c) for p, c in active if c["fromJack"] == source]
+    def edge(source: str, candidates: list[tuple[dict, dict]]) -> tuple[dict, dict]:
+        found = [(p, c) for p, c in candidates if c["fromJack"] == source]
         require(len(found) == 1 and found[0][0]["id"] == spec["patch"]
                 and found[0][1]["fromJackProduced"], "Expected one active route for " + source)
         _, c = found[0]
@@ -129,15 +145,19 @@ def route(config: dict, spec: dict) -> Route:
         return found[0]
 
     board, fusion = "board:" + spec["board"], "fusion:" + spec["preset"]
-    patch, cable = edge(board + ".out.post_published")
+    patch, cable = edge(board + ".out.post_published", active)
     require(cable["toJack"] == fusion + ".in.deliberate", "Unexpected review destination")
     other_routes = {board + ".out.comment_published", "domain:board.out.post_published",
                     "domain:board.out.comment_published"}
     require(not any(c["fromJack"] in other_routes for _, c in active),
             "Another patch could receive the review or its comments")
 
+    # Board events are global, Fusion results are delivered inside the
+    # originating patch even when another patch reuses a preset name.
+    local = [(p, c) for p, c in active if p["id"] == spec["patch"]]
+
     def reporter(port: str) -> str:
-        _, target = edge(fusion + ".out." + port)
+        _, target = edge(fusion + ".out." + port, local)
         names = [n for n in spec["assignments"] if target["toJack"] == f"keeper:{n}.in.inbox"]
         require(len(names) == 1, "Terminal report must go to a group member")
         return names[0]
@@ -145,18 +165,33 @@ def route(config: dict, spec: dict) -> Route:
     return Route(nonempty(patch["revision"]), cable["id"], reporter("settled"), reporter("degraded"))
 
 
-def fusion(root: Path, spec: dict, cable: str, post_id: str, body: str) -> dict | None:
-    """Join by exact route and subject. An emitted failure is not a verdict."""
-    receipts = (json.loads(path.read_bytes()) for path in (root / "patchbay/fusion-receipts").glob("*.json"))
-    matches = [r for r in receipts if (r["patch_id"], r["cable_id"], r["preset_slug"], r["subject_key"])
-               == (spec["patch"], cable, spec["preset"], post_id)]
-    require(len(matches) <= 1, "Ambiguous Fusion receipt")
-    if not matches or matches[0]["phase"]["state"] != "emitted":
+def fusion_usage(value: dict | None) -> dict | None:
+    # Official clients encode missing/replaced usage as Fusion_types.zero_usage.
+    if value is None or (value.get("input_tokens"), value.get("output_tokens")) == (0, 0):
         return None
-    receipt = matches[0]
+    return value
+
+
+def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> dict | None:
+    """Join by exact route and subject. An emitted failure is not a verdict."""
+    route_id = (spec["patch"], cable, spec["preset"], post_id)
+    receipts = ((p, json.loads(p.read_bytes())) for p in (root / "patchbay/fusion-receipts").glob("*.json"))
+    matches = [(p, r) for p, r in receipts if
+               (r["patch_id"], r["cable_id"], r["preset_slug"], r["subject_key"]) == route_id]
+    require(len(matches) <= 1, "Ambiguous Fusion receipt")
+    if not matches:
+        return None
+    path, receipt = matches[0]
     run_id, phase = receipt["request_id"], receipt["phase"]
-    require(receipt["schema_version"] == 2 and re.fullmatch(r"patchbay-fusion:[0-9a-f]{64}", run_id)
-            is not None, "Invalid Fusion receipt")
+    # The host commits to the five fields by UTF-8 byte length. In particular
+    # a degraded result has no prompt we can use to check the subject.
+    parts = (*route_id, nonempty(receipt["event_id"]))
+    framed = "".join(f"{len(part.encode())}:{part}" for part in parts).encode()
+    digest = sha256(framed).hexdigest()
+    require(receipt["schema_version"] == 2 and path.name == digest + ".json"
+            and run_id == "patchbay-fusion:" + digest, "Invalid Fusion receipt")
+    if phase["state"] != "emitted":
+        return None
     raw = (root / "fusion/evidence" / (run_id + ".json")).read_bytes()
     require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Fusion evidence changed")
     record = json.loads(raw)
@@ -173,12 +208,11 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, body: str) -> dict 
     # The Board brief carries one headline, then its title line and the body.
     # Additional comments or other material invalidate this reviewed input.
     _, separator, content = evidence["question"].partition("\n\n")
-    _, newline, received = content.partition("\n")
-    require(bool(separator and newline) and received == body,
-            "Fusion received different or additional material")
+    expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
+    require(bool(separator) and content == expected, "Fusion received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    panels = [item.get("usage") if tag == "Answered" else None for tag, item in evidence["panel"]]
-    return {**proof, "usage": [*panels, evidence.get("judge_usage")],
+    panels = [fusion_usage(item.get("usage")) if tag == "Answered" else None for tag, item in evidence["panel"]]
+    return {**proof, "usage": [*panels, fusion_usage(evidence.get("judge_usage"))],
             "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
                         "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]],
             "answer": nonempty(evidence["judge"][1]["resolved_answer"])}
@@ -207,6 +241,7 @@ class FinalTurn:
     ref: str
     shared: bool
     closed_at: float | None
+    outcome: str | None
 
 
 def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
@@ -248,11 +283,11 @@ def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
             elif opened is not None:
                 row = json.loads(line)
                 if row["line"] == "closed" and row["turn"] == opened:
-                    return FinalTurn(ref, shared, float(row["at"]))
+                    return FinalTurn(ref, shared, float(row["at"]), nonempty(row["outcome"]))
             offset += len(line)
     if opened is None:
         raise ValueError("Comment turn is missing")
-    return FinalTurn(ref, shared, None)
+    return FinalTurn(ref, shared, None, None)
 
 
 def totals(parts: Iterable[dict | None]) -> dict | None:
@@ -301,8 +336,8 @@ def measurement(base: Path, submissions: tuple[Submission, ...], review: dict, c
     components = [entry["usage"] for entry in keepers] + (review["usage"] or [None])
     return {
         "keepers": keepers, "final_turn": final.ref, "fusion_usage": review["usage"],
-        "final_closed_at": final.closed_at, "shared_final_turn": final.shared,
-        "reported_tokens": None if final.shared or final.closed_at is None else totals(components),
+        "final_closed_at": final.closed_at, "final_outcome": final.outcome, "shared_final_turn": final.shared,
+        "reported_tokens": None if final.shared or final.outcome != "completed" else totals(components),
         "first_round_seconds": max(r.completed_at for r in submissions) - start,
         "seconds_to_comment": end - start, "cost_usd": None,
     }

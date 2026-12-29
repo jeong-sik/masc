@@ -204,6 +204,7 @@ class Case:
     @classmethod
     def load(cls, client: Operator, case_id: str) -> Case | Incomplete:
         work = folder(client.base, case_id)
+        require((work / "request.json").is_file(), "No recorded request for this case ID")
         request = read(work / "request.json")
         spec = request["spec"]
         validate(spec)
@@ -211,11 +212,12 @@ class Case:
                 "Wrong case or operator")
         archive = work / "replies.json"
         if not archive.exists():
-            operations = {name: operation(client.http, name, key, request["operator"])
+            operations = {name: operation(client.exchange, name, key, request["operator"])
                           for name, key in request["operations"].items()}
             if any(op["state"] != "Succeeded" for op in operations.values()):
                 return Incomplete(case_id, tuple(
-                    {"keeper": name, "operation_id": op["operation_id"], "state": op["state"]}
+                    {"keeper": name, "operation_id": op["operation_id"], "state": op["state"],
+                     "lookup": op.get("lookup", "found")}
                     for name, op in operations.items()))
             answers = tuple(read_submission(client.http, name, op) for name, op in operations.items())
             record(archive, encode({s.keeper: asdict(s) for s in answers}))
@@ -264,7 +266,8 @@ class Case:
         return {"post_id": post_id, "case_id": self.spec["case_id"]}
 
     def outcome(self, post_id: str) -> dict | None:
-        return fusion(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id, self.body)
+        return fusion(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id,
+                      nonempty(self.client.user_id), self.body)
 
     def status(self) -> dict:
         info = {"case_id": self.spec["case_id"], "packet": str(self.work / "review.json"),

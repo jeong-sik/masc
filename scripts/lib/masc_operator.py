@@ -97,6 +97,13 @@ class LocalOperator:
         })
 
     def http(self, path: str, data: dict | None = None) -> dict:
+        status, parsed = self.exchange(path, data)
+        if status != 200:
+            raise OperatorError(f"{path} returned HTTP {status}")
+        return parsed
+
+    def exchange(self, path: str, data: dict | None = None) -> tuple[int, dict]:
+        """Allow a caller to inspect a structured error before classifying a read."""
         try:
             with closing(HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)) as conn:
                 conn.request(
@@ -106,14 +113,12 @@ class LocalOperator:
                     body=None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8"),
                 )
                 with conn.getresponse() as resp:
-                    if resp.status != 200:
-                        raise OperatorError(f"{path} returned HTTP {resp.status}")
                     raw = resp.read(MAX_RESPONSE_BYTES + 1)
                     if len(raw) > MAX_RESPONSE_BYTES:
                         raise OperatorError(f"{path} response exceeded size limit")
                     parsed = json.loads(raw.decode("utf-8"))
                     if not isinstance(parsed, dict):
                         raise OperatorError(f"{path} returned unexpected JSON payload")
-                    return parsed
+                    return resp.status, parsed
         except (OSError, HTTPException, UnicodeDecodeError, json.JSONDecodeError):
             raise OperatorError(f"Failed communicating with local MASC server on port {self.port}") from None

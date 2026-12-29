@@ -134,9 +134,10 @@ type rest_failure =
           one. *)
   | Rest_transport_failed of string
 
-val rest_reader : config:Workspace.config -> (unit, rest_failure) result
-(** Whether {!rest_get} has a token to send now. [Error] is the answer it would
-    give before any request. *)
+val rest_reader_declaration : config:Workspace.config -> (unit, rest_failure) result
+(** Checks the configured REST host and reader declaration without opening
+    the credential file. The actual read resolves the token and repository
+    access independently, including if the configuration has changed. *)
 
 val rest_get :
   http_get:http_get -> config:Workspace.config -> path:string -> (response, rest_failure) result

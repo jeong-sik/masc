@@ -766,7 +766,7 @@ let declaration_of_toml_text text =
     Atomic.set last_declaration (Some { content = text; declaration });
     declaration
 
-let resolve_reader ~(config : Workspace.config) =
+let resolve_declaration ~(config : Workspace.config) =
   let base_path = config.base_path in
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   if not (Sys.file_exists path)
@@ -774,10 +774,12 @@ let resolve_reader ~(config : Workspace.config) =
   else (
     match Safe_ops.read_file_safe path with
     | Error reason -> Error (Reader_declaration_invalid reason)
-    | Ok text ->
-      (match declaration_of_toml_text text with
-       | Error err -> Error err
-       | Ok (endpoint, token_path) -> reader_of_declaration ~endpoint token_path))
+    | Ok text -> declaration_of_toml_text text)
+
+let resolve_reader ~config =
+  match resolve_declaration ~config with
+  | Error err -> Error err
+  | Ok (endpoint, token_path) -> reader_of_declaration ~endpoint token_path
 
 (* A digest, so the snapshot can tell a new token from the refused one without
    holding either. *)
@@ -998,12 +1000,19 @@ type rest_failure =
   | Reader_host_not_github of string
   | Rest_transport_failed of string
 
+let check_rest_host (endpoint : endpoint) =
+  if String.equal endpoint.github_host default_github_host
+  then Ok ()
+  else Error (Reader_host_not_github endpoint.github_host)
+
+let rest_reader_declaration ~config =
+  match resolve_declaration ~config with
+  | Error reader -> Error (Reader_not_ready reader)
+  | Ok (endpoint, _) -> check_rest_host endpoint
+
 let rest_token = function
   | Error reader -> Error (Reader_not_ready reader)
-  | Ok { token; endpoint } ->
-    if String.equal endpoint.github_host default_github_host
-    then Ok token
-    else Error (Reader_host_not_github endpoint.github_host)
+  | Ok { token; endpoint } -> Result.map (fun () -> token) (check_rest_host endpoint)
 
 let rest_request ~path ~read ~send =
   if not (String.starts_with ~prefix:"/" path)
@@ -1016,9 +1025,6 @@ let rest_request ~path ~read ~send =
     | Ok token ->
       send ~url:(rest_api_url ^ path) ~token
       |> Result.map_error (fun message -> Rest_transport_failed message)
-
-let rest_reader ~(config : Workspace.config) =
-  Result.map ignore (rest_token (resolve_reader ~config))
 
 let rest_get ~http_get ~(config : Workspace.config) ~path =
   rest_request ~path ~read:(fun () -> resolve_reader ~config) ~send:http_get

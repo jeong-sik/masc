@@ -14,7 +14,10 @@ domain = "work"
 description = """
 List schedule summary rows; masc_schedule_get reads one in full. Rows of a \
 Keeper you may not read are left out. Rows follow schedule_id order: pass \
-next_cursor as cursor, same filters, for the next page."""
+next_cursor as cursor, same filters, for the next page.
+can_request_github_watch tells whether the server accepts requests to watch \
+GitHub Actions. Use owner=self and limit=1 to check. The server rechecks on \
+create and update. Access to a particular run is checked when it reads it."""
 
 [[params]]
 name = "owner"

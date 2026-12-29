@@ -21,10 +21,12 @@ for the rest or stdin_result to filter it. Never repeat a write to recover outpu
 
 Use run_in_background to avoid a sleep loop. Its receipt wakes the original \
 Keeper. not_started means the command never ran. After unfinished, check what \
-changed before retrying. For GitHub Actions, masc_schedule_create with \
-until_github_run or until_github_checks covers a run or all pages of a \
-commit's push, pull_request and workflow_run checks. It excludes other \
-providers and downstream runs yet to register."""
+changed before retrying. For GitHub Actions, check can_request_github_watch \
+in masc_schedule_list (owner=self, limit=1). If true, masc_schedule_create \
+accepts until_github_run for one run or until_github_checks for a commit's \
+push, pull_request and workflow_run runs. It excludes other providers and \
+downstream runs yet to register. If false, a timed wake can still be requested \
+when needed. The Keeper's gh login is separate from the server reader."""
 
 [[params]]
 name = "argv"

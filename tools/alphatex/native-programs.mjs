@@ -28,8 +28,7 @@ const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAud
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
-// an `@main` type. The ones with a `macOnly` mark are not on Linux: there is no
-// Cubase for it, and the others need MIDI 2.0, which AlsaMidi does not speak.
+// an `@main` type. Cubase, which `macOnly` is for, has no Linux version.
 export const programs = {
   'music-native': { sources: [...audio, ...capture, ...midi, 'MusicSession'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
@@ -37,12 +36,12 @@ export const programs = {
   'music-transport': { sources: [...audio, audition, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-midi': { sources: [...midi, 'MidiTransport', 'Digest', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
-  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
+  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
   'music-arrangement': { sources: [...audio, 'Digest', 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
   'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
-    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
+    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
 }
 
 function program(name) {

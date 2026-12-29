@@ -77,6 +77,20 @@ jobs:
       - name: MIDI programs on the ALSA sequencer
         if: steps.scope.outputs.web_only != 'true'
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-midi.mjs "$RUNNER_TEMP/alphatex-programs"
+      - name: Install the terminal package dependencies
+        if: steps.scope.outputs.web_only != 'true'
+        working-directory: tools/alphatex
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+      - name: MIDI 2.0 programs on the ALSA sequencer
+        if: steps.scope.outputs.web_only != 'true'
+        run: |
+          cc -Wall -Wextra -Werror tools/alphatex/native/test-ump-port.c -lasound -o "$RUNNER_TEMP/test-ump-port"
+          tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-midi2.mjs \
+            "$RUNNER_TEMP/alphatex-programs" "$RUNNER_TEMP/test-ump-port"
       - name: Audio programs on an ALSA loopback card
         if: steps.scope.outputs.web_only != 'true'
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-audio.mjs "$RUNNER_TEMP/alphatex-programs"

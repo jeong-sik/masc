@@ -57,12 +57,12 @@ type shared_change =
   | Missing_change_evidence
 
 val reader_head
-  :  reads_keeper:(string -> bool)
-  -> World_memory_snapshot.t
+  :  World_memory_snapshot.readable_history
   -> change_event list
   -> int
 (** The newest sequence this reader gets, including gaps in the evidence,
-    or zero when there is none. This does not resolve any edge texts. *)
+    or zero when there is none. Use the same projection as the digest.
+    This does not resolve any edge texts. *)
 
 type balance_snapshot =
   { inventory : World_memory_snapshot.t

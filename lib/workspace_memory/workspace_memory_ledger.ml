@@ -174,18 +174,8 @@ let named_entries dispositions =
    member the reader may not read takes the entry away. The entry's other
    members go with it, because a disposition names an entry the ledger holds. *)
 let for_reader ~reads_keeper t =
-  (* One decision per owner for this projection only. In particular, a
-     multi-member group may occur thousands of rows after its first member. *)
-  let permissions = Hashtbl.create 16 in
-  let readable fact _ =
-    let owner = fact_keeper_id fact in
-    match Hashtbl.find_opt permissions owner with
-    | Some allowed -> allowed
-    | None ->
-      let allowed = reads_keeper owner in
-      Hashtbl.add permissions owner allowed;
-      allowed
-  in
+  let reads_keeper = Workspace_memory_visibility.for_projection ~reads_keeper in
+  let readable fact _ = reads_keeper (fact_keeper_id fact) in
   let readable, hidden =
     Fact_map.partition readable t.dispositions
   in

@@ -424,6 +424,13 @@ changes to resource summaries and facets. A resource tag outside the World
 facet contract stays searchable but is omitted from the briefing's topic
 list. Edges are read separately.
 
+Active World reads can reuse unfiltered database rows on the same
+SQLite connection while its data version is unchanged. Every projection
+checks permissions again, once per owner within that projection. This
+also applies to Curator groups. The World view uses one reading of owner
+permissions for its digest and change cursor. A retirement can advance
+that cursor without making a resource pointing at the retired fact visible.
+
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.
 

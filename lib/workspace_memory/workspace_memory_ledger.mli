@@ -76,8 +76,8 @@ val disposition : t -> fact_ref -> disposition option
 val for_reader : reads_keeper:(string -> bool) -> t -> t
 (** What of the ledger a reader is shown. A fact goes when its Keeper is one
     the reader may not read, and a claim or a conflict goes when one of its
-    members does, with its other members. [reads_keeper] gets the [keeper_id]
-    of a fact. *)
+    members does, with its other members. [reads_keeper] gets a [keeper_id]
+    only once in this projection. A later projection decides again. *)
 
 val to_json : t -> Yojson.Safe.t
 

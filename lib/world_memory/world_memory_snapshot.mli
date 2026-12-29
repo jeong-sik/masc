@@ -21,7 +21,9 @@ val read
   -> unit
   -> (t, World_memory_db.error) result
 (** Inactive ([Superseded] or [Molted]) facts are left out unless asked for.
-    The edges always come whole. *)
+    The edges always come whole. The active read can reuse the immutable
+    database result while the same connection sees no commit. No permission
+    decision or reader's projection is cached with it. *)
 
 val shared_facts : reads_keeper:(string -> bool) -> world_fact list -> world_fact list
 (** The active facts of no private scope that this reader gets
@@ -35,7 +37,18 @@ type visible = private
 val visible :
   reads_keeper:(string -> bool) -> facts:world_fact list -> entries:index_entry list -> visible
 (** The facts and index entries for one reader. An entry pointing at a fact
-    is checked against exactly the facts that survived this read. *)
+    is checked against exactly the facts that survived this read. Rights
+    are resolved once per Keeper across facts and resources, for this call. *)
+
+type readable_history = private
+  { current : visible
+  ; retired : world_fact list
+  }
+(** A single reader's active view and the inactive facts needed only for
+    change events. Retired facts never make an index entry visible. *)
+
+val for_history : reads_keeper:(string -> bool) -> t -> readable_history
+(** Project the snapshot once for both the view and its change cursor. *)
 
 val read_fact_with_edges
   :  ?include_inactive:bool

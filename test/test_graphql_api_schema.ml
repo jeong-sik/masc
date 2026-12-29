@@ -157,6 +157,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiPages", "{ wikiPages(slugs: []) { id } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
+    ; ("worldConstitution", "{ worldConstitution { current } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("sandboxes", "{ sandboxes { __typename } }")
     ; ("keeperCleanup", "{ keeperCleanup { results { keeper } } }")

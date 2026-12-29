@@ -1,0 +1,97 @@
+import { useCallback, useState } from 'react'
+import { formatMilliCandleObserved } from '../../../api/keeper-diagnostics'
+import { KeeperBadge } from '../../../components/keeper-badge'
+import { html } from '../../../lib/html'
+import { keeperPath } from '../../../routes/paths'
+import { useSnapshot } from '../use-snapshot'
+import { pagePath, readSeat, type Book, type Discussion, type Edition } from './world-constitution'
+
+interface Seat {
+  readonly name: string
+  readonly roles: Set<string>
+  readonly keeper: boolean
+}
+
+// A witness in a thread is neither a vote nor necessarily a Keeper.
+function seats(book: Book, page: Edition, debate: Discussion | null) {
+  const people = new Map<string, Seat>()
+  function add(name: string, role: string, keeper = false) {
+    const person = people.get(name)
+    const roles = person?.roles ?? new Set<string>()
+    roles.add(role)
+    people.set(name, { name, roles, keeper: keeper || !!person?.keeper })
+  }
+  add(page.article.author, '조문 작성', true)
+  if (page.kind === 'REPLACED') add(page.by, '개정 기록', true)
+  for (const id of page.previous) {
+    const before = book.byRecord.get(id)
+    if (before) add(before.article.author, '이전 문안', true)
+  }
+  const end = book.endedBy.get(page.sequence)
+  if (end) add(end.by, end.kind === 'REMOVED' ? '철회 기록' : '후속 문안', true)
+  if (debate) {
+    const { post, cited, comments } = debate
+    add(post.author, '근거 글')
+    if (cited) add(cited.author, '인용 댓글')
+    if (post.closed) add(post.closed.closedBy, '토론 마감')
+    for (const comment of comments) add(comment.author, '댓글')
+    if (post.audience?.__typename === 'BoardAudienceTargets') {
+      for (const name of post.audience.targets) add(name, '글 수신자')
+    }
+    if (cited?.audience?.__typename === 'BoardAudienceTargets') {
+      for (const name of cited.audience.targets) add(name, '댓글 수신자')
+    }
+  }
+  return Array.from(people.values())
+}
+
+function Member({ person, book, page }: { person: Seat; book: Book; page: Edition }) {
+  const { name } = person
+  const [result, retry] = useSnapshot(useCallback((signal: AbortSignal) => readSeat(name, signal), [name]))
+  const member = result.kind === 'value' ? result.data : null
+  const balance = formatMilliCandleObserved(member?.candleBalanceMilli)
+  const works = [...book.current, ...book.archive].filter(row =>
+    row.sequence !== page.sequence && (row.article.author === name || row.by === name || book.endedBy.get(row.sequence)?.by === name))
+  return html`<div className="cb-member" role="region" aria-label=${`${name}의 참여 기록`}>
+    <div className="cb-line">
+      <strong>${name}</strong>
+      <span>${Array.from(person.roles).join(' · ')}</span>
+      ${result.kind === 'loading' && html`<span role="status">명부 확인 중…</span>`}
+      ${result.kind === 'failed' && html`<button type="button" className="btn-ghost" onClick=${retry}>명부 다시 읽기</button>`}
+      ${member && html`
+        ${member.group && html`<span>${member.group}</span>`}
+        <span>현재 잔액 ${balance.kind === 'value' ? `${balance.data} Candle` : '확인 불가'}</span>
+        <a href=${`#${keeperPath(name, 'portrait-candle')}`}>초상화와 Candle 원장 ↗</a>`}
+    </div>
+    ${works.length > 0 && html`<details>
+      <summary>함께 기록한 다른 조항 · ${works.length}</summary>
+      <ol className="cb-index">
+        ${works.map(row => html`<li key=${row.sequence}>
+          <a href=${`#${pagePath(row)}`}>${book.current.includes(row) ? '현행' : '이전'} · ${row.article.text}</a>
+        </li>`)}
+      </ol>
+    </details>`}
+  </div>`
+}
+
+export function Assembly({ book, page, debate }: { book: Book; page: Edition; debate: Discussion | null }) {
+  const [opened, choose] = useState<string | null>(null)
+  const members = seats(book, page, debate)
+  const active = members.find(person => person.name === opened)
+  return html`<section className="cb-assembly" aria-label="조항에 참여한 사람들">
+    <h2>촛불 의석</h2>
+    <p>${book.current.includes(page) ? '적용 대상은 세계의 모든 Keeper입니다.' : '지금은 적용되지 않는 문안입니다.'}
+      수신자는 글이나 댓글에서 직접 지목된 사람입니다. 찬반은 추정하지 않습니다.</p>
+    <div className="cb-benches">
+      ${members.map(member => html`<button className="cb-seat" type="button" key=${member.name}
+          aria-expanded=${active === member} onClick=${() => choose(active === member ? null : member.name)}>
+        <span className="cb-portrait" aria-hidden="true">
+          <${KeeperBadge} variant="sigil" id=${member.name} portrait=${member.keeper} />
+        </span>
+        <b>${member.name}</b>
+        <small>${[...member.roles].join(' · ')}</small>
+      </button>`)}
+    </div>
+    ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page} />`}
+  </section>`
+}

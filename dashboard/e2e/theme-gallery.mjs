@@ -30,6 +30,7 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
+import { checkConstitution } from './theme-constitution.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
@@ -43,6 +44,7 @@ import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
 
 const { values } = parseArgs({ options: {
+  constitution: { type: 'boolean' },
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
   journeys: { type: 'string', default: '' },
 } })
@@ -201,6 +203,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       })
     }
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture })
+    if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -401,7 +404,7 @@ try {
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   // The default headless shell receives pushes but denies notifications.
   // Share the full browser process, with a fresh context for each journey.
-  const testPush = values.built && engine === chromium
+  const testPush = values.built && engine === chromium && !values.constitution
   const channel = testPush ? 'chromium' : undefined
   browser = await engine.launch({ headless: !values.headed, channel })
   // The built worker is a separate entry point. Keep it out of every
@@ -417,6 +420,7 @@ try {
   const journeys = [
     'keeper-prompt',
     'world',
+    'constitution',
     'approval-notice',
     'approval-route',
     'recipient-recovery',
@@ -450,7 +454,9 @@ try {
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))
-  const walked = journeys.filter(name => chosen.size === 0 || chosen.has(name))
+  const walked = journeys.filter(name =>
+    values.constitution ? name === 'constitution' : (chosen.size === 0 || chosen.has(name)),
+  )
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,

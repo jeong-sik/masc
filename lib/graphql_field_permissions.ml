@@ -138,6 +138,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "wikiPages", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Holds Masc_domain.CanReadState)
   ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldConstitution", Holds Masc_domain.CanReadState)
   ; ("Query", "boardPostMemories", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAsks", Holds Masc_domain.CanReadState)
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)

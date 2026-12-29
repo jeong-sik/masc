@@ -5,6 +5,90 @@ module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
+let test_world_constitution () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Norm = Masc.World_constitution_types in
+  let open Yojson.Safe.Util in
+  let query =
+    {|{ worldConstitution {
+       current restricted isolatedLines unreadableLines
+       records { sequence kind previous by at reason
+         article { articleId author text writtenAt evidence { reference boardNodeId } } }
+    } }|}
+  in
+  let read reads_keeper =
+    let response = exec_ok ~config ~reads_keeper query in
+    if member "errors" response <> `Null then Alcotest.fail (Yojson.Safe.to_string response);
+    response |> member "data" |> member "worldConstitution"
+  in
+  let numbers key data = member key data |> to_list |> List.map to_int in
+  let all = Fun.const true in
+  Alcotest.(check (list int)) "a new world holds no articles" [] (read all |> numbers "current");
+  List.iter (fun name ->
+    Yojson.Safe.to_file (Masc.Keeper_types_profile.keeper_meta_path config name)
+      (`Assoc [ "name", `String name ])) [ "alice"; "bob" ];
+  let article ?(id = Norm.Article_id.generate ()) author text evidence =
+    match Norm.make ~id ~author ~text ~at:10.
+            ~evidence:(List.map (fun uri -> { Norm.uri }) evidence) with
+    | Ok a -> a
+    | Error invalid -> Alcotest.fail (Norm.invalid_to_string invalid)
+  in
+  let post = Board_types.Post_id.generate () in
+  let comment = Board_types.Comment_id.generate () in
+  let first = article "alice" "first" [ Board_types.Post_id.to_string post ^ " (notes)" ] in
+  let second = article "bob" "second" [] in
+  let merged = article "bob" "merged"
+      [ "board:" ^ Board_types.Comment_id.to_string comment; "https://example.org" ] in
+  let held = article ~id:first.id "alice" "adopted again" [] in
+  let path = Masc.World_constitution_store.ledger_path ~base_path in
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_text path (fun out ->
+    let put entry =
+      Out_channel.output_string out
+        (Yojson.Safe.to_string (Masc.World_constitution_wire.entry_to_json entry) ^ "\n")
+    in
+    put (Norm.Added first);
+    put (Norm.Added second);
+    put (Norm.Replaced { superseded = [ first.id; second.id ]; article = merged;
+                         by = "alice"; at = 11.; reason = Some "both cover the same decision" });
+    put (Norm.Removed { id = merged.id; by = "bob"; at = 12.; reason = Some "rescinded" });
+    put (Norm.Added first);
+    Out_channel.output_string out "\nnot-json\n";
+    put (Norm.Removed { id = first.id; by = "unknown"; at = 13.; reason = Some "untrusted" });
+    put (Norm.Added second);
+    put (Norm.Added held));
+  let book = read all in
+  let rows = book |> member "records" |> to_list in
+  let row seq = List.find (fun r -> member "sequence" r |> to_int = seq) rows in
+  let check_numbers = Alcotest.(check (list int)) in
+  check_numbers "same order as the prompt after readoption" [ 7; 8 ] (numbers "current" book);
+  check_numbers "bad line" [ 7 ] (numbers "unreadableLines" book);
+  check_numbers "unknown actor" [ 8 ] (numbers "isolatedLines" book);
+  check_numbers "the amendment names both previous editions" [ 1; 2 ] (numbers "previous" (row 3));
+  check_numbers "removal points back to the amended text" [ 3 ] (numbers "previous" (row 4));
+  check_numbers "no link across isolation" [] (numbers "previous" (row 8));
+  Alcotest.(check string) "reason belongs to the remover" "rescinded"
+    (row 4 |> member "reason" |> to_string);
+  let citations seq = row seq |> member "article" |> member "evidence" |> to_list
+      |> List.map (fun ref -> member "boardNodeId" ref |> to_string_option) in
+  Alcotest.(check (list (option string))) "literal post" [ Some Graphql_node_ref.(encode (Board (Post post))) ]
+    (citations 1);
+  Alcotest.(check (list (option string))) "comment and unlinked external text"
+    [ Some Graphql_node_ref.(encode (Board (Comment comment))); None ] (citations 3);
+  let limited = read (String.equal "alice") in
+  Alcotest.(check bool) "partial history is labelled" true (member "restricted" limited |> to_bool);
+  check_numbers "a hidden actor cannot make an old edition current" [ 8 ] (numbers "current" limited);
+  check_numbers "no hidden author, remover or unresolved subject" [ 1; 5; 8 ]
+    (limited |> member "records" |> to_list |> List.map (fun r -> member "sequence" r |> to_int))
+
+let test_world_constitution_unavailable () =
+  with_workspace @@ fun ~base_path ~config ->
+  mkdir_p (Masc.World_constitution_store.ledger_path ~base_path);
+  let open Yojson.Safe.Util in
+  let response = exec_ok ~config ~reads_keeper:(Fun.const true) "{ worldConstitution { current } }" in
+  Alcotest.(check bool) "unreadable ledger does not become an empty constitution" true
+    (response |> member "errors" |> to_list <> [])
+
 (* A folder where the database file should be: the read fails, and does not
    answer as a workspace that has no World Memory yet. *)
 let test_an_unreadable_world_memory_is_an_error () =
@@ -1556,6 +1640,10 @@ let suites =
             test_the_requests_fiber_asks_first
       ; test_case "asks once for a tool quality it is refused" `Quick
             test_a_refused_tool_quality_is_read_once
+      ] )
+  ; ( "worldConstitution"
+    , [ test_case "amendment lineage, roster, citations and read scope" `Quick test_world_constitution
+      ; test_case "ledger read failure" `Quick test_world_constitution_unavailable
       ] )
   ; ( "worldMemory"
     , [ test_case "renders log union, digest counts, claim facets/revision/supporting Keepers, and edge createdSeq"

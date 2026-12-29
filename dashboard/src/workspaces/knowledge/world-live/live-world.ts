@@ -92,6 +92,7 @@ export function LiveWorld(props: LiveWorldProps) {
     <header className="wl-flex">
       <div className="wl-actions">
         <a href=${`#${ROUTE.knowledgeMemory}`}>← 공유 기억 열기</a>
+        <a href=${`#${ROUTE.knowledgeConstitution}`}>세계 헌법</a>
         <h1>세계 보기</h1>
         <span className="wl-live" data-connected=${connected && !lastRead}>
           ${lost ? '연결 끊김 · 마지막 관측' : lastRead

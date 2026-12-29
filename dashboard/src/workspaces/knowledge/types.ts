@@ -10,11 +10,11 @@ import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 
 export type { WorkspaceViewProps } from '../types'
 
-export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory' | 'skills'
+export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory' | 'constitution' | 'skills'
 
 export function normalizeKnowledgeSubroute(raw: string): KnowledgeSubroute {
   const s = raw.trim().toLowerCase()
-  if (s === 'wiki' || s === 'artifacts' || s === 'memory' || s === 'skills' || s === 'board') return s
+  if (s === 'wiki' || s === 'artifacts' || s === 'memory' || s === 'constitution' || s === 'skills' || s === 'board') return s
   return 'board'
 }
 

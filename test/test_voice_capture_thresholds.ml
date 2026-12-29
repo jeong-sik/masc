@@ -1,25 +1,9 @@
-(** What a microphone capture has to clear before it is transcribed.
+(** Voice capture threshold invariants.
 
-    Two numbers decide it, and both were constants until a room was measured
-    against them. The recording threshold was a literal 1% of full scale
-    (about -40 dBFS). Measured on one workstation 2026-09-03: the noise floor
-    sat at -37.2 dB on one pass and -26.3 dB on another a few minutes later.
-    Both are above -40, so sox's silence filter saw sound continuously —
-    recording began at once and the trailing-silence condition never came
-    true. Every capture ran to its timeout and handed the transcriber a room.
-
-    What the transcriber does with a room is the second half. Three captures
-    of an empty room, sent to the local whisper endpoint, came back
-    "감사합니다.", "감사합니다." and "네" — fluent Korean for an operator who
-    said nothing. That is the "wrong voice" an operator sees, and no byte
-    count separates it from speech: a capture that ran to its timeout on room
-    tone is large.
-
-    These pin the two margins against the separation actually measured, so a
-    later edit that widens either one has to answer the same numbers. The
-    margins are read from {!Voice_config.default_capture}, the one place they
-    are defined: a copy exported from [Voice_bridge] went on describing the
-    trigger as a peak margin after the capture had moved to RMS. *)
+    Checks the hysteresis ordering of {!Voice_config.default_capture}'s two
+    RMS margins ([0.0 < speech_margin_db < trigger_margin_db]) so starting
+    and ending speech remain two distinct thresholds above room tone, and
+    the dB/amplitude conversion round-trip including zero amplitude. *)
 
 open Alcotest
 module Bridge = Masc.Voice_bridge
@@ -33,7 +17,7 @@ let speech_margin_db = capture.Voice_config.speech_margin_db
    under room + this margin and stay there for the trailing silence. It sits
    above zero and below the trigger so starting and ending speech are two
    thresholds rather than one line a hovering level crosses repeatedly. *)
-let test_the_speech_margin_fits_the_rms_separation () =
+let test_speech_margin_hysteresis_order () =
   check
     bool
     "above zero, so room tone alone does not count as speech going on"
@@ -72,7 +56,7 @@ let () =
       , [ test_case
             "the speech margin sits between zero and the trigger"
             `Quick
-            test_the_speech_margin_fits_the_rms_separation
+            test_speech_margin_hysteresis_order
         ] )
     ; ( "levels"
       , [ test_case "dB and amplitude round trip" `Quick test_db_and_amplitude_round_trip ] )

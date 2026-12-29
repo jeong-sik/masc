@@ -215,6 +215,20 @@ describe('artifact-drafts API helpers & decoders', () => {
   it('strips :::toggle fence during conflict roundtrip and matches anchor source', () => {
     const toggleBody = { kind: 'toggle' as const, summary: [{ kind: 'text' as const, text: 'Architecture' }] }
     expect(renderDraftBlockAnchorSource(toggleBody)).toBe(':::toggle Architecture\n:::')
+    expect(validateAndBuildAuthorBodyPayload(toggleBody, ':::toggle Revised summary\n:::')).toEqual({
+      ok: true,
+      value: {
+        kind: 'toggle',
+        summary: 'Revised summary',
+      },
+    })
+    expect(validateAndBuildAuthorBodyPayload(toggleBody, 'Line one\nLine two')).toEqual({
+      ok: true,
+      value: {
+        kind: 'toggle',
+        summary: 'Line one Line two',
+      },
+    })
   })
 
   it('fails closed on invalid non-null optional block fields and malformed merged entries', () => {

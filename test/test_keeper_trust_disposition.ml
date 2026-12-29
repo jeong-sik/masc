@@ -4,10 +4,9 @@
 open Alcotest
 module D = Masc.Keeper_trust_disposition
 
-(* The dashboard narrows [disposition] to its own closed list. Its vitest
-   suite checks that list against this fixture, and this test checks the
-   fixture against every disposition here, so a value added, renamed or
-   removed on one side fails until both sides and the fixture agree. *)
+(* Checks {!Masc.Keeper_trust_disposition.all} against
+   [dashboard/src/api/fixtures/trust-dispositions.json] so a value added,
+   renamed or removed on the server fails until the fixture changes with it. *)
 let test_dashboard_fixture_holds_every_value () =
   let fixture =
     In_channel.with_open_text

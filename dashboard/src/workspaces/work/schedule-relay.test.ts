@@ -1,6 +1,8 @@
+import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ScheduledAutomationPageQuery } from '../../__generated__/ScheduledAutomationPageQuery.graphql'
 import type { ScheduledAutomationDetailQuery } from '../../__generated__/ScheduledAutomationDetailQuery.graphql'
+import { html } from '../../lib/html'
 import {
   gqlScheduleRequest,
   gqlScheduleWake,
@@ -13,6 +15,7 @@ import {
   mapRelaySchedulePageResult,
   parseSchedulePagePathVars,
 } from './schedule-relay'
+import { ScheduleRunHistory } from './schedule-view'
 
 type PageUnion = ScheduledAutomationPageQuery['response']['scheduledAutomation']
 type DetailUnion = ScheduledAutomationDetailQuery['response']['scheduledAutomation']
@@ -297,5 +300,97 @@ describe('schedule-relay mappers', () => {
     const other = mapRelayScheduleDetailResult({ __typename: '%other' }, 'sched-1', 'inst-2')
     expect(other.ok).toBe(false)
     if (!other.ok) expect(other.error.code).toBe('invalid_schedule_union')
+  })
+
+  it('renders mapped Relay detail runs in ScheduleRunHistory without alert styling for cancelled/orphaned settlements and hides turn completion on quarantined reactions', () => {
+    const req = gqlScheduleRequest({ scheduleId: 'sched-1', scheduleInstanceId: 'inst-2' })
+    const detailData = gqlScheduledAutomationDetailData(req, [
+      gqlScheduleWake({
+        scheduleId: 'sched-1',
+        scheduleInstanceId: 'inst-2',
+        attemptId: 'cancelled',
+        status: 'FAILED',
+        settlementKind: 'CANCELLED_SCHEDULE',
+        error: 'cancelled schedule settles its in-flight wake',
+      }),
+      gqlScheduleWake({
+        scheduleId: 'sched-1',
+        scheduleInstanceId: 'inst-2',
+        attemptId: 'orphaned',
+        status: 'FAILED',
+        settlementKind: 'ORPHANED_ATTEMPT',
+        error: 'schedule left running; wake disposed at store sweep',
+      }),
+      gqlScheduleWake({
+        scheduleId: 'sched-1',
+        scheduleInstanceId: 'inst-2',
+        attemptId: 'interrupted',
+        status: 'FAILED',
+        settlementKind: 'PROCESS_INTERRUPTED',
+        error: 'process interrupted',
+      }),
+      gqlScheduleWake({
+        scheduleId: 'sched-1',
+        scheduleInstanceId: 'inst-2',
+        attemptId: 'quarantined',
+        status: 'SUCCEEDED',
+        settlementKind: 'ACCEPTED',
+        keeperReactionEvidence: {
+          status: 'QUARANTINED',
+          turnStartedRecordedAtIso: '2026-12-08T00:00:02Z',
+          turnFinishedRecordedAtIso: '2026-12-08T00:00:03Z',
+          eventQueueAckRecordedAtIso: null,
+          eventQueueCancelledRecordedAtIso: null,
+          turnFinishedDisposition: 'COMPLETED',
+          reason: 'reaction ledger row quarantined',
+        },
+      }),
+    ]).scheduledAutomation as DetailUnion
+
+    const detailRes = mapRelayScheduleDetailResult(detailData, 'sched-1', 'inst-2')
+    expect(detailRes.ok).toBe(true)
+    if (!detailRes.ok) return
+
+    expect(detailRes.value.wakes.map((wake) => wake.settlement)).toEqual([
+      'cancelled_schedule',
+      'orphaned_attempt',
+      'process_interrupted',
+      'accepted',
+    ])
+
+    const { container, unmount } = render(
+      html`<${ScheduleRunHistory} row=${detailRes.value.request} detail=${detailRes.value} />`,
+    )
+    try {
+      const runs = Array.from(container.querySelectorAll('.wk-schedule-run'))
+      expect(runs).toHaveLength(4)
+      const [cancelled, orphaned, interrupted, quarantined] = runs
+
+      expect(cancelled?.getAttribute('data-tone')).not.toBe('err')
+      expect(cancelled?.querySelector('[role="alert"]')).toBeNull()
+      expect(cancelled?.querySelector('.wk-notice--err')).toBeNull()
+      expect(cancelled?.textContent).toContain('cancelled schedule settles its in-flight wake')
+
+      expect(orphaned?.getAttribute('data-tone')).not.toBe('err')
+      expect(orphaned?.querySelector('[role="alert"]')).toBeNull()
+      expect(orphaned?.querySelector('.wk-notice--err')).toBeNull()
+      expect(orphaned?.textContent).toContain('schedule left running; wake disposed at store sweep')
+
+      expect(interrupted?.getAttribute('data-tone')).toBe('err')
+      const alert = interrupted?.querySelector('[role="alert"]')
+      expect(alert?.textContent).toBe('process interrupted')
+      expect(alert?.classList.contains('wk-notice--err')).toBe(true)
+
+      expect(quarantined?.querySelector('.wk-schedule-timeline')?.textContent).not.toContain('턴 완료')
+      expect(quarantined?.textContent).toContain('reaction ledger row quarantined')
+
+      // Failure-only filter retains only the interrupted run, excluding cancelled/orphaned/quarantined
+      fireEvent.click(container.querySelector('button[aria-pressed="false"]')!)
+      const filteredRuns = Array.from(container.querySelectorAll('.wk-schedule-run'))
+      expect(filteredRuns).toHaveLength(1)
+      expect(filteredRuns[0]?.querySelector('[role="alert"]')?.textContent).toBe('process interrupted')
+    } finally {
+      unmount()
+    }
   })
 })

@@ -21,28 +21,30 @@ or domain function.
 
 ## Functional boundary
 
-The standard runtime is Effect v3. Use `Effect`, `Schema`, `Option`, and
-`Either` from `effect`; do not introduce another Option, Result, or schema
+Strict wire-boundary decoding uses `Schema` (`WireSchema`, `WireParseError`)
+from `dashboard/src/lib/wire-schema.ts` and `Result<A, E>` (`ok`, `err`) from
+`dashboard/src/lib/result.ts` (replacing the former `effect` `Schema`/`Option`/
+`Either` runtime); do not introduce another Result or ad-hoc schema
 representation.
 
 ```text
 HTTP / SSE / Storage unknown
-  -> Effect Schema decode
+  -> WireSchema decode (`dashboard/src/lib/wire-schema.ts`)
   -> domain value or closed domain variant
   -> pure decision / projection
   -> ViewModel
   -> React
 ```
 
-- Use `Schema.OptionFromNullOr` or `Schema.OptionFromNullishOr` when absence is
-  part of the wire contract.
-- Resolve absence at the use-case boundary when the business operation needs a
-  value. Preserve `Option<A>` only when absence itself has product meaning.
-- Compose with `map`, `flatMap`, and `match`; do not repeatedly convert the
-  same Option to `null` or `undefined` across layers.
-- Browser I/O and `Effect.run*` belong to runtime adapters. Pure business
-  modules do not import browser globals or start effects.
-- Transport, decode, and feature failures remain distinct tagged errors until
+- Use `Schema.NullOr(inner)` when `null` is part of the wire contract, and
+  `Schema.optional(inner)` or `Schema.optionalWith(inner, { exact?, default? })`
+  when an object field may be omitted.
+- Decode with `Schema.decodeUnknownResult` (returning `Result<A, WireParseError>`)
+  or `Schema.decodeUnknownSync` at boundaries, resolving nullable/optional
+  absence at the use-case boundary rather than re-normalizing across layers.
+- Browser I/O belongs to runtime adapters. Pure business modules do not import
+  browser globals.
+- Transport, decode, and feature failures remain distinct typed errors until
   the outer view/logging boundary maps them to operator text.
 
 ## Decoder policy
@@ -95,7 +97,7 @@ Every converted boundary includes:
 
 - a complete current-wire success case;
 - missing, excess, malformed, and unknown-variant failures;
-- nullish-to-Option assertions where applicable;
+- nullable (`Schema.NullOr`) and optional (`Schema.optional` / `Schema.optionalWith`) assertions where applicable;
 - typed transport-error and schema-error propagation;
 - cancellation and stale-completion coverage for its resource;
 - a production bundle assertion proving Schema/runtime code does not enter the

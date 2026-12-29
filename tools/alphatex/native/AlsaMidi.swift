@@ -35,12 +35,11 @@ private struct SequencerAddress: Equatable {
 }
 
 // ALSA numbers clients as they appear, so an address does not name the same
-// device after a reconnection. The identity is made of what stays: the names,
-// the port number and, among devices that share all of them, their order.
+// device after a reconnection. Only a unique combination of names and port
+// number is selectable. Enumeration order cannot distinguish matching ports.
 private struct SequencerPort {
     let client: Int32, port: Int32, capability: Int32
     let clientName: String, portName: String
-    var twin = 0
     var displayName: String { portName.hasPrefix(clientName) ? portName : "\(clientName) \(portName)" }
     func serves(_ kind: MidiEndpointKind) -> Bool {
         let needed = kind == .source ? SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ : SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE
@@ -49,7 +48,7 @@ private struct SequencerPort {
     func isTwin(of other: Self) -> Bool { port == other.port && clientName == other.clientName && portName == other.portName }
     func uid(_ kind: MidiEndpointKind) -> Int32 {
         var digest = Digest()
-        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName, String(twin)].joined(separator: "\0").utf8))
+        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName].joined(separator: "\0").utf8))
         return Int32(bitPattern: digest.finish().prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
     }
 }
@@ -81,11 +80,10 @@ enum MidiDriver {
             let clientName = String(cString: snd_seq_client_info_get_name(client))
             snd_seq_port_info_set_client(port, number); snd_seq_port_info_set_port(port, -1)
             while try more(snd_seq_query_next_port(handle, port)) {
-                var found = SequencerPort(client: number, port: snd_seq_port_info_get_port(port),
+                let found = SequencerPort(client: number, port: snd_seq_port_info_get_port(port),
                     capability: Int32(bitPattern: snd_seq_port_info_get_capability(port)),
                     clientName: clientName, portName: String(cString: snd_seq_port_info_get_name(port)))
                 guard found.capability & SND_SEQ_PORT_CAP_NO_EXPORT == 0 else { continue }
-                found.twin = ports.filter(found.isTwin).count
                 ports.append(found)
             }
         }
@@ -93,23 +91,34 @@ enum MidiDriver {
     }
     private static func port(_ endpoint: MidiEndpoint) throws -> (port: SequencerPort, kind: MidiEndpointKind) {
         let address = try SequencerAddress(endpoint)
-        guard let found = try ports().first(where: { $0.client == address.client && $0.port == address.port }), found.serves(address.kind) else {
+        let available = try ports()
+        guard let found = available.first(where: { $0.client == address.client && $0.port == address.port }), found.serves(address.kind) else {
             throw MidiFailure("the MIDI \(address.kind) is no longer connected")
+        }
+        guard !hasTwin(found, in: available) else {
+            throw MidiFailure("the MIDI ports share a name and port number; leave just the intended device connected and select it again")
         }
         return (found, address.kind)
     }
+    private static func hasTwin(_ candidate: SequencerPort, in available: [SequencerPort]) -> Bool {
+        available.contains { $0.client != candidate.client && candidate.isTwin(of: $0) }
+    }
     static func endpoints(_ kind: MidiEndpointKind) throws -> [MidiEndpoint] {
         guard kind != .other else { throw MidiFailure("only MIDI sources and destinations can be listed") }
-        return try ports().filter { $0.serves(kind) }.map { SequencerAddress(kind: kind, client: $0.client, port: $0.port).endpoint }
+        let available = try ports()
+        return available.filter { $0.serves(kind) && !hasTwin($0, in: available) }
+            .map { SequencerAddress(kind: kind, client: $0.client, port: $0.port).endpoint }
     }
     static func find(_ uid: Int32) throws -> (endpoint: MidiEndpoint, kind: MidiEndpointKind) {
         let ports = try ports()
         let found = [MidiEndpointKind.source, .destination].flatMap { kind in
-            ports.filter { $0.serves(kind) && $0.uid(kind) == uid }.map { SequencerAddress(kind: kind, client: $0.client, port: $0.port) }
+            ports.filter { $0.serves(kind) && $0.uid(kind) == uid }.map { (port: $0, kind: kind) }
         }
-        guard let address = found.first, found.count == 1 else {
-            throw MidiFailure(found.isEmpty ? "the selected MIDI endpoint is not connected" : "the selected MIDI identity names several endpoints")
+        guard let match = found.first else { throw MidiFailure("the selected MIDI endpoint is not connected") }
+        guard found.count == 1, !hasTwin(match.port, in: ports) else {
+            throw MidiFailure("the selected MIDI identity names several endpoints; leave just the intended device connected and select it again")
         }
+        let address = SequencerAddress(kind: match.kind, client: match.port.client, port: match.port.port)
         return (address.endpoint, address.kind)
     }
     static func state(_ endpoint: MidiEndpoint) throws -> MidiEndpointState {
@@ -232,9 +241,13 @@ private final class SequencerReader {
         thread.start()
     }
     private func read(_ receive: (UnsafePointer<snd_seq_event_t>) throws -> Void) throws {
-        let count = Int(snd_seq_poll_descriptors_count(handle, Int16(POLLIN)))
+        let count = try Int(checked(snd_seq_poll_descriptors_count(handle, Int16(POLLIN)), "count ALSA input descriptors"))
+        guard count > 0 else { throw MidiFailure("the ALSA sequencer has no input descriptor") }
         var waiting = [pollfd](repeating: pollfd(), count: count + 1)
-        _ = waiting.withUnsafeMutableBufferPointer { snd_seq_poll_descriptors(handle, $0.baseAddress!, UInt32(count), Int16(POLLIN)) }
+        let filled = try waiting.withUnsafeMutableBufferPointer {
+            try checked(snd_seq_poll_descriptors(handle, $0.baseAddress!, UInt32(count), Int16(POLLIN)), "prepare ALSA input descriptors")
+        }
+        guard Int(filled) == count else { throw MidiFailure("the ALSA input descriptor count changed") }
         waiting[count] = pollfd(fd: wake.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
         while true {
             // Events already copied from the kernel do not wake a poll.
@@ -292,13 +305,16 @@ private final class SequencerInput {
     }
 }
 
-// One input port. The three closures run on its reading thread. After `close`,
+// One input port. The reader reports deliveries and read errors on its thread.
+// Disconnect can also report an error on the calling thread. After `close`,
 // a delivery already under way can still end.
 final class MidiInputPort {
     private let reader: SequencerReader, input: SequencerInput
+    private let failed: (Error) -> Void
     init(name: String, changed: @escaping () -> Void, failed: @escaping (Error) -> Void, receive: @escaping (MidiDelivery) -> Void) throws {
         let input = try SequencerInput()
         self.input = input
+        self.failed = failed
         reader = try SequencerReader(name: name)
         reader.start(receive: { event in
             if SequencerReader.isAnnouncement(event) { changed() }
@@ -314,8 +330,12 @@ final class MidiInputPort {
     }
     func disconnect(_ source: MidiEndpoint) {
         input.forget(source)
-        guard let address = try? SequencerAddress(source) else { return }
-        snd_seq_disconnect_from(reader.handle, reader.port, address.client, address.port)
+        do {
+            let address = try SequencerAddress(source)
+            let status = snd_seq_disconnect_from(reader.handle, reader.port, address.client, address.port)
+            // Missing ports and subscriptions have already been disconnected.
+            if status != -ENXIO && status != -ENOENT { try checked(status, "disconnect the MIDI source") }
+        } catch { failed(error) }
     }
     func close() throws { reader.close() }
 }

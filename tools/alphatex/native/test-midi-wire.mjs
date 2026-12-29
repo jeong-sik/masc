@@ -52,6 +52,9 @@ for size in 1...whole.count {
 }
 same(try once.exclusive([0xf0, 1, 2, 3, 0xf7]), [0x30030102, 0x03000000])
 same(try once.exclusive([0xf0, 0xf7]), [0x30000000, 0])
+var interleaved = Midi1Stream()
+same(try interleaved.exclusive([0xf0, 1, 0xf8, 2]), [0x10f80000])
+same(try interleaved.exclusive([3, 0xfe, 4, 0xf7]), [0x10fe0000, 0x30040102, 0x03040000])
 var late = Midi1Stream()
 same(try late.exclusive([4, 5, 0xf7]), [])
 same(try late.exclusive([0xf0, 7, 0xf7]), [0x30010700, 0])

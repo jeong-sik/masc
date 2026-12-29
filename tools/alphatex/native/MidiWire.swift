@@ -133,6 +133,10 @@ struct Midi1Stream {
     mutating func exclusive(_ piece: [UInt8]) throws -> [UInt32] {
         var words: [UInt32] = []
         for byte in piece {
+            if byte >= 0xf8 {
+                words += try messages([byte])
+                continue
+            }
             // A message already under way when this stream began is left out.
             guard var payload = exclusive else {
                 if byte == 0xf0 { exclusive = []; exclusiveStarted = false }

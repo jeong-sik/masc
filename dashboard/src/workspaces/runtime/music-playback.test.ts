@@ -1693,9 +1693,36 @@ it('says so of each save that a redo leaves out, also once the song is saved wit
   expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
 })
 
+const recording = (revision: string, gainDb: number) => ({ id: 'take', title: 'Take', kind: 'audio', revision, source: { name: 'take.wav' },
+  audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0]], edit: { startFrame: 0, endFrame: 2, gainDb, fadeInFrames: 0, fadeOutFrames: 0 } } })
+
+it('releases the original and its cursor when switching from a score to a recording', async () => {
+  const tracks = [track(0, 'Bass', 60), track(1, 'Keys', 72)]
+  const midi = midiSourceFromTracks(tracks, { ppq: 480 })
+  const song = { id: 'parts', title: 'Parts', kind: 'gp', source: { name: 'parts.gp', data: 'AA==' },
+    revision: 'r1', parts: [], midi, ...describePerformance({ kind: 'gp' }, midi) }
+  const audio = recording('r1', 0)
+  const { host, field } = await studio(song, 'Bass', request => {
+    if (request.op === 'list') return { projects: [song, audio] }
+    if (request.op === 'open' && 'id' in request && request.id === audio.id) return audio
+    return undefined
+  }, undefined, {
+    score: () => ({ tracks, stylesheet: {} }),
+    drawScore(host, _score, index) {
+      host.replaceChildren(document.createTextNode(String(index)))
+      return new Map()
+    },
+  })
+  host.querySelectorAll<HTMLButtonElement>('.ms-track-info button[aria-current]')[1]!.click()
+  expect(field('score').textContent).toBe('1')
+  expect(field('score').querySelector('.ms-bar-highlight')).not.toBeNull()
+  field('library').value = audio.id
+  field('library').dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(field('audio').hidden).toBe(false))
+  expect(field('score').hasChildNodes()).toBe(false)
+})
+
 it('takes in a recording that was changed elsewhere once the edit here is undone, and brings that back', async () => {
-  const recording = (revision: string, gainDb: number) => ({ id: 'take', title: 'Take', kind: 'audio', revision, source: { name: 'take.wav' },
-    audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0]], edit: { startFrame: 0, endFrame: 2, gainDb, fadeInFrames: 0, fadeOutFrames: 0 } } })
   let saved = recording('r1', 0)
   const { host, field, announce } = await studio(saved, '', ({ op }) => op === 'open' || op === 'revision' ? saved : undefined)
   await vi.waitFor(() => expect(field('audio').hidden).toBe(false))

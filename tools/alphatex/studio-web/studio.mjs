@@ -1524,7 +1524,6 @@ export function mountStudio(host, bridge) {
       panel.reset()
       for (const pane of [ui.document, ui.score, ui.paper]) pane.scrollTop = pane.scrollLeft = 0
     }
-    written = undefined
     song = s
     inspecting = false
     baseline = initialDraft(s)
@@ -1540,6 +1539,12 @@ export function mountStudio(host, bridge) {
     ui.warnings.open = false
     score = null
     written = undefined
+    // Clearing the original also releases its suspended track. An audio
+    // project won't replace that layout with another score.
+    scoreCursor = null
+    barBoxes.clear()
+    ui.score.replaceChildren()
+    sourceViewport.clear()
     if (s.kind === 'audio') {
       waveEditor.open(s.audio)
       return
@@ -1558,10 +1563,6 @@ export function mountStudio(host, bridge) {
     )
     resetLoop()
     anchor = null
-    scoreCursor = null
-    barBoxes.clear()
-    ui.score.replaceChildren()
-    sourceViewport.clear()
     const file = notationFile(song)
     if (song.kind === 'gp' && file) {
       try {

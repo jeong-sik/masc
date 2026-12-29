@@ -209,6 +209,8 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
       if (board.instance !== undefined && board.instance !== instance) board.refresh()
       board.instance = instance
     }
+    // While the list was read again, only the worker that it had named was heard.
+    if (!isNamed && board.instance !== undefined) board.refresh()
     const known = isNamed ? board.instance : undefined
     return subscribeObserverFrames(({ data }) => {
       // Until the list has named the worker, any of them may be it.

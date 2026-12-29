@@ -217,18 +217,22 @@ it('goes on following the studio when the list of plugins cannot be read for a w
     await waitFor(() => expect(observerConnected.value).toBe(true))
     openBoard()
     await screen.findByText('어느 쪽이 가게 앞 같으세요?')
+
+    // Another worker takes over and says so while the list still names the one before. Then the list cannot be read.
+    studio.restart()
+    bread.rounds = [asked(2, '글자는 어느 쪽이 편하세요?'), ...bread.rounds]
+    await notice({ dataset: 'lane_addons', instance_id: 'studio-2' })
     unlisted = true
     await listAgain()
-
-    bread.rounds = [asked(2, '글자는 어느 쪽이 편하세요?'), ...bread.rounds]
-    act(rereadMountedViews)
     await screen.findByText('글자는 어느 쪽이 편하세요?')
 
-    // Another worker takes over, and the list still names the one before.
-    studio.restart()
     bread.rounds = [asked(3, '간판은 어느 쪽이 좋으세요?'), ...bread.rounds]
     await notice({ dataset: 'lane_addons', instance_id: 'studio-2' })
     await screen.findByText('간판은 어느 쪽이 좋으세요?')
+
+    bread.rounds = [asked(4, '색은 어느 쪽이 좋으세요?'), ...bread.rounds]
+    act(rereadMountedViews)
+    await screen.findByText('색은 어느 쪽이 좋으세요?')
   } finally {
     await close()
   }

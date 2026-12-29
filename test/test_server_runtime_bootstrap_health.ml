@@ -836,8 +836,9 @@ let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
         let service_task =
           in_progress ~id:"task-service-owner" ~title:"Service-owned task" service_owner
         in
-        Workspace.write_backlog config
-          { Types.tasks = [ task; service_task ]; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:02Z"; version = 2 };
+        let backlog =
+          { Types.tasks = [ task; service_task ]; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:02Z"; version = 2 } in
+        Workspace.write_backlog config backlog;
         let request = Httpun.Request.create `GET "/health" in
         let json = Server_routes_http_runtime.make_health_json request in
         let open Yojson.Safe.Util in
@@ -897,7 +898,33 @@ let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
           []
           (keepers_not_running fleet_safety);
         Alcotest.(check bool) "health does not ask operator action" false
-          (fleet_safety |> member "operator_action_required" |> to_bool)))
+          (fleet_safety |> member "operator_action_required" |> to_bool);
+        let unresolved =
+          in_progress ~id:"task-unresolved-owner" ~title:"Unknown assignment" "unresolved"
+        in
+        Workspace.write_backlog config
+          { backlog with tasks = unresolved :: backlog.tasks; version = 3 };
+        let mixed = Server_routes_http_runtime.make_health_json request
+          |> member "keeper_fleet_safety" in
+        Alcotest.(check string) "an unresolved assignment still requires attention"
+          "degraded" (mixed |> member "status" |> to_string);
+        Alcotest.(check bool) "operator action is required" true
+          (mixed |> member "operator_action_required" |> to_bool);
+        Alcotest.(check string) "the operator can distinguish an owner lookup from a stopped fiber"
+          "active_task_owner_unresolved" (mixed |> member "blocker" |> to_string);
+        Alcotest.(check bool) "no inferred Keeper outage" false
+          (mixed |> member "active_task_owner_without_executable_fiber" |> to_bool);
+        Alcotest.(check int) "known people and services stay advisory" 2
+          (mixed |> member "non_keeper_active_task_owner_count" |> to_int);
+        match mixed |> member "unresolved_active_task_owners" |> to_list with
+        | [row] ->
+          Alcotest.(check string) "unresolved task" "task-unresolved-owner"
+            (row |> member "task_id" |> to_string);
+          Alcotest.(check string) "original assignee" "unresolved"
+            (row |> member "agent_name" |> to_string);
+          Alcotest.(check bool) "execution state is unknown" true
+            (List.assoc "executable" (to_assoc row) = `Null)
+        | _ -> Alcotest.fail "expected one unresolved task"))
 
 (* An operator pause is a decision, already recorded. The work the keeper
    holds waits for that decision to change, and the fleet is not at fault
@@ -1023,10 +1050,12 @@ let test_health_json_reports_unreadable_keeper_profile_as_scan_error () =
            |> List.map (fun row -> row |> member "source" |> to_string));
         Alcotest.(check int) "its work is not an advisory row" 0
           (fleet_safety |> member "excluded_keeper_active_task_owner_count" |> to_int);
-        Alcotest.(check (list string)) "and not a blocker; the ghost's task still is"
+        Alcotest.(check int) "no fiber outage is established" 0
+          (fleet_safety |> member "active_task_owner_without_executable_fiber_count" |> to_int);
+        Alcotest.(check (list string)) "only the unrelated assignment is unresolved"
           [ "task-no-such-keeper" ]
           (fleet_safety
-           |> member "active_task_owner_without_executable_fiber_tasks"
+           |> member "unresolved_active_task_owners"
            |> to_list
            |> List.map (fun row -> row |> member "task_id" |> to_string))))
 

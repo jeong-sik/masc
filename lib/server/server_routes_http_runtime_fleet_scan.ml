@@ -685,16 +685,11 @@ let keeper_identity_drift_health_json config =
 
 
 let active_task_owner_fiber_scan_semantics =
-  "reports keeper-shaped active task owners without executable keeper fibers; \
-   an owner with an executable fiber is never reported; a keeper the boot \
-   path skips -- paused, or an activation mode that does not autoboot -- is \
-   reported separately as an advisory autoboot-excluded owner row naming the \
-   reason, never as a Keeper blocker; a keeper whose profile does not load is \
-   a scan error, and its tasks are neither rows nor blockers; matching keeper \
-   rows can degrade fleet status; AwaitingVerification obligations are \
-   reported separately as system-LLM completion-authority pending rows and \
-   never as Keeper blockers; task owners the authorization log knows as a \
-   person or a Service are reported separately as advisory rows"
+  "Reports active tasks held by identified Keepers without executable fibers. \
+   Unresolved assignments also degrade fleet health and have unknown execution status. \
+   Executable owners are omitted. Paused or manual Keepers and recognized \
+   people and Services are advisory. An unreadable profile is a scan error. \
+   Work awaiting a system completion verdict is listed separately."
 
 let excluded_keeper_active_task_owner_semantics =
   "active tasks owned by a keeper the boot path skips, with the reason it \
@@ -703,8 +698,7 @@ let excluded_keeper_active_task_owner_semantics =
 
 
 
-type active_task_owner_without_executable_fiber = {
-  keeper_name : string option;
+type active_assignment = {
   agent_name : string;
   task_id : string;
   task_status : string;
@@ -748,8 +742,8 @@ let scan_source_to_string = function
   | Keeper_files keeper_name -> keeper_name
 
 type active_task_owner_fiber_scan = {
-  active_task_owner_without_executable_fibers :
-    active_task_owner_without_executable_fiber list;
+  active_task_owner_without_executable_fibers : (string * active_assignment) list;
+  unresolved_active_task_owners : active_assignment list;
   completion_authority_pending_tasks : completion_authority_pending_task list;
   non_keeper_active_task_owners : non_keeper_active_task_owner list;
   excluded_keeper_active_task_owners : excluded_keeper_active_task_owner list;
@@ -759,6 +753,7 @@ type active_task_owner_fiber_scan = {
 let empty_active_task_owner_fiber_scan =
   {
     active_task_owner_without_executable_fibers = [];
+    unresolved_active_task_owners = [];
     completion_authority_pending_tasks = [];
     non_keeper_active_task_owners = [];
     excluded_keeper_active_task_owners = [];
@@ -769,13 +764,14 @@ let compare_string_pair (left_name, left_detail) (right_name, right_detail) =
   let cmp = String.compare left_name right_name in
   if cmp <> 0 then cmp else String.compare left_detail right_detail
 
-let compare_active_task_owner_without_executable_fiber left right =
-  let cmp = Option.compare String.compare left.keeper_name right.keeper_name in
+let compare_assignment (left : active_assignment) (right : active_assignment) =
+  let cmp = String.compare left.agent_name right.agent_name in
+  if cmp <> 0 then cmp else String.compare left.task_id right.task_id
+
+let compare_held_assignment (left_name, left) (right_name, right) =
+  let cmp = Option.compare String.compare left_name right_name in
   if cmp <> 0 then cmp
-  else
-    let cmp = String.compare left.agent_name right.agent_name in
-    if cmp <> 0 then cmp
-    else String.compare left.task_id right.task_id
+  else compare_assignment left right
 
 let compare_completion_authority_pending_task left right =
   let cmp = String.compare left.producer_agent_name right.producer_agent_name in
@@ -815,14 +811,23 @@ let active_task_assignment (task : Masc_domain.task) =
                  task_status = Workspace_task_schedule.task_status_label task_status;
                })
 
-let active_task_owner_without_executable_fiber_json row =
+let active_task_owner_without_executable_fiber_json (keeper_name, (row : active_assignment)) =
   `Assoc
     [
-      ("keeper_name", Json_encode.string_opt row.keeper_name);
+      ("keeper_name", `String keeper_name);
       ("agent_name", `String row.agent_name);
       ("task_id", `String row.task_id);
       ("task_status", `String row.task_status);
       ("executable", `Bool false);
+    ]
+
+let unresolved_active_task_owner_json (row : active_assignment) =
+  `Assoc
+    [ "owner_kind", `String "unresolved"
+    ; "agent_name", `String row.agent_name
+    ; "task_id", `String row.task_id
+    ; "task_status", `String row.task_status
+    ; "executable", `Null
     ]
 
 let completion_authority_pending_task_json row =
@@ -1066,6 +1071,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
   | Error err ->
       {
         active_task_owner_without_executable_fibers = [];
+        unresolved_active_task_owners = [];
         completion_authority_pending_tasks = [];
         non_keeper_active_task_owners = [];
         excluded_keeper_active_task_owners = [];
@@ -1104,6 +1110,9 @@ let active_task_owner_fiber_scan reading ~executable_names =
                  , excluded_rows )
              | Some (Keeper_task_owner { assignee; task_status }) ->
                  let keeper_names = keeper_names_for_agent admitted_keeper_set assignee in
+                 let assignment : active_assignment =
+                   { agent_name = assignee; task_id = task.id; task_status }
+                 in
                  (* A live fiber answers the question whatever policy says: a
                     manual keeper a message started is doing the work it
                     holds, and a row saying it waits would be false. *)
@@ -1160,13 +1169,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
                            (pending_rows, blocking_rows, non_keeper_rows, excluded_rows)
                        | None ->
                            ( pending_rows
-                           , {
-                               keeper_name = None;
-                               agent_name = assignee;
-                               task_id = task.id;
-                               task_status;
-                             }
-                             :: blocking_rows
+                           , (None, assignment) :: blocking_rows
                            , non_keeper_rows
                            , excluded_rows ))
                    | keeper_names ->
@@ -1174,13 +1177,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
                        , keeper_names
                          |> List.fold_left
                               (fun rows keeper_name ->
-                                {
-                                  keeper_name = Some keeper_name;
-                                  agent_name = assignee;
-                                  task_id = task.id;
-                                  task_status;
-                                }
-                                :: rows)
+                                (Some keeper_name, assignment) :: rows)
                               blocking_rows
                        , non_keeper_rows
                        , excluded_rows )))
@@ -1190,9 +1187,12 @@ let active_task_owner_fiber_scan reading ~executable_names =
         pending_rows
         |> List.sort_uniq compare_completion_authority_pending_task
       in
-      let rows =
+      let rows, unresolved_active_task_owners =
         blocking_rows
-        |> List.sort_uniq compare_active_task_owner_without_executable_fiber
+        |> List.sort_uniq compare_held_assignment
+        |> List.partition_map (function
+          | Some keeper, task -> Either.Left (keeper, task)
+          | None, task -> Either.Right task)
       in
       let non_keeper_rows =
         non_keeper_rows |> List.sort_uniq compare_non_keeper_active_task_owner
@@ -1202,6 +1202,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
       in
       {
         active_task_owner_without_executable_fibers = rows;
+        unresolved_active_task_owners;
         completion_authority_pending_tasks = pending_rows;
         non_keeper_active_task_owners = non_keeper_rows;
         excluded_keeper_active_task_owners = excluded_rows;
@@ -1274,6 +1275,9 @@ let judge_fleet
   let active_task_owner_without_executable_fiber =
     not (List.is_empty active_task_owner_scan.active_task_owner_without_executable_fibers)
   in
+  let unresolved_owner =
+    not (List.is_empty active_task_owner_scan.unresolved_active_task_owners)
+  in
   let backlog_observation_degraded =
     List.exists
       (function
@@ -1297,7 +1301,7 @@ let judge_fleet
     else if all_target_keepers_configuration_blocked then Keeper_fleet_grade.Fleet_blocked
     else if turn_configuration_error then Keeper_fleet_grade.Fleet_degraded
     else if reaction_capacity_below_target then Keeper_fleet_grade.Fleet_degraded
-    else if active_task_owner_without_executable_fiber
+    else if active_task_owner_without_executable_fiber || unresolved_owner
     then Keeper_fleet_grade.Fleet_degraded
     else if backlog_observation_degraded then Keeper_fleet_grade.Fleet_degraded
     else Keeper_fleet_grade.Fleet_ok
@@ -1315,6 +1319,8 @@ let judge_fleet
     then Some Keeper_fleet_blocker.Reaction_capacity_below_target
     else if active_task_owner_without_executable_fiber
     then Some Keeper_fleet_blocker.Active_task_owner_without_executable_fiber
+    else if unresolved_owner
+    then Some Keeper_fleet_blocker.Active_task_owner_unresolved
     else if paused_autoboot_count > 0
     then Some Keeper_fleet_blocker.Durable_paused_autoboot_enabled
     else None
@@ -1344,6 +1350,7 @@ let judge_fleet
       || reaction_capacity_below_target
       || keeper_bootstrap_blocked
       || active_task_owner_without_executable_fiber
+      || unresolved_owner
       || backlog_observation_degraded
   ; keeper_bootstrap_enabled
   ; keeper_bootstrap_blocked
@@ -1464,12 +1471,15 @@ let keeper_fleet_safety_health_json
         active_task_owner_scan.active_task_owner_without_executable_fibers
     ; names_field "active_task_owner_without_executable_fiber_names"
         (active_task_owner_scan.active_task_owner_without_executable_fibers
-         |> List.filter_map
-              (fun (row : active_task_owner_without_executable_fiber) -> row.keeper_name)
+         |> List.map fst
          |> sorted_unique_strings)
     ; rows_field "active_task_owner_without_executable_fiber_tasks"
         active_task_owner_without_executable_fiber_json
         active_task_owner_scan.active_task_owner_without_executable_fibers
+    ; count_field "unresolved_active_task_owner_count"
+        active_task_owner_scan.unresolved_active_task_owners
+    ; rows_field "unresolved_active_task_owners"
+        unresolved_active_task_owner_json active_task_owner_scan.unresolved_active_task_owners
     ; ( "completion_authority_pending"
       , `Bool (not (List.is_empty completion_authority_pending_tasks)) )
     ; count_field "completion_authority_pending_task_count"

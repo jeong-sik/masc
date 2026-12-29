@@ -42,7 +42,23 @@
 
 @supports not (overflow-clip-margin: 8px) {
   .db-drawn[data-measured] :focus-visible {
-    outline-offset: -3px;
+    outline-offset: 0;
+  }
+
+  .db-drawn[data-measured] > .db-leaves:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
+  /* Paint the ring above the picture and inside the card's clip. */
+  .db-drawn[data-measured] > .db-leaves:focus-visible .db-leaf::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    border: 3px solid var(--db-focus);
+    box-shadow: inset 0 0 0 2px var(--db-focus-gap);
   }
 }
 

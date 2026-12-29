@@ -284,6 +284,20 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     await page.goBack()
     await next.waitFor()
     console.info('DESIGN_REOPEN Focused thumbnail opened and returned')
+    if (!await page.evaluate(() => CSS.supports('overflow-clip-margin', '8px'))) {
+      const previousScroll = await table.evaluate(root => root.scrollTop)
+      await page.keyboard.press('Tab')
+      await next.focus()
+      assert(await next.evaluate(link => {
+        const leaf = link.querySelector('.db-leaf')
+        if (!leaf || !link.matches(':focus-visible') || !link.closest('.db-drawn[data-measured]')) return false
+        const ring = getComputedStyle(leaf, '::after')
+        return ring.content !== 'none' && ring.borderTopStyle === 'solid'
+          && ring.borderTopWidth === '3px' && ring.boxShadow !== 'none'
+      }), 'A retained thumbnail must paint its keyboard ring above the picture')
+      await capture(page, 'desktop-design-history-keyboard-focus')
+      await table.evaluate((root, top) => { root.scrollTop = top }, previousScroll)
+    }
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)

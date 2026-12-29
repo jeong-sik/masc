@@ -337,7 +337,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   .la-facts small { grid-column: 1 / -1; }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .la-views .btn-ghost,
   .la-detail .la-package .btn-ghost,
   .la-toolbar > button,

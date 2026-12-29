@@ -23,6 +23,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -756,6 +757,14 @@ export function App(): ReactElement {
   }, [])
 
   useEffect(() => { document.title = `${name} · MASC` }, [name])
+
+  // Phone CSS reads the choice on the root. An insertion effect marks it in the commit that draws the
+  // phone's markup, before any layout effect measures the screen.
+  useInsertionEffect(() => {
+    const root = document.documentElement
+    root.setAttribute('data-mobile', mobile ? 'true' : 'false')
+    return () => root.removeAttribute('data-mobile')
+  }, [mobile])
 
   // Capability-gated bootstrap: `/health` -> `AuthSession` -> `startObserverStream()`
   useEffect(() => {

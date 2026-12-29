@@ -1,13 +1,17 @@
-// Fails when a stylesheet decides on its own, by width alone, whether it is on a phone.
+// Fails when a stylesheet decides on its own, by width alone, whether it is on a phone,
+// or looks for the shell to learn it.
 //
 // The shell picks the phone layout once (isMobileViewport in
 // src/shell/shell-state.ts): a window narrower than 768px, or a phone's screen held
-// either way, which is 926px wide on its side. It marks that choice on the shell
-// as data-mobile="true", and the shell's own markup changes with it. A rule written
+// either way, which is 926px wide on its side. It marks that choice on the root
+// and the shell as data-mobile="true", and the shell's own markup changes with it. A rule written
 // as @media (max-width: 767px), or its other side (min-width: 768px), misses the
 // phone on its side, so the page shows half a phone layout. Phone rules read the
 // mark instead:
-//   :where(:root:has(.ap-shell[data-mobile="true"])) { .rule { ... } }
+//   :where(:root[data-mobile="true"]) { .rule { ... } }
+// A rule that asks the root or the body for a shell inside, as :root:has(.ap-shell[...])
+// does, gives the same answer, but the browser styles the whole page again after any
+// change below them, on every click and key.
 // A query that adds a height, such as (max-width: 767px), (max-height: 480px),
 // fits a panel to a small screen of any kind and is left alone.
 
@@ -33,13 +37,15 @@ function isPhoneWidth(part) {
 function phoneQueries(path) {
   const text = readFileSync(join(src, path), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, comment => comment.replace(/[^\n]/g, ' '))
+  const lineOf = index => text.slice(0, index).split('\n').length
+  const searches = [...text.matchAll(/:has\(\s*\.ap-shell\[data-mobile[^)]*\)/g)]
+    .map(match => `src/${path}:${lineOf(match.index)}: ${match[0]}`)
   return [...text.matchAll(/@media\b([^{;]*)\{/g)].flatMap((match) => {
     const parts = (match[1] ?? '').replace(/\s+/g, ' ').trim().split(',').map(part => part.trim())
       .filter(part => !/^(?:only\s+)?print$/.test(part))
     if (parts.length === 0 || !parts.every(isPhoneWidth)) return []
-    const line = text.slice(0, match.index).split('\n').length
-    return [`src/${path}:${line}: @media ${parts.join(', ')}`]
-  })
+    return [`src/${path}:${lineOf(match.index)}: @media ${parts.join(', ')}`]
+  }).concat(searches)
 }
 
 const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
@@ -49,7 +55,7 @@ const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
 const violations = files.flatMap(phoneQueries)
 
 if (violations.length > 0) {
-  console.error('Phone rules read the shell\'s mark, :where(:root:has(.ap-shell[data-mobile="true"])), not a width:')
+  console.error('Phone rules read the root\'s mark, :where(:root[data-mobile="true"]), not a width or the shell:')
   for (const violation of violations) console.error(`  ${violation}`)
   process.exit(1)
 }

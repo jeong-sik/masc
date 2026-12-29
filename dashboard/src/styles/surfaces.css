@@ -235,7 +235,7 @@
   overflow-wrap: anywhere;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .v2-logs-table-header {
     display: none;
   }
@@ -271,7 +271,7 @@
 
 /* A phone lays a row out on three lines (time, kind and level; module; message), each
    cut to one line, and the row fits the screen's width. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .v2-logs-row {
     height: auto;
     min-width: 0;
@@ -340,7 +340,7 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .set-search-wrap .ap-slash-item {
     flex-shrink: 0;
     min-height: var(--mobile-touch-target-min);
@@ -553,7 +553,7 @@
   gap: var(--sp-2);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .set-shell,
   .set-shell[data-resizable="true"] {
     grid-template-columns: minmax(0, 1fr);
@@ -689,7 +689,7 @@ body[data-resizing="row"] {
   grid-template-columns: var(--kp-roster-w, 260px) 6px minmax(0, 1fr);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-root[data-resizable="true"] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);

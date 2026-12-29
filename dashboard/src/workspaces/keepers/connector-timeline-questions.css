@@ -210,5 +210,5 @@
   touch-action: manipulation;
 }
 .ap-shell[data-mobile="true"] .ct-ask-bar { gap: var(--sp-1); }
-body:has(.ap-shell[data-mobile="true"]) .ct-ask-overlay textarea { font-size: var(--fs-16); }
-body:has(.ap-shell[data-mobile="true"]) .ct-ask-overlay summary { display: list-item; line-height: var(--mobile-touch-target-min); }
+:root[data-mobile="true"] body .ct-ask-overlay textarea { font-size: var(--fs-16); }
+:root[data-mobile="true"] body .ct-ask-overlay summary { display: list-item; line-height: var(--mobile-touch-target-min); }

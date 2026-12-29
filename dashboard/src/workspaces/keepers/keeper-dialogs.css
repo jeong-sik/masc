@@ -138,7 +138,7 @@
   min-width: 0;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-field-row {
     grid-template-columns: minmax(0, 1fr);
   }

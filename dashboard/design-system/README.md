@@ -24,7 +24,7 @@
   - **5 disjoint status hues** (`ok` 152°, `warn` 95°, `err` 24°, `info` 238°, `stalled` 310°) + neutral `idle`.
   - **12-slot Keeper spectrum** (`--k-1..12`, 30° stride) always paired with 2-letter sigils (`<KeeperBadge>`).
 - **4px spacing grid**: `--sp-0` (`2px`) and `--sp-1..6` (`4, 8, 12, 16, 24, 32px`).
-- **44px mobile touch targets**: While `.ap-shell[data-mobile="true"]` is on the page (`body:has(...)`, so dialogs portaled to body count too), interactive operator controls enforce `--mobile-touch-target-min: 44px` and `touch-action: manipulation`, invariant across density settings. Every button and select in a modal dialog takes the floor, and a button named only by `aria-label` is 44px wide.
+- **44px mobile touch targets**: While the root has `data-mobile="true"` (`:root[data-mobile="true"] body`, so dialogs portaled to body count too), interactive operator controls enforce `--mobile-touch-target-min: 44px` and `touch-action: manipulation`, invariant across density settings. Every button and select in a modal dialog takes the floor, and a button named only by `aria-label` is 44px wide.
 - **Reduced motion**: Honors both `@media (prefers-reduced-motion: reduce)` and explicit user preference `:root[data-reduce-motion="on"]`.
 
 ---

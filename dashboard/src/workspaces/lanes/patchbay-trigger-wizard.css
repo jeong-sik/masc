@@ -392,7 +392,7 @@
 .pb-wiz-route-preview details[open] { flex-basis: 100%; }
 .pb-wiz-route-preview code { overflow-wrap: anywhere; }
 .pb-wiz .pb-wh-tab { min-height: 32px; font-size: var(--fs-12); overflow-wrap: anywhere; white-space: normal; }
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-wiz .pb-wh-tab { min-height: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .pb-wiz .pb-wh-tab { min-height: var(--mobile-touch-target-min); }
 .pb-wiz > .pb-wiz-field, .pb-wiz .pb-wiz-adv-toggle { min-width: 0; overflow-wrap: anywhere; }
 .pb-wiz-field {
   display: flex;
@@ -476,7 +476,7 @@ form.pb-wiz > .pb-wiz-foot {
 }
 form.pb-wiz > .pb-wiz-foot .pb-wiz-hint { flex: 1; min-width: 8rem; color: var(--fg-2); }
 form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); padding-inline: var(--sp-4); }
-:where(:root:has(.ap-shell[data-mobile="true"])) form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: var(--mobile-touch-target-min); }
 @media (max-height: 30rem) {
   form.pb-wiz > .pb-wiz-foot { position: static; }
 }

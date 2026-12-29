@@ -448,7 +448,7 @@
 .kp-wire-jump input { width: 5.4em; margin-inline-start: var(--sp-1); }
 .kp-wire-order .btn-ghost { min-block-size: 2rem; padding-inline: var(--sp-1); }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-reply-evidence .kp-companion-body {
     gap: var(--sp-2);
     padding-block: var(--sp-2);

@@ -30,7 +30,7 @@
   .pb-fork-stages { grid-template-columns: minmax(0, 1fr); }
   .pb-fork-stages li { border-top: 0; border-inline-start: 2px solid var(--pb-blue); }
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-fork-intake .pb-btn {
+:where(:root[data-mobile="true"]) .pb-fork-intake .pb-btn {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }

@@ -519,8 +519,8 @@
   color: var(--fg-1);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .set-copy-key-btn,
-:where(:root:has(.ap-shell[data-mobile="true"])) .set-key-path-toggle {
+:where(:root[data-mobile="true"]) .set-copy-key-btn,
+:where(:root[data-mobile="true"]) .set-key-path-toggle {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);
 }

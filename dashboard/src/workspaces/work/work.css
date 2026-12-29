@@ -897,7 +897,7 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .wk-root {
     padding: var(--ws-pad, var(--sp-2));
   }

@@ -135,11 +135,11 @@
   padding-inline: var(--sp-1);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .ct-focus {
+:where(:root[data-mobile="true"]) .ct-focus {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .ct-focus-key {
+:where(:root[data-mobile="true"]) .ct-focus-key {
   display: none;
 }

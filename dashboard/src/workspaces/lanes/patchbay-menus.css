@@ -403,12 +403,12 @@
   color: var(--pb-ink);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) :is(.pb-btn, .pb-btn--sm, .pb-seg-item, .pb-pop-item) {
+:where(:root[data-mobile="true"]) :is(.pb-btn, .pb-btn--sm, .pb-seg-item, .pb-pop-item) {
   height: auto;
   min-height: var(--mobile-touch-target-min);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-icon-x {
+:where(:root[data-mobile="true"]) .pb-icon-x {
   width: var(--mobile-touch-target-min);
   height: var(--mobile-touch-target-min);
 }

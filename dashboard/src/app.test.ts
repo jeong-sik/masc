@@ -450,6 +450,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       render(h(App, {}), { container })
     })
     expect(container.querySelector('.ap-shell')?.getAttribute('data-mobile')).toBe('true')
+    expect(document.documentElement.getAttribute('data-mobile')).toBe('true')
     expect(container.querySelector('[data-testid="mobile-nav-bar"]')).not.toBeNull()
     expect(container.querySelector('.ap-rail')).toBeNull()
 
@@ -458,6 +459,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       window.dispatchEvent(new Event('resize'))
     })
     expect(container.querySelector('.ap-shell')?.getAttribute('data-mobile')).toBe('false')
+    expect(document.documentElement.getAttribute('data-mobile')).toBe('false')
     expect(container.querySelector('.ap-rail')).not.toBeNull()
     expect(container.querySelector('[data-testid="mobile-nav-bar"]')).toBeNull()
   })

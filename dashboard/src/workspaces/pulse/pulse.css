@@ -11,7 +11,7 @@
   height: 100%;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .pulse-root {
     padding: var(--ws-pad, var(--sp-2));
   }
@@ -62,7 +62,7 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .pulse-kpis {
     --pulse-kpi-min-width: calc(172px * var(--ui-scale, 1));
     grid-template-columns: repeat(auto-fit, minmax(
@@ -184,7 +184,7 @@
   overflow-wrap: anywhere;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .pulse-kpi-value {
     font-size: var(--fs-20);
   }
@@ -204,7 +204,7 @@
 /* A phone names a card the way a summary tile does: the icon sits on the
    label's line, and the value and its note follow. On a line of its own the
    icon took 44px of every card. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .pulse-kpi {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -662,7 +662,7 @@
   background: var(--bg-1);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .pulse-digest-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -803,7 +803,7 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kn-check-btn,
   .kn-slash-item,
   .kn-format-bar button,

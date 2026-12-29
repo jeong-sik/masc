@@ -14,7 +14,7 @@
   }
 }
 
-:root:where(:has(.ap-shell[data-mobile="true"])) {
+:root:where([data-mobile="true"]) {
   --ws-pad: var(--sp-2);
   --card-pad: var(--sp-2);
   /* A control's floor on a phone is a touch target, wherever it reads --btn-h. */
@@ -1246,7 +1246,7 @@
 /* iOS Safari zooms the page into any field whose text is under 16px when it
    takes focus, and leaves it zoomed after. 16px is that threshold, so it holds
    under a smaller UI scale too. Dialogs portaled to body are covered as well. */
-body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+:root[data-mobile="true"] body :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
   font-size: max(16px, var(--fs-16), 1em);
 }
 
@@ -1279,8 +1279,8 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
 /* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density.
    A field a phone types into is one whatever its class, the same set the 16px rule names.
    Like that rule, it reaches dialogs portaled to body, outside the shell. */
-body:has(.ap-shell[data-mobile="true"]) select:not([multiple]),
-body:has(.ap-shell[data-mobile="true"]) :where(
+:root[data-mobile="true"] body select:not([multiple]),
+:root[data-mobile="true"] body :where(
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]),
   .btn-primary,
   .btn-ghost,
@@ -1352,7 +1352,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(
 
 /* A native disclosure row keeps its marker, so it reaches the floor by padding:
    1lh is its own line, and the text stays centred. */
-body:has(.ap-shell[data-mobile="true"]) :where(
+:root[data-mobile="true"] body :where(
   .ap-addon-menu > summary,
   .addon-browser-history > summary,
   .think-block > summary,
@@ -1371,24 +1371,24 @@ body:has(.ap-shell[data-mobile="true"]) :where(
 
 /* A link on a line of its own centres its text in the taller box; a short
    action label also across its 44px width. A grant name stays on the left edge. */
-body:has(.ap-shell[data-mobile="true"]) :where(.storage-grant > a, .kp-config-info > a, .work-material-preview > a) {
+:root[data-mobile="true"] body :where(.storage-grant > a, .kp-config-info > a, .work-material-preview > a) {
   display: inline-flex;
   align-items: center;
 }
 
 /* Too narrow for a thumb when the label is short. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .pm-trigger, .wk-chips > .wk-chip, .wk-when-days > button, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
+:root[data-mobile="true"] body :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .pm-trigger, .wk-chips > .wk-chip, .wk-when-days > button, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
   min-width: var(--mobile-touch-target-min);
 }
 
 /* A chip or reaction button keeps its label centred in the wider box. */
-body:has(.ap-shell[data-mobile="true"]) :where(.kn-reactions button, .wk-chips > .wk-chip) {
+:root[data-mobile="true"] body :where(.kn-reactions button, .wk-chips > .wk-chip) {
   justify-content: center;
 }
 
 /* A search drawn on its wrapper takes the floor there; the borderless input inside fills
    the wrapper and adds no second floor. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
+:root[data-mobile="true"] body :where(.ct-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
   min-height: 0;
 }
 
@@ -1409,23 +1409,23 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, 
 
 /* A modal dialog on a phone is a sheet of controls: each button and select in it is a 44px
    target, and a button named only by aria-label (an icon, a ✕) is 44px wide as well. */
-body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :where(button, select) {
+:root[data-mobile="true"] body [role="dialog"][aria-modal="true"] :where(button, select) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
-body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :where(button[aria-label]) {
+:root[data-mobile="true"] body [role="dialog"][aria-modal="true"] :where(button[aria-label]) {
   min-width: var(--mobile-touch-target-min);
 }
 
 /* The top bar's buttons lose their words on a phone, so each icon keeps a full-width target. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-views > button, .ap-copy, .kst-btn) {
+:root[data-mobile="true"] body :where(.ap-toast-close, .att-chip-remove, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-views > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-top-btn, .ln-view-btn) {
+:root[data-mobile="true"] body :where(.ap-topbar .ap-top-btn, .ln-view-btn) {
   justify-content: center;
 }
 
@@ -1434,13 +1434,13 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-top-btn, .ln-view-
    count, the line that opens advanced details. None of them sits right above
    another control. A copy button does, in lines of ids stacked with no gap, so
    it gets a real 44px box above. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary) {
+:root[data-mobile="true"] body :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary) {
   position: relative;
   overflow: visible;
   touch-action: manipulation;
 }
 
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary)::after {
+:root[data-mobile="true"] body :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary)::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -1452,7 +1452,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
 
 /* The count shares a wrapping line of pills: its margins make that line 44px
    tall, so its square never reaches the line below. */
-body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
+:root[data-mobile="true"] body :where(.pulse-pill-button) {
   margin-block: calc((var(--mobile-touch-target-min) - var(--chip-h)) / 2);
 }
 
@@ -1733,7 +1733,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 /* A phone opens the palette from the top bar and taps a command (the palette draws
    no key hints there). The list runs from the top inset to the bottom one, as
    Spotlight does: the field stays at the top, above the on-screen keyboard. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .cmdk-backdrop {
     padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
     padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px));
@@ -2490,7 +2490,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .ap-topbar {
     padding: 0 var(--sp-2);
     gap: var(--sp-2);

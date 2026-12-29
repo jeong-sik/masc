@@ -18,4 +18,4 @@
 .hive .set-section-note a { color: var(--info-fg); text-decoration: underline; text-underline-offset: 2px; }
 .hive [data-failed="true"] { color: var(--err-fg); }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .hive-step { grid-template-columns: minmax(0, 1fr); }
+:where(:root[data-mobile="true"]) .hive-step { grid-template-columns: minmax(0, 1fr); }

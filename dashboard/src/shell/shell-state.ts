@@ -196,7 +196,8 @@ export const screenShortSide = signal<number | null>(readScreenShortSide())
 // The phone layout: a window narrower than a tablet, or a phone's screen held either
 // way (an iPhone on its side is 926×428; a tablet's short side is 744 or more). A page
 // zoomed so far that the screen's short side counts 500 CSS px or less gets it too. The
-// shell marks it as data-mobile, and phone CSS reads that mark, not a width of its own.
+// app marks it as data-mobile on the root and the shell, and phone CSS reads that mark,
+// not a width of its own.
 export const isMobileViewport = computed<boolean>(() => {
   const short = screenShortSide.value
   return viewportWidth.value < 768 || (short !== null && short <= PHONE_SHORT_SIDE_MAX)

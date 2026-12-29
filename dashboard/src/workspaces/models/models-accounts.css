@@ -98,4 +98,4 @@
   .mdl-job-body { grid-row: 2; grid-column: 1 / -1; }
   .mdl-job-side { grid-row: 1; grid-column: 2; }
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-job-side .btn-ghost { min-inline-size: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .mdl-job-side .btn-ghost { min-inline-size: var(--mobile-touch-target-min); }

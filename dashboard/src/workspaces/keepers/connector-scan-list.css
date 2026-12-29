@@ -407,7 +407,7 @@ button.cr-status-pill:focus-visible {
   .cr-scan-detail { padding: var(--sp-3); }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .connector-results:is([data-in-timeline], [data-in-chat]):has(.cr-scan-card) {
     padding: var(--sp-2);
     border-radius: var(--radius-lg);

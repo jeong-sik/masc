@@ -268,7 +268,7 @@
   white-space: nowrap;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .sbx-filter-query,
   .sbx-filter-clear {
     min-height: var(--mobile-touch-target-min);

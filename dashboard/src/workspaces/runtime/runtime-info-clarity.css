@@ -209,16 +209,16 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .rt-info-row {
+:where(:root[data-mobile="true"]) .rt-info-row {
   flex-direction: column;
   align-items: stretch;
   gap: var(--sp-2);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .rt-info-side {
+:where(:root[data-mobile="true"]) .rt-info-side {
   align-items: flex-start;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .rt-impact-group {
+:where(:root[data-mobile="true"]) .rt-impact-group {
   grid-template-columns: minmax(0, 1fr);
 }

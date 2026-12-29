@@ -77,13 +77,17 @@ export function trackPanel(ui, repaint) {
   toggle.onclick = () => expand(tracks.hidden)
   // The track list and grip both change the space left for the score.
   // Wait for layout before restoring scroll and drawing the canvases.
+  function showLast() {
+    tracks.querySelector('.ms-track-row.is-selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
   const observer = new ResizeObserver(() => {
     layout()
     if (!restoring || !tracks.clientHeight) return
     restoring = false
     // Adding a part can reopen a tall list in a smaller window. Scroll
     // to the end only after layout has applied the new height limit.
-    tracks.scrollTop = offset ?? tracks.scrollHeight
+    if (offset === null) showLast()
+    else tracks.scrollTop = offset
     repaint()
   })
   observer.observe(area)
@@ -97,7 +101,7 @@ export function trackPanel(ui, repaint) {
     revealLast() {
       if (tracks.hidden) expand(true)
       if (restoring) offset = null
-      else tracks.scrollTop = tracks.scrollHeight
+      else showLast()
     },
     close() { observer.disconnect() },
   }

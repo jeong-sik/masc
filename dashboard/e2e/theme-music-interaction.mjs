@@ -163,6 +163,7 @@ export async function checkInteraction(page, app, directory, fonts, revised,mode
   const el = key => app.locator('[data-el="' + key + '"]')
   const rows=el('tracks'), lanes=rows.locator('.ms-track-lane canvas'), grip=el('trackSize')
   const afterLayout=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  if(revised)await page.addStyleTag({content:'.wk-music > div:last-child{flex:1}'})
   await el('file').setInputFiles(project('Track growth'))
   await lanes.nth(tracks-1).waitFor({state:'attached'})
   await el('score').locator('svg').first().waitFor()
@@ -194,6 +195,7 @@ export async function checkInteraction(page, app, directory, fonts, revised,mode
   await geometry('added')
   const positionResult=await rows.evaluate(node=>({top:node.scrollTop,height:node.clientHeight,total:node.scrollHeight,missing:node.scrollHeight-node.scrollTop-node.clientHeight}))
   console.info('RESIZE_LAST '+ JSON.stringify({mode,revised,tall,...positionResult}))
-  const end=await rows.evaluate(node=>{const last=[...node.querySelectorAll('.ms-track-row')].at(-1).getBoundingClientRect();const box=node.getBoundingClientRect();return {last:last.bottom,list:box.bottom,window:innerHeight,visible:last.bottom<=box.bottom+1}})
+  const end=await rows.evaluate(node=>{const last=[...node.querySelectorAll('.ms-track-row')].at(-1).getBoundingClientRect();const box=node.getBoundingClientRect();const hit=document.elementFromPoint(last.x+last.width/2,last.y+last.height/2);return {hit:!!hit?.closest('.ms-track-row.is-selected'),ancestorTop:node.closest('[data-el=document]').scrollTop,last:last.bottom,list:box.bottom,window:innerHeight,visible:last.bottom<=box.bottom+1}})
   console.info('RESIZE_END '+JSON.stringify({mode,revised,...end}))
+  if(revised)assert(end.hit&&end.visible&&Math.abs(positionResult.missing)<1&&positionResult.height<tall)
 }

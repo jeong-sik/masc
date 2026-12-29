@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { authSession, canWriteWorkspaceContent, type AuthSession } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -125,6 +125,15 @@ export function useTimelineSelection(rows: readonly TimelineRow[], shown: readon
 
 export type TimelineSelection = ReturnType<typeof useTimelineSelection>
 export const SelectionContext = createContext<TimelineSelection | null>(null)
+
+/** Keep the selection target beside its clock, outside links and group disclosures. */
+export function TimelineStamp({ rows, children }: { rows: readonly [TimelineRow, ...TimelineRow[]]; children?: ReactNode }) {
+  const { instant } = rows[0]
+  return html`<div className="ct-stamp">
+    <${TimelinePick} rows=${rows} />
+    ${children ?? html`<time dateTime=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>`}
+  </div>`
+}
 
 export function TimelinePick({ rows, title }: { rows: readonly TimelineRow[]; title?: string }) {
   const selection = useContext(SelectionContext)

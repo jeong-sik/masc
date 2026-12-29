@@ -1,8 +1,6 @@
 /* Hierarchical conversation card for grouped Discord, Slack, Telegram, and iMessage threads. */
 
 .ct-conversation {
-  display: grid;
-  grid-template-columns: 5.8rem minmax(0, 1fr);
   align-items: start;
   padding-block: var(--sp-2);
   border-top: 1px solid var(--ct-rule);
@@ -13,38 +11,20 @@
   border-top: 0;
 }
 
-.ct-conv-gutter {
-  padding-top: var(--sp-3);
-  padding-inline-end: var(--sp-3);
-  font-size: var(--fs-13);
-  font-variant-numeric: tabular-nums;
-  color: var(--ct-muted);
-  line-height: 1.3;
-}
-
-.ct-conv-gutter small {
-  display: block;
-  margin-top: var(--sp-0);
-  font-size: var(--fs-12);
-  color: var(--fg-3);
-}
-
 .ct-conv-card {
+  grid-column: 2;
   min-width: 0;
   display: grid;
   gap: var(--sp-2);
-  padding: var(--sp-3);
-  background: light-dark(color-mix(in oklch, var(--bg-0) 65%, var(--bg-1)), color-mix(in oklch, var(--bg-0) 55%, var(--bg-1)));
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-xl);
 }
 
 .ct-conv-head {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-0) var(--sp-1);
+  gap: var(--sp-2) var(--sp-3);
+  padding-block: var(--sp-1) var(--sp-2);
   min-width: 0;
 }
 
@@ -267,7 +247,7 @@
 
 .ct-chat-msg {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: [message] minmax(0, 1fr) auto;
   align-items: baseline;
   gap: var(--sp-0) var(--sp-3);
   padding: var(--sp-0) var(--sp-2);
@@ -277,10 +257,16 @@
   transition: background var(--t-fast) var(--ease);
 }
 
+.ct-chat-msg:has(> .ct-attach) {
+  grid-template-columns: auto [message] minmax(0, 1fr) auto;
+  column-gap: var(--sp-1);
+}
+.ct-chat-msg > .ct-attach { grid-column: 1; grid-row: 1; align-self: start; }
+
 .ct-chat-msg:hover { background: color-mix(in oklch, var(--fg-1) 4%, transparent); }
 
 .ct-chat-msg-tags {
-  grid-column: 1;
+  grid-column: message;
   grid-row: 1;
   display: flex;
   flex-wrap: wrap;
@@ -289,7 +275,7 @@
 }
 
 .ct-chat-msg > .ct-chat-ts {
-  grid-column: 2;
+  grid-column: -2;
   grid-row: 1;
   justify-self: end;
   align-self: start;
@@ -304,7 +290,7 @@
 .ct-view .ct-chat-msg > .ct-message,
 .ct-view[data-compact="true"] .ct-chat-msg > .ct-message,
 .ct-view .ct-chat-msg > .ct-message:has(+ .ct-files) {
-  grid-column: 1;
+  grid-column: message;
   grid-row: 1;
   margin: 0;
   max-width: none;
@@ -312,12 +298,12 @@
 
 .ct-view .ct-chat-msg[data-tagged="true"] > .ct-message,
 .ct-view[data-compact="true"] .ct-chat-msg[data-tagged="true"] > .ct-message {
-  grid-column: 1 / -1;
+  grid-column: message / -1;
   grid-row: auto;
 }
 
-.ct-chat-msg > :not(.ct-message):not(.ct-chat-ts):not(.ct-chat-msg-tags) {
-  grid-column: 1 / -1;
+.ct-view .ct-chat-msg > :not(.ct-message, .ct-chat-ts, .ct-chat-msg-tags, .ct-attach) {
+  grid-column: message / -1;
   min-width: 0;
 }
 
@@ -390,15 +376,16 @@
 .ct-conv-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-conv-order { margin-inline-start: auto; color: var(--fg-3); font-size: var(--fs-12); }
 
-@container connector-feed (max-width: 52rem) {
-  .ct-conversation { display: block; }
-  .ct-conv-gutter { display: none; }
+@container connector-feed (max-width: 32rem) {
+  /* The timestamp and the message need separate lines beside a touch target. */
+  .ct-view .ct-conversation .ct-chat-msg:has(> .ct-attach) > .ct-message {
+    grid-column: message / -1;
+    grid-row: 2;
+  }
 }
 
 :where(:root:has(.ap-shell[data-mobile="true"])) {
-  .ct-conversation { display: block; }
-  .ct-conv-gutter { display: none; }
-  .ct-conv-card { padding: var(--sp-2); border-radius: var(--radius-lg); }
+  .ct-conv-head { gap: var(--sp-1) var(--sp-2); }
   .ct-burst { grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-3); }
   .ct-chat-avatar { width: 24px; height: 24px; }
   .ct-conv-head .ct-conv-svc,

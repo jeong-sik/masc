@@ -6,7 +6,7 @@ import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
 import type { TimelineCall } from './connector-timeline-model'
 import type { ApprovalGroup, TurnGroup } from './connector-timeline-turns'
-import { TimelinePick } from './connector-timeline-selection'
+import { TimelineStamp } from './connector-timeline-selection'
 import './connector-timeline-turn.css'
 
 interface Operation {
@@ -40,7 +40,6 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   readonly toggle: () => void
   readonly children: ReactNode
 }) {
-  const first = group.rows[0]
   const keeper = names?.get(group.keeper) ?? group.keeper
   const repeated = group.rows.filter(row => repeats.has(row.id))
   const earlier = repeated.length > 0 ? repeats.get(repeated[0]!.id) : undefined
@@ -49,8 +48,7 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   return html`<div role="group" className="ct-turn" data-open=${open} aria-label=${`${keeper} · 턴 #${group.turn} · 보이는 호출 ${group.rows.length}건`}>
     <div className="ct-row ct-turn-head" data-flow="tool">
       <div className="ct-line">
-        <${TimelinePick} rows=${group.rows} />
-        <time dateTime=${first.instant?.toISOString()}>${first.instant ? clock.format(first.instant) : '—'}</time>
+        <${TimelineStamp} rows=${group.rows} />
         <button type="button" className="ct-turn-toggle" aria-expanded=${open} aria-controls=${open ? callsId : undefined}
           onClick=${toggle}>
           <${ChevronRight} size=${15} aria-hidden="true" />
@@ -88,11 +86,12 @@ export function ApprovalRow({ group, names, open, toggle, children }: {
   const action = first.operationLabel ?? first.operation
   return html`<section className="ct-turn ct-approvals" data-open=${open} aria-label=${keeper + ' · ' + label}>
     <div className="ct-approval-head">
-      <${TimelinePick} rows=${group.rows} />
+      <${TimelineStamp} rows=${group.rows}>
+        <span className="ct-approval-clock">${range}</span>
+      <//>
       <button className="ct-turn-toggle" type="button" aria-expanded=${open} aria-controls=${open ? detailsId : undefined}
         onClick=${toggle}>
         <${ChevronRight} size=${16} aria-hidden="true" />
-        <span className="ct-approval-clock">${range}</span>
         <strong>${label}</strong>
         <span className="ct-approval-tool" data-provider=${first.connection.providerId}>
           <${ServiceMark} id=${first.connection.providerId} label=${first.connection.providerLabel} />

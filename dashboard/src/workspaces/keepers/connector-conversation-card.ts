@@ -11,7 +11,7 @@ import { scopeIcons, scopeName } from './connector-timeline-facets'
 import { receiptActions, receiptDelivery, receiptStatus } from './external-activity'
 import type { TimelineFilters } from './connector-timeline-model'
 import type { ChatGroup, ChatReceiptRow } from './connector-timeline-turns'
-import { TimelinePick } from './connector-timeline-selection'
+import { TimelinePick, TimelineStamp } from './connector-timeline-selection'
 import './connector-conversation-card.css'
 
 const minuteClock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -168,55 +168,50 @@ export function ConversationCard({
 
   return html`
     <section className="ct-conversation" data-open=${open} aria-label=${scopeWord + ' ' + group.rows.length + '건'}>
-      <div className="ct-conv-gutter" aria-hidden="true">
-        <time dateTime=${current.instant?.toISOString()}>${current.instant ? clock.format(current.instant) : '—'}</time>
-        <small>${group.rows.length}건</small>
-      </div>
-      <div className="ct-conv-card">
-        <header className="ct-conv-head">
-          <${TimelinePick} rows=${group.rows} />
-          <button type="button" className="ct-conv-svc" data-provider=${service}
-            aria-label=${serviceLabel + '만 보기'} onClick=${() => patch({ services: [service] })}>
-            <${ServiceMark} id=${service} label=${serviceLabel} />
-            <bdi>${serviceLabel}</bdi>
+      <header className="ct-conv-head">
+        <${TimelineStamp} rows=${group.rows} />
+        <button type="button" className="ct-conv-svc" data-provider=${service}
+          aria-label=${serviceLabel + '만 보기'} onClick=${() => patch({ services: [service] })}>
+          <${ServiceMark} id=${service} label=${serviceLabel} />
+          <bdi>${serviceLabel}</bdi>
+        </button>
+        ${channelLabel && html`
+          <span className="ct-conv-sep" aria-hidden="true">/</span>
+          <span className="ct-conv-channel"><bdi>#${channelLabel}</bdi></span>
+        `}
+        <span className="ct-conv-scope" data-scope=${group.scope}>${actionLabel}</span>
+        <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}
+          onClick=${() => patch({ keepers: [keeper] })}>
+          <${KeeperBadge} id=${keeper} name=${keeperLabel} portrait size="sm" variant="sigil" />
+          <bdi>${keeperLabel}</bdi>
+        </button>
+        ${current.scopes.map(scope => html`
+          <button className="ct-ref" type="button" key=${scope.key} data-scope=${scope.group}
+            aria-label=${scopeName(scope, services) + ' 범위만 보기'}
+            title=${scopeName(scope, services) + ' 범위만 보기'}
+            onClick=${() => patch({ scopes: [scope.key] })}>
+            ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${13} aria-hidden="true" />`}
+            <bdi>${scope.rowLabel ?? scope.label}</bdi>
           </button>
-          ${channelLabel && html`
-            <span className="ct-conv-sep" aria-hidden="true">/</span>
-            <span className="ct-conv-channel"><bdi>#${channelLabel}</bdi></span>
-          `}
-          <span className="ct-conv-scope" data-scope=${group.scope}>${actionLabel}</span>
-          <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}
-            onClick=${() => patch({ keepers: [keeper] })}>
-            <${KeeperBadge} id=${keeper} name=${keeperLabel} portrait size="sm" variant="sigil" />
-            <bdi>${keeperLabel}</bdi>
-          </button>
-          ${current.scopes.map(scope => html`
-            <button className="ct-ref" type="button" key=${scope.key} data-scope=${scope.group}
-              aria-label=${scopeName(scope, services) + ' 범위만 보기'}
-              title=${scopeName(scope, services) + ' 범위만 보기'}
-              onClick=${() => patch({ scopes: [scope.key] })}>
-              ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${13} aria-hidden="true" />`}
-              <bdi>${scope.rowLabel ?? scope.label}</bdi>
+        `)}
+        <div className="ct-conv-meta">
+          <span className="ct-conv-count">${group.rows.length}건</span>
+          ${span && html`<span className="ct-conv-span">${span}</span>`}
+          ${onKeeper && html`
+            <button type="button" className="ct-conv-action" title=${keeperLabel + ' 대화 열기'}
+              aria-label="대화 열기" aria-description=${keeperLabel} onClick=${() => onKeeper(keeper)}>
+              <${MessageCircle} size=${14} aria-hidden="true" />
             </button>
-          `)}
-          <div className="ct-conv-meta">
-            <span className="ct-conv-count">${group.rows.length}건</span>
-            ${span && html`<span className="ct-conv-span">${span}</span>`}
-            ${onKeeper && html`
-              <button type="button" className="ct-conv-action" title=${keeperLabel + ' 대화 열기'}
-                aria-label="대화 열기" aria-description=${keeperLabel} onClick=${() => onKeeper(keeper)}>
-                <${MessageCircle} size=${14} aria-hidden="true" />
-              </button>
-            `}
-            ${settingsHref && html`
-              <a className="ct-settings ct-conv-action" href=${'#' + settingsHref}
-                aria-label=${serviceLabel + ' · ' + keeper + ' 메신저 설정'} title="메신저 설정">
-                <${Settings2} size=${14} aria-hidden="true" />
-              </a>
-            `}
-          </div>
-        </header>
-
+          `}
+          ${settingsHref && html`
+            <a className="ct-settings ct-conv-action" href=${'#' + settingsHref}
+              aria-label=${serviceLabel + ' · ' + keeper + ' 메신저 설정'} title="메신저 설정">
+              <${Settings2} size=${14} aria-hidden="true" />
+            </a>
+          `}
+        </div>
+      </header>
+      <div className="ct-conv-card">
         <div className="ct-chat-surface" id=${surfaceId}>
           ${bursts.map((burst, burstIndex) => html`
             <div key=${burst.key + ':' + burstIndex} className="ct-burst"

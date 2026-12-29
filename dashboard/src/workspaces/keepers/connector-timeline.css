@@ -11,6 +11,7 @@
 }
 .ct-view {
   --ct-gap: clamp(var(--sp-3), 2.6vw, 48px);
+  --ct-hit: 28px;
   --identity-mark-size: 18px;
   background: var(--bg-1);
   color: var(--ct-ink);
@@ -139,7 +140,32 @@
 .ct-empty { color: var(--ct-muted); padding: 10vh var(--sp-3); text-align: center; }
 .ct-day { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-4) 0; color: var(--ct-muted); font-size: var(--fs-13); font-weight: 570; }
 .ct-day::after { content: ''; height: 1px; background: var(--line-1); flex: 1; }
-.ct-row { display: grid; grid-template-columns: 5.8rem minmax(0, 1fr); scroll-margin-top: 11rem; }
+/* Only reserve a selection column when the reader can attach records.
+   Rows the reader cannot select still share the same time and content edges. */
+.ct-list {
+  --ct-pick-space: 0px;
+  --ct-leading: calc(var(--ct-pick-space) + max(5.8rem, 6 * var(--fs-13) + var(--sp-3)));
+}
+.ct-list:has(.ct-stamp > .ct-attach) { --ct-pick-space: calc(var(--ct-hit) + var(--sp-2)); }
+.ct-stamp {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-2);
+  color: var(--ct-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-13);
+}
+.ct-stamp time { white-space: nowrap; }
+.ct-list .ct-stamp {
+  display: grid;
+  grid-template-columns: var(--ct-pick-space) auto;
+  gap: 0;
+  width: calc(var(--ct-leading) - var(--sp-3));
+}
+.ct-list .ct-stamp > :last-child { grid-column: 2; }
+.ct-row, .ct-conversation { display: grid; grid-template-columns: var(--ct-leading) minmax(0, 1fr); }
+.ct-row { scroll-margin-top: 11rem; }
 .ct-list > div + div > .ct-row:only-child { border-block-start: 1px solid var(--ct-rule); }
 .ct-list .ct-row { padding-block: var(--sp-1); }
 .ct-list .ct-row:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -181,7 +207,7 @@
   font-weight: 650;
   color: var(--info-fg);
 }
-.ct-line time { color: var(--ct-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-13); width: calc(5.8rem - var(--sp-3)); }
+.ct-list .ct-row[aria-current="location"] { padding-inline: 0; }
 .ct-line button { border: 0; background: transparent; padding: 0; min-height: 28px; color: var(--ct-ink); font-size: var(--fs-14); text-align: start; }
 .ct-line button:hover { color: var(--info-fg); text-decoration: underline; }
 .ct-line .ct-service { font-size: var(--fs-16); font-weight: 650; letter-spacing: -.02em; }
@@ -219,8 +245,8 @@
 .ct-content .ct-reveal { width: 100%; min-height: 9rem; background: var(--bg-2); color: var(--ct-muted); border-radius: var(--radius-md); }
 .ct-next { display: flex; margin: var(--sp-2) auto; }
 @container connector-feed (max-width: 52rem) {
-  .ct-row { display: block; }
-  .ct-line time { width: auto; }
+  .ct-row, .ct-conversation { display: block; }
+  .ct-list .ct-stamp { width: auto; }
   .ct-line { gap: var(--sp-1) var(--sp-3); }
   .ct-search { max-width: none; flex: 1 0 100%; }
   .ct-options { gap: var(--sp-2); }
@@ -233,7 +259,7 @@
   .ct-controls button, .ct-controls select { font-size: var(--fs-12); padding: var(--sp-2); gap: var(--sp-1); }
   .ct-options button > svg:first-child { display: none; }
   .ct-line .ct-service { font-size: var(--fs-14); }
-  .ct-line time, .ct-line .ct-keeper { font-size: var(--fs-12); }
+  .ct-stamp, .ct-line .ct-keeper { font-size: var(--fs-12); }
   .ct-line .ct-operation { font-size: var(--fs-13); }
 }
 /* On a short screen an overlay attached below a multi-line sticky

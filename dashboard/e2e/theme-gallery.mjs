@@ -14,6 +14,7 @@ import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion, followGlassLink } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { checkIssueTargets } from './connector-issue-touch.mjs'
+import { checkConnectorRecords } from './connector-records.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -220,6 +221,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
+    if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     if (journey === 'flows') await withFlowReadings(page, origin)
     const listening = journey === 'study' ? Promise.all(
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
@@ -415,6 +417,7 @@ try {
     'approval-notice',
     'approval-route',
     'rack-names',
+    'connector-records',
     'patchbay-example',
     'patchbay-comparison',
     'palette-studio',

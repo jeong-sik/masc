@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { connectorTimelinePath } from '../src/routes/paths.ts'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+
+// One timeline containing the three kinds of group, a single message and a
+// webhook with no Keeper. Only the first four have a selection control.
+async function withRecords(page, origin) {
+  const at = Date.parse('2026-12-09T16:45:59+09:00') / 1000
+  const message = (id, age, channel, text) => ({
+    id: id.repeat(64), ts: at - age, keeper: 'dawn', service: 'slack', kind: 'message',
+    state: 'received', label: channel, tenant_id: 'T100', installation: null, http_status: null,
+    message: { status: 'shown', writer: 'sender', author: '민지', author_id: 'U1', text, truncated: false,
+      context: { kind: 'thread', id: (channel === 'release' ? 'e' : 'f').repeat(64) } },
+  })
+  const entries = [
+    message('a', 0, 'release', '배포 후에 모바일 화면도 확인했어요. 변경 사항을 정리해 둘게요.'),
+    message('b', 20, 'release', '새 버전이 올라왔습니다.'),
+    message('c', 80, 'design', '다음 회의에서 검색 결과 화면을 같이 봐요.'),
+    { id: 'd'.repeat(64), ts: at - 190, keeper: null, service: 'webhook', kind: 'webhook_out',
+      state: 'confirmed', label: 'deployed', installation: 'builds', http_status: 202 },
+  ]
+  const resolved = [110, 130].map(age => ({
+    id: 'approval-' + age, keeper_name: 'dawn', tool_name: 'outside_text_auto', event: 'resolved',
+    turn_id: null, task_id: null, goal_id: null, decision: 'approve', decision_kind: 'approve',
+    decision_reason: null, actor: null, decision_source: 'auto_judge', resolved_at: at - age,
+    summary_status: 'not_requested', exact_attempt: { state: 'unbound' },
+  }))
+  const responses = new Map([
+    ['/api/v1/external-activity', { schema: 'masc.external_activity.v1', entries, next: null }],
+    ['/api/v1/external-activity/decisions', { schema: 'masc.tool_decisions.v1', entries: [], next: null }],
+    ['/api/v1/external-activity/gate', {
+      identity_operations: [], approval_queue: [], recent_resolved: resolved,
+      recent_resolved_page: { returned: 2, matched: 2, limit: 20, window_minutes: 1440,
+        truncated: false, scan_exhausted: false },
+    }],
+    ['/api/v1/connector-inputs', { pending: [] }],
+    ['/api/v1/keepers/oauth/attached-tools', { providers: [] }],
+    ['/api/v1/keepers/dawn/tool-calls', { keeper: 'dawn', health: 'ok', entries: [40, 42].map(age => ({
+      record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info', ts: at - age,
+      keeper_turn_id: 42, execution_id: 'example-' + age, duration_ms: 80, outcome: 'succeeded', output: null,
+    })) }],
+  ])
+  await page.route(url => url.origin === origin && responses.has(url.pathname), route =>
+    route.fulfill({ json: responses.get(new URL(route.request().url()).pathname) }))
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    const query = parseGraphqlRequest(req.url(), { body: req.postData() })
+    const data = value => route.fulfill({ json: { data: value } })
+    switch (query?.op) {
+      case 'KeeperIdentityConnectionsQuery':
+        return data({ keeperIdentityConnections: query.vars.keepers.map(keeper => ({
+          keeper, connections: keeper === 'dawn'
+            ? [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] : [],
+        })) })
+      case 'ConnectorQuestionsQuery':
+        return data({ keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } })
+      case 'ConnectorPatchActivityQuery':
+        return data({ patchbay: { refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [] } })
+      default: return route.fallback()
+    }
+  })
+}
+
+export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
+  await withRecords(page, origin)
+  await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
+  const list = page.locator('.ct-list')
+  const thread = list.getByRole('region', { name: '스레드 2건' })
+  const toggle = thread.locator('.ct-conversation-toggle')
+  const group = thread.locator('header').getByRole('checkbox')
+  await group.waitFor()
+  await list.locator('.ct-turn-head').waitFor()
+  await list.locator('.ct-approval-head').waitFor()
+  await choose('glass')
+  await page.mouse.move(0, 0)
+  const targets = await list.evaluate(async root => {
+    await document.fonts.ready
+    return [...root.querySelectorAll('.ct-stamp')].map(stamp => {
+      const box = stamp.querySelector('input')?.getBoundingClientRect()
+      const time = stamp.lastElementChild.getBoundingClientRect()
+      if (!box) return { time: time.left }
+      if (box.right > time.left || box.bottom < time.top || box.top > time.bottom) {
+        throw Error('A record selection target moved away from its timestamp')
+      }
+      return { time: time.left, target: box.left + box.width / 2 }
+    })
+  })
+  const checks = targets.filter(t => t.target !== undefined)
+  assert.equal(checks.length, 4)
+  assert.equal(targets.length - checks.length, 1, 'The webhook has no Keeper to ask')
+  assert(checks.every(t => Math.abs(t.target - checks[0].target) < 1), 'The selection column shifts between records')
+  assert(targets.every(t => Math.abs(t.time - checks[0].time) < 1), 'The time column shifts between records')
+  console.info('Connector record targets', size, JSON.stringify(targets))
+  await capture(page, size + '-connector-records')
+
+  const press = target => size === 'phone' ? target.tap() : target.click()
+  await press(group)
+  assert(await group.isChecked())
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  await press(toggle)
+  const children = thread.getByRole('article').getByRole('checkbox')
+  assert(await children.first().isChecked() && await children.last().isChecked())
+  await press(children.first())
+  assert(await group.evaluate(box => box.indeterminate))
+  await press(toggle)
+  assert(await group.evaluate(box => box.indeterminate))
+  await press(toggle)
+  assert(!await children.first().isChecked() && await children.last().isChecked())
+  await thread.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-connector-thread-selection')
+  await page.getByRole('button', { name: '선택 해제', exact: true }).click()
+  assert(!await children.last().isChecked())
+}

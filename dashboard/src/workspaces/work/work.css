@@ -772,6 +772,7 @@
   cursor: pointer;
 }
 .wk-btn-ok:hover:not(:disabled) { background: var(--button-ok-bg-hover); }
+.wk-btn-ok:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-ok-bg-pressed); }
 .wk-btn-ok:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .wk-btn-danger {
@@ -791,6 +792,7 @@
   cursor: pointer;
 }
 .wk-btn-danger:hover:not(:disabled) { background: var(--button-danger-bg-hover); }
+.wk-btn-danger:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-danger-bg-pressed); }
 .wk-btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .wk-btn-warn {
@@ -810,6 +812,7 @@
   cursor: pointer;
 }
 .wk-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
+.wk-btn-warn:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-warn-bg-pressed); }
 .wk-btn-warn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .wk-notice {

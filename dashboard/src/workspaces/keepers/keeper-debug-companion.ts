@@ -756,6 +756,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                     <button
                       key=${r.turn_ref || r.absolute_turn}
                       type="button"
+                      aria-pressed=${isTurnSelected ? 'true' : 'false'}
                       className=${`kp-kv-box kpt-companion-turn-btn ${isTurnSelected ? 'is-selected' : ''}`}
                       onClick=${() => {
                         handleSelectTurn(r.turn_ref)

@@ -14,7 +14,7 @@
   padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
 }
-.mdl-account[draggable="true"] { cursor: grab; }
+.mdl-account[draggable="true"] { cursor: grab; user-select: none; }
 .mdl-account[draggable="true"]:hover { background: var(--card-inset-bg); }
 .mdl-account[data-linked="true"] { background: var(--card-inset-bg); box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border); }
 .mdl-account[data-held="true"] { opacity: 0.4; }
@@ -34,7 +34,7 @@
 .mdl-account-line:not(:has(.mdl-close)) { padding-inline-end: var(--sp-2); }
 /* The words give way, not the button at the end. */
 .mdl-account-line > .pm-wrap { flex: none; }
-.mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 /* A long sentence beside a short name breaks itself, not the name. */
 .mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; font-weight: 600; overflow-wrap: anywhere; }
 /* Whose account it is. Where there is little room, this is what gives way. */

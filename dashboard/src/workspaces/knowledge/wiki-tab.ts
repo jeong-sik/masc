@@ -919,6 +919,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 id="wiki-slug"
                 ...${requiredField('slug')}
                 className="kn-input mono"
+                spellCheck=${false}
+                autoCapitalize="off"
+                autoComplete="off"
                 disabled=${!creatingNew}
                 value=${editSlug}
                 onInput=${(e: SyntheticEvent<HTMLInputElement>) => updateActiveDraft({ slug: e.currentTarget.value, casConflict: null })}
@@ -1168,7 +1171,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                         return
                       }
                     }
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !saving) {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.repeat && !saving) {
                       e.preventDefault()
                       void submitSave()
                     }

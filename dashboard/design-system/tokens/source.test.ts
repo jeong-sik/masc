@@ -46,12 +46,12 @@ function oklchToSrgb(value: string): Rgb {
   return [encode(lin[0]), encode(lin[1]), encode(lin[2])]
 }
 
-function edgeColor(value: string, background: Rgb, lookup: (name: string) => string): Rgb {
+function resolveColorOverBg(value: string, background: Rgb, lookup: (name: string) => string): Rgb {
   const alias = /^var\(--([a-z0-9-]+)\)$/.exec(value)?.[1]
-  if (alias) return oklchToSrgb(lookup(alias))
+  if (alias) return resolveColorOverBg(lookup(alias), background, lookup)
   const tint = /^color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(value)
   if (!tint?.[1]) return oklchToSrgb(value)
-  const fg = oklchToSrgb(lookup(tint[1]))
+  const fg = resolveColorOverBg(lookup(tint[1]), background, lookup)
   const alpha = Number(tint[2]) / 100
   const blend = (i: 0 | 1 | 2) => fg[i] * alpha + background[i] * (1 - alpha)
   return [blend(0), blend(1), blend(2)]
@@ -73,8 +73,37 @@ it('keeps empty inputs and high-contrast controls distinguishable from their pan
     for (const panel of ['bg-0', 'bg-1', 'bg-2']) {
       const bg = oklchToSrgb(lookup(panel))
       for (const border of borders) {
-        const edge = edgeColor(lookup(border), bg, lookup)
+        const edge = resolveColorOverBg(lookup(border), bg, lookup)
         expect(contrastRatio(edge, bg), `${id} ${border} on ${panel}`).toBeGreaterThanOrEqual(minContrast)
+      }
+    }
+  }
+})
+
+it('keeps danger, ok, and warn pressed button states distinct from hover and >= 4.5:1 AA on bg-0..2 across all themes', () => {
+  const minContrast = 4.5 // WCAG 1.4.3 AA
+  const buttons = [
+    { tone: 'danger', fg: 'button-danger-fg', hover: 'button-danger-bg-hover', pressed: 'button-danger-bg-pressed' },
+    { tone: 'ok', fg: 'button-ok-fg', hover: 'button-ok-bg-hover', pressed: 'button-ok-bg-pressed' },
+    { tone: 'warn', fg: 'button-warn-fg', hover: 'button-warn-bg-hover', pressed: 'button-warn-bg-pressed' },
+  ] as const
+  for (const id of ['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const) {
+    const theme = source.themes.find((candidate) => candidate.id === id)
+    if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
+    const lookup = (name: string) => {
+      const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
+      if (!token) throw new Error(`Missing ${name} in ${id}`)
+      return token.value
+    }
+    for (const { tone, fg, hover, pressed } of buttons) {
+      expect(lookup(pressed), `${id} button-${tone}-bg-pressed distinct from hover`).not.toBe(lookup(hover))
+      for (const panel of ['bg-0', 'bg-1', 'bg-2']) {
+        const bg = oklchToSrgb(lookup(panel))
+        const fgRgb = resolveColorOverBg(lookup(fg), bg, lookup)
+        const hoverBg = resolveColorOverBg(lookup(hover), bg, lookup)
+        const pressedBg = resolveColorOverBg(lookup(pressed), bg, lookup)
+        expect(pressedBg, `${id} button-${tone} pressed != hover on ${panel}`).not.toEqual(hoverBg)
+        expect(contrastRatio(fgRgb, pressedBg), `${id} button-${tone} pressed on ${panel}`).toBeGreaterThanOrEqual(minContrast)
       }
     }
   }

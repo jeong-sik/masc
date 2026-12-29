@@ -786,7 +786,6 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
     display: flex;
     max-height: var(--atlas-stage-height);
     overflow-y: auto;
-    overscroll-behavior-y: contain;
     scrollbar-gutter: stable;
   }
 }

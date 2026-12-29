@@ -185,7 +185,7 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
       `}
 
       ${confirmingRemove && html`
-        <div className="ap-inline-panel ap-inline-panel--err" data-testid="keeper-slack-bot-remove-confirm">
+        <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="keeper-slack-bot-remove-confirm">
           <span>제거하면 토큰 파일을 지우고 연결을 끊습니다. ${keeperName}는 Slack에서 더 답하지 않습니다.</span>
           <div className="ap-acct-actions">
             <button type="button" className="btn-primary ap-danger-solid" data-action="confirm-remove"

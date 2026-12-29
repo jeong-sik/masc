@@ -13,7 +13,7 @@
 
 import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
@@ -21,6 +21,7 @@ import { sessionEpoch } from '../../core/auth'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { copyToClipboard } from './copyable-code'
 import { sanitizeHtml } from '../../lib/dompurify'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 export type AlphaTabModule = typeof AlphaTabNs
 export type ScoreProfileChoice = 'score-tab' | 'tab' | 'score'
@@ -1224,7 +1225,16 @@ function ScoreSvgSurface({
       ref=${hostRef}
       className=${`rich-code-score${onClickZoom ? ' is-zoomable' : ''}`}
       data-testid="alphatex-score-svg"
+      role=${onClickZoom ? 'button' : undefined}
+      tabIndex=${onClickZoom ? 0 : undefined}
+      aria-label=${onClickZoom ? '악보 크게 보기' : undefined}
       onClick=${onClickZoom}
+      onKeyDown=${onClickZoom ? (e: ReactKeyboardEvent) => {
+        if (!isUnmodifiedKeyDown(e)) return
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        if (!e.repeat) onClickZoom()
+      } : undefined}
       title=${onClickZoom ? '클릭하여 악보 확대 보기' : undefined}
     />
   `

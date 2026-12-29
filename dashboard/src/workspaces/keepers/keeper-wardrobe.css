@@ -127,6 +127,10 @@
 @media (prefers-reduced-motion: reduce) {
   .kp-memory-painting::before, .kp-memory-painting::after { content: none; }
 }
+:root[data-reduce-motion="on"] .kp-memory-painting::before,
+:root[data-reduce-motion="on"] .kp-memory-painting::after {
+  content: none;
+}
 
 .kp-scene-download {
   color: var(--fg-1);

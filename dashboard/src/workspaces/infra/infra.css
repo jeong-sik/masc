@@ -597,6 +597,7 @@
   font-size: var(--fs-12);
   font-weight: 600;
   color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .hst-capacity-pct[data-tone="ok"] { color: var(--ok-fg); }

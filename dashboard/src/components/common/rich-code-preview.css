@@ -199,6 +199,11 @@
   cursor: zoom-in;
 }
 
+.rich-code-score.is-zoomable:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .rich-code-score .at {
   font: normal 36px/1 'MASC Bravura';
 }

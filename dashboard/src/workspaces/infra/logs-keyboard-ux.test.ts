@@ -341,4 +341,49 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     })
     expect(vlist.scrollTop).toBe(0)
   })
+
+  it('toggles long-message wrap and inspects on unmodified Enter/Space without firing on held repeat or Alt+Enter', async () => {
+    const longMsg = 'L'.repeat(100)
+    const entries = [{
+      seq: 1,
+      ts: new Date(1_700_000_000_000).toISOString(),
+      level: 'INFO',
+      source: 'structured',
+      module: 'mod_long',
+      keeper_name: 'sangsu',
+      message: longMsg,
+      details: { idx: 0 },
+    }]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (isLogsReadGqlUrl(String(input))) return jsonResponse(logsReadFromLegacy({ entries }))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onInspect = vi.fn()
+    render(
+      html`<${RoutedScreen} screen=${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+      { container },
+    )
+    await vi.waitFor(() => expect(container.querySelector('.v2-logs-row')).not.toBeNull())
+    await act(async () => {})
+
+    const row = container.querySelector<HTMLElement>('.v2-logs-row')!
+    expect(row.classList.contains('v2-logs-row--wrap')).toBe(false)
+
+    expect(fireEvent.keyDown(row, { key: 'Enter', altKey: true })).toBe(true)
+    expect(onInspect).not.toHaveBeenCalled()
+    expect(row.classList.contains('v2-logs-row--wrap')).toBe(false)
+
+    expect(fireEvent.keyDown(row, { key: ' ', repeat: true })).toBe(false)
+    expect(onInspect).not.toHaveBeenCalled()
+    expect(row.classList.contains('v2-logs-row--wrap')).toBe(false)
+
+    expect(fireEvent.keyDown(row, { key: 'Enter' })).toBe(false)
+    expect(onInspect).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.v2-logs-row')?.classList.contains('v2-logs-row--wrap')).toBe(true)
+
+    expect(fireEvent.keyDown(container.querySelector('.v2-logs-row')!, { key: ' ' })).toBe(false)
+    expect(onInspect).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('.v2-logs-row')?.classList.contains('v2-logs-row--wrap')).toBe(false)
+  })
 })

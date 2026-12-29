@@ -23,7 +23,6 @@
   padding: 0 var(--sp-3) var(--sp-3);
   max-height: 50dvh;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .pb-approval-row {
   display: grid;

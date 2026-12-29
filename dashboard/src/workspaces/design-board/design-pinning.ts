@@ -103,7 +103,7 @@ export const holding = (start: () => void, stop: () => void) => ({
   },
   onLostPointerCapture: stop,
   onKeyDown(event: KeyboardEvent) {
-    if (event.key !== ' ' && event.key !== 'Enter') return
+    if (!isUnmodifiedKeyDown(event) || (event.key !== ' ' && event.key !== 'Enter')) return
     event.preventDefault()
     if (!event.repeat) start()
   },

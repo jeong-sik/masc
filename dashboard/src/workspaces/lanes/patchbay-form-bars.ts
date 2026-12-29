@@ -73,6 +73,9 @@ function NewPatchBar(props: FormBarProps & {
         aria-label="패치 ID"
         value=${props.slug}
         placeholder="build-loop"
+        spellCheck=${false}
+        autoCapitalize="off"
+        autoComplete="off"
         onInput=${typed(props.onSlug)}
       />
       <button type="submit" className="pb-btn pb-btn--primary">만들기</button>

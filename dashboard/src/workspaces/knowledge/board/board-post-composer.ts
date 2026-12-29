@@ -203,6 +203,7 @@ export function BoardPostComposer(props: {
       <input
         type="text"
         className="kn-input"
+        aria-label="게시글 제목"
         required
         placeholder="제목"
         value=${title}
@@ -259,12 +260,13 @@ export function BoardPostComposer(props: {
       >
         <textarea
           className="kn-textarea"
+          aria-label="게시글 본문"
           required
           placeholder=${restricted ? 'Markdown 본문 (필수 · ⌘↵ 수신자 확인)' : 'Markdown 본문 (필수 · 이미지 붙여넣기/드롭 지원 · ⌘↵ 게시)'}
           value=${body}
           onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => change({ body: event.currentTarget.value })}
           onKeyDown=${(event: KeyboardEvent) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeComposing(event)) submit(event)
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeComposing(event) && !event.repeat) submit(event)
           }}
         />
       <//>

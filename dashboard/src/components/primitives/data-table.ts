@@ -371,11 +371,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                           props.onRowClick!(row.original)
                         } : undefined}
                         onKeyDown=${props.onRowClick ? (event: ReactKeyboardEvent) => {
-                          if (!isUnmodifiedKeyDown(event) || event.repeat) return
+                          if (!isUnmodifiedKeyDown(event)) return
                           if (event.key !== 'Enter' && event.key !== ' ') return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return
                           event.preventDefault()
-                          props.onRowClick!(row.original)
+                          if (!event.repeat) props.onRowClick!(row.original)
                         } : undefined}
                       >
                         ${row.getAllCells().map((cell) => {

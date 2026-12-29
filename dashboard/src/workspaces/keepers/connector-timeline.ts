@@ -488,6 +488,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       const item = items[cursorIndex]
       if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
+        if (event.repeat) return
         if (item.kind !== 'row') toggleGroup(item)
         else if (item.row.flow === 'in') toggleReceipt(item.row.id)
         else toggleRow(item.row.id)

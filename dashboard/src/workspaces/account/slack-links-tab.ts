@@ -145,7 +145,7 @@ export function SlackLinksTab(): ReactElement {
           `}
         </div>
         ${confirming === link.linkId && html`
-          <div className="ap-inline-panel ap-inline-panel--err" data-testid="slack-unlink-confirm">
+          <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="slack-unlink-confirm">
             <span>${words.unlinkWarning}</span>
             <div className="ap-acct-actions">
               <button

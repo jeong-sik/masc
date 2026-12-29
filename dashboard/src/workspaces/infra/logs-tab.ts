@@ -70,7 +70,7 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
-import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
@@ -756,28 +756,28 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
               const isExpanded = wrapLines || expandedRowIds.has(item.id)
               const moduleLabel = item.module || item.keeper || 'system'
               const isLongMsg = item.message.length > 80 || item.message.includes('\n')
+              const activateRow = () => {
+                if (isLongMsg) {
+                  setExpandedRowIds((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(item.id)) next.delete(item.id)
+                    else next.add(item.id)
+                    return next
+                  })
+                }
+                openInspector(item)
+              }
               return html`
                 <div
                   className=${`v2-logs-row v2-logs-line mono ${isExpanded ? 'v2-logs-row--wrap' : ''}`.trim()}
                   role="button"
                   tabIndex=${0}
-                  onClick=${() => {
-                    if (isLongMsg) {
-                      setExpandedRowIds((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(item.id)) next.delete(item.id)
-                        else next.add(item.id)
-                        return next
-                      })
-                    }
-                    openInspector(item)
-                  }}
+                  onClick=${activateRow}
                   onKeyDown=${(e: ReactKeyboardEvent) => {
-                    if (isImeComposing(e)) return
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      openInspector(item)
-                    }
+                    if (!isUnmodifiedKeyDown(e)) return
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    if (!e.repeat) activateRow()
                   }}
                   style=${{ background: isSel ? 'var(--bg-4)' : undefined }}
                 >

@@ -173,7 +173,7 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       ${keeperPicker?.(saving)}
       <ol className="kp-slack-bot-steps">
         <li>
-          <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>에서 <strong>Create New App → From a manifest</strong>를 고르고 템플릿을 붙여넣으세요.${' '}
+          <a href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer">api.slack.com/apps</a>에서 <strong>Create New App → From a manifest</strong>를 고르고 템플릿을 붙여넣으세요.${' '}
           <${SlackManifestCopy} key=${keeperName} disabled=${saving} />
         </li>
         <li>
@@ -187,13 +187,13 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       <div className="kp-secret-fields">
         <div className="ap-field">
           <label htmlFor=${`${idPrefix}-xapp`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
-          <input id=${`${idPrefix}-xapp`} type="password" autoComplete="off" className="ap-input mono"
+          <input id=${`${idPrefix}-xapp`} type="password" autoComplete="off" spellCheck=${false} autoCapitalize="off" className="ap-input mono"
             data-testid="keeper-slack-app-token" placeholder="xapp-1-..." value=${appToken} disabled=${saving}
             onChange=${(event: { currentTarget: HTMLInputElement }) => { setRefusal(null); setAppToken(event.currentTarget.value) }} />
         </div>
         <div className="ap-field">
           <label htmlFor=${`${idPrefix}-xoxb`}>봇 토큰 (<code>xoxb-...</code>)</label>
-          <input id=${`${idPrefix}-xoxb`} type="password" autoComplete="off" className="ap-input mono"
+          <input id=${`${idPrefix}-xoxb`} type="password" autoComplete="off" spellCheck=${false} autoCapitalize="off" className="ap-input mono"
             data-testid="keeper-slack-bot-token" placeholder="xoxb-..." value=${botToken} disabled=${saving}
             onChange=${(event: { currentTarget: HTMLInputElement }) => { setRefusal(null); setBotToken(event.currentTarget.value) }} />
         </div>

@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { atlasOverviewPaths, singleTerritoryOverview } from './memory-atlas-overview'
+import { fireEvent, render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { AtlasTerritory, atlasOverviewPaths, singleTerritoryOverview } from './memory-atlas-overview'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 
@@ -50,5 +52,48 @@ describe('Atlas relationship overview', () => {
     expect(expanded.relationCount).toBe(5)
     expect(expanded.edges.some(({ path }) => path.includes('Q'))).toBe(true)
     expect(singleTerritoryOverview([territory, { ...territory, id: 'neighbor' }], 320, 0.01)).toBeNull()
+  })
+
+  it('prevents page scroll on held Space repeat without re-entering a territory', () => {
+    const layout = layoutMemoryDependencies(buildWorldRelationGraphLayout({
+      claims: [{
+        claimId: 'first', claim: 'first', category: 'fact', supportingKeepers: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [],
+      }],
+      edges: [],
+    }))
+    const cluster = layout.clusters[0]!
+    const onEnter = vi.fn()
+    const { getByTestId, unmount } = render(html`
+      <svg>
+        <${AtlasTerritory}
+          cluster=${cluster}
+          shape=${undefined}
+          selected=${false}
+          overview=${true}
+          inTabOrder=${true}
+          zoom=${1}
+          onEnter=${onEnter}
+        />
+      </svg>
+    `)
+    try {
+      const territory = getByTestId('mg-cluster')
+
+      const repeatContinued = fireEvent.keyDown(territory, { key: ' ', repeat: true })
+      expect(repeatContinued).toBe(false)
+      expect(onEnter).not.toHaveBeenCalled()
+
+      const altContinued = fireEvent.keyDown(territory, { key: ' ', altKey: true })
+      expect(altContinued).toBe(true)
+      expect(onEnter).not.toHaveBeenCalled()
+
+      const spaceContinued = fireEvent.keyDown(territory, { key: ' ' })
+      expect(spaceContinued).toBe(false)
+      expect(onEnter).toHaveBeenCalledTimes(1)
+      expect(onEnter).toHaveBeenCalledWith(cluster)
+    } finally {
+      unmount()
+    }
   })
 })

@@ -846,7 +846,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     onKeyDown=${(e: ReactKeyboardEvent<SVGGElement>) => {
                       if (!isUnmodifiedKeyDown(e) || (e.key !== 'Enter' && e.key !== ' ')) return
                       e.preventDefault()
-                      props.onSelectCable(wire.cableId)
+                      if (!e.repeat) props.onSelectCable(wire.cableId)
                     }}
                   >
                     <title>${said}</title>

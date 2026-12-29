@@ -69,6 +69,7 @@
 }
 .pb-wiz-search-wrap:focus-within {
   border-color: var(--focus);
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 .pb-wiz-search {

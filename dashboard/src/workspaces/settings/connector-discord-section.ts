@@ -923,6 +923,8 @@ export function DiscordConnectorSection({
                   id="discord-bot-token-input"
                   type="password"
                   autoComplete="new-password"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   className="ap-input mono"
                   aria-label="Discord 봇 토큰"
                   data-testid="discord-bot-token-input"
@@ -972,10 +974,14 @@ export function DiscordConnectorSection({
             <div className="conn-row-actions" style=${{ flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
               <input
                 type="text"
+                inputMode="numeric"
                 className="ap-input mono"
                 style=${{ maxWidth: '240px' }}
                 aria-label="Discord Application Client ID"
                 data-testid="discord-invite-client-id"
+                autoComplete="off"
+                spellCheck=${false}
+                autoCapitalize="off"
                 placeholder="Application ID"
                 value=${inviteClientId}
                 onChange=${(ev: SyntheticEvent) =>
@@ -1396,10 +1402,14 @@ export function DiscordConnectorSection({
                     <input
                       id="discord-trigger-user-id"
                       type="text"
+                      inputMode="numeric"
                       className="ap-input mono"
                       aria-label="지정 Discord 사용자 ID"
                       data-testid="discord-trigger-user-id"
                       aria-invalid=${invalidUserId}
+                      autoComplete="off"
+                      spellCheck=${false}
+                      autoCapitalize="off"
                       placeholder="Discord 숫자 사용자 ID"
                       value=${triggerUserId}
                       disabled=${busy}

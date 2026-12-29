@@ -1953,6 +1953,7 @@ export function ArtifactDraftEditor({
               <input
                 type="text"
                 className="kn-input"
+                aria-label="인용할 원문"
                 placeholder="인용할 원문 (quote)"
                 value=${commentQuote}
                 data-testid="new-comment-quote"
@@ -1960,6 +1961,7 @@ export function ArtifactDraftEditor({
               />
               <textarea
                 className="kn-textarea"
+                aria-label="댓글 내용"
                 placeholder="댓글 내용 (@keeper 이름으로 호출 가능)"
                 value=${commentBody}
                 data-testid="new-comment-body"
@@ -1968,6 +1970,7 @@ export function ArtifactDraftEditor({
               <input
                 type="text"
                 className="kn-input"
+                aria-label="대체 텍스트 제안"
                 placeholder="선택: 대체 텍스트 제안 (proposal)"
                 value=${commentProposal}
                 data-testid="new-comment-proposal"
@@ -2063,6 +2066,7 @@ export function ArtifactDraftEditor({
                         <input
                           type="text"
                           className="kn-input"
+                          aria-label="답글 입력"
                           placeholder="답글 입력 (@keeper 가능)…"
                           data-testid=${`thread-reply-input-${thread.id}`}
                           value=${replyText}

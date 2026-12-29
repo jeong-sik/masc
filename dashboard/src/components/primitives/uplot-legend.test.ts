@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   LEGEND_NO_VALUE,
   displayColumns,
@@ -8,6 +8,7 @@ import {
   legendText,
   legendValueColumns,
   legendValueText,
+  makeLegendTogglesReachable,
   pointerOnAny,
   reserveLegendValueWidths,
 } from './uplot-legend'
@@ -112,5 +113,33 @@ describe('components/primitives uplot legend', () => {
     const widths = [...root.querySelectorAll<HTMLElement>('.u-value')].map((cell) => cell.style.minWidth)
     // No width is known for the third series: it keeps its own.
     expect(widths).toEqual(['18ch', '7ch', ''])
+  })
+
+  it('prevents page scroll on held Space repeat without toggling the series again', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <table class="u-legend"><tbody>
+        <tr class="u-series"><th><div class="u-label">시각</div></th><td class="u-value">없음</td></tr>
+        <tr class="u-series"><th><div class="u-label">A</div></th><td class="u-value">1</td></tr>
+      </tbody></table>`
+    const setSeries = vi.fn()
+    makeLegendTogglesReachable({ root, series: [{}, { show: true }], setSeries })
+
+    const label = root.querySelectorAll<HTMLElement>('.u-label')[1]!
+    const repeatSpace = new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true })
+    label.dispatchEvent(repeatSpace)
+    expect(repeatSpace.defaultPrevented).toBe(true)
+    expect(setSeries).not.toHaveBeenCalled()
+
+    const pressSpace = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    label.dispatchEvent(pressSpace)
+    expect(pressSpace.defaultPrevented).toBe(true)
+    expect(setSeries).toHaveBeenCalledTimes(1)
+    expect(setSeries).toHaveBeenLastCalledWith(1, { show: false })
+
+    const altSpace = new KeyboardEvent('keydown', { key: ' ', altKey: true, bubbles: true, cancelable: true })
+    label.dispatchEvent(altSpace)
+    expect(altSpace.defaultPrevented).toBe(false)
+    expect(setSeries).toHaveBeenCalledTimes(1)
   })
 })

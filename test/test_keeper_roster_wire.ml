@@ -1483,7 +1483,9 @@ let test_the_audit_keeps_the_host_from_a_member () =
       check bool "a bad selection never becomes a fleet audit" true
         (Tool_result.is_failed (call fx.worker_session args)))
     [ [ "name", `String " " ]; [ "names", `List [`String "alpha"; `Int 2] ];
-      [ "names", `List [] ]; [ "name", `String "alpha"; "after", after ] ];
+      [ "names", `List [] ]; [ "name", `String "alpha"; "after", after ];
+      [ "limit", `Int 0 ]; [ "limit", `Int (-1) ]; [ "after", after; "limit", `Int 0 ];
+      [ "name", `String "alpha"; "limit", `String "1" ] ];
   check (list string) "the Member gets the row of every Keeper" (row_names (rows whole))
     (row_names (rows cut));
   List.iter2
@@ -1499,6 +1501,27 @@ let test_the_audit_keeps_the_host_from_a_member () =
     (audit fx.worker_session |> rows
      |> List.filter (fun row -> member "runtime_meta" row <> `Null)
      |> row_names);
+  (* Exercise both public page boundaries through the same authenticated
+     dispatch as the small, filtered and unreadable-directory cases. *)
+  let extra = List.init (501 - List.length seeded_names)
+      (fun n -> Printf.sprintf "roster-%03d" n) in
+  List.iter (fun name -> seed_declaration ~base_path:config.base_path name) extra;
+  let explicitly_named = List.take 101 extra in
+  let requested = List.map (fun name -> `String name) (List.rev explicitly_named) in
+  let explicit = audit ~args:["names", `List requested] fx.worker_session in
+  check (list string) "explicit names exceed the default discovery size"
+    explicitly_named (names explicit);
+  check int "no uninspected explicit names" 0 (member "remaining_count" explicit |> to_int);
+  let page = audit ~args:["limit", `Int 501] fx.worker_session in
+  check int "discovery caps the first page" 500 (List.length (names page));
+  check int "exactly one name is left" 1 (member "remaining_count" page |> to_int);
+  let cursor = member "next_after" page in
+  check string "resume after the last audited Keeper" (List.nth (names page) 499) (to_string cursor);
+  let final_page = audit ~args:["after", cursor] fx.worker_session in
+  check (list string) "the two pages cover the entire fleet once"
+    (List.sort String.compare (seeded_names @ extra)) (names page @ names final_page);
+  check bool "no cursor after the last name" true
+    (member "next_after" final_page = `Null && (member "remaining_count" final_page |> to_int) = 0);
   let dir = Workspace.keepers_runtime_dir config in
   let saved = dir ^ ".saved" in
   Unix.rename dir saved;

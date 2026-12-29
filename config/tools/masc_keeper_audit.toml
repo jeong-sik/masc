@@ -23,9 +23,10 @@ Audit every distinct handle supplied in name or names, regardless of limit."""
 [[params]]
 name = "limit"
 type = "integer"
+minimum = 1
 default = 100
 description = """
-Maximum number of keepers to audit when name/names are omitted. Clamped to \
+Positive page size for discovery when name/names are omitted. Clamped to \
 500. remaining_count counts uninspected names after this page. Pass next_after \
 as after to continue, even if include_ok hides every inspected row."""
 

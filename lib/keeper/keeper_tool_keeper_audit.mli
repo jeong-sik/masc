@@ -1,6 +1,8 @@
 (** What [masc_keeper_audit] answers to [caller]. Every caller gets a row for
     each requested Keeper. Discovery alone is paginated. [next_after] advances
-    past the last inspected row, including rows hidden by [include_ok]. An
+    past the last inspected row, including rows hidden by [include_ok].
+    If supplied, [limit] must be a positive integer. Only discovery limits
+    the page size. A page with remaining names always has a cursor. An
     unreadable directory fails discovery. Each row reports whether the Keeper
     is registered, its phase, whether it runs, and which
     of its files is missing or does not read. The paths, the settings and a

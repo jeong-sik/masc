@@ -664,7 +664,7 @@ let test_a_scoped_event_is_about_its_scopes_keeper () =
           (Agent_core.Event_bus.with_caller_scope base_bus
              (Masc.Keeper_turn_scope.actor_scope keeper))
         = owner)
-   | Some (Masc.Sse.About.Workspace | Masc.Sse.About.Operators) | None ->
+   | Some (Masc.Sse.About.Workspace | Masc.Sse.About.State_readers | Masc.Sse.About.Operators) | None ->
      fail "kp-scope-owner is an engine name");
   check bool "a turn whose Keeper name is not an engine name is not sent" true
     (Option.is_none

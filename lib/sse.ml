@@ -104,8 +104,8 @@ type delivery_stream = {
   queue : delivery Eio.Stream.t;
   may_read : About.t -> bool;
       (** The session's reader function. Every session takes the deliveries
-          its target reaches, as before; this decides which of the [Keeper]
-          and [Operators] ones it reads. *)
+          its target reaches, as before; this decides which restricted
+          topics it reads. *)
 }
 
 type removal =
@@ -187,11 +187,11 @@ let observe_queue ?(publish = true) (stream : delivery_stream) =
   if publish && current then sync_transport_snapshot ()
 
 (* A [Workspace] topic needs no reader: the target already chose the sessions.
-   A [Keeper] or [Operators] topic asks the reader function, which the hub never
+   Every restricted topic asks the reader function, which the hub never
    calls for [Workspace] (RFC keeper-events-reach-their-readers D2). *)
 let about_readable ~may_read = function
   | About.Workspace -> true
-  | (About.Keeper _ | About.Operators) as about -> may_read about
+  | (About.State_readers | About.Keeper _ | About.Operators) as about -> may_read about
 
 let delivery_readable ~may_read (delivery : delivery) =
   match delivery.audience with
@@ -792,7 +792,7 @@ type external_subscriber = {
       Called before each broadcast delivery. *)
   may_read: About.t -> bool;
   (** The subscriber's reader function, asked before [callback] for a
-      [Keeper] or [Operators] event. *)
+      restricted event. *)
 }
 
 type external_subscriber_registry_state = {

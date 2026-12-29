@@ -77,7 +77,8 @@ val can_read_keeper_sandbox
     An event [about] one Keeper or the operator view passes by
     {!Server_keeper_event_readers.reads}, the rule the hub sessions use: a
     Keeper's events reach that Keeper's readers in [state], operator view
-    events an active [Admin] session. A [Workspace] event passes only when its
+    events an active [Admin] session. [State_readers] events require
+    [CanReadState]. A [Workspace] event passes only when its
     [type] is on the list of workspace events the stream shows; [lane_addons]
     visibility fields are enforced fail-closed;
     [internal_agent_runs_changed] reaches only an [Admin] session, the

@@ -375,6 +375,7 @@ let event_text (event : Sse.external_event) =
   let about =
     match event.ext_about with
     | Sse.About.Workspace -> "the workspace"
+    | Sse.About.State_readers -> "the readers of workspace state"
     | Sse.About.Keeper keeper -> Authz_types.Engine_name.to_string keeper
     | Sse.About.Operators -> "the operators"
   in

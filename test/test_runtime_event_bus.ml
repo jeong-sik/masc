@@ -421,6 +421,7 @@ let test_bridge_retries_then_drains_queued_events () =
                     when List.assoc_opt "type" fields = Some (`String "agent_core:relay_dropped") ->
                       Some (match about with
                         | Masc.Sse.About.Operators -> "operators"
+                        | Masc.Sse.About.State_readers -> "state readers"
                         | Masc.Sse.About.Workspace -> "workspace"
                         | Masc.Sse.About.Keeper _ -> "keeper")
                   | _ -> None) in

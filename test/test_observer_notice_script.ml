@@ -44,7 +44,7 @@ let sorted = List.sort String.compare
 let event_reaches_reader (event : Sse.external_event) =
   match event.ext_about with
   | Sse.About.Keeper keeper -> reads_keeper (Authz_types.Engine_name.to_string keeper)
-  | (Sse.About.Workspace | Sse.About.Operators) as about ->
+  | (Sse.About.Workspace | Sse.About.State_readers | Sse.About.Operators) as about ->
       Server_account_dashboard_bridge.observer_event_visible_to ~state:Authz_state.empty
         (Masc_test_deps.operator_caller ()) ~about event.ext_payload
 

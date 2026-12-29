@@ -1,8 +1,9 @@
 // Navigate from the actual reader. The two job reads and notices use the
 // gallery's local server. There is no model call or workspace mutation.
 import assert from 'node:assert/strict'
-import { MEMORY_JOB_PATH, modelJobPath, ROUTE } from '../src/routes/paths.ts'
+import { MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, modelJobPath, ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 
 export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
@@ -123,4 +124,49 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(reads, ['current', 'writers', 'writers'])
   await capture(page, size + '-memory-jobs-member')
   console.info(size, 'Memory jobs', { requests, reads, writes, focusRetained: true, memberControls: false })
+
+  // The Curator remains on the detailed view when the map is unavailable.
+  // A change of period must replace the one accessible chronology there.
+  const dock = '서쪽 부두 수리를 시작했습니다.'
+  const change = '공사를 마치고 부두를 다시 열었습니다.'
+  const ago = days => new Date(Date.parse(ended) - days * 86_400_000).toISOString()
+  const log = fakeWorldLog([
+    claimChange({ at: ago(12), seq: 1, claimId: 'pier', kind: 'ADDED', claim: dock }),
+    claimChange({ at: started, seq: 2, claimId: 'pier', revision: 2, claim: change, previousClaim: dock }),
+  ], ended)
+  const periods = []
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const req = route.request()
+    const init = { body: req.postData() }
+    const query = parseGraphqlRequest(req.url(), init)
+    if (query?.op === 'WorldMemoryDiffReadsQuery') {
+      periods.push(query.vars.window)
+      if (query.vars.window !== 'WINDOW_7D') {
+        return route.fulfill({ json: await log.answer(req.url(), init).json() })
+      }
+    } else if (query?.op !== 'MemoryTabWorldMemoryQuery') return route.fallback()
+    return route.fulfill({ status: 503, json: { error: 'store unavailable' } })
+  })
+  await page.goto(origin + '/dashboard/?win=24h#' + MEMORY_RELATIONS_PATH)
+  const period = page.getByRole('radiogroup', { name: '바뀐 기억 기간' })
+  const timeline = page.getByRole('region', { name: '공유 기억 연대기', exact: true })
+  const entry = name => timeline.getByRole('heading', { level: 6, name, exact: true })
+  await entry(change).waitFor()
+  assert.equal(await timeline.count(), 1)
+  assert.equal(await entry(dock).count(), 0)
+  await period.getByRole('radio', { name: '7일', exact: true }).click()
+  const failed = timeline.getByRole('status').filter({ hasText: '변경 기록을 불러오지 못했습니다' })
+  await failed.waitFor()
+  assert.equal(await timeline.count(), 1)
+  assert.equal(await entry(change).count(), 0)
+  await capture(page, size + '-memory-period-failed')
+  await period.getByRole('radio', { name: '30일', exact: true }).click()
+  await entry(dock).waitFor()
+  assert.equal(await timeline.count(), 1)
+  assert(await entry(change).isVisible())
+  assert.equal(await failed.count(), 0)
+  assert.deepEqual(log.faults, [])
+  assert.deepEqual(writes, [])
+  await capture(page, size + '-memory-period-recovered')
+  console.info(size, 'One chronology across failure and recovery', { periods, writes })
 }

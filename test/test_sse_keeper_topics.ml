@@ -17,16 +17,16 @@ let never_asked_about_workspace () =
 
 let admits_keeper keeper = function
   | Sse.About.Keeper name -> Authz_types.Engine_name.equal name keeper
-  | Sse.About.Operators -> false
+  | Sse.About.State_readers | Sse.About.Operators -> false
   | Sse.About.Workspace -> never_asked_about_workspace ()
 
 let admits_operators = function
   | Sse.About.Operators -> true
-  | Sse.About.Keeper _ -> false
+  | Sse.About.State_readers | Sse.About.Keeper _ -> false
   | Sse.About.Workspace -> never_asked_about_workspace ()
 
 let refuses_every_topic = function
-  | Sse.About.Keeper _ | Sse.About.Operators -> false
+  | Sse.About.State_readers | Sse.About.Keeper _ | Sse.About.Operators -> false
   | Sse.About.Workspace -> never_asked_about_workspace ()
 
 (* A reader that counts how often the hub asks it. *)

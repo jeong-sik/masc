@@ -27,6 +27,7 @@ class Backend(Protocol):
     identity: str
 
     def start_guest(self, name: str, profile: Profile, /) -> dict: ...
+    def flush_work_disk(self, name: str, guest: dict, /) -> None: ...
     def release_guest(self, name: str, guest: dict | None, /) -> None: ...
 
 
@@ -125,6 +126,12 @@ class Workspaces:
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend):
+        if entry.guest is not None:
+            try:
+                backend.flush_work_disk(name, entry.guest)
+            except (GuestTransportError, OSError, ValueError):
+                logging.warning("Workspace %s work disk flush unconfirmed before release", name,
+                                exc_info=True)
         while True:
             try:
                 backend.release_guest(name, entry.guest)

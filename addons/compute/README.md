@@ -107,7 +107,10 @@ equal the Keeper's directory name below `/masc-work`. The profile supplies the
 image, CPU and RAM at boot. Choose the disk size once, allowing enough free
 space for the MASC SSH preflight. Changing a disk size does not resize an
 existing disk. Use the synchronous work mount from the
-[Firecracker guest init](../../scripts/firecracker/masc-init).
+[Firecracker guest init](../../scripts/firecracker/masc-init). The workspace
+image must provide GNU `sync` at `/usr/bin/sync`. Before stopping a leased
+guest, the worker waits for `sync -f` on the work filesystem. If the flush
+cannot be confirmed, the worker logs a warning and continues cleanup.
 
 ```toml
 [workspaces.builder]

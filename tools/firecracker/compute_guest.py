@@ -339,6 +339,15 @@ class Firecracker:
         if not preserve_work:
             delete_volume(self.store, Volume(self.workspace, name))
 
+    def flush_work_disk(self, name: str, guest: dict) -> None:
+        # GNU sync -f uses syncfs on the filesystem containing the workspace.
+        run = run_on_guest(
+            guest["vsock"], self.identity, "/masc-work/" + name,
+            ["/usr/bin/sync", "-f", "."], cancellation=Cancellation(), timeout=15,
+        )
+        if not run.ok:
+            raise GuestTransportError("workspace filesystem sync did not complete successfully")
+
     def release_guest(self, name: str, guest: dict | None):
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)
         if rows:

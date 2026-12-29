@@ -656,6 +656,15 @@ class WorkspaceFixture(Fixture):
         self.generations = []
         self.starting = Event()
         self.can_start = Event()
+        self.flush_started = Event()
+        self.flush_gate = Event()
+        self.flush_gate.set()
+        self.flush_error = False
+
+    def flush_work_disk(self, name, guest):
+        self.flush_started.set()
+        if not self.flush_gate.wait(timeout=8) or self.flush_error:
+            raise GuestTransportError("workspace fixture flush failed")
 
     def start_guest(self, name, profile):
         self.starting.set()
@@ -726,12 +735,18 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(self.request("gamma").recv(1), b"")
         gate = self.backend.release_gates["alpha"] = Event()
         self.addCleanup(gate.set)
+        self.backend.flush_gate.clear()
+        self.addCleanup(self.backend.flush_gate.set)
         job = self.jobs.submit("alpha", {"request_id": "compare", "profile": "small", "argv": ["run"]})
         a.close()
         until(lambda: self.jobs.workspaces.allocations["alpha"].users == 1)
         self.assertEqual(self.jobs.status("alpha", job["job_id"])["phase"], "queued")
         self.assertFalse(self.backend.attempts)
         b.close()
+        self.assertTrue(self.backend.flush_started.wait(3))
+        self.assertNotIn("alpha", self.backend.attempts)
+        self.assertEqual(self.capacity(), (0, 0))
+        self.backend.flush_gate.set()
         until(lambda: "alpha" in self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
         self.assertFalse(self.backend.entered)
@@ -760,6 +775,21 @@ class WorkspaceTest(unittest.TestCase):
         self.borrow(later)
         self.assertEqual(self.backend.released, {"beta": True})
         self.assertEqual(self.capacity(), (0, 0))
+
+    def test_failed_flush_is_logged_and_returns_workspace_capacity(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        self.borrow(self.request("beta"))
+        self.backend.flush_error = True
+        with self.assertLogs(level="WARNING") as warnings:
+            first.close()
+            until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+            self.borrow(self.request("gamma"))
+        self.assertTrue(self.backend.released["alpha"])
+        self.assertNotIn("alpha", self.jobs.workspaces.allocations)
+        self.assertTrue(any("work disk flush unconfirmed" in line for line in warnings.output))
 
     def test_an_unconfirmed_workspace_release_holds_capacity_and_prevents_a_second_boot(self):
         self.guest()

@@ -52,6 +52,10 @@ def check_audio(
     position = float(source["video"][picture]["pts_time"]) + delta - float(audio[0]["pts_time"])
     index = round(position * 48000 / 1024)
     count = len(observed["audio"])
+    # A 4 s receiver stops by timestamp, so dropping audio at its head
+    # also shortens the expected count. Never accept a lost first block.
+    first_sample = round(float(observed["audio"][0]["pts_time"]) * 48000)
+    assert 0 <= first_sample < 1024 and (picture > 0 or index == 0), ("first AAC sample", first_sample, index, count)
     assert index >= 0 and index + count <= len(audio), (index, count, len(audio))
     expected = [p["data_hash"] for p in audio[index:index + count]]
     assert [p["data_hash"] for p in observed["audio"]] == expected, ("AAC payload", index, count)
@@ -74,32 +78,52 @@ def check_audio(
     return index, len(pcm)
 
 
+def inspect_link(
+    path: Path, master: Path, source: dict[str, list[dict]], reference: tuple[list[str], list[str]],
+    fps: int, receipt: dict,
+) -> None:
+    receipt["bytes"] = path.stat().st_size
+    observed = packets(path)
+    for kind in ("video", "audio"):
+        times = [float(p["pts_time"]) for p in observed[kind]]
+        receipt[kind] = {"received": len(times)}
+        assert len(times) >= 2, (kind, len(times))
+        gaps = [b - a for a, b in pairwise(times)]
+        receipt[kind].update(
+            first_pts_s=times[0], last_pts_s=times[-1],
+            min_gap_ms=round(min(gaps) * 1000, 3), max_gap_ms=round(max(gaps) * 1000, 3),
+        )
+    received = fingerprints(path)
+    video = SequenceMatcher(None, reference[0], received[0], autojunk=False).find_longest_match()
+    receipt["video"].update(
+        contiguous_matches=video.size, first_match_s=round(video.a / fps, 3),
+        matched_s=round(video.size / fps, 3), source_frames=len(reference[0]),
+    )
+    assert video.size == len(received[0]) == len(observed["video"]), video
+    audio, blocks = check_audio(master, source, observed, video.a, reference[1], received[1])
+    receipt["source_aac_index"] = audio
+    receipt["audio"].update(
+        contiguous_matches=blocks, first_match_s=round(audio * 1024 / 48000, 3),
+        matched_s=round(blocks * 1024 / 48000, 3),
+    )
+
+
 def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
     master = folder / "recording" / "tv.mp4"
     reference = fingerprints(master)
     source = packets(master)
+    failures = {}
     for receipt in receipts:
-        path = folder / (receipt["name"] + ".mp4")
-        received = fingerprints(path)
-        receipt["bytes"] = path.stat().st_size
-        observed = packets(path)
-        video = SequenceMatcher(None, reference[0], received[0], autojunk=False).find_longest_match()
-        assert video.size == len(received[0]) > 0, (receipt["name"], video)
-        audio, blocks = check_audio(master, source, observed, video.a, reference[1], received[1])
-        receipt["source_aac_index"] = audio
-        for i, (kind, rate) in enumerate((("video", fps), ("audio", 48000 / 1024))):
-            matched = video.size if kind == "video" else blocks
-            first = video.a if kind == "video" else audio
-            times = [float(p["pts_time"]) for p in observed[kind]]
-            gaps = [b - a for a, b in pairwise(times)]
-            receipt[kind] = {
-                "first_pts_s": times[0], "last_pts_s": times[-1],
-                "min_gap_ms": round(min(gaps) * 1000, 3), "max_gap_ms": round(max(gaps) * 1000, 3),
-                "received": len(received[i]), "contiguous_matches": matched,
-                "first_match_s": round(first / rate, 3), "matched_s": round(matched / rate, 3),
-            }
+        name = receipt["name"]
+        try:
+            inspect_link(folder / (name + ".mp4"), master, source, reference, fps, receipt)
+        except (AssertionError, IndexError, KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            # Keep each receiver's observed clocks and counts on disk even
+            # if another path is broken or the reference ends too early.
+            failures[name] = receipt["failure"] = f"{type(exc).__name__}: {exc}"
     (folder / "links.json").write_text(json.dumps(receipts, indent=2) + "\n")
     print(receipts, flush=True)
+    assert not failures, failures
     for receipt in receipts:
         interrupted = receipt["name"] in INTERRUPTED
         assert receipt["receiver_exit"] == 0 and (receipt["sender_exit"] != 0) == interrupted, receipt

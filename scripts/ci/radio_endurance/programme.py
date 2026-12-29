@@ -1,0 +1,150 @@
+"""Original, two-voice station-to-HLS rehearsal. Build no video outside the sending console."""
+import asyncio,hashlib,json,math,os,subprocess,sys,time
+from pathlib import Path
+import aiohttp
+import numpy as np
+root=Path.cwd()
+sys.path[:0]=[str(root/p) for p in ("addons/radio","addons/tests","addons")]
+from test_radio_web import MultiChannelWebReceiverTests
+from models import SegmentKind,SegmentStatus
+out=Path(sys.argv[1])
+model=out.parent/"model"
+program=[
+ ("F2","유진","start","비가 그친 뒤","여기는 마스크 라디오입니다. 오늘 밤, 비가 그친 거리를 잠깐 같이 걸어 볼까요? 골목 끝에서 막차가 출발합니다."),
+ ("M2","지호","rain","막차의 뒷모습","빨간 불빛 두 개가 점점 멀어지네요. 이상하죠. 버스가 떠나고 나서야, 처마 끝에 남은 빗방울 소리가 들려요."),
+ ("F2","유진","booth","창문 너머의 불빛","저는 저기, 불이 켜진 빵집이 먼저 보여요. 우리에겐 하루의 끝인데, 저 안에서는 벌써 내일 아침을 굽고 있네요."),
+ ("M2","지호","tide","가장 이른 아침","그러고 보니 첫차를 타는 사람보다, 첫차를 기다리는 빵이 먼저 깨어 있군요. 내일은 조금 일찍 나와 봐야겠어요."),
+ ("F2","유진","booth","오늘의 마지막 인사","오늘도 수고 많으셨습니다. 지금까지 마스크 라디오, 보이는 라디오 시험 방송이었습니다. 편안한 밤 보내세요."),
+]
+def media(*args,content=None):
+    return subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-threads","1","-filter_threads","1",*args],input=content)
+def decode(path,ch=1):
+    return np.frombuffer(media("-i",str(path),"-map","0:a:0","-ac",str(ch),"-ar","48000","-f","s16le","pipe:1"),dtype="<i2")
+def render(audio):
+    lines=[];start=0
+    for i,(style,name,scene,title,words) in enumerate(program):
+        then=time.monotonic()
+        file=audio/f"evening_{i:02d}.mp3"
+        cli=[sys.executable,"-B","addons/radio/say_live.py","--model",str(model),"--style",style,"--threads","2","--lang","ko"]
+        scan=json.loads(subprocess.check_output(cli+["--check"],input=words.encode(),timeout=60))
+        assert not scan["refused"],scan
+        wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
+        delay=900 if i==0 else 125
+        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur=0.10"
+        media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
+        raw=decode(file)
+        duration=len(raw)/48000
+        assert duration>4 and np.max(np.abs(raw))>1024
+        line=dict(index=i,style=style,speaker=name,title=title,scene=scene,text=words,start=start,seconds=duration,
+            file=file.name,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),synthesis_seconds=round(time.monotonic()-then,3))
+        line["slot"]=math.ceil(duration*30)/30
+        start+=line["slot"]
+        print(line,flush=True)
+        lines.append(line)
+    (out/"script.json").write_text(json.dumps(lines,ensure_ascii=False,indent=2))
+    return lines,math.ceil(start+.35)
+def compare(lines,audio,preset):
+    folder=out/"recording"
+    recorded=decode(folder/"tv.mp4",2)
+    signal=decode(folder/"radio.m4a",2)
+    assert len(recorded)==len(signal) and np.array_equal(recorded,signal)
+    clip=recorded.reshape(-1,2).astype(np.float32).mean(axis=1).astype(np.float64)
+    observations=[]
+    for line in lines:
+        master=decode(audio/line["file"]).astype(np.float64)
+        # Match the whole spoken turn, not just a marker. Limit search to
+        # two seconds near its playout time. FFT gives the dot products.
+        expected=int(line["start"]*48000)
+        start=max(0,expected-96000)
+        part=clip[start:expected+len(master)+96000]
+        size=1<<(len(master)+len(part)-1).bit_length()
+        dots=np.fft.irfft(np.fft.rfft(part,n=size)*np.conj(np.fft.rfft(master,n=size)),n=size)
+        overlap=min(len(master),len(part))
+        lag=int(np.argmax(dots[:len(part)-int(overlap*.88)]))
+        heard=part[lag:lag+len(master)]
+        ref=master[:len(heard)]
+        score=float(np.dot(heard,ref)/np.sqrt(np.dot(heard,heard)*np.dot(ref,ref)))
+        observations.append(dict(title=line["title"],at=round((start+lag)/48000,4),correlation=round(score,6),
+            fraction=round(len(heard)/len(master),6)))
+    result=dict(matching_pcm=len(recorded),voice_waveforms=observations)
+    print(result,flush=True)
+    (out/"received.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
+    assert all(row["correlation"]>.92 and row["fraction"]>.96 for row in observations)
+    report=json.loads((folder/"measurement.json").read_text())
+    assert not report["tv"]["intervals_s"]["black"] and not report["tv"]["intervals_s"]["freeze"]
+    for i,x in enumerate(observations):
+        media("-ss",str(x["at"]+2),"-i",str(folder/"tv.mp4"),"-frames:v","1","-threads","1","-vf","scale=960:540",str(out/f"received-{i}.png"))
+async def exercise():
+    t=MultiChannelWebReceiverTests()
+    await t.asyncSetUp()
+    console=recorder=None
+    try:
+        audio=t.store.audio_dir
+        turns,length=await asyncio.to_thread(render,audio)
+        private=t.data_dir/"studio-output.toml"
+        pins=[line["sha256"] for line in turns]
+        private.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+json.dumps(pins)+"\n")
+        private.chmod(0o600)
+        cfg=t.data_dir/"station.toml"
+        text=cfg.read_text()
+        for src,dest in (("Receiver Test FM","MASC Radio"),("Multi-channel receiver tests","보이는 라디오 · 기술 시험 방송"),
+                         ("Main Stream","밤의 주파수"),("Main All Day","새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
+            text=text.replace(src,dest)
+        cfg.write_text(text)
+        t.config.reload_strict()
+        t.air.clock=lambda:t.now+time.monotonic()-base
+        base=time.monotonic()
+        console=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),t.origin,out,
+            stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
+        async def expect(reply):
+            actual=(await asyncio.wait_for(console.stdout.readline(),30)).decode().strip()
+            assert actual==reply,(actual,reply)
+        async def send(name):
+            console.stdin.write((name+"\n").encode())
+            await console.stdin.drain()
+        await expect("ready")
+        data=[]
+        async with aiohttp.ClientSession() as client:
+            async def sample():
+                async with client.get(t.origin+"/studio/status?ch=main") as r:
+                    info=await r.json()
+                    snapshot=info["transmission"]
+                    snapshot["output"].pop("playlists",None)
+                    data.append(dict(at=t.air.clock()-t.now,programme=info["programme"],delivery=snapshot))
+                    (out/"snapshots.json").write_text(json.dumps(data,ensure_ascii=False,indent=2))
+                    return snapshot
+            base=time.monotonic()
+            for line in turns:
+                due=base+line["start"]
+                await asyncio.sleep(max(0,due-time.monotonic()))
+                when=t.air.clock()
+                current=t.store.current_segment("main")
+                if current:
+                    t.store.finish_segment(current["id"],status=SegmentStatus.FINISHED,now=when)
+                segment=t.store.enqueue_segment(channel="main",kind=SegmentKind.VOICE,speaker="host-a" if line["style"]=="F2" else "host-b",
+                    speaker_name=line["speaker"],title=line["title"],text=line["text"],duration=line["slot"]+(6 if line==turns[-1] else 0),
+                    audio_file=line["file"],now=when)
+                assert t.store.start_segment(segment["id"],when)
+                t.air.notify_change("main","playback")
+                await send(line["scene"])
+                await expect(line["scene"])
+                if not recorder:
+                    recorder=await asyncio.create_subprocess_exec(sys.executable,"-B","scripts/radio-aircheck.py","--port",str(t.port),
+                        "--channel","main","--seconds",str(length),"--out",out/"recording")
+                await asyncio.sleep(.45)
+                s=await sample()
+                assert s["output"]["state"]=="live" and s["output"]["sound"]=="air",s
+            assert await asyncio.wait_for(recorder.wait(),110)==0
+            s=await sample()
+            await send("finish")
+            assert await asyncio.wait_for(console.wait(),14)==0
+            assert s["output"]["slate_frames"]==0,s
+        await asyncio.to_thread(compare,turns,audio,length)
+    finally:
+        for proc in [recorder,console]:
+            if proc is not None and proc.returncode is None:
+                proc.terminate()
+                try:await asyncio.wait_for(proc.wait(),4)
+                except TimeoutError:proc.kill();await proc.wait()
+        await t.asyncTearDown()
+asyncio.run(exercise())

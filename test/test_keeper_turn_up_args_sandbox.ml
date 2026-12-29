@@ -2,6 +2,57 @@ open Alcotest
 open Masc
 open Test_keeper_turn_up_args_fixture
 
+let test_new_workspace_only () =
+  with_test_context @@ fun ctx ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  let dir = Filename.concat ctx.config.base_path ".masc/config" in
+  Fs_compat.mkdir_p (Filename.concat dir "keepers");
+  let write file text =
+    Out_channel.with_open_bin (Filename.concat dir file) (fun out -> output_string out text)
+  in
+  write "runtime.toml" {|
+[exec.ssh.endpoints.pool]
+host = "127.0.0.1"
+user = "worker"
+remote_root = "/masc-work"
+workspace_pool = "firecracker"
+default_for_new_keepers = true
+[exec.ssh.endpoints.lab]
+host = "lab.example"
+user = "lab"
+remote_root = "/srv/lab"
+|};
+  let parse ~create_only name fields =
+    Keeper_turn_up_args.parse ~create_only ctx
+      (`Assoc (("name", `String name) :: ("instructions", `String "Work locally.") :: fields))
+  in
+  let patch = function
+    | Ok (p : Keeper_turn_up_args.parsed_args) -> p.patch
+    | Error result -> fail (Keeper_types_profile.tool_result_body result)
+  in
+  let fresh = patch (parse ~create_only:true "fresh" []) in
+  check bool "installed pool is persisted" true
+    (fresh.sandbox_profile = Some Remote_ssh
+     && fresh.remote_endpoint = Store "pool" && fresh.network_mode = Some Network_inherit);
+  check bool "upsert still requires a profile" true
+    (Result.is_error (parse ~create_only:false "other" []));
+  let explicit = patch (parse ~create_only:true "explicit"
+    [ "sandbox_profile", `String "remote_ssh"; "remote_endpoint", `String "lab" ]) in
+  check bool "explicit selection wins" true (explicit.remote_endpoint = Store "lab");
+  check bool "partial options cannot borrow the default" true
+    (Result.is_error (parse ~create_only:true "partial" [ "network_mode", `String "none" ]));
+  write "keepers/existing.toml" {|
+[keeper]
+sandbox_profile = "remote_ssh"
+remote_endpoint = "lab"
+network_mode = "inherit"
+instructions = "Existing role."
+|};
+  let old = patch (parse ~create_only:true "existing" []) in
+  check bool "no replacement ahead of existing-name admission" true
+    (old.remote_endpoint = Keep && old.sandbox_profile = None)
+;;
+
 let test_remote_endpoint_validation () =
   with_test_context @@ fun ctx ->
   let preflight_key = "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" in
@@ -1242,6 +1293,7 @@ let suites =
             "remote endpoint required and registry-resolved"
             `Quick
             test_remote_endpoint_validation
+      ; test_case "only fresh create-only requests use the installed pool" `Quick test_new_workspace_only
       ; test_case
             "a docker keeper naming no image is refused"
             `Quick

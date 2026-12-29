@@ -151,7 +151,7 @@ let with_workspace ?(private_home = false) ?on_dial ~response_kind f =
       ; known_hosts_file = default_known_hosts_file ~name:"fixture"
       ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
       ; max_concurrent_sessions = 1; env_allowlist = []
-      ; tenant = None
+      ; channel = Exec_ssh_endpoint.Shell; tenant = None
       ; private_home
       ; allowed_paths = [] });
   Ssh_stand_in.save_registered_keys ~base_path;

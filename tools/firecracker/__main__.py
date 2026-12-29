@@ -61,6 +61,9 @@ def arguments(argv: Sequence[str]) -> Options:
                                     help="serve a Keeper's OpenSSH shim channel on its work disk")
     workspace.add_argument("compute_path", type=Path)
     workspace.add_argument("name")
+    pool = commands.add_parser("workspace-pool-request", allow_abbrev=False,
+                               help="accept server-bound Keeper channels on a dedicated workspace pool")
+    pool.add_argument("compute_path", type=Path)
     orphans = commands.add_parser("orphans", allow_abbrev=False)
     orphans.add_argument("--workspace", type=workspace_hash, required=True)
     boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
@@ -83,6 +86,10 @@ def arguments(argv: Sequence[str]) -> Options:
 
 
 def dispatch(args: Options) -> int:
+    if args.action == "workspace-pool-request":
+        from workspace_ssh import forward_pool
+
+        return forward_pool(args.compute_path)
     if args.action == "workspace-request":
         from workspace_ssh import forward
 

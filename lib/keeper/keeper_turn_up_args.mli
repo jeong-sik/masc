@@ -53,6 +53,7 @@ val parse_max_context_override :
     runtime's, from {!Keeper_meta_contract.microvm_backend_of_profile_defaults}. *)
 val parse :
   ?docker_preflight:(image:string -> timeout_sec:float -> unit -> Keeper_sandbox_runtime.docker_preflight option) ->
+  ?create_only:bool ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   _ context ->
   Yojson.Safe.t ->

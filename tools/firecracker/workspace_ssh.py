@@ -37,26 +37,37 @@ class Command(Enum):
     RUN = "echo ready && exec masc-exec-shim"
 
 
+def workspace_name(name: str) -> str:
+    if not isinstance(name, str) or not name.isascii() or len(name) > 128:
+        raise Refusal("invalid workspace name")
+    return keeper_segment(name)
+
+
+def specification(value: object, profiles: Mapping[str, Profile]) -> Workspace:
+    entry = fields(value, {"profile", "work_size", "idle_sec"})
+    profile = text(entry, "profile")
+    if profile not in profiles:
+        raise Refusal("unknown workspace profile")
+    size = text(entry, "work_size")
+    volume_bytes(size)
+    idle = positive(entry, "idle_sec")
+    if idle > TIMEOUT_MAX:
+        raise Refusal("workspace idle interval exceeds the host clock range")
+    return Workspace(profile, size, idle)
+
+
 def declarations(raw: object, profiles: Mapping[str, Profile]) -> dict[str, Workspace]:
     if not isinstance(raw, dict):
         raise Refusal("expected a table of workspaces")
-    specs = {}
-    for name, value in raw.items():
-        if not isinstance(name, str) or not name.isascii() or len(name) > 128:
-            raise Refusal("invalid workspace name")
-        # Names are also the immutable per-Keeper directory on the work disk.
-        keeper_segment(name)
-        entry = fields(value, {"profile", "work_size", "idle_sec"})
-        profile = text(entry, "profile")
-        if profile not in profiles:
-            raise Refusal("unknown workspace profile")
-        size = text(entry, "work_size")
-        volume_bytes(size)
-        idle = positive(entry, "idle_sec")
-        if idle > TIMEOUT_MAX:
-            raise Refusal("workspace idle interval exceeds the host clock range")
-        specs[name] = Workspace(profile, size, idle)
-    return specs
+    return {workspace_name(name): specification(value, profiles) for name, value in raw.items()}
+
+
+def policy(cfg: Mapping, profiles: Mapping[str, Profile]) -> dict[str, Workspace] | Workspace:
+    if "workspace_pool" not in cfg:
+        return declarations(cfg.get("workspaces", {}), profiles)
+    if "workspaces" in cfg:
+        raise Refusal("choose a dedicated workspace pool or individual workspace keys")
+    return specification(cfg["workspace_pool"], profiles)
 
 
 def prior_guests(backend: Firecracker) -> list[PriorGuest]:
@@ -84,7 +95,7 @@ def prior_guests(backend: Firecracker) -> list[PriorGuest]:
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace]):
+    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace] | Workspace):
         self.jobs = jobs
         self.backend = backend
         self.specs = specs
@@ -129,8 +140,8 @@ class Request(socketserver.StreamRequestHandler):
             line = self.rfile.readline(130)
             if not line.endswith(b"\n"):
                 raise Refusal("missing workspace name")
-            owner = line[:-1].decode("ascii")
-            spec = server.specs.get(owner)
+            owner = workspace_name(line[:-1].decode("ascii"))
+            spec = server.specs if isinstance(server.specs, Workspace) else server.specs.get(owner)
             if spec is None:
                 raise Refusal("workspace is not configured")
 
@@ -195,11 +206,24 @@ def forward(state: Path, keeper: str) -> int:
         command = Command(os.environ.get("SSH_ORIGINAL_COMMAND"))
     except ValueError as error:
         raise Refusal("this key only accepts the MASC workspace shim protocol") from error
+    return connect(state, "workspace.sock", workspace_name(keeper), command)
+
+
+def forward_pool(state: Path) -> int:
+    # Only the MASC server holds this key. The original command is data,
+    # never shell input. A fixed-owner key cannot select this socket.
+    match os.environ.get("SSH_ORIGINAL_COMMAND", "").split(" "):
+        case ["masc-workspace", owner, action] if action in ("open", "probe", "run"):
+            return connect(state, "pool.sock", workspace_name(owner), Command[action.upper()])
+        case _:
+            raise Refusal("expected one MASC workspace pool channel")
+
+
+def connect(state: Path, channel: str, keeper: str, command: Command) -> int:
     if not state.is_absolute():
         raise Refusal("workspace state needs an absolute path")
-    keeper_segment(keeper)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
-        supervisor.connect(str(directory(state) / "workspace.sock"))
+        supervisor.connect(str(directory(state) / channel))
         supervisor.sendall(keeper.encode("ascii") + b"\n")
         result, fds, _, _ = socket.recv_fds(supervisor, 1, 1)
         if result != b"+" or len(fds) != 1:

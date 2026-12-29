@@ -78,6 +78,23 @@ let field label key json =
    docker and microvm, and a keeper whose work is web search is created unable
    to do it. Refused before a socket opens, so no declaration exists to
    inspect. *)
+let test_implicit_workspace_request () =
+  let flags = { minimal_flags with sandbox_profile = None; sandbox_image = None; network_mode = None } in
+  let declaration = declaration_exn "new Keeper on installed pool" flags in
+  let create_only = C.workspace_default_requested flags in
+  check bool "defaults cannot update" true create_only;
+  check bool "server selects the pool" true (field "no endpoint" "remote_endpoint" declaration = None);
+  (match C.request_of_declaration ~create_only (declaration, flags.name) with
+   | Error message -> fail message
+   | Ok request ->
+     let body = Yojson.Safe.from_string request.body in
+     check bool "server receives create-only control" true
+       (field "admission" "create_only" body = Some (`Bool true)));
+  check bool "explicit profile keeps its requested admission" false (C.workspace_default_requested minimal_flags);
+  check bool "partial options rejected" true
+    (Result.is_error (C.declaration_of_flags { flags with remote_endpoint = Some "lab" }))
+;;
+
 let test_declaration_refuses_a_missing_network_mode () =
   match C.declaration_of_flags { minimal_flags with network_mode = None } with
   | Ok declaration ->
@@ -520,6 +537,7 @@ let () =
             "a missing network_mode is refused before any request"
             `Quick
             test_declaration_refuses_a_missing_network_mode
+        ; test_case "a workspace default request is create-only" `Quick test_implicit_workspace_request
         ; test_case
             "the behaviour sentences cover every network mode"
             `Quick

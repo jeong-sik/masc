@@ -964,6 +964,38 @@ class WorkspaceTest(unittest.TestCase):
                 workspace_ssh.forward(self.state, "alpha")
         self.assertFalse(self.backend.starting.is_set())
 
+    def test_pool_binds_distinct_owners_and_preserves_fixed_key_scope(self):
+        cfg = {"workspace_pool": {"profile": "small", "work_size": "2g", "idle_sec": 30}}
+        with self.assertRaises(Refusal):
+            workspace_ssh.policy({**cfg, "workspaces": {}}, self.jobs.profiles)
+        specs = workspace_ssh.policy(cfg, self.jobs.profiles)
+        pool = self.enterContext(workspace_ssh.Server(self.state / "pool.sock", self.jobs, self.backend, specs))
+        self.enterContext(serving(pool, "test-pool"))
+        self.guest()
+        self.backend.can_start.set()
+        with mock.patch.object(workspace_ssh, "relay", return_value=0) as relay:
+            for name in ("new-one", "new-two"):
+                with mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=f"masc-workspace {name} run"):
+                    with self.assertRaises(Refusal):
+                        workspace_ssh.forward(self.state, "alpha")
+                    self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+                    self.assertEqual(relay.call_args.args[1], workspace_ssh.Command.RUN)
+            with mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND="masc-workspace new-one probe"):
+                self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+                self.assertEqual(relay.call_args.args[1], workspace_ssh.Command.PROBE)
+        self.assertEqual(self.backend.generations, [("new-one", "2g"), ("new-two", "2g")])
+        self.assertEqual(self.capacity(), (0, 0))
+
+    def test_pool_accepts_only_the_server_channel_grammar(self):
+        for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",
+                     "masc-workspace ../alpha run", "masc-workspace . open", "masc-workspace a  run",
+                     "masc-workspace a run extra", "masc-workspace a run\n", "masc-workspace a;id probe",
+                     "masc-workspace " + "k" * 129 + " run"):
+            with self.subTest(text=text), mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=text):
+                with self.assertRaises(Refusal):
+                    workspace_ssh.forward_pool(self.state)
+        self.assertFalse(self.backend.starting.is_set())
+
 
 class WorkspaceRecoveryTest(unittest.TestCase):
     def test_preserve_busy_owner_and_reserve_only_actual_previous_guests_until_flushed(self):

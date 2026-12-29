@@ -161,7 +161,7 @@ let write_runtime_toml ~base_path =
            ; connect_timeout_sec = 1
            ; max_concurrent_sessions = 2
            ; env_allowlist = []
-           ; tenant = None
+           ; channel = Exec_ssh_endpoint.Shell; tenant = None
            ; private_home = false
            ; allowed_paths = []
            }));

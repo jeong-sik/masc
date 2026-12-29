@@ -356,8 +356,32 @@ let resolve_sandbox_profile ?requested ~fallback () =
   | Some stated -> Some stated
   | None -> fallback
 
+(* Persist the selected endpoint as an ordinary declaration, so later
+   changes to the installation default cannot redirect a running Keeper. *)
+let creation_patch ~base_path ~create_only ~snapshot args (patch : Patch.t) =
+  let explicit = List.exists
+      (fun key -> Option.is_some (Json_util.assoc_member_opt key args))
+      [ "sandbox_profile"; "sandbox_image"; "microvm_backend"; "remote_endpoint"
+      ; "network_mode"; "egress_allow" ]
+  in
+  match snapshot with
+  | Declarative_manifest_present _ -> Ok patch
+  | Declarative_manifest_missing when not create_only || explicit -> Ok patch
+  | Declarative_manifest_missing ->
+    let open Result.Syntax in
+    let* endpoints = Keeper_sandbox_ssh.configured_endpoints ~base_path in
+    let* selected = Exec_ssh_endpoint.creation_default endpoints in
+    (match selected with
+     | None -> Ok patch
+     | Some endpoint ->
+       Ok { patch with sandbox_profile = Some Remote_ssh
+          ; remote_endpoint = Patch.Store endpoint.name
+          ; network_mode = Some Network_inherit })
+;;
+
 let parse
     ?(docker_preflight = docker_preflight_default)
+    ?(create_only = false)
     ?judged_keeper
     (ctx : _ context)
     (args : Yojson.Safe.t) :
@@ -538,6 +562,13 @@ let parse
     match finish_repair final_edits with
     | Error error -> Error (profile_error error)
     | Ok { profile_defaults; manifest_snapshot = declarative_manifest_snapshot } ->
+    match creation_patch ~base_path:ctx.config.base_path ~create_only
+            ~snapshot:declarative_manifest_snapshot args patch with
+    | Error detail -> Error (tool_result_error ~class_:Tool_result.Policy_rejection detail)
+    | Ok patch ->
+    let remote_endpoint_res = Result.map (fun _ -> patch.remote_endpoint) remote_endpoint_res in
+    let sandbox_profile_opt = patch.sandbox_profile in
+    let network_mode_opt = patch.network_mode in
     let profile_defaults =
       { profile_defaults with
         microvm_backend = Patch.apply patch.microvm_backend profile_defaults.microvm_backend

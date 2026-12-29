@@ -3,6 +3,9 @@
 
 type openssh =
   { endpoint : Exec_ssh_endpoint.t
+  ; workspace_keeper : Keeper_id.Keeper_name.t option
+    (** Bound by [of_openssh] for a pool. Separate owners never share an
+        SSH master, probe, or workspace preflight. *)
   ; ssh_bin : string
   ; identity_file : string  (** Resolved against the workspace base path. *)
   ; known_hosts_file : string  (** Resolved against the workspace base path. *)

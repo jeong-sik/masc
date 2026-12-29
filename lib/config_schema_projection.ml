@@ -1366,6 +1366,15 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
       , Some ("runtime.toml cannot be read, so the order is not known: " ^ reason)
       , Config_field_kind.Line )
   in
+  let creation_pool =
+    match is_create, runtime with
+    | true, Ok (Some cfg) ->
+      (* Runtime decoding already rejects multiple defaults. *)
+      (match Exec_ssh_endpoint.creation_default cfg.Runtime_schema.exec_ssh_endpoints with
+       | Ok selected -> selected
+       | Error _ -> None)
+    | false, _ | true, (Ok None | Error _) -> None
+  in
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1476,12 +1485,10 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     | Sandbox_profile ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_sandbox_profile_strings)
         ~default_value:
-          (* A new Keeper has no profile until the operator picks one: boot
-             refuses one without, so showing docker there would show a value
-             nothing writes. *)
-          (if is_create
-           then Val_null
-           else Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
+          (match creation_pool with
+           | Some _ -> Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Remote_ssh)
+           | None when is_create -> Val_null
+           | None -> Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
         ~description:"Execution isolation backend (docker | microvm | remote_ssh)"
     | Network_mode ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_network_mode_strings)
@@ -1525,6 +1532,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ~description:"MicroVM guest CPU count. Unset uses the workspace default"
     | Remote_endpoint ->
       field key ~cat:Cat_sandbox_infra ~kind:endpoint_kind
+        ~default_value:(match creation_pool with Some endpoint -> Val_string endpoint.name | None -> Val_null)
         ~description:"Named SSH endpoint from runtime.toml [exec.ssh.endpoints.<name>]"
     | Observation_run ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_observation_run_strings)

@@ -72,8 +72,14 @@ type tenant =
   }
 [@@deriving show, eq]
 
+type channel =
+  | Shell
+  | Firecracker_pool of { default_for_new_keepers : bool }
+[@@deriving show, eq]
+
 type t =
   { name : string  (** Registry key — the [<name>] in the table header. *)
+  ; channel : channel
   ; host : string  (** Remote host (required). *)
   ; user : string  (** Remote unix user (required). *)
   ; port : int  (** ssh port. Default {!default_port}. *)
@@ -105,6 +111,18 @@ type t =
         refuses anything else. Default [[]]. *)
   }
 [@@deriving show, eq]
+
+let creation_default endpoints =
+  let selected endpoint =
+    match endpoint.channel with
+    | Shell -> false
+    | Firecracker_pool { default_for_new_keepers } -> default_for_new_keepers
+  in
+  match List.filter selected endpoints with
+  | [] -> Ok None
+  | [ endpoint ] -> Ok (Some endpoint)
+  | _ :: _ :: _ -> Error "only one workspace pool can be the default for new Keepers"
+;;
 
 let make_tenant ~endpoint_name ~tenant_id ~remote_home ~corporation_id =
   let open Result.Syntax in
@@ -178,6 +196,14 @@ let toml_lines_of_tenant tenant =
     accepts — the endpoint name is the table header key, not a field, and a
     stray [name] entry would fail the whole load. *)
 let toml_of_endpoint (endpoint : t) : Otoml.t =
+  let channel =
+    match endpoint.channel with
+    | Shell -> []
+    | Firecracker_pool { default_for_new_keepers } ->
+      [ "workspace_pool", Otoml.string "firecracker"
+      ; "default_for_new_keepers", Otoml.boolean default_for_new_keepers
+      ]
+  in
   Otoml.TomlTable
     ([ ("host", Otoml.string endpoint.host)
     ; ("user", Otoml.string endpoint.user)
@@ -190,7 +216,7 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
     ; ("env_allowlist", string_array endpoint.env_allowlist)
     ; ("private_home", Otoml.boolean endpoint.private_home)
     ; ("allowed_paths", string_array endpoint.allowed_paths)
-    ] @ Option.fold ~none:[] ~some:toml_keys_of_tenant endpoint.tenant)
+    ] @ channel @ Option.fold ~none:[] ~some:toml_keys_of_tenant endpoint.tenant)
 
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

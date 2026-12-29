@@ -867,6 +867,12 @@ let parse_keeper_token value =
 ;;
 
 let validate_endpoint_for_bootstrap (endpoint : Exec_ssh_endpoint.t) =
+  let* () =
+    match endpoint.channel with
+    | Shell -> Ok ()
+    | Firecracker_pool _ ->
+      Error "A Firecracker pool has a server-only key. Use the workspace installer to prepare it."
+  in
   let forbidden value = String.contains value '\n' || String.contains value '\r' in
   if forbidden endpoint.remote_root
   then Error "remote_root must not contain a newline"

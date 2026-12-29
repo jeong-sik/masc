@@ -49,7 +49,7 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
-def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity):
+def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity, *, pool=False):
     base = temp / "keeper"
     env = dict(os.environ, EIO_BACKEND="posix", DUNE_SOURCEROOT=str(root))
     subprocess.run([root / "_build/default/bin/main_eio.exe", "init", "--base-path", base,
@@ -75,6 +75,8 @@ identity_file = {json.dumps(str(key))}
 known_hosts_file = {json.dumps(str(known_hosts))}
 remote_root = "/masc-work"
 """)
+        if pool:
+            runtime.write('workspace_pool = "firecracker"\ndefault_for_new_keepers = true\n')
 
     workspace = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest()
 
@@ -133,10 +135,11 @@ def main():
         def literal(value):
             return json.dumps(str(value))
 
-        config.write_text(f"""
+        def configuration(state_dir, workspace_section):
+            return f"""
 worker_id = "smoke"
 keepers = ["smoke-keeper"]
-state_dir = {literal(state)}
+state_dir = {literal(state_dir)}
 shim_path = {literal(args.shim.resolve())}
 shim_source = {literal(source)}
 max_cpus = 2
@@ -148,11 +151,12 @@ cpus = 1
 memory_mib = 512
 work_size = "80m"
 timeout_sec = 20
-[workspaces.firecracker-proof]
+[{workspace_section}]
 profile = "linux"
 idle_sec = 4
 work_size = "2g"
-        """)
+        """
+        config.write_text(configuration(state, "workspaces.firecracker-proof"))
         server = stack.enter_context(process([launcher, "compute-serve", str(config)]))
         await_result(lambda: (state / "compute.sock").is_socket() or
                      (server.poll() is not None and sys.exit("compute server stopped")))
@@ -161,7 +165,9 @@ work_size = "2g"
         key = temp / "keeper_key"
         operator_key = temp / "operator_key"
         workspace_key = temp / "workspace_key"
-        for path in (host_key, key, operator_key, workspace_key):
+        pool_key = temp / "pool_key"
+        pool_state = temp / "pool"
+        for path in (host_key, key, operator_key, workspace_key, pool_key):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
         with socket.socket() as candidate:
             candidate.bind(("127.0.0.1", 0))
@@ -171,10 +177,12 @@ work_size = "2g"
         forced = shlex.join([launcher, "compute-request", str(state)])
         forced_operator = shlex.join([launcher, "compute-operator", str(state)])
         forced_workspace = shlex.join([launcher, "workspace-request", str(state), "firecracker-proof"])
+        forced_pool = shlex.join([launcher, "workspace-pool-request", str(pool_state)])
         authorized = temp / "authorized_keys"
         authorized.write_text(f'restrict,command="{forced}" ' + key.with_suffix(".pub").read_text()
                               + f'restrict,command="{forced_operator}" ' + operator_key.with_suffix(".pub").read_text()
-                              + f'restrict,command="{forced_workspace}" ' + workspace_key.with_suffix(".pub").read_text())
+                              + f'restrict,command="{forced_workspace}" ' + workspace_key.with_suffix(".pub").read_text()
+                              + f'restrict,command="{forced_pool}" ' + pool_key.with_suffix(".pub").read_text())
         authorized.chmod(0o600)
         daemon = temp / "sshd_config"
         daemon.write_text(f"""
@@ -301,6 +309,27 @@ UsePAM yes
         with TemporaryDirectory(prefix="keeper-tools-") as tools:
             exercise_workspace(root, Path(tools), state, launcher, name, port, workspace_key, known_hosts,
                                lambda: call("compute_profiles", {})["structuredContent"]["capacity"])
+
+        # A different key and state root exercise the server-bound channel
+        # without giving the existing fixed key authority over the pool.
+        pool_config = temp / "pool.toml"
+        pool_config.write_text(configuration(pool_state, "workspace_pool"))
+        pool = stack.enter_context(process([launcher, "compute-serve", str(pool_config)]))
+        await_result(lambda: (pool_state / "pool.sock").is_socket() or
+                     (pool.poll() is not None and sys.exit("workspace pool stopped")))
+
+        def pool_capacity():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+                channel.settimeout(5)
+                channel.connect(str(pool_state / "compute.sock"))
+                channel.sendall(b'{"worker":"smoke","keeper":"smoke-keeper","operation":"profiles","arguments":{}}\n')
+                with channel.makefile("rb") as stream:
+                    return json.loads(stream.readline())["result"]["capacity"]
+
+        with TemporaryDirectory(prefix="pool-tools-") as tools:
+            exercise_workspace(root, Path(tools), pool_state, launcher, name, port, pool_key, known_hosts,
+                               pool_capacity, pool=True)
+        print("Workspace pool PASS: server-bound SSH, durable Keeper tools and full release.")
 
 
 def ssh_ready(port: int) -> bool:

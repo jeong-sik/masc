@@ -123,7 +123,7 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
   })
 }
 
-// A sandbox field opens with nothing chosen. The server offers shipped images
+// The server offers shipped images
 // and registered SSH connections when available. Otherwise the operator can
 // type a name. `unsetLabel` makes leaving it empty a choice of its own.
 function renderSandboxEditor(
@@ -262,8 +262,15 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       const res = await fetchConfigSchemaApi('keeper_create', signal)
       if (!wanted()) return
       const parsed = res.ok ? createFields(res.value) : err(res.error.message)
-      if (parsed.ok) setFields(parsed.value)
-      else setError({ field: 'form', message: parsed.error })
+      if (parsed.ok) {
+        const offered = parsed.value
+        const pool = offered.endpoint?.default_value
+        if (offered.profile.default_value === 'remote_ssh' && typeof pool === 'string' && pool !== '') {
+          setProfileValue('remote_ssh')
+          setEndpointValue(pool)
+        }
+        setFields(offered)
+      } else setError({ field: 'form', message: parsed.error })
     })
   }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
@@ -456,6 +463,12 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                     <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
                     ${renderSandboxEditor(fields.profile, `${id}-sandbox`, profileValue, busy, updateProfile)}
                   </div>
+                  ${shown.endpoint && endpointValue && endpointValue === fields.endpoint?.default_value && html`
+                    <p className="kp-roster-sub">${say(
+                      'Firecracker 기본 작업 공간입니다. VM은 필요할 때 켜지고 유휴 상태가 되면 꺼집니다. 파일은 유지되며 게스트에서 인터넷에 연결할 수 없습니다.',
+                      'The default Firecracker VM starts on demand and stops when idle. Its files persist. The guest has no internet access.',
+                    )}</p>
+                  `}
                   ${shown.image && fields.image && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-image`}>${SANDBOX_IMAGE_LABEL}</label>

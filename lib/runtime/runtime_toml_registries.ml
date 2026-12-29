@@ -15,6 +15,8 @@ let exec_ssh_endpoint_keys =
   ; "max_concurrent_sessions"
   ; "env_allowlist"
   ; "private_home"
+  ; "workspace_pool"
+  ; "default_for_new_keepers"
   ; "tenant_id"
   ; "tenant_remote_home"
   ; "tenant_corporation"
@@ -311,8 +313,26 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
            else Ok (Some tenant)
          | _ -> Error (error path "tenant_id and tenant_remote_home must be declared together")
        in
+       let* pool = opt "workspace_pool" in
+       let* selected =
+         typed_find "a boolean" path tbl "default_for_new_keepers" Otoml.get_boolean
+       in
+       let* channel =
+         match pool, selected with
+         | None, None -> Ok Exec_ssh_endpoint.Shell
+         | None, Some _ -> Error (error path "default_for_new_keepers requires workspace_pool")
+         | Some "firecracker", selected ->
+           if Option.is_some tenant || private_home || allowed_paths <> [] || env_allowlist <> []
+              || not (String.equal remote_root "/masc-work")
+           then Error (error path
+             "a Firecracker workspace pool requires /masc-work, no tenant, private_home, extra paths or environment")
+           else Ok (Exec_ssh_endpoint.Firecracker_pool
+             { default_for_new_keepers = Option.value selected ~default:false })
+         | Some _, _ -> Error (error path "workspace_pool must be firecracker")
+       in
        Ok
          { Exec_ssh_endpoint.name
+         ; channel
          ; host
          ; user
          ; port = Option.value ~default:Exec_ssh_endpoint.default_port port
@@ -534,7 +554,8 @@ let parse_exec_endpoints (toml : Otoml.t)
         | Ok (Some endpoints_value) ->
           (match endpoints_value with
            | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-             partition_results
+             let open Result.Syntax in
+             let* endpoints = partition_results
                (List.map
                   (fun (name, tbl) ->
                      match
@@ -554,6 +575,12 @@ let parse_exec_endpoints (toml : Otoml.t)
                         | Error endpoint_errors, Error note_errors ->
                           Error (endpoint_errors @ note_errors)))
                   entries)
+             in
+             let* _ =
+               Exec_ssh_endpoint.creation_default (List.map fst endpoints)
+               |> Result.map_error (error (Ns.(path Exec) "ssh.endpoints"))
+             in
+             Ok endpoints
            | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
            | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
            | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _

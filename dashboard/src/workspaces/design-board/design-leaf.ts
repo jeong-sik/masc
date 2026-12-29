@@ -26,9 +26,12 @@ export function received(file: ReadonlySignal<Picture>): Settled {
 /** The words around it name the draft, so the picture has no name of its own. */
 export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | undefined; children?: ReactNode }) {
   const picture = shot === undefined ? undefined : received(shelf.picture(shot.picture))
+  // A decoded picture stays on the shelf for this board. Retire all its
+  // copies from the scroll observer, but keep failed ones eligible for retry.
+  const wanted = picture?.kind === 'here' ? undefined : shot?.picture
   return html`
     <span
-      className="db-leaf" data-coming=${picture === null || undefined} data-sha=${shot?.picture}
+      className="db-leaf" data-coming=${picture === null || undefined} data-sha=${wanted}
       style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
     >
       ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}

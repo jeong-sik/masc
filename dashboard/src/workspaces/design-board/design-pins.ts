@@ -136,21 +136,25 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
   function wordsOf(design: string): readonly Left[] {
     let words = byDesign.get(design)
     if (!words) {
-      words = computed(() => collect(design))
+      // A refresh can change the reading status while the pins stay put.
+      // Keep the same projection until the pins or the local copies change.
+      const pins = computed(() => {
+        const known = store.design(design).value
+        return known.kind === 'known' ? known.value.pins : undefined
+      })
+      words = computed(() => collect(design, pins.value))
       byDesign.set(design, words)
     }
     return words.value
   }
 
-  function collect(design: string): readonly Left[] {
-    const known = store.design(design).value
+  function collect(design: string, pins: readonly Pin[] | undefined): readonly Left[] {
     const words = new Map<string, Left>()
     for (const { word, way } of goingOf(design).value) {
       const key = keyOf(word)
       words.set(key, { ...word, key, way })
     }
-    if (known.kind !== 'known') return [...words.values()]
-    for (const pin of known.value.pins) {
+    for (const pin of pins ?? []) {
       const key = keyOfPin(pin)
       words.set(key, { ...wordOf(pin), key, by: pin.who, way: { kind: 'kept', pin } })
     }

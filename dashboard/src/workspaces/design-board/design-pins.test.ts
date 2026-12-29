@@ -141,6 +141,23 @@ it('keeps a saved word for a later retry while it cannot check for a withdrawal'
   expect(calls).toEqual(['design', 'design', 'pin'])
 })
 
+it('keeps the same remarks while rereading and delivers the new ones when the answer arrives', async () => {
+  let pins: readonly Pin[] = [kept]
+  const line = openLine(async () => page(pins))
+  const store = openStore(line)
+  const here = openPins('studio', line, store, heard)
+  await store.readDesign(bakery)
+  const earlier = here.of(bakery)
+  expect(earlier).toMatchObject([{ way: { kind: 'kept', pin: kept } }])
+  const another = { ...kept, id: 4, who: 'oven', say: '오븐 옆에 두세요' }
+  pins = [another]
+  const stop = store.watchDesign(bakery)
+  try {
+    expect(here.of(bakery)).toBe(earlier)
+    await vi.waitFor(() => expect(here.of(bakery)).toMatchObject([{ by: 'oven', way: { kind: 'kept', pin: another } }]))
+  } finally { stop() }
+})
+
 it('withdraws a matching copy saved by another tab after the server pin was shown', async () => {
   const calls: unknown[] = []
   const line = openLine(async action => {

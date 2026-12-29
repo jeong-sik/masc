@@ -33,8 +33,8 @@ export const frameLike = <T extends { readonly width: number }>(frames: readonly
   frames.filter(({ width }) => width <= window * WIDER).at(-1) ?? frames[0]
 
 /** The page of a draft that stands for it where it is small. */
-export const faceOf = ({ shots }: Draft): Shot | undefined =>
-  frameLike([...shots].sort((one, other) => one.width - other.width), window.innerWidth)
+export const faceOf = ({ shots }: Draft, width = window.innerWidth): Shot | undefined =>
+  frameLike([...shots].sort((one, other) => one.width - other.width), width)
 
 /** `null` when the draft has one. */
 export function whyNoPicture({ state, why = '' }: Draft): string | null {

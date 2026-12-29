@@ -82,7 +82,7 @@ function watchCards(table: HTMLElement) {
   return { observed, notify: (changes: Change[]) => act(() => notify(changes)), unmount, wanted: () => [...active].flat() }
 }
 
-it('keeps thumbnail copies still between chunks and shows failure, retry and the finished image on both', async () => {
+it('keeps both copies eligible for retry and stops tracking them together once the image is ready', async () => {
   const file = signal<Picture>({ kind: 'coming', share: 0 })
   const shelf: Shelf = { picture: () => file, want: () => () => undefined, retry: vi.fn(), close: vi.fn() }
   const shot: Shot = { frame: '390', width: 390, height: 900, picture: 'one', glance: 'one' }
@@ -93,17 +93,28 @@ it('keeps thumbnail copies still between chunks and shows failure, retry and the
     <//>`)
   const deliver = (next: Picture) => act(async () => { file.value = next })
   expect(container.querySelectorAll('[data-coming]')).toHaveLength(2)
+  const { observed, notify, wanted } = watchCards(container)
+  const visible = [...observed].map(target => ({ target, isIntersecting: true }))
+  notify(visible)
+  expect(wanted()).toEqual(['one'])
   changed.mockClear()
   await deliver({ kind: 'coming', share: 0.25 })
   await deliver({ kind: 'coming', share: 0.75 })
   expect(changed).not.toHaveBeenCalled()
   await deliver({ kind: 'failed', say: '전송 중단' })
   expect(getAllByText('전송 중단')).toHaveLength(2)
+  expect(observed.size).toBe(2)
+  expect(wanted()).toEqual(['one'])
   await deliver({ kind: 'coming', share: 0 })
   expect(container.querySelectorAll('[data-coming]')).toHaveLength(2)
   await deliver({ kind: 'here', url: 'blob:one' })
   expect([...container.querySelectorAll('img')].map(image => image.src)).toEqual(['blob:one', 'blob:one'])
   expect(container.querySelector('[data-coming]')).toBeNull()
+  await waitFor(() => expect(observed.size).toBe(0))
+  expect(wanted()).toEqual([])
+  // A delivery already queued by the browser cannot request the image again.
+  notify(visible)
+  expect(wanted()).toEqual([])
 })
 
 it('drops work that scrolled away, keeping a shared picture until both cards leave', () => {

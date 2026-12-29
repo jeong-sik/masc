@@ -199,6 +199,23 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
     const pin = oldest.locator('.db-remark')
     assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
+    // Revisit the oldest card with its image already on the shelf. A new
+    // remark from the worker still has to reach the correct card.
+    const thumbnail = oldest.locator(':scope > a img')
+    const url = await thumbnail.evaluate(image => image.src)
+    await oldest.locator(':scope > a').click()
+    await board.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
+    const more = { ...pins.at(-1), id: count + 1, x: 18, say: '여기서 다시 시작' }
+    pins.push(more)
+    await page.goBack()
+    const added = oldest.getByRole('link', { name: new RegExp(more.say) })
+    await added.waitFor()
+    assert.equal(await added.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: more.frame }))
+    assert(await thumbnail.evaluate(async (image, original) => {
+      await image.decode()
+      const { top, bottom } = image.getBoundingClientRect()
+      return image.src === original && top < innerHeight && bottom > 0
+    }, url), 'Back should restore the same picture in view without fetching another copy')
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)

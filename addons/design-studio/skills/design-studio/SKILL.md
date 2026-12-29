@@ -196,8 +196,11 @@ was measured and what you saw.
   「처음 온 손님이 무엇부터 보면 좋을까요?」. Under it `because` can say why you ask, or what comes of the answer:
   「고르신 배치로 나머지 화면도 그립니다」. Name no favourite in either.
 - End the turn after `design_show`. The person answers when they are ready.
-- They can leave words at a place of a picture as well. Read those before you change anything: `design_read`
-  with `"of": "slow-bread"` and `"what": "pins"`.
+- They can leave words at a place of a picture as well. Those come with the answer, or as a message of their own
+  while no question waits. Each has the address of what it is about, such as `slow-bread/4#e12`: look at that one
+  before you change it. When you end a question yourself, `design_show` says what was left on it. `design_read`
+  with `"of": "slow-bread"` and `"what": "pins"` has all that still lie there, also what somebody left who then
+  answered away from the board.
 - "This one, with the letters of that one" is `take` in `design_edit`. It is computed; do not retype it.
 - If they name one thing, change that thing and leave the rest.
 - If they turn everything down, go back to the facts for one that you have not used. A variation of

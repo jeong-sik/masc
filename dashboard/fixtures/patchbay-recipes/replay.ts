@@ -67,6 +67,7 @@ function verify(recipe: Recipe, signal: Signal, observed: Observation, split: bo
 }
 
 const cases = recipes.map(scenario)
+assert.ok(cases.length > 0, 'No recipes to replay')
 assert.equal(new Set(cases.map(c => c.input.id)).size, recipes.length)
 const executable = fileURLToPath(new URL('../../../_build/default/test/patchbay_recipes/replay.exe', import.meta.url))
 const raw = execFileSync(executable, [], {
@@ -79,14 +80,19 @@ const results = cases.map(({ recipe, signals, split, input }, index) => {
   assert.equal(answer.id, input.id)
   assert.deepEqual(answer.trials.map(t => t.from), input.sources, answer.id)
   const trials = answer.trials.map((observed, i) => verify(recipe, signals[i]!, observed, split))
-  return { id: recipe.id, title: recipe.title, split, toml: input.toml, trials }
+  return {
+    id: recipe.id, area: recipe.area, title: recipe.title, reference: recipe.reference ?? null,
+    split, toml: input.toml, trials,
+  }
 })
 const trials = results.flatMap(row => row.trials)
 const summary = {
   recipes: results.length, suggestedRoutes: recipes.reduce((sum, recipe) => sum + recipe.wires.length, 0),
   events: trials.length, switchedDrafts: results.filter(row => row.split).length,
   goalComparisons: trials.filter(row => row.withoutGoal !== undefined).length,
-  receivingRoles: trials.reduce((sum, row) => sum + row.expected.length, 0),
+  decisions: trials.reduce((sum, row) => sum + [row.enabled, row.disabled, row.withoutGoal,
+    row.otherGoal, row.unreadGoal].filter(Array.isArray).length, 0),
+  receivingRoles: trials.reduce((sum, row) => sum + row.enabled.filter(d => d.kind === 'wake').length, 0),
 }
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ summary, results }, null, 2) + '\n')
 console.log('Patchbay · Dashboard → TOML → OCaml', summary)

@@ -78,6 +78,8 @@ let with_token f =
   let previous=Sys.getenv_opt "TELEGRAM_BOT_TOKEN" in
   Fun.protect ~finally:(fun()->match previous with None -> Unix.unsetenv "TELEGRAM_BOT_TOKEN" | Some value -> Unix.putenv "TELEGRAM_BOT_TOKEN" value)
     (fun()->Unix.putenv "TELEGRAM_BOT_TOKEN" "fixture-token";Eio_main.run(fun env->f(Eio.Stdenv.clock env)))
+let check_resume () = Ok ()
+
 let test_sender_identity_topics_partial_failure () = with_token(fun clock ->
   let sends=ref [] in
   let post ~url ~body =
@@ -87,12 +89,12 @@ let test_sender_identity_topics_partial_failure () = with_token(fun clock ->
       sends:=Yojson.Safe.from_string body::!sends;
       if List.length !sends=2 then Error () else Ok(200,{|{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890},"message_thread_id":7}}|})
     | _ -> fail "unexpected method" in
-  (match Channel_gate_telegram_state.send_message ~post ~clock ~bot_user_id:778L ~chat_id:(-1001234567890L)
+  (match Channel_gate_telegram_state.send_message ~post ~clock ~check_resume ~bot_user_id:778L ~chat_id:(-1001234567890L)
     ~message_thread_id:(Some 7) ~direct_messages_topic_id:None ~reply_to_message_id:(Some 8) ~html:false ~messages:["hello"] () with
    | Error(Api_failure _) -> () | _ -> fail "wrong bot sent a reply");
   check int "wrong bot performs no sends" 0 (List.length !sends);
   let posted = ref [] in
-  (match Channel_gate_telegram_state.send_message ~post ~clock ~bot_user_id:777L ~chat_id:(-1001234567890L)
+  (match Channel_gate_telegram_state.send_message ~post ~clock ~check_resume ~bot_user_id:777L ~chat_id:(-1001234567890L)
     ~message_thread_id:(Some 7) ~direct_messages_topic_id:None ~reply_to_message_id:(Some 8) ~html:false ~messages:[String.make 4096 'a';String.make 904 'a']
     ~on_posted:(fun text -> posted := text :: !posted) () with
    | Error(Partial_delivery {sent_messages=[chat,99];cause=Api.Transport_failed}) -> check int64 "partial receipt conserved" (-1001234567890L) chat
@@ -118,15 +120,17 @@ let recording_clock () =
   in
   sleeps, clock
 
-let test_rate_limit_retry_bounds () = with_token (fun _real_clock ->
+let test_provider_directed_delivery () = with_token (fun real_clock ->
   let bot_ok = Ok (200, {|{"ok":true,"result":{"id":777,"is_bot":true,"first_name":"Bot"}}|}) in
   let send_ok = Ok (200, {|{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890}}}|}) in
   let rate_limited seconds =
     Ok (429, Printf.sprintf {|{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":%d}}|} seconds)
   in
-  let send ~post ~clock =
-    Channel_gate_telegram_state.send_message ~post ~clock ~bot_user_id:777L ~chat_id:(-1001234567890L)
-      ~message_thread_id:None ~direct_messages_topic_id:None ~reply_to_message_id:None ~html:false ~messages:["hello"] ()
+  let send ?(messages = ["hello"]) ?(check_resume = check_resume)
+      ?on_delayed ?on_posted ~post ~clock () =
+    Channel_gate_telegram_state.send_message ~post ~clock ~check_resume ?on_delayed ?on_posted
+      ~bot_user_id:777L ~chat_id:(-1001234567890L) ~message_thread_id:None
+      ~direct_messages_topic_id:None ~reply_to_message_id:None ~html:false ~messages ()
   in
   (* 1. retry_after = 0 clamps to the 1.0s floor and succeeds on retry. *)
   let sleeps, clock = recording_clock () in
@@ -139,44 +143,107 @@ let test_rate_limit_retry_bounds () = with_token (fun _real_clock ->
       if !attempts = 1 then rate_limited 0 else send_ok
     | _ -> fail "unexpected method"
   in
-  (match send ~post:post_zero ~clock with
+  (match send ~post:post_zero ~clock () with
    | Ok () -> ()
    | Error (Channel_gate_telegram_state.Api_failure _ | Channel_gate_telegram_state.Partial_delivery _) ->
      fail "zero retry_after should clamp to 1s floor and succeed");
   check int "zero retry_after retried once" 2 !attempts;
   check (list (float 0.001)) "zero retry_after clamped to 1s floor" [ 1.0 ] !sleeps;
-  (* 2. retry_after > 60 is rejected immediately without sleeping. *)
+  let waiting () =
+    Channel_gate_telegram_state.status_json ()
+    |> Yojson.Safe.Util.member "delivery_delay"
+    |> Yojson.Safe.Util.member "waiting" |> Yojson.Safe.Util.to_int
+  in
+  let reuse ~seconds =
+    let sleeps, clock = recording_clock () in
+    let calls = ref [] and posted = ref [] and pauses = ref [] in
+    let limited = ref seconds in
+    let post ~url ~body =
+      match Filename.basename (Uri.path (Uri.of_string url)) with
+      | "getMe" -> bot_ok
+      | "sendMessage" ->
+        let text = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "text" |> to_string) in
+        calls := text :: !calls;
+        (match text, !limited with
+         | "second", n :: rest -> limited := rest; rate_limited n
+         | "second", [] ->
+           Ok (200, {|{"ok":true,"result":{"message_id":100,"chat":{"id":-1001234567890}}}|})
+         | _ -> send_ok)
+      | _ -> fail "unexpected method"
+    in
+    let on_delayed (delay : Channel_gate_telegram_state.delivery_delay) =
+      check int "one live pause" 1 (waiting ());
+      check (list (pair int64 int)) "one confirmed part" [(-1001234567890L,99)] delay.sent_messages;
+      check int "one part remains" 1 delay.remaining_parts;
+      check (float 0.) "due time" (Eio.Time.now clock +. float_of_int delay.retry_after) delay.retry_at;
+      pauses := delay.retry_after :: !pauses
+    in
+    let result = send ~messages:["first"; "second"] ~on_delayed ~clock ~post
+        ~on_posted:(fun part -> posted := part :: !posted) () in
+    check bool "confirmed after the last refusal" true (Result.is_ok result);
+    check (list string) "confirmed part never replayed"
+      ("first" :: List.init (List.length seconds + 1) (fun _ -> "second")) (List.rev !calls);
+    check (list string) "only confirmed placements" ["first";"second"] (List.rev !posted);
+    check (list int) "each delay was visible" seconds (List.rev !pauses);
+    check (list (float 0.001)) "honored each pause" (List.map float_of_int seconds) !sleeps;
+    check int "no wait after delivery" 0 (waiting ())
+  in
+  reuse ~seconds:[59];
+  reuse ~seconds:[61];
+  reuse ~seconds:[2;2;2;2;2;2;2];
   let sleeps, clock = recording_clock () in
   let attempts = ref 0 in
-  let post_over_cap ~url ~body:_ =
+  let post ~url ~body:_ =
     match Filename.basename (Uri.path (Uri.of_string url)) with
     | "getMe" -> bot_ok
-    | "sendMessage" -> incr attempts; rate_limited 61
+    | "sendMessage" -> incr attempts; if !attempts = 1 then send_ok else rate_limited 61
     | _ -> fail "unexpected method"
   in
-  (match send ~post:post_over_cap ~clock with
-   | Error (Channel_gate_telegram_state.Api_failure (Api.Api_error { retry_after = Some 61; _ })) -> ()
-   | Error (Channel_gate_telegram_state.Api_failure (Api.Api_error _ | Api.Invalid_request _ | Api.Invalid_response _ | Api.Transport_failed | Api.Http_status _))
-   | Error (Channel_gate_telegram_state.Partial_delivery _)
-   | Ok () -> fail "retry_after > 60 must be refused without retry");
-  check int "over-cap retry_after makes a single attempt" 1 !attempts;
-  check (list (float 0.001)) "over-cap retry_after does not sleep" [] !sleeps;
-  (* 3. persistent retry_after stops after max_rate_limit_retries (5 retries = 6 attempts). *)
-  let sleeps, clock = recording_clock () in
+  (match send ~messages:["first";"second"] ~clock ~post
+           ~check_resume:(fun () -> Error "binding withdrawn") () with
+   | Error (Partial_delivery { sent_messages = [_,99]; cause = Api.Invalid_request _ }) -> ()
+   | Error _ | Ok () -> fail "must retain the receipt at withdrawal");
+  check int "no send after withdrawal" 2 !attempts;
+  check (list (float 0.001)) "pause before rechecking" [61.] !sleeps;
   let attempts = ref 0 in
-  let post_always_limited ~url ~body:_ =
+  let post ~url ~body:_ =
     match Filename.basename (Uri.path (Uri.of_string url)) with
     | "getMe" -> bot_ok
-    | "sendMessage" -> incr attempts; rate_limited 2
+    | "sendMessage" ->
+      incr attempts;
+      Ok (400, {|{"ok":false,"error_code":400,"parameters":{"retry_after":61}}|})
     | _ -> fail "unexpected method"
   in
-  (match send ~post:post_always_limited ~clock with
-   | Error (Channel_gate_telegram_state.Api_failure (Api.Api_error { retry_after = Some 2; _ })) -> ()
-   | Error (Channel_gate_telegram_state.Api_failure (Api.Api_error _ | Api.Invalid_request _ | Api.Invalid_response _ | Api.Transport_failed | Api.Http_status _))
-   | Error (Channel_gate_telegram_state.Partial_delivery _)
-   | Ok () -> fail "persistent retry_after must fail once retries are exhausted");
-  check int "bounded retries make 1 initial + 5 retry attempts" 6 !attempts;
-  check (list (float 0.001)) "bounded retries sleep 5 times for 2s" [ 2.0; 2.0; 2.0; 2.0; 2.0 ] !sleeps)
+  check bool "a non-flood refusal stays an error" true (Result.is_error (send ~clock ~post ()));
+  check int "no retry from an unrelated parameter" 1 !attempts;
+  let checks = ref 0 and deliveries = ref 0 in
+  let post ~url ~body:_ =
+    match Filename.basename (Uri.path (Uri.of_string url)) with
+    | "getMe" ->
+      incr checks;
+      if !checks = 1 then bot_ok
+      else Ok (200, {|{"ok":true,"result":{"id":778,"is_bot":true,"first_name":"Next"}}|})
+    | "sendMessage" -> incr deliveries; rate_limited 61
+    | _ -> fail "unexpected method"
+  in
+  check bool "a replacement bot cannot deliver this continuation" true
+    (Result.is_error (send ~clock ~post ()));
+  check int "identity rechecked after the delay" 2 !checks;
+  check int "nothing sent as the replacement" 1 !deliveries;
+  let waiting_started, started = Eio.Promise.create () in
+  let post ~url ~body:_ =
+    match Filename.basename (Uri.path (Uri.of_string url)) with
+    | "getMe" -> bot_ok
+    | "sendMessage" -> rate_limited 61
+    | _ -> fail "unexpected method"
+  in
+  Eio.Fiber.first
+    (fun () ->
+      ignore (send ~post ~clock:real_clock ~on_delayed:(fun _ -> Eio.Promise.resolve started ()) ());
+      fail "the delayed send outlived its caller")
+    (fun () -> Eio.Promise.await waiting_started; check int "delay published" 1 (waiting ()));
+  check int "cancelled pause is removed" 0 (waiting ()))
+
 let test_direct_topic_and_chunk_bytes () =
   let u=parsed {|{"ok":true,"result":[{"update_id":1,"message":{"message_id":1,"chat":{"id":-1005},"direct_messages_topic":{"topic_id":9007199254740991},"from":{"id":123,"is_bot":false,"first_name":"A"},"text":"hello"}}]}|} in
   (match u.kind with Api.Message m -> check (option int64) "large direct topic" (Some 9007199254740991L) m.direct_messages_topic_id | _ -> fail "message");
@@ -376,7 +443,7 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
     | "sendMessage" -> sends := Yojson.Safe.from_string body :: !sends;
       Ok (200,{|{"ok":true,"result":{"message_id":99,"chat":{"id":-1001234567890},"message_thread_id":7}}|})
     | _ -> fail "unexpected method" in
-  Native.send ~telegram_post:post ~clock native ~content:"answer" |> ok;
+  Native.send ~telegram_post:post ~check_resume ~clock native ~content:"answer" |> ok;
   check int "one actual injected send" 1 (List.length !sends);
   let body = List.hd !sends in
   check bool "wake forum coordinates retained" true
@@ -385,7 +452,7 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
   let imessage = Route.imessage ~chat_identifier:"source" ~chat_guid:(Some "source-guid") ~user_id:"person" |> ok in
   let native = Native.of_continuation ~imessage_destination:"self-guid" imessage |> ok in
   let sent = ref None in
-  Native.send ~clock ~imessage_send:(fun ~chat_guid ~content -> sent:=Some(chat_guid,content);Ok ())
+  Native.send ~clock ~check_resume ~imessage_send:(fun ~chat_guid ~content -> sent:=Some(chat_guid,content);Ok ())
     native ~content:"answer" |> ok;
   check (option (pair string string)) "configured iMessage destination used" (Some ("self-guid","answer")) !sent;
   let native_input = `Assoc ["connector",`String "imessage";"channel_id",`String "source";
@@ -433,7 +500,7 @@ let ()=run "Telegram native gateway" ["continuity",[
   test_case "producer exact source and original receipt" `Quick test_producer_exact_route_and_receipt;
   test_case "unreadable binding stays owed" `Quick test_unreadable_binding_is_not_ignored;
   test_case "sender identity topics and partial receipt" `Quick test_sender_identity_topics_partial_failure;
-  test_case "rate limit retry count, cap, and floor" `Quick test_rate_limit_retry_bounds;
+  test_case "provider delay, partial delivery, withdrawal and cancellation" `Quick test_provider_directed_delivery;
   test_case "direct topic and UTF-8 preservation" `Quick test_direct_topic_and_chunk_bytes;
   test_case "terminal and delivery evidence" `Quick test_adapter_requires_terminal_and_actual_send;
   test_case "input restart silent, final failure sent" `Quick test_input_restart_is_silent_and_failure_is_sent;

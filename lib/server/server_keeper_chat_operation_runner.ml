@@ -631,7 +631,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                 ends. That is the Keeper arm's shape rather than the Discord
                 and Slack ones, which is why iMessage has no
                 [Keeper_chat_*] adapter module beside theirs. *)
-             | Keeper_continuation_channel.Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;_} ->
+             | (Keeper_continuation_channel.Telegram
+                  {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;_} as destination) ->
                let observe = observe_reply Telegram ~answer:None in
                fork_adapter (fun () ->
                  let load_blocks turn_ref =
@@ -650,8 +651,12 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                      | [_] -> Error "Telegram terminal assistant destination differs from operation"
                      | [] -> Error "Telegram terminal assistant row is not persisted"
                      | _::_ -> Error "Telegram terminal assistant row is ambiguous") in
+                 let check_resume () =
+                   Result.bind (Keeper_native_origin_reply.of_continuation destination)
+                     (Keeper_native_origin_reply.check_binding ~keeper_name)
+                 in
                  settle_delivery (Keeper_chat_telegram.deliver ~events ~load_blocks ~send:(fun messages ->
-                   let sent = Channel_gate_telegram_state.send_message ~clock ~bot_user_id ~chat_id
+                   let sent = Channel_gate_telegram_state.send_message ~clock ~bot_user_id ~chat_id ~check_resume
                      ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html:true ~messages ()
                      |> Result.map_error (Format.asprintf "%a" Channel_gate_telegram_state.pp_send_error) in
                    observe sent;

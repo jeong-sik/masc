@@ -63,12 +63,12 @@ export function checkTarget(scene: Scene, target: Draft['target'] | undefined,
   const edited = changed(scene, target, rows)
   if (!requested) return { moved: edited, fresh: [] }
   const original = target.pick
-  const elsewhere = requested.place === 'memory' && original.place === 'memory' && !requested.collection
-    && !original.collection && requested.key !== null
-    && (requested.key !== original.key || requested.compareTo !== original.compareTo)
+  const rangeChanged = !!requested.collection !== !!original.collection
+  const elsewhere = requested.place === 'memory' && original.place === 'memory' && (rangeChanged
+    || (requested.key !== null && (requested.key !== original.key || requested.compareTo !== original.compareTo)))
   if (elsewhere) return {
     moved: true, fresh: evidence(scene, requested),
-    origin: !edited && rows[0] ? { pick: original, label: rows[0].publicRef ?? rows[0].title } : null,
+    origin: !edited && !rangeChanged && rows[0] ? { pick: original, label: rows[0].publicRef ?? rows[0].title } : null,
   }
   if (requested.collection || (edited && rows.length)) return { moved: edited, fresh: edited ? rows : [] }
   if (requested.compareTo || (!edited && requested.key !== null)) return { moved: edited, fresh: [] }

@@ -9,7 +9,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
-import { MEMORY_JOB_PATH } from '../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
@@ -854,12 +854,17 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(log.faults).toEqual([])
   })
 
-  it('reads the changes on the way to the memory, and not for a link the reader only points at', async () => {
+  it('preloads the chronology for analysis but skips it for reading and hovering', async () => {
     const log = fakeWorldLog()
     serveWorld(() => ({}), log)
     navigate('/knowledge/memory')
     const { preloadSubroute: preload } = workspaceEntry(currentRoute.peek())
 
+    await preload?.('memory', 'link_reached')
+    expect(log.asked).toEqual([])
+    await preload?.('memory', 'navigation')
+    expect(log.asked).toEqual([])
+    navigate(MEMORY_ANALYSIS_PATH)
     await preload?.('memory', 'link_reached')
     expect(log.asked).toEqual([])
     await preload?.('memory', 'navigation')

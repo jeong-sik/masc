@@ -25,7 +25,7 @@ function sameSelection(a: Selection | null, b: Selection | null) {
 
 export function LiveWorld(props: LiveWorldProps) {
   const { scope: memoryScope, setScope: setMemoryScope } = props
-  const { scene, refresh } = useScene(props, memoryScope)
+  const { scene, refresh } = useScene(props)
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)
   // Following becomes a pin when typing starts. A deliberate selection in
@@ -93,7 +93,7 @@ export function LiveWorld(props: LiveWorldProps) {
     data-motion=${connected && !reducedMotion.value && !reading} data-memory=${reading} aria-label="세계 보기">
     <header className="wl-flex">
       <div className="wl-actions">
-        <a href=${`#${ROUTE.knowledgeMemory}`}>← 월드 메모리</a>
+        <a href=${`#${ROUTE.knowledgeMemory}`}>← 공유 기억 열기</a>
         <h1>세계 보기</h1>
         <span className="wl-live" data-connected=${connected && !lastRead} role="status">
           ${lost ? '연결 끊김 · 마지막 관측' : lastRead

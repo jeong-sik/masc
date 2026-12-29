@@ -3,7 +3,7 @@
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { timeWindow } from '../core/time-window'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
-import { MEMORY_SECTION_QUERY } from '../routes/paths'
+import { memorySurface } from './knowledge/world-memory-location'
 import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
 import { preloadRegisteredSubroute } from './subroute-preloaders'
 import { AddonRoute, addonView } from './runtime/addon-route'
@@ -85,8 +85,7 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
       const { worldMemoryDiffReads } = await import('./knowledge/world-memory-diff-reads')
       const route = currentRoute.peek()
       if (route.workspace !== 'knowledge' || route.subroute !== 'memory' || !isEpochCurrent(readEpoch)) return
-      const query = route.query
-      if (query?.[MEMORY_SECTION_QUERY] === 'live' && !query.claim && !query.keeper) return
+      if (memorySurface(route) !== 'analysis') return
       void worldMemoryDiffReads[timeWindow.peek()].refresh('mount')
     },
     load: async () => {

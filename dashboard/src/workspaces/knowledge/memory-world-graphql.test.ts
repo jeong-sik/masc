@@ -8,7 +8,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { html } from '../../lib/html'
-import { MEMORY_JOB_PATH, ROUTE } from '../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, ROUTE } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
@@ -24,7 +24,7 @@ describe('what the Memory tab says of the shared memory', () => {
     resetAuthStateForTests()
     resetRelayEnvironmentForTest()
     resetTimeWindowForTests()
-    resetRouterForTests('/knowledge/memory')
+    resetRouterForTests(MEMORY_ANALYSIS_PATH)
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
     const log = fakeWorldLog()
@@ -68,7 +68,7 @@ describe('what the Memory tab says of the shared memory', () => {
     expect(table.textContent).toContain('beta')
     expect(view.queryByRole('button', { name: '관계와 상세' })).toBeNull()
     act(() => { navigate(ROUTE.knowledgeMemory) })
-    expect(view.getByRole('button', { name: '관계와 상세' })).toBeTruthy()
+    expect((await view.findByRole('link', { name: '정리 작업' })).getAttribute('href')).toBe('#' + MEMORY_JOB_PATH)
     expect(view.queryByRole('region', { name: '기억 정리' })).toBeNull()
   })
 

@@ -93,7 +93,7 @@ import { WorldMemoryLinkContext } from './world-memory-reply-link'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import { WorldMemoryReading } from './world-memory-reading'
-import { readWorldMemoryLocation, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
+import { memorySurface, readWorldMemoryLocation, type ReaderSection, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
 import {
   emptyWorldMemoryScope,
   hasWorldMemoryFilter,
@@ -134,6 +134,9 @@ const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 // subscribes only to changes of the shared store.
 const WRITER_READS: readonly ServerRead[] = ['world_writers']
 const WITH_WRITERS = { key: 'kn:memory:world', topics: [...WORLD_MEMORY_TOPICS, ...noticeNamesFor(WRITER_READS)] }
+const sharedMemory = createPreloadableLazy<LiveWorldProps & { section: ReaderSection }>(
+  async () => (await import('./world-live/shared-memory')).SharedMemory,
+)
 const liveWorld = createPreloadableLazy<LiveWorldProps>(async () => (await import('./world-live/live-world')).LiveWorld)
 
 const diffFragment = graphql`
@@ -519,10 +522,10 @@ async function readCurrent(signal: AbortSignal): Promise<Result<CurrentReading, 
   })
 }
 
-function LiveMemoryTab() {
+function ReadingTab({ section }: { section: ReaderSection | 'live' }) {
   const root = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(root)
-  const reader = useWorldReader(readCurrent)
+  const reader = useWorldReader(readCurrent, section === 'live' ? undefined : section === 'history' ? 'changes' : 'current')
   useLayoutEffect(() => {
     // A later refusal or removal in this reader supersedes the closed
     // analysis view, even on a quick return within its TTL.
@@ -530,17 +533,18 @@ function LiveMemoryTab() {
     forgetWorldAnalysis()
   }, [])
   return html`<div ref=${root} className="kn-scroll-body">
-    <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
-      <${liveWorld.Component} ...${reader} />
+    <${Suspense} fallback=${html`<p role="status">${section === 'live' ? '세계 지도를 펼치는 중…' : '공유 기억을 여는 중…'}</p>`}>
+      ${section === 'live' ? html`<${liveWorld.Component} ...${reader} />`
+        : html`<${sharedMemory.Component} ...${reader} section=${section} />`}
     <//>
   </div>`
 }
 
 export function MemoryTab(props: WorkspaceViewProps) {
-  const { route } = props
-  const query = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
-  if (canAccessMemberWorkspace(authSession.value) && query?.[MEMORY_SECTION_QUERY] === 'live'
-    && !query.claim && !query.keeper) return html`<${LiveMemoryTab} key=${sessionEpoch.value} />`
+  const section = memorySurface(props.route)
+  if (canAccessMemberWorkspace(authSession.value) && section !== 'analysis') {
+    return html`<${ReadingTab} key=${sessionEpoch.value} section=${section} />`
+  }
   return html`<${MemoryAnalysis} ...${props} />`
 }
 
@@ -579,7 +583,8 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
   /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
   const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
-  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
+  const [diveEpoch, setDiveEpoch] = useState<number | null>(() =>
+    canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'relations' ? epoch : null)
   const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
@@ -1093,6 +1098,9 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
         </p>
       `}
 
+      ${canReadMember && !showsMemoryJob && html`<div className="wm-dive-bar">
+        <a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← 공유 기억으로</a>
+      </div>`}
       <div ref=${readingRegion} hidden=${diving || showsMemoryJob}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
           chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}

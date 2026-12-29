@@ -12,9 +12,9 @@ import { choose, namesFor, openPlace, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { relatedMemory } from './current-memory'
 import { ProposalSources } from './world-proposal'
-import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type RecordView } from './scene'
+import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type MemoryPeer, type RecordView } from './scene'
 
-function timestamp(row: RecordView) {
+export function timestamp(row: RecordView) {
   return row.at === null ? null : html`<time>${formatTimestampKo(row.at / 1000)}</time>`
 }
 
@@ -61,7 +61,7 @@ function Digest({ scene, select }: View) {
 
 type Reading = Pick<View, 'scene' | 'select'> & { row: RecordView }
 
-function Replacements({ scene, row, select }: Reading) {
+export function Replacements({ scene, row, select }: Reading) {
   const claim = row.memory
   if (!claim?.retracted) return null
   // Only a replacement explicitly identified by this reader's log can carry
@@ -72,31 +72,44 @@ function Replacements({ scene, row, select }: Reading) {
     onClick=${() => select(choose(link))}>후속 기억 · ${link.title}</button>`)
 }
 
-function Selected({ scene, row, select }: Reading) {
+function relativeLabel(link: MemoryPeer) {
+  const relation = labelForWorldEdgeKind(link.kind)
+  if (link.kind === 'contradicts') return relation
+  return link.fromHere ? `선택한 기억이 ${relation}한 문장` : `선택한 기억을 ${relation}한 문장`
+}
+
+export function Selected({ scene, row, select, reader = false }: Reading & { reader?: boolean }) {
   const [, ...links] = trail(scene, row)
   const group = participants(scene, row)
   const peers = relatedMemory(scene, row)
   return html`<article className="wl-selected">
     <small>${row.line} ${timestamp(row)}</small>
-    ${row.before && html`<p>${row.before}</p><span aria-hidden="true">↓</span>`}
+    ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
-    ${row.detail && html`<p>${row.detail}</p>`}
+    ${reader && row.state === 'current' && row.detail
+      ? html`<details><summary>기억 분류</summary><p>${row.detail}</p></details>`
+      : row.detail && html`<p>${row.detail}</p>`}
     ${row.place === 'memory' && peers.length > 0 && html`<div className="wl-actions">
       <small>직접 연결된 기억</small>
       ${peers.map(peer => {
-        const relations = row.peers?.filter(link => link.key === peer.key).map(link => {
-          const relation = labelForWorldEdgeKind(link.kind)
-          if (link.kind === 'contradicts') return relation
-          return link.fromHere ? `선택한 기억이 ${relation}한 문장` : `선택한 기억을 ${relation}한 문장`
-        }) ?? []
+        const connections = row.peers?.filter(link => link.key === peer.key) ?? []
+        const labels = connections.map(relativeLabel)
+        if (reader) return html`<div className="wr-peer" key=${peer.key}
+          data-conflict=${connections.some(link => link.kind === 'contradicts')}>
+          <small>${labels.join(' · ')} · ${peer.line}</small>
+          <button type="button" onClick=${() => select(choose(peer))}>${peer.title}</button>
+          ${connections.map(link => link.reason && html`<p key=${link.seq}>${link.reason}</p>`)}
+        </div>`
         return html`<button type="button" className="btn-ghost btn-sm" key=${peer.key}
-          onClick=${() => select(choose(peer))}>${[...relations, peer.title].join(' · ')}</button>`
+          onClick=${() => select(choose(peer))}>${[...labels, peer.title].join(' · ')}</button>`
       })}
     </div>`}
     <div className="wl-actions">
       <a href=${scene[row.place].reportRead ? undefined : row.href}
-         aria-disabled=${!!scene[row.place].reportRead}>${PLACES[row.place]}에서 열기 →</a>
+         aria-disabled=${!!scene[row.place].reportRead}>${reader
+           ? row.state === 'current' ? '관계 지도에서 열기' : '관련 기억 열기'
+           : `${PLACES[row.place]}에서 열기`} →</a>
       <${Replacements} scene=${scene} row=${row} select=${select} />
       ${links.map(link => html`<button type="button" key=${link.key} className="btn-ghost btn-sm"
         disabled=${!!scene[link.place].reportRead} onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
@@ -111,7 +124,7 @@ function Selected({ scene, row, select }: Reading) {
 
 // A private record must leave the DOM during revalidation. Keep only the
 // reading position, keyed by the selected record or the search term.
-function useReadingPosition(identity: string | null, available: boolean, page?: {
+export function useReadingPosition(identity: string | null, available: boolean, page?: {
   readonly rows: readonly RecordView[]
   readonly count: number
   readonly show: (count: number) => void
@@ -175,7 +188,8 @@ type Search = { searchRef: RefObject<HTMLInputElement | null> }
 
 // Filtering only changes this list. It never changes the records an open
 // question is about, and the search text never travels to the guide.
-function RecordQueue({ district, focus, memory, history, searchRef, results }: Search & {
+export function RecordQueue({ district, focus, memory, history, searchRef, results, empty }: Search & {
+  empty?: string
   district: District; focus: RecordView | null; memory: boolean; history: boolean; results: ReadingResults
 }) {
   const { records: rows, state } = district
@@ -222,12 +236,14 @@ function RecordQueue({ district, focus, memory, history, searchRef, results }: S
           filterBy('')
           searchRef.current?.focus()
         }}>검색어 지우기</button>
-      </div>` : html`<p className="wl-empty">${history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.'}</p>`)}
+      </div>` : html`<p className="wl-empty">${empty ?? (history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.')}</p>`)}
       ${found.length > 0 && html`<ol ref=${results.list} className="wl-queue" aria-label="기록 목록">
         ${found.slice(0, count).map(row => html`<li key=${row.key}>
           <button type="button" aria-pressed=${focus === row} aria-disabled=${!!district.reportRead}
             onClick=${() => { if (!district.reportRead) pick(row) }}>
-            <span>${row.title}</span> <small>${row.line} ${timestamp(row)}</small>
+            <span>${row.title}</span> <small>${row.line} ${timestamp(row)}
+              ${row.place === 'memory' && row.peers?.some(link => link.kind === 'contradicts')
+                && html`<b className="wl-contradiction">충돌</b>`}</small>
           </button>
         </li>`)}
       </ol>`}

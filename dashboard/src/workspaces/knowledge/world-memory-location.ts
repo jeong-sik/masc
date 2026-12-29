@@ -1,5 +1,23 @@
 import type { ResolvedRoute } from '../../routes/router'
 
+export type ReaderSection = 'current' | 'history' | 'conflicts'
+
+/** Existing claim (including exact historical versions) and Keeper links
+ * belong to the analysis screen. Never reinterpret a partial version link. */
+export function memorySurface(route: ResolvedRoute): ReaderSection | 'live' | 'analysis' {
+  if (route.workspace !== 'knowledge' || route.subroute !== 'memory') return 'analysis'
+  const { claim, claim_revision, claim_seq, keeper, section } = route.query
+  if (claim !== undefined || keeper !== undefined || claim_revision !== undefined || claim_seq !== undefined) return 'analysis'
+  switch (section) {
+    case undefined:
+    case 'current': return 'current'
+    case 'history':
+    case 'conflicts':
+    case 'live': return section
+    default: return 'analysis'
+  }
+}
+
 export interface WorldMemoryLocation {
   readonly kind: 'claim' | 'keeper'
   readonly id: string

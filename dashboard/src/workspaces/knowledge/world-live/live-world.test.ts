@@ -8,7 +8,7 @@ import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
 import { resourceCache } from '../../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../../core/time-window'
 import { html } from '../../../lib/html'
-import { ROUTE, WORLD_LIVE_PATH } from '../../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_CONFLICTS_PATH, MEMORY_HISTORY_PATH, MEMORY_RELATIONS_PATH, ROUTE, WORLD_LIVE_PATH } from '../../../routes/paths'
 import { navigate, resetRouterForTests } from '../../../routes/router'
 import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import { makeSignedInSession } from '../../../test-support/auth-session'
@@ -51,7 +51,7 @@ interface RequestBody {
     seq?: number; fact_id?: string; revision?: number }[]
 }
 
-function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
+function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = undefined as WorldMemorySaid | undefined } = {}) {
   const log = fakeWorldLog([change(1, '부두 공사'), change(2, '부두 개방')])
   const board = fakeBoard([
     fakePost('private', { visibility: 'DIRECT', title: '비공개 편지' }),
@@ -62,7 +62,8 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
   ])
   const host = {
     revision,
-    world: { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
+    world: initial ?? { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
+    operations: [] as unknown[],
     holdWorld: null as Promise<void> | null,
     holdCurator: null as Promise<void> | null,
     holdHistory: null as Promise<void> | null,
@@ -85,7 +86,9 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
       if (host.holdHistory) await host.holdHistory
       return response
     }
-    switch (graphqlOperation(input, init)) {
+    const operation = graphqlOperation(input, init)
+    host.operations.push(operation)
+    switch (operation) {
       case 'WorldProposalQuery':
         host.comparisons.push(graphqlVariables(input, init))
         return host.compare()
@@ -218,6 +221,80 @@ it('lets a whole-world question reach a later Keeper and Goal, then sends every 
   const participants = host.requests[1]!.evidence.filter(row => row.kind === 'turn')
   expect(participants.map(row => row.title).sort()).toEqual(crew)
   expect(participants.every(row => row.next === 1)).toBe(true)
+})
+
+it('opens current memory alone, keeps the chosen sentence across sections and separates recorded and classified conflicts', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const west = { claimId: 'west', revision: 4, updatedSeq: 4, claim: '썰물에도 서쪽 부두를 쓴다.', supportingKeepers: ['mist'] }
+  const east = { claimId: 'east', revision: 2, updatedSeq: 2, claim: '썰물에는 부두를 비운다.', supportingKeepers: ['moon'] }
+  const { view, host, log, click } = openWorld({ revision: 8, initial: {
+    claims: [east, west, { claimId: 'third', claim: '점검은 정오에 한다.', updatedSeq: 7 }],
+    edges: [{ fromFactId: 'west', toFactId: 'east', createdSeq: 8, kind: 'CONTRADICTS', reason: '사용 시간대가 겹칩니다.' }],
+  } })
+  await view.findByRole('heading', { name: '점검은 정오에 한다.' })
+  expect(host.maps).toEqual([{ includeWriters: false }])
+  expect(log.operations).toEqual([])
+  expect(host.operations).toEqual(['MemoryTabWorldMemoryQuery'])
+  expect(view.queryByRole('textbox')).toBeNull()
+  expect(view.queryByRole('radio', { name: '24시간' })).toBeNull()
+  expect(view.getByRole('link', { name: '관계 지도' }).getAttribute('href')).toBe('#' + MEMORY_RELATIONS_PATH)
+  const search = view.getByRole('searchbox', { name: '현재 기억 검색' })
+  fireEvent.change(search, { target: { value: 'mist' } })
+  const list = () => within(view.getByRole('list', { name: '기록 목록' }))
+  fireEvent.click(list().getByRole('button', { name: /서쪽 부두/ }))
+  expect(view.getByRole('heading', { name: west.claim })).toBeTruthy()
+  expect(view.getByText('사용 시간대가 겹칩니다.')).toBeTruthy()
+  expect(host.comparisons).toHaveLength(0)
+  expect(host.requests).toHaveLength(0)
+  act(() => { navigate(MEMORY_CONFLICTS_PATH) })
+  expect(list().getAllByRole('button')).toHaveLength(2)
+  expect(list().queryByRole('button', { name: /정오/ })).toBeNull()
+  expect(host.operations).toEqual(['MemoryTabWorldMemoryQuery'])
+  click('분류 읽기')
+  await view.findByText('분류 원문')
+  expect(host.operations).toEqual(['MemoryTabWorldMemoryQuery', 'CuratorConflictsQuery'])
+  expect(list().getAllByRole('button')).toHaveLength(2)
+  act(() => { navigate(MEMORY_HISTORY_PATH) })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(view.queryByText('분류 원문')).toBeNull()
+  expect(view.getByRole('radio', { name: '24시간', checked: true })).toBeTruthy()
+  expect(log.operations).toEqual(['WorldReaderQuery'])
+  expect(host.requests).toEqual([])
+  act(() => { navigate(ROUTE.knowledgeMemory) })
+  await view.findByRole('heading', { name: west.claim })
+  expect(view.getByRole('searchbox')).toHaveProperty('value', 'mist')
+  expect(list().getAllByRole('button')).toHaveLength(1)
+  click('AI에 질문')
+  const question = view.getByRole('textbox')
+  fireEvent.change(question, { target: { value: '어느 시간대에 주의할까요?' } })
+  expect(host.requests).toEqual([])
+  host.answer = async () => reply('근거를 대조한 설명', [1, 2], [1, 2])
+  click('물어보기')
+  await view.findByText('근거를 대조한 설명')
+  expect(host.requests[0]?.evidence).toEqual([
+    { kind: 'memory', fact_id: 'west', revision: 4 }, { kind: 'memory', fact_id: 'east', revision: 2 },
+  ])
+  expect(JSON.stringify(host.requests)).not.toMatch(/mist|분류 원문|점검은 정오/)
+  expect(view.queryByRole('button', { name: /근거 .* 지도에서 보기/ })).toBeNull()
+})
+
+it('never presents a missing ledger as zero changes and can open the independent current list', async () => {
+  resetRouterForTests(MEMORY_HISTORY_PATH)
+  const { view, host, log, click } = openWorld()
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(host.maps).toEqual([])
+  log.storeState = 'MISSING'
+  click('다시 읽기')
+  const paper = within(view.getByRole('region', { name: '기억 본문' }))
+  await paper.findByText(/기억을 읽지 못했습니다/)
+  expect(view.queryByText('전체 0건')).toBeNull()
+  expect(view.queryByText('부두 개방')).toBeNull()
+  expect(paper.getByRole('link', { name: /현재 기억 보기/ }).getAttribute('href')).toBe('#' + ROUTE.knowledgeMemory)
+  act(() => { navigate(ROUTE.knowledgeMemory) })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(log.operations).toEqual(['WorldReaderQuery', 'WorldReaderQuery'])
+  expect(host.maps).toEqual([{ includeWriters: false }])
+  expect(host.requests).toEqual([])
 })
 
 it('opens from Memory and follows actual turn, Task and Goal ids without sending the transcript or calling on entry', async () => {
@@ -402,7 +479,7 @@ it('rereads writer health without interrupting a live search and revalidates rea
   let release!: () => void
   try {
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    resetRouterForTests(ROUTE.knowledgeMemory)
+    resetRouterForTests(MEMORY_ANALYSIS_PATH)
     const { view, host, log, click } = openWorld()
     await view.findByRole('link', { name: '세계 보기' })
     await waitFor(() => expect(resourceCache.observe('kn:memory:world').value.kind).toBe('value'))
@@ -674,7 +751,7 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
 })
 
 it('cannot reopen a withdrawn claim by going back to a different memory view within the cache lifetime', async () => {
-  resetRouterForTests(ROUTE.knowledgeMemory)
+  resetRouterForTests(MEMORY_ANALYSIS_PATH)
   const { view, host, click, log } = openWorld()
   await view.findByRole('link', { name: '세계 보기' })
   await waitFor(() => expect(resourceCache.observe('kn:memory:world').value.kind).toBe('value'))
@@ -692,7 +769,7 @@ it('cannot reopen a withdrawn claim by going back to a different memory view wit
   let release!: () => void
   host.holdHistory = host.holdWorld = new Promise<void>(resolve => { release = resolve })
   try {
-    act(() => { navigate(ROUTE.knowledgeMemory) })
+    act(() => { navigate(MEMORY_ANALYSIS_PATH) })
     await view.findByRole('link', { name: '세계 보기' })
     expect(view.queryByText('부두 개방')).toBeNull()
   } finally {

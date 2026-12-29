@@ -72,6 +72,10 @@ export const MEMORY_SECTION_QUERY = 'section'
 
 /** How the job that picks what a Keeper remembers stands for each Keeper. */
 export const MEMORY_JOB_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=writers`
+export const MEMORY_HISTORY_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=history`
+export const MEMORY_CONFLICTS_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=conflicts`
+export const MEMORY_ANALYSIS_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=analysis`
+export const MEMORY_RELATIONS_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=relations`
 export const WORLD_LIVE_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=live`
 
 /** The settings that hold the words, whatever page they stand on. */

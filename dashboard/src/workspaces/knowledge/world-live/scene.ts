@@ -30,6 +30,7 @@ export type MemoryPeer = {
   readonly kind: WorldEdgeKind
   readonly seq: number
   readonly fromHere: boolean
+  readonly reason?: string
 }
 export const PLACES_IN_ORDER = Object.keys(PLACES) as Place[]
 

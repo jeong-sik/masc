@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { choose, type View } from './map'
 import type { District, RecordView } from './scene'
@@ -27,17 +27,19 @@ interface Options {
   pinned: boolean
   select: View['select']
   searchRef: RefObject<HTMLInputElement | null>
+  initial?: { filter: string; count: number }
 }
 
 /** Rows, keyboard neighbours and the position in the list share one result. */
-export function useReadingResults({ district, focus, history, pinned, select, searchRef }: Options) {
+export function useReadingResults({ district, focus, history, pinned, select, searchRef, initial }: Options) {
   const { records: rows, state } = district
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useState(initial?.filter ?? '')
   const term = filter.trim().normalize()
-  const [count, setCount] = useState(PAGE)
+  const [count, setCount] = useState(initial?.count ?? PAGE)
   const [order, setOrder] = useState<readonly string[] | null>(null)
   const [origin, setOrigin] = useState<string | null>(null)
   const returnFocus = useRef<string | null>(null)
+  const [restoration, restore] = useReducer((token: number) => token + 1, 0)
   const list = useRef<HTMLOListElement>(null)
 
   useLayoutEffect(() => {
@@ -68,7 +70,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     const target = node ?? searchRef.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
-  }, [state, found, count, index, searchRef])
+  }, [state, found, count, index, searchRef, restoration])
 
   function filterBy(value: string) {
     setFilter(value)
@@ -95,6 +97,13 @@ export function useReadingResults({ district, focus, history, pinned, select, se
       searchRef.current?.focus({ preventScroll: true })
     }
   }
+  function focusRow() {
+    if (!focus || index < 0) searchRef.current?.focus({ preventScroll: true })
+    else {
+      returnFocus.current = focus.key
+      restore()
+    }
+  }
   function reveal() {
     setOrder(null)
     searchRef.current?.focus({ preventScroll: true })
@@ -103,7 +112,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     found, index, source, back, related, pick, filter, filterBy, term, count, setCount, list,
     older: index < 0 ? undefined : found[index + 1],
     newer: index < 1 ? undefined : found[index - 1],
-    additions, reveal,
+    additions, reveal, focusRow,
     more: () => setCount(count + PAGE),
   }
 }

@@ -1002,8 +1002,10 @@ between the two requests.
 Open `index.html` in the same directory for an offline review. If the
 browser can load both recordings, use either player's position button
 to pause both and seek the other. For `aac_overlap` the buttons account
-for the measured offset and both files' audio start times. Seeking
-stops at either end. Unmute the video to hear it. The report flags digital quiet below
+for the measured offset and both files' audio start times. If the
+selected position lies outside the common audio, both players seek
+to the nearest end of that interval. Unmute the video to hear it.
+The report flags digital quiet below
 −60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
 −60 dB for 2 s. An intentional still or pause can also meet these criteria.
 The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),

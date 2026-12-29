@@ -406,7 +406,7 @@ def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str])
         # leave one extra AAC block at the front of the audio-only window.
         # Never search for a better offset in the recorded content.
         if offset != 1024:
-            raise ValueError("The HLS windows start too far apart or in the wrong order")
+            raise ValueError("The HLS windows are out of step. Retry the recording in a new directory.")
         if first["tv"][2] != first["radio"][2]:
             raise ValueError("Different AAC decoder configurations")
         audio = {key: next(s for s in report[key]["streams"] if s["codec_type"] == "audio") for key in paths}

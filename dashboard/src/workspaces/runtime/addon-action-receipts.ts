@@ -44,6 +44,8 @@ interface Ticket {
 }
 const finished = (t: Ticket) => t.state === 'confirmed' || t.state === 'failed_before_effect'
 const inProgress = (t: Ticket) => t.state === 'queued' || t.state === 'running'
+const belongsTo = (ticket: Ticket, instance: LaneAddonInstanceRow) =>
+  ticket.address.instance_id === instance.instance_id && ticket.address.expected_incarnation === instance.incarnation
 
 // Only opaque coordinates, a digest and the pending state survive a reload. A row and
 // the JSON editor can describe the same action with different key order.
@@ -185,9 +187,10 @@ function makeBook(key: string) {
     const prefix = result.error.status ? `HTTP ${result.error.status} · ` : ''
     return answer(ticket, null, prefix + result.error.message)
   }
-  function refresh() {
+  function refresh(instance: LaneAddonInstanceRow) {
+    if (instance.runtime_presence !== 'live') return
     for (const ticket of entries.peek()) {
-      if (inProgress(ticket) && !ticket.busy) void check(ticket)
+      if (inProgress(ticket) && !ticket.busy && belongsTo(ticket, instance)) void check(ticket)
     }
   }
   let preparing = false
@@ -205,7 +208,7 @@ function makeBook(key: string) {
         if (item.state === 'outcome_unknown') {
           return { kind: 'refused', reason: '이전 실행 결과가 불명확합니다. 중복 실행 위험을 확인한 뒤 작업 요청 기록에서 추적을 종료하세요.' }
         }
-        const sameWorker = item.address.instance_id === instance.instance_id && item.address.expected_incarnation === instance.incarnation
+        const sameWorker = belongsTo(item, instance)
         const result = await check(item, sameWorker ? { action, allowed } : undefined)
         if (result.kind !== 'accepted' || !sameWorker || !inProgress(item)) return result
         // The first submission was acknowledged. A later click is a new
@@ -236,14 +239,15 @@ export function ActionReceipts({ instance, inspect }: {
   inspect: (requestId: string, receipt: Receipt) => void
 }) {
   const book = actionBook(instance)
-  useEffect(() => { book?.refresh() }, [book, instance])
+  useEffect(() => { book?.refresh(instance) }, [book, instance])
   if (!book || !book.entries.value.length) return null
   return html`<section className="ap-card" aria-label="작업 요청 기록">
     <h3 className="ap-card-title">작업 요청 기록</h3>
     ${book.entries.value.map(ticket => html`<div className="la-toolbar" key=${ticket.address.request_id}>
       <span role="status">${ticket.busy ? '확인 중…' : ticket.issue || !ticket.state ? '결과 미확인' : labels[ticket.state]}</span>
       ${ticket.issue && html`<span>${ticket.issue}</span>`}
-      ${ticket.address.instance_id !== instance.instance_id && html`<span>교체 전 워커</span>`}
+      ${!belongsTo(ticket, instance) && html`<span>교체 전 워커</span>`}
+      ${inProgress(ticket) && !belongsTo(ticket, instance) && html`<span>이전 요청은 결과 조회로 확인하세요.</span>`}
       <code style=${{ overflowWrap: 'anywhere' }}>${ticket.address.request_id}</code>
       ${!finished(ticket) && html`<button type="button" className="btn-ghost" disabled=${ticket.busy}
         onClick=${() => void book.check(ticket)}>결과 조회</button>`}

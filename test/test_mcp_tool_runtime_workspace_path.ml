@@ -346,6 +346,12 @@ let test_runtime_publishes_before_open_and_discovers_without_owner_fanout () =
       let fs = Eio.Stdenv.fs env in
       let first_owner = "startup-valid-owner" in
       let second_owner = "startup owner with spaces" in
+      let guest =
+        Masc.Keeper_microvm_github_identity.recovery_owner
+          ~base_path ~keeper_name:first_owner ~backend:Apple_container
+          ~network_mode:Network_none
+      in
+      let broken_guest = String.sub guest 0 (String.length guest - 1) ^ "x" in
       seed_prepared_recovery
         ~fs
         ~base_path
@@ -356,6 +362,10 @@ let test_runtime_publishes_before_open_and_discovers_without_owner_fanout () =
         ~base_path
         ~owner:second_owner
         ~operation_id:(require_uuid "77777777-7777-4777-8777-777777777777");
+      seed_prepared_recovery ~fs ~base_path ~owner:guest
+        ~operation_id:(require_uuid "88888888-8888-4888-8888-888888888888");
+      seed_prepared_recovery ~fs ~base_path ~owner:broken_guest
+        ~operation_id:(require_uuid "99999999-9999-4999-8999-999999999999");
       Eio.Switch.run
       @@ fun sw ->
       let state = create_runtime env sw ~base_path in
@@ -418,7 +428,7 @@ let test_runtime_publishes_before_open_and_discovers_without_owner_fanout () =
         (List.length before_demand.owners);
       (match before_demand.discovery with
        | Recovery_test.Snapshot_discovery_complete rows ->
-         Alcotest.(check int) "both names observed" 2 (List.length rows)
+         Alcotest.(check int) "all four names are discovered" 4 (List.length rows)
        | Recovery_test.Snapshot_discovery_required
        | Recovery_test.Snapshot_discovery_running
        | Recovery_test.Snapshot_discovery_failed _ ->
@@ -430,8 +440,8 @@ let test_runtime_publishes_before_open_and_discovers_without_owner_fanout () =
         Yojson.Safe.Util.
           (settled_health |> member "global_blocking" |> to_bool);
       Alcotest.(check int)
-        "MASC identity rejection is aggregated"
-        1
+        "the malformed guest and invalid Keeper are rejected, both real owners pass"
+        2
         Yojson.Safe.Util.
           (settled_health
            |> member "row_counts"

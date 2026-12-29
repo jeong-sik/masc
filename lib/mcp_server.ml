@@ -667,11 +667,11 @@ let publication_recovery_owner_identity_rejected_count rows =
       | Fs_compat.Publication_recovery.Invalid_owner_name _ ->
         identity_rejected
       | Fs_compat.Publication_recovery.Discovered_owner owner ->
-        (match
-           Keeper_id.Keeper_name.of_string
-             (Fs_compat.Publication_recovery.owner_to_string owner)
-         with
+        let name = Fs_compat.Publication_recovery.owner_to_string owner in
+        (match Keeper_id.Keeper_name.of_string name with
          | Ok _ -> identity_rejected
+         | Error _ when Keeper_microvm_github_identity.is_recovery_owner name ->
+           identity_rejected
          | Error _ ->
            checked_health_count_increment
              ~count:Owner_identity_rejected_health_count

@@ -3,6 +3,7 @@
 import { shifted } from './note-edits.mjs'
 import { noteCandidates, notesFor } from './note-index.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
+import { rollReadout } from './roll-readout.mjs'
 
 const ROWS = 25
 const RULER = 25
@@ -418,6 +419,7 @@ export function pianoRoll(container, palette, actions) {
   const frame = overlay('ms-roll-frame')
   cursor.hidden = frame.hidden = true
   container.append(canvas, cursor, frame, head)
+  const readout = rollReadout(container, pitchName, drumNames)
   let state,
     drag,
     windowNotes,
@@ -595,6 +597,13 @@ export function pianoRoll(container, palette, actions) {
   const barMiddle = (at, { gutter, beat }) => gutter + ((at - state.first) / state.ppq) * beat + HANDLE_WIDTH / 2
   const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
   const noteAt = p => visibleNotes().findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
+  const inputAt = p => ({
+    tick: Math.floor(p.time / state.step) * state.step, pitch: p.pitch, duration: state.step, velocity: 96,
+  })
+  const showSelection = () => readout.selection(state)
+  canvas.onpointerleave = () => {
+    if (state && !drag) showSelection()
+  }
   // A short note is all middle: it is moved, not stretched.
   function atEnd(note, p, grid) {
     const pixels = ticks => (ticks / state.ppq) * grid.beat
@@ -652,15 +661,19 @@ export function pianoRoll(container, palette, actions) {
     // A picked note takes the others along, and any other note is picked alone.
     if (note) actions.pick(state.picked.has(note.id) ? [...picked.filter(id => id !== note.id), note.id] : [note.id], !strength)
     drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note', id: e.pointerId }
+    showSelection()
     canvas.setPointerCapture(e.pointerId)
   }
   canvas.onpointermove = (e) => {
     if (!state || drag && drag.id !== e.pointerId) return
     const grid = metrics(), p = point(e, grid)
     if (!drag) {
-      const note = state.writable && p.x >= grid.gutter && noteAt(p)
-      const cursor = note && atEnd(note, p, grid) ? 'ew-resize' : ''
+      const inside = p.y >= RULER && p.y < grid.bottom && p.x >= grid.gutter
+      const note = inside && noteAt(p)
+      const cursor = !state.writable || !note ? '' : atEnd(note, p, grid) ? 'ew-resize' : 'grab'
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor
+      if (inside && !state.lead) readout.point(state, note, note ? null : inputAt(p))
+      else showSelection()
       return
     }
     drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
@@ -685,6 +698,7 @@ export function pianoRoll(container, palette, actions) {
         current.chosen ??= notesFor(state.notes, state.picked)
         current.change = shifted(current.chosen, current.delta, state.step)
         redraw()
+        readout.preview(state, current.kind, current.change(current.note))
       })
     }
   }
@@ -693,7 +707,10 @@ export function pianoRoll(container, palette, actions) {
     drag = undefined
     if (ended?.frame !== undefined) cancelAnimationFrame(ended.frame)
     if (!frame.hidden) frame.hidden = true
-    if (restore && ended?.change) redraw()
+    if (ended?.change) {
+      if (restore) redraw()
+      showSelection()
+    }
     return ended
   }
   canvas.onpointerup = (e) => {
@@ -706,7 +723,7 @@ export function pianoRoll(container, palette, actions) {
       if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p, grid))])], false)
       // Release the selection before a second click can write a new note.
       else if (picked.length && !start.more) actions.pick([], false)
-      else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)
+      else if (!start.more) actions.add(inputAt(start))
       return
     }
     // A click is for the one note under it, and in the velocity lane sets it.
@@ -770,12 +787,17 @@ export function pianoRoll(container, palette, actions) {
       }
       state = next
       redraw()
+      if (!container.hidden) {
+        if (drag?.change) readout.preview(state, drag.kind, drag.change(drag.note))
+        else showSelection()
+      }
     },
     position,
     dragging: () => drag !== undefined,
     close() {
       if (drag?.frame !== undefined) cancelAnimationFrame(drag.frame)
       drag = undefined
+      readout.close()
       observer.disconnect()
     },
   }

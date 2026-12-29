@@ -106,18 +106,27 @@ async function moveNote(page, studio) {
   assert(start)
   const pitch = studio.locator('[data-el=pitch]')
   const before = Number(await pitch.inputValue())
+  const hint = studio.locator('.ms-roll-pitch')
+  const selected = await hint.innerText()
+  let preview
   await page.mouse.move(start.x, start.y)
   const finish = await observeGesture(studio)
   try {
     await page.mouse.down()
     await page.mouse.move(start.x, start.y - 3 * start.height, { steps: 24 })
+    await hint.evaluate(() => new Promise(requestAnimationFrame))
+    preview = await hint.innerText()
+    assert.notEqual(preview, selected)
+    assert.equal(Number(await pitch.inputValue()), before, 'A preview cannot replace the numeric edit')
   } finally {
     await page.mouse.up()
     console.info('MUSIC_ROLL', JSON.stringify(await finish()))
   }
   assert(Number(await pitch.inputValue()) > before, 'The dropped note must sound higher')
+  assert.equal(await hint.innerText(), preview)
   await studio.locator('[data-el=undo]').click()
   assert.equal(Number(await pitch.inputValue()), before)
+  assert.equal(await hint.innerText(), selected)
 }
 
 export async function checkStudioCanvases(page, url, size, directory) {
@@ -163,6 +172,7 @@ export async function checkStudioCanvases(page, url, size, directory) {
     assert.deepEqual(roll.restored, roll.before)
     if (size === 'desktop') await moveNote(page, studio)
     await studio.locator('[data-el=scoreView]').click()
+    assert.equal(await studio.locator('.ms-roll-readout').isVisible(), false)
     assert.equal(await picked.getAttribute('data-note-id'), 'open')
     await studio.locator('[data-el=libraryMenu] summary').click()
     await studio.locator('[data-el=library]').selectOption('clip')

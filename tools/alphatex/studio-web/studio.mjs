@@ -654,7 +654,7 @@ export function mountStudio(host, bridge) {
   const sourceViewport = originalViewport(ui.score)
   const roll = pianoRoll(ui.roll, palette, {
     interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
-    add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
+    add: note => editFromRoll(() => addNote(note)),
     pick(ids, audition) {
       if (busy) return
       if (!ids.length) return clearSelection()
@@ -1242,6 +1242,7 @@ export function mountStudio(host, bridge) {
       notes: t.notes,
       drum: t.channel === 9,
       picked: new Set(picked),
+      lead: n,
       writable: editable,
       entry: n ? null : entry,
       step: step(),

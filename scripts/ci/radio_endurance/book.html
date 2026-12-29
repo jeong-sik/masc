@@ -181,6 +181,8 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 #title-example{display:grid;gap:24px;grid-template-columns:1.05fr 1fr;align-items:center;margin-top:18px}
 #received-title{width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
 #cut-number{color:var(--gold);margin-bottom:6px}
+#audio-time{display:flex;gap:4px 16px;align-items:baseline;flex-wrap:wrap}
+#audio-time span{white-space:nowrap}
 #cut-unknown:empty{display:none}
 @media(max-width:760px){#title-example{grid-template-columns:1fr;gap:15px}}
 </style>
@@ -569,7 +571,11 @@ function titleEdge(item) {
   pic.alt="제목 "+fmt(item.before)+"Hz에서 "+fmt(item.after)+"Hz로 전환"
   put("cut-number",item.minute+"분째　/　"+fmt(item.before)+" → "+fmt(item.after)+" Hz")
   const diff=t=>t===0?"동시":fmt(Math.abs(t))+"ms "+(t<0?"앞":"뒤")
-  put("audio-time","소리　좌 "+diff(item.intervals[0])+"　·　우 "+diff(item.intervals[1]))
+  el("audio-time").replaceChildren(...item.intervals.map((v,n)=>{
+    const detail=document.createElement("span")
+    detail.textContent=(n?"오른쪽 ":"왼쪽 ")+diff(v)
+    return detail
+  }))
   put("cut-timing","0부터 센 첫 새 화면은 "+fmt(item.number)+"번입니다. "+fmt(item.pixels)+"개 픽셀을 대조했습니다. "+(item.same===0?"인코더가 배정한 화면 번호와 같습니다.":item.same!=null?"입력에서 "+fmt(item.same)+"프레임 차이가 났습니다.":""))
 }
 function updateMinute(i) {

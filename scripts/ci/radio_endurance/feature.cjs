@@ -11,11 +11,16 @@ async function exercise(browser,name,width,height){
     const page=await context.newPage();
     // WebKit also blocks file: navigation in offline mode. Intercept all HTTP(S) requests.
     await context.route(/^https?:\/\//,route=>route.abort());
-    const row={engine:name,version:browser.version(),width,height,external:[],errors:[],jumps:[],routes:[]};
+    const row={engine:name,version:browser.version(),width,height,localObjects:[],external:[],errors:[],jumps:[],routes:[]};
     log.push(row);
     page.on("pageerror",err=>row.errors.push(String(err)));
-    page.on("request",req=>{if(!req.url().startsWith("file:"))row.external.push(req.url())});
-    await page.addInitScript(()=>{window.playbackErrors=[];document.addEventListener("error",event=>{
+    page.on("request",req=>{
+      const src=req.url()
+      if(/^blob:null\/[a-f0-9-]{36}$/.test(src))row.localObjects.push({resource:req.resourceType(),method:req.method(),url:src})
+      else if(!src.startsWith("file:"))row.external.push(src)
+    })
+    page.on("websocket",s=>row.external.push(s.url()))
+    await page.addInitScript(()=>{window.playbackErrors=[];document.addEventListener("securitypolicyviolation",e=>window.playbackErrors.push(["csp",e.blockedURI]));document.addEventListener("error",event=>{
       if(event.target instanceof HTMLMediaElement)window.playbackErrors.push([event.target.id,event.target.error?.message])
     },true)});
     await page.goto(pathToFileURL(path.join(show,"index.html")).href);

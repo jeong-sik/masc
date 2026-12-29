@@ -926,6 +926,7 @@ let prompt
       ~blocks
       ?before_send
       ?on_prompt_sent
+      ?on_prompt_delivery_unknown
       ?(permission_policy = Runtime_acp_permission.Allow_all)
       ?(on_event = ignore)
       ?prior_context_used
@@ -1087,18 +1088,9 @@ let prompt
              |> Option.value ~default:Runtime_acp_protocol.End_turn
            in
            let raw_usage = Runtime_acp_session_update.parse_prompt_usage_of_profile profile json in
+           let counts = Runtime_acp_usage.at_completion ~streamed:!streamed_usage ~terminal:raw_usage in
            let merged_usage =
-             if raw_usage.input_reported || raw_usage.output_reported || raw_usage.total_tokens > 0
-             then
-               { raw_usage with
-                 context_used = !last_context_used
-               ; context_size = !last_context_size
-               }
-             else
-               { !streamed_usage with
-                 context_used = !last_context_used
-               ; context_size = !last_context_size
-               }
+             { counts with context_used = !last_context_used; context_size = !last_context_size }
            in
            Ok (stop_reason, merged_usage))
     }
@@ -1113,7 +1105,8 @@ let prompt
   let on_sent () = sent := true; Option.iter (fun f -> f ()) on_prompt_sent in
   let result =
     Fun.protect ~finally:clear_active_turn (fun () ->
-      try Runtime_acp_connection.rpc_call_with_wait ?before_send ~on_sent t
+      try Runtime_acp_connection.rpc_call_with_wait ?before_send ~on_sent
+            ?on_write_unknown:on_prompt_delivery_unknown t
             ~method_name:"session/prompt" ~params ~decoder ~wait:wait_prompt with
       | Eio.Cancel.Cancelled _ as exn ->
         (* A cancelled local authorization has no remote prompt to stop. *)

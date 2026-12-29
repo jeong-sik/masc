@@ -127,7 +127,13 @@ let test_unknown_runtime_is_not_claimed_by_the_spawn_path () =
       bool
       "an unconfigured id is left to the Agent_core path to report"
       false
-      (Masc.Fusion_official_client.is_official_client ~runtime_id:"nope.not-configured"))
+      (Masc.Fusion_official_client.is_official_client ~runtime_id:"nope.not-configured");
+    match Masc.Fusion_official_client.run_panelist ~base_dir:"." ~runtime_id:"nope.not-configured"
+        ~system_prompt:"" ~prompt:"cannot dispatch" () with
+    | Error (_, usage) ->
+      check bool "setup refusal did not consume an attempt" true
+        (Fusion_types.equal_usage usage Fusion_types.not_invoked)
+    | Ok _ -> fail "unknown runtime answered")
 ;;
 
 let panel_group models : Fusion_policy.panel_group =
@@ -243,7 +249,7 @@ let test_official_client_judge_reaches_its_client () =
        failf "an official-client judge must not reach build_agent: %s" detail
      | Error (_, usage) ->
        check (option int) "a silent client reports no input" None usage.input_tokens;
-       check int "no measured attempt" 0 usage.observed_attempts);
+       check (option int) "no measured attempt" (Some 0) usage.observed_attempts);
     match !observed_trace with
     | Some
         { Fusion_types.observed_actors = []
@@ -776,7 +782,8 @@ protocol = %S
 command = %S
 |} service (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") effort) service protocol cli);
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
-      let check_usage usage =
+      let check_usage (usage : Fusion_types.usage) =
+        check (option int) (mode ^ " a single submitted call") (Some 1) usage.total_attempts;
         check (option int) (mode ^ " failed input") (Some input_tokens) usage.Fusion_types.input_tokens;
         check (option int) (mode ^ " failed output") (Some 7) usage.output_tokens in
       (match in_eio_context (fun () -> Masc.Fusion_official_client.run_panelist
@@ -1247,9 +1254,9 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
   let absent = acp [] and zero = acp ["inputTokens",`Int 0; "outputTokens",`Int 0] in
   check (option int) "ACP no report" None absent.input_tokens;
   check (option int) "ACP observed zero" (Some 0) zero.input_tokens;
-  check int "both counts observed" 1 zero.observed_attempts;
+  check (option int) "both counts observed" (Some 1) zero.observed_attempts;
   let partial = acp ["inputTokens",`Int 12] in
-  check int "one axis is incomplete" 0 partial.observed_attempts;
+  check (option int) "one axis is incomplete" (Some 0) partial.observed_attempts;
   check (option int) "reported axis is preserved" (Some 12) partial.input_tokens;
   check (option int) "unreported axis is absent" None partial.output_tokens;
   let claude = Usage.claude_usage

@@ -14,7 +14,7 @@
 (** 패널·심판 후보의 실행 시도 순서와 관측한 토큰 소계.
     [Not_invoked]는 모델 호출 전의 거절이며 호출 수에서 제외한다.
     [observed_attempts]는 두 수치를 모두 보고한 완료 시도 수다.
-    소계는 하나도 관측하지 않은 축에서 [None]이다. *)
+    소계는 하나도 관측하지 않은 축에서 [None]이다. 시도 기록 자체가 없으면 횟수도 [None]이다. *)
 type attempt_usage =
   | Not_invoked
   | Unreported
@@ -25,11 +25,15 @@ type attempt_usage =
 type usage = private
   { input_tokens : int option
   ; output_tokens : int option
-  ; observed_attempts : int
-  ; total_attempts : int
+  ; observed_attempts : int option
+  ; total_attempts : int option
   ; attempts : attempt_usage list
   }
 [@@deriving yojson, show, eq]
+
+val unavailable_usage : usage
+(** No per-attempt evidence exists. Both attempt counts and both subtotals
+    are absent. No number of calls is inferred. *)
 
 val empty_usage : usage
 val not_invoked : usage

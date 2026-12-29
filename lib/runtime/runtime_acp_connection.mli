@@ -173,6 +173,7 @@ val log_host_error : t -> Runtime_acp_error.error -> unit
 
 val rpc_call_with_wait :
   ?before_send:(unit -> (unit, string) result) -> ?on_sent:(unit -> unit) ->
+  ?on_write_unknown:(unit -> unit) ->
   ?on_result:(Yojson.Safe.t -> unit) -> t -> method_name:string -> params:Yojson.Safe.t ->
   decoder:'a Runtime_acp_protocol.json_decoder ->
   wait:(rpc_response Eio.Promise.t -> (rpc_response, Runtime_acp_error.error) result) ->

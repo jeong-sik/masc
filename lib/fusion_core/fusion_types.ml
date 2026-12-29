@@ -11,8 +11,8 @@ type attempt_usage =
 type usage =
   { input_tokens : int option
   ; output_tokens : int option
-  ; observed_attempts : int
-  ; total_attempts : int
+  ; observed_attempts : int option
+  ; total_attempts : int option
   ; attempts : attempt_usage list
   }
 [@@deriving yojson, show, eq]
@@ -39,8 +39,10 @@ let summarize attempts =
       | Reported {input;output} -> add i (Some input), add o (Some output), observed + 1, total + 1)
       (Ok None, Ok None, 0, 0) attempts in
   { input_tokens=Result.value input ~default:None; output_tokens=Result.value output ~default:None
-  ; observed_attempts; total_attempts; attempts }
+  ; observed_attempts=Some observed_attempts; total_attempts=Some total_attempts; attempts }
 
+let unavailable_usage =
+  { input_tokens=None; output_tokens=None; observed_attempts=None; total_attempts=None; attempts=[] }
 let empty_usage = summarize []
 let not_invoked = summarize [Not_invoked]
 let unreported_usage = summarize [Unreported]
@@ -54,7 +56,11 @@ let reported_usage ~input ~output =
   if input < 0 || output < 0 then partial_usage ~input:(Some input) ~output:(Some output)
   else summarize [Reported {input;output}]
 
-let add_usage a b = summarize (a.attempts @ b.attempts)
+let sum_usage rows =
+  if List.exists (fun row -> Option.is_none row.total_attempts) rows then unavailable_usage
+  else summarize (List.concat_map (fun row -> row.attempts) rows)
+
+let add_usage a b = sum_usage [a;b]
 
 let usage_of_yojson json =
   Result.bind (usage_of_yojson json) (fun saved ->
@@ -64,7 +70,8 @@ let usage_of_yojson json =
         (Option.is_some input || Option.is_some output)
         && valid_count input = input && valid_count output = output
       | Reported {input;output} -> input >= 0 && output >= 0 in
-    if List.for_all valid saved.attempts && equal_usage saved (summarize saved.attempts)
+    if equal_usage saved unavailable_usage
+       || (List.for_all valid saved.attempts && equal_usage saved (summarize saved.attempts))
     then Ok saved
     else Error "Fusion usage differs from its recorded attempts")
 
@@ -432,14 +439,10 @@ type seat_route =
 [@@deriving yojson, show, eq]
 
 let panel_total rows =
-  summarize (List.concat_map (function
-    | Answered row -> row.usage.attempts
-    | Failed row -> row.usage.attempts) rows)
+  sum_usage (List.map (function Answered row -> row.usage | Failed row -> row.usage) rows)
 
 let judge_total rows =
-  summarize (List.concat_map (function
-    | Synthesized row -> row.usage.attempts
-    | Judge_failed row -> row.usage.attempts) rows)
+  sum_usage (List.map (function Synthesized row -> row.usage | Judge_failed row -> row.usage) rows)
 
 type deliberation_evidence =
   { question : string

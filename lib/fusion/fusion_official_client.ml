@@ -973,7 +973,7 @@ let run_observed ~submitted ?(on_usage = fun _ -> ()) ?(host_tools = No_host_too
                         ~session_id:session.session_id
                         ~blocks
                         ~permission_policy:host.permission_policy
-                        ~on_prompt_sent:submitted ()
+                        ~on_prompt_sent:submitted ~on_prompt_delivery_unknown:submitted ()
                     with
                     | Error err -> acp_failed err
                     | Ok res ->

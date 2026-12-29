@@ -65,7 +65,13 @@ let test_parse_wire_updates_and_usage () =
   check (option int) "cached_read_tokens" (Some 17945) usage.cached_read_tokens;
   check (option int) "a reported zero cache write" (Some 0) usage.cached_write_tokens;
   check int "thought_tokens" 405 usage.thought_tokens;
-  check int "total_tokens" 34203 usage.total_tokens
+  check int "total_tokens" 34203 usage.total_tokens;
+  let zero = parse_prompt_usage (`Assoc ["usage", `Assoc ["inputTokens",`Int 0; "outputTokens",`Int 0]]) in
+  let latest = Runtime_acp_usage.at_completion ~streamed:usage ~terminal:zero in
+  check int "a final reset cannot erase streaming spend" 15716 latest.input_tokens;
+  let free = Runtime_acp_usage.at_completion ~streamed:Runtime_acp_usage.empty_usage ~terminal:zero in
+  check bool "a zero with no contrary observation remains measured" true
+    (free.input_reported && free.output_reported && free.input_tokens=0 && free.output_tokens=0)
 ;;
 
 (* Pinned directly to live PR #54358 wire payloads for Antigravity and Mistral Vibe. *)

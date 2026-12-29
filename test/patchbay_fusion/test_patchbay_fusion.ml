@@ -586,7 +586,24 @@ let test_recover_dispatched_without_evidence () =
     in
     Alcotest.(check int) "0 pending after emit" 0 (List.length pending_after))
 
-let test_recover_dispatched_with_prewritten_settled_evidence () =
+let without_attempt_observations (stored : ES.stored_evidence) =
+  let open Yojson.Safe.Util in
+  let zero = `Assoc ["input_tokens",`Int 0; "output_tokens",`Int 0] in
+  let seat = function
+    | `List [tag; `Assoc fields] ->
+      `List [tag; `Assoc (("usage",zero) :: List.remove_assoc "usage" fields)]
+    | _ -> Alcotest.fail "unexpected seat" in
+  let json = Yojson.Safe.from_string stored.canonical_json in
+  let evidence = json |> member "body" |> member "evidence" in
+  let rows key = `List (List.map seat (evidence |> member key |> to_list)) in
+  let evidence = `Assoc (["panel",rows "panel"; "judges",rows "judges"; "judge_usage",zero] @
+       List.filter (fun (key,_) -> not (List.mem key ["panel";"judges";"panel_usage";"judge_usage"]))
+         (to_assoc evidence)) in
+  let body = `Assoc ["kind",`String "settled_evidence";"evidence",evidence] in
+  Yojson.Safe.to_string (`Assoc (["schema_version",`Int 1;"body",body] @
+      List.remove_assoc "body" (List.remove_assoc "schema_version" (to_assoc json))))
+
+let test_recover_dispatched_with_prewritten_settled_evidence ~counts_only () =
   with_temp_masc_dir (fun masc_dir ->
     let admission =
       expect_ok
@@ -623,6 +640,20 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
              ; body = Settled_evidence ev
              })
     in
+    let pre_stored =
+      if not counts_only then pre_stored else
+      let run_id = r.FR.request_id in
+      let bytes = without_attempt_observations pre_stored in
+      let path = expect_ok "evidence path" (ES.evidence_path ~masc_dir ~run_id) in
+      write_raw_file path bytes;
+      let loaded = expect_ok "unmeasured decision" (ES.read_terminal ~masc_dir ~run_id ()) in
+      Alcotest.(check string) "the receipt binds original bytes" bytes loaded.canonical_json;
+      (match loaded.record.body with
+       | ES.Settled_evidence evidence ->
+         Alcotest.(check (option int)) "never infer a zero token bill" None evidence.judge_usage.input_tokens;
+         Alcotest.(check (option int)) "unknown attempt count" None evidence.panel_usage.total_attempts
+       | Degraded_terminal _ -> Alcotest.fail "verdict lost");
+      loaded in
     let pending = (expect_ok "recover_all" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "1 pending emission" 1 (List.length pending);
     let (item : FR.pending_emission) = List.hd pending in
@@ -652,6 +683,18 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
             ; evidence_revision_digest = pre_stored.ES.revision_digest
             ; ended_at = test_now
             }));
+    let again = expect_ok "recover pending" (FR.recover_all ~masc_dir ~now:test_now) in
+    Alcotest.(check int) "pending signal remains deliverable" 1 (List.length again.owed);
+    let digest = (List.hd again.owed).FR.evidence_revision_digest in
+    let delivery = expect_ok "consume the original" (ES.read_delivery_result
+        ~masc_dir ~run_id:r.request_id ~expected_digest:digest) in
+    let answer = "computed before crash" in
+    Alcotest.(check bool) "original answer and decision" true
+      (delivery = `Assoc ["outcome", `String "settled";
+                          "decision", `Assoc ["kind",`String "answer"; "answer",`String answer];
+                          "resolved_answer", `String answer]);
+    Alcotest.(check bool) "a different digest cannot deliver" true
+      (Result.is_error (ES.read_delivery_result ~masc_dir ~run_id:r.request_id ~expected_digest:"other"));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
     let done_pending = (expect_ok "recover_all post-emit" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
@@ -764,7 +807,9 @@ let () =
         ; Alcotest.test_case
             "Dispatched with pre-written Settled_evidence preserves settled"
             `Quick
-            test_recover_dispatched_with_prewritten_settled_evidence
+            (test_recover_dispatched_with_prewritten_settled_evidence ~counts_only:false)
+        ; Alcotest.test_case "unmeasured settled decision survives restart" `Quick
+            (test_recover_dispatched_with_prewritten_settled_evidence ~counts_only:true)
         ; Alcotest.test_case
             "Terminal_pending_emit re-emits until mark_emitted"
             `Quick

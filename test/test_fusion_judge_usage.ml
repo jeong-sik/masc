@@ -261,12 +261,12 @@ let test_usage_coverage () =
   let partial = panel T.unreported_usage and complete = panel zero in
   check (option int) "partial input" (Some 1234) partial.input_tokens;
   check (option int) "partial output" (Some 567) partial.output_tokens;
-  check int "one reporter" 1 partial.observed_attempts;
-  check int "two respondents" 2 partial.total_attempts;
-  check int "zero is a report" 2 complete.observed_attempts;
+  check (option int) "one reporter" (Some 1) partial.observed_attempts;
+  check (option int) "two respondents" (Some 2) partial.total_attempts;
+  check (option int) "zero is a report" (Some 2) complete.observed_attempts;
   check (option int) "missing is never zero" None T.unreported_usage.input_tokens;
   let retried = T.add_usage T.not_invoked (T.add_usage sample_usage T.unreported_usage) in
-  check int "build failures did not call the runtime" 2 retried.total_attempts;
+  check (option int) "build failures did not call the runtime" (Some 2) retried.total_attempts;
   check bool "walk order" true (retried.attempts =
     [T.Not_invoked; T.Reported {input=1234;output=567}; T.Unreported]);
   let wire = T.usage_to_yojson retried in

@@ -35,6 +35,17 @@ let empty_usage =
   }
 ;;
 
+let at_completion ~(streamed : usage) ~(terminal : usage) =
+  let positive (u : usage) =
+    u.input_tokens > 0 || u.output_tokens > 0 || u.total_tokens > 0
+    || u.thought_tokens > 0 || Option.exists ((<) 0) u.cached_read_tokens
+    || Option.exists ((<) 0) u.cached_write_tokens in
+  if positive terminal then terminal
+  else if positive streamed then streamed
+  else if terminal.input_reported || terminal.output_reported then terminal
+  else streamed
+;;
+
 type normalized_usage =
   { input_tokens : int
   ; output_tokens : int

@@ -20,6 +20,10 @@ type usage =
 
 val empty_usage : usage
 
+val at_completion : streamed:usage -> terminal:usage -> usage
+(** Retain a positive stream sample if all terminal counters reset to zero.
+    Without such a sample a reported zero is distinct from no report. *)
+
 type normalized_usage =
   { input_tokens : int
   ; output_tokens : int

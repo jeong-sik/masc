@@ -71,6 +71,9 @@ type terminal_record =
 
 val terminal_record_to_yojson : terminal_record -> Yojson.Safe.t
 val terminal_record_of_yojson : Yojson.Safe.t -> (terminal_record, string) result
+(** A settled decision is deliverable independently of token accounting.
+    Records without attempt observations carry unknown coverage. The digest
+    continues to bind the original bytes, which are never rewritten. *)
 
 (** Persisted record paired with its exact serialized bytes and SHA-256 hex
     digest ([revision_digest]). *)

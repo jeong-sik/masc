@@ -160,7 +160,9 @@ let tools ~visit ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keep
      | Local_guest ->
        expect "Execute selected another VM" (member "microvm_backend" executed = `String "firecracker")
      | First_ssh | Resumed_ssh ->
-       expect "Execute selected another endpoint" (member "via" executed = `String via));
+       let location = member "execution_location" executed in
+       expect "Execute did not run in the workspace guest root"
+         (member "playground_root" location = `String ("/masc-work/" ^ meta.name)));
     expect "Execute did not read the written file over Firecracker"
       (member "output" executed = `String content);
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)

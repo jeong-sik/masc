@@ -365,8 +365,8 @@ let test_an_act_taken_back_while_it_waits_is_not_started () =
       await clock (fun () -> state config ~instance_id ~request_id = "failed_before_effect")) waiting;
     check (list string) "the worker ran only the first" [ running ] !(worker.calls))
 
-let test_schedule_read_failure_parks_actions_until_rechecked () =
-  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+let test_schedule_read_failure ~retire () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
     let release, resolve = Eio.Promise.create () in
     worker.barrier := Some release;
     let schedule schedule_id =
@@ -396,12 +396,20 @@ let test_schedule_read_failure_parks_actions_until_rechecked () =
       check (list string) "no calls on recovery data" [running] !(worker.calls);
       List.iter (fun request_id ->
         check string "still queued" "queued" (state config ~instance_id ~request_id)) [withdrawn;owed]);
-    let module Runner = Server_schedule_runner_loop in
-    let next = Runner.run_tick ~clock:(fun () -> 205.) config ~state:Runner.initial_state in
-    await clock (fun () -> state config ~instance_id ~request_id:withdrawn = "failed_before_effect"
-                           && state config ~instance_id ~request_id:owed = "confirmed");
-    ignore (Runner.run_tick ~clock:(fun () -> 206.) config ~state:next);
-    check (list string) "only the surviving request ran, once" [owed;running] !(worker.calls))
+    if retire then (
+      declare ~enabled:false "quiz.toml";
+      await clock (fun () -> Option.is_none (live_instance config));
+      List.iter (fun request_id ->
+        check string "stopping a parked request records no effect" "failed_before_effect"
+          (state config ~instance_id ~request_id)) [withdrawn;owed];
+      check (list string) "stopping never starts either request" [running] !(worker.calls))
+    else (
+      let module Runner = Server_schedule_runner_loop in
+      let next = Runner.run_tick ~clock:(fun () -> 205.) config ~state:Runner.initial_state in
+      await clock (fun () -> state config ~instance_id ~request_id:withdrawn = "failed_before_effect"
+                             && state config ~instance_id ~request_id:owed = "confirmed");
+      ignore (Runner.run_tick ~clock:(fun () -> 206.) config ~state:next);
+      check (list string) "only the surviving request ran, once" [owed;running] !(worker.calls)))
 
 let test_an_act_that_started_in_time_does_not_expire () =
   with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
@@ -873,7 +881,9 @@ let () =
         ; test_case "an act taken back while it waits is not started" `Quick
             test_an_act_taken_back_while_it_waits_is_not_started
         ; test_case "an unreadable schedule parks the queue until a successful tick" `Quick
-            test_schedule_read_failure_parks_actions_until_rechecked
+            (test_schedule_read_failure ~retire:false)
+        ; test_case "stopping settles scheduled actions still awaiting a ledger read" `Quick
+            (test_schedule_read_failure ~retire:true)
         ; test_case "an act that started in time does not expire" `Quick
             test_an_act_that_started_in_time_does_not_expire
         ; test_case "a change after the start does not start the act again" `Quick

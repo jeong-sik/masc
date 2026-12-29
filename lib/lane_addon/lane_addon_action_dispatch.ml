@@ -521,9 +521,12 @@ let take_scheduled_turn ~config ~request_id record =
           Lane_addon_instance.Ledger_busy
       | Masc_domain.System
           ( Masc_domain.System_error.NotInitialized | Masc_domain.System_error.IoError _
-          | Masc_domain.System_error.ValidationError _
-          | Masc_domain.System_error.StructuredValidation _
-          | Masc_domain.System_error.StorageUnavailable _ )
+          | Masc_domain.System_error.StorageUnavailable _ ) ->
+          Log.Misc.warn "Lane act %s waits for its schedule lock: %s"
+            request_id (Masc_domain.masc_error_to_string error);
+          Lane_addon_instance.Ledger_unread
+      | Masc_domain.System
+          (Masc_domain.System_error.ValidationError _ | Masc_domain.System_error.StructuredValidation _)
       | Masc_domain.Task _ | Masc_domain.Agent _ | Masc_domain.Auth _ ->
           Lane_addon_instance.Start_recorded (Error (Masc_domain.masc_error_to_string error))
 let resume_scheduled_acts ~config =

@@ -32,6 +32,8 @@ export function originalViewport(host) {
   let away = []
   const resize = new ResizeObserver(reveal)
   function clear() {
+    // A detached original can be shown again from the beginning.
+    for (const { node } of away) node.removeAttribute('data-distant')
     away = []
     resize.disconnect()
     host.removeEventListener('scroll', reveal)

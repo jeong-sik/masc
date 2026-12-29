@@ -93,7 +93,9 @@ it('keeps both scroll limits and reveals the same notation on a jump or a taller
   host.scrollLeft = 1900
   host.dispatchEvent(new Event('scroll'))
   expect(visible()).toContain(across)
+  viewport.leave()
   viewport.clear()
+  expect(visible()).toHaveLength(5)
 })
 
 it('uses the final height when the width returns to its painted size before the next frame', () => {

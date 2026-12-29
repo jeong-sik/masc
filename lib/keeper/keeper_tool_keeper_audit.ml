@@ -46,6 +46,13 @@ let selection (args : Yojson.Safe.t) =
       | Some (`Bool include_ok) -> Ok include_ok
       | Some _ -> Error "include_ok must be a boolean"
     in
+    let* limit =
+      match List.assoc_opt D.limit.key fields with
+      | None -> Ok D.limit.default
+      | Some (`Int n) -> Ok n
+      | Some _ -> Error "limit must be an integer"
+    in
+    let* () = if limit > 0 then Ok () else Error "limit must be positive" in
     let* selected =
       match names with
       | _ :: _ ->
@@ -61,13 +68,7 @@ let selection (args : Yojson.Safe.t) =
           | Some (`String name) when validate_name (String.trim name) -> Ok (Some (String.trim name))
           | Some _ -> Error "after must be a keeper name"
         in
-        let* limit =
-          match List.assoc_opt D.limit.key fields with
-          | None -> Ok D.limit.default
-          | Some (`Int n) -> Ok (min 500 (max 0 n))
-          | Some _ -> Error "limit must be an integer"
-        in
-        Ok (Discover { after; limit })
+        Ok (Discover { after; limit = min 500 limit })
     in
     Ok (selected, include_ok)
   | _ -> Error "expected keeper audit arguments"

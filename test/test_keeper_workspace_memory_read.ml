@@ -291,12 +291,16 @@ let test_permissions_and_active_snapshot () =
         (count, resources), world v.last_committed_seq
       | View.Missing -> fail "the World view disappeared")
   in
+  let active () = Masc.World_memory_snapshot.read ~base_path () |> world in
+  let raw = active () in
   let n, hash = discover () in
   check int "both active rows are readable" 2 n;
   let counts, cursor = view () in
   check (pair int int) "the resource can open its target" (2, 1) counts;
   allowed := false;
   check int "a permission change applies without a database commit" 0 (fst (discover ()));
+  check bool "a warm active read reused the raw rows across different permissions"
+    true (raw == active ());
   check (pair (pair int int) int) "revocation also hides the resource and cursor"
     ((0, 0), 0) (view ());
   allowed := true;
@@ -304,7 +308,7 @@ let test_permissions_and_active_snapshot () =
   retire base_path 6. first World.Molted;
   let count, next = discover () in
   check bool "a different connection's commit invalidates the active read" true
-    (count = 1 && not (String.equal hash next));
+    (count = 1 && not (String.equal hash next) && raw != active ());
   let remaining, newer = view () in
   check (pair int int) "a retired fact cannot authorize a resource" (1, 0) remaining;
   check bool "the readable retirement advances the cursor" true (newer > cursor)

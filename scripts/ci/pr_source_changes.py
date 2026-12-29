@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
@@ -45,17 +45,44 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # scripts/embed-setup.py, masc.opam.locked). A list of source extensions
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
-NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
-# The merge worker has no Dune checkout. The full-checkout test compares
-# these paths with the inputs of the rules that generate OCaml sources.
-DASHBOARD_BUILD_INPUTS = frozenset({
+#
+# Some rules do take files of these folders by pattern, and use nothing but
+# their bytes: lib/server/dune hashes the music programs, and ocaml-crunch
+# writes the files of an add-on as escaped strings. No contents of such a file
+# can stop the build. The hash also stops when one of its patterns matches
+# nothing; the tests of tools/alphatex take it on every change there. Of 171
+# type-check jobs sampled from 2026-12-28 to 2026-12-29T05:00Z, 29 had nothing
+# else to compile. All 29 passed, after a median of 453 s.
+NOT_BUILD_INPUTS = (
+    "addons/design-studio/", "addons/music-studio/", "addons/radio/", "addons/tests/",
+    "changelog.d/", "dashboard/", "docs/", "knowledge/", "proofs/",
+    "tools/alphatex/", "tools/design/",
+)
+# The files in those folders that a rule names one by one. The build stops
+# without them, and two are read for more than their bytes (site_routes.py
+# runs, diagram-fence-tags.json is parsed). The merge worker has no Dune
+# checkout, so they are listed; `type-check` compares the list with the Dune
+# files before it compiles.
+NAMED_BUILD_INPUTS = frozenset({
+    "addons/design-studio/guide.md",
+    "addons/design-studio/lane.toml",
+    "addons/music-studio/lane.toml",
+    "addons/radio/clock-material.toml",
+    "addons/radio/site_routes.py",
     "dashboard/src/lib/artifact-foundation/components.css",
     "dashboard/src/lib/artifact-foundation/elements.css",
     "dashboard/src/lib/artifact-foundation/fonts.css",
     "dashboard/src/lib/artifact-foundation/tokens.json",
     "dashboard/src/lib/diagram-fence-tags.json",
     "dashboard/src/lib/sse-wire.mjs",
+    "tools/alphatex/alphatab-studio.patch",
+    "tools/alphatex/native/Info.plist",
+    "tools/alphatex/package.json",
+    "tools/alphatex/pnpm-lock.yaml",
+    "tools/alphatex/pnpm-workspace.yaml",
 })
+# Dune reads these in every folder it walks.
+DUNE_FILES = ("dune", "dune-project")
 # The files no build rule reads. `CHANGELOG.md` is the folded changelog at the
 # root of the tree, and a release refold pull request rewrites it while it
 # deletes fragments, which ran `dune build @check` for 7 to 9 minutes on each
@@ -105,7 +132,7 @@ RADIO_PACKAGE = "addons/radio/"
 RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
 RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_[^/]*_in_ocaml\.py")
 # Exact OCaml executables built by `.github/workflows/pr-type-check.yml` when
-# `radio_web == 'true'`. Their local OCaml inputs are derived from Dune's
+# `radio_programs == 'true'`. Their local OCaml inputs are derived from Dune's
 # transitive dependency graph rather than maintained as a manual path list.
 RADIO_PROGRAM_TARGETS: tuple[str, ...] = (
     "bin/masc_radio_recording.exe",
@@ -166,15 +193,15 @@ type Plan = Alone | Lower | Top
 
 
 def is_source(path: str) -> bool:
-    """True when a change to `path` can change what `dune build @check` reads.
+    """True when a change to `path` can change the result of `dune build @check`.
 
-    A few dashboard files also supply the server. The review worker's
-    Python modules have their own tests and no compiled consumer. Other
-    scripts, including generators and embedded programs, still compile.
+    The review worker's Python modules have their own tests and no compiled
+    consumer. Other scripts, including generators and embedded programs, still
+    compile.
     """
-    if path in DASHBOARD_BUILD_INPUTS:
-        return True
     directory, _, name = path.rpartition("/")
+    if path in NAMED_BUILD_INPUTS or name in DUNE_FILES:
+        return True
     if directory == "scripts/review" and name.endswith(".py"):
         return False
     return not path.startswith(NOT_BUILD_INPUTS) and path not in NOT_BUILD_INPUT_FILES
@@ -211,7 +238,8 @@ def needs_rocq_check(paths: Iterable[str]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class RadioInputs:
-    tests: tuple[str, ...]
+    web: tuple[str, ...]
+    programs: tuple[str, ...]
     inputs: tuple[str, ...]
 
 
@@ -233,13 +261,14 @@ def radio_inputs() -> RadioInputs:
             result.append(path)
         return tuple(result)
 
-    tests = paths("web") + paths("programs")
+    web, programs = paths("web"), paths("programs")
+    tests = web + programs
     for path in tests:
         if not re.fullmatch(r"addons/tests/test_radio_[\w-]+\.py", path) or RADIO_IN_OCAML.fullmatch(path):
             raise ValueError(f"invalid explicit radio test {path!r}")
     if len(frozenset(tests)) != len(tests):
         raise ValueError(f"duplicate radio test in {RADIO_MANIFEST}")
-    return RadioInputs(tests, paths("inputs"))
+    return RadioInputs(web, programs, paths("inputs"))
 
 
 @cache
@@ -270,57 +299,50 @@ def radio_program_inputs(repo_root: Path | None = None) -> _ProgramInputs:
     return _radio_program_inputs_for_root(root)
 
 
-def _is_static_radio_web_input(path: str, radio: RadioInputs) -> bool:
+def is_radio_web_input(path: str) -> bool:
+    """True for what the page, installer and command line tests read.
+
+    They run in `changes`, where nothing compiles OCaml, so no OCaml source can
+    change their result, and every other job waits for them. While the linked
+    libraries of the radio programs selected them too, 47 of the 65 runs seen
+    between 2026-12-28 and 2026-12-29T05:00Z changed nothing they read, and
+    held the other jobs for a median of 132 s.
+    """
+    radio = radio_inputs()
     return (
         path == RADIO_MANIFEST
-        or path == DUNE_DEPS_SCRIPT
-        or path.startswith(RADIO_PACKAGE)
-        or path.startswith(RADIO_PLAYER_TESTS)
-        or path in radio.tests
-        or RADIO_IN_OCAML.fullmatch(path) is not None
+        or path.startswith((RADIO_PACKAGE, RADIO_PLAYER_TESTS))
+        or path in radio.web
         or path in radio.inputs
         or path in CHECK_DEFINITIONS
     )
 
 
-def _could_be_radio_program_input(path: str) -> bool:
-    return path.startswith(_RADIO_PROGRAM_ROOTS)
-
-
-def is_radio_web_input(
-    path: str,
-    *,
-    program_inputs: _ProgramInputs | None = None,
-) -> bool:
-    radio = radio_inputs()
-    if _is_static_radio_web_input(path, radio):
-        return True
-    if not _could_be_radio_program_input(path):
-        return False
-    inputs = radio_program_inputs() if program_inputs is None else program_inputs
-    return inputs.matches(path)
-
-
-def needs_radio_web_check(
-    paths: Iterable[str],
-    *,
-    program_inputs: _ProgramInputs | None = None,
-) -> bool:
-    return any(is_radio_web_input(path, program_inputs=program_inputs) for path in paths)
-
-
-def needs_pr_radio_web_check(found: Scope, git_dir: str, merge: str) -> bool:
-    if not found.paths:
-        return False
-    radio = radio_inputs()
-    if any(_is_static_radio_web_input(path, radio) for path in found.paths):
-        return True
-    if not any(_could_be_radio_program_input(path) for path in found.paths):
-        return False
-    program_inputs = _load_dune_deps().program_inputs_from_git(
-        git_dir, merge, RADIO_PROGRAM_TARGETS
+def _is_radio_file(path: str) -> bool:
+    return (
+        is_radio_web_input(path)
+        or path == DUNE_DEPS_SCRIPT
+        or path in radio_inputs().programs
+        or RADIO_IN_OCAML.fullmatch(path) is not None
     )
-    return any(program_inputs.matches(path) for path in found.paths)
+
+
+def needs_radio_web_check(paths: Iterable[str]) -> bool:
+    return any(is_radio_web_input(path) for path in paths)
+
+
+def needs_radio_programs_check(
+    paths: Iterable[str], linked: Callable[[], _ProgramInputs] = radio_program_inputs
+) -> bool:
+    """True for a file of the radio or of a library its OCaml programs link.
+
+    `linked` reads the Dune files, and only when an OCaml path has to be asked.
+    """
+    changed = tuple(paths)
+    if any(_is_radio_file(path) for path in changed):
+        return True
+    sources = [path for path in changed if path.startswith(_RADIO_PROGRAM_ROOTS)]
+    return bool(sources) and any(map(linked().matches, sources))
 
 
 def needs_alphatex_check(paths: Iterable[str]) -> bool:
@@ -496,6 +518,7 @@ class Checks:
     src: bool
     rocq: bool
     radio_web: bool
+    radio_programs: bool
     alphatex: bool
     design_engine: bool
     graphql_schema: bool
@@ -504,12 +527,13 @@ class Checks:
     suite_since: str | None
 
 
-def checks(found: Scope, *, rocq: bool, radio_web: bool | None = None) -> Checks:
+def checks(found: Scope, *, rocq: bool, radio_programs: bool) -> Checks:
     paths = found.paths
     return Checks(
         src=needs_type_check(paths),
         rocq=rocq,
-        radio_web=needs_radio_web_check(paths) if radio_web is None else radio_web,
+        radio_web=needs_radio_web_check(paths),
+        radio_programs=radio_programs,
         alphatex=needs_alphatex_check(paths),
         design_engine=needs_design_engine_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
@@ -545,8 +569,11 @@ def main() -> int:
     if isinstance(chosen, Top):
         refs = (*refs, chosen.base_ref)
     rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
-    radio_web = needs_pr_radio_web_check(found, git_dir, merge)
-    print(json.dumps(asdict(checks(found, rocq=rocq, radio_web=radio_web))))
+    radio_programs = needs_radio_programs_check(
+        found.paths,
+        lambda: _load_dune_deps().program_inputs_from_git(git_dir, merge, RADIO_PROGRAM_TARGETS),
+    )
+    print(json.dumps(asdict(checks(found, rocq=rocq, radio_programs=radio_programs))))
     return 0
 
 

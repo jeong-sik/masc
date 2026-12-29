@@ -11,6 +11,7 @@
     "addons/tests/test_radio_studio.py"
   ],
   "programs": [
+    "addons/tests/test_radio_source_paths.py",
     "addons/tests/test_radio_recording_decider.py",
     "addons/tests/test_radio_canonical_recordings.py",
     "addons/tests/test_radio_broadcast_station.py"

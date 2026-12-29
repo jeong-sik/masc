@@ -6,8 +6,8 @@ of scripts/ci/pr_source_changes.py.
 The `rocq-proofs` job of .github/workflows/pr-type-check.yml runs only when
 this answer is `true`, so a path the verifier reads that answers `false`
 skips the proofs, and the skipped check still satisfies the ruleset. The
-radio web tests in the `changes` job and the radio recording tests in
-`type-check` are gated the same way by `radio-web`, the
+radio web tests in the `changes` job are gated the same way by `radio-web`,
+the radio program tests in `type-check` by `radio-programs`, the
 `graphql-schema-check` job by `graphql-schema`, and the `design-engine` job by
 `design-engine`.
 """
@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -46,6 +47,38 @@ def load(name: str) -> ModuleType:
 
 SOURCES = load("pr_source_changes")
 MANUAL = load("manual_rocq")
+
+
+class BuildInputs(unittest.TestCase):
+    def test_files_the_build_only_copies_or_never_reads_skip_the_compile(self) -> None:
+        for path in (
+            "addons/design-studio/engine/worker.mjs",
+            "addons/music-studio/studio/index.html",
+            "addons/radio/web.py",
+            "addons/radio/site/app.js",
+            "addons/tests/test_radio_web.py",
+            "knowledge/research/tablature.md",
+            "tools/alphatex/engine.mjs",
+            "tools/alphatex/native/MusicSession.swift",
+            "tools/design/src/compose.ts",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(SOURCES.needs_type_check([path]))
+
+    def test_a_named_input_or_a_dune_file_in_those_folders_compiles(self) -> None:
+        for path in (
+            "addons/radio/site_routes.py",
+            "addons/design-studio/lane.toml",
+            "tools/alphatex/package.json",
+            "tools/alphatex/native/dune",
+            "docs/examples/dune",
+            "addons/camera/lane.toml",
+            "tools/vst/host.py",
+            "scripts/install-alphatex.sh",
+            ".github/workflows/pr-type-check.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(SOURCES.needs_type_check(["knowledge/research/tablature.md", path]))
 
 
 class RocqInputs(unittest.TestCase):
@@ -90,8 +123,8 @@ class RocqInputs(unittest.TestCase):
         self.assertFalse(SOURCES.needs_rocq_check([]))
 
 
-class RadioWebInputs(unittest.TestCase):
-    def test_paths_the_radio_tests_read(self) -> None:
+class RadioInputs(unittest.TestCase):
+    def test_paths_both_groups_read(self) -> None:
         for path in (
             "addons/radio/web.py",
             "addons/radio/site/app.js",
@@ -102,13 +135,6 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_song_notes.py",
             "addons/tests/test_radio_song_cards.py",
             "addons/tests/test_radio_show_songs.py",
-            "addons/tests/test_radio_recording_decider.py",
-            "addons/tests/test_radio_canonical_recordings.py",
-            "addons/tests/test_radio_broadcast_station.py",
-            "config/patch-templates/preset-broadcast-station/patch.toml",
-            "addons/tests/test_radio_station_in_ocaml.py",
-            "addons/tests/test_radio_store_in_ocaml.py",
-            "addons/tests/test_radio_catalog_in_ocaml.py",
             "addons/tests/radio_page.py",
             "addons/tests/radio_player/fixture.cjs",
             "addons/tests/radio_player/video.test.cjs",
@@ -117,6 +143,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_replay.test.cjs",
             "addons/tests/radio_notes.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
+            "config/patch-templates/preset-broadcast-station/patch.toml",
             "scripts/ci/radio-pr.json",
             "scripts/ci/run-radio-tests.sh",
             "scripts/ci/run_tests_without_skips.py",
@@ -124,6 +151,24 @@ class RadioWebInputs(unittest.TestCase):
             "scripts/lib/stable_executable.py",
             "scripts/lib/radio-source-id.sh",
             "scripts/radio-ctl.py",
+            ".github/workflows/pr-type-check.yml",
+            "scripts/ci/pr_source_changes.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(SOURCES.needs_radio_web_check([path]))
+                self.assertTrue(SOURCES.needs_radio_programs_check([path]))
+
+    def test_paths_only_the_program_tests_read(self) -> None:
+        # `changes` compiles nothing, so none of these can fail its web tests,
+        # and every other job would wait for them.
+        for path in (
+            "addons/tests/test_radio_source_paths.py",
+            "addons/tests/test_radio_recording_decider.py",
+            "addons/tests/test_radio_canonical_recordings.py",
+            "addons/tests/test_radio_broadcast_station.py",
+            "addons/tests/test_radio_station_in_ocaml.py",
+            "addons/tests/test_radio_store_in_ocaml.py",
+            "addons/tests/test_radio_catalog_in_ocaml.py",
             "lib/radio_recording/radio_recording.ml",
             "lib/radio_recording_laws/radio_recording_laws.ml",
             "lib/radio_recording_wire/radio_recording_wire.ml",
@@ -149,11 +194,10 @@ class RadioWebInputs(unittest.TestCase):
             "bin/masc_addon_worker.mli",
             "bin/dune",
             "scripts/ci/dune_deps.py",
-            ".github/workflows/pr-type-check.yml",
-            "scripts/ci/pr_source_changes.py",
         ):
             with self.subTest(path=path):
-                self.assertTrue(SOURCES.needs_radio_web_check([path]))
+                self.assertTrue(SOURCES.needs_radio_programs_check([path]))
+                self.assertFalse(SOURCES.needs_radio_web_check([path]))
 
     def test_paths_the_radio_tests_do_not_read(self) -> None:
         for path in (
@@ -168,6 +212,7 @@ class RadioWebInputs(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_radio_web_check([path]))
+                self.assertFalse(SOURCES.needs_radio_programs_check([path]))
 
     def test_radio_program_targets_match_pr_type_check_workflow(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -194,7 +239,7 @@ class RadioWebInputs(unittest.TestCase):
         self.assertIn("bin/masc_addon_worker.", inputs.module_prefixes)
 
         # Independently compute per-target local library closures from the repo's
-        # Dune files and assert every transitively linked directory triggers radio_web.
+        # Dune files and assert every transitively linked directory selects the program tests.
         libs: dict[str, list[tuple[str, list[str]]]] = {}
         exes: dict[tuple[str, str], list[str]] = {}
         for top in ("bin", "lib", "packages"):
@@ -250,11 +295,27 @@ class RadioWebInputs(unittest.TestCase):
             for lib_dir in sorted(closure_dirs):
                 with self.subTest(target=target, lib_dir=lib_dir):
                     self.assertIn(f"{lib_dir}/", inputs.directories)
-                    self.assertTrue(SOURCES.needs_radio_web_check([f"{lib_dir}/probe.ml"]))
+                    self.assertTrue(SOURCES.needs_radio_programs_check([f"{lib_dir}/probe.ml"]))
 
-    def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
+    def test_radio_test_imports_select_the_group_that_imports_them(self) -> None:
+        radio = SOURCES.radio_inputs()
+        in_ocaml = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in (ROOT / "addons/tests").glob("test_radio_*_in_ocaml.py")
+        )
+        for group, tests, selects in (
+            ("web", radio.web, SOURCES.needs_radio_web_check),
+            ("programs", (*radio.programs, *in_ocaml), SOURCES.needs_radio_programs_check),
+        ):
+            imported = self.local_imports(tests)
+            self.assertTrue(imported, f"expected local imports from the {group} tests")
+            for path in sorted(imported):
+                with self.subTest(group=group, path=path):
+                    self.assertTrue(selects([path]))
+
+    def local_imports(self, tests: Iterable[str]) -> set[str]:
         discovered: set[str] = set()
-        queue = list(SOURCES.radio_inputs().tests)
+        queue = list(tests)
         visited: set[str] = set()
         while queue:
             test_rel = queue.pop(0)
@@ -287,10 +348,7 @@ class RadioWebInputs(unittest.TestCase):
                             discovered.add(candidate)
                             if base == "addons/tests" and candidate not in visited:
                                 queue.append(candidate)
-        self.assertTrue(discovered, "expected local imports from radio web tests")
-        for rel_path in sorted(discovered):
-            with self.subTest(path=rel_path):
-                self.assertTrue(SOURCES.needs_radio_web_check([rel_path]))
+        return discovered
 
 
 class GraphqlSchemaInputs(unittest.TestCase):
@@ -921,10 +979,12 @@ class PullRequestChecks(unittest.TestCase):
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertIs(self.decision(merge, stack)["rocq"], False)
 
-    def test_a_radio_change_answers_true_for_radio_web_only(self) -> None:
-        merge = self.commit("addons/radio/web.py", "x = 1\n")
-        self.assertIs(self.decision(merge)["radio_web"], True)
-        self.assertIs(self.decision(merge)["rocq"], False)
+    def test_a_radio_page_change_runs_its_tests_without_compiling_the_tree(self) -> None:
+        plan = self.decision(self.commit("addons/radio/web.py", "x = 1\n"))
+        self.assertIs(plan["radio_web"], True)
+        self.assertIs(plan["radio_programs"], True)
+        self.assertIs(plan["src"], False)
+        self.assertIs(plan["rocq"], False)
 
     def test_registering_radio_tests_selects_and_runs_them_without_the_prover(self) -> None:
         root = Path(self.git)
@@ -941,10 +1001,12 @@ class PullRequestChecks(unittest.TestCase):
         registration = self.commit(manifest, json.dumps({
             "web": ["addons/tests/test_radio_web.py", web], "programs": [program], "inputs": [helper],
         }))
-        for change in (registration, self.commit(web, ""), self.commit(program, ""), self.commit(helper, "")):
+        page, driver = self.commit(web, ""), self.commit(program, "")
+        for change in (registration, page, driver, self.commit(helper, "")):
             plan = self.decision(change, script=script)
-            for check in ("radio_web", "src", "binary_free"):
+            for check in ("radio_programs", "binary_free"):
                 self.assertIs(plan[check], True)
+            self.assertIs(plan["radio_web"], change != driver)
             self.assertIs(plan["rocq"], False)
 
         # Exercise the very same commands as the two jobs, including discovery
@@ -979,6 +1041,7 @@ class PullRequestChecks(unittest.TestCase):
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base, "ref": "main"}})
         combined = self.decision(self.stack_merge(base, registration, proof), stack, script=script)
         self.assertIs(combined["radio_web"], True)
+        self.assertIs(combined["radio_programs"], True)
         self.assertIs(combined["rocq"], True)
 
     def test_an_incomplete_radio_manifest_fails_the_required_check(self) -> None:
@@ -994,14 +1057,16 @@ class PullRequestChecks(unittest.TestCase):
                 }))
                 self.decision(merge, script=script)
 
-    def test_an_ordinary_source_change_answers_false_for_radio_web(self) -> None:
-        merge = self.commit("lib/x.ml", "let x = 1\n")
-        self.assertIs(self.decision(merge)["radio_web"], False)
+    def test_an_ordinary_source_change_runs_no_radio_test(self) -> None:
+        plan = self.decision(self.commit("lib/x.ml", "let x = 1\n"))
+        self.assertIs(plan["radio_web"], False)
+        self.assertIs(plan["radio_programs"], False)
 
-    def test_a_lower_stack_layer_answers_false_for_radio_web(self) -> None:
+    def test_a_lower_stack_layer_runs_no_radio_test(self) -> None:
         merge = self.commit("addons/radio/web.py", "x = 1\n")
-        stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertIs(self.decision(merge, stack)["radio_web"], False)
+        plan = self.decision(merge, json.dumps({"number": 1, "position": 1, "size": 2}))
+        self.assertIs(plan["radio_web"], False)
+        self.assertIs(plan["radio_programs"], False)
 
     def test_a_schema_change_answers_true_for_graphql_schema_only(self) -> None:
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
@@ -1045,12 +1110,14 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(self.decision(merge, stack)["graphql_schema"], True)
         self.assertIs(self.decision(merge)["graphql_schema"], False)
 
-    def test_a_top_stack_layer_answers_true_for_radio_web(self) -> None:
+    def test_a_top_stack_layer_runs_the_radio_tests(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
         base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertIs(self.decision(merge, stack)["radio_web"], True)
+        plan = self.decision(merge, stack)
+        self.assertIs(plan["radio_web"], True)
+        self.assertIs(plan["radio_programs"], True)
 
     def _commit_synthetic_radio_dune_tree(self) -> str:
         self.commit("dune-project", "(lang dune 3.22)\n(name masc)\n")
@@ -1138,7 +1205,9 @@ class PullRequestChecks(unittest.TestCase):
                 self.git = str(origin_repo)
                 merge = self.commit(path, content)
                 self.shallow_fetch(merge)
-                self.assertIs(self.decision(merge)["radio_web"], expected)
+                plan = self.decision(merge)
+                self.assertIs(plan["radio_programs"], expected)
+                self.assertIs(plan["radio_web"], False)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux exposes configurable pipe sizes")
     def test_git_program_inputs_drain_replies_during_a_large_batch(self) -> None:

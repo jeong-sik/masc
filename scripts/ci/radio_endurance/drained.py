@@ -91,7 +91,9 @@ def test(spec):
             progress=sender.stdout.splitlines()[-10:])
         if pool:
             try:row["drain_seconds"]=round(future.result(timeout=8),4)
-            except Exception as exc:row["drain_error"]=repr(exc)
+            except Exception as exc:
+                import traceback
+                row["drain_error"]=traceback.format_exc()[-1600:]
         data=packets(out)
         for key,recv in data.items():
             exact=sum(a["data_hash"]==b["data_hash"] for a,b in zip(recv,ref[key]))

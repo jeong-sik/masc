@@ -10,7 +10,15 @@ async def finish_rtmp(listener: socket.socket, target: int) -> float:
         await loop.sock_connect(receiver, ("127.0.0.1", target))
 
         async def publish() -> None:
-            while chunk := await loop.sock_recv(incoming, 65536):
+            while True:
+                try:
+                    chunk = await loop.sock_recv(incoming, 65536)
+                except ConnectionResetError:
+                    # A local FFmpeg can exit with unread receiver replies.
+                    # Its exit status and final timestamp are checked separately.
+                    break
+                if not chunk:
+                    break
                 await loop.sock_sendall(receiver, chunk)
             # Send FIN only in the programme direction. A receiver still
             # reading its queue can send RTMP acknowledgements until EOF.

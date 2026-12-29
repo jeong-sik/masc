@@ -6,7 +6,7 @@ const write=()=>fs.writeFile(path.join(out,"browser.json"),JSON.stringify(log,nu
 async function perform(){
  const browser=await webkit.launch()
  log.version=browser.version()
- const record=(...items)=>{const s=[Date.now(),...items];console.error(JSON.stringify(s));require("node:fs").appendFileSync(path.join(out,"debug.jsonl"),JSON.stringify(s)+"\n")}
+ const traceApple=(...items)=>{const s=[Date.now(),...items];console.error(JSON.stringify(s));require("node:fs").appendFileSync(path.join(out,"debug.jsonl"),JSON.stringify(s)+"\n")}
  const messages=readline.createInterface({input:process.stdin})
  const reader=messages[Symbol.asyncIterator]()
  async function expect(s){const a=await reader.next();assert.equal(a.value,s)}
@@ -23,10 +23,10 @@ async function perform(){
    const p=await ctx.newPage()
    p.setDefaultTimeout(18000)
    p.on("pageerror",e=>log.errors.push([mode,e.message]))
-   await p.exposeFunction("observed",(what,data)=>record(mode,what,data))
-   p.on("crash",()=>record(mode,"crash"))
-   p.on("requestfailed",r=>record(mode,"requestfailed",path.basename(r.url()),r.failure()?.errorText))
-   p.on("response",r=>{if(r.url().includes("/studio/output/"))record(mode,"response",path.basename(r.url()),r.status())})
+   await p.exposeFunction("observed",(what,data)=>traceApple(mode,what,data))
+   p.on("crash",()=>traceApple(mode,"crash"))
+   p.on("requestfailed",r=>traceApple(mode,"requestfailed",path.basename(r.url()),r.failure()?.errorText))
+   p.on("response",r=>{if(r.url().includes("/studio/output/"))traceApple(mode,"response",path.basename(r.url()),r.status())})
    p.on("request",r=>{
       const a=new URL(r.url())
       if(a.protocol==="http:"||a.protocol==="https:"){
@@ -86,9 +86,9 @@ async function perform(){
    const {p,mode}=win
    const start=Date.now()
    await p.bringToFront()
-   record(mode,"click",key)
+   traceApple(mode,"click",key)
    await p.click("#return-"+key)
-   record(mode,"clicked",key)
+   traceApple(mode,"clicked",key)
    const state=await p.waitForFunction(()=>{
      const el=active.at(-1),row=received.at(-1)
      if(!el)return null
@@ -161,7 +161,7 @@ async function perform(){
    console.log("closed")
    assert(!log.players.filter(x=>x.mode==="auto"||(x.mode==="native"&&native.support.native)).some(x=>x.aborted))
  }catch(error){
-   log.failure=String(error);record("failure",error.stack);await write()
+   log.failure=String(error);traceApple("failure",error.stack);await write()
    for(const ctx of contexts){
      const p=ctx.pages()[0]
      if(p)await p.screenshot({path:path.join(out,"error-"+contexts.indexOf(ctx)+".png"),timeout:2300}).catch(()=>{})

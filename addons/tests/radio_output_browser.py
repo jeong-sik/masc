@@ -181,15 +181,44 @@ def pcm_hash(samples: array) -> str:
     return hashlib.sha256(samples.tobytes()).hexdigest()
 
 
+async def check_rolling(script: Path, port: int, folder: Path) -> None:
+    """Start again after the live playlists have evicted their opening segments."""
+    target = folder / "rolling"
+    recorder = await asyncio.create_subprocess_exec(
+        sys.executable, "-B", script, "--port", str(port), "--channel", "main",
+        "--seconds", "8", "--out", target, stdout=asyncio.subprocess.PIPE,
+    )
+    result, _ = await recorder.communicate()
+    assert recorder.returncode == 0, result
+    report = json.loads(result)
+    check = report["audio_comparison"]
+    assert report["audio_match"] and check["method"] == "aac_overlap", check
+    assert check["start_samples"]["radio"] >= 96000 and check["tv_minus_radio_samples"] == 1024
+    assert check["radio_prefix_packets"] == 1 and check["tv_tail_packets"] in (0, 1)
+    assert not check["pcm_equal"] and report["tv"]["integrated_lufs"] is not None
+    # Read individual packet payloads independently of the recorder's comparison.
+    packets = []
+    for name in ("tv.mp4", "radio.m4a"):
+        data = await asyncio.to_thread(subprocess.check_output, [
+            *ANALYSIS, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=data_hash",
+            "-show_data_hash", "sha256", "-of", "json", str(target / name),
+        ])
+        packets.append([p["data_hash"] for p in json.loads(data)["packets"]])
+    tv, radio = packets
+    common = check["common_packets"]
+    assert common == len(radio) - 1 == len(tv) - check["tv_tail_packets"]
+    assert tv[:common] == radio[1:] and tv != radio
+
+
 async def reject_different_audio(script: Path, folder: Path) -> None:
     """Exercise the real recorder against a wrong feed of the right duration and format."""
     media = folder / "mixed-input"
     media.mkdir()
     await asyncio.to_thread(subprocess.run, [
         *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror",
-        "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=3",
-        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=3",
-        "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=3",
+        "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=6",
+        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6",
+        "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=6",
         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads:v", "1",
         "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
         "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init_%v.mp4",
@@ -201,7 +230,7 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
         output = {
             "playlists": {k: base + k + ".m3u8" for k in ("tv", "radio")},
             "state": "live", "width": 960, "height": 540, "fps": 12, "channels": 1,
-            "frames": 36, "held_frames": 0, "slate_frames": 0, "silent_blocks": 0,
+            "frames": 72, "held_frames": 0, "slate_frames": 0, "silent_blocks": 0,
         }
         return web.json_response({"simulcast": "available", "transmission": {"output": output},
                                   "programme": {"channel": "main"}})
@@ -209,22 +238,35 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
     app = web.Application()
     app.router.add_get("/studio/status", status)
     app.router.add_static(base, media)
-    target = folder / "mixed-output"
-    async with TestServer(app) as server:
+
+    async def reject(port: int, target: Path, method: str) -> None:
         recorder = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", script, "--port", str(server.port), "--channel", "main",
+            sys.executable, "-B", script, "--port", str(port), "--channel", "main",
             "--seconds", "2", "--out", target, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         result, errors = await recorder.communicate()
-    (target / "recorder-error.log").write_bytes(errors)
-    assert recorder.returncode == 1 and b"Traceback" not in errors, errors
-    report = json.loads((target / "measurement.json").read_text())
-    assert json.loads(result) == report and report["audio_match"] is False
-    assert (target / "index.html").is_file()
-    tv, radio = pcm(target / "tv.mp4"), pcm(target / "radio.m4a")
-    assert len(tv) == len(radio) and tv != radio
-    assert report["tv"]["pcm_s16le_sha256"] == pcm_hash(tv)
-    assert report["radio"]["pcm_s16le_sha256"] == pcm_hash(radio)
+        (target / "recorder-error.log").write_bytes(errors)
+        assert recorder.returncode == 1 and b"Traceback" not in errors, errors
+        report = json.loads((target / "measurement.json").read_text())
+        assert json.loads(result) == report and report["audio_match"] is False
+        assert report["audio_comparison"]["method"] == method
+        assert (target / "index.html").is_file()
+        tv, radio = pcm(target / "tv.mp4"), pcm(target / "radio.m4a")
+        assert len(tv) == len(radio) and tv != radio
+        assert report["tv"]["pcm_s16le_sha256"] == pcm_hash(tv)
+        assert report["radio"]["pcm_s16le_sha256"] == pcm_hash(radio)
+
+    async with TestServer(app) as server:
+        assert server.port
+        await reject(server.port, folder / "mixed-output", "pcm")
+        for key, method in (("tv", "unverified"), ("radio", "aac_overlap")):
+            # Advance one playlist first and then the other. Even the
+            # expected one-block offset cannot excuse different content.
+            playlist = media / (key + ".m3u8")
+            head, _, items = playlist.read_text().partition("#EXTINF:")
+            playlist.write_text(head.replace("MEDIA-SEQUENCE:0", "MEDIA-SEQUENCE:1")
+                                + "#EXTINF:" + items.split("#EXTINF:", 1)[1])
+            await reject(server.port, folder / ("mixed-after-" + key), method)
 
 
 class OutputExercise:
@@ -364,6 +406,7 @@ class OutputExercise:
         stdout, _ = await self.recorder.communicate()
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
+        await check_rolling(path, station.port, self.folder)
         if self.links:
             # Point this recorder alone at an empty executable search path.
             # Both rendition jobs fail. Neither may publish a success report.

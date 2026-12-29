@@ -977,19 +977,33 @@ denotes a non-finite meter reading. Start and end differences are
 container timestamps. The counters under `while_recording` cover the wall
 time of the capture. The first recorded frames can predate that interval
 because the player opens an existing live window.
-The recorder also compares the complete decoded audio of the two files
-using [FFmpeg's hash muxer](https://ffmpeg.org/ffmpeg-formats.html#hash).
-Each `pcm_s16le_sha256` covers 48 kHz signed 16-bit little-endian PCM
-in channel order, before the loudness filter. Matching silence also
-produces `audio_match: true`. Check the quiet intervals separately.
-When the audio differs, the command writes both recordings and both
-reports, then exits with status 1. Check the starting positions first.
-The live window may have advanced between the two playlist reads.
-The comparison does not align or trim the recordings.
+Each `pcm_s16le_sha256` covers the complete decoded 48 kHz signed 16-bit
+little-endian PCM in channel order, before the loudness filter.
+`audio_comparison.pcm_equal` records whether these [hashes](https://ffmpeg.org/ffmpeg-formats.html#hash)
+match. Each recording process also sends its first AAC packet through
+[framehash](https://ffmpeg.org/ffmpeg-formats.html#framehash) with its
+original timestamp. `start_samples` and `tv_minus_radio_samples` in
+`audio_comparison` refer to the source clock at 48 kHz.
+
+When the starts coincide, `audio_match` requires equal PCM. After the
+first live segment rolls out, the radio playlist can start one AAC
+packet (1,024 samples, 21.33 ms) before the TV audio. In this case
+`method` is `aac_overlap`. The recorder verifies the AAC configuration,
+first packet hashes, packet count and timestamp continuity, then
+compares the ordered payload hashes over the entire common interval.
+It reports the unpaired radio prefix and TV tail separately. All
+packets remain in the files. Matching silence can also pass. Check
+the quiet intervals separately.
+
+A content mismatch, other start difference or unavailable comparison
+leaves both recordings and both reports on disk and exits with status 1.
+Check the source positions first. One live playlist may have advanced
+between the two requests.
 Open `index.html` in the same directory for an offline review. If the
 browser can load both recordings, use either player's position button
-to pause both and seek the other to the same elapsed time. If the
-other recording is shorter, it stops at its end. The report flags digital quiet below
+to pause both and seek the other. For `aac_overlap` the buttons account
+for the measured offset and both files' audio start times. Seeking
+stops at either end. Unmute the video to hear it. The report flags digital quiet below
 −60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
 −60 dB for 2 s. An intentional still or pause can also meet these criteria.
 The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),

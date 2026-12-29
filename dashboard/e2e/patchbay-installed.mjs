@@ -126,6 +126,12 @@ async function checkRecipeRoutes(baseline, readback) {
   await first.locator('summary').click()
   await first.getByLabel('쉬는 멤버가 있을 때만').check()
   await id('otherwise-0').selectOption(release)
+  // An empty group has no one to receive an event, even with a smaller count.
+  check = 'recipe-set-quorum'
+  const lead = page.getByRole('region', { name: '기술 책임', exact: true })
+  await lead.locator('summary').click()
+  await lead.getByLabel('수신 방식').selectOption('quorum')
+  await lead.getByLabel('받을 인원').fill('3')
   await id('trial').click()
   async function exercise(key, source, expected) {
     check = key
@@ -147,6 +153,14 @@ async function checkRecipeRoutes(baseline, readback) {
     const reply = await response.json()
     assert.equal(reply.kind, 'rehearsed')
     assert.equal(reply.sample.from, source)
+    if (source === sources[1]) {
+      const route = patch.cables.find(c => c.from === source)
+      verify('recipe-empty-quorum', () => {
+        assert.equal(route?.to, review + '.in.quorum:3')
+        assert.ok(reply.sample.effects.some(e => e.kind === 'no_member' && e.cables.includes(route.id)))
+      })
+      check = key
+    }
     if (verdict) {
       assert.equal(body.sample.actor, null)
       assert.equal(reply.sample.actor, null)

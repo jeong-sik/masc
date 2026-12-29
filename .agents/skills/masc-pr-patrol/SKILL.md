@@ -102,7 +102,8 @@ query($endCursor: String) {
     + " | \(.title[0:40])"'
 ```
 
-한 줄이 PR 하나다. `asked` 는 리뷰를 요청받은 계정이고 `head` 는 현재 head 에 올라온 리뷰다.
+한 줄이 PR 하나다. `asked` 는 리뷰를 요청받은 계정이고 `head` 는 GitHub가 현재 head에 연결한 리뷰다.
+재검토 요청이 있으면 이 목록만으로 검토를 끝내지 않는다. 아래 ‘다시 리뷰한다’를 따른다.
 승인이 없어도 `head` 에 `COMMENTED` 가 있으면 누가 보고 있을 수 있으니 본문을 연다.
 조회가 실패하면 전체 목록을 본 것이 아니다. GitHub 사용자·팀의 기존 리뷰 요청은 지우지 않는다.
 
@@ -203,7 +204,9 @@ gh api --method POST "repos/jeong-sik/masc/pulls/$pr/reviews" \
 
 ### 다시 리뷰한다
 
-diff 가 바뀐 push 를 하면 GitHub 이 이전 승인을 지운다.
+리베이스 뒤 이전 승인이 새 head에 연결될 수 있다. `headForcePush.eventId`로 `reviewEvents`에서 전후 커밋을 찾는다.
+`earlierReviewIds`는 push 전, `sameTimeReviewIds`는 선후를 가릴 수 없는 리뷰다. `reviews.nodes[].id`로 본문과 제출 시각을 대조한다.
+기록이 없거나 본문의 SHA가 다르면 기존 링크만으로 새 head 검토를 증명할 수 없다.
 
 1. 이전 지적마다 현재 head 에서 풀렸는지 확인한다.
 2. 이전 head 와 새 head 의 차이를 읽는다.

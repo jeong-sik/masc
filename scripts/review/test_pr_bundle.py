@@ -98,6 +98,39 @@ class ReviewBundle(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     read(self.pull.copy(), earlier)
 
+    def test_separates_an_earlier_review_linked_to_the_new_head_across_pages(self):
+        head = {"oid": self.refs["headRefOid"]}
+        old = {"oid": "c" * 40}
+        push = {"id": "push", "__typename": "HeadRefForcePushedEvent",
+                "beforeCommit": old, "afterCommit": head, "createdAt": "2026-12-25T00:30:00Z"}
+        self.earlier["first-event"]["reviewEvents"] = page(push)
+        review = self.earlier["review-page"]["reviews"]["nodes"][0]
+        review.update(commit=head, submittedAt="2026-12-25T00:00:00Z")
+        current = self.pull["reviews"]["nodes"][0]
+        current.update(commit=head, submittedAt="2026-12-25T00:31:00Z")
+
+        result = read(self.pull, self.earlier)
+        self.assertEqual(result["headForcePush"], {
+            "eventId": "push", "earlierReviewIds": ["r6"], "sameTimeReviewIds": [],
+        })
+        self.assertEqual(result["reviewEvents"]["nodes"][0], push)
+        self.assertEqual(result["reviews"]["nodes"][0], review)
+
+    def test_does_not_infer_order_or_use_a_superseded_push(self):
+        head = self.refs["headRefOid"]
+        push = {"id": "p1", "__typename": "HeadRefForcePushedEvent", "beforeCommit": None,
+                "afterCommit": {"oid": head}, "createdAt": "2026-12-25T00:30:00Z"}
+        review = {"id": "r1", "commit": {"oid": head}, "submittedAt": "2026-12-25T01:30:00+01:00"}
+        earlier = {"submittedAt": "2026-12-25T00:25:00Z"}
+        reviews = [review, dict(review, id="r2", submittedAt=None),
+                   dict(earlier, id="r3", commit=None), dict(earlier, id="r4", commit={"oid": "c" * 40})]
+        self.assertEqual(reader.head_force_push(head, [push], reviews), {
+            "eventId": "p1", "earlierReviewIds": [], "sameTimeReviewIds": ["r1"],
+        })
+        for after in (None, {"oid": "d" * 40}):
+            later = dict(push, id="p2", afterCommit=after, createdAt="2026-12-25T01:15:00Z")
+            self.assertIsNone(reader.head_force_push(head, [push, later], reviews))
+
     def test_cannot_return_partial_context_when_a_page_repeats(self):
         self.earlier["comment-page"]["comments"] = page(previous="comment-page") | {"totalCount": 2}
         with self.assertRaises(SystemExit):

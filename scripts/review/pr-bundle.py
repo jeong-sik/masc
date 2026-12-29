@@ -2,6 +2,7 @@
 """Print everything a reviewer reads about one pull request, in one call.
 
 usage: pr-bundle.py OWNER/REPO NUMBER   (needs a signed-in gh)"""
+from datetime import datetime
 import json
 import subprocess
 import sys
@@ -28,11 +29,13 @@ DISCUSSION = {
       totalCount pageInfo{hasPreviousPage startCursor}
       nodes{id databaseId url author{login} editor{login} state submittedAt lastEditedAt commit{oid} body}}""",
     "reviewEvents": """reviewEvents:timelineItems(last:100,before:$before,itemTypes:[
-      READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]){
+      READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT,
+      HEAD_REF_FORCE_PUSHED_EVENT]){
       pageInfo{hasPreviousPage startCursor}
       nodes{__typename ... on Node{id}
         ... on ReadyForReviewEvent{url actor{login} createdAt}
         ... on ConvertToDraftEvent{url actor{login} createdAt}
+        ... on HeadRefForcePushedEvent{actor{login} createdAt beforeCommit{oid} afterCommit{oid}}
         ... on ReviewRequestedEvent{actor{login} createdAt requestedReviewer{
           __typename ... on Actor{login} ... on Team{slug} ... on EnterpriseTeam{slug}}}
         ... on ReviewRequestRemovedEvent{actor{login} createdAt requestedReviewer{
@@ -100,6 +103,24 @@ def read_discussion(repo, number, pull, key, fields):
     return {"totalCount": total, "nodes": nodes}
 
 
+def head_force_push(head, events, reviews):
+    """Show timing evidence for reviews GitHub currently links to the new head."""
+    push = next((e for e in reversed(events) if e["__typename"] == "HeadRefForcePushedEvent"), None)
+    if push is None or (push.get("afterCommit") or {}).get("oid") != head:
+        return None
+    pushed = datetime.fromisoformat(push["createdAt"].replace("Z", "+00:00"))
+    earlier, simultaneous = [], []
+    for review in reviews:
+        if not review.get("submittedAt") or (review.get("commit") or {}).get("oid") != head:
+            continue
+        submitted = datetime.fromisoformat(review["submittedAt"].replace("Z", "+00:00"))
+        if submitted < pushed:
+            earlier.append(review["id"])
+        elif submitted == pushed:
+            simultaneous.append(review["id"])
+    return {"eventId": push["id"], "earlierReviewIds": earlier, "sameTimeReviewIds": simultaneous}
+
+
 def bundle(repo, number):
     pull = read_pull(repo, number, DETAILS + "\n".join(DISCUSSION.values()))
     base, head = pull["baseRefOid"], pull["headRefOid"]
@@ -107,6 +128,8 @@ def bundle(repo, number):
                       "-H", "Accept: application/vnd.github.diff")
     for key, fields in DISCUSSION.items():
         pull[key] = read_discussion(repo, number, pull, key, fields)
+    pull["headForcePush"] = head_force_push(
+        head, pull["reviewEvents"]["nodes"], pull["reviews"]["nodes"])
     latest = read_pull(repo, number, "comments(last:1){totalCount} reviews(last:1){totalCount}")
     check_revision(pull, latest)
     for key in ("comments", "reviews"):

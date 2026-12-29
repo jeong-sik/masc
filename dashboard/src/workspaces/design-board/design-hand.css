@@ -19,7 +19,7 @@
 }
 
 /* Inspecting a drawing and moving its parts must work on the first frame.
-   Only controls that send a note need protection from the second tap. */
+   Keep the full tap guard only for the controls that send a note. */
 .db-hand.db-pin-editor,
 .db-hand.db-picker {
   animation: none;

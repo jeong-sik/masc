@@ -49,15 +49,17 @@ interface Grip {
   shown: Point
 }
 
+export type Reveal = (target: HTMLElement | null) => (() => void) | undefined
+
 /** Opening the editor resizes the stage. Keep keyboard focus immediate, and
  *  let the browser finish that layout before bringing the target into view. */
-export function revealAfterLayout(target: HTMLElement | null) {
+export function revealAfterLayout(target: HTMLElement | null, from?: Point) {
   if (!target) return
   const focused = target.ownerDocument.activeElement
   const stage = target.closest('.db-stage')
   // The last edge-scroll event may arrive after the drop. Only the
   // difference from where the stage was at release is a new scroll.
-  const top = stage?.scrollTop, left = stage?.scrollLeft
+  const top = from?.y ?? stage?.scrollTop, left = from?.x ?? stage?.scrollLeft
   const observer = new ResizeObserver(() => {
     stop()
     if (target.isConnected && target.ownerDocument.activeElement === focused
@@ -76,8 +78,9 @@ export function revealAfterLayout(target: HTMLElement | null) {
 }
 
 /** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
-export function PinInHand({ shot, scale, at, onMove, measured }: {
+export function PinInHand({ shot, scale, at, onMove, measured, reveal }: {
   shot: Shot; scale: number; at: Point; onMove: (to: Point) => void; measured: boolean
+  reveal: Reveal
 }) {
   const pin = useRef<HTMLButtonElement>(null)
   /** How far from the place the finger took it. */
@@ -86,7 +89,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
   useEffect(() => {
     pin.current?.focus({ preventScroll: true })
   }, [at.x, at.y])
-  useEffect(() => revealAfterLayout(pin.current), [at.x, at.y, measured])
+  useEffect(() => reveal(pin.current), [at.x, at.y, measured, reveal])
   // Only the drop changes the inspected point. At a zoomed edge the
   // stage may have scrolled since the last move, so read the current box.
   const target = (held: Grip, { clientX, clientY }: Pick<Grip, 'clientX' | 'clientY'> = held) => {

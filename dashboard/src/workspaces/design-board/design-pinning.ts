@@ -1,7 +1,7 @@
 /** Leaving a word at a place of a picture: the pins in the page, and what the beam offers for the place pointed at. */
 
 import { computed, type ReadonlySignal } from '@preact/signals-react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -13,9 +13,10 @@ import type { Point } from './design-elements'
 import { shotOf, type Lot } from './design-frames'
 import { ElementProperties, useInspection, type Inspection } from './design-inspect'
 import { hearerOf, useStanding } from './design-mail'
-import { PinInHand } from './design-pin-handle'
+import { PinInHand, revealAfterLayout, type Reveal } from './design-pin-handle'
 import { saidBy, type Left } from './design-pins'
 import { conversation } from './design-request'
+import { guardSecondTap, type Tap } from './design-touch'
 
 /** The words that lie ready, each with the glass of its pin's head. */
 const READY = [
@@ -36,6 +37,7 @@ export type Pointed =
       readonly place: Place
       /** Another number for each pin that goes in, and the same one while that is moved. */
       readonly pin: number
+      readonly tap?: Tap
       readonly carried?: Carried
       /** A first drag can end before we know what was picked. */
       readonly pending?: Point
@@ -51,8 +53,9 @@ export interface Pinning {
   /** Whether what the person points at is on this picture of a draft. */
   isOn(draft: number, shot: Shot): boolean
   point(at: Pointed | null): void
-  /** Sticks a new pin in. `by` says how far the element that was picked there was carried. */
-  put(place: Place, by?: Point): void
+  /** Sticks a new pin in. A gesture can carry the element away from the place that was pressed. */
+  put(place: Place, gesture?: { page: HTMLElement; by?: Point; tap?: Tap }): void
+  readonly reveal: Reveal
   /** Leaves this word where the person points, about the element that they chose there. */
   leave(say: string): void
   takeBack(word: Left): Promise<string | null>
@@ -65,6 +68,14 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   const { design } = lot
   const [at, point] = useState<Pointed | null>(null)
   const pin = useRef(0)
+  // A click or drop already measured the drawing. Remember the scroll
+  // position then, before mounting the editor invalidates that layout.
+  const before = useRef<Point | undefined>(undefined)
+  const reveal = useCallback((target: HTMLElement | null) => {
+    const from = before.current
+    before.current = undefined
+    return revealAfterLayout(target, from)
+  }, [])
   useEffect(() => { void pins.send(design) }, [pins, design])
   const left = pins.of(design)
   const words = lot.unanswered ? left.filter(({ by }) => by === undefined) : left
@@ -111,13 +122,16 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   }, [pointing])
 
   return {
-    board, design, words, pointed, point, details,
+    board, design, words, pointed, point, details, reveal,
     isOn: (draft, { frame, picture }) => position?.draft === draft && position.frame === frame && position.picture === picture,
-    put(place, by) {
+    put(place, gesture) {
+      const stage = gesture?.page.closest('.db-stage')
+      before.current = stage ? { x: stage.scrollLeft, y: stage.scrollTop } : undefined
+      const by = gesture?.by
       const { picked } = place
       const went = picked !== undefined && by !== undefined && (by.x !== 0 || by.y !== 0)
       point({ kind: 'place', place, pin: pin.current += 1, carried: went ? carriedBy(picked, by) : undefined,
-        pending: picked === undefined ? by : undefined })
+        tap: gesture?.tap, pending: picked === undefined ? by : undefined })
     },
     leave(say) {
       const inspection = reading.peek()
@@ -190,16 +204,19 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
         data-by=${word.by === undefined ? undefined : 'keeper'} data-turned=${turned(word, shot, scale)}
         aria-label=${saidBy(word)} title=${word.by} aria-expanded=${word.key === open}
         style=${{ left: word.x * scale, top: word.y * scale }}
+        onKeyDown=${preventRepeatedEnter}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
     ${pointed?.kind === 'place' && here && (arrangement?.open.value
       ? html`
       <${MoveHandle}
         key=${pointed.pin} shelf=${board.shelf} arrangement=${arrangement} shot=${shot} at=${pointed.place} scale=${scale}
+        reveal=${pinning.reveal}
       />`
       : html`
       <${PinInHand}
         key=${pointed.pin} shot=${shot} scale=${scale} at=${pointed.place} measured=${inspection?.kind === 'found'}
+        reveal=${pinning.reveal}
         onMove=${({ x, y }: Point) => point({ kind: 'place', place: { ...pointed.place, x, y, picked: undefined }, pin: pointed.pin })}
       />`)}`
 }
@@ -211,8 +228,9 @@ function Close({ onClose }: { onClose: () => void }) {
     </button>`
 }
 
-function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClose }: {
+function NewWord({ inspection, arrangement, tap, cancelPending, hearer, onSay, onClose }: {
   inspection: Inspection; arrangement: Arrangement | null
+  tap?: Tap
   cancelPending?: () => void
   /** The Keeper that gets it at once. */
   hearer: string | null
@@ -236,7 +254,7 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
     if (ready) onSay([arrangement?.words.peek(), own.trim()].filter(Boolean).join('\n'))
   }
   return html`
-    <div className="db-hand db-pin-editor" role="group" aria-label="이 자리에 남길 말">
+    <div className="db-hand db-pin-editor" role="group" aria-label="이 자리에 남길 말" onClickCapture=${guardSecondTap(tap)}>
       ${changed
         ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
         : cancelPending ? html`
@@ -342,7 +360,7 @@ export function DesignWord({ pinning }: { pinning: Pinning }) {
   const close = () => point(null)
   switch (pointed?.kind) {
     case undefined: return null
-    case 'place': return html`<${NewWord} inspection=${inspection} arrangement=${arrangement}
+    case 'place': return html`<${NewWord} inspection=${inspection} arrangement=${arrangement} tap=${pointed.tap}
       cancelPending=${pointed.pending && (() => point({ ...pointed, pending: undefined }))}
       hearer=${hearerOf(board, design, pointed.place.draft)} onSay=${leave} onClose=${close} />`
     case 'word': return html`<${LeftWord} key=${pointed.word.key} pinning=${pinning} word=${pointed.word}

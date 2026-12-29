@@ -25,23 +25,25 @@ automatic observation depends only on changed captured input can opt in:
 refresh_policy = "source_changes"
 ```
 
-With this explicit policy and a binding containing only snapshot files,
-automatic capture compares the exact source envelopes with the last
-successfully committed observation. Those
-envelopes include retained hashes of the original file bytes. An unchanged
-capture does not invoke the worker, append a new observation, or wake downstream
-consumers. `unchanged_source_refreshes` in instance inspection counts these
-skipped refreshes; it is not an output sequence or a completeness measure.
+With this policy the host compares automatic captures when the binding has
+at least one source and every source is a `snapshot_file` or a `lane_output`.
+The two kinds can be combined. File envelopes include hashes of the original
+bytes. For a Lane output the host omits only `observed_at` from each observation
+before comparing the captured envelopes. Capturing the same completed generation
+twice can skip a call. A new generation can change the envelope even when the
+displayed value stays the same.
+
+If the capture matches the last successful commit, the host skips the worker
+call, leaves the observation sequence unchanged and sends no downstream wake.
+`unchanged_source_refreshes` in instance inspection counts these skips.
 
 A changed capture, unavailable source, or recovery produces a new observation.
 A failed worker/commit is retried on the next relevant activity even if source
 bytes match an earlier success. Explicit observations take precedence when they
 coalesce with automatic refresh hints.
 
-Native browser and MSX captures, mixed-source bindings, and producer-output
-notifications are not deduplicated by this file-only policy. A repeated sample
-can carry stateful meaning; the host does not infer otherwise from equal values
-or a package name.
+Bindings with a native browser, MSX or DOS capture always sample the worker
+on a matching hint, even when the other sources are files or Lane outputs.
 
 This is not a file watcher. An export written outside Keeper activity needs an
 explicit observation or a later activity hint. Browser/MSX changes outside the

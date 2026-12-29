@@ -14,7 +14,7 @@ import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
-  reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
+  reachesKeeper, subscribedKeepers, subscriptionAtDestination, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
 import { isServingWorker, type LaneAddonConfiguration } from './types'
 import { workshopOffer } from './addon-workshop-model'
@@ -203,12 +203,20 @@ function effectLine(effect: RackEffect) {
   }
 }
 
+function moveNote(links: readonly SubscriptionLink[], subscription: LaneSubscription, runId: string): string {
+  const target = subscriptionAtDestination(links, subscription, runId)
+  return target
+    ? ` · 이 묶음의 기존 구독을 유지함 (읽은 위치와 ${target.wake ? '깨우기 켜짐' : '참조만'} 설정 유지)`
+    : ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'
+}
+
 /** Where a Keeper stands in the observations of an output it subscribes to. */
 function readingText(link: SubscriptionLink): string {
   const { reading } = link
   if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
   // What the server sent was read with the operator's access, which says nothing of a Keeper that may not read the module.
   if (link.keeperMayRead === false) return '이 Keeper는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
+  if (link.workerChanged) return 'worker가 바뀜 · 읽은 위치 미확인'
   if (reading === null) return '읽는 자리 모름'
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker가 바뀜' : ''}`
 }
@@ -707,7 +715,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               ${strays.map(({ subscription }) => html`
                 <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} className="rack-reason">
                   Keeper <span className="mono">${subscription.keeperName}</span> 가 묶음 <span className="mono">${subscription.runId}</span> 의
-                  <span className="mono"> ${subscription.outputId}</span>을(를) 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
+                  <span className="mono"> ${subscription.outputId}</span>을(를) 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && moveNote(subscriptions ?? [], subscription, subscribable.runId)}
                   ${subscribable !== null && html`
                     <button type="button" className="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
                       data-move-subscription=${subscription.keeperName}

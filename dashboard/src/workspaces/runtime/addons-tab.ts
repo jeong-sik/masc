@@ -166,6 +166,18 @@ function privateStudio(declaration: LaneAddonDeclaration): boolean {
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 
+function readSubscriptions(reason: 'mount' | 'manual' | 'sse') {
+  if (!canManageWorkspaceContent(authSession.peek())) return Promise.resolve()
+  return resourceCache.fetch<SubscriptionConfig>(
+    SUBSCRIPTIONS_CACHE_KEY,
+    (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
+      signal,
+      decode: decodeSubscriptionConfig,
+    }),
+    { ttlMs: 15_000, topics: [], reason },
+  )
+}
+
 interface CreateDeclarationDraft extends DeclarationChoices {
   readonly edited: boolean
   readonly fileName: string
@@ -252,6 +264,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   const subscriptionsSavingRef = useRef<symbol | null>(null)
+  const subscribedWorkers = useRef<ReadonlySet<string> | null>(null)
   const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -357,17 +370,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
-      // stream comes back, and not each time the Lanes change.
-      subscriptionsReason !== null && hasAdminAddonAccess()
-        ? resourceCache.fetch<SubscriptionConfig>(
-            SUBSCRIPTIONS_CACHE_KEY,
-            (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
-              signal,
-              decode: decodeSubscriptionConfig,
-            }),
-            { ttlMs: 15_000, topics: [], reason: subscriptionsReason },
-          )
-        : Promise.resolve(),
+      // stream comes back. A replacement worker also needs one fresh reading below.
+      subscriptionsReason !== null ? readSubscriptions(subscriptionsReason) : Promise.resolve(),
     ]).then(() => {
       if (mountedRef.current && isEpochCurrent(startEpoch)) markViewSynced()
     })
@@ -434,6 +438,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     observingRef.current.clear()
     setObservingIds(new Set())
     subscriptionsSavingRef.current = null
+    subscribedWorkers.current = null
     setSubscriptionsSaving(false)
     setBanner(null)
     if (!canUseAddons) {
@@ -452,12 +457,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
       'lane_addon_exports_changed',
     ])
     let timer: ReturnType<typeof setTimeout> | null = null
+    let due = false
+    let reading = false
+    let stopped = false
+    const refreshWhenReady = () => {
+      if (reading || !due || stopped || !isEpochCurrent(epoch)) return
+      due = false
+      reading = true
+      void loadAddons('sse').finally(() => {
+        reading = false
+        refreshWhenReady()
+      })
+    }
+    // The first notice starts the clock. Let a slow read publish its answer
+    // before asking for all changes that arrived while it was out.
     const scheduleRefresh = () => {
-      if (timer !== null) clearTimeout(timer)
+      if (timer !== null || due) return
       timer = setTimeout(() => {
         timer = null
-        if (!mountedRef.current || !isEpochCurrent(epoch)) return
-        void loadAddons('sse')
+        due = true
+        refreshWhenReady()
       }, 350)
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
@@ -477,6 +496,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const stopFollowing = watchAddonAsks()
 
     return () => {
+      stopped = true
       mountedRef.current = false
       if (timer !== null) clearTimeout(timer)
       unsubFrames()
@@ -560,7 +580,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : allKnownInstances.filter((i) => i.instance_id === addressedInstanceId)
   const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
-  const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
+  const subscriptionConfig = canAdminAddons && subscriptionsObs.kind === 'value' ? subscriptionsObs.data : null
+  const subscriptions = useMemo(() => rack && subscriptionConfig ? linkSubscriptions(rack, subscriptionConfig) : null,
+    [rack, subscriptionConfig])
+  useEffect(() => {
+    if (!subscriptions || subscriptionsSaving || subscriptionsObs.kind !== 'value' || subscriptionsObs.stale) return
+    const previous = subscribedWorkers.current
+    const current = new Set<string>()
+    let needsRead = false
+    for (const link of subscriptions) {
+      const id = link.liveInstanceId
+      if (id === null) continue
+      current.add(id)
+      // On mount, only a mismatched reading proves a cached answer is old.
+      // A later attachment can also follow an unavailable reading in the gap.
+      if (!previous?.has(id) && (link.workerChanged || (previous !== null && link.reading?.kind === 'unavailable'))) needsRead = true
+    }
+    // An inspect that still reports the predecessor must not trigger another one.
+    subscribedWorkers.current = current
+    if (needsRead && isEpochCurrent(epoch) && hasAdminAddonAccess()) {
+      resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
+      void readSubscriptions('sse')
+    }
+  }, [epoch, subscriptions, subscriptionsObs, subscriptionsSaving])
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {

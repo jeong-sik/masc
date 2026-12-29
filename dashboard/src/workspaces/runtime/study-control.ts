@@ -16,7 +16,7 @@ import { openFeedback } from './study-session'
 import { readStudyRows, type StudyResults, type StudyTarget } from './study-results'
 import { studyPages, type StudyPages } from './study-pages'
 import type { LaneAddonInstanceRow, StudyAddress } from './types'
-import type { ActionResult } from './addons-tab'
+import type { ActionResult } from './addon-action-receipts'
 
 const ModelSetup = createPreloadableLazy(async () => (await import('./study-models')).StudyModels).Component
 

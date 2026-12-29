@@ -101,17 +101,27 @@ Use `POST /api/v1/lane-addons/actions` or the generic `masc_lane_act` tool with:
 
 An authenticated request is persisted before the package is invoked. Acceptance
 returns promptly; the optional worker handles it in its own execution flow.
-The Dashboard preserves the selected instance, incarnation and request identity
-when querying a receipt. It does not silently retarget or resend a lost request.
+The Dashboard's row and manual forms track each request by account, workspace
+endpoint, installation (or manual instance), worker and request ID. Switching
+workspaces or leaving the screen cannot replay a submission. In the same tab,
+session storage preserves pending addresses, their last known state and a
+request-specific digest across reloads. The action and result stay in memory.
+If the browser blocks storage, reloading loses the local list. If a digest
+cannot be computed, read the receipt or explicitly stop tracking it before
+sending more input after a reload.
 
-While Lane Add-ons stays open, switching workspaces hides the previous workspace's
-requests and resets the action form. A pending acceptance in one workspace does
-not block another workspace. Returning to the same workspace in the same runtime
-epoch restores its original request IDs and any acceptance received meanwhile.
-Status reads are cancelled on a switch and can be requested again on return.
-Switching does not cancel or replay an action already submitted. This in-memory
-request list does not survive leaving the Add-ons screen or reloading the page;
-the server's durable receipt can still be queried using its recorded request ID.
+The status button and observation refresh only read receipts. After a lost
+reply, submitting the same input looks up the original worker first. If the
+host returns HTTP 400 and the original worker is still selected, that explicit
+submission may retry admission with the same ID and input. This never treats
+the error as proof that the request was absent. The host checks its ledger.
+An acknowledged queued or running action is checked on observation updates
+and again before repeating the input. Once it has settled successfully or
+failed before dispatch, a new submission gets a new ID. The form never retries
+an old address against a replacement worker. For an unknown outcome or an
+unrecoverable receipt the operator can confirm that tracking should stop.
+This clears only the local record. It cannot cancel an accepted request and a
+new submission may duplicate its effect.
 
 Read the receipt with `GET /api/v1/lane-addons/actions?instance_id=...&request_id=...`
 or `masc_lane_action_status`. A repeated request with the same normalized input

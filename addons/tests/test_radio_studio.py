@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import runpy
 import shutil
+import signal
 import socket
 import struct
 import sys
@@ -471,7 +472,9 @@ class LocalStudio(receiver.StationCase):
         replies = iter((
             "raise SystemExit(17)",
             "import time; time.sleep(60)",
-            "import sys; sys.stdout.buffer.write(bytes([0, 64]) * 48000)",
+            # A longer recording keeps producing samples when the check
+            # closes the pipe. Avoid racing normal exit at exactly one second.
+            "import sys; sys.stdout.buffer.write(bytes([0, 64]) * 480000)",
         ))
         children: list[asyncio.subprocess.Process] = []
 
@@ -490,11 +493,11 @@ class LocalStudio(receiver.StationCase):
                     self.assertNotIn("peak_dbfs", failed)
                     self.assertEqual(children[0].returncode, 17)
                     self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 503)
-                    self.assertIsNotNone(children[1].returncode)
-                    self.assertNotEqual(children[1].returncode, 0)
+                    self.assertEqual(children[1].returncode, -signal.SIGKILL)
                     recovered = await (await self.local.get(SIGNAL, headers=CHECK_INPUT)).json()
                     self.assertEqual(recovered["segment"], part["id"])
                     self.assertEqual(recovered["peak_dbfs"], [-6.0])
+                    self.assertEqual(children[2].returncode, -signal.SIGKILL)
                     self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
         finally:
             for child in children:

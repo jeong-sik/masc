@@ -32,8 +32,10 @@
   function dock() {
     // Reparenting the fullscreen element would end fullscreen mode.
     if (document.fullscreenElement === screen && !screen.hidden) return;
-    const target = wide.matches ? stage : tools;
-    if (screen.parentElement !== target) target.prepend(screen);
+    // A first picture may arrive while the user presses Stop feed.
+    // Keep the picture and its fullscreen action after the controls.
+    if (wide.matches && screen.parentElement !== stage) stage.prepend(screen);
+    if (!wide.matches && screen.parentElement !== tools) tools.insertBefore(screen, message);
     stage.hidden = !wide.matches || screen.hidden;
   }
   wide.addEventListener("change", dock);
@@ -50,8 +52,7 @@
     const feed = view?.kind === "feed";
     const auto = view?.kind === "auto";
     caption(link, t("Station studio ↗", "방송국 콘솔 ↗"));
-    caption(toggle, !feed ? t("Studio feed", "스튜디오 수신")
-      : view.received ? t("Audio only", "소리만 듣기") : t("Cancel", "연결 취소"));
+    caption(toggle, feed ? t("Stop feed", "수신 중지") : t("Studio feed", "스튜디오 수신"));
     toggle.setAttribute("aria-pressed", String(feed));
     caption(automatic, auto ? t("Audio only", "소리만 듣기") : t("Visual radio", "보이는 라디오"));
     automatic.setAttribute("aria-pressed", String(auto));

@@ -368,6 +368,37 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.acksAfterRevoke = postRevoke.painted - steady.painted;
     assert(report.acksAfterRevoke > 0);
     assert.equal(postRevoke.output.state, "revoked");
+    // Release the first real JPEG between pointer down and up. A new
+    // canvas or fullscreen button must not displace Stop feed.
+    const cancelling = await open(origin, 390);
+    let permit, timer;
+    const firstFrame = new Promise(resolve => { permit = resolve; });
+    await cancelling.routeWebSocket("**/studio/watch?*", socket => {
+      const server = socket.connectToServer();
+      let first = true;
+      server.onMessage(message => {
+        if (first && typeof message !== "string") {
+          first = false;
+          permit(() => socket.send(message));
+        } else socket.send(message);
+      });
+    });
+    await cancelling.goto(origin + "/?ch=main");
+    const stop = cancelling.locator("#studio-watch");
+    await stop.click();
+    const release = await Promise.race([firstFrame, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No first JPEG")), 7500);
+    })]).finally(() => clearTimeout(timer));
+    const button = await stop.boundingBox();
+    assert(button && await cancelling.isHidden("#studio-screen"));
+    await cancelling.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await cancelling.mouse.down();
+    release();
+    await cancelling.waitForSelector("#studio-screen:visible");
+    await cancelling.mouse.up();
+    report.cancelled = await cancelling.isHidden("#studio-screen") && await stop.getAttribute("aria-pressed") === "false";
+    assert(report.cancelled);
+    await cancelling.close();
     await desk.click("#toggle");
     await monitor.waitForSelector("#studio-screen", { state: "hidden" });
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
@@ -448,6 +479,38 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForFunction(() => !document.fullscreenElement);
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "studio-screen");
+    // A keyboard operator waiting for the next segment must keep focus
+    // without accidentally measuring an item that just expired.
+    const checks = [];
+    desk.on("request", request => {
+      if (new URL(request.url()).pathname === "/studio/signal") checks.push(request.url());
+    });
+    assert.equal(await command("input-end"), "input-end");
+    await desk.waitForSelector("#sample:visible");
+    await desk.focus("#sample");
+    let refresh;
+    holdStatus = new Promise(resolve => { refresh = resolve; });
+    const focused = () => desk.evaluate(() => document.activeElement?.id);
+    try {
+      await desk.waitForSelector("#sample[aria-disabled=true]");
+      assert.equal(await focused(), "sample");
+      await desk.keyboard.press("Enter");
+      assert.equal(await command("input-next"), "input-next");
+    } finally {
+      holdStatus = null;
+      refresh();
+    }
+    await desk.waitForSelector("#sample:not([aria-disabled])");
+    assert.equal(await focused(), "sample");
+    assert.equal(checks.length, 0);
+    const newInput = desk.waitForResponse(origin + "/studio/signal?ch=main");
+    await desk.keyboard.press("Enter");
+    report.afterInputCut = await (await newInput).json();
+    assert.equal(report.afterInputCut.sound, "air");
+    assert.equal(report.afterInputCut.segment, (await readStatus()).programme.segment);
+    assert.equal(checks.length, 1);
+    await desk.waitForSelector("#sample-result[data-signal]:visible");
+    await capture(desk, "new-input");
     const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
     contexts.push(offline);
     offline.setDefaultTimeout(8000);

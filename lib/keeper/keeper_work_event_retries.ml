@@ -34,7 +34,10 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
             (fun events (stimulus : Keeper_turn_log.stimulus) ->
               match stimulus with
               | Patchbay_event { event } when Events.mem event requested -> Events.add event events
-              | _ -> events)
+              | Patchbay_event _ | Board _ | Board_routing_pending _ | Board_attention _
+              | Bootstrap | Tool_result _ | Schedule _ | Connector _ | Hitl _ | Ask _
+              | Completion_rejected _ | Completion_approved _ | Task_cancelled _
+              | Workspace_message _ | Delegate _ | Fork _ | Check_run _ -> events)
             Events.empty turn.stimuli
         in
         let attempt = { number = Ids.Turn_ref.absolute_turn turn.turn_ref; outcome = turn.outcome } in
@@ -48,7 +51,7 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
     in
     let path = Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
     let (_, seen), problem =
-      Turn.fold_since_reset ~path ~keeper_name ~init:(max_turns, Posts.empty) ~f:visit
+      Turn.fold_since_restart ~path ~keeper_name ~init:(max_turns, Posts.empty) ~f:visit
     in
     let read_incomplete = Option.is_some problem in
     Events.fold

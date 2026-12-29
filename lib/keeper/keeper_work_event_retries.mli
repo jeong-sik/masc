@@ -14,7 +14,7 @@ val read :
   Keeper_event_queue.stimulus list ->
   t
 (** One reverse scan for the entire batch, limited to [max_turns] closed
-    turns on the current trace since the last history reset. No scan when
+    turns on the current trace since history was last discarded. No scan when
     the feature is off or the intake contains no Patchbay event. The
     current turn is excluded by identity, independently of wall time. *)
 

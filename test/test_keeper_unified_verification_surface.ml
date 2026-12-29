@@ -744,6 +744,13 @@ let test_work_event_retries () =
   in
   check bool "new work has no retry evidence" true (Option.is_none (earlier (read selections)));
   closed 1 [first; first];
+  (match Recorder.record ~at:(Time_compat.now ()) ~new_log_id:(Masc.Keeper_turn_log.Log_id.fresh ())
+           place (Reset {cause=Recovered; after=Fun.id}) with
+   | Ok _ -> ()
+   | Error e -> fail (Recorder.not_recorded_to_string e));
+  (match earlier (read selections) with
+   | Some {attempts=[{number=1; outcome=Errored}]; read_incomplete=false} -> ()
+   | _ -> fail "checkpoint recovery hid the earlier failed attempt");
   closed 2 [];
   check bool "a neighbouring turn alone would miss this retry" true
     (Option.is_none (earlier (read ~max_turns:1 selections)));

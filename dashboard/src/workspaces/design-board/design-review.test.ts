@@ -43,7 +43,10 @@ beforeEach(() => {
   studio = designStudio({ installation: install, designs: [{
     design, owner, brief: '경기 표지', frames: ['390'], rounds: [],
     drafts: [aDraft(2, [shot]), aDraft(1, [shot])],
-    pins: [pin, { ...pin, id: 3, say: '선택 해제' }, { ...pin, id: 4, draft: 1, say: '다른 시안' }],
+    pins: [
+      pin, { ...pin, id: 3, say: '선택 해제' }, { ...pin, id: 4, draft: 1, say: '다른 시안' },
+      { ...pin, id: 5, say: '점수가 먼저 보입니다', who: 'scout' },
+    ],
   }] })
   upload = () => Response.json(attachment)
   respond = body => chatResponse([chatFrame(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))])
@@ -318,6 +321,10 @@ it('queues the chosen pins for the design owner with no implicit transfer or ans
   const text = messages[0]?.message
   for (const include of [pin.say, pin.frame, '(25, 130)', '경기장 옆에 붙여줘']) expect(text).toContain(include)
   for (const omit of ['선택 해제', '다른 시안', original]) expect(text).not.toContain(omit)
+  // Its reader can tell the words of another Keeper from those of the person.
+  const lineOf = (say: string) => String(text).split('\n').find(line => line.includes(say))
+  expect(lineOf('점수가 먼저 보입니다')).toContain('scout')
+  expect(lineOf(pin.say)).not.toContain('scout')
   expect(messages[0]).not.toHaveProperty('attachments')
   expect(messages[0]).not.toHaveProperty('admission_intent')
   expect(uploads).toHaveLength(0)

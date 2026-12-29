@@ -68,6 +68,11 @@
   left: 14px;
 }
 
+/* A Keeper's words have a square head. */
+.db-pin[data-by="keeper"] > i {
+  border-radius: 3px;
+}
+
 /* The needle goes through the end of the tag. */
 .db-pin > span {
   position: absolute;

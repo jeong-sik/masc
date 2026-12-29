@@ -43,9 +43,8 @@ export function pinContext(pin: Pick<Pin, 'mark' | 'picked' | 'on'>): string {
   return ''
 }
 
-export function pinLabel(pin: Pick<Pin, 'frame' | 'mark' | 'picked' | 'on' | 'say'>): string {
-  const context = pinContext(pin)
-  return context === '' ? `${pin.frame} · ${pin.say}` : `${pin.frame} · ${context} · ${pin.say}`
+export function pinLabel(pin: Pick<Pin, 'who' | 'frame' | 'mark' | 'picked' | 'on' | 'say'>): string {
+  return [pin.who ?? '', pin.frame, pinContext(pin), pin.say].filter(Boolean).join(' · ')
 }
 
 /** Keep the author first in the list. A new request starts without a recipient. */
@@ -68,7 +67,7 @@ export function messageOf(design: string, draft: number, pins: readonly Pin[], w
     ...pins.map(pin => {
       const context = pinContext(pin)
       const detail = context === '' ? '' : ` (${context})`
-      return `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 메모${detail} — ${pin.say}`
+      return `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 ${pin.who === undefined ? '' : `${pin.who}의 `}메모${detail} — ${pin.say}`
     }),
     words.trim(),
     include?.link ? `참고할 원본 — ${include.link.href}` : '',

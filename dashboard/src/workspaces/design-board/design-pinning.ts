@@ -13,7 +13,7 @@ import { shotOf, type Lot } from './design-frames'
 import { ElementProperties, SelectionBox, useInspection, type Inspection } from './design-inspect'
 import { hearerOf, useStanding } from './design-mail'
 import { PinInHand } from './design-pin-handle'
-import type { Left } from './design-pins'
+import { saidBy, type Left } from './design-pins'
 import { conversation } from './design-request'
 
 /** The words that lie ready, each with the glass of its pin's head. */
@@ -50,7 +50,8 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   const { design } = lot
   const [at, point] = useState<Pointed | null>(null)
   useEffect(() => { void pins.send(design) }, [pins, design])
-  const words = pins.of(design)
+  const left = pins.of(design)
+  const words = lot.unanswered ? left.filter(({ by }) => by === undefined) : left
   // A word is shown as it is now, and no more when it is gone.
   const word = at?.kind === 'word' ? words.find(({ key }) => key === at.word.key) : undefined
   const pointed = at?.kind !== 'word' ? at : word === undefined ? null : { kind: 'word' as const, word }
@@ -90,7 +91,7 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
     },
     async takeBack(word) {
       const trouble = await pins.takeBack(design, word)
-      if (trouble === null && word.way.kind === 'kept') void mail.takeBack(design, word.way.pin)
+      if (trouble === null && word.way.kind === 'kept' && word.by === undefined) void mail.takeBack(design, word.way.pin)
       return trouble
     },
     send: () => { void pins.send(design) },
@@ -130,7 +131,7 @@ export function EarlierWords({ words, shot, scale, onHold }: {
   return html`${words.map(word => html`
     <button
       key=${word.key} type="button" className="db-pin db-was" data-turned=${turned(word, shot, scale)}
-      aria-label=${`앞 시안에 남긴 말: ${word.say}. 누르고 있으면 앞 시안이 보입니다`} title="누르고 있으면 앞 시안이 보입니다"
+      aria-label=${`앞 시안에 ${saidBy(word)}. 누르고 있으면 앞 시안이 보입니다`} title="누르고 있으면 앞 시안이 보입니다"
       style=${{ left: word.x * scale, top: Math.min(word.y, shot.height - 1) * scale }}
       ...${holding(() => onHold(word.key), () => onHold(null))}
     ><span>${word.say}</span></button>`)}`
@@ -151,8 +152,8 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
     ${wordsOn(words, draft, shot.frame).map(word => html`
       <button
         key=${word.key} type="button" className="db-pin" data-glass=${glassOf(word.say)} data-way=${word.way.kind}
-        data-turned=${turned(word, shot, scale)}
-        aria-label=${`남긴 말: ${word.say}`} aria-expanded=${word.key === open}
+        data-by=${word.by === undefined ? undefined : 'keeper'} data-turned=${turned(word, shot, scale)}
+        aria-label=${saidBy(word)} title=${word.by} aria-expanded=${word.key === open}
         style=${{ left: word.x * scale, top: word.y * scale }}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
@@ -219,8 +220,8 @@ function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
 function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
   pinning: Pinning; word: Left; inspection: Inspection; onClose: () => void
 }) {
-  const { say, way } = word
-  const standing = useStanding(board, design, way.kind === 'kept' ? way.pin : null)
+  const { say, by, way } = word
+  const standing = useStanding(board, design, way.kind === 'kept' && by === undefined ? way.pin : null)
   const [leaving, setLeaving] = useState(false)
   const [stayed, setStayed] = useState<string | null>(null)
   const words = useRef<HTMLDivElement>(null)
@@ -243,7 +244,7 @@ function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend
       <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
       ${inspection && inspection.kind !== 'found' && inspection.kind !== 'changed'
         && way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
-      ${way.kind === 'kept' && html`<p className="db-quiet">${formatRelativeTime(way.pin.at)}</p>`}
+      ${way.kind === 'kept' && html`<p className="db-quiet">${by !== undefined && `${by} · `}${formatRelativeTime(way.pin.at)}</p>`}
       <p className="db-note" role="status">${trouble}</p>
       <div className="db-next">
         ${way.kind === 'lost' && html`<button type="button" className="db-key" onClick=${onSend}>다시 보내기</button>`}

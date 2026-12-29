@@ -215,6 +215,30 @@ it('goes on saying that an answer may be there when the next try cannot read wha
   expect(studio.answers).toHaveLength(1)
 })
 
+it('shows what another Keeper said there once the person has answered, and never sends it as a word of theirs', async () => {
+  const round = aRound('slow-bread', 3, { 4: shots }, [4])
+  bread.rounds = [round]
+  const place = { draft: 4, frame: '390', x: 195, y: 40, at: round.at + 60 }
+  bread.pins = [{ ...place, id: 1, say: '더 크게' }, { ...place, id: 2, say: '가격이 먼저 보입니다', who: 'flour' }]
+  const about: string[] = []
+  way = (url, init) => {
+    if (`${url} ${String(init?.body)}`.includes('design-word.slow-bread.2.')) about.push(url)
+    return chats.fetch(url, init)
+  }
+  openAt(designQuestionLink(board, round))
+  await screen.findByRole('button', { name: '남긴 말: 더 크게' })
+  expect(screen.queryByRole('button', { name: /가격이 먼저 보입니다/ })).toBeNull()
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  fireEvent.click(await screen.findByRole('button', { name: /flour.*가격이 먼저 보입니다/ }))
+  const answer = JSON.stringify(studio.answers[0])
+  expect([answer.includes('더 크게'), answer.includes('가격이 먼저 보입니다')]).toEqual([true, false])
+  await press('빼기')
+  await waitFor(() => expect(bread.pins?.map(({ id }) => id)).toEqual([1]))
+  expect(about).toEqual([])
+})
+
 it('sends a word that was left before the board did so, when the person asks for it', async () => {
   bread.pins = [{
     id: 1, draft: 4, frame: '390', picture: shots[0]!.picture, x: 195, y: 40, say: '다시 쓸 수 있는 부품으로',

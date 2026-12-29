@@ -1,4 +1,4 @@
-/** The Keepers that may read and change a design: the one that made it, and those that a person let in. */
+/** The Keepers that may read and change a design: the one that made it, and those that it or a person let in. */
 
 import { useEffect, useRef, useState } from 'react'
 import './design-readers.css'

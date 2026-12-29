@@ -1,9 +1,16 @@
-"""Host-side failure boundaries without an actual VZ runtime or network."""
+"""Host-side failure boundaries without VZ or external downloads."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
@@ -40,8 +47,6 @@ class Installation(unittest.TestCase):
                 return b"ssh-ed25519 AAAA fixture\n"
             if "start" in args or "is-active" in args:
                 return b""
-            if args[0] == "/usr/bin/curl":
-                return b"unverified"
             raise AssertionError(args)
 
         self.prepare = self.host["prepare"]
@@ -90,6 +95,7 @@ class Installation(unittest.TestCase):
             self.assertEqual(self.key.with_suffix(".pub").read_text(), "public")
 
     def test_guest_failure_keeps_provisioning_retryable(self):
+        (self.base / ".masc").mkdir()
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
         self.row["status"] = "Running"
         capture = self.prepare.__globals__["capture"]
@@ -137,9 +143,158 @@ class Installation(unittest.TestCase):
         self.assertFalse(any("start" in args or "create" in args for args in self.calls))
         self.guest.assert_not_called()
 
-    def test_wrong_download_and_stale_shim_are_rejected(self):
-        with self.assertRaisesRegex(ValueError, "checksum"):
-            self.host["verified"]("https://fixture.invalid", "wrong")
+    def test_failed_download_never_starts_a_worker_or_changes_the_saved_identity(self):
+        (self.base / ".masc").mkdir()
+        self.record.write_text(json.dumps({**self.saved, "installed": False}))
+        identity = self.record.read_bytes()
+        failed = Mock(side_effect=OSError("download interrupted"))
+        capture = Mock(return_value=b"ssh-ed25519 AAAA")
+        with patch.dict(self.prepare.__globals__, instance=Mock(return_value=None), capture=capture,
+                        guest_shim=Mock(return_value=b"shim"), bundle=failed, ZipFile=MagicMock()):
+            with self.assertRaisesRegex(OSError, "download interrupted"):
+                self.prepare(self.base, self.root, "source", 0, False)
+        self.assertEqual(self.record.read_bytes(), identity)
+        self.assertEqual(self.key.read_text(), "fixture")
+        self.assertEqual([call.args[0] for call in capture.call_args_list], ["/usr/bin/ssh-keygen"])
+        self.guest.assert_not_called()
+
+    def test_lima_noise_is_hidden_but_failures_and_ongoing_work_are_visible(self):
+        capture = runpy.run_path(str(HOST))["capture"]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        notified = threading.Event()
+        messages = []
+
+        def report(message):
+            messages.append(message)
+            if len(messages) > 1:
+                notified.set()
+
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            child = [sys.executable, "-c", "import sys;print('READY',file=sys.stderr);print(42)"]
+            self.assertEqual(capture(*child, quiet=True), b"42\n")
+            self.assertEqual(stderr.getvalue(), "")
+            with self.assertRaises(subprocess.CalledProcessError):
+                capture(sys.executable, "-c", "raise SystemExit('cannot start VM')", quiet=True)
+            self.assertIn("cannot start VM", stderr.getvalue())
+            with patch.dict(self.prepare.__globals__, progress=report):
+                with self.host["phase"]("fixture", interval=0.01):
+                    self.assertTrue(notified.wait(5))
+            # stdout is reserved for the JSON receipt decoded by the CLI.
+            self.assertEqual(stdout.getvalue(), "")
+
+    def test_real_curl_resumes_a_short_response_and_restarts_if_range_is_ignored(self):
+        data = bytes(range(256)) * 100
+        digest = hashlib.sha256(data).hexdigest()
+        starts = []
+        prefix = 5534
+
+        class Asset(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                selected = self.headers.get("Range")
+                starts.append(selected)
+                if self.path == "/refuse" and selected:
+                    self.send_error(416)
+                    return
+                resume = self.path == "/range" and selected == f"bytes={prefix}-"
+                self.send_response(206 if resume else 200)
+                if resume:
+                    self.send_header("Content-Range", f"bytes {prefix}-{len(data) - 1}/{len(data)}")
+                body = data[prefix:] if resume else data
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:prefix] if len(starts) == 1 else body)
+
+        server = self.enterContext(HTTPServer(("127.0.0.1", 0), Asset))
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        popen = subprocess.Popen
+
+        def loopback(argv, **kwargs):
+            # Use the real curl and file descriptor with an isolated local
+            # origin. No change to production HTTPS or redirect handling.
+            args = list(argv)
+            args[args.index("--proto") + 1] = "=http"
+            return popen([*args[:-1], "--noproxy", "*", args[-1]], **kwargs)
+
+        fetch = self.host["verified"]
+        with patch.object(subprocess, "Popen", side_effect=loopback), \
+                patch.dict(fetch.__globals__, time=Mock(monotonic=lambda: 0)):
+            for path in ("range", "ignore", "refuse"):
+                starts.clear()
+                url = f"http://127.0.0.1:{server.server_port}/{path}"
+                self.assertEqual(fetch(self.root, url, digest, len(data)), data)
+                self.assertEqual(starts, [None, f"bytes={prefix}-"] + ([] if path == "range" else [None]))
+                self.assertEqual((self.root / digest).read_bytes(), data)
+                (self.root / digest).unlink()
+
+    def test_download_continues_on_the_next_run_and_checks_the_cache(self):
+        contents = b"kernel bytes"
+        digest = hashlib.sha256(contents).hexdigest()
+        fetch = self.host["verified"]
+        args = self.root, "https://fixture.invalid/kernel", digest, len(contents)
+        starts = []
+
+        def incomplete(_url, output, _size, offset, _limit):
+            starts.append(offset)
+            output.write(contents[offset:offset + 2])
+            return 28
+
+        with patch.dict(fetch.__globals__, transfer=incomplete, time=Mock(monotonic=lambda: 0)):
+            with self.assertRaisesRegex(ValueError, "download incomplete"):
+                fetch(*args)
+        self.assertEqual(starts, [0, 2, 4])
+        self.assertFalse((self.root / digest).exists())
+
+        def complete(_url, output, _size, offset, _limit):
+            starts.append(offset)
+            output.write(contents[offset:])
+            return 0
+
+        with patch.dict(fetch.__globals__, transfer=complete):
+            self.assertEqual(fetch(*args), contents)
+            self.assertEqual(fetch(*args), contents)
+            self.assertEqual(starts, [0, 2, 4, 6])
+            (self.root / digest).write_bytes(b"not a kernel")
+            self.assertEqual(fetch(*args), contents)
+            self.assertEqual(starts[-1], 0)
+            (self.root / digest).write_bytes(contents + b" trailing")
+            self.assertEqual(fetch(*args), contents)
+        self.assertFalse((self.root / (digest + ".partial")).exists())
+
+    def test_failed_ranges_and_corrupt_responses_do_not_publish_untrusted_bytes(self):
+        fetch = self.host["verified"]
+        digest = hashlib.sha256(b"verified").hexdigest()
+        args = self.root, "https://fixture.invalid/asset", digest, 8
+        partial = self.root / (digest + ".partial")
+        partial.write_bytes(b"old")
+        partial.chmod(0o600)
+        starts = []
+
+        def no_range(_url, output, _size, offset, _limit):
+            starts.append(offset)
+            if offset:
+                return 33
+            output.write(b"not-safe")
+            return 0
+
+        with patch.dict(fetch.__globals__, transfer=no_range, time=Mock(monotonic=lambda: 0)):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                fetch(*args)
+            self.assertEqual(starts, [3, 0])
+            self.assertFalse((self.root / digest).exists())
+            self.assertEqual(partial.read_bytes(), b"")
+            partial.unlink()
+            partial.symlink_to(self.key)
+            with self.assertRaises(OSError):
+                fetch(*args)
+            self.assertEqual(self.key.read_text(), "fixture")
+
+    def test_stale_shim_is_rejected(self):
         shim = self.base / ".masc/microvm/shim/masc-exec-shim"
         shim.parent.mkdir(parents=True)
         shim.write_bytes(b"\x7fELF\x02\x01" + b"\0" * 12 + b"\xb7\0MASC_SOURCE_IDENTITY=" + b"a" * 40 + b"/clean;")

@@ -269,9 +269,11 @@ print('init complete')
         for mode, shim, pool_status, model_status, expected_status in (
             ("auto", 1, 0, 0, 0),
             ("auto", 1, 1, 0, 0),
+            ("auto", 1, 1, 1, 1),
             ("auto", 0, 1, 0, 0),
             ("firecracker", 1, 1, 0, 1),
             ("off", 0, 0, 1, 1),
+            ("off", 0, 1, 0, 1),
         ):
             with self.subTest(mode=mode, pool_status=pool_status, model_status=model_status):
                 fixture = f"""
@@ -303,10 +305,14 @@ print_install_summary() {{ echo summary; }}
                 if expected_status == 0:
                     expected.append("summary")
                 self.assertEqual(result.stdout.splitlines(), expected)
-                if pool_status and mode == "firecracker":
-                    self.assertIn("requested workspace pool setup failed", result.stderr)
-                if pool_status and shim and mode == "auto":
-                    self.assertIn("workspace-pool firecracker", result.stderr)
+                resumes = [shlex.split(line) for line in result.stderr.splitlines()
+                           if line.strip().startswith("env ")]
+                if pool_status and (mode != "auto" or shim):
+                    self.assertEqual(len(resumes), 1)
+                    self.assertEqual(resumes[0][-8:], ["fixture_masc", "setup", "--workspace-pool", mode,
+                                                        "--base-path", "/fixture", "--port", "9876"])
+                else:
+                    self.assertEqual(resumes, [])
 
     def test_new_workspace_prompts_and_defaults_to_masc_under_home(self):
         with tempfile.TemporaryDirectory() as directory:

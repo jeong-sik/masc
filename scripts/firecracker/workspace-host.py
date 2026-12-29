@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 import ctypes
 import fcntl
 import hashlib
@@ -20,6 +21,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import uuid
 from zipfile import ZipFile
 
@@ -31,10 +34,12 @@ DEBIAN = {
 FIRECRACKER = (
     "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-aarch64.tgz",
     "73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d",
+    7_749_828,
 )
 KERNEL = (
     "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261223-b7cee793f541-0/aarch64/vmlinux-6.18.65",
     "9eb3a710ba2a82a51049c0fd0493b0178fb4073c3d8996fb01cbf1efc193a6dc",
+    19_597_824,
 )
 HOST = "127.0.0.1"
 KEY = "id_ed25519"
@@ -62,21 +67,153 @@ def supports_nested():
                              objc.sel_registerName(b"isNestedVirtualizationSupported"))
 
 
-def capture(*argv, data=None, timeout=60):
-    return subprocess.run(argv, input=data or b"", stdout=subprocess.PIPE, timeout=timeout, check=True).stdout
+def capture(*argv, data=None, timeout=60, quiet=False):
+    # Lima prints "READY" and an interactive SSH command before the guest is
+    # usable. Keep that chatter out of the installer, retaining failure details.
+    try:
+        return subprocess.run(argv, input=data or b"", stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE if quiet else None, timeout=timeout, check=True).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        if error.stderr:
+            print(error.stderr[-2048:].decode(errors="replace").strip(), file=sys.stderr)
+        raise
 
 
-def verified(url, digest):
-    data = capture("/usr/bin/curl", "-fsSL", "--proto", "=https", "--retry", "2",
-                   "--max-time", "120", "--max-filesize", "40000000", url, timeout=380)
-    require(hashlib.sha256(data).hexdigest() == digest, "worker asset checksum mismatch")
-    return data
+def progress(message):
+    print(f"  Firecracker  {message}", file=sys.stderr, flush=True)
 
 
-def owned(path, private=False):
+@contextmanager
+def phase(label, *, silent=False, interval=15):
+    if silent:
+        yield
+        return
+    started = time.monotonic()
+    finished = threading.Event()
+
+    def report():
+        while not finished.wait(interval):
+            progress(f"{label} ... {int(time.monotonic() - started)}s elapsed")
+
+    progress(label)
+    timer = threading.Thread(target=report, daemon=True)
+    timer.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        timer.join()
+
+
+def transfer(url, stream, size, offset, seconds):
+    # Keep the same descriptor open when curl continues a partial download.
+    # Never combine retry responses on a pipe. Only a verified file can reach Linux.
+    name = url.rsplit("/", 1)[-1]
+    args = ["/usr/bin/curl", "--disable", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "20", "--speed-time", "45", "--speed-limit", "256",
+            "--max-time", str(seconds), "--max-filesize", str(size),
+            "--write-out", "%{stderr}\n%{http_code}"]
+    if offset:
+        args.extend(["--continue-at", str(offset)])
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            [*args, url], stdin=subprocess.DEVNULL, stdout=stream, stderr=errors) as child:
+        try:
+            started = time.monotonic()
+            while True:
+                try:
+                    code = child.wait(timeout=10)
+                    errors.seek(0)
+                    message, _, status = errors.read().rpartition(b"\n")
+                    # curl can exit 0 on 416 when it assumes our partial file
+                    # is complete. Only the pinned length and digest decide.
+                    if offset and status == b"416":
+                        return 33
+                    if code not in (0, 18, 28, 33, 36):
+                        progress(message[:512].decode(errors="replace").strip() or f"curl exit {code}")
+                    return code
+                except subprocess.TimeoutExpired:
+                    elapsed = time.monotonic() - started
+                    if elapsed >= seconds + 5:
+                        child.kill()
+                        child.wait()
+                        return 28
+                    received = os.fstat(stream.fileno()).st_size
+                    progress(f"{name}  {received / size:.0%}  {received:,}/{size:,} bytes  {int(elapsed)}s")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def verified(cache, url, digest, size):
+    # The workspace's existing exclusive installer lock protects these files.
+    # Names are build-pinned digests, independent of redirect URLs and secrets.
+    require(re.fullmatch("[0-9a-f]{64}", digest) and 0 < size <= 40_000_000, "invalid worker asset pin")
+    name = url.rsplit("/", 1)[-1]
+    path = cache / digest
+    partial = cache / (digest + ".partial")
+    if path.exists() or path.is_symlink():
+        data = owned(path, expected_bytes=size)
+        if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+            progress(f"{name}  verified cache hit")
+            return data
+        progress(f"Ignoring damaged cache entry for {name}")
+    deadline = time.monotonic() + 900
+    fd = os.open(partial, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "a+b", buffering=0) as stream:
+        initial = os.fstat(fd)
+        require(stat.S_ISREG(initial.st_mode) and initial.st_uid == os.getuid()
+                and initial.st_nlink == 1 and not initial.st_mode & 0o077, "unsafe partial worker asset")
+        if initial.st_size > size:
+            stream.truncate(0)
+        for attempt in range(1, 4):
+            offset = os.fstat(fd).st_size
+            if offset < size:
+                remaining = int(deadline - time.monotonic())
+                if remaining <= 0:
+                    break
+                action = f"Resuming at {offset / size:.0%}" if offset else "Downloading"
+                progress(f"{action}  {name}  {size:,} bytes  (attempt {attempt}/3)")
+                code = transfer(url, stream, size, offset, min(600, remaining))
+                received = os.fstat(fd).st_size
+                if received > size:
+                    stream.truncate(0)
+                    raise Refused(f"{name} exceeded its pinned size")
+                if received < size:
+                    if offset and code in (33, 36):
+                        progress(f"{name} server cannot resume. Starting over.")
+                        stream.truncate(0)
+                    elif code not in (0, 5, 6, 7, 16, 18, 22, 28, 52, 55, 56, 92):
+                        raise Refused(f"download of {name} failed (curl {code})")
+                    else:
+                        reason = "Timed out" if code == 28 else f"Incomplete transfer (curl {code})"
+                        progress(f"{reason}  {name}  {received:,}/{size:,} bytes saved")
+                    if attempt < 3:
+                        time.sleep(attempt)
+                    continue
+            stream.seek(0)
+            data = stream.read(size + 1)
+            if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+                require(os.path.samestat(initial, partial.lstat()), "partial asset changed during transfer")
+                os.fsync(fd)
+                os.replace(partial, path)
+                progress(f"{name}  100%  checksum verified")
+                return data
+            stream.truncate(0)
+            if not offset or attempt == 3:
+                raise Refused(f"worker asset checksum mismatch for {name}")
+            progress(f"Stale partial file for {name}. Restarting from byte zero.")
+    raise Refused(f"{name} download incomplete. Saved progress in {cache} for the next setup.")
+
+
+def owned(path, private=False, expected_bytes=None):
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
             and not info.st_mode & (0o077 if private else 0o022), f"unsafe {path.name}")
+    if expected_bytes is not None:
+        if info.st_size != expected_bytes:
+            return b""
+        with path.open("rb") as stream:
+            return stream.read(expected_bytes + 1)
     return path.read_bytes()
 
 
@@ -94,8 +231,8 @@ def guest_shim(base, source):
     return data
 
 
-def bundle(resources, shim, source, key):
-    release = verified(*FIRECRACKER)
+def bundle(resources, shim, source, key, cache):
+    release = verified(cache, *FIRECRACKER)
     with tarfile.open(fileobj=io.BytesIO(release), mode="r:gz") as tar:
         entry = tar.getmember("release-v1.19.0-aarch64/firecracker-v1.19.0-aarch64")
         require(entry.isfile(), "missing Firecracker executable")
@@ -104,7 +241,7 @@ def bundle(resources, shim, source, key):
     with ZipFile(buf, "w") as out:
         for name in ("worker.pyz", "workspace-image.py", "build-rootfs.sh", "masc-init"):
             out.writestr(name, resources.read(name))
-        for name, data in (("kernel", verified(*KERNEL)), ("firecracker", binary), ("shim", shim),
+        for name, data in (("kernel", verified(cache, *KERNEL)), ("firecracker", binary), ("shim", shim),
                            ("source", source), ("key", key)):
             out.writestr(name, data)
     return buf.getvalue()
@@ -250,40 +387,56 @@ def prepare(base, root, source, expected_port, resume):
     ensure_key(root, new=not installed and row is None)
     if not installed and shim is None:
         shim = guest_shim(base, source)
+    if row:
+        check_instance(row, port)
+    payload = None
+    if shim is not None:
+        progress("[1/4] Preparing the Firecracker release and Linux kernel")
+        progress("The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
+                 "Guests stop when idle. Use --workspace-pool off to skip automatic setup.")
+        cache = directory(directory(base / ".masc/cache") / "firecracker")
+        public = b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
+        with ZipFile(sys.argv[0]) as resources:
+            payload = bundle(resources, shim, source, public, cache)
+            provision = resources.read("workspace-linux.py").decode()
+    elif not resume:
+        progress("[1/4] Reusing the installed worker and its guest image")
     if not row:
         require(not installed and not expected_port, "existing worker missing, preserved disks and endpoint")
-        print(f"Creating {name}. The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
-              "Guests stop when idle. Use --workspace-pool off to skip automatic setup.", file=sys.stderr)
-        capture("limactl", "create", "--tty=false", "--name=" + name, "-",
-                data=json.dumps(plan(port)).encode(), timeout=900)
+        with phase(f"[2/4] Preparing the Debian image for {name} (Lima)"):
+            capture("limactl", "create", "--tty=false", "--name=" + name, "-",
+                    data=json.dumps(plan(port)).encode(), timeout=900, quiet=True)
         row = instance(name)
     check_instance(row, port)
     was_stopped = row["status"] == "Stopped"
     require(was_stopped or row["status"] == "Running", "Lima worker is not ready to start")
-    print("MASC Linux worker", name, file=sys.stderr)
     try:
-        if was_stopped:
-            capture("limactl", "start", "--tty=false", name, timeout=90 if resume else 900)
-        live = instance(name)
-        require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
-        if shim is not None:
-            public = b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
-            with ZipFile(sys.argv[0]) as resources:
-                payload = bundle(resources, shim, source, public)
+        action = "Starting" if was_stopped else "Connecting to"
+        with phase(f"[2/4] {action} Linux worker {name}", silent=resume):
+            if was_stopped:
+                capture("limactl", "start", "--tty=false", name, timeout=90 if resume else 900, quiet=True)
+            live = instance(name)
+            require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
+        if payload is not None:
+            with phase("[3/4] Preparing the offline guest image in Linux"):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
-                        resources.read("workspace-linux.py").decode(), data=payload, timeout=900)
-        host_key(name, port, root / "known_hosts", installed)
-        if resume:
+                        provision, data=payload, timeout=900)
+        with phase("[3/4] Checking the worker identity and service", silent=resume):
+            host_key(name, port, root / "known_hosts", installed)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
-        else:
-            check_guest(root, port)
+        if not resume:
+            with phase("[4/4] Running a command inside an offline guest"):
+                check_guest(root, port)
             if not installed:
                 record(state, json.dumps({**saved, "installed": True}).encode())
         return dict(name=name, port=port)
     except BaseException:
         if was_stopped and not installed:
-            subprocess.run(["limactl", "stop", name], stdin=subprocess.DEVNULL,
-                           stdout=sys.stderr, check=False, timeout=90)
+            progress(f"Stopping the incomplete worker {name}. Setup will reuse it.")
+            result = subprocess.run(["limactl", "stop", name], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, timeout=90)
+            if result.returncode:
+                progress(f"Could not stop {name}. Check its state with limactl list.")
         raise
 
 

@@ -25,6 +25,10 @@ def run(*argv):
     subprocess.run(argv, check=True, stdin=subprocess.DEVNULL)
 
 
+def progress(message):
+    print(f"    Linux  {message}", file=sys.stderr, flush=True)
+
+
 def write_new(path, data, mode, *, refresh=False):
     if path.is_symlink() or (path.exists() and (
             not path.is_file() or path.stat().st_uid != 0 or path.stat().st_nlink != 1
@@ -74,8 +78,14 @@ def prepare(bundle):
     # Only this dedicated Debian VM is modified. Use signed Debian packages.
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod"]
-    run("apt-get", "-q", "update", "-o", "APT::Update::Error-Mode=any")
-    run("apt-get", "-q", "-y", "install", "--no-install-recommends", *packages)
+    progress("Getting signed Debian package lists")
+    # The guest needs only binary packages. Do not fetch source indexes or
+    # translated descriptions on the operator's first installation.
+    apt = ("apt-get", "-q", "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none",
+           "-o", "Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false")
+    run(*apt, "update", "-o", "APT::Update::Error-Mode=any")
+    progress("Installing guest tools including Git, ripgrep and Python")
+    run(*apt, "-y", "install", "--no-install-recommends", *packages)
     try:
         pwd.getpwnam(USER)
     except KeyError:
@@ -86,6 +96,7 @@ def prepare(bundle):
             or account.pw_shell != "/bin/sh" or HOME.lstat().st_uid != account.pw_uid):
         raise ValueError("unexpected worker account")
     reference = f"masc-workspace:arm64-{source.split('/')[0]}"
+    progress("Building the offline guest image")
     run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
         ROOT / "workspace-image.py", reference)
     write_new(ROOT / "compute.toml", f"""worker_id = "masc-workspace"
@@ -145,6 +156,7 @@ else:
     with keys.open("x") as out:
         out.write(sys.argv[1])
 """, authorized)
+    progress("Starting the workspace service")
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", SERVICE.name)
     run("systemctl", "restart", SERVICE.name)

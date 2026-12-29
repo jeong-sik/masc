@@ -42,7 +42,11 @@ val declarations_json :
     readable declaration carries a tagged [app_state] object whose
     [kind] says whether the default account's operator app is on file:
     ["on_file"], ["none"], or ["problem"]. The last also carries the store's
-    [problem]. It also carries [apps: [{account, app_state}]], the default
+    [problem]. For a saved app, [scope_state] says ["restricted"] or
+    ["published"] without disclosing the scope list. ["unreadable"] means
+    the file could not be read, so no field can be kept from it. A readable
+    app that lacks a required secret still reports its scope policy.
+    Each row also carries [apps: [{account, app_state}]], the default
     account first and then every account name with an app filed for this
     provider's group. Both views of the default app use the same read.
     [app_required] and [client_secret_required] name the prerequisites

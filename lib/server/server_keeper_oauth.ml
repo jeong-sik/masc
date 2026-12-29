@@ -307,9 +307,9 @@ let keepers_in_body body =
    to type an app over an unreadable file would replace credentials that may
    still be good. *)
 type app_state =
-  | App_on_file
+  | App_on_file of { restricted : bool; validation : (unit, string) result }
   | App_none
-  | App_problem of string
+  | App_unreadable of string
 
 let validate_saved_app ~provider app =
   Session.validate_app ~provider (Some app)
@@ -319,18 +319,26 @@ let validate_saved_app ~provider app =
 let app_state ~base_path ~provider ~account =
   match Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider ~account with
   | Ok (Some app) ->
-    (match validate_saved_app ~provider app with
-     | Ok () -> App_on_file
-     | Error problem -> App_problem problem)
+    App_on_file
+      { restricted = app.Store.App.scopes <> []
+      ; validation = validate_saved_app ~provider app
+      }
   | Ok None -> App_none
-  | Error problem -> App_problem problem
+  | Error problem -> App_unreadable problem
 ;;
 
-let app_state_to_json = function
-  | App_on_file -> `Assoc [ "kind", `String "on_file" ]
+let app_state_to_json state =
+  let problem message = [ "kind", `String "problem"; "problem", `String message ] in
+  match state with
   | App_none -> `Assoc [ "kind", `String "none" ]
-  | App_problem problem ->
-    `Assoc [ "kind", `String "problem"; "problem", `String problem ]
+  | App_unreadable message -> `Assoc (("scope_state", `String "unreadable") :: problem message)
+  | App_on_file { restricted; validation } ->
+    let fields =
+      match validation with
+      | Ok () -> [ "kind", `String "on_file" ]
+      | Error message -> problem message
+    in
+    `Assoc (("scope_state", `String (if restricted then "restricted" else "published")) :: fields)
 ;;
 
 let setup_step_json = function

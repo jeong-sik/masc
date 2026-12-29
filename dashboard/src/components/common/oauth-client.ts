@@ -78,9 +78,10 @@ export interface OAuthClientDraft {
   /** Why the apps filed under other accounts could not be listed. */
   readonly accountsProblem?: string
   readonly clientId: string
-  readonly clientSecret: string
-  /** Omit untouched scopes to keep the same app's restrictions.
-   * An explicit empty string asks for the published scopes. */
+  /** Null is an explicit choice to replace an unreadable file with a public app. */
+  readonly clientSecret: string | null
+  /** Only the explicit opt-in to published scopes writes an empty string.
+   * Leaving the text field blank keeps the same app's restrictions. */
   readonly scopes: string | undefined
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
@@ -253,16 +254,20 @@ interface ClientFormProps {
   readonly onClose: () => void
 }
 
-function googleScopeHint({ clientId, scopes }: OAuthClientDraft) {
-  if (!clientId.trim()) return '이 계정의 Google 서비스는 권한 설정을 공유합니다.'
-  if (scopes === undefined) return '계정과 Client ID가 같으면 기존 권한 제한을 유지합니다. 새 앱은 서비스별로 공개된 권한을 요청합니다.'
-  if (!scopes.trim()) return '빈칸으로 저장하면 기존 제한이 해제되고 각 서비스가 공개한 권한을 요청합니다.'
-  return '입력한 권한 범위를 이 계정의 모든 Google 서비스에 적용합니다.'
+function scopeHint(filed: OAuthProviderApp | undefined, scopes: string | undefined) {
+  if (scopes === '') return '저장하면 권한 제한을 해제하고 다음 로그인에서 서비스가 공개한 전체 권한을 요청합니다.'
+  if (scopes !== undefined) return '다음 로그인부터 입력한 권한 범위를 요청합니다.'
+  switch (filed?.scopeState) {
+    case 'restricted': return '기존 앱에 권한 제한이 있습니다. 같은 Client ID로 저장하면 제한을 유지합니다. 새 ID에서는 원하는 범위를 입력하세요.'
+    case 'published': return '기존 앱은 서비스가 공개한 전체 권한을 요청합니다. 제한하려면 필요한 범위를 입력하세요.'
+    case 'unreadable': return '기존 설정을 읽을 수 없습니다. 필요한 권한을 입력하거나 전체 권한 요청을 선택하세요.'
+    default: return '같은 Client ID로 저장하면 기존 범위를 유지합니다. 새 앱에서 비워 두면 전체 권한을 요청할 수 있습니다.'
+  }
 }
 
 export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose }: ClientFormProps) {
   const scopeId = useId()
-  const googleScopeId = useId()
+  const policyId = useId()
   const accountHintId = useId()
   const accountListId = useId()
   const [copyResult, setCopyResult] = useState('')
@@ -270,9 +275,13 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
   // Saving a new app cannot borrow another account's secret, even when
   // signing in under that name would have used the default app.
   const filed = draft.apps.find(app => app.account === draft.account.trim())
-  const needsSecret = draft.requirement === 'client_id_and_secret'
-    && (filed ? filed.state === 'none' || filed.state === 'problem' : !draft.accountsProblem)
-  const describedBy = google ? `${scopeId} ${googleScopeId}` : scopeId
+  const replacing = filed?.scopeState === 'unreadable'
+  const confidential = draft.requirement === 'client_id_and_secret'
+  const needsSecret = replacing || (confidential
+    && (filed ? filed.state === 'none' || filed.state === 'problem' : !draft.accountsProblem))
+  const published = draft.scopes === ''
+  const canClearRestriction = filed?.state !== 'none' && filed?.scopeState !== 'published'
+  const describedBy = `${scopeId} ${policyId}`
   const close = () => {
     if (busy) return
     focus.restoreOnClose()
@@ -283,6 +292,10 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
     const value = event.currentTarget.value
     if (key === 'account' && value !== draft.account) {
       onEdit({ ...draft, account: value, ...emptyOAuthClientFields() })
+      return
+    }
+    if (key === 'scopes') {
+      onEdit({ ...draft, scopes: value.trim() ? value : undefined })
       return
     }
     onEdit({ ...draft, [key]: value })
@@ -305,9 +318,10 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       </div>
       <p id=${scopeId} className="ap-service-note">
         ${google
-          ? '이 계정의 Google 앱을 모든 Keeper가 공유합니다.'
-          : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다. 같은 앱의 Scopes를 수정하지 않으면 기존 권한 범위를 유지합니다. 새 앱에서 비워 두거나 직접 지우면 서비스가 공개한 권한 전체를 요청할 수 있습니다.'}
-        ${' '}${needsSecret ? '이 앱은 Client Secret이 필요합니다.' : 'Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.'}
+          ? '이 계정의 Google 서비스와 모든 Keeper가 앱과 권한 설정을 공유합니다.'
+          : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다.'}
+        ${' '}${replacing ? '기존 앱 파일을 읽을 수 없어 새로 입력한 값으로 교체합니다.'
+          : needsSecret ? '이 앱은 Client Secret이 필요합니다.' : 'Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.'}
       </p>
       ${draft.callbackUrl && !setupShowsCallback(draft.setup) && html`
         <div className="ap-service-actions">
@@ -353,24 +367,38 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>
-        <input className="ap-input mono" ref=${focus.input} required readOnly=${busy}
+        <input className="ap-input mono" ref=${focus.input} required readOnly=${busy} aria-describedby=${describedBy}
           value=${draft.clientId} onInput=${edit('clientId')} />
       </label>
       <label className="ap-field">
         <span>OAuth Client Secret</span>
-        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy} required=${needsSecret}
-          aria-describedby=${scopeId} value=${draft.clientSecret} onInput=${edit('clientSecret')} />
+        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy}
+          required=${needsSecret && draft.clientSecret !== null} disabled=${draft.clientSecret === null}
+          aria-describedby=${describedBy}
+          value=${draft.clientSecret ?? ''} onInput=${edit('clientSecret')} />
       </label>
+      ${replacing && !confidential && html`
+        <label className="ap-service-actions">
+          <input type="checkbox" checked=${draft.clientSecret === null} disabled=${busy}
+            onChange=${(event: SyntheticEvent<HTMLInputElement>) => onEdit({ ...draft, clientSecret: event.currentTarget.checked ? null : '' })} />
+          Client Secret이 없는 앱으로 교체
+        </label>
+      `}
       <label className="ap-field">
         <span>OAuth Scopes</span>
-        <input className="ap-input mono" placeholder="공백으로 구분" readOnly=${busy}
+        <input className="ap-input mono" placeholder="공백으로 구분" readOnly=${busy} required=${replacing && !published} disabled=${published}
           aria-describedby=${describedBy} value=${draft.scopes ?? ''} onInput=${edit('scopes')} />
       </label>
-      ${google && html`
-        <p id=${googleScopeId} className="ap-service-note" role="status">${googleScopeHint(draft)}</p>
+      ${canClearRestriction && html`
+        <label className="ap-service-actions">
+          <input type="checkbox" checked=${published} disabled=${busy} aria-describedby=${policyId}
+            onChange=${(event: SyntheticEvent<HTMLInputElement>) => onEdit({ ...draft, scopes: event.currentTarget.checked ? '' : undefined })} />
+          서비스가 공개한 전체 권한 요청
+        </label>
       `}
+      <p id=${policyId} className="ap-service-note" role="status">${scopeHint(filed, draft.scopes)}</p>
       <button type="submit" className="btn-primary" aria-disabled=${busy} aria-describedby=${describedBy}>
-        ${busy ? '저장 중…' : '공용 앱 저장'}
+        ${busy ? '저장 중…' : replacing ? '공용 앱 교체' : '공용 앱 저장'}
       </button>
     </form>
   `

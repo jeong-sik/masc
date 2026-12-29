@@ -14,6 +14,8 @@ export function registrationClientNames(raw: unknown): readonly string[] {
 export interface OAuthProviderApp {
   readonly account: string
   readonly state: 'on_file' | 'none' | 'problem' | 'unknown'
+  /** A readable registration may still be missing its required secret. */
+  readonly scopeState?: 'restricted' | 'published' | 'unreadable'
 }
 
 export type OAuthAppRequirement = 'client_id' | 'client_id_and_secret'
@@ -34,10 +36,14 @@ export function appSetupNeeded(provider: {
   readonly app_requirement?: OAuthAppRequirement
   readonly apps: readonly OAuthProviderApp[]
   readonly apps_problem?: string
-}, account = DEFAULT_ACCOUNT): 'none' | 'problem' | undefined {
+}, account = DEFAULT_ACCOUNT): { readonly account: string; readonly state: 'none' | 'problem' } | undefined {
   if (!provider.app_requirement) return undefined
-  const state = loginApp(provider.apps, account, provider.apps_problem)?.state
-  return state === 'none' || state === 'problem' ? state : undefined
+  const app = loginApp(provider.apps, account, provider.apps_problem)
+  // Repair the app actually selected. If neither existed, create one only
+  // for the requested account, without changing anyone else's default.
+  if (app?.state === 'problem') return { account: app.account, state: 'problem' }
+  if (app?.state === 'none') return { account, state: 'none' }
+  return undefined
 }
 
 /** A service row's `apps` list. An entry without an account name is left out. */
@@ -46,9 +52,12 @@ export function decodeProviderApps(raw: unknown): readonly OAuthProviderApp[] {
   return raw.flatMap((entry): OAuthProviderApp[] => {
     if (!isRecord(entry) || typeof entry.account !== 'string' || !isRecord(entry.app_state)) return []
     const kind = entry.app_state.kind
+    const policy = entry.app_state.scope_state
     return [{
       account: entry.account,
       state: kind === 'on_file' || kind === 'none' || kind === 'problem' ? kind : 'unknown',
+      scopeState: policy === 'restricted' || policy === 'published' || (kind === 'problem' && policy === 'unreadable')
+        ? policy : undefined,
     }]
   })
 }

@@ -716,45 +716,111 @@ describe('Keeper connections', () => {
     })
   })
 
-  it('opens the linked service directly and keeps the saved app restrictions unless the operator clears them', async () => {
+  it('opens the linked service and leaves the saved restrictions in place without an explicit choice of all scopes', async () => {
     resetRouterForTests('/keepers/alpha/config?section=oauth&provider=slack')
     const { view, writes } = setupAccounts(() => [{
       ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
-      apps: [{ account: 'default', app_state: { kind: 'on_file' } }],
+      apps: [{ account: 'default', app_state: { kind: 'on_file', scope_state: 'restricted' } }],
     }])
-    const save = async (clear: boolean) => {
+    const save = async (action: 'keep' | 'erase' | 'all') => {
       fireEvent.click(await view.findByRole('button', { name: 'Slack 앱 설정' }))
       const form = view.getByRole('form', { name: 'Slack 앱 설정' })
       fireEvent.input(within(form).getByLabelText('OAuth Client ID'), { target: { value: 'existing' } })
-      if (clear) {
-        const scopes = within(form).getByLabelText('OAuth Scopes')
+      const scopes = within(form).getByLabelText<HTMLInputElement>('OAuth Scopes')
+      const all = within(form).getByRole<HTMLInputElement>('checkbox', { name: '서비스가 공개한 전체 권한 요청' })
+      expect(all.checked).toBe(false)
+      if (action === 'erase') {
         fireEvent.input(scopes, { target: { value: 'search:read.public' } })
         fireEvent.input(scopes, { target: { value: '' } })
+        expect(all.checked).toBe(false)
+      } else if (action === 'all') {
+        fireEvent.click(all)
+        expect(scopes.disabled).toBe(true)
       }
       fireEvent.click(within(form).getByRole('button', { name: '공용 앱 저장' }))
       await waitFor(() => expect(form.isConnected).toBe(false))
     }
-    await save(false)
-    await save(true)
+    await save('keep')
+    await save('erase')
+    await save('all')
     expect(writes.map(w => w.body)).toEqual([
+      { provider: 'slack', client_id: 'existing' },
       { provider: 'slack', client_id: 'existing' },
       { provider: 'slack', client_id: 'existing', scopes: '' },
     ])
   })
 
-  it('opens app repair for an unreadable named registration without starting a login with the default app', async () => {
+  it.each(['work', 'default'])('repairs the %s app actually used by work and never attempts a login during repair', async owner => {
     const open = vi.fn()
     vi.stubGlobal('open', open)
+    const damaged = { account: owner, app_state: { kind: 'problem', scope_state: 'unreadable' } }
     const { view, writes } = setupAccounts(() => [{
       ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
-      apps: [{ account: 'default', app_state: { kind: 'on_file' } }, { account: 'work', app_state: { kind: 'problem' } }],
+      apps: owner === 'work' ? [{ account: 'default', app_state: { kind: 'on_file' } }, damaged] : [damaged],
       accounts: [{ account: 'work', tool_count: 2, discovered_at: 1, login_ended_at: 2 }],
     }])
     fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 다시 로그인' }))
     const form = await view.findByRole('form', { name: 'Slack 앱 설정' })
-    expect((within(form).getByLabelText('계정') as HTMLInputElement).value).toBe('work')
-    expect(open).not.toHaveBeenCalled()
+    const ui = within(form)
+    expect(ui.getByLabelText<HTMLInputElement>('계정').value).toBe(owner)
+    fireEvent.input(ui.getByLabelText('OAuth Client ID'), { target: { value: 'replacement' } })
+    fireEvent.input(ui.getByLabelText('OAuth Client Secret'), { target: { value: 'new-secret' } })
+    const save = ui.getByRole('button', { name: '공용 앱 교체' })
+    fireEvent.click(save)
     expect(writes).toEqual([])
+    const all = ui.getByRole('checkbox', { name: '서비스가 공개한 전체 권한 요청' })
+    fireEvent.click(all)
+    if (owner === 'work') {
+      fireEvent.click(all)
+      const scopes = ui.getByLabelText<HTMLInputElement>('OAuth Scopes')
+      expect(scopes.checkValidity()).toBe(false)
+      fireEvent.input(scopes, { target: { value: 'files:read' } })
+    }
+    fireEvent.click(save)
+    await waitFor(() => expect(form.isConnected).toBe(false))
+    expect(writes).toEqual([{
+      path: '/api/v1/keepers/oauth/client',
+      body: {
+        provider: 'slack', client_id: 'replacement', client_secret: 'new-secret',
+        ...(owner === 'work' ? { account: 'work', scopes: 'files:read' } : { scopes: '' }),
+      },
+    }])
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('fills a missing Slack secret without replacing the readable registration or removing its limits', async () => {
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
+      apps: [{ account: 'default', app_state: { kind: 'problem', scope_state: 'restricted' } }],
+    }])
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    const form = view.getByRole('form', { name: 'Slack 앱 설정' })
+    const ui = within(form)
+    fireEvent.input(ui.getByLabelText('OAuth Client ID'), { target: { value: 'existing' } })
+    expect(ui.getByLabelText<HTMLInputElement>('OAuth Client Secret').checkValidity()).toBe(false)
+    fireEvent.input(ui.getByLabelText('OAuth Client Secret'), { target: { value: 'recovered' } })
+    fireEvent.click(ui.getByRole('button', { name: '공용 앱 저장' }))
+    await waitFor(() => expect(form.isConnected).toBe(false))
+    expect(writes.map(w => w.body)).toEqual([{ provider: 'slack', client_id: 'existing', client_secret: 'recovered' }])
+  })
+
+  it('replaces an unreadable public app without a secret only when explicitly selected', async () => {
+    const { view, writes } = setupAccounts(() => [{
+      provider: 'publicapp', provider_label: 'Public', login_kept_here: true, app_required: true,
+      apps: [{ account: 'default', app_state: { kind: 'problem', scope_state: 'unreadable' } }],
+    }])
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Public 앱 설정' }))
+    const form = view.getByRole('form', { name: 'Public 앱 설정' })
+    const ui = within(form)
+    fireEvent.input(ui.getByLabelText('OAuth Client ID'), { target: { value: 'public-id' } })
+    fireEvent.input(ui.getByLabelText('OAuth Scopes'), { target: { value: 'read' } })
+    expect(ui.getByLabelText<HTMLInputElement>('OAuth Client Secret').checkValidity()).toBe(false)
+    fireEvent.click(ui.getByRole('checkbox', { name: 'Client Secret이 없는 앱으로 교체' }))
+    fireEvent.click(ui.getByRole('button', { name: '공용 앱 교체' }))
+    await waitFor(() => expect(form.isConnected).toBe(false))
+    expect(writes.map(w => w.body)).toEqual([{ provider: 'publicapp', client_id: 'public-id', client_secret: '', scopes: 'read' }])
   })
 
   it('says in the app form when the apps of other accounts could not be listed', async () => {

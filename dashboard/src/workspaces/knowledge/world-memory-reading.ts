@@ -3,6 +3,7 @@ import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { currentUiLang } from '../../lib/copy'
+import { WORLD_LIVE_PATH } from '../../routes/paths'
 import { unixSecondsToDate } from '../../lib/format-time'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { WorldMemoryHistoryCoverage } from './world-memory-chronology'
@@ -127,6 +128,7 @@ export function WorldMemoryReading(props: {
       </div>
       <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       <div className="kn-actions">
+        <a className="btn-primary btn-sm" href=${`#${WORLD_LIVE_PATH}`}>세계 보기</a>
         <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>관계와 상세</button>
       </div>
     </div>

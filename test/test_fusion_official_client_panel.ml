@@ -788,6 +788,22 @@ command = %S
          ~panel:sample_panel ~web_tools:false ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid judge failure unexpectedly succeeded");
+      (* This client starts ordinary threads but never confirms isolation.
+         An excerpt-only turn must stop before it submits the prompt. *)
+      if mode = "codex" then (
+        let runtime =
+          match Runtime.get_runtime_by_id runtime_id with
+          | Some value -> value
+          | None -> fail "no Codex fixture"
+        in
+        match in_eio_context (fun () ->
+          Masc.Keeper_lane_cli_oneshot.official_runner ~codex_tools:`None ~images:[] ~base_dir:root ~runtime
+            ~system_prompt:"Summarize" ~output_schema:(`Assoc [ "type", `String "object" ])
+            ~prompt:"Read these excerpts")
+        with
+        | Error (Masc.Fusion_official_client.Codex_failure Runtime_codex_error.Thread_not_isolated) -> ()
+        | Error failure -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id failure)
+        | Ok _ -> fail "an ordinary thread accepted an isolated question");
       if mode="codex-effort" then (
         let efforts = Fs_compat.load_file (Filename.concat root "effort-wire.jsonl")
           |> String.split_on_char '\n' |> List.filter (fun row -> row <> "")

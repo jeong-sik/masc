@@ -155,7 +155,8 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
     HTTP slots. When [cli_images] is nonempty, only official clients with
     effective image input take part. Other CLI slots are passed as [Cli_unfit].
     The default runner sends the ordered pictures with the one prompt. An
-    injected [runner] must already be bound to them.
+    injected [runner] must already be bound to them. [codex_tools] sets
+    the built-in Codex tool policy for the default runner.
     [before_cli_visit] records the visit. The runtime selected for the seat
     stays the dispatch target even across a reload. It runs once and
     [validate_cli] reads its JSON value. The official client publishes the
@@ -175,6 +176,7 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
     refusal. Outside a capture nothing is recorded. *)
 val walk
   :  ?runner:Keeper_lane_cli_oneshot.runner
+  -> ?codex_tools:[ `Default | `None ]
   -> ?cli_images:Fusion_official_client.image_input list
   -> ?await_stop:(unit -> 'wait_end)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

@@ -841,6 +841,15 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
   Alcotest.(check bool) "partial answer was not cached" false (partial == whole ());
   set_kind kind;
   Alcotest.(check int) "repaired change log read" first.updated_seq
+    (require_world (read ()).last_committed_seq);
+  (* Losing the evidence for the two writes leaves one visible gap. A new
+     snapshot and a new history read must still describe the same revision. *)
+  change_history_fixture ~base_path "DELETE FROM world_change_evidence";
+  let diff = world_changes ~base_path (Range_window Window_24h) in
+  Alcotest.(check int) "only the shared gap counts" 1 diff.missing_evidence;
+  Alcotest.(check int) "a gap has no claim to quote" 0 (List.length diff.changes);
+  Alcotest.(check int) "private gap does not move the reader" first.updated_seq diff.observed_rev;
+  Alcotest.(check int) "the view stays in step with its history" diff.observed_rev
     (require_world (read ()).last_committed_seq)
 
 let edge_sentence = "The pier crew gave this reason."

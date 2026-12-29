@@ -46,6 +46,11 @@ type shared_change =
                         a scope that was private then. *)
   | Missing_change_evidence
 
+val advances_reader : shared_change -> bool
+(** The view and its history count the same readable changes. A missing
+    piece of evidence is a gap the reader gets to see. A private change
+    advances neither cursor. *)
+
 val change_for_reader
   :  reads_keeper:(string -> bool)
   -> World_memory_snapshot.t

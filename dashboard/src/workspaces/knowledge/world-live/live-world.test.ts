@@ -1,0 +1,361 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
+import { resetObserverStateForTests } from '../../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
+import { resourceCache } from '../../../core/resource-cache'
+import { resetTimeWindowForTests } from '../../../core/time-window'
+import { html } from '../../../lib/html'
+import { ROUTE, WORLD_LIVE_PATH } from '../../../routes/paths'
+import { navigate, resetRouterForTests } from '../../../routes/router'
+import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
+import { makeSignedInSession } from '../../../test-support/auth-session'
+import { fakeBoard, fakeComment, fakePost } from '../../../test-support/board-graphql'
+import { gqlCandleLedgerReady, gqlCandleLedgerUnavailable } from '../../../test-support/candle-graphql'
+import { graphqlOperation } from '../../../test-support/graphql-request'
+import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../../../test-support/keepers-graphql'
+import { renderInShell } from '../../../test-support/relay-shell'
+import { RoutedScreen } from '../../../test-support/routed-screen'
+import { addedEdge, claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
+import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
+import { MemoryTab } from '../memory-tab'
+import { evidence } from './narration'
+import type { Place, RecordView, Scene } from './scene'
+
+function task(taskId: string, title: string, goalId: string | null) {
+  return {
+    id: btoa(`Task:${taskId}`), taskId, title, goalId,
+    description: 'hidden-description', contract: null, priority: 2,
+    createdAt: '2026-12-02T08:00:00Z', lastTransitionAt: '2026-12-02T08:30:00Z',
+    lifecycle: { __typename: 'TaskInProgress', assigneeName: 'han' },
+    unansweredRejection: null, flawRejections: [], handoff: null,
+  }
+}
+
+const change = (seq: number, claim: string) => claimChange({
+  seq, claim, claimId: 'wf-1', revision: seq, at: `2026-12-02T09:0${seq}:00Z`,
+})
+const reply = (text: string, sources: number[] = [1]) => Response.json({ text, sources, runtime_id: 'host-model' })
+
+function openWorld({ revision = 2, ledger = true } = {}) {
+  const log = fakeWorldLog([change(1, '부두 공사'), change(2, '부두 개방')])
+  const board = fakeBoard([
+    fakePost('private', { visibility: 'DIRECT', title: '비공개 편지' }),
+    fakePost('unlisted', { visibility: 'UNLISTED', title: '목록 밖 편지' }),
+    fakePost('open', { title: '배 시간', comments: [
+      fakeComment('old', { content: '기존 시간' }), fakeComment('now', { author: 'park', content: '오후에 출항' }),
+    ] }),
+  ])
+  const host = {
+    revision,
+    ledger,
+    balance: '9007199254740993000',
+    answer: async () => reply('사관의 답변'),
+    requests: [] as { mode: string; question: string | null; focus: number | null; theme: string; evidence: { kind: string; text: string }[] }[],
+  }
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (new URL(url, 'http://world.test').pathname === '/api/v1/dashboard/world-observer') {
+      host.requests.push(JSON.parse(String(init?.body)))
+      return host.answer()
+    }
+    if (log.asks(input, init)) return log.answer(input, init)
+    switch (graphqlOperation(input, init)) {
+      case 'MemoryTabWorldMemoryQuery': return Response.json(worldMemoryGraphqlBody({
+        claims: [{ claimId: 'wf-1', claim: '부두 개방' }],
+        log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
+      }))
+      case 'WorldBoardQuery': return board.fetch(input, init)
+      case 'KeeperRosterRelayQuery': return Response.json(makeKeepersRosterGqlEnvelope({
+        observer_instance_id: 'room', keepers: [{ name: 'han', phase: 'running', health: 'healthy', keepalive_running: true }],
+      }))
+      case 'KeeperTurnsRelayQuery': return Response.json(makeKeepersTurnsGqlEnvelope({
+        observer_instance_id: 'room', keepers: [{
+          keeper_name: 'han', status: 'ok', chat_control_token: 'private-control',
+          turn: {
+            started_at_unix: 120, turn_ref: 'private-ref', owner_key: 'private-owner', interrupt_token: 'private-interrupt',
+            preview: {
+              activity: 'streaming', status_text: 'private-status', text_tail: 'private-text', updated_at_unix: 130,
+              work_context: { task_id: 'task-2', start_reasons: ['private-reason'] },
+            },
+          },
+        }],
+      }))
+      case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: {
+        __typename: 'TasksSnapshot',
+        currentTasks: [task('task-1', '관련 없는 배', null), task('task-2', '선체 수리', 'goal-1')],
+        backlog: { todo: 0, claimed: 0, inProgress: 2, awaitingVerification: 0, done: 0, cancelled: 0 },
+      } } })
+      case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: {
+        __typename: 'PlanningSnapshot',
+        goals: [{ id: 'g1', goalId: 'goal-1', title: '운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } }],
+      } } })
+      case 'PulseCandleLedgerQuery': return Response.json({ data: host.ledger
+        ? gqlCandleLedgerReady({ supply: {
+          issuedMilli: host.balance, burnedMilli: '0', circulatingMilli: host.balance, activeKeepers: 1,
+        } }) : gqlCandleLedgerUnavailable('failed') })
+      default: return new Response(null, { status: 404 })
+    }
+  }))
+  const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const click = (name: RegExp | string) => fireEvent.click(view.getByRole('button', { name }))
+  return { host, log, board, view, click }
+}
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
+  resetTimeWindowForTests()
+  resetRouterForTests(WORLD_LIVE_PATH)
+  resourceCache.clearAll()
+  authSession.value = makeSignedInSession()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  resetObserverStateForTests()
+  resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
+  resetAuthStateForTests()
+})
+
+it('uses all 17 records when the front page trails do not overlap', () => {
+  const row = (place: Place, id: number, next?: string): RecordView => ({
+    place, key: `${place}-${id}`, title: `${place} ${id}`, line: '', at: null, href: '',
+    ...(next === undefined ? {} : { next }),
+  })
+  const district = (records: RecordView[]): Scene[Place] => ({ records, note: null, state: 'ready' })
+  const scene: Scene = {
+    turn: district([row('turn', 1, 'task-1'), row('turn', 2, 'task-2'), row('turn', 3, 'task-3')]),
+    task: district([row('task', 4, 'goal-4'), row('task', 1, 'goal-1'), row('task', 2, 'goal-2'), row('task', 3, 'goal-3')]),
+    goal: district([row('goal', 5), row('goal', 1), row('goal', 2), row('goal', 3), row('goal', 4)]),
+    memory: district([row('memory', 1), row('memory', 2), row('memory', 3)]),
+    board: district([row('board', 1)]),
+    candle: district([row('candle', 1)]),
+  }
+
+  const keys = evidence(scene, null).map(record => record.key)
+  expect(keys).toHaveLength(17)
+  expect(keys).toEqual(expect.arrayContaining(['task-4', 'goal-4', 'goal-5']))
+})
+
+it('opens from Memory and follows actual turn, Task and Goal ids without sending the transcript or calling on entry', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { view, host, click } = openWorld()
+  expect((await view.findByRole('link', { name: '세계 보기' })).getAttribute('href')).toBe(`#${WORLD_LIVE_PATH}`)
+  act(() => { navigate(WORLD_LIVE_PATH) })
+  const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
+  fireEvent.change(view.getByRole('combobox', { name: '세계 테마' }), { target: { value: 'samguk' } })
+  fireEvent.click(cast.getByRole('button', { name: /han/ }))
+  await view.findByRole('button', { name: /Goal · 운항 재개/ })
+  expect(view.getByRole('textbox', { description: /han/ })).toBeTruthy()
+  expect(view.queryByRole('button', { name: /관련 없는 배/ })).toBeNull()
+  expect(host.requests).toHaveLength(0)
+  host.answer = async () => reply('사관의 답변', [1, 3])
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '무엇을 도와?' } })
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests).toMatchObject([{
+    mode: 'observe', question: '무엇을 도와?', focus: 1, theme: expect.stringContaining('사관'),
+    evidence: [{ kind: 'turn' }, { kind: 'task' }, { kind: 'goal' }],
+  }])
+  expect(JSON.stringify(host.requests)).not.toMatch(/private-|hidden-description|관련 없는 배/)
+  expect(host.requests[0]?.theme).toContain('board=저잣거리')
+  click('근거 2 지도에서 보기')
+  const goal = view.getByRole('button', { name: /· Goal · 1건/ })
+  expect(goal.getAttribute('aria-description')).toContain('운항 재개')
+  fireEvent.click(goal)
+  expect(view.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href')).toBe('#/work/goals/goal-1')
+  expect(view.queryByText('사관의 답변')).toBeNull()
+  const selected = within(view.getByRole('article'))
+  fireEvent.click(selected.getByRole('button', { name: /선체 수리/ }))
+  const taskSource = view.getByRole('link', { name: /Task에서 열기/ })
+  expect(taskSource.getAttribute('href')).toBe('#/work/tasks/task-2')
+  fireEvent.click(within(view.getByRole('article')).getByRole('button', { name: /han/ }))
+  expect(view.getByRole('link', { name: /Keeper에서 열기/ }).getAttribute('href')).toContain('/han')
+  expect(host.requests).toHaveLength(1)
+})
+
+it('pins a historical change across a new reading and keeps a hypothetical separate from the real record', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('← 이전 기록')
+  const href = worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 })
+  const source = () => view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
+  expect(source()).toBe(href)
+  log.changes = [...log.changes, change(3, '항로 변경')]
+  log.observedRev = host.revision = 3
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+  expect(source()).toBe(href)
+  fireEvent.click(view.getByRole('checkbox', { name: '가정해 보기' }))
+  expect((view.getByRole('button', { name: '가상 장면 보기' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '공사가 늦어졌다면?' } })
+  click('가상 장면 보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests).toMatchObject([{ mode: 'imagine', evidence: [{ kind: 'memory', text: expect.stringContaining('부두 공사') }] }])
+  expect(source()).toBe(href)
+  click('최신 기록 따라가기')
+  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  expect(log.faults).toEqual([])
+})
+
+it('compares two revisions of one memory, holds both across arrivals and refuses a missing revision', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('← 이전 기록')
+  const unrelated = claimChange({
+    at: '2026-12-02T09:04:00Z', seq: 4, revision: 23, claimId: 'wf-2', claim: '부두 공사',
+  })
+  log.changes = [...log.changes, change(3, '항로 변경'), unrelated]
+  log.observedRev = host.revision = 4
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+  click('이후 변화 비교')
+  const later = () => view.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href')
+  const third = worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 })
+  expect(later()).toBe(third)
+  click('변화 해설')
+  await view.findByText(/두 변경을 모두 인용한 해설/)
+  expect(view.queryByText('사관의 답변')).toBeNull()
+  log.changes = [...log.changes, change(5, '등대 수리')]
+  log.observedRev = host.revision = 5
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 5건/ })
+  expect(later()).toBe(third)
+  host.answer = async () => reply('공사 기록 뒤에 항로가 바뀌었습니다.', [1, 2])
+  click('변화 해설')
+  await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
+  expect(host.requests[1]).toMatchObject({ focus: 1, compare_to: 2 })
+  expect(host.requests[1]?.evidence).toEqual([
+    { kind: 'memory', text: expect.stringContaining('부두 공사') },
+    { kind: 'memory', text: expect.stringContaining('항로 변경') },
+  ])
+  expect(JSON.stringify(host.requests)).not.toMatch(/wf-1|wf-2|등대 수리/)
+  log.changes = log.changes.filter(row => row.seq !== 3)
+  click('다시 읽기')
+  await view.findByText(/비교하던 후속 변경을/)
+  expect(view.queryByText('공사 기록 뒤에 항로가 바뀌었습니다.')).toBeNull()
+  expect((view.getByRole('button', { name: '변화 해설' }) as HTMLButtonElement).disabled).toBe(true)
+  click('변경 하나만 보기')
+  expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
+  expect(host.requests).toHaveLength(2)
+  expect(log.faults).toEqual([])
+})
+
+it('finds a change beyond the first page and crosses claim ids only for a recorded replacement', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  const edge = (seq: number, id: string, successor: string) => addedEdge({
+    seq, at: `2026-12-02T09:0${seq}:00Z`, fromFactId: `new-${id}`,
+    replacement: { predecessorFactId: id, predecessorClaim: '부두 폐쇄', successorClaim: successor },
+  })
+  log.changes = [
+    ...log.changes,
+    claimChange({ seq: 3, revision: 2, claimId: 'pier', at: '2026-12-02T09:03:00Z',
+      kind: 'RETRACTED', claim: '부두 폐쇄', actor: '정비반' }),
+    edge(4, 'pier', '동쪽 문 개방'), edge(5, 'other', '다른 항구'),
+    ...Array.from({ length: 8 }, (_, i) => claimChange({
+      seq: 6 + i, claimId: `extra-${i}`, at: `2026-12-02T09:1${i}:00Z`, claim: `일지 ${i}`,
+    })),
+  ]
+  log.observedRev = host.revision = 13
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 13건/ })
+  const search = view.getByRole('searchbox', { name: '변경 목록 검색' })
+  const find = (value: string) => fireEvent.change(search, { target: { value } })
+  expect(view.queryByRole('button', { name: /정비반/ })).toBeNull()
+  find('R1')
+  const first = within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')
+  expect(first).toHaveLength(1)
+  expect(first[0]?.textContent).toContain('부두 공사')
+  find('정비반'.normalize('NFD'))
+  click(/부두 폐쇄.*r3/)
+  expect(view.queryByRole('button', { name: /후속 기억 · 다른 항구/ })).toBeNull()
+  find('외부로 나가지 않을 검색어')
+  expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
+  expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 3 }))
+  click('후속 기억 · 동쪽 문 개방')
+  expect(host.requests).toHaveLength(0)
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toEqual([{
+    kind: 'memory', text: expect.stringMatching(/동쪽 문 개방.*부두 폐쇄/),
+  }])
+  expect(JSON.stringify(host.requests)).not.toMatch(/검색어|다른 항구/)
+  find('r3')
+  click(/부두 폐쇄.*r3/)
+  log.changes = log.changes.filter(row => row.seq === 3 || row.seq === 5)
+  click('다시 읽기')
+  await view.findByText(/이 기간의 기록에서는 후속 기억을 확인할 수 없습니다/)
+  expect(view.queryByRole('button', { name: /후속 기억/ })).toBeNull()
+  search.focus()
+  find('')
+  expect(document.activeElement).toBe(search)
+  expect(within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')).toHaveLength(2)
+  expect(log.faults).toEqual([])
+})
+
+it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {
+  const { view, host, board, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· Board · 1건/ }))
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(board.faults).toEqual([])
+  expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'board', text: expect.stringContaining('오후에 출항') }])
+  expect(JSON.stringify(host.requests)).not.toMatch(/기존 시간|비공개 편지|목록 밖 편지/)
+  board.posts.pop()
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· Board · 0건/ })
+  expect(view.queryByText('사관의 답변')).toBeNull()
+  expect(view.queryByText('배 시간')).toBeNull()
+})
+
+it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {
+  const { view, host, click } = openWorld({ revision: 3, ledger: false })
+  host.answer = async () => reply('지어낸 답', [90])
+  await view.findByRole('button', { name: /· 월드 메모리 · 갱신 대기/ })
+  await view.findByRole('button', { name: /· Candle · 확인 불가/ })
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  click('지금 해설')
+  await view.findByText(/이 장면에 없는 기록/)
+  const kinds = host.requests.flatMap(item => item.evidence.map(row => row.kind))
+  expect(kinds).toContain('board')
+  expect(kinds).not.toContain('memory')
+  expect(kinds).not.toContain('candle')
+  expect(view.queryByText('지어낸 답')).toBeNull()
+})
+
+it('measures a milli-Candle against the first reading without rounding a large balance', async () => {
+  const { view, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· Candle · 유통/ }))
+  host.balance = '9007199254740993001'
+  click('다시 읽기')
+  const district = within(view.getByRole('region', { name: '장소 기록' }))
+  await district.findByText(/첫 관측 대비 유통량 \+0\.001/)
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'candle', text: expect.stringContaining('+0.001') }])
+})
+
+it('drops a late model response on a session change and lets members visit without access to model calls', async () => {
+  const { view, host, click } = openWorld()
+  let release!: (response: Response) => void
+  host.answer = () => new Promise<Response>(resolve => { release = resolve })
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  click('지금 해설')
+  await waitFor(() => expect(host.requests).toHaveLength(1))
+  act(() => {
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
+  })
+  await act(async () => { release(reply('이전 관리자의 답')) })
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  expect(view.queryByText('이전 관리자의 답')).toBeNull()
+  expect(view.queryByRole('button', { name: '지금 해설' })).toBeNull()
+  expect(view.queryByRole('textbox')).toBeNull()
+})

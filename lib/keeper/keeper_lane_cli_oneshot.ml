@@ -204,13 +204,15 @@ type runner =
   -> prompt:string
   -> (string, Fusion_official_client.failure) result
 
-let default_runner ~base_dir ~images : runner =
+let official_runner ~codex_tools ~base_dir ~images : runner =
   fun ~runtime ~system_prompt ~output_schema ~prompt ->
   let output_schema = output_schema_for_runtime runtime output_schema in
-  Fusion_official_client.run_with_images ~caller:Fusion_official_client.Operator ~images
+  Fusion_official_client.run_with_images ~codex_tools ~caller:Fusion_official_client.Operator ~images
     ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
   |> Result.map (fun (response : Fusion_official_client.response) -> response.text)
 ;;
+
+let default_runner = official_runner ~codex_tools:`Default
 
 let prompt_with_schema ~requirement ~prompt =
   prompt ^ "\n\n" ^ Exact_output.schema_instruction_text requirement

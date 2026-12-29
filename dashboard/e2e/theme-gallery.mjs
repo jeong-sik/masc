@@ -27,6 +27,7 @@ import { checkWorkshop } from './theme-workshop.mjs'
 import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
+import { checkWorld } from './theme-world.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRackNames } from './theme-rack.mjs'
@@ -192,6 +193,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -403,6 +405,7 @@ try {
     }
   }
   for (const journey of [
+    'world',
     'approval-notice',
     'approval-route',
     'rack-names',

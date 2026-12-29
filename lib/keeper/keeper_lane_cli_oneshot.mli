@@ -112,6 +112,13 @@ val default_runner : base_dir:string -> images:Fusion_official_client.image_inpu
 (** Bind the ordered pictures to the same official-client dispatch as a
     text prompt. The client owns its quota observations and authorization. *)
 
+val official_runner
+  :  codex_tools:[ `Default | `None ]
+  -> base_dir:string
+  -> images:Fusion_official_client.image_input list
+  -> runner
+(** The official-client dispatch with an explicit Codex tool policy. *)
+
 val run
   :  ?runner:runner
   -> ?observe:(attempt_observation -> unit)

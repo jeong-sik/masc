@@ -97,6 +97,31 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   expect(warning()).toBeNull()
 })
 
+it('attributes only the last withdrawal and drops its reason on a phase-only read', async () => {
+  answer = ended({ kind: 'withdrawn', reason: 'read_scope_changed' })
+  const view = render(html`<${CuratorStatus} />`)
+  const previous = () => view.getByText('직전 정리').nextElementSibling?.textContent
+  await view.findByText('직전 정리')
+  const denied = previous()
+  expect(denied).toContain('읽을 수 있는 범위')
+  answer = ended({ kind: 'withdrawn', reason: 'input_committed' })
+  act(() => { rereadMountedViews() })
+  expect(view.queryByText('직전 정리')).toBeNull()
+  await view.findByText('직전 정리')
+  expect(previous()).toContain('쓰기 알림')
+  expect(previous()).not.toBe(denied)
+  answer = ended({ kind: 'withdrawn' })
+  fireEvent.click(view.getByRole('button'))
+  await view.findByText('직전 정리')
+  expect(previous()).not.toContain('쓰기 알림')
+  expect(previous()).not.toBe(denied)
+  expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+  answer = { owner: { phase: 'asking' } }
+  act(() => { rereadMountedViews() })
+  await view.findByRole('status')
+  expect(view.container.querySelector('dl')).toBeNull()
+})
+
 it('rechecks a slot wait without a memory change and withdraws the prior slot on a scoped read', async () => {
   const waiting = '2026-12-29T14:12:03.000Z'
   const started = '2026-12-29T14:14:08.000Z'

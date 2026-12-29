@@ -74,8 +74,17 @@ const ActivitySchema = Schema.Union(
   }),
 )
 
+const Withdrawal = Schema.Literal('read_scope_changed', 'pass_retired', 'lane_changed', 'input_committed')
+const withdrawalWords: Record<Schema.Schema.Type<typeof Withdrawal>, string> = {
+  read_scope_changed: '기억을 읽을 수 있는 범위가 달라져 요청을 거두었습니다.',
+  pass_retired: '정리 작업이 중단되거나 새로 시작되어 이전 요청을 거두었습니다.',
+  lane_changed: '정리에 사용할 모델 구성이 바뀌어 요청을 거두었습니다.',
+  input_committed: '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.',
+}
+
 const PassEndSchema = Schema.Union(
-  Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent', 'withdrawn') }),
+  Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent') }),
+  Schema.Struct({ kind: Schema.Literal('withdrawn'), reason: Schema.optional(Withdrawal) }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
     reason: Schema.Literal('off', 'not_configured', 'no_slots', 'not_published', 'replacing'),
@@ -224,7 +233,11 @@ function ending(last: LastPass): { readonly words: string; readonly well: boolea
   switch (classification.kind) {
     case 'drained': return { words: '읽은 기억의 검토를 마쳤습니다.', well: true }
     case 'nothing_pending': return { words: '읽은 기억 중 새로 분류할 항목이 없었습니다.', well: true }
-    case 'withdrawn': return { words: '조건이 바뀌어 진행 중이던 요청을 거두었습니다.', well: true }
+    case 'withdrawn': return {
+      words: classification.reason ? withdrawalWords[classification.reason]
+        : '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
+      well: true,
+    }
     case 'lane_silent': return { words: '모델이 답하지 않았습니다.', well: false }
     case 'not_asked':
       if (turnedOff(last)) {

@@ -64,13 +64,21 @@ type host_step =
   | Recording  (** The answer into the ledger and its log. *)
   | Deciding  (** The narrowing refused a request the pass did not give. *)
 
+(** The first observed failed check. This says neither that the other
+    checks would have passed nor which underlying event happened first. *)
+type withdrawal =
+  | Read_scope_changed  (** A captured Keeper's visibility changed. *)
+  | Pass_retired  (** The owner stopped or the issued pass was replaced. *)
+  | Lane_changed  (** The registry reported a change to this lane. *)
+  | Input_committed  (** A commit notice for a participating store. *)
+
 (** How a classification pass ended (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.6). *)
 type step_end =
   | Nothing_pending  (** No observed operator-readable fact needs classification. *)
   | Not_asked of lane_standing
   | Drained  (** Every observed pending fact was classified or is set aside. *)
-  | Withdrawn  (** A request lost its authority before publication. *)
+  | Withdrawn of withdrawal  (** A request lost its authority before publication. *)
   | Lane_silent
       (** A batch met only slots that said nothing, or a fact waits for a
           slot that has not refused it. *)

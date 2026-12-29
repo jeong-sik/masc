@@ -33,7 +33,7 @@ function ReplyLinks({ keeper, cables, inspect, inspectBotScope }: ReplySettings)
         `)}</div>
       `}
       ${inspectBotScope && html`
-        <p>수신과 답장에서는 봇도 손님입니다. 나중에 이 글을 읽고 도구를 쓸 때는 글의 출처가 ‘봇’입니다.</p>
+        <p>이 명단으로 부른 봇은 손님으로 답을 받습니다. ‘봇’ 승인 규칙은 Slack 봇 ID가 함께 저장된 글에 적용됩니다. ID가 없는 예전 글은 기존 출처로 확인하세요.</p>
         <div><button type="button" className="pb-btn" onClick=${() => inspectBotScope(keeper)}>
           저장된 봇 승인 범위 보기
         </button></div>

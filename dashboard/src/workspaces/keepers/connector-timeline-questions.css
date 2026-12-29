@@ -98,7 +98,7 @@
   overflow: hidden;
 }
 .ct-ask-overlay .ct-ask-content { height: min(88dvh, 48rem); padding-bottom: env(safe-area-inset-bottom); }
-.ct-view:has(.ct-ask-bar) {
+.ct-pane:has(.ct-ask-bar) {
   scroll-padding-bottom: 4.5rem;
 }
 

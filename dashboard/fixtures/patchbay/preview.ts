@@ -25,7 +25,7 @@ function Appearance() {
   const [theme, setTheme] = useState<ThemePreset>('glass')
   useLayoutEffect(() => {
     const scheme = matchMedia('(prefers-color-scheme: light)')
-    const contrast = matchMedia('(prefers-contrast: more)')
+    const contrast = matchMedia('(prefers-contrast: more), (forced-colors: active)')
     const apply = () => {
       const root = document.documentElement
       const base = theme === 'system' ? scheme.matches ? 'light' : 'dark' : theme
@@ -108,15 +108,15 @@ function Example() {
         <div className="panorama" hidden=${view?.id === 'compare'} aria-hidden="true"></div>
       </div>
       <div className="scope" hidden=${view?.id === 'compare'}>
-        <span>예시 데이터만 사용합니다. 새로고침하면 변경한 내용이 사라집니다.</span>
+        <span>예시 데이터 · 새로고침하면 초기화됩니다.</span>
         <button type="button" onClick=${() => reset(n => n + 1)}>예시 초기화</button>
       </div>
       <div key=${revision}>
         <div hidden=${view?.id !== 'rack'}><${Rack} /></div>
         <div hidden=${view?.id !== 'setup'}><${Wiring} /></div>
         <div hidden=${view?.id !== 'trace'}><${Trace} /></div>
-        ${captures && view?.id === 'compare' && html`<${Comparison} source=${captures} />`}
       </div>
+      ${captures && html`<${Comparison} source=${captures} active=${view?.id === 'compare'} />`}
     </main>`
 }
 

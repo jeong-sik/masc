@@ -5,13 +5,16 @@ import { scenes, type Screens } from './screens'
 const choices = scenes.flatMap(section => section.shots)
 const devices = { desktop: '데스크톱', phone: '휴대폰' }
 
-export function Comparison({ source }: { source: HTMLElement }) {
+export function Comparison({ source, active }: { source: HTMLElement; active: boolean }) {
   const [images] = useState<Screens>(() => JSON.parse(source.textContent!))
   const [first, setFirst] = useState('rack-glass')
   const [second, setSecond] = useState<string | null>(null)
   const [device, setDevice] = useState<keyof typeof devices>(() => matchMedia('(max-width: 640px)').matches ? 'phone' : 'desktop')
   const dialog = useRef<HTMLDialogElement>(null)
   const [zoom, show] = useState<{ title: string; src: string } | null>(null)
+  // Keep the choices when visiting the wired example. Remove the dialog
+  // from the top layer even when the user switches via browser history.
+  if (!active) return null
   function picker(primary: boolean) {
     const value = primary ? first : second
     return html`<label>${primary ? '기준 화면' : '함께 보기'}

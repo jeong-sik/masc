@@ -33,7 +33,7 @@ button.run:enabled:hover { background: var(--cta-bg-hover); }
 button.run:disabled { background: var(--bg-2); color: var(--fg-3); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
-main.pb-root { gap: var(--sp-4); padding-block: clamp(18px, 3.5vw, 44px); }
+main.pb-root { gap: var(--sp-3); padding-block: clamp(16px, 2vw, 26px); }
 .lead { gap: 20px; }
 .kicker { font-size: var(--fs-13); font-weight: 700; letter-spacing: .035em; color: var(--theme-accent); }
 h1, h2 { font-family: var(--look-heading, var(--font-sans)); color: var(--fg-1); letter-spacing: -.025em; }
@@ -45,7 +45,7 @@ p { color: var(--fg-2); }
 :root[data-dashboard-look] .panorama {
   display: block;
   flex: 0 1 38%;
-  min-height: 124px;
+  min-height: 110px;
   background: var(--look-panorama) center / cover no-repeat;
   border-radius: var(--card-radius);
   box-shadow: var(--look-shadow);
@@ -63,9 +63,9 @@ p { color: var(--fg-2); }
   box-shadow: var(--look-shadow, var(--shadow-1));
 }
 .panel { background: var(--look-panel, none), var(--bg-1); }
-.pb-route {
-  background-image: radial-gradient(var(--line-1) .85px, transparent .9px), var(--look-paper, none);
-  background-size: 17px 17px, auto;
+:root:not([data-dashboard-look]) .pb-route {
+  background-image: radial-gradient(var(--line-1) .85px, transparent .9px);
+  background-size: 17px 17px;
 }
 .pb-route h2 { margin-bottom: var(--sp-4); }
 .pb-route .pb-node-path + h2 {
@@ -74,7 +74,17 @@ p { color: var(--fg-2); }
   padding-block-start: var(--sp-4);
 }
 .pb-route .pb-approval-node { padding: 16px; gap: 5px; }
-.direct .pb-node-edge { border-top-style: solid; }
+.direct .pb-node-edge { border-top: 2px solid currentColor; }
+.direct .pb-node-edge::before {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: var(--pb-surface);
+  inset: -5px auto auto -4px;
+}
 .pb-route[data-outcome="matched"] .pb-shared-path > .pb-node-edge:first-of-type,
 .pb-route[data-outcome="received"] .direct .pb-node-edge:first-of-type,
 .pb-route[data-outcome="reply"] .direct .pb-node-edge:last-of-type {
@@ -152,7 +162,8 @@ dialog .row { justify-content: space-between; position: sticky; top: 0; padding:
 dialog img { display: block; }
 
 @container (max-width: 660px) {
-  .direct .pb-node-edge { border-top: none; border-inline-start-style: solid; }
+  .direct .pb-node-edge { border-top: none; border-inline-start: 2px solid currentColor; }
+  .direct .pb-node-edge::before { inset: -4px auto auto -5px; }
   .pb-route .pb-approval-node { padding: 10px; }
 }
 @media (max-width: 940px) {
@@ -174,7 +185,9 @@ dialog img { display: block; }
   .pb-route .pb-approval-branches[data-branch] { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .targets { gap: 5px; }
   .jack { font-size: var(--fs-13); }
-  .jack strong { word-break: normal; }
+  .jack strong { text-wrap: balance; }
+  .targets strong { min-height: 2lh; }
+  .source { min-width: 56%; }
   .row label, .row button { flex: 1 1 100%; }
   .records { gap: 8px; }
   nav:has(a:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; }

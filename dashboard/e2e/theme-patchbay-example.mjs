@@ -39,6 +39,23 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
 
   await go('한 가닥 잇기')
   const wire = page.locator('[data-pb-wire]')
+  // A straight vertical path has a zero-width geometry box, even with a
+  // visible stroke. Pick the painted cord and verify its actual action.
+  const pickCord = async () => {
+    await page.locator('.chassis').evaluate(board => board.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const point = await wire.evaluate(hit => {
+      const cord = hit.parentElement.querySelector('.pb-cable-core')
+      const p = cord.getPointAtLength(cord.getTotalLength() / 3).matrixTransform(cord.getScreenCTM())
+      const style = getComputedStyle(cord)
+      if (style.stroke === 'none' || parseFloat(style.strokeWidth) <= 0 || document.elementFromPoint(p.x, p.y) !== hit) {
+        throw new Error('The painted cable is not selectable')
+      }
+      return { x: p.x, y: p.y }
+    })
+    if (size === 'phone') await page.touchscreen.tap(point.x, point.y)
+    else await page.mouse.click(point.x, point.y)
+    await page.getByRole('combobox', { name: '통과 조건' }).and(page.locator(':focus')).waitFor()
+  }
   const send = page.getByRole('button', { name: '제출 신호 보내기' })
   assert(await send.isDisabled())
   await press(/내보냄.*작업 제출/)
@@ -46,7 +63,7 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   assert.equal(await wire.count(), 0)
   assert(await send.isDisabled(), 'An incompatible input enabled the test')
   await page.getByRole('button', { name: /디자인 검수팀.*받음/ }).press('Enter')
-  await wire.waitFor()
+  await pickCord()
   await send.click()
   await outcome('passed')
   const busy = page.getByRole('checkbox', { name: '검수팀 모두 바쁨' })
@@ -84,12 +101,20 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   }
   await cable.dispose()
   await choose('테마', 'machine')
+  if (page.context().browser().browserType().name() === 'chromium') {
+    await page.emulateMedia({ forcedColors: 'active' })
+    await page.locator('html:not([data-dashboard-look])').waitFor()
+    assert.equal(await page.getByRole('combobox', { name: '테마' }).inputValue(), 'machine')
+    await outcome('passed')
+    await page.emulateMedia({ forcedColors: 'none' })
+    await page.locator('html[data-dashboard-look="machine"]').waitFor()
+  }
   await shot('connected')
   await press('연결 해제')
   assert.equal(await wire.count(), 0)
   await press(/내보냄.*작업 제출/)
   await press(/문서 검수팀.*받음/)
-  await wire.waitFor()
+  await pickCord()
   assert.equal(await page.getByRole('button', { name: /문서 검수팀.*받음/ }).getAttribute('aria-pressed'), 'true')
 
   await go('신호 추적')
@@ -154,6 +179,8 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   await page.getByRole('link', { name: '배선 랙', exact: true }).click()
   await page.getByRole('button', { name: '신호 시험' }).click()
   await page.locator('p[role="status"][data-outcome="matched"]').waitFor()
+  await page.getByRole('link', { name: '화면 비교', exact: true }).click()
+  await shot(['조건 통과 · 데스크톱', 1440, 900], ['조건 통과 · 휴대폰', 320, 720])
   assert.deepEqual(unexpected, [])
   console.info('Offline Patchbay comparison', size, 'theme switch, condition comparison, zoom, trial')
 }

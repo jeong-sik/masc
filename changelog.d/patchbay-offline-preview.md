@@ -1,3 +1,3 @@
 ### Added
 
-- Try Patchbay wiring, approval rules and decision history in one offline HTML file. The dashboard theme gallery also includes a side-by-side comparison of its desktop and phone captures.
+- Run `pnpm exec tsx fixtures/patchbay/export.ts` in `dashboard/` to try Patchbay wiring, approval rules and decision history offline. The manual `dashboard-looks` CI artifact also includes an HTML file for comparing desktop and phone captures.

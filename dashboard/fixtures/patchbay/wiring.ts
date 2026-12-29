@@ -2,7 +2,9 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../src/lib/html'
 import { inJack, moduleAddrKey, outJack } from '../../src/lib/patchbay-address'
 import { gateText } from '../../src/patchbay/patchbay-gate'
-import { canConnectJacks, newCable, rejectReasonCode, type PatchbayGroup } from '../../src/patchbay/patchbay-model'
+import {
+  APPROVAL_CLEAR_LABEL, GROUP_HAS_IDLE_LABEL, canConnectJacks, newCable, rejectReasonCode, type PatchbayGroup,
+} from '../../src/patchbay/patchbay-model'
 import { useCableActivity } from '../../src/workspaces/lanes/patchbay-cable-activity'
 import { PatchbayCablesSvg, type PatchbayCablesSvgProps } from '../../src/workspaces/lanes/patchbay-cables-svg'
 import { traceSignalFlow, type SignalWave } from '../../src/workspaces/lanes/patchbay-signal-flow'
@@ -18,9 +20,9 @@ const teams = [
 const reply = { name: '채널로 답장', jack: inJack('keeper:review-keeper', 'connector_reply') }
 const groupNameById = new Map(teams.map(team => [team.id, team.name]))
 const gates = [
-  { kind: 'idle', name: '쉬는 구성원이 있을 때만' },
+  { kind: 'idle', name: GROUP_HAS_IDLE_LABEL },
   { kind: 'any', name: '조건 없음' },
-  { kind: 'approval', name: '승인 여부 확인' },
+  { kind: 'approval', name: APPROVAL_CLEAR_LABEL },
 ] as const
 type Gate = typeof gates[number]['kind']
 type Team = typeof teams[number]
@@ -44,7 +46,7 @@ function feedback(connection: Connection) {
   if (!wave) return `${team.name}에 연결했습니다. 제출 신호를 보내 보세요.`
   switch (wave.hops[0]?.stop) {
     case 'closed': return `조건에서 멈췄습니다. ${team.name}에 쉬는 구성원이 없습니다.`
-    case 'dynamic': return '사건 확인 필요 · 실제 승인 기록이 있어야 통과 여부를 알 수 있습니다.'
+    case 'dynamic': return '사건 확인 필요 · 기다리는 승인이 있는지 확인해야 통과 여부를 알 수 있습니다.'
     case null: return `조건 통과 · ${team.name}의 받음 잭까지 이어집니다.`
     case undefined: return '연결을 찾지 못했습니다.'
   }

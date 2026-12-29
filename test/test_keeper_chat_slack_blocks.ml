@@ -175,7 +175,11 @@ let test_chart_descriptions_do_not_mention_people () =
   check string "the description is readable and addresses nobody"
     "For &lt;@U123&gt;\n\nRevenue\n&lt;@U123&gt;\n&lt;!subteam^S456&gt; = 9" text;
   check bool "the intended reader remains in the prose block" true
-    (contains (wire |> member "blocks" |> index 0 |> member "text" |> to_string) "<@U123>")
+    (contains (wire |> member "blocks" |> index 0 |> member "text" |> to_string) "<@U123>");
+  let posted = Masc.Keeper_chat_slack_post.build_message_body ~allow_subteam:true
+      ~mention_user_ids:mentionable ~channel:"C1" ~content ~blocks () |> Yojson.Safe.from_string in
+  check bool "a post still names its reader above the escaped description" true
+    (String.starts_with ~prefix:"<@U123>\nFor &lt;@U123&gt;" (posted |> member "text" |> to_string))
 
 let test_content_blocks_mixed_content () =
   let blocks =
@@ -230,7 +234,7 @@ let test_message_blocks_render_visible_stable_mentions () =
   in
   check int "mention plus markdown" 2 (List.length blocks);
   let mention = json_string (List.hd blocks) in
-  check bool "Slack user mention remains visible" true
+  check bool "a person the text calls is not named above it" false
     (contains mention "<@U060QL6SV1V>");
   check bool "Slack subteam mention remains visible" true
     (contains mention "<!subteam^S01EXR354RF>");
@@ -251,8 +255,30 @@ let test_message_blocks_render_visible_stable_mentions () =
       "hi <@U060QL6SV1V> <!subteam^S01EXR354RF> <@U_UNTRUSTED> <!channel>"
   in
   check string "file comment keeps validated user and subteam mentions"
-    "<@U060QL6SV1V> <!subteam^S01EXR354RF>\nhi <@U060QL6SV1V> <!subteam^S01EXR354RF> &lt;@U_UNTRUSTED&gt; &lt;!channel&gt;"
+    "<!subteam^S01EXR354RF>\nhi <@U060QL6SV1V> <!subteam^S01EXR354RF> &lt;@U_UNTRUSTED&gt; &lt;!channel&gt;"
     comment
+
+(* The person is mentioned where the text calls them: in the block people read
+   and in the text Slack notifies with, and on no line of their own. *)
+let test_a_person_the_text_calls_is_mentioned_once () =
+  let open Yojson.Safe.Util in
+  let mention_user_ids = [ "U0MASON" ] in
+  let content = "<@U0MASON> 님, 확인해 주세요. <@U0OTHER>" in
+  let blocks = Masc.Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content in
+  let wire =
+    Masc.Keeper_chat_slack_post.build_message_body ~mention_user_ids ~channel:"C1" ~content
+      ~blocks ()
+    |> Yojson.Safe.from_string
+  in
+  check string "the notification" "<@U0MASON> 님, 확인해 주세요. &lt;@U0OTHER&gt;"
+    (wire |> member "text" |> to_string);
+  match wire |> member "blocks" |> to_list with
+  | [ block ] ->
+    check string "one markdown block" "markdown" (block |> member "type" |> to_string);
+    let shown = block |> member "text" |> to_string in
+    check bool "the person is called in it" true (contains shown "<@U0MASON> 님, 확인해 주세요.");
+    check bool "an id nobody checked is text" false (contains shown "<@U0OTHER>")
+  | other -> failf "expected one block, got %d" (List.length other)
 
 let disposition_testable =
   testable
@@ -381,5 +407,7 @@ let suites =
             test_final_message_blocks_merges_text_and_event_blocks
       ; test_case "stable mentions are visible" `Quick
             test_message_blocks_render_visible_stable_mentions
+      ; test_case "a person the text calls is mentioned once" `Quick
+            test_a_person_the_text_calls_is_mentioned_once
       ] )
   ]

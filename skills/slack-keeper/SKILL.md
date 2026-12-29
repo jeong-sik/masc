@@ -148,7 +148,8 @@ Slack 이 거절한 것은 `Slack API error: invalid_blocks` 로 시작하고 `[
 - 👀·⏳·✅·❌·⏹️ 는 답의 뜻으로 달지 않는다. masc 가 받은 메시지에 턴 상태를 보이려고 스스로 달고 뗀다.
 - 출처는 `context` 의 `mrkdwn` 글에 `<https://주소|이름>` 으로 단다. `markdown` 블록 안에서는 `[이름](https://주소)` 다.
 - 답 글에 `<@U…>`(또는 `<@W…>`)를 쓰면 이 채널에 기록되었거나 `keeper_surface_read`로 확인한 사람을 멘션해 알림을 보낸다. 그룹은 `<!subteam^S…>`로 멘션한다. 다른 채널의 사람 id와 `@here`·`@channel`은 글자로 보인다.
-- 여러 사람이나 그룹에 스레드 알림을 확실히 보내려면 `keeper_surface_post`의 `mention_user_ids`에 `U…`/`W…` 또는 `S…` id를 넘긴다(별도의 `mrkdwn` 멘션 블록과 알림 글로 전송된다). `blocks`를 직접 주면 멘션 블록이 붙지 않으니 블록 안에도 멘션을 쓴다. 블록 안 직접 멘션도 `<@U…>`·`<!subteam^S…>`를 그대로 쓰고, id는 문맥이나 `keeper_surface_read`(`user_id`·`user_name`·`mentioned_user_ids`·`subteam_ids`)에서 가져오며 이름으로 짐작하지 않는다.
+- `keeper_surface_post` 의 `content` 에 쓴 `<@U…>` 도 그 자리에서 멘션이 된다. 그 채널의 참여자나 멤버가 아닌 id 가 있으면 글을 올리지 않고 거절하므로, 그런 사람은 이름으로 적는다.
+- 여러 사람이나 그룹에 스레드 알림을 확실히 보내려면 `keeper_surface_post`의 `mention_user_ids`에 `U…`/`W…` 또는 `S…` id를 넘긴다(글 위의 별도 `mrkdwn` 멘션 블록과 알림 글로 전송된다. `content` 가 이미 `<@U…>` 로 부른 사람은 위에 다시 적지 않는다). `blocks`를 직접 주면 멘션 블록이 붙지 않으니 블록 안에도 멘션을 쓴다. 블록 안 직접 멘션도 `<@U…>`·`<!subteam^S…>`를 그대로 쓰고, id는 문맥이나 `keeper_surface_read`(`user_id`·`user_name`·`mentioned_user_ids`·`subteam_ids`)에서 가져오며 이름으로 짐작하지 않는다.
 
 ## 함정
 

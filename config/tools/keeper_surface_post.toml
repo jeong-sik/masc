@@ -10,7 +10,8 @@ and iMessage deliver plain text. Standard Markdown is \
 rendered natively by Discord and by Slack's Block Kit markdown block. To \
 create a real highlighted user mention, pass stable participant ids (on \
 Slack, also the channel's members) \
-in mention_user_ids; never guess ids from display names. A Slack post may \
+in mention_user_ids; never guess ids from display names. On Slack, <@ID> \
+written in content mentions that person where it stands, as in a reply. A Slack post may \
 reply inside an existing thread (thread_ts), carry Block Kit blocks (blocks, or \
 a template MASC fills), or upload files (attachment_ids), and a Discord post may carry a Components V2 layout, files (attachment_ids) or \
 one voice message (as_voice_message); see those parameters. Posting to an unbound surface is an error. These endpoints \
@@ -77,7 +78,9 @@ max_items = 100
 description = """
 Stable ids from keeper_surface_read participants or ambient context to visibly mention. \
 Slack accepts U.../W... user ids of the channel's participants or members and S... Slack user-group ids \
-(formatted as <!subteam^S...> in a mrkdwn mention block and notification fallback text); \
+(formatted as <!subteam^S...> in a mrkdwn mention block and notification fallback text). \
+They go on a line above the content, except a person the content already calls with <@ID>, \
+who needs no entry here; \
 Discord requires decimal user snowflakes. Never \
 guess an id from a display name; plain @name text is not an API mention."""
 

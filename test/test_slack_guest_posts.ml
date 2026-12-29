@@ -649,6 +649,49 @@ let a_guest_s_conversation_takes_no_post () =
        && lookup.failure_effect_disposition = Tool_result.Proven_pre_effect))
 ;;
 
+(* [<@ID>] in the text of a post is a mention, as it is in an answer: the
+   operator is shown who is called, and an id the channel's people cannot
+   vouch for stops the post instead of going out as text. *)
+let a_person_called_in_the_text_is_mentioned () =
+  with_keeper (fun keeper ->
+    let channel_id = "C0ELSE2" and colleague = "U0COLLEAGUE" in
+    let post writer content =
+      Keeper_surface_post_tool.surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta
+        ~release_post ~continuation_channel:(direct_message writer)
+        ~args:(`Assoc (strings [ "surface", "slack"; "channel_id", channel_id; "content", content ]))
+        ()
+    in
+    let waiting () =
+      Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+        ~base_path:keeper.config.base_path
+      |> require Keeper_approval_queue_result.storage_error_to_string
+    in
+    Fun.protect ~finally:Keeper_surface_post.For_testing.clear_observed_slack_channel_users
+      (fun () ->
+        Keeper_surface_post.For_testing.clear_observed_slack_channel_users ();
+        Keeper_surface_post.record_observed_slack_channel_users ~keeper_name ~channel_id
+          [ colleague ];
+        let unknown = post keeper.guest "<@U0SILENT> 님, 확인해 주세요." in
+        check bool "an id nobody can look up is not posted as text" true
+          (unknown.disposition = Tool_result.Failed Tool_result.Policy_rejection
+           && unknown.failure_effect_disposition = Tool_result.Proven_pre_effect);
+        check int "nor sent for approval" 0 (List.length (waiting ()));
+        let content = Printf.sprintf "<@%s> 님, 확인해 주세요." colleague in
+        check string "a person of the channel" held (ended (post keeper.owner content));
+        match waiting () with
+        | [ entry ] ->
+          let open Yojson.Safe.Util in
+          let input = entry |> member "input" in
+          check (list string) "the operator sees who is called" [ colleague ]
+            (input |> member "mention_user_ids" |> to_list |> List.map to_string);
+          check (list (pair string string)) "the message calls them where the text does"
+            [ "markdown", content ]
+            (input |> member "blocks" |> to_list
+             |> List.map (fun block ->
+               block |> member "type" |> to_string, block |> member "text" |> to_string))
+        | other -> failf "expected one waiting post, got %d" (List.length other)))
+;;
+
 let nor_a_thread_title () =
   with_keeper (fun keeper ->
     let title = [ "action", "rename"; "title", "Lunch plans" ] in
@@ -776,6 +819,8 @@ let () =
     ; ( "conversation"
       , [ test_case "a guest's conversation takes no post" `Quick
             a_guest_s_conversation_takes_no_post
+        ; test_case "a person called in the text of a post is mentioned" `Quick
+            a_person_called_in_the_text_is_mentioned
         ; test_case "nor a thread title" `Quick nor_a_thread_title
         ; test_case "nor a question" `Quick nor_a_question
         ; test_case "a turn woken from there is not told to post" `Quick

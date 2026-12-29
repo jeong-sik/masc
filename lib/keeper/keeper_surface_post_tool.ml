@@ -78,7 +78,16 @@ let with_surface_post
       ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
       (Keeper_surface_post.error_json "Discord content must be valid UTF-8")
-  else match Keeper_surface_post.user_mentions_of_args ~surface args with
+  else match
+    Result.bind (Keeper_surface_post.user_mentions_of_args ~surface args) (fun mention_user_ids ->
+      match ask with
+      (* A question mentions nobody: an id in its text is text. *)
+      | None
+        when Keeper_continuation_channel.kind_of_channel_word surface
+             = Keeper_continuation_channel.Kind_slack ->
+        Keeper_surface_slack_post.mentions_of_post ~mention_user_ids safe_content
+      | None | Some (_ : Keeper_ask.ask) -> Ok mention_user_ids)
+  with
   | Error message ->
     fail
       ~class_:Tool_result.Policy_rejection

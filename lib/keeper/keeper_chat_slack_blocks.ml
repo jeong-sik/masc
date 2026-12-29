@@ -163,7 +163,7 @@ let content_blocks_of_text ?mask ?base_url ?(expand_images = true) ?(allow_subte
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
-    match mention_user_ids with
+    match Keeper_chat_slack_text.uncalled ~mention_user_ids text with
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
@@ -174,7 +174,7 @@ let file_comment_text ~mention_user_ids content =
     Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
       ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
   in
-  match mention_user_ids with
+  match Keeper_chat_slack_text.uncalled ~mention_user_ids content with
   | [] -> text
   | user_ids ->
     (user_ids |> List.map Keeper_chat_slack_text.mention_of_slack_id |> String.concat " ") ^ "\n" ^ text

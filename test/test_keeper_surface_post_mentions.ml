@@ -387,6 +387,30 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
          ; in_thread ~channel_id:"C2" ~thread_ts:"T1" "U_OTHER_CHANNEL"
          ]))
 
+(* A post reads [<@ID>] in its text as a reply does. Everything else that
+   looks like a mention stays text and asks for nobody. *)
+let test_a_post_mentions_the_people_its_text_calls () =
+  let mentions = Masc.Keeper_surface_slack_post.mentions_of_post in
+  check (result (list string) string) "called in the text and named beside it, each once"
+    (Ok [ "S0GROUP"; "U0BESIDE"; "U0TEXT" ])
+    (mentions ~mention_user_ids:[ "S0GROUP"; "U0BESIDE" ]
+       "<@U0TEXT> please ask <@U0BESIDE>, then tell <@U0TEXT>");
+  check (result (list string) string) "text that calls nobody"
+    (Ok [])
+    (mentions ~mention_user_ids:[]
+       "@Mason <@mason> <@U> <@U0OPEN &lt;@U0ESCAPED&gt; <#C0ROOM> <!here>");
+  check (result (list string) string) "an id that is chart data calls nobody"
+    (Ok [ "U0READER" ])
+    (mentions ~mention_user_ids:[]
+       "For <@U0READER>\n\n```chart\n{\"type\":\"bar\",\"title\":\"Revenue\",\"labels\":[\"<@U0LABEL>\"],\"series\":[{\"label\":\"Won\",\"values\":[9]}]}\n```");
+  let everyone count =
+    List.init count (fun i -> Printf.sprintf "<@U0%03d>" i) |> String.concat " "
+  in
+  check bool "as many as one post may name" true
+    (Result.is_ok (mentions ~mention_user_ids:[] (everyone SP.max_user_mentions)));
+  check bool "one more, counting both places" true
+    (Result.is_error (mentions ~mention_user_ids:[ "U0BESIDE" ] (everyone SP.max_user_mentions)))
+
 let suites =
   [ ( "set_blocks"
     , [ test_case "attaches blocks to slack target" `Quick
@@ -405,6 +429,8 @@ let suites =
             test_mentions_require_exact_resolved_target_roster
       ; test_case "an answer may mention its channel's people, subteams, and the asker" `Quick
             test_an_answer_may_mention_its_threads_people_and_the_asker
+      ; test_case "a post mentions the people its text calls" `Quick
+            test_a_post_mentions_the_people_its_text_calls
       ; test_case "Slack falls back to the channel's members" `Quick
             test_slack_mentions_fall_back_to_channel_members
       ; test_case "channel members read until every id is seen" `Quick

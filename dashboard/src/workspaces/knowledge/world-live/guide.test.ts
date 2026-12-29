@@ -7,16 +7,20 @@ import { makeSignedInSession } from '../../../test-support/auth-session'
 import { Guide, type Citation } from './guide'
 import type { District, RecordView, Scene } from './scene'
 
+const reviewed = (text: string, sources = [1]) => Response.json({
+  text, sources, selected: sources, runtime_id: 'one', selector_runtime_ids: ['picker'], reviewer_runtime_id: 'judge',
+})
+
 function page(seq: number, connected = true, preview = '기다리는 중') {
   const empty: District = { state: 'ready', note: null, records: [] }
   const scene: Scene = {
     board: empty, candle: empty, goal: empty, task: empty,
-    turn: { ...empty, records: [{ place: 'turn', key: 'one-turn', title: 'han', line: preview, at: 10, href: '#han' }] },
+    turn: { ...empty, records: [{ place: 'turn', state: 'waiting', version: 'same', key: 'one-turn', title: 'han', line: preview, at: 10, href: '#han' }] },
     memory: { ...empty, records: [{
-      place: 'memory', key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
+      place: 'memory', state: 'added', version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
   }
-  return html`<${Guide} scene=${scene} pick=${null} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
+  return html`<${Guide} scene=${scene} pick=${null} draft=${null} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
 }
 
 afterEach(() => {
@@ -29,7 +33,7 @@ afterEach(() => {
 it('never starts an old scene request with a replacement administrator session', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   authSession.value = makeSignedInSession()
-  const provider = vi.fn<typeof fetch>(async () => Response.json({ text: '관측', sources: [1], runtime_id: 'one' }))
+  const provider = vi.fn<typeof fetch>(async () => reviewed('관측'))
   vi.stubGlobal('fetch', provider)
   const view = render(page(1))
   fireEvent.click(view.getByRole('button', { name: '실시간 해설 켜기' }))
@@ -46,18 +50,16 @@ it('moves the map back to the first citation of a new edition even when it is th
   authSession.value = makeSignedInSession()
   const point = vi.fn<(citation: Citation | null) => void>()
   const empty: District = { state: 'ready', note: null, records: [] }
-  const keeper: RecordView = { place: 'turn', key: 'dawn', title: 'dawn', line: '준비', at: 12, href: '#dawn' }
+  const keeper: RecordView = { place: 'turn', state: 'waiting', version: 'same', key: 'dawn', title: 'dawn', line: '준비', at: 12, href: '#dawn' }
   function show(id: string) {
     const scene: Scene = {
       board: empty, candle: empty, goal: empty, memory: empty,
       turn: { ...empty, records: [keeper] },
-      task: { ...empty, records: [{ place: 'task', key: id, title: id, line: '진행', at: 15, href: '#task' }] },
+      task: { ...empty, records: [{ place: 'task', state: 'InProgress', version: id, key: id, title: id, line: '진행', at: 15, href: '#task' }] },
     }
-    return html`<${Guide} scene=${scene} pick=${null} theme="항구" speaker="안내자" connected=${true} lost=${false} point=${point} />`
+    return html`<${Guide} scene=${scene} pick=${null} draft=${null} compose=${vi.fn()} theme="항구" speaker="안내자" connected=${true} lost=${false} point=${point} />`
   }
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
-    text: '이곳의 일', sources: [1, 2], runtime_id: 'one',
-  })))
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => reviewed('이곳의 일', [1, 2])))
   const view = render(show('task-a'))
   fireEvent.click(view.getByRole('button', { name: '실시간 해설 켜기' }))
   await act(async () => { await vi.advanceTimersByTimeAsync(1) })
@@ -85,7 +87,7 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   view.rerender(page(3))
   await advance()
   expect(sent).toHaveLength(1)
-  const answer = () => Response.json({ text: '관측', sources: [1], runtime_id: 'one' })
+  const answer = () => reviewed('관측')
   await act(async () => { release(answer()) })
   await advance()
   expect(sent).toHaveLength(2)
@@ -114,4 +116,50 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   await advance()
   expect(sent).toHaveLength(4)
   expect(view.queryByText('관측')).toBeNull()
+})
+
+it('refreshes after a non-leading withdrawal or state change and ignores ordering and copy', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const advance = async () => act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
+  authSession.value = makeSignedInSession()
+  const sent: { evidence: { title: string; state: string }[] }[] = []
+  const point = vi.fn()
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_input, init) => {
+    const body = JSON.parse(String(init?.body))
+    sent.push(body)
+    const selected = body.evidence.findIndex((row: { title: string }) => row.title === (sent.length === 1 ? 'r9' : 'second'))
+    return reviewed(`관측 ${sent.length}`, [selected + 1])
+  }))
+  const empty: District = { state: 'ready', note: null, records: [] }
+  function show(revisions: number[], phase: 'Executing' | 'Completed', caption: string) {
+    const scene: Scene = {
+      board: empty, candle: empty, task: empty, turn: empty,
+      memory: { ...empty, records: revisions.map((n): RecordView => ({
+        place: 'memory', state: 'added', version: String(n), key: `memory:${n}`, title: `r${n}`, line: '추가', at: n, href: `#${n}`,
+      })) },
+      goal: { ...empty, records: [
+        { place: 'goal', state: 'Completed', version: 'a', key: 'goal:a', title: 'first', line: caption, at: null, href: '#a' },
+        { place: 'goal', state: phase, version: 'b', key: 'goal:b', title: 'second', line: 'Goal', at: null, href: '#b' },
+      ] },
+    }
+    return html`<${Guide} scene=${scene} pick=${null} draft=${null} compose=${vi.fn()}
+      theme="항구" speaker="안내자" connected=${true} lost=${false} point=${point} />`
+  }
+  const view = render(show([10, 9, 8], 'Executing', '완료'))
+  fireEvent.click(view.getByRole('button', { name: '실시간 해설 켜기' }))
+  await advance()
+  expect(view.getByText('관측 1')).toBeTruthy()
+  view.rerender(show([10, 8], 'Executing', '완료'))
+  expect(view.queryByText('관측 1')).toBeNull()
+  await advance()
+  expect(sent[1]?.evidence.map(row => row.title)).not.toContain('r9')
+  expect(view.getByText('관측 2')).toBeTruthy()
+  view.rerender(show([8, 10], 'Executing', 'done'))
+  await advance()
+  expect(sent).toHaveLength(2)
+  view.rerender(show([8, 10], 'Completed', 'done'))
+  expect(view.queryByText('관측 2')).toBeNull()
+  await advance()
+  expect(sent[2]?.evidence.find(row => row.title === 'second')?.state).toBe('Completed')
+  expect(view.getByText('관측 3')).toBeTruthy()
 })

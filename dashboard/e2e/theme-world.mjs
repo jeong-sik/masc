@@ -72,13 +72,22 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/dashboard/world-observer', route => {
     const asked = route.request().postDataJSON()
     questions.push(asked)
+    if (asked.focus === null) {
+      const pier = asked.evidence.findIndex(row => row.ref === 'r47') + 1
+      return route.fulfill({ json: {
+        text: 'tide가 서쪽 부두의 재개방을 알렸습니다.', selected: [pier], sources: [pier],
+        runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'], reviewer_runtime_id: 'gallery-reader',
+      } })
+    }
     const memory = asked.evidence[0].kind === 'memory'
     const comparison = memory && asked.evidence.length === 2
     return route.fulfill({ json: {
-      text: comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
+      text: asked.evidence[0].ref === 'r56' ? '동쪽 등불 7호의 점검이 끝났습니다.'
+        : comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
         : memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.'
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
       sources: comparison ? [1, 2] : memory ? [1] : [1, 3], runtime_id: 'gallery-fixture',
+      selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
     } })
   })
   if (size === 'desktop') {
@@ -178,7 +187,37 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await record.getByText(oldRule, { exact: true }).count(), 1)
   await record.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-search')
+  await hit('전체 장면')
+  const words = world.getByRole('textbox')
+  await words.fill('tide가 부두에 관해 뭐라고 했어?')
+  await hit('물어보기')
+  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
+  assert.equal(questions[3].focus, null)
+  assert.equal(questions[3].evidence.find(row => row.ref === 'r47').actor, 'tide')
+  assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'Executing')
+  assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
+  const report = world.locator('.wl-report')
+  await report.locator('summary').click()
+  await report.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-sources')
+  await world.getByRole('button', { name: /· 월드 메모리 · 11건/ }).click()
+  assert.equal(await selectedLink(), later)
+  await hit('최신 기록 따라가기')
+  await words.fill('이 등불은 점검을 마쳤어?')
+  const note = '서쪽 부두에서 출항을 기다리고 있다.'
+  claims.push({ claimId: 'west', claim: note, revision: 1 })
+  log.changes = [...log.changes, claimChange({ seq: 57, claimId: 'west', claim: note,
+    at: ago(0), kind: 'ADDED', actor: 'dawn', summary: '대기 중' })]
+  log.observedRev = 57
+  notify({ dataset: 'world_memory' })
+  await world.getByRole('button', { name: /· 월드 메모리 · 12건/ }).waitFor()
+  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
+  await hit('물어보기')
+  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
+  assert.deepEqual(questions[4].evidence.map(row => row.ref), ['r56'])
+  await words.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-pinned')
   assert.deepEqual(log.faults, [])
-  assert.equal(questions.length, 3)
-  console.info(size, 'World followed a Keeper, cited a Goal, kept both revisions on SSE and found a replacement')
+  assert.equal(questions.length, 5)
+  console.info(size, 'World followed a Keeper, reviewed sources, compared changes and kept a draft pinned on SSE')
 }

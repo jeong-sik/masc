@@ -207,7 +207,7 @@ let add_routes ~sw ~clock router =
          in
          let refuse error = respond (Server_refusal.to_status_and_json error) in
          Http.Request.read_body_async_with_limit reqd
-           ~max_bytes:(Int.min (Http.Request.max_body_bytes ()) 65_536)
+           ~max_bytes:(Http.Request.max_body_bytes ())
            ~on_body:(fun body ->
              match Server_world_observer.answer ~base_path body with
              | Ok answer -> respond (`OK, answer)

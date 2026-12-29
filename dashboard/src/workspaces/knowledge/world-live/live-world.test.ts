@@ -20,8 +20,6 @@ import { RoutedScreen } from '../../../test-support/routed-screen'
 import { addedEdge, claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
 import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
 import { MemoryTab } from '../memory-tab'
-import { evidence } from './narration'
-import type { Place, RecordView, Scene } from './scene'
 
 function task(taskId: string, title: string, goalId: string | null) {
   return {
@@ -36,9 +34,20 @@ function task(taskId: string, title: string, goalId: string | null) {
 const change = (seq: number, claim: string) => claimChange({
   seq, claim, claimId: 'wf-1', revision: seq, at: `2026-12-02T09:0${seq}:00Z`,
 })
-const reply = (text: string, sources: number[] = [1]) => Response.json({ text, sources, runtime_id: 'host-model' })
+const reply = (text: string, sources: number[] = [1], selected = sources, selectors: string[] = []) => Response.json({
+  text, sources, selected, runtime_id: 'host-model', selector_runtime_ids: selectors, reviewer_runtime_id: 'reader',
+})
 
-function openWorld({ revision = 2, ledger = true } = {}) {
+interface RequestBody {
+  mode: string
+  theme: string
+  question: string | null
+  focus: number | null
+  incomplete: string[]
+  evidence: { kind: string; title: string; ref?: string; text: string; state: string; next?: number }[]
+}
+
+function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
   const log = fakeWorldLog([change(1, '부두 공사'), change(2, '부두 개방')])
   const board = fakeBoard([
     fakePost('private', { visibility: 'DIRECT', title: '비공개 편지' }),
@@ -52,7 +61,7 @@ function openWorld({ revision = 2, ledger = true } = {}) {
     ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
-    requests: [] as { mode: string; question: string | null; focus: number | null; theme: string; evidence: { kind: string; text: string }[] }[],
+    requests: [] as RequestBody[],
   }
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -68,19 +77,19 @@ function openWorld({ revision = 2, ledger = true } = {}) {
       }))
       case 'WorldBoardQuery': return board.fetch(input, init)
       case 'KeeperRosterRelayQuery': return Response.json(makeKeepersRosterGqlEnvelope({
-        observer_instance_id: 'room', keepers: [{ name: 'han', phase: 'running', health: 'healthy', keepalive_running: true }],
+        observer_instance_id: 'room', keepers: crew.map(name => ({ name, phase: 'running', health: 'healthy', keepalive_running: true })),
       }))
       case 'KeeperTurnsRelayQuery': return Response.json(makeKeepersTurnsGqlEnvelope({
-        observer_instance_id: 'room', keepers: [{
-          keeper_name: 'han', status: 'ok', chat_control_token: 'private-control',
+        observer_instance_id: 'room', keepers: crew.map((name, i) => ({
+          keeper_name: name, status: 'ok', chat_control_token: 'private-control',
           turn: {
             started_at_unix: 120, turn_ref: 'private-ref', owner_key: 'private-owner', interrupt_token: 'private-interrupt',
             preview: {
-              activity: 'streaming', status_text: 'private-status', text_tail: 'private-text', updated_at_unix: 130,
+              activity: 'streaming', status_text: 'private-status', text_tail: 'private-text', updated_at_unix: 130 - i,
               work_context: { task_id: 'task-2', start_reasons: ['private-reason'] },
             },
           },
-        }],
+        })),
       }))
       case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: {
         __typename: 'TasksSnapshot',
@@ -89,7 +98,10 @@ function openWorld({ revision = 2, ledger = true } = {}) {
       } } })
       case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: {
         __typename: 'PlanningSnapshot',
-        goals: [{ id: 'g1', goalId: 'goal-1', title: '운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } }],
+        goals: [
+          { id: 'g2', goalId: 'goal-2', title: '도면 작성', phase: { kind: 'COMPLETED', resumePhase: null } },
+          { id: 'g1', goalId: 'goal-1', title: '운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } },
+        ],
       } } })
       case 'PulseCandleLedgerQuery': return Response.json({ data: host.ledger
         ? gqlCandleLedgerReady({ supply: {
@@ -121,24 +133,42 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
-it('uses all 17 records when the front page trails do not overlap', () => {
-  const row = (place: Place, id: number, next?: string): RecordView => ({
-    place, key: `${place}-${id}`, title: `${place} ${id}`, line: '', at: null, href: '',
-    ...(next === undefined ? {} : { next }),
-  })
-  const district = (records: RecordView[]): Scene[Place] => ({ records, note: null, state: 'ready' })
-  const scene: Scene = {
-    turn: district([row('turn', 1, 'task-1'), row('turn', 2, 'task-2'), row('turn', 3, 'task-3')]),
-    task: district([row('task', 4, 'goal-4'), row('task', 1, 'goal-1'), row('task', 2, 'goal-2'), row('task', 3, 'goal-3')]),
-    goal: district([row('goal', 5), row('goal', 1), row('goal', 2), row('goal', 3), row('goal', 4)]),
-    memory: district([row('memory', 1), row('memory', 2), row('memory', 3)]),
-    board: district([row('board', 1)]),
-    candle: district([row('candle', 1)]),
+it('lets a whole-world question reach a later Keeper and Goal, then sends every participant of a pinned Task', async () => {
+  const crew = ['a', 'b', 'c', 'dawn', 'tide']
+  const { host, view, click } = openWorld({ crew })
+  await view.findByRole('button', { name: /· Goal · 2건/ })
+  await view.findByRole('button', { name: /· Task · 2건/ })
+  const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
+  await cast.findByRole('button', { name: /tide/ })
+  const question = '완료한 일 말고, tide가 맡은 항로는 어때?'
+  fireEvent.change(view.getByRole('textbox'), { target: { value: question } })
+  host.answer = async () => {
+    const rows = host.requests[0]!.evidence
+    const turn = rows.findIndex(row => row.title === 'tide') + 1
+    const task = rows.findIndex(row => row.ref === 'task-2') + 1
+    const goal = rows.findIndex(row => row.ref === 'goal-1') + 1
+    return reply('선택한 항로', [goal, turn], [turn, task, goal], ['selector'])
   }
-
-  const keys = evidence(scene, null).map(record => record.key)
-  expect(keys).toHaveLength(17)
-  expect(keys).toEqual(expect.arrayContaining(['task-4', 'goal-4', 'goal-5']))
+  click('물어보기')
+  await view.findByText('선택한 항로')
+  const request = host.requests[0]!
+  expect(request).toMatchObject({ focus: null, question })
+  const rows = request.evidence
+  const tide = rows.find(row => row.title === 'tide')!
+  const task = rows[tide.next! - 1]!
+  expect(task).toMatchObject({ kind: 'task', ref: 'task-2', state: 'InProgress' })
+  expect(rows[task.next! - 1]).toMatchObject({ kind: 'goal', ref: 'goal-1', state: 'Executing' })
+  expect(rows.find(row => row.ref === 'goal-2')?.state).toBe('Completed')
+  expect(JSON.stringify(request)).not.toMatch(/private-|hidden-description|비공개 편지|목록 밖 편지/)
+  expect(view.getByRole('link', { name: /Goal · 운항 재개/ }).getAttribute('href')).toBe('#/work/goals/goal-1')
+  click(/· Task · 2건/)
+  click(/선체 수리/)
+  host.answer = async () => reply('함께하는 사람들', [1], host.requests[1]!.evidence.map((_, i) => i + 1))
+  click('지금 해설')
+  await view.findByText('함께하는 사람들')
+  const participants = host.requests[1]!.evidence.filter(row => row.kind === 'turn')
+  expect(participants.map(row => row.title).sort()).toEqual(crew)
+  expect(participants.every(row => row.next === 1)).toBe(true)
 })
 
 it('opens from Memory and follows actual turn, Task and Goal ids without sending the transcript or calling on entry', async () => {
@@ -153,7 +183,7 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   expect(view.getByRole('textbox', { description: /han/ })).toBeTruthy()
   expect(view.queryByRole('button', { name: /관련 없는 배/ })).toBeNull()
   expect(host.requests).toHaveLength(0)
-  host.answer = async () => reply('사관의 답변', [1, 3])
+  host.answer = async () => reply('사관의 답변', [1, 3], [1, 2, 3])
   fireEvent.change(view.getByRole('textbox'), { target: { value: '무엇을 도와?' } })
   click('물어보기')
   await view.findByText('사관의 답변')
@@ -164,7 +194,7 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   expect(JSON.stringify(host.requests)).not.toMatch(/private-|hidden-description|관련 없는 배/)
   expect(host.requests[0]?.theme).toContain('board=저잣거리')
   click('근거 2 지도에서 보기')
-  const goal = view.getByRole('button', { name: /· Goal · 1건/ })
+  const goal = view.getByRole('button', { name: /· Goal · 2건/ })
   expect(goal.getAttribute('aria-description')).toContain('운항 재개')
   fireEvent.click(goal)
   expect(view.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href')).toBe('#/work/goals/goal-1')
@@ -195,7 +225,7 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   fireEvent.change(view.getByRole('textbox'), { target: { value: '공사가 늦어졌다면?' } })
   click('가상 장면 보기')
   await view.findByText('사관의 답변')
-  expect(host.requests).toMatchObject([{ mode: 'imagine', evidence: [{ kind: 'memory', text: expect.stringContaining('부두 공사') }] }])
+  expect(host.requests).toMatchObject([{ mode: 'imagine', evidence: [{ kind: 'memory', title: '부두 공사' }] }])
   expect(source()).toBe(href)
   click('최신 기록 따라가기')
   expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
@@ -229,9 +259,9 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   click('변화 해설')
   await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
   expect(host.requests[1]).toMatchObject({ focus: 1, compare_to: 2 })
-  expect(host.requests[1]?.evidence).toEqual([
-    { kind: 'memory', text: expect.stringContaining('부두 공사') },
-    { kind: 'memory', text: expect.stringContaining('항로 변경') },
+  expect(host.requests[1]?.evidence).toMatchObject([
+    { kind: 'memory', title: '부두 공사' },
+    { kind: 'memory', title: '항로 변경' },
   ])
   expect(JSON.stringify(host.requests)).not.toMatch(/wf-1|wf-2|등대 수리/)
   log.changes = log.changes.filter(row => row.seq !== 3)
@@ -283,8 +313,8 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   expect(host.requests).toHaveLength(0)
   click('지금 해설')
   await view.findByText('사관의 답변')
-  expect(host.requests[0]?.evidence).toEqual([{
-    kind: 'memory', text: expect.stringMatching(/동쪽 문 개방.*부두 폐쇄/),
+  expect(host.requests[0]?.evidence).toMatchObject([{
+    kind: 'memory', title: '동쪽 문 개방', text: expect.stringContaining('부두 폐쇄'),
   }])
   expect(JSON.stringify(host.requests)).not.toMatch(/검색어|다른 항구/)
   find('r3')
@@ -298,6 +328,58 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   expect(document.activeElement).toBe(search)
   expect(within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')).toHaveLength(2)
   expect(log.faults).toEqual([])
+})
+
+it('anchors an in-progress question to its post and requires an explicit change after an edit or withdrawal', async () => {
+  const { board, view, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· Board · 1건/ }))
+  const words = '이 시간에 탈 수 있어?'
+  const input = view.getByRole('textbox')
+  fireEvent.change(input, { target: { value: words } })
+  board.posts.unshift(fakePost('next', { title: '새 공지', createdAtIso: '2026-12-28T05:00:00Z' }))
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· Board · 2건/ })
+  expect(view.getByRole('textbox', { description: /배 시간/ })).toBe(input)
+  expect(view.getByRole('link', { name: /Board에서 열기/ }).getAttribute('href')).toContain('/open')
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]).toMatchObject({ question: words, evidence: [{ title: '배 시간' }] })
+  const original = board.posts.findIndex(p => p.postId === 'open')
+  board.posts[original] = fakePost('open', { title: '배 시간 수정' })
+  click('다시 읽기')
+  await view.findByRole('heading', { name: '배 시간 수정' })
+  expect(view.queryByText('사관의 답변')).toBeNull()
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.submit(input.closest('form')!)
+  expect(host.requests).toHaveLength(1)
+  board.posts.splice(original, 1)
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  expect(view.queryByText(/배 시간 수정/)).toBeNull()
+  expect((input as HTMLTextAreaElement).value).toBe(words)
+  click(/질문 대상 변경 · 새 공지/)
+  click('물어보기')
+  await waitFor(() => expect(host.requests).toHaveLength(2))
+  expect(host.requests[1]).toMatchObject({ question: words, evidence: [{ title: '새 공지' }] })
+  expect(JSON.stringify(host.requests[1])).not.toMatch(/배 시간|오후에 출항/)
+})
+
+it('withholds unreviewed text and citations outside the selected evidence', async () => {
+  const { view, host, click } = openWorld()
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  await view.findByRole('button', { name: /· Goal · 2건/ })
+  host.answer = async () => Response.json({ text: '검토 전', sources: [1], runtime_id: 'host-model', selected: [1] })
+  click('지금 해설')
+  await view.findByText(/검토한 해설을 확인/)
+  expect(view.queryByText('검토 전')).toBeNull()
+  host.answer = async () => reply('선택 밖', [2], [1], ['selector'])
+  click('지금 해설')
+  await view.findByText(/기록의 출처를 확인/)
+  expect(view.queryByText('선택 밖')).toBeNull()
+  host.answer = async () => Response.json({ error: 'withheld', code: 'conflict' }, { status: 409 })
+  click('지금 해설')
+  await view.findByText(/기록과 대조해/)
+  expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
 })
 
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {
@@ -317,7 +399,7 @@ it('sends only a visible post and its last reply, and withdraws the answer with 
 
 it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {
   const { view, host, click } = openWorld({ revision: 3, ledger: false })
-  host.answer = async () => reply('지어낸 답', [90])
+  host.answer = async () => reply('지어낸 답', [90], [1], ['selector'])
   await view.findByRole('button', { name: /· 월드 메모리 · 갱신 대기/ })
   await view.findByRole('button', { name: /· Candle · 확인 불가/ })
   await view.findByRole('button', { name: /· Board · 1건/ })
@@ -327,6 +409,7 @@ it('excludes mismatched memory revisions, never turns a failed ledger into a zer
   expect(kinds).toContain('board')
   expect(kinds).not.toContain('memory')
   expect(kinds).not.toContain('candle')
+  expect(host.requests[0]?.incomplete).toEqual(expect.arrayContaining(['candle', 'memory']))
   expect(view.queryByText('지어낸 답')).toBeNull()
 })
 

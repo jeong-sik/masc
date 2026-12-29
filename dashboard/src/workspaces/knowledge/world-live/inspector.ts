@@ -1,9 +1,11 @@
 import { useMemo, useState, type ChangeEvent } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
+import { TASK_STATUS_COPY } from '../../../lib/copy'
 import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
+import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
@@ -12,6 +14,22 @@ const PAGE = 8
 
 function timestamp(row: RecordView) {
   return row.at === null ? null : html`<time>${formatTimestampKo(row.at / 1000)}</time>`
+}
+
+/** The priority-sorted first Goal does not represent the state of the room.
+ * Show the distribution directly, even without a model or an admin session. */
+function WorkStates({ records }: { records: readonly RecordView[] }) {
+  const totals = new Map<string, { label: string; count: number }>()
+  for (const record of records) {
+    if (record.place !== 'task' && record.place !== 'goal') continue
+    const current = totals.get(record.state)
+    if (current) current.count++
+    else totals.set(record.state, {
+      label: record.place === 'task' ? TASK_STATUS_COPY[record.state].ko : goalPhaseLabel(record.state),
+      count: 1,
+    })
+  }
+  return Array.from(totals.values(), ({ label, count }) => `${label} ${count}건`).join(' · ')
 }
 
 function Digest({ scene, select }: View) {
@@ -24,9 +42,10 @@ function Digest({ scene, select }: View) {
       return html`<li key=${place}>
         <button type="button" onClick=${() => select({ place, key: null })}>
           <small>${PLACES[place]}</small>
-          <span>${row ? html`<b>${row.title}</b> · ${row.line}
+          <span>${row && (place === 'task' || place === 'goal') ? html`<${WorkStates} records=${district.records} />`
+            : row ? html`<b>${row.title}</b> · ${row.line}
             ${work.length > 0 && ` · ${work.map(item => item.title).join(' → ')}`}` : report(district, place)}</span>
-          ${row && timestamp(row)}
+          ${row && place !== 'task' && timestamp(row)}
         </button>
         ${district.note && html`<small>${district.note}</small>`}
       </li>`

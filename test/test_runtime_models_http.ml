@@ -256,23 +256,9 @@ let test_observer () =
     Prompt_registry.set_markdown_dir prompts;
     Prompt_registry.load_prompts_from_directory prompts;
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
-    let calls = ref [] in
-    let sources = ref [ 2; 1 ] in
-    let once = ref None in
-    let endpoint =
-      serve (fun _ body ->
-        calls := Yojson.Safe.from_string body :: !calls;
-        let cited = Option.value !once ~default:!sources in
-        once := None;
-        ( 200
-        , Exact_output_fixture.openai_response
-            (`Assoc
-               [ "text", `String "두 번째 장면"
-               ; "sources", `List (List.map (fun n -> `Int n) cited)
-               ]) ))
-    in
-    let text = Printf.sprintf
-      {|[runtime]
+    let configure endpoint =
+      let text = Printf.sprintf
+        {|[runtime]
 default = "main"
 [providers.openrouter]
 protocol = "openai-compatible-http"
@@ -294,107 +280,17 @@ steps = [
   { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
 ]
 |} endpoint
-    in
-    write text;
-    let status, published = post ~headers (request ~on:text (`List [])) in
-    check int (Yojson.Safe.to_string published) 200 status;
-    let saved = on_disk () in
-    let ask = post ~headers ~path:world_observer in
-    let scene ?(mode = "observe") ?(focus = 2) ?(question = `Null) ?(kind = "memory") () =
-      let post =
-        Yojson.Safe.to_string
-          (`Assoc
-             [ "password", `String ("synthetic-private" ^ String.make 800 'x')
-             ; "topic", `String "open-topic"
-             ])
       in
-      Yojson.Safe.to_string
-        (`Assoc
-           [ "mode", `String mode; "theme", `String "사관"; "question", question; "focus", `Int focus
-           ; ( "evidence"
-             , `List
-                 [ `Assoc [ "kind", `String "board"; "text", `String post ]
-                 ; `Assoc [ "kind", `String kind; "text", `String "r8" ]
-                 ] )
-           ])
+      write text;
+      let status, published = post ~headers (request ~on:text (`List [])) in
+      check int (Yojson.Safe.to_string published) 200 status
     in
-    let compare first second =
-      Printf.sprintf
-        {|{"mode":"observe","theme":"사관","question":null,"focus":1,"compare_to":%d,
-           "evidence":[{"kind":"%s","text":"r7"},{"kind":"memory","text":"r8"}]}|}
-        second first
-    in
-    List.iter
-      (fun body -> check int "a malformed scene is refused" 400 (fst (ask body)))
-      [ "{}"; scene ~focus:3 (); scene ~kind:"private" (); scene ~mode:"imagine" ()
-      ; compare "board" 2; compare "memory" 1; compare "memory" 3
-      ; scene ~question:(`String (String.make 2049 'q')) ()
-      ];
-    check int "a large scene is rejected at the HTTP reader" 413
-      (fst (ask (scene ~question:(`String (String.make 65536 'q')) ())));
-    check int "nothing sent" 0 (List.length !calls);
-    let status, answer = ask (scene ~mode:"imagine" ~question:(`String "바뀐다면?") ()) in
-    check int (Yojson.Safe.to_string answer) 200 status;
-    check string "the answering model" "openrouter.z-ai-glm-5.3-flash"
-      Json.(member "runtime_id" answer |> to_string);
-    check (list int) "the selected sources in citation order" [ 2; 1 ]
-      Json.(member "sources" answer |> to_list |> List.map to_int);
-    (match !calls with
-     | [ call ] ->
-       check bool "no tools" true (List.mem (Json.member "tools" call) [ `Null; `List [] ]);
-       let messages = Json.(member "messages" call |> to_list) in
-       let user = List.find (fun row -> Json.member "role" row = `String "user") messages in
-       let words =
-         match Json.member "content" user with
-         | `String text -> text
-         | `List parts -> String.concat "" (List.map (fun part -> Json.(member "text" part |> to_string)) parts)
-         | _ -> fail "no observation"
-       in
-       let sent = Yojson.Safe.from_string words in
-       check string "mode reached the model" "imagine" Json.(member "mode" sent |> to_string);
-       check int "recorded position" 2 Json.(member "evidence" sent |> index 1 |> member "n" |> to_int);
-       check bool "protected fields are masked" false
-         (String_util.contains_substring words "synthetic-private");
-       check bool "masking a long value keeps the public field after it" true
-         (String_util.contains_substring words "open-topic")
-     | other -> failf "%d requests for one scene" (List.length other));
-    List.iter
-      (fun refs ->
-        sources := refs;
-        let status, error = ask (scene ()) in
-        check int "citations must include focus and exist exactly once" 503 status;
-        check bool "no invented excerpt reaches the page" true (Json.member "text" error = `Null))
-      [ [ 1 ]; [ 2; 3 ]; [ 2; 2 ]; [] ];
-    let front_page count =
-      Yojson.Safe.to_string
-        (`Assoc
-           [ "mode", `String "observe"; "theme", `String "사관"; "question", `Null; "focus", `Null
-           ; ( "evidence"
-             , `List (List.init count (fun i ->
-                 `Assoc [ "kind", `String "task"; "text", `String (Printf.sprintf "Task %d" (i + 1)) ])) )
-           ])
-    in
-    let before = List.length !calls in
-    check int "eighteen records exceed the scene limit" 400 (fst (ask (front_page 18)));
-    check int "an oversized scene does not call a model" before (List.length !calls);
-    sources := [ 17 ];
-    let status, answer = ask (front_page 17) in
-    check int "a full front page is accepted" 200 status;
-    check (list int) "the final record is citable" [ 17 ]
-      Json.(member "sources" answer |> to_list |> List.map to_int);
-    let before = List.length !calls in
-    once := Some [ 1 ];
-    sources := [ 1; 2 ];
-    let status, answer = ask (compare "memory" 2) in
-    check int "the next model compared both records" 200 status;
-    check int "one-sided comparison advanced to the next model" (before + 2) (List.length !calls);
-    check (list int) "the comparison includes both changes" [ 1; 2 ]
-      Json.(member "sources" answer |> to_list |> List.map to_int);
-    (match !calls with
-     | second :: first :: _ ->
-       check bool "different model answered" false (Json.member "model" first = Json.member "model" second)
-     | _ -> fail "the comparison did not reach both models");
-    check string "observation leaves the model order alone" saved (on_disk ()))
+    let ask = post ~headers ~path:world_observer in
+    let saved = ref None in
+    World_observer_http_cases.run ~serve ~ask ~configure:(fun endpoint ->
+      configure endpoint;
+      saved := Some (on_disk ()));
+    check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))
 ;;
 
 let test_a_save_answers_with_the_way_back () =

@@ -40,7 +40,7 @@ export function square(posts: Posts) {
     if (node.visibility !== 'PUBLIC' && node.visibility !== 'INTERNAL') return []
     const reply = node.comments.edges.at(-1)?.node
     return [{
-      id: node.postId, title: node.title, author: node.author, replies: node.replyCount,
+      id: node.postId, title: node.title, author: node.author, visibility: node.visibility, replies: node.replyCount,
       updated: Math.max(node.updatedAt, reply?.createdAt ?? node.updatedAt),
       reply: reply ? { author: reply.author, text: reply.content } : null,
     }]

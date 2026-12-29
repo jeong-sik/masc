@@ -229,6 +229,12 @@ val keeper_postcard_visit : string
 val world_observer : string
 (** The voice of the live World Memory view. *)
 
+val world_observer_select : string
+(** Select relevant records from the reader's visible catalog. *)
+
+val world_observer_review : string
+(** Check the narrative against the cited records in a fresh call. *)
+
 val patchbay_lane_cover_image : string
 val patchbay_lane_cover_motif_goal : string
 val patchbay_lane_cover_motif_pipeline : string

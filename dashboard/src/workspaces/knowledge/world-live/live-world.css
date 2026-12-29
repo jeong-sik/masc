@@ -154,6 +154,10 @@
 .wl-selected button { white-space: normal; height: auto; overflow-wrap: anywhere; }
 
 .wl-guide form { margin-top: .8rem; }
+.wl-guide .wl-retarget { white-space: normal; height: auto; overflow-wrap: anywhere; text-align: start; }
+.wl-guide form > small, .wl-report > small, .wl-report details small { display: block; margin-block: .35rem; }
+.wl-guide details .wl-actions { margin-block-start: .4rem; }
+.wl-guide details [aria-pressed="true"] { background: var(--selection-bg); color: var(--fg-1); }
 .wl-subject { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .wl-person { width: 12rem; }
 .wl-guide textarea { display: block; width: 100%; margin-block: .65rem; box-sizing: border-box; resize: vertical; }

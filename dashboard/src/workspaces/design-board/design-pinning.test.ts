@@ -200,6 +200,12 @@ it('browses multiple element choices before confirming one by keyboard or pointe
   expect(document.activeElement).toBe(pin)
   fireEvent.keyDown(pin, { key: 'Enter', repeat: true })
   expect(document.activeElement).toBe(pin)
+  // A new Enter on the pin focuses a preset. Holding it must not send the preset.
+  fireEvent.keyDown(pin, { key: 'Enter' })
+  const ready = screen.getByRole('button', { name: '더 크게' })
+  expect(document.activeElement).toBe(ready)
+  expect(fireEvent.keyDown(ready, { key: 'Enter', repeat: true })).toBe(false)
+  expect(sentPins()).toHaveLength(0)
   expect(position()).toEqual([title!.x, title!.y])
   await press('그만두기')
   const next = await list()

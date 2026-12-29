@@ -689,7 +689,22 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert((await outline.boundingBox()).height > selected.height)
   await press(heading.reads)
   assert.equal(messages.length, 0)
-  await press('더 크게')
+  if (size === 'desktop') {
+    const ready = board.getByRole('button', { name: '더 크게', exact: true })
+    await primary.locator('button.db-pin[data-in-hand="true"]').focus()
+    await page.keyboard.down('Enter')
+    try {
+      assert(await ready.evaluate(button => button === document.activeElement))
+      await page.keyboard.down('Enter')
+      assert.equal(await ready.and(page.locator(':focus')).count(), 1, 'Holding Enter on a pin must not submit a note')
+    } finally {
+      await page.keyboard.up('Enter')
+    }
+    assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
+    await page.keyboard.press('Enter')
+  } else {
+    await press('더 크게')
+  }
   const savedPin = primary.locator('button.db-pin[data-way=kept]')
   await savedPin.click()
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()

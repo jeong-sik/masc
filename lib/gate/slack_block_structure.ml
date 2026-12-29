@@ -144,7 +144,12 @@ let rec parse ~posting position path kind block =
       | Some _ | None ->
         error (path ^ ".label") (Printf.sprintf "needs 1 to %d characters" heading_limit)
     in
-    let* fallback = layout_fallback ~posting path block in
+    (* A malformed alternative must stop a new post, but cannot erase
+       the primary rows of a message Slack has already delivered. *)
+    let* fallback =
+      let parsed = layout_fallback ~posting path block in
+      if posting then parsed else Ok (Result.value ~default:[] parsed)
+    in
     let* rows = array ~min:1 ~max:5 path "rows" block in
     let child = parse ~posting (next Grid) in
     let* tree = map_at (path ^ ".rows") (layout_row child) rows in

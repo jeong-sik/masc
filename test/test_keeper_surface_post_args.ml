@@ -774,6 +774,41 @@ let test_nested_block_limits_and_replay () =
   let same name expected blocks =
     check bool (name ^ " direct") expected (Result.is_ok (direct blocks));
     check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
+  let element kind fields = `Assoc (("type", `String kind) :: fields) in
+  let panel controls = [element "context_actions" ["elements", `List controls]] in
+  let label text = element "plain_text" ["text", `String text] in
+  let choice text = `Assoc ["text", label text; "value", `String "<@U9>"] in
+  let feedback = element "feedback_buttons"
+      ["positive_button", choice "Helpful"; "negative_button", choice "Unhelpful";
+       "disabled", `Bool true; "disabled_reason", label "Voting closed"] in
+  let icon = element "icon_button"
+      ["icon", `String "trash"; "text", label "Remove"; "value", `String "not for readers";
+       "visible_to_user_ids", `List [`String "U1"]] in
+  let pair = panel [feedback; icon] in
+  same "only the two documented context controls" true pair;
+  check string "keep the control labels without callback data" "Helpful\n\nUnhelpful\n\nRemove"
+    (Slack_block_text.document pair);
+  same "a missing feedback choice" false
+    (panel [element "feedback_buttons" ["positive_button", choice "Yes"]]);
+  same "only a trash icon is supported" false
+    (panel [element "icon_button" ["icon", `String "other"; "text", label "Other"]]);
+  same "the context panel holds five controls" true (panel (List.init 5 (fun _ -> icon)));
+  same "the sixth control is refused" false (panel (List.init 6 (fun _ -> icon)));
+  let misplaced = panel [icon; element "button" ["text", label "Open"]] in
+  same "a normal button cannot be a context control" false misplaced;
+  (match direct misplaced with
+   | Error reason ->
+     check bool "the repair points at the element" true
+       (String_util.contains_substring reason "blocks[0].elements[1].type")
+   | Ok _ -> fail "a normal button reached context_actions");
+  same "a feedback control belongs under context_actions" false
+    [element "actions" ["elements", `List [feedback]]];
+  let input widget = [element "input" ["label", label "Date"; "element", widget]] in
+  same "an input label with a date picker" true (input (element "datepicker" []));
+  same "file input requires a modal" false (input (element "file_input" []));
+  same "an input label cannot be mrkdwn" false
+    [element "input" ["label", element "mrkdwn" ["text", `String "Date"];
+                      "element", element "datepicker" []]];
   same "exact fit" true full;
   same "nested overflow" false over;
   let layout fallback =

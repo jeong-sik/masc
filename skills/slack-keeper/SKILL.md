@@ -113,6 +113,9 @@ Slack에 보낸 본문과 선택지는 그 대화를 읽는 사람 모두에게 
 | 함께 접고 펼칠 항목 | [`container`](https://docs.slack.dev/reference/block-kit/blocks/container-block/) | `title` 또는 `rich_text_title`, `child_blocks` 10개까지 |
 | 작업의 진행과 결과 | [`task_card`](https://docs.slack.dev/reference/block-kit/blocks/task-card-block/), [`plan`](https://docs.slack.dev/reference/block-kit/blocks/plan-block/) | `plan.tasks` 50개까지. 각 `task_id`는 고유해야 한다 |
 | 재생할 동영상 | [`video`](https://docs.slack.dev/reference/block-kit/blocks/video-block/) | 앱에 `links.embed:write`가 있어야 한다. `video_url`의 HTTPS 도메인을 앱에 등록한다 |
+| 그림 | `image` | `alt_text`와 `image_url` 또는 `slack_file` 중 하나 |
+| 선택·입력 | `actions`, `input` | 작업 요소 25개 또는 입력 요소 1개 |
+| 하단 반응 | `context_actions` | `feedback_buttons`, `icon_button`만 합쳐 5개 |
 | 구역 나누기 | `divider` | |
 
 한 메시지는 중첩된 하위 블록을 합쳐 50개까지다. `blocks[2].rows[0]` 같은 오류 경로는 0부터 센다.

@@ -128,6 +128,8 @@ let test_group_fields () =
   check (result int string) "fallback replaces the layout and its child"
     (Ok 8) (Tree.message_block_count [grid (`List stable)]);
   invalid "fallback must be an array" (grid (`String "copy"));
+  reads "invalid fallback does not erase the displayed rows" ["분기"; "primary"]
+    (wire [grid (`String "copy")]);
   invalid "fallback items must be blocks" (grid (`List [`String "copy"]));
   invalid "a child layout is not a fallback" (grid (`List [grid (`List [])]));
   invalid "markdown is not a fallback" (grid (`List [fallback "markdown"]));
@@ -361,6 +363,8 @@ let test_a_post_an_app_made_is_read_once () =
    around it is read. *)
 let test_an_unknown_kind_is_named () =
   let unknown = json {|{"type":"future_block","value":"private"}|} in
+  check bool "an unknown block cannot leave as an approved post" true
+    (Result.is_error (Tree.message_block_count [unknown]));
   reads "a block" ["주간 요약"; "앞"; "[unread Slack content: future_block]"; "뒤"]
     (wire ~text:"주간 요약" [section "앞"; unknown; section "뒤"]);
   let sentence = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[

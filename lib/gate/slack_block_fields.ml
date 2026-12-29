@@ -61,30 +61,65 @@ let bounded limit path = function
   | `String value -> length limit path value
   | _ -> error path "requires a string"
 
+let boolean path = function
+  | `Bool _ -> Ok () | _ -> error path "requires a boolean"
+
+let control_state path item =
+  let opt = optional path item in
+  let* () = opt "action_id" (bounded Limits.block_id_chars) in
+  let* () = opt "disabled" boolean in
+  opt "disabled_reason" (fun path reason ->
+    if Wire.field "disabled" item = Some (`Bool true)
+    then text ~plain:true Limits.button_disabled_reason_chars path reason
+    else error path "requires disabled=true")
+
+let button_label ~limit path item =
+  let* () = optional path item "accessibility_label" (bounded Limits.button_label_chars) in
+  let* () = optional path item "value" (bounded Limits.button_value_chars) in
+  plain_label ~path ~key:"text" ~limit item
+
 let button_text ~path item =
   let* () = if Wire.string "type" item = Some "button" then Ok ()
     else error (at path "type") "requires a button" in
-  let* label = plain_label ~path ~key:"text" ~limit:Limits.button_label_chars item in
+  let* () = control_state path item in
   let opt = optional path item in
-  let* () = opt "accessibility_label" (bounded Limits.button_label_chars) in
-  let* () = opt "action_id" (bounded Limits.block_id_chars) in
   let* () = opt "url" (bounded Limits.button_url_chars) in
-  let* () = opt "value" (bounded Limits.button_value_chars) in
   let* () = opt "style" (fun path -> function
     | `String ("primary" | "danger") -> Ok () | _ -> error path "requires primary or danger") in
   let* () = opt "agent_prompt" (bounded Limits.button_prompt_chars) in
   let* () = opt "agent_prompt_display" (fun path -> function
     | `String _ when has "agent_prompt" item -> Ok ()
     | _ -> error path "requires a string and agent_prompt") in
-  let* () = opt "disabled" (fun path -> function
-    | `Bool _ -> Ok () | _ -> error path "requires a boolean") in
-  let+ () = opt "disabled_reason" (fun path reason ->
-    if Wire.field "disabled" item = Some (`Bool true)
-    then text ~plain:true Limits.button_disabled_reason_chars path reason
-    else error path "requires disabled=true") in
-  label
+  button_label ~limit:Limits.button_label_chars path item
 
 let button path item = Result.map ignore (button_text ~path item)
+
+(* https://docs.slack.dev/reference/block-kit/blocks/context-actions-block/
+   Feedback choices have values but no independent action ids. *)
+let context_action path item =
+  let feedback key =
+    let path = at path key in
+    match Wire.field key item with
+    | None -> error path "requires a feedback button"
+    | Some choice ->
+      let* _ = required path choice "value" in
+      let+ _ = button_label ~limit:Limits.button_label_chars path choice in ()
+  in
+  match Wire.string "type" item with
+  | Some "feedback_buttons" ->
+    let* () = control_state path item in
+    let* () = feedback "positive_button" in
+    feedback "negative_button"
+  | Some "icon_button" ->
+    let* () = control_state path item in
+    let* () = if Wire.string "icon" item = Some "trash" then Ok ()
+      else error (at path "icon") "requires trash" in
+    let* _ = button_label ~limit:Limits.text_object_chars path item in
+    let user path = function
+      | `String id when Slack_wire_text.valid_user_id id -> Ok ()
+      | _ -> error path "requires a Slack user ID" in
+    optional path item "visible_to_user_ids" (array user)
+  | Some _ | None -> error (at path "type") "requires feedback_buttons or icon_button"
 
 let video path item =
   let url ~https_only path = function
@@ -111,12 +146,32 @@ let image path item =
     | None -> error path "requires exactly one of image_url, slack_file.id or slack_file.url" in
   optional path item "title" (text ~plain:true Limits.image_title_chars)
 
-let control path item =
-  match Wire.string "type" item with
-  | Some "button" -> button path item
-  | Some "image" -> image path item
-  | Some _ -> Ok ()
-  | None -> error (at path "type") "requires an element type"
+type placement = Accessory | Action | Input
+
+let control placement path item =
+  let invalid detail = error (at path "type") detail in
+  match Wire.string "type" item, placement with
+  | Some "button", (Accessory | Action) -> button path item
+  | Some "button", Input -> invalid "a button is not an input"
+  | Some "image", Accessory -> image path item
+  | Some "image", (Action | Input) -> invalid "use an image block or section accessory"
+  | Some ("icon_button" | "feedback_buttons"), (Accessory | Action | Input) ->
+    invalid "use a context_actions block"
+  | Some "file_input", (Accessory | Action | Input) -> invalid "file_input requires a modal"
+  | Some _, (Accessory | Action | Input) ->
+    optional path item "action_id" (bounded Limits.block_id_chars)
+  | None, (Accessory | Action | Input) -> invalid "requires an element type"
+
+let input path item =
+  let* _ = plain_label ~path ~key:"label" ~limit:Limits.input_label_chars item in
+  let opt = optional path item in
+  let* () = opt "hint" (text ~plain:true Limits.input_label_chars) in
+  let* () = opt "dispatch_action" boolean in
+  let* () = opt "optional" boolean in
+  let path = at path "element" in
+  match Wire.field "element" item with
+  | Some element -> control Input path element
+  | None -> error path "requires an input element"
 
 let section path item =
   let* () = if has "text" item || has "fields" item then Ok ()
@@ -124,11 +179,11 @@ let section path item =
   let* () = optional path item "text" (text Limits.section_text_chars) in
   let* () = optional path item "fields"
     (array ~maximum:Limits.section_fields (text Limits.section_field_chars)) in
-  optional path item "accessory" control
+  optional path item "accessory" (control Accessory)
 
 let context path item =
   if Wire.string "type" item = Some "image" then image path item
-  else text Limits.section_text_chars path item
+  else text Limits.text_object_chars path item
 
 let rich path block = Result.map ignore (Slack_rich_text.measure ~path block)
 
@@ -179,7 +234,6 @@ let plan path item =
 
 let validate ~path item =
   let* () = optional path item "block_id" (bounded Limits.block_id_chars) in
-  let controls maximum = required_array ~maximum control path item "elements" in
   match Wire.string "type" item with
   | Some "data_visualization" -> Slack_chart.validate ~path item
   | Some "video" -> video path item
@@ -195,9 +249,13 @@ let validate ~path item =
   | Some "carousel" -> required_array ~maximum:Limits.carousel_cards card path item "elements"
   | Some "task_card" -> Result.map ignore (task path item)
   | Some "plan" -> plan path item
-  | Some "actions" -> controls Limits.actions
-  | Some "context_actions" -> controls Limits.context_actions
+  | Some "input" -> input path item
+  | Some "actions" -> required_array ~maximum:Limits.actions (control Action) path item "elements"
+  | Some "context_actions" -> required_array ~maximum:Limits.context_actions context_action path item "elements"
   | Some "file" -> error path "is a read-only remote file block. Use attachment_ids to upload a file"
-  | Some _ -> Ok ()
+  (* Their structure or shared message budget is checked by the tree walk. *)
+  | Some ("layout" | "divider" | "table" | "data_table" | "markdown") -> Ok ()
+  | Some other -> error (at path "type")
+      (Printf.sprintf "%S is not a supported Slack message block" other)
   | None -> error (at path "type") "requires one block type"
 ;;

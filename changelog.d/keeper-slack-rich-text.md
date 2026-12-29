@@ -11,3 +11,6 @@
 - File comments and notifications use one recipient list. A group named
   in the text is no longer mentioned a second time in a prefix. Questions
   treat group tokens as ordinary text.
+- Context actions accept feedback or icon buttons only. Malformed controls
+  and unknown message blocks fail before a post. On receipt a malformed
+  layout fallback leaves its primary rows visible.

@@ -103,6 +103,12 @@
 
 원 차트는 `"chart": {"type": "pie", "segments": [{"label": "열림", "value": 12}, {"label": "닫힘", "value": 30}]}` 이다. `value` 는 0보다 커야 한다.
 
+## 버튼 위치와 입력
+
+- [일반 작업](https://docs.slack.dev/reference/block-kit/blocks/actions-block/)의 `actions.elements`에는 버튼이나 선택 메뉴 등 상호작용 요소를 25개까지 넣는다. 그림은 `image` 블록이나 `section.accessory`에 둔다.
+- [메시지 하단 작업](https://docs.slack.dev/reference/block-kit/blocks/context-actions-block/)의 `context_actions.elements`에는 [피드백](https://docs.slack.dev/reference/block-kit/block-elements/feedback-buttons-element/) `feedback_buttons`와 [아이콘 버튼](https://docs.slack.dev/reference/block-kit/block-elements/icon-button-element/) `icon_button`만 합쳐 5개까지 넣는다. 피드백 양쪽에는 `text`와 `value`가 필요하고, 현재 아이콘은 `trash`만 지원한다. 일반 `button`을 넣지 않는다. 직접 쓴 버튼은 Keeper의 기본 피드백 수집이나 메시지 삭제 기능에 연결되지 않는다.
+- [입력](https://docs.slack.dev/reference/block-kit/blocks/input-block/)의 `label`과 선택적인 `hint`에는 2,000자 이하의 `plain_text`를 쓴다. [파일 입력](https://docs.slack.dev/reference/block-kit/block-elements/file-input-element/)은 모달용이다. 대화에서 파일을 받아야 하면 사용자가 메시지에 직접 첨부하도록 안내한다.
+
 ## 표 안의 버튼과 동영상
 
 [정렬 표](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)의 `action_cell`에는 [버튼](https://docs.slack.dev/reference/block-kit/block-elements/button-element/) 한 개를 넣는다. `text`는 `plain_text`로 75자까지다. 버튼이 없는 화면에서도 행을 이해할 수 있도록 `fallback`에 `raw_text`나 `raw_number`를 준다. 버튼을 누르면 열릴 링크는 실제 자료를 확인한 뒤 정한다. 동의를 받거나 답변을 기다리는 질문은 `masc_ask`로 보낸다.

@@ -238,6 +238,12 @@ let control ~render projection item =
   match string "type" item, projection with
   | Some "image", (Posted | Received) -> List.map known (Option.to_list (image item))
   | Some "button", Posted -> button ()
+  | Some "icon_button", Posted ->
+    get_text ~render item |> Option.to_list |> List.map (fun text -> {text; standing = Beside})
+  | Some "feedback_buttons", Posted ->
+    List.concat_map (fun key -> optional (get_text ~render) key item)
+      ["positive_button"; "negative_button"]
+    |> List.map (fun text -> {text; standing = Beside})
   | Some "button", Received when Option.is_some (public_address "url" item) -> button ()
   | (Some _ | None), (Posted | Received | Notifications) -> []
 

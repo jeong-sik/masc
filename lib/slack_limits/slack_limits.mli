@@ -44,6 +44,13 @@ val markdown_text_chars : int
 (** 12,000: the [markdown_text] of [chat.postMessage]
     (https://docs.slack.dev/reference/methods/chat.postMessage). *)
 
+val text_object_chars : int
+(** The default text object limit, unless a field specifies a smaller one.
+    https://docs.slack.dev/reference/block-kit/composition-objects/text-object/ *)
+
+val input_label_chars : int
+(** Labels and hints. https://docs.slack.dev/reference/block-kit/blocks/input-block/ *)
+
 val section_text_chars : int
 (** 3,000: the [text] of a [section] block
     (https://docs.slack.dev/reference/block-kit/blocks/section-block). *)

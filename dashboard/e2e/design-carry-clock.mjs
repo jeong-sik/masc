@@ -213,6 +213,27 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
     await press('그만두기')
     await props.waitFor({state:'detached'})
   }
+  if(number<2) {
+    const [x,y]=await ready()
+    await page.mouse.down()
+    try{
+      await page.mouse.move(x+12*scale,y+72*scale,{steps:8})
+      await waitForPiece(page,{x:12*scale,y:72*scale})
+      const tag=await primary.evaluate(el=>{
+        const label=el.querySelector('.db-drag-at'),pic=el.querySelector('.db-page').getBoundingClientRect()
+        const box=label.getBoundingClientRect(),em=parseFloat(getComputedStyle(label).fontSize)
+        return {dx:box.left-pic.left,dy:box.top-pic.top,em,w:pic.width,h:pic.height,inside:box.right<=pic.right+1&&box.bottom<=pic.bottom+1}
+      })
+      console.info('PREVIEW_RECT '+JSON.stringify({zoom,variant,tag}))
+      assert(tag.inside&&Math.abs(tag.dx-Math.max(0,Math.min(36*scale,tag.w-12*tag.em)))<1, 'Keep the moving X and Y label in the drawing')
+      assert(Math.abs(tag.dy-Math.max(0,Math.min(148*scale-2.4*tag.em,tag.h-2*tag.em)))<1, 'Position the label above the moving box')
+      if(variant==='live')await capture(page,'desktop-design-float-'+(zoom===50?'half':'full'))
+      await page.keyboard.press('Escape')
+    }finally{await page.mouse.up()}
+    assert.equal(await primary.locator('.db-drag-at').count(),0)
+    assert.equal(await proposed.count(),0)
+    assert.equal(sends(),0)
+  }
   // An independent, fresh press on the pin after the timing samples.
   // The in-page studio and chat fixtures handle every API call.
   if(number===0){

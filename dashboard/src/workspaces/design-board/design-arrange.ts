@@ -145,18 +145,22 @@ export function InTheAir({ shelf, item, shot, by, scale }: {
   useLayoutEffect(() => {
     const box = piece.current, label = position.current
     if (!box || !label) return
+    const text = label.ownerDocument.createTextNode('')
+    label.replaceChildren(text)
+    const width = shot.width * scale, height = shot.height * scale
     return by.subscribe(shift => {
       const x = shiftedPixel(item.x, shift.x), y = shiftedPixel(item.y, shift.y)
       box.style.translate = translation(shift, scale)
-      label.style.left = `clamp(0px, ${x * scale}px, 100% - 12em)`
-      label.style.top = `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`
-      label.textContent = `X ${x}　Y ${y}`
+      const left = `clamp(0px, ${x * scale}px, ${width}px - 12em)`
+      const top = `clamp(0px, ${y * scale}px - 2.4em, ${height}px - 2em)`
+      label.style.transform = `translate3d(${left}, ${top}, 0px)`
+      text.data = `X ${x}　Y ${y}`
     })
-  }, [by, item, scale])
+  }, [by, item, scale, shot.width, shot.height])
   return html`
     <span className="db-move-preview db-in-the-air" aria-hidden="true">
       <span className="db-move-box" data-lifted="true" ref=${piece} style=${pieceOf(shelf, shot, scale, item)}></span>
-      <span className="db-drag-at" ref=${position}></span>
+      <span className="db-drag-at" ref=${position} style=${{ left: 0, top: 0, contain: 'layout paint', willChange: 'transform' }}></span>
     </span>`
 }
 

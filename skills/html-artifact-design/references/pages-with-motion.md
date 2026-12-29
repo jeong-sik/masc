@@ -20,7 +20,7 @@
 - 한국어 제목에는 `word-break:keep-all` 과 `text-wrap:balance` 를 준다. 낱말 중간에서 끊기지 않고, 끝 줄에 한 글자만 남지 않는다.
 - 슬라이더에는 `tabindex="0"`, `role="region"`, `aria-label` 을 준다. 화살표 키로 넘길 수 있다. 아래의 점(`::scroll-marker`)은 Chrome 계열에서만 보인다. 점이 없어도 다음 장이 있는 줄 알도록 제목이나 글에 몇 장인지 적는다.
 - 인쇄용 규칙에서 슬라이더를 세로로 편다. 펴지 않으면 PDF 에 첫 장만 찍힌다.
-- 슬라이드마다 `<h2>` 를 하나 둔다. PPTX 로 내보내면 제목마다 한 장이 된다.
+- 슬라이드마다 `<h2>` 를 하나, 그 장의 맨 앞에 둔다. PPTX 로 내보내면 제목마다 새 장이 시작되고, 제목보다 앞에 쓴 것은 앞 장으로 간다. 숫자를 제목 위에 보이려면 `order` 로 옮긴다.
 - 자기 색을 쓰는 페이지이므로 `<html data-masc-foundation="off">` 로 쓴다. 이때 `data-masc-chart` 는 차트로 바뀌지 않으니 `<svg>` 로 그린다.
 
 ## 예시
@@ -53,14 +53,14 @@ h2{font-size:clamp(28px,5vw,52px);line-height:1.1;letter-spacing:-.02em}
 .steps section:nth-of-type(3){view-timeline:--three}
 .deck{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;height:100vh;background:#c9341d;color:#fff8ec;scroll-marker-group:after}
 .deck section{scroll-snap-align:center;display:grid;align-content:center;gap:24px;padding:0 8vw}
-.deck section b{font-size:clamp(80px,20vw,240px);line-height:.9;font-variant-numeric:tabular-nums}
+.deck section b{order:-1;font-size:clamp(80px,20vw,240px);line-height:.9;font-variant-numeric:tabular-nums}
 .deck section::scroll-marker{content:"";width:12px;height:12px;border-radius:50%;background:#fff8ec55}
 .deck section::scroll-marker:target-current{background:#fff8ec}
 .deck::scroll-marker-group{display:flex;gap:12px;justify-content:center;padding:14px;background:#c9341d}
 .chart{padding:14vh 6vw;background:#0b1026}
 .chart svg{width:100%;margin-top:32px}
 .chart text{fill:#f4efe2;font-size:15px}
-@media (max-width:640px){.steps{grid-template-columns:minmax(0,1fr);gap:0}.steps figure{height:50vh;background:#f4efe2;z-index:1}.steps section{min-height:70vh}}
+@media (max-width:640px){.steps{grid-template-columns:minmax(0,1fr);gap:0}.steps figure{height:50vh;background:#f4efe2;z-index:1}.steps section{min-height:70vh}.steps figure svg{max-height:46vh}.chart text{font-size:40px}}
 @media screen and (prefers-reduced-motion:no-preference){@supports (animation-timeline:view()){
   .far,.mid,.near{animation:rise linear both;animation-timeline:scroll();animation-range:0 100vh}
   .far{--by:22vh}.mid{--by:10vh}.near{--by:-8vh}
@@ -93,9 +93,9 @@ h2{font-size:clamp(28px,5vw,52px);line-height:1.1;letter-spacing:-.02em}
 <section><h2>나갈 때만 울립니다</h2><p>버스가 늦으면 알림도 늦춥니다.</p></section></div>
 </div>
 <div class="deck" tabindex="0" role="region" aria-label="사용 결과 세 장">
-<section><b>41분</b><h2>한 달에 덜 기다린 시간</h2><p>1 / 3</p></section>
-<section><b>3%</b><h2>첫차를 놓친 날</h2><p>2 / 3</p></section>
-<section><b>1번</b><h2>하루에 울리는 횟수</h2><p>3 / 3</p></section>
+<section><h2>한 달에 덜 기다린 시간</h2><b>41분</b><p>1 / 3</p></section>
+<section><h2>첫차를 놓친 날</h2><b>3%</b><p>2 / 3</p></section>
+<section><h2>하루에 울리는 횟수</h2><b>1번</b><p>3 / 3</p></section>
 </div>
 <section class="chart"><h2>기다린 시간이 줄었습니다</h2>
 <svg viewBox="0 0 1000 360" role="img" aria-label="1주 14분에서 6주 4분으로 줄었다"><path class="line" pathLength="1" d="M40 60 220 110 400 150 580 210 760 260 940 290" fill="none" stroke="#f7d36b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><text x="40" y="40">1주 14분</text><text x="860" y="335">6주 4분</text></svg></section>

@@ -1,0 +1,103 @@
+/** A turn can receive several events. Gate evidence belongs to the turn,
+ * never to the newest decision of the Keeper or to a particular cable. */
+import { graphql } from 'relay-runtime'
+import type { PatchbayTurnApprovalsQuery } from '../__generated__/PatchbayTurnApprovalsQuery.graphql'
+import { fetchRelaySnapshot } from '../core/relay-environment'
+import type { ApprovalQueuePhase, GateDecisionSource } from '../types/gate'
+import { mapRelayApprovalQueuePhase, mapRelayDecisionKind, mapRelayDecisionSource } from './dashboard-gate-read'
+
+// No inputs, prompts or decision text. Do not retain the other Keepers'
+// decisions in the dashboard store or HTTP cache.
+const query = graphql`
+  query PatchbayTurnApprovalsQuery {
+    dashboardGate {
+      approvalQueue {
+        __typename
+        ... on DashboardGateApprovalQueueReady {
+          items {
+            approvalId
+            keeperName
+            origin { turnRef }
+            toolName
+            heldTool
+            requestedAt
+            phase
+            waitsForPerson
+          }
+        }
+      }
+      recentResolved {
+        __typename
+        ... on DashboardGateRecentResolvedReady {
+          items {
+            approvalId
+            keeperName
+            turnRef
+            toolName
+            heldTool
+            resolvedAt
+            decisionKind
+            decisionSource
+          }
+          page { windowMinutes truncated scanExhausted }
+        }
+      }
+    }
+  }
+`
+
+export type TurnApproval = {
+  readonly id: string
+  readonly tool: string
+  readonly at: number
+} & (
+  | { readonly kind: 'pending'; readonly phase: ApprovalQueuePhase; readonly person: boolean }
+  | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource }
+)
+
+export interface TurnApprovals {
+  readonly rows: readonly TurnApproval[]
+  readonly queueRead: boolean
+  readonly windowMinutes: number | null
+  readonly partial: boolean
+}
+
+export async function readTurnApprovals(keeper: string, ref: string, signal: AbortSignal): Promise<TurnApprovals | null> {
+  const result = await fetchRelaySnapshot<PatchbayTurnApprovalsQuery>(query, {}, { signal, noStore: true })
+  if (!result.ok) return null
+  const { approvalQueue, recentResolved } = result.value.dashboardGate
+  const rows = new Map<string, TurnApproval>()
+  let partial = false
+  const queueRead = approvalQueue.__typename === 'DashboardGateApprovalQueueReady'
+  if (queueRead) {
+    for (const item of approvalQueue.items) {
+      if (item.keeperName !== keeper) continue
+      if (!item.origin.turnRef) { partial = true; continue }
+      if (item.origin.turnRef !== ref) continue
+      const phase = mapRelayApprovalQueuePhase(item.phase)
+      const tool = item.heldTool ?? item.toolName
+      if (!phase || !item.approvalId || !tool || !Number.isFinite(item.requestedAt)) { partial = true; continue }
+      rows.set(item.approvalId, { kind: 'pending', id: item.approvalId, tool, at: item.requestedAt,
+        phase, person: item.waitsForPerson })
+    }
+  }
+  let windowMinutes = null
+  if (recentResolved.__typename === 'DashboardGateRecentResolvedReady') {
+    const { page } = recentResolved
+    windowMinutes = page.windowMinutes
+    partial ||= page.truncated || page.scanExhausted
+    for (const item of recentResolved.items) {
+      if (item.keeperName !== keeper) continue
+      if (!item.turnRef) { partial = true; continue }
+      if (item.turnRef !== ref) continue
+      // The queue can have been sampled just before this decision.
+      rows.delete(item.approvalId)
+      const decision = mapRelayDecisionKind(item.decisionKind)
+      const source = mapRelayDecisionSource(item.decisionSource)
+      const tool = item.heldTool ?? item.toolName
+      if (!decision || !source || !item.approvalId || !tool || !Number.isFinite(item.resolvedAt)) { partial = true; continue }
+      rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt, decision, source })
+    }
+  }
+  return { rows: [...rows.values()], queueRead, windowMinutes, partial }
+}

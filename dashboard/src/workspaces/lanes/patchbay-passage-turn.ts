@@ -32,8 +32,8 @@ interface TurnDetailProps {
 
 export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailProps) {
   if (!history) return queued ? null : html`<span role="note">턴 기록 미확인</span>`
-  const { attempts, boundary, runningSince, keeper } = history
-  const firstStart = attempts[0]?.start ?? runningSince
+  const { attempts, boundary, running, keeper } = history
+  const firstStart = attempts[0]?.start ?? running?.start ?? null
   const unreadable = boundary === 'READ_ERROR'
   if (firstStart === null && boundary === 'LOG_START' && queued) return null
   return html`
@@ -46,7 +46,7 @@ export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailPro
           ${attempts.map(attempt => attemptLink(keeper, attempt))}
         </ol>
       `}
-      ${runningSince !== null && html`<span>진행 중 · ${attemptTime(runningSince)} 시작</span>`}
+      ${running !== null && html`<span>진행 중 · ${attemptTime(running.start)} 시작</span>`}
       ${unreadable && html`<span role="note">턴 기록을 읽다가 중단되어 이전 시도가 빠질 수 있습니다.</span>`}
       ${boundary === 'WINDOW_LIMIT' && html`<span role="note">최근 턴만 조회했습니다. 더 이른 시도는 확인되지 않았습니다.</span>`}
       ${firstStart === null && boundary === 'LOG_START' && html`<span role="note">수신 턴 기록 없음</span>`}

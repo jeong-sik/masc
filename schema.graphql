@@ -1232,6 +1232,7 @@ type DashboardGateResolvedApproval {
   decisionReason: String
   resolvedAt: Float!
   turnId: Int
+  turnRef: String
   taskId: String
   goalId: String
   actor: String
@@ -5437,6 +5438,7 @@ type PatchbayCableTurnHistory {
   attempts: [PatchbayCableTurnAttempt!]!
   boundary: PatchbayCableTurnBoundary!
   runningSince: Float
+  runningRef: String
 }
 
 type PatchbayCableWaiting {

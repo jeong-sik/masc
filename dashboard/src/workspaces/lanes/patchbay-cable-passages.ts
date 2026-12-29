@@ -20,11 +20,13 @@ import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
 import type { ApiError } from '../../core/transport'
+import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { sessionEpoch } from '../../core/auth'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { PassageTurnDetail } from './patchbay-passage-turn'
+import { RunTrace } from './patchbay-run-trace'
 import { channelText, type ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { formatRelativeTimeKo, parseInJack } from '../../patchbay/patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from './patchbay-queued-rows'
@@ -147,6 +149,7 @@ export interface CablePassageLogProps {
   /** The record's lines the server could not read. Null when it did not read the record. */
   readonly unreadableLines: number | null
   readonly read: ReadCablePassages
+  readonly evidence?: PassageEvidence
   /** The names of the channels the lines' posts came from, as far as the reader may know them. */
   readonly channelNames?: ChannelNames
   readonly nowSec: number
@@ -243,6 +246,13 @@ export function CablePassageLog(props: CablePassageLogProps) {
               <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
           `}
+          ${props.evidence && event === null && html`
+            <p className="pb-cable-passages-note pb-run-pick">사건을 선택하면 해당 턴의 승인과 실행 결과까지 볼 수 있습니다.</p>
+          `}
+          ${props.evidence && event !== null && visible.length > 0 && html`
+            <${RunTrace} key=${event} read=${props.evidence} lines=${visible} from=${fromJack}
+              label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
+          `}
           <ol className="pb-cable-passages-list">
             ${visible.map((line, index) => {
               const [outcomeLabel, outcomeTone] = passageOutcomeLabel(line.outcome, end)
@@ -271,7 +281,8 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   <span className="pb-cable-passage-outcome" data-tone=${queued ? 'info' : outcomeTone}>
                     ${queued ? QUEUED_ROWS_TEXT.inQueue : outcomeLabel}
                   </span>
-                  <span className="pb-cable-passage-at">${formatRelativeTimeKo(line.at, props.nowSec)}</span>
+                  <span className="pb-cable-passage-at">${props.evidence
+                    ? formatDateTimeKo(line.at, true) : formatRelativeTimeKo(line.at, props.nowSec)}</span>
                   ${event !== null && line.event && html`
                     <div className="pb-passage-trace">
                       <div className="pb-passage-path" title=${`${fromJack} → ${toJack}`}>

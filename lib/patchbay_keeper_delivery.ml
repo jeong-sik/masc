@@ -1,14 +1,14 @@
 module Declaration = Patchbay_loop_laws.Declaration
 
-let cable_event_id payload =
-  match Keeper_event_queue.patchbay_event_of_payload payload with
-  | Some (event : Keeper_event_queue.patchbay_event) -> Some event.pe_event_id
-  | None ->
-      Option.map
-        (fun (wake : Keeper_event_queue.scheduled_wake) ->
-          Patchbay_producer.schedule_tick_event_id
-            ~occurrence_id:wake.occurrence_id)
-        (Keeper_event_queue.scheduled_wake_of_payload payload)
+let cable_event_id : Keeper_event_queue.stimulus_payload -> string option = function
+  | Patchbay_event event -> Some event.pe_event_id
+  | Connector_attention { event_id; _ } -> Some event_id
+  | Schedule_due wake ->
+      Some (Patchbay_producer.schedule_tick_event_id ~occurrence_id:wake.occurrence_id)
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+  | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
+  | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ -> None
 
 type cable_turn = { turn_started_at : float; event_ids : string list }
 

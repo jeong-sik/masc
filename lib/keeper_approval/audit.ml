@@ -1038,18 +1038,19 @@ let held_tool_of_fields ~surface fields =
    source and the reply route the request was made under. Older rows have
    neither, so both are optional; when present they must decode, because a
    history row that claims a route we cannot read is not evidence of one. *)
-let validate_optional_provenance ~surface fields =
+let resolved_turn_ref ~surface fields =
   let open Result.Syntax in
-  let check key decode =
+  let optional key decode =
     match List.assoc_opt key fields with
-    | None | Some `Null -> Ok ()
+    | None | Some `Null -> Ok None
     | Some json ->
       decode json
-      |> Result.map ignore
+      |> Result.map Option.some
       |> Result.map_error (fun detail -> Printf.sprintf "%s.%s: %s" surface key detail)
   in
-  let* () = check "origin" Keeper_approval_origin.of_yojson in
-  check "continuation_channel" Keeper_continuation_channel.of_yojson
+  let* origin = optional "origin" Keeper_approval_origin.of_yojson in
+  let* _channel = optional "continuation_channel" Keeper_continuation_channel.of_yojson in
+  Ok (Option.bind origin (fun entry -> entry.Keeper_approval_origin.turn_ref))
 ;;
 
 let required_member ~surface key fields =
@@ -1101,7 +1102,7 @@ let resolved_approval_json_of_audit_event json =
   match json with
   | `Assoc fields ->
     let* () = Json_util.reject_unknown_fields ~surface ~allowed:resolved_audit_fields fields in
-    let* () = validate_optional_provenance ~surface fields in
+    let* turn_ref = resolved_turn_ref ~surface fields in
     let* event = required_nonblank_string ~surface "event" fields in
     let* () =
       if String.equal event (event_to_string Resolved)
@@ -1170,6 +1171,7 @@ let resolved_approval_json_of_audit_event json =
           ; "decision_reason", Json_encode.string_opt decision_reason
           ; "resolved_at", `Float resolved_at
           ; "turn_id", turn_id
+          ; "turn_ref", Json_encode.string_opt (Option.map Ids.Turn_ref.to_string turn_ref)
           ; "task_id", Json_encode.string_opt task_id
           ; "goal_id", Json_encode.string_opt goal_id
           ; "actor", Json_encode.string_opt actor

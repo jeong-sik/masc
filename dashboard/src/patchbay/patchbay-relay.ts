@@ -45,6 +45,7 @@ import { isBlank, splitInJack, splitOutJack, type JackParts } from '../lib/patch
 import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../api/patchbay-environment'
 import { setKeeperGroup } from '../api/patchbay-relay'
 import { decodeCablePassages, type ReadCablePassages } from './cable-passages'
+import { passageEvidence, type PassageEvidence } from './passage-evidence'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -215,6 +216,7 @@ export interface PatchbayTransport {
   ) => Promise<Result<DockTargetsOutcome, ApiError>>
   /** The newest lines the passage record holds for a saved patch's cable. A transport without it shows no log. */
   readonly cablePassages?: ReadCablePassages
+  readonly passageEvidence?: PassageEvidence
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -1247,6 +1249,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
 export const defaultPatchbayTransport: PatchbayTransport = {
   planner: patchPlanner,
   approvalRoute: (signal, isAdmin) => readApprovalRoute({ signal, includeEvidence: isAdmin }),
+  passageEvidence,
   async loadSnapshot(signal) {
     const res = await fetchRelayQuery<PatchbayRelayQuery>(
       patchbayRelayQuery,

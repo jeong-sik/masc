@@ -440,6 +440,7 @@ let test_nullable_string_projection_is_literal base_path =
         ; "decision_reason", `String "unsafe arguments"
         ; "resolved_at", `Float reject_ts
         ; "turn_id", `Null
+        ; "turn_ref", `Null
         ; "task_id", `String "task-7"
         ; "goal_id", `String "goal-9"
         ; "actor", `String "operator"
@@ -458,6 +459,7 @@ let test_nullable_string_projection_is_literal base_path =
         ; "decision_reason", `Null
         ; "resolved_at", `Float approve_ts
         ; "turn_id", `Null
+        ; "turn_ref", `Null
         ; "task_id", `Null
         ; "goal_id", `Null
         ; "actor", `Null

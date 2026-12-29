@@ -73,7 +73,7 @@ export interface PassageAttempt {
 
 export interface PassageTurnHistory {
   readonly keeper: string
-  readonly runningSince: number | null
+  readonly running: { readonly ref: string; readonly start: number } | null
   readonly attempts: readonly PassageAttempt[]
   readonly boundary: Exclude<NonNullable<WireLine['turnHistory']>['boundary'], '%future added value'>
 }
@@ -87,18 +87,20 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
   if (typeof line.eventRef !== 'string' || !line.eventRef.trim()) return err(malformed)
   if (line.turnHistory === null) return ok(null)
   if (!line.turnHistory || !line.keeperName || line.outcome !== 'DELIVERED') return err(malformed)
-  const { runningSince, boundary, attempts } = line.turnHistory
+  const { runningSince, runningRef, boundary, attempts } = line.turnHistory
   if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
-  if (runningSince !== null && (runningSince === undefined || !validTurnTime(runningSince) || line.inQueue !== true)) {
-    return err(malformed)
-  }
+  if ((runningSince === null) !== (runningRef === null)) return err(malformed)
+  const running = runningSince === null || runningRef === null ? null : { ref: runningRef, start: runningSince }
+  if (running && (!running.ref?.trim() || !validTurnTime(running.start) || line.inQueue !== true)) return err(malformed)
+  const seen = new Set(running ? [running.ref] : [])
   const turns: PassageAttempt[] = []
   for (const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } of attempts) {
-    if (!ref || !validTurnTime(start) || !validTurnTime(end) || !validTurnTime(until)
+    if (!ref?.trim() || seen.has(ref) || !validTurnTime(start) || !validTurnTime(end) || !validTurnTime(until)
       || until <= Math.max(start, end) || !outcome || outcome === '%future added value') return err(malformed)
+    seen.add(ref)
     turns.push({ ref, start, end, until, outcome })
   }
-  return ok({ keeper: line.keeperName, runningSince, boundary, attempts: turns })
+  return ok({ keeper: line.keeperName, running, boundary, attempts: turns })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {

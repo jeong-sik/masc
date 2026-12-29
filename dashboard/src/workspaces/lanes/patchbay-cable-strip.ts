@@ -4,6 +4,7 @@ import { useId, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatDateTimeKo } from '../../lib/format-time'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
+import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { CablePassageLog } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
@@ -49,6 +50,31 @@ export interface PassageRecord extends SavedPassageRoute {
   readonly oldestAt: number | null
   readonly unreadableLines: number | null
   readonly read: ReadCablePassages
+  readonly evidence?: PassageEvidence
+}
+
+export function SavedCableLog({ passages, startOpen, channelNames, nowSec, groupNameById, utilById }:
+  Pick<CableStripProps, 'channelNames' | 'nowSec' | 'groupNameById' | 'utilById'> &
+    { readonly passages: PassageRecord; readonly startOpen?: boolean }) {
+  const { cable } = passages
+  return html`
+    <${CablePassageLog}
+      key=${passages.logKey}
+      patchId=${passages.patchId}
+      cableId=${cable.id}
+      fromJack=${cable.fromJack}
+      toJack=${cable.toJack}
+      fromLabel=${shortJackLabel(cable.fromJack, groupNameById, utilById)}
+      toLabel=${shortJackLabel(cable.toJack, groupNameById, utilById)}
+      startOpen=${startOpen}
+      recordOldestAt=${passages.oldestAt}
+      unreadableLines=${passages.unreadableLines}
+      read=${passages.read}
+      evidence=${passages.evidence}
+      channelNames=${channelNames}
+      nowSec=${nowSec}
+    />
+  `
 }
 
 export interface CableStripProps {
@@ -72,7 +98,6 @@ export interface CableStripProps {
   readonly nowSec: number
   /** Null when the patch or the cable is not saved, or the server keeps no record. */
   readonly passages: PassageRecord | null
-  readonly opensPassages?: boolean
   /** The test id of the control the walkthrough's current step points at. */
   readonly walkthroughTarget: string | null
   readonly onChange: (fields: CableFields) => void
@@ -326,21 +351,8 @@ export function CableStrip(props: CableStripProps) {
         작성자 본인 제외
       </button>`}
       ${passages !== null && html`
-        <${CablePassageLog}
-          key=${passages.logKey}
-          patchId=${passages.patchId}
-          cableId=${passages.cable.id}
-          fromJack=${passages.cable.fromJack}
-          toJack=${passages.cable.toJack}
-          fromLabel=${shortJackLabel(cable.fromJack, groupNameById, utilById)}
-          toLabel=${shortJackLabel(cable.toJack, groupNameById, utilById)}
-          startOpen=${props.opensPassages}
-          recordOldestAt=${passages.oldestAt}
-          unreadableLines=${passages.unreadableLines}
-          read=${passages.read}
-          channelNames=${props.channelNames}
-          nowSec=${props.nowSec}
-        />
+        <${SavedCableLog} passages=${passages}
+          groupNameById=${groupNameById} utilById=${utilById} channelNames=${props.channelNames} nowSec=${props.nowSec} />
       `}
       <div className="pb-bar2-right">
         <button

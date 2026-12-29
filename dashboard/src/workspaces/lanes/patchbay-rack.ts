@@ -41,7 +41,8 @@ import { PatchbayApprovalRoute, savedApprovalPath } from './patchbay-approval-ro
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
-import { CableStrip } from './patchbay-cable-strip'
+import { CableStrip, SavedCableLog } from './patchbay-cable-strip'
+import { RunGuide } from './patchbay-run-order'
 import { PatchbayCablesSvg } from './patchbay-cables-svg'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { RackDiagram } from './patchbay-diagram-view'
@@ -70,6 +71,7 @@ import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
+  cableDelivery,
   cableSignature,
   describeCableFlow,
   extractJackModuleKey,
@@ -1186,6 +1188,28 @@ export function PatchbayRack(input: PatchbayRackProps) {
     </header>
   `
 
+  // A trace and the settings panel share one log. Opening a different
+  // route always replaces the reader, including a change of either jack.
+  const route = selected && savedPassageRoute(wiring, selected, epoch)
+  const passages = route && transport.cablePassages ? {
+    ...route,
+    oldestAt: snapshot?.passageOldestAt ?? null,
+    unreadableLines: snapshot?.passageUnreadableLines ?? null,
+    read: transport.cablePassages,
+    evidence: cableDelivery(route.cable)?.kind === 'keeper' ? transport.passageEvidence : undefined,
+  } : null
+  const beginTrace = (cable: PatchbayCable | null) => {
+    if (forms.keepBeforeMove({ keepsRule: true })) return
+    closeGuide()
+    focusTracePicker.current = true
+    setTraceAt(deckScene)
+    if (cable) selectCable(cable.id)
+  }
+  const routes = offersTrace && !dirty && !guiding && !tracing && !forms.naming && armedOutJack === null
+    ? (selected ? [selected] : visibleCables).filter(cable => cableDelivery(cable)?.kind === 'keeper')
+    : []
+  const guideCable = routes.length === 1 ? routes[0]! : null
+
   // A form, the cable in hand, the selected cable, or the flows on the rack.
   const secondBar = () => {
     if (forms.naming) {
@@ -1211,7 +1235,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const selectedCable = selected
     if (selectedCable !== null) {
-      const route = savedPassageRoute(wiring, selectedCable, epoch)
       return html`
         <${CableStrip}
           cable=${selectedCable}
@@ -1228,15 +1251,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           groupNameById=${groupNameById}
           utilById=${utilById}
           nowSec=${nowSec}
-          passages=${route !== null && transport.cablePassages !== undefined
-            ? {
-                ...route,
-                oldestAt: snapshot?.passageOldestAt ?? null,
-                unreadableLines: snapshot?.passageUnreadableLines ?? null,
-                read: transport.cablePassages,
-              }
-            : null}
-          opensPassages=${tracing}
+          passages=${tracing ? null : passages}
           walkthroughTarget=${pointedTestId}
           onChange=${modules.changePickedCable}
           onPreview=${() => requestPreview({ kind: 'cable', cableId: selectedCable.id })}
@@ -1396,11 +1411,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       if (tracing) {
                         setTraceAt(null)
                         selectCable(null)
-                      } else if (!forms.keepBeforeMove({ keepsRule: true })) {
-                        closeGuide()
-                        focusTracePicker.current = true
-                        setTraceAt(deckScene)
-                      }
+                      } else beginTrace(null)
                     }}>신호 추적</button>
                 `}
                 ${preview.clearResult !== null && html`<button type="button" className="pb-btn pb-btn--quiet"
@@ -1433,10 +1444,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
               <${TracePicker} choices=${traceChoices}
                 picked=${selected?.id ?? null}
                 pickerRef=${tracePickerRef}
-                onPick=${showCableInspector}
+                onPick=${selectCable}
               />
             `}
+            ${tracing && inspecting && passages && html`
+              <div className="pb-trace-log">
+                <${SavedCableLog} passages=${passages} startOpen=${true} groupNameById=${groupNameById}
+                  utilById=${utilById} channelNames=${channelNamesFor(passages.cable)} nowSec=${nowSec} />
+              </div>
+            `}
             ${inspecting ? flowBar() : (!guiding || armedOutJack === null) && secondBar()}
+            ${stored && routes.length > 0 && html`
+              <${RunGuide} cable=${guideCable} enabled=${stored.enabled}
+                groups=${groupNameById} utilities=${utilById}
+                names=${guideCable ? channelNamesFor(guideCable) : undefined}
+                onTrace=${() => beginTrace(guideCable)}
+                onPolicy=${approvalPath && transport.approvalRoute ? () => approvalRouteRef.current?.focus() : undefined} />
+            `}
             ${rackView === 'stage' && html`
               <${PatchbayStageView}
                 patch=${draft}

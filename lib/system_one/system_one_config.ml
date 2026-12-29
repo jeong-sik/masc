@@ -159,6 +159,29 @@ let for_keeper policy job ~keeper_id =
     | Runtime_account_access.Authz_uncertain -> Error Host_account_not_shared)
 ;;
 
+let same_recipients (previous : destinations) (next : destinations) =
+  match previous.route, next.route with
+  | Order before, Order after -> System_one_order.same_targets before after
+  | Servers (first, rest), Servers (head, tail) ->
+    (* Compare the armed destinations, including their bearer keys.
+       The operator-facing projection deliberately omits those. *)
+    first = head && rest = tail
+  | Servers _, Order _ | Order _, Servers _ -> false
+;;
+
+let refresh_unsent policy job ~keeper_id previous failure =
+  if not (System_one_client.withdrawn_before_dispatch failure) then None
+  else (
+    let fresh = current () in
+    if not (Runtime_schema.equal_system_one_route
+              (configured_route policy job) (configured_route fresh job))
+    then None
+    else
+      match for_keeper fresh job ~keeper_id with
+      | Ok next when same_recipients previous next -> Some next
+      | Ok _ | Error _ -> None)
+;;
+
 (* The names that exclude nobody: a keeper is excluded by its name, so a
    misspelt name silently excludes nothing. Boot asks this with the keepers
    it found and reports each. *)

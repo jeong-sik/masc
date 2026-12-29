@@ -14,6 +14,10 @@ type target =
 
 val targets : t -> target * target list
 
+val same_targets : t -> t -> bool
+(** Same workspace, admitted slots in the same order, and the same
+    published account and model bindings, including credentials. *)
+
 type non_dispatch =
   | Policy_changed
   | Local_failure of string

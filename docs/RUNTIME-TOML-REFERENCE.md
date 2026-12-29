@@ -1063,7 +1063,9 @@ targets in `/health?full=1` under `system_one.jobs`.
 
 Saving `runtime.toml` withdraws questions still waiting for an account and
 stops the remaining attempts. A context review withdrawn before its first
-request is skipped. If a target has already refused the review, withdrawing
+request checks the new settings once. It can proceed if the Keeper still
+has permission and the order, accounts and models remain the same. Otherwise
+the review is skipped. If a target has already refused the review, withdrawing
 the reserve keeps the failure and the proposed summary stays on hold.
 
 **Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`

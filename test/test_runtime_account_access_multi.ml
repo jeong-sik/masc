@@ -880,7 +880,9 @@ let test_multi_account () =
         List.iter
           (fun (label, req) ->
             match Access.host_access_for req with
-            | Ok (_ : Access.host_account) -> ()
+            | Ok grant ->
+              Alcotest.(check string) (label ^ " uses the workspace that authorized the request")
+                base_path (Access.host_base_path grant)
             | Error Access.Host_unpublished ->
               Alcotest.failf "%s: multi-account access was not published" label
             | Error Access.Host_not_shared ->

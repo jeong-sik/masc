@@ -9,16 +9,13 @@ open Result.Syntax
 
 type t =
   { base_path : string
+  ; routing : Runtime.Routing.snapshot
   ; first : Slots.t
   ; rest : Slots.t list
   }
 
-let resolve (_ : Runtime_account_access.host_account) ~name =
-  let* base_path =
-    match Runtime_account_access.current () with
-    | None -> Error "runtime account access is unavailable"
-    | Some (Host_tool { base_path } | Multi_account { base_path; _ }) -> Ok base_path
-  in
+let resolve host ~name =
+  let base_path = Runtime_account_access.host_base_path host in
   let* order =
     Runtime_order_slots.resolve ~order:(Some name)
     |> Result.map_error Runtime_order_slots.unavailable_to_string
@@ -26,7 +23,7 @@ let resolve (_ : Runtime_account_access.host_account) ~name =
   match Runtime.exact_output_registry_stale (), Slots.of_resolved_lane order with
   | Some _, _ -> Error "the active model registry does not match the saved configuration"
   | None, [] -> Error (Printf.sprintf "no account of order %S takes a decision" name)
-  | None, first :: rest -> Ok { base_path; first; rest }
+  | None, first :: rest -> Ok { base_path; routing = Runtime.Routing.capture (); first; rest }
 ;;
 
 type target =
@@ -48,6 +45,25 @@ let target = function
 ;;
 
 let targets t = target t.first, List.map target t.rest
+
+(* A reload can point the same slot id at another account. Runtime keeps a
+   published candidate across a save only when the binding still agrees.
+   Use the actual routing snapshots rather than the public display URLs. *)
+let same_targets before after =
+  let same_slot left right =
+    let id = Slots.id left in
+    String.equal id (Slots.id right)
+    && (match Runtime.Routing.get_runtime_by_id before.routing id,
+              Runtime.Routing.get_runtime_by_id after.routing id with
+        | Some old, Some current ->
+          Runtime_candidate_backpressure.same_published_candidate
+            old.candidate_backpressure current.candidate_backpressure
+        | None, _ | Some _, None -> false)
+  in
+  String.equal before.base_path after.base_path
+  && same_slot before.first after.first
+  && List.equal same_slot before.rest after.rest
+;;
 
 type non_dispatch =
   | Policy_changed

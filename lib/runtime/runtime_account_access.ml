@@ -159,7 +159,9 @@ type host_client =
   | Web_search
   | Voice_endpoint
 
-type host_account = Shared_by_host of host_caller
+type host_account = Shared_by_host of { caller : host_caller; base_path : string }
+
+let host_base_path (Shared_by_host { base_path; _ }) = base_path
 
 let host_client_name = function
   | Acp_client driver -> "ACP (" ^ Runtime_acp_driver.driver_to_string driver ^ ")"
@@ -1106,27 +1108,29 @@ let host_root publication caller =
     checked base_path (check_operator_keeper ~keeper_name ~runtime_id zone)
 ;;
 
-let host_access_for request =
-  let caller = host_caller request in
-  match host_root (Atomic.get state) caller with
-  | Ok _ -> Ok (Shared_by_host caller)
-  | Error (Unavailable reason) -> Error reason
-  | Error (Denied _) -> Error Host_not_shared
+let shared_by_host caller =
+  host_root (Atomic.get state) caller
+  |> Result.map (fun base_path -> Shared_by_host { caller; base_path })
 ;;
 
-let check_host caller client =
-  match host_root (Atomic.get state) caller with
-  | Ok _ -> Ok ()
-  | Error (Unavailable Host_unpublished) -> Error Not_published
-  | Error (Unavailable Host_not_shared) -> Error (Host_account client)
-  | Error (Denied reason) -> Error reason
+let host_access_for request =
+  shared_by_host (host_caller request)
+  |> Result.map_error (function
+    | Unavailable reason -> reason
+    | Denied _ -> Host_not_shared)
 ;;
 
 let authorize_host caller client =
-  check_host caller client |> Result.map (fun () -> Shared_by_host caller)
+  shared_by_host caller
+  |> Result.map_error (function
+    | Unavailable Host_unpublished -> Not_published
+    | Unavailable Host_not_shared -> Host_account client
+    | Denied reason -> reason)
 ;;
 
-let recheck_host (Shared_by_host caller) client = check_host caller client
+let recheck_host (Shared_by_host { caller; _ }) client =
+  authorize_host caller client |> Result.map (fun _ -> ())
+;;
 
 let authorize_host_for request client = authorize_host (host_caller request) client
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }

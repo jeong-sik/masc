@@ -336,7 +336,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check bool "the Board route follows the committed order" true
       (Decisions.configured_route policy Board_attention = Runtime_schema.Model_order order);
     match Decisions.for_keeper policy Board_attention ~keeper_id:"active" with
-    | Ok { Masc.System_one_client.route = Order _; _ } -> ()
+    | Ok { Masc.System_one_client.route = Order targets; _ } -> targets
     | Ok { Masc.System_one_client.route = Servers _; _ } -> fail "the named order reverted to direct servers"
     | Error reason -> failf "effective decision order unavailable: %s" (Decisions.unavailable_reason_to_string reason)
   in
@@ -363,7 +363,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Ok _receipt -> ());
     let stable_registry = current_registry () in
     let old_policy = Decisions.current () in
-    check_decision old_policy ~order:"chat";
+    let original = check_decision old_policy ~order:"chat" in
     check_slots "the baseline" stable_registry ~librarian:[ chat ] ~judge:[ chat ];
     let intervening = content ~default:"libr" [ libr_step ] in
     (match Runtime_config_commit.save_config_text ~runtime_config_path:path intervening with
@@ -376,7 +376,9 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check bool "an old batch cannot resolve against the new publication" true
       (Decisions.for_keeper old_policy Board_attention ~keeper_id:"libr" = Error Decisions.Policy_changed);
     let active_policy = Decisions.current () in
-    check_decision active_policy ~order:"libr";
+    let active = check_decision active_policy ~order:"libr" in
+    check bool "a new decision model cannot take a pending question" false
+      (Masc.System_one_order.same_targets original active);
     check bool "intervening save republishes the registry" true
       (not (after_intervening == stable_registry));
     check_slots "the intervening save" after_intervening ~librarian:[ libr ] ~judge:[ libr ];
@@ -433,8 +435,22 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     let replaced = current_registry () in
     check bool "valid save republishes the registry" true
       (not (replaced == after_intervening));
-    check_decision (Decisions.current ()) ~order:"chat";
-    check_slots "the valid save" replaced ~librarian:[ libr; chat ] ~judge:[ chat ])
+    let again = check_decision (Decisions.current ()) ~order:"chat" in
+    check_slots "the valid save" replaced ~librarian:[ libr; chat ] ~judge:[ chat ];
+    let save_for_decision text =
+      match Runtime_config_commit.save_config_text ~runtime_config_path:path text with
+      | Error detail -> failf "could not save the provider: %s" detail
+      | Ok _ -> check_decision (Decisions.current ()) ~order:"chat"
+    in
+    let unrelated = content ~default:"chat" [ libr_step ] in
+    let unchanged = save_for_decision unrelated in
+    check bool "editing the Librarian leaves the same chat account and model" true
+      (Masc.System_one_order.same_targets again unchanged);
+    let moved = String_util.replace_substring
+        ~needle:"https://api.openai.com" ~by:"https://replacement.invalid" unrelated in
+    let redirected = save_for_decision moved in
+    check bool "the same slot id at a different endpoint cannot take a pending question" false
+      (Masc.System_one_order.same_targets unchanged redirected))
 
 let test_unknown_capability_key_rejected_at_load () =
   let content =

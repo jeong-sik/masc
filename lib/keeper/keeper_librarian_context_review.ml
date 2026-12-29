@@ -123,7 +123,8 @@ let withholding_kind = function
 let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
   let finish observation = observe observation; observation in
   if proposed = [] then finish (Skipped No_contexts) else
-  match System_one_config.for_keeper (System_one_config.current ()) Context_review ~keeper_id with
+  let policy = System_one_config.current () in
+  match System_one_config.for_keeper policy Context_review ~keeper_id with
   | Error reason -> finish (Skipped (Unavailable reason))
   | Ok armed ->
     match question () with
@@ -136,8 +137,19 @@ let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
     let now () = Eio.Time.now clock in
     let started = now () in
     let complete result = finish (Complete {request; result; elapsed_s = now () -. started}) in
-    match System_one_client.evaluate ~clock ~destinations:armed
-        ~state:request.state ~questions:[question_id, request.question] () with
+    let ask destinations =
+      System_one_client.evaluate ~clock ~destinations
+        ~state:request.state ~questions:[question_id, request.question] ()
+    in
+    let reviewed =
+      match ask armed with
+      | Ok _ as answered -> answered
+      | Error failure as original ->
+        (match System_one_config.refresh_unsent policy Context_review ~keeper_id armed failure with
+         | None -> original
+         | Some fresh -> ask fresh)
+    in
+    match reviewed with
       | Error failure when System_one_client.withdrawn_before_dispatch failure ->
         finish (Skipped (Unavailable Policy_changed))
       | Error failure -> complete (Failed failure)

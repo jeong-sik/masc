@@ -132,6 +132,10 @@ type host_client =
     the original caller and, for an Operator Keeper, its runtime binding. *)
 type host_account
 
+val host_base_path : host_account -> string
+(** The workspace that granted this host request. Read it from the grant
+    so a client uses the same access decision that admitted the caller. *)
+
 (** The access of a process. *)
 type t =
   | Host_tool of { base_path : string }

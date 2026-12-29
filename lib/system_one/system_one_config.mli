@@ -63,6 +63,13 @@ val for_keeper :
     ownership before arming a route. Only Board attention defaults to on.
     Skill advice grants no execution permission. *)
 
+val refresh_unsent :
+  t -> Runtime_schema.system_one_job -> keeper_id:string ->
+  destinations -> System_one_client.failure -> destinations option
+(** After a withdrawal before the first dispatch, recheck this Keeper and
+    the entire route under the new settings. Return fresh permissions only
+    if the job still has precisely the same recipients. *)
+
 val is_excluded : t -> keeper_id:string -> bool
 (** The Keeper is excluded from all System One jobs. *)
 

@@ -10,8 +10,8 @@ type withholding_kind =
   | Review_failed of string
 
 val withholding_kind : observation -> withholding_kind
-(** Whether publication is withheld. Only {!Skipped} (including a policy
-    change before the first dispatch) and an explicit {!Faithful} or
+(** Whether publication is withheld. Only {!Skipped} (including a withdrawal
+    before the first dispatch that cannot resume) and an explicit {!Faithful} or
     {!Insufficient_evidence} verdict are {!Not_withheld}. A {!Needs_revision}
     verdict, incomplete {!Checking}, {!Failed}, and {!Invalid_answer} withhold
     publication. *)
@@ -23,4 +23,5 @@ val run :
   proposed:Keeper_librarian_context.pocket list -> unit -> observation
 (** One typed choice for the complete batch, including the source material of
     named previous merge targets. [observe] must not yield; it records the start
-    before the request and the receipt before returning. Cancellation propagates. *)
+    before the request and the receipt before returning. An unsent question
+    can take a fresh grant once for the same recipients. Cancellation propagates. *)

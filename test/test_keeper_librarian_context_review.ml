@@ -47,27 +47,36 @@ let pocket sources context : Context.pocket =
   { id = "fixture"; sources; context; next_steps = [ "Read the original request" ]
   ; merge_contexts = []; completeness = Context.Current }
 
-(* Publish a Board setting while the Librarian records that it is about to
-   ask. No one received the proposal, so the same skip applies as if the
-   change had been observed when choosing the route. *)
+(* Publish new settings as the Librarian records its intent. The first
+   question has not left the process yet. *)
 let check_withdrawn_review ~policy ~clock ~keeper_id ~input ~proposed ~requests =
   let module Review = Keeper_librarian_context_review in
-  Masc_test_deps.with_system_one_policy policy @@ fun () ->
-  let previous = List.length !requests in
-  let last = ref None in
-  let observe observation =
-    if Option.is_none !last then
-      Masc_test_deps.publish_system_one_policy
-        { policy with board_attention = not policy.board_attention };
-    last := Some observation
+  let after_change next =
+    Masc_test_deps.with_system_one_policy policy @@ fun () ->
+    let last = ref None in
+    let observe observation =
+      if Option.is_none !last then Masc_test_deps.publish_system_one_policy next;
+      last := Some observation
+    in
+    let result = Review.run ~observe ~clock ~keeper_id ~input ~proposed () in
+    result, Review.observation_to_yojson (Option.get !last)
   in
-  let result = Review.run ~observe ~clock ~keeper_id ~input ~proposed () in
-  Alcotest.(check int) "no review sent under a superseded policy" previous (List.length !requests);
-  Alcotest.(check bool) "an unsent review does not hold back the proposal" true
-    (Review.withholding_kind result = Review.Not_withheld);
-  let recorded = Review.observation_to_yojson (Option.get !last) in
-  Alcotest.(check string) "the observer learned why review was skipped" "policy_changed"
-    (member "reason" recorded |> text)
+  let previous = List.length !requests in
+  List.iter (fun next ->
+    let result, recorded = after_change next in
+    Alcotest.(check int) "no review sent under a replaced grant" previous (List.length !requests);
+    Alcotest.(check bool) "an unsent review does not hold back the proposal" true
+      (Review.withholding_kind result = Review.Not_withheld);
+    Alcotest.(check string) "the observer learned why review was skipped" "policy_changed"
+      (member "reason" recorded |> text))
+    [ { policy with excluded_keepers = [ keeper_id ] }
+    ; { policy with context_review = false }
+    ; { policy with routes = [] } ];
+  let _, recorded = after_change { policy with board_attention = not policy.board_attention } in
+  Alcotest.(check int) "a Board edit still lets exactly one request reach the reviewer"
+    (previous + 1) (List.length !requests);
+  Alcotest.(check string) "the reviewer's actual verdict was used" "faithful"
+    (member "verdict" recorded |> text)
 
 let test_case ~base_path ~registry scenario () =
   Eio_main.run @@ fun env ->

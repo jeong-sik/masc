@@ -1,0 +1,121 @@
+{
+  "base": "5b4ce25eaa1a9517bfad4775d64243b38f9f135e",
+  "head": "51f54ad344010662da448deabcb94759198691cd",
+  "files": {
+    "note-index.mjs": {
+      "base": "daaed5ef15af29c3c12adcc5f22f2dad7107fbe3",
+      "change": "ed5584d388da4da0b54271250c5866db0fc108d2",
+      "table": [
+        [
+          84,
+          18
+        ]
+      ]
+    },
+    "piano-roll.mjs": {
+      "base": "b91e8e667972075ac76267e727985ebc4c41fe29",
+      "change": "162def0b864a115787845a9f3bd6837e3243610c",
+      "table": [
+        [
+          355,
+          1,
+          "        item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)"
+        ],
+        [
+          294,
+          19
+        ],
+        [
+          231,
+          1,
+          "  const laneLabel = name => name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +"
+        ]
+      ]
+    },
+    "studio.css": {
+      "base": "09186c2d7a6423f7a9223ea02e5bb3d1db84498a",
+      "change": "2f9dcbd5a822559f951adb27063c8136305da3ba",
+      "table": [
+        [
+          178,
+          2
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "e5bf8679fe05c77f1486262bb65d4a027a67c08a",
+      "change": "d1e7b31500f21d231afb370f95335277c3931a84",
+      "table": [
+        [
+          1637,
+          3,
+          "    writeLabel(ui.trackName, track()?.name ?? '')",
+          "    ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))"
+        ],
+        [
+          1512,
+          7,
+          "    const n = track()?.notes[0]",
+          "    if (track()?.channel === 9 && octaves === 2) high = 55"
+        ],
+        [
+          1504,
+          1,
+          "      rangeAnchor = rangeFocus = at"
+        ],
+        [
+          1501,
+          1,
+          "  function selectTrack(id, at = tick) {"
+        ],
+        [
+          667,
+          5
+        ],
+        [
+          160,
+          1,
+          "          <h3 data-el=\"trackName\"></h3>"
+        ],
+        [
+          16,
+          1,
+          "import { noteById, notesFor } from './note-index.mjs'"
+        ],
+        [
+          9,
+          1,
+          "import { trackPanel } from './track-panel.mjs'"
+        ]
+      ]
+    },
+    "track-panel.mjs": {
+      "base": "46c7447d02840ba768d3dcba233ab85d804f31a9",
+      "change": "121b21669d2a50319808ba79783b1038e87b902d",
+      "table": [
+        [
+          168,
+          1,
+          "      if (restoring) offset = null"
+        ],
+        [
+          160,
+          4
+        ],
+        [
+          137,
+          1,
+          "    if (offset === null) showAddedTrack()"
+        ],
+        [
+          112,
+          10
+        ],
+        [
+          0,
+          25
+        ]
+      ]
+    }
+  }
+}

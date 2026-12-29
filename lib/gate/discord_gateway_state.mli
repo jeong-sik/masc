@@ -184,11 +184,9 @@ type dispatched_event =
                the gate maps what its bindings can resolve. *)
       ; mentions_bot : bool
       ; explicit_mentions_bot : bool
-        (** [true] only when message [content] contains a literal
-            Discord user mention for the bot, e.g. [<@123>] /
-            [<@!123>]. Discord may also include the bot in
-            [mentions] for reply-pings; those do not set this
-            field. See [replies_to_bot_with_ping]. *)
+        (** Requires both the bot id in [mentions] and its exact user token
+            ([<@123>] or [<@!123>]) in [content]. A reply ping alone has no
+            typed token. See [replies_to_bot_with_ping]. *)
       ; replies_to_bot_with_ping : bool
         (** [true] when the message is a reply ([type] 19) to a message
             this bot wrote ([referenced_message.author]) and [mentions]

@@ -71,11 +71,11 @@ let word text =
    numbers never acquire control meaning from a past conversation. *)
 type command = Ask of string | Select of string | Other
 
-let command ~bot text =
+let command ~bot ~explicit_mentions_bot text =
   let text = String.trim text in
-  let body = match bot with
-    | None -> text
-    | Some id ->
+  let body = match bot, explicit_mentions_bot with
+    | None, _ | Some _, false -> text
+    | Some id, true ->
       let prefixes = ["<@" ^ id ^ ">"; "<@!" ^ id ^ ">"] in
       match List.find_opt (fun prefix -> String.starts_with ~prefix text) prefixes with
       | None -> text
@@ -100,8 +100,8 @@ let menu_reply t = function
       List.mem id t.posted_ids || List.exists (fun p -> p.sent = Some id) t.pending)
 ;;
 
-let reserved t ~bot ~reply_message text =
-  match command ~bot text with
+let reserved t ~bot ~explicit_mentions_bot ~reply_message text =
+  match command ~bot ~explicit_mentions_bot text with
   | Ask _ | Select _ -> true
   | Other -> menu_reply t reply_message
 ;;
@@ -223,9 +223,9 @@ let first_delivery t ~message_id =
     end)
 ;;
 
-let handle t ~origin ~author_is_user_message ~message_id ~reply_channel ~reply_author ~reply_message
+let handle t ~origin ~explicit_mentions_bot ~author_is_user_message ~message_id ~reply_channel ~reply_author ~reply_message
     ~has_attachments ~render text =
-  match command ~bot:origin.bot text with
+  match command ~bot:origin.bot ~explicit_mentions_bot text with
   | Other when not (menu_reply t reply_message) -> Ordinary
   | (Other | Ask _ | Select _)
     when not author_is_user_message || Option.is_none origin.bot

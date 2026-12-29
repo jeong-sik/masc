@@ -684,9 +684,8 @@ let decode_message_create ~bot_user_id ~payload =
     | Some bot_id -> List.exists (String.equal bot_id) mention_user_ids
   in
   let explicit_mentions_bot =
-    match bot_user_id with
-    | None -> false
-    | Some bot_id -> content_mentions_user ~user_id:bot_id raw_content
+    mentions_bot
+    && Option.exists (fun user_id -> content_mentions_user ~user_id raw_content) bot_user_id
   in
   let resolved_mentions = parse_mentions ~mentions raw_content in
   (* An automated author is either a bot user ([author.bot] = true) or a

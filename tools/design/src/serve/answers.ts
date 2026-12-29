@@ -45,7 +45,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
     return { sheet: await read(sheet, 'the page'), parts: await Promise.all(parts.map(async p => ({ name: p.name, text: await read(p.text, `the part ${p.name}`) }))) }
   }
-  // One browser draws one thing at a time: two at once take longer than one after the other.
+  // One browser draws one thing at a time: what a drawing takes is weighed by all of its programs. The widths of one are looked at beside each other.
   let before: Promise<unknown> = Promise.resolve()
   const inTurn = <T>(work: (hand: Hand) => Promise<T>): Promise<T> => {
     const done = before.then(() => within(eyes, over => {

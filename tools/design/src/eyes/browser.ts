@@ -70,6 +70,10 @@ const FLAGS = [
   // A box that scrolls is drawn as a layer of its own, and a picture that does
   // not wait for all of them shows such a box without its words.
   '--run-all-compositor-stages-before-draw',
+  // That has a window wait without end for what its page draws. When the page was ahead of it and had drawn something newer,
+  // the piece that it waited for never came, and no picture of that page did either. With this the newer one will do. It is
+  // Chromium's own mend of such a standstill, and is still switched off there (crbug.com/502739073).
+  '--enable-features=BypassOutdatedSurfaceActivation',
 ]
 
 /**

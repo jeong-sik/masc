@@ -33,7 +33,7 @@ function holdBelow(row) {
 export function scoreWorkspace(ui, bridge, actions) {
   const surface = scoreSurface(ui.paper, actions)
   const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, actions)
-  const releaseBelow = holdBelow(ui.editTools)
+  const releaseBelow = holdBelow(ui.editRow)
   const coach = scoreCoach(ui.coach, {
     ...bridge, access: bridge.keeperAccess, arrange: actions.arrange,
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
@@ -92,7 +92,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       current = null
       hideScore()
       tools(null)
-      editBar(null)
+      editBar.draw(null)
       compose.update(null)
       scales.update(null)
       return
@@ -105,7 +105,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
-    editBar(current)
+    editBar.draw(current)
     const key = activeKeys(song, current.sections).findLast(row => row.tick <= (state.range?.startTick ?? tick))
     scales.update({ ...current, key: key && (key.fromFile || current.sections.includes(key.key)) ? key.key : null })
     if (view === 'score') drawScore()
@@ -121,6 +121,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, stringOf: surface.stringOf, openScales: scales.open, stopScales: scales.stop,
+  return { draw, position, stringOf: surface.stringOf, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
     destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

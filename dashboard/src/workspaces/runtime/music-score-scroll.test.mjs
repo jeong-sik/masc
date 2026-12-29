@@ -246,6 +246,36 @@ it('cancels digits and drags before clearing a selection, and treats a blank mar
   expect(actions.insert).toHaveBeenCalledWith({ tick: 480, pitch: 68, string: 1 })
 })
 
+it('puts a typed fret in as the musician moves on, however that is, and drops it only for Escape or Backspace', () => {
+  const { host, initial, actions, press, pointer } = editor()
+  const row = scorePage({ ...initial, bars: initial.pages.bars(0) }, host.clientWidth).rows[0]
+  const cell = (tick, string) => ({ x: xAt(row.bars[0], tick), y: stringY(row, string) })
+  const touch = at => { pointer(host, 'pointerdown', at); pointer(host, 'pointerup', at) }
+  touch(cell(480, 1))
+  press('3')
+  press('ArrowRight')
+  expect(actions.insert.mock.calls).toEqual([[{ tick: 480, pitch: 67, string: 1 }]])
+  // The other strings of the same beat make a chord.
+  press('5')
+  press('ArrowDown')
+  expect(actions.insert).toHaveBeenLastCalledWith({ tick: 480, pitch: 69, string: 1 })
+  expect(actions.place).toHaveBeenLastCalledWith({ tick: 480, pitch: 64, string: 2 })
+  press('7')
+  touch(cell(960, 3))
+  expect(actions.insert).toHaveBeenLastCalledWith({ tick: 480, pitch: 66, string: 2 })
+  expect(actions.place).toHaveBeenLastCalledWith(expect.objectContaining({ tick: 960, string: 3 }))
+  press('2')
+  host.dispatchEvent(new Event('blur'))
+  expect(actions.insert).toHaveBeenLastCalledWith({ tick: 960, pitch: 57, string: 3 })
+  for (const drop of ['Escape', 'Backspace']) {
+    press('4')
+    press(drop)
+    host.dispatchEvent(new Event('blur'))
+  }
+  expect(actions.insert).toHaveBeenCalledTimes(4)
+  expect(actions.command).not.toHaveBeenCalled()
+})
+
 it('picks the edited attack of a selected note and the original attack after undo', () => {
   const { initial, hit, click, actions, draw } = editor([note(0), note(1)])
   click(hit(0))

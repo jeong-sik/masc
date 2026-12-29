@@ -1,5 +1,6 @@
 .ms-score-surface {
-  flex:1 0 17rem;
+  /* At least half of the editor, however many rows of buttons are above it. */
+  flex:1 0 max(17rem, 50cqh);
   contain:size;
   min-height:10rem;
   min-width:0;

@@ -68,7 +68,7 @@
 .ms-gp-text output {color:var(--err-fg)}
 .ms-gp-text output:empty {display:none}
 .ms-gp-text footer {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
+.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-note-values,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
 .ms-appbar,.ms-transport {flex:none;flex-wrap:wrap}
 .ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}
@@ -96,8 +96,17 @@
 .ms-library form {display:flex;gap:4px;flex-wrap:wrap}
 .ms-library form input {width:9rem}
 .ms-files button {text-align:left;border-color:transparent;background:transparent}
-.ms-message:not(:empty){padding:8px 12px;color:var(--warn-fg);background:var(--warn-soft);border-bottom:1px solid var(--warn-border);font-size:13px}
-.ms-message:empty{display:none}
+/* A message lies over the page and never moves what is under the pointer.
+   Only its own button takes a click, and it stays above the lesson. */
+.ms-notice {position:sticky;bottom:12px;height:0;flex:none;z-index:6;pointer-events:none}
+.ms-notice > div {
+  position:absolute;inset:auto 12px 10px;margin-inline:auto;width:fit-content;max-width:min(44rem,100% - 24px);
+  display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:7px 8px 7px 14px;
+  background:var(--bg-3);border:1px solid var(--line-3);border-radius:5px;box-shadow:var(--shadow-2);font-size:13px;line-height:1.5
+}
+.ms-notice.is-error > div {color:var(--err-fg);border-color:var(--err-fg)}
+.ms-notice button {pointer-events:auto;flex:none;border-color:transparent;background:transparent}
+.ms-document[hidden] ~ .ms-lesson {display:none}
 .ms-start {display:grid;grid-template-columns:minmax(12rem,24rem) minmax(12rem,20rem);align-content:center;justify-content:center;gap:clamp(1rem,4vw,4rem);position:relative;isolation:isolate;flex:1;padding:3rem;min-height:min(33rem,65dvh)}
 .ms-start-grid {position:absolute;z-index:-1;inset:0;background-color:var(--bg-1);background-image:linear-gradient(90deg,var(--line-1) 1px,transparent 1px),linear-gradient(var(--line-1) 1px,transparent 1px);background-size:80px 100%,100% 27px;mask-image:linear-gradient(0deg,black,transparent 85%)}
 .ms-start-pane,.ms-start-library {background:var(--bg-1);border:1px solid var(--line-1);border-radius:5px;padding:20px;align-self:start}
@@ -124,9 +133,13 @@
 .ms-controls [data-el=stop]::before {content:'■';color:var(--fg-2)}
 .ms-position {font:600 19px/1.4 var(--font-mono, monospace);letter-spacing:.06em;color:var(--fg-1);background:var(--bg-0);border:1px solid var(--line-2);border-radius:3px;text-align:center;min-width:6.4ch;padding:2px 7px}
 .ms-tempo,.ms-loop input,.ms-note-name {font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
-.ms-tempo {font-size:12px;color:var(--fg-3);white-space:nowrap}
+.music-studio .ms-tempo {font-family:var(--font-mono,monospace);color:var(--fg-2);background:transparent;white-space:nowrap}
 .ms-transport [data-el=seek] {margin:0;flex:1;min-width:4rem;max-width:25rem;padding:0;accent-color:var(--brass-1);background:transparent}
-.ms-practice,.ms-loop {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-practice {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-loop {white-space:nowrap}
+.ms-loop summary {gap:5px;min-height:25px}
+.ms-loop > div {min-width:13rem;font-size:12px;line-height:1.5}
+.ms-loop.is-on summary {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-practice {margin-left:auto}
 .ms-practice select {margin-left:6px;min-height:25px}
 .ms-loop input {width:4em;min-height:25px}
@@ -213,7 +226,8 @@
 .ms-inspector input {width:4.8em;padding:2px 4px;min-height:24px;font:11px var(--font-mono,monospace)}
 .ms-inspector button {min-height:23px;font-size:11px}
 .ms-note-name {min-width:3rem;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
-.ms-inspector [data-el=insert] {margin-left:auto}
+.ms-inspector [data-el=entryHint] {color:var(--fg-2);font-size:12px}
+.ms-note-values {gap:inherit;flex-wrap:wrap}
 .ms-score {flex:1 0 15rem;contain:size;min-height:0;overflow:auto;background:var(--bg-1);position:relative}
 /* The original has a fixed viewport. A new staff changes only its contents. */
 .ms-score[data-el=score] {contain:strict}

@@ -162,7 +162,13 @@ export function scalePractice(panel, { createPlayer, sound, quiet, began, previe
     }
     controls()
   }
-  panel.ontoggle = () => { if (panel.open) refresh(); else stop() }
+  // The neck is the last row of the panel, and the panel is under the score.
+  const show = () => panel.scrollIntoView({ block: 'nearest' })
+  panel.ontoggle = () => {
+    if (!panel.open) return stop()
+    refresh()
+    show()
+  }
   return {
     update(next) {
       state = next ?? undefined
@@ -171,8 +177,9 @@ export function scalePractice(panel, { createPlayer, sound, quiet, began, previe
       refresh()
     },
     open() {
+      if (panel.open) show()
       panel.open = true
-      panel.querySelector('summary').focus()
+      panel.querySelector('summary').focus({ preventScroll: true })
     },
     stop,
     close() { stop(); player?.close() },

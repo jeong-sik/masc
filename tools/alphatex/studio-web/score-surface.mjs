@@ -198,7 +198,7 @@ export function scoreSurface(host, actions) {
       host.setAttribute('aria-description', activePart === 'numbered'
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
-          : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter로 입력합니다. 마디는 드래그로 고릅니다.')
+          : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter나 화살표로 입력합니다. 마디는 드래그로 고릅니다.')
       if (changed) host.scrollTop = host.scrollLeft = 0
     }
     if (drag && (rebuild || next.busy)) cancel()
@@ -267,6 +267,7 @@ export function scoreSurface(host, actions) {
       if (host.clientWidth && e.clientX - rect.left - host.clientLeft >= host.clientWidth ||
           host.clientHeight && e.clientY - rect.top - host.clientTop >= host.clientHeight) return
     }
+    keepTyped()
     scroll()
     const p = point(e)
     if (!p) return
@@ -373,7 +374,11 @@ export function scoreSurface(host, actions) {
     const at = point(e)
     if (at && actions.openRange(at.tick)) e.preventDefault()
   })
-  on('blur', () => { if (drawing) cancel() })
+  on('blur', () => {
+    if (!drawing) return
+    keepTyped()
+    cancel()
+  })
 
   function enterDigit(digit) {
     const source = cursor(), string = fingerOf(source) || 1
@@ -391,6 +396,7 @@ export function scoreSurface(host, actions) {
   }
   function enterNumber(key, delta) {
     if (key === '0') {
+      keepTyped()
       cancel()
       actions.command('rest')
       return
@@ -407,6 +413,14 @@ export function scoreSurface(host, actions) {
     typed = { tick: source.tick, pitch }
     showEntry(typed)
     actions.preview(typed)
+  }
+  // What was typed goes in as the musician moves on, however that is. Escape and Backspace drop it.
+  // The page stays where it is, because the pointer can be on its way to another place.
+  function keepTyped() {
+    if (!typed || typed.invalid || drag || state.busy || !state.writable) return
+    const before = pointing
+    pointing = true
+    try { enter() } finally { pointing = before }
   }
   function enter() {
     if (!state.writable || typed?.invalid) return
@@ -436,8 +450,8 @@ export function scoreSurface(host, actions) {
     }
     actions.message('이 방향에 같은 음을 낼 수 있는 줄이 없습니다.')
   }
-  function arrow(horizontal, vertical, expand) {
-    const source = cursor(), { instrument, step, picked } = state
+  function arrow(horizontal, vertical, expand, source = cursor()) {
+    const { instrument, step, picked } = state
     if (expand && horizontal && state.range) return actions.extend(horizontal)
     if (page.compact?.part === 'slash' && vertical) return
     if (picked.size) {
@@ -509,12 +523,19 @@ export function scoreSurface(host, actions) {
     } else if (key === 'Enter') {
       e.preventDefault()
       enter()
-    } else if (direction || command) {
+    } else if (typed && !typed.invalid && command === 'delete') {
       e.preventDefault()
       cancel()
-      if (direction) arrow(...direction, e.shiftKey)
-      else actions.command(command)
-    }
+    } else if (direction || command) {
+      e.preventDefault()
+      const cell = typed && !typed.invalid ? typed : null, note = lead()
+      if (cell) enter()
+      cancel()
+      if (command) actions.command(command)
+      else if (!cell) arrow(...direction, e.shiftKey)
+      // Putting a note in goes one step to the right. The other ways start from the note.
+      else if (!note && key !== 'ArrowRight') arrow(...direction, false, cell)
+    } else if (key === ' ') keepTyped()
   })
   const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
     if (state) draw({ ...state, tick: playhead })

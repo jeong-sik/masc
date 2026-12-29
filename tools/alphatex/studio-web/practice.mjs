@@ -10,8 +10,10 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
   const panel = document.createElement(embedded ? 'section' : 'details')
   panel.className = embedded ? 'ms-trainer' : 'ms-popover ms-trainer'
   const summary = document.createElement(embedded ? 'h3' : 'summary')
-  summary.title = '정밀 속도와 단계별 연습'
-  summary.textContent = '연습'
+  // In the transport this stands next to the scales, which are practised too.
+  const name = embedded ? '연습' : '속도 연습'
+  summary.title = '느리게 시작해 조금씩 빠르게 되풀이합니다'
+  summary.textContent = name
   panel.innerHTML = `
     <div>
       <form class="ms-trainer-rate" novalidate>
@@ -78,7 +80,7 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
   function stopped() {
     if (!active) return
     select({ speed: active.from })
-    writeLabel(summary, '연습 대기')
+    writeLabel(summary, name + ' 대기')
     field('status').value = active.from + '% → ' + active.plan.target + '%'
   }
   function reset() {
@@ -88,7 +90,7 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
     if (field('status').value) field('status').value = ''
     writeLabel(field('run'), '연습 시작')
     if (!field('cancel').disabled) field('cancel').disabled = true
-    writeLabel(summary, '연습')
+    writeLabel(summary, name)
     writeLabel(error, '')
   }
   function applyManual(value) {
@@ -174,7 +176,7 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
       select({ speed: percent })
       const status = percent === active.plan.target ? '목표 도달'
         : pass === 0 ? '중간부터' : pass + '/' + active.plan.repetitions + '회'
-      writeLabel(summary, '연습 · ' + status)
+      writeLabel(summary, name + ' · ' + status)
       field('status').value = percent + '% · ' + status + ' → ' + active.plan.target + '%'
     },
   }

@@ -3,6 +3,7 @@ import { dynamics } from '../studio-dynamics.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
+import { keyLabel } from './key-signature.mjs'
 
 const choice = (text, value) => new Option(String(text), String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
@@ -63,11 +64,11 @@ export function scoreTools(host, actions) {
         </form>
       </div>
     </details>
-    <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다.">편집용 MIDI 사본</button>
     <div class="ms-note-palette" data-tool="palette" role="group" aria-label="입력 음가"></div>
     <details class="ms-popover ms-score-help" data-tool="help">
       <summary aria-label="악보 입력 방법">?</summary>
-      <div>빈 곳을 눌러 커서를 놓고, TAB에서 프렛 번호를 입력한 뒤 Enter를 누르세요.
+      <div>빈 곳을 눌러 커서를 놓고, TAB에서 프렛 번호를 입력하세요.
+        Enter나 화살표, 다른 곳 누르기로 음이 들어갑니다. Esc는 지웁니다.<br>
         빈 곳을 두 번 눌러도 음표가 생깁니다.<br>
         음표를 끌면 옮겨지고, 고른 음의 오른쪽 손잡이를 끌면 길이가 바뀝니다.
         뒤에 있는 음은 부딪히는 만큼 밀립니다.<br>
@@ -118,7 +119,7 @@ export function scoreTools(host, actions) {
     ui.sections.hidden = !state.sections.length
     ui.sections.replaceChildren(choice('저장한 구간으로 이동', ''), ...state.sections.map((section, index) => {
       const span = selectionSpan(song, section.startTick, section.endTick - 1, state.horizon)
-      const title = section.label ?? section.chord ?? section.tonic + ' ' + section.scale
+      const title = section.label ?? section.chord ?? keyLabel(section)
       return choice((span ? span.firstBar + '–' + span.lastBar + ' · ' : '') + title, index)
     }))
   }
@@ -155,7 +156,6 @@ export function scoreTools(host, actions) {
   on('pick', actions.pick)
   on('clear', actions.clearSelection)
   on('properties', actions.inspect)
-  on('convert', actions.convert)
   on('transposeForm', () => actions.transform('transpose', ui.amount.valueAsNumber))
   on('octDown', () => actions.transform('transpose', -12))
   on('octUp', () => actions.transform('transpose', 12))
@@ -195,7 +195,7 @@ export function scoreTools(host, actions) {
     state = next
     updateControl(host, { hidden: !next })
     if (!next) return
-    const { range, loop, canStructure, canSetSection, isPart, writable, busy, track, horizon } = next
+    const { range, loop, canSetSection, isPart, writable, busy, track, horizon } = next
     if (host.inert !== busy) host.inert = busy
     writeLabel(ui.scope, !range ? (next.picked.size ? next.picked.size + '개 음' : '선택 없음') : (range.firstBar === range.lastBar
       ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디')
@@ -207,7 +207,6 @@ export function scoreTools(host, actions) {
     updateControl(ui.prev, { disabled: !range || !range.startTick })
     updateControl(ui.next, { disabled: !range || range.endTick >= horizon })
     updateControl(ui.transform, { hidden: !writable || (!range && !next.picked.size) })
-    updateControl(ui.convert, { hidden: canStructure })
     updateControl(ui.renameForm, { hidden: !isPart })
     updateControl(ui.drop, { disabled: !isPart || next.lastPart })
     updateControl(ui.clone, { disabled: !track.notes.length })
@@ -215,8 +214,7 @@ export function scoreTools(host, actions) {
     updateControl(ui.palette, { hidden: next.view !== 'score' || !writable })
     updateControl(ui.help, { hidden: next.view !== 'score' })
     for (const [index, button] of palette.entries()) {
-      const { disabled, selected } = next.values[index]
-      updateControl(button, { disabled, pressed: selected })
+      updateControl(button, { disabled: next.values[index].disabled, pressed: index === next.lengthIndex })
     }
   }
 }

@@ -2,6 +2,7 @@
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
 import { fretAt, octaveY, signOf, signX, staffSpace, staffY, stringY, turnX, xAt } from './score-layout.mjs'
 import { attackDynamic } from '../studio-dynamics.mjs'
+import { keyLabel } from './key-signature.mjs'
 
 const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
 const beamWidth = 4.5, beamGap = 7
@@ -275,8 +276,7 @@ function paintSystem(sheet, row, page, source) {
     label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
     for (const section of bar.harmony) {
       const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
-      const name = section.tonic + ' ' + section.scale
-      const heading = [section.label, section.chord, name].filter(Boolean).join(' · ')
+      const heading = [section.label, section.chord, keyLabel(section)].filter(Boolean).join(' · ')
       const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
       text.setAttribute('text-anchor', 'start')
       const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6

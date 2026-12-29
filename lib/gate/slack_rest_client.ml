@@ -859,9 +859,9 @@ let build_thread_message_request ~token ~channel_id ~ts =
   let window = form_encode [ ("oldest", ts); ("latest", ts); ("inclusive", "true") ] in
   (url, headers, body ^ "&" ^ window)
 
-let thread_message_at ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id ~ts () =
+let thread_message_at ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id ~ts () =
   let (url, headers, body) = build_thread_message_request ~token ~channel_id ~ts in
-  call ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
 
 (* ---- reactions.add ----
    https://docs.slack.dev/reference/methods/reactions.add (JSON body accepted,

@@ -367,13 +367,13 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
   with_exec_fixture
     "keeper_surface_read_slack_thread_validation"
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
-      let run fields =
+      let run ?(mode = "thread") fields =
         Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
           ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
-          ~args:(`Assoc (("mode", `String "thread") :: fields))
+          ~args:(`Assoc (("mode", `String mode) :: fields))
       in
-      let check_refused label fields =
-        let result = run fields in
+      let check_refused ?mode label fields =
+        let result = run ?mode fields in
         let code =
           Yojson.Safe.Util.(member "error_code" (parse_json result.raw_output) |> to_string)
         in
@@ -392,7 +392,22 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
       check_refused "no thread_ts" [ slack ];
       check_refused "thread_ts not a string" [ slack; "thread_ts", `Int 1 ];
       check_refused "thread_ts not a ts" [ slack; "thread_ts", `String "yesterday" ];
-      check_refused "empty cursor" [ slack; ts; "cursor", `String "" ])
+      check_refused "empty cursor" [ slack; ts; "cursor", `String "" ];
+      let refuses = check_refused ~mode:"file" in
+      let fields = [slack; "channel_id", `String "C1"; "message_id", `String "1700000000.000101"] in
+      let id = "file_id", `String "F1" in
+      refuses "missing file" (ts :: fields);
+      refuses "missing root" (id :: fields);
+      refuses "file URL is not an ID" (("file_id", `String "https://example.invalid/") :: ts :: fields);
+      refuses "no extra fetch target" (("url", `String "private") :: id :: ts :: fields);
+      refuses "ambiguous ID" (id :: id :: ts :: fields);
+      refuses "cannot name a future root"
+        (("thread_ts", `String "1700000002.000100") :: id :: fields);
+      let discord = ["surface", `String "discord"; "channel_id", `String "1";
+                     "message_id", `String "2"] in
+      refuses "Slack ID on Discord" (id :: discord);
+      refuses "Discord snowflake overflow" (("file_id", `String "18446744073709551616") :: discord);
+      refuses "Slack thread on Discord" (ts :: ("file_id", `String "3") :: discord))
 
 (* mode=emojis is served by the surface it names. Both are refused before a
    binding store, a token or the network is asked. *)

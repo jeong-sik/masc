@@ -31,6 +31,8 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~continuation
   | Ok () ->
     (match surface_read_mode_of_args args with
      | Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error message
+     | Ok Message_file ->
+       Keeper_surface_file_read.handle ~config ~meta ~continuation_channel ~principal ~args
      | Ok Emojis when asks_slack args -> Keeper_surface_slack_read.handle_slack_emoji_read ~meta ~continuation_channel ~args
      | Ok Messages when asks_slack args ->
        Keeper_surface_slack_read.handle_slack_channel_read ~base_dir:config.Workspace.base_path ~meta ~continuation_channel ~principal ~args

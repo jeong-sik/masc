@@ -519,6 +519,36 @@ let thread_result_json ~body =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+let test_upload_belongs_to_the_exact_live_message () =
+  let body = Printf.sprintf {|{"ok":true,"has_more":false,"messages":[
+    {"ts":"1.000001","user":"U1","files":[{"id":"F1"}]},
+    {"ts":"1.000002","user":"U2","thread_ts":"1.000001",
+     "blocks":[{"type":"image","slack_file":{"id":"F2"},"alt_text":"draft"}]},
+    {"ts":"1.000003","user":"U1","thread_ts":"1.000001",
+     "text":"masc-link-%s","files":[{"id":"F3"}]}]}|} (String.make 32 'b') in
+  let page = Result.get_ok (Rest.parse_conversations_replies_response ~status:200 ~body) in
+  let ts value = Result.get_ok (Slack_ts.of_string value) in
+  let find ?(root = "1.000001") ?(page = page) id file_id =
+    TR.file_on_message ~thread_ts:(ts root) ~message_ts:(ts id) ~file_id page in
+  (match find "1.000002" "F2" with
+   | Ok (message, file) ->
+     check (option string) "the reply writer is authoritative" (Some "U2") message.user_id;
+     check string "the reply's file" "F2" file.if_id
+   | Error _ -> fail "expected an inline upload");
+  check bool "a root can be unthreaded" true (Result.is_ok (find "1.000001" "F1"));
+  check bool "the parent cannot lend its upload to a reply" true
+    (find "1.000002" "F1" = Error TR.File_not_on_message);
+  check bool "the wrong thread cannot authorize a file" true
+    (find ~root:"1.000000" "1.000002" "F2" = Error TR.Message_not_in_thread);
+  check bool "control messages stay private" true
+    (find "1.000003" "F3" = Error TR.Message_not_in_thread);
+  check bool "deleted messages stay missing" true
+    (find "1.000004" "F2" = Error TR.Message_not_in_thread);
+  let ambiguous = { page with messages = page.messages @ page.messages } in
+  check bool "two matching messages cannot prove one identity" true
+    (find ~page:ambiguous "1.000002" "F2" = Error TR.Message_not_in_thread)
+;;
+
 let test_thread_control_messages_stay_private () =
   let body =
     Printf.sprintf
@@ -1020,6 +1050,8 @@ let () =
             test_lane_file_descriptors_respect_the_writer;
           test_case "thread upload identity and inline images" `Quick
             test_thread_sees_the_same_visible_uploads_as_an_event;
+          test_case "a selected upload belongs to the exact live message" `Quick
+            test_upload_belongs_to_the_exact_live_message;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

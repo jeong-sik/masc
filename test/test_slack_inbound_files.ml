@@ -548,9 +548,115 @@ let test_a_message's_images_share_one_budget () =
     (failures loaded);
   check int "and is not downloaded" 1 (List.length !requests)
 
+let test_historical_upload_reads_the_actual_file () =
+  with_store @@ fun store ->
+  let module W = Outside_text_writer in
+  let module M = Keeper_media_reading in
+  let module Client = Runtime_official_client_tool in
+  let base_path = Attachment_store.base_path store and keeper_name = "atlas" in
+  let identity = Outside_text_laws.Slack_account (Some "T1", "U17") in
+  let writer = ref W.Principal and live = ref true in
+  let transfers = ref 0 and standing_reads = ref 0 in
+  let read ?(source = Keeper_surface_file_content.Slack) ?(identity = identity)
+        ?(after = Fun.id) ?(observe = fun _ ~kind:_ ~media_type:_ _ -> M.Use_builtin)
+        mime bytes =
+    let download ~authorize_writer =
+      incr transfers;
+      if not (!live && authorize_writer ()) then fail "no transfer after withdrawal";
+      match Keeper_connector_file.store ~store ~budget:(Keeper_connector_file.full_budget ())
+              ~source:(Original (Option.get (Keeper_connector_file.expected (Some mime))))
+              ~retention:(Ephemeral {keeper = keeper_name}) ~created_by:"17"
+              ~declared_mime:mime bytes with
+      | Error error -> fail (Attachment_store.put_error_to_string error)
+      | Ok meta ->
+        after ();
+        Ok (Keeper_chat_attachment.of_meta ~name:(Some "source") meta)
+    in
+    Keeper_surface_file_content.respond ~source ~base_path ~keeper_name ~observe
+      ~resolve:(M.production_readers ~base_path ~account_request:Runtime_account_access.Operator_call)
+      ~standing:(fun () -> incr standing_reads; !writer) ~bound:(fun () -> !live) ~identity
+      ~coordinates:["mode", `String "file"; "message_id", `String "42"]
+      ~metadata:(`Assoc ["id", `String "91"; "filename", `String "source"]) ~download
+  in
+  let json (r : Keeper_tool_execution.t) = Yojson.Safe.from_string r.raw_output in
+  let reading r = Yojson.Safe.Util.member "reading" (json r) in
+  let status r = Yojson.Safe.Util.(reading r |> member "status" |> to_string) in
+  let csv = "name,amount\n서울,25\n" in
+  List.iter (fun other ->
+    writer := other;
+    let result = read "text/csv" csv in
+    check string "metadata only for another writer" "metadata_only" (status result);
+    check bool "no store handle" true (Yojson.Safe.Util.member "attachment" (json result) = `Null);
+    check bool "the actual message author remains recorded" true (result.read_writers = Some [identity]))
+    [W.Manager; W.Standing Outside_text_laws.Stranger];
+  check int "no download for others" 0 !transfers;
+  let route = Result.get_ok (Keeper_continuation_channel.discord ~guild_id:None
+      ~channel_id:"11" ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
+      ~user_id:"17" ()) in
+  let discord ?(channel_id = "11") ?(route = Some route) identity =
+    read ~source:(Discord {channel_id; route}) ~identity "text/csv" csv in
+  let account = Outside_text_laws.Discord_account "17" in
+  List.iter (fun blocked ->
+    check string "metadata only outside the admitted Discord message" "metadata_only" (status blocked))
+    [ discord (Outside_text_laws.Discord_account "18")
+    ; discord (Outside_text_laws.Bot_app "17")
+    ; discord ~route:None account
+    ; discord ~channel_id:"12" account ];
+  check int "no Discord transfer outside the conversation" 0 !transfers;
+  standing_reads := 0;
+  let own = discord account in
+  check int "Discord reads account facts only to label the writer" 1 !standing_reads;
+  check string "own file is readable in that channel" csv
+    (Yojson.Safe.Util.(reading own |> member "text" |> to_string));
+  check bool "the author's standing is unchanged" true
+    (own.read_writers = Some [account] && Yojson.Safe.Util.member "writer" (json own) = `String "stranger");
+  writer := Principal;
+  let result = read "text/csv" ("\xEF\xBB\xBF" ^ csv) in
+  check string "same text reader as a new turn" csv
+    (Yojson.Safe.Util.(reading result |> member "text" |> to_string));
+  check bool "no implicit attachment on a reply" true (result.made_attachments = []);
+  let id = Yojson.Safe.Util.(json result |> member "attachment" |> member "attachment_id" |> to_string) in
+  let sha256 = Result.get_ok (Attachment_store.parse_id id) in
+  check bool "the lookup pins the upload only for the requester" true
+    (Attachment_store.can_keeper_read store ~keeper:keeper_name ~sha256 = Ok true
+     && Attachment_store.can_keeper_read store ~keeper:"other" ~sha256 = Ok false);
+  let image = read "image/png" tiny_png in
+  check string "image delivered" "image" (status image);
+  (match Client.project_content Mcp ~content:image.raw_output ~content_blocks:image.content_blocks with
+   | Ok [_; item] ->
+     let data = Yojson.Safe.Util.(member "data" item |> to_string) in
+     check string "image holds verified bytes" tiny_png (Base64.decode_exn data)
+   | Ok _ | Error _ -> fail "no image in the tool response");
+  List.iter (fun transport ->
+    List.iter (fun (r : Keeper_tool_execution.t) ->
+      match Client.project_content transport ~content:r.raw_output ~content_blocks:r.content_blocks with
+      | Ok (_ :: _) -> ()
+      | Ok [] -> fail "empty delivery"
+      | Error error -> fail error) [image; result])
+    [Client.Codex; Client.Mcp];
+  check string "video explicitly remains a reference" "reference_only" (status (read "video/mp4" tiny_mp4));
+  let observe _ ~kind:_ ~media_type:_ _ = M.Owned (M.Unavailable M.Invalid_source_reference) in
+  let blocked = read ~observe "text/csv" csv in
+  check string "a declared reader refusal cannot fall through to text" "unavailable" (status blocked);
+  check bool "no partial result for oversized text" true
+    (let large = read "text/plain" (String.make (M.max_inline_text_bytes + 1) 'x') in
+     status large = "unavailable" && Yojson.Safe.Util.member "text" (reading large) = `Null);
+  let withdrawn = read ~after:(fun () -> writer := Manager) "text/plain" "private" in
+  check bool "loss of author standing after download withholds the result" true
+    (withdrawn.content_blocks = None && Yojson.Safe.Util.member "attachment" (json withdrawn) = `Null
+     && Yojson.Safe.Util.member "error_code" (json withdrawn) = `String "permission_denied");
+  writer := Principal;
+  let observe _ ~kind:_ ~media_type:_ _ = live := false; M.Use_builtin in
+  let revoked = read ~observe "text/csv" csv in
+  check bool "revocation during projection withholds the reading" true
+    (reading revoked = `Null && revoked.content_blocks = None)
+;;
+
 let () =
   run "slack_inbound_files"
-    [ ( "resolve"
+    [ ("history", [test_case "authorized uploads reach both client transports" `Quick
+          test_historical_upload_reads_the_actual_file])
+    ; ( "resolve"
       , [ test_case "visible Slack images share the file loader" `Quick
             test_inline_files_are_resolved_from_the_visible_message
         ; test_case "verified text types and preview storage" `Quick

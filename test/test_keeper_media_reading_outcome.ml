@@ -311,8 +311,47 @@ let test_non_pdf_documents_are_read_on_a_runtime_that_takes_documents () =
     check int "only the DOCX selects a reader" 1 !selections;
     check int "the DOCX is read once" 1 !reads)
 
+let test_connector_read_observes_the_declared_reader () = with_fixture (fun base _media _stored ->
+  let store = Attachment_store.create ~base_path:base in
+  let pdf = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n" in
+  let download ~authorize_writer =
+    if not (authorize_writer ()) then fail "the original requester's file was withheld";
+    let meta = get Attachment_store.put_error_to_string
+        (Keeper_connector_file.store ~store ~budget:(Keeper_connector_file.full_budget ())
+           ~source:(Original (Option.get (Keeper_connector_file.expected (Some mime))))
+           ~retention:(Ephemeral {keeper}) ~created_by:"U17" ~declared_mime:mime pdf) in
+    Ok (Keeper_chat_attachment.of_meta ~name:(Some "source.pdf") meta)
+  in
+  let read observe =
+    let result = Keeper_surface_file_content.respond ~source:Slack ~base_path:base
+        ~keeper_name:keeper ~observe
+        ~resolve:(fun ~kind:_ ~media_type:_ -> fail "a declared reader fell through to the builtin")
+        ~standing:(fun () -> Outside_text_writer.Principal) ~bound:(fun () -> true)
+        ~identity:(Outside_text_laws.Slack_account (Some "T1", "U17"))
+        ~coordinates:["mode", `String "file"] ~metadata:(`Assoc ["id", `String "F17"]) ~download in
+    Yojson.Safe.Util.member "reading" (Yojson.Safe.from_string result.raw_output)
+  in
+  let open Yojson.Safe.Util in
+  let waiting = read (fun media ~kind:_ ~media_type:_ stored ->
+      let original = M.original_reference (captured base media stored "observed-reader") in
+      M.Owned (M.Pending ({original; disposition=Awaiting_approval "waiting"}, []))) in
+  check string "pending is not a reading" "pending" (waiting |> member "status" |> to_string);
+  let observation = waiting |> member "observations" |> index 0 in
+  check string "retain the approval" "waiting" (observation |> member "approval_id" |> to_string);
+  check string "retain the disposition" "awaiting_approval" (observation |> member "state" |> to_string);
+  check string "retain the captured execution" "observed-reader"
+    (observation |> member "original" |> member "execution_id" |> to_string);
+  let idle = read (fun _ ~kind:_ ~media_type:_ _ ->
+      M.Owned (M.Unavailable (M.External_failed M.Reader_not_started))) in
+  check string "a read cannot launch a new reader" "reader_not_started"
+    (idle |> member "reason" |> to_string);
+  List.iter (fun answer ->
+    check bool "no invented text" true (member "text" answer = `Null)) [idle; waiting])
+
 let () = run "keeper_media_reading_outcome"
   ["owner boundary",[
+    test_case "a connector observes pending and unstarted readers" `Quick
+      test_connector_read_observes_the_declared_reader;
     test_case "owned observation precedes builtin memo" `Quick test_owner_observation_precedes_cached_selection;
     test_case "history observe and retained effect ports stay distinct" `Quick test_observe_and_effect_ports_are_distinct;
     test_case "mixed pending carrier retains identities and freezes once" `Quick

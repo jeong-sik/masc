@@ -655,6 +655,7 @@ val build_thread_message_request :
 (** Pure request builder for {!thread_message_at}. *)
 
 val thread_message_at :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->

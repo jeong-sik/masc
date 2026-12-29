@@ -20,7 +20,12 @@ from Slack by channel_id, newest first; a thread's replies are not among \
 them, and a message whose thread_ts equals its own ts opens a thread to read \
 with mode='thread'. With mode='templates' and surface='slack', it lists the \
 templates keeper_surface_post can fill: each one's id, what it is for, its \
-slots and an example of their values. A Slack message lists \
+slots and an example of their values. Use mode='file' for an earlier upload \
+from the Slack principal or the current Discord sender in this same channel. \
+Pass the exact channel_id, message_id, file_id \
+and, on Slack, thread_ts from the live read. Check reading.status for text, \
+an image, a pending or unavailable reading, video reference or metadata only. \
+Another writer's file returns metadata without a download. A Slack message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
 (name, count, users; count is complete, users may not be), and its 'writer': \
 how its writer stands to the person this turn works for ('principal' is that \
@@ -67,12 +72,12 @@ channel or later replies of a thread. Stop when next_cursor is null."""
 [[params]]
 name = "mode"
 type = "string"
-enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", "channels", "thread", "templates"]
+enum = ["local", "file", "channel", "messages", "members", "member", "emojis", "roles", "channels", "thread", "templates"]
 description = """
 Optional exact read mode. When absent, the request is exactly 'local' for \
 the persisted lane; padded or unknown values are invalid. 'thread' queries \
 Slack live and requires surface='slack'; 'templates' requires it too and \
-queries nothing; 'emojis' and 'messages' query the \
+queries nothing; 'file', 'emojis' and 'messages' query the \
 one that surface names, 'slack' or 'discord'; the other modes query Discord \
 live and require surface='discord'."""
 
@@ -80,10 +85,20 @@ live and require surface='discord'."""
 name = "channel_id"
 type = "string"
 description = """
-Bound Discord channel snowflake, or the Slack channel or DM id for \
+Required for mode='file' on both surfaces. Bound Discord channel snowflake, or the Slack channel or DM id for \
 mode='thread' and for mode='messages' with surface='slack'. On Discord it is \
 optional when this keeper has one bound channel and required when it has \
-multiple. On Slack it is always required."""
+multiple. On Slack it is always required for live message reads."""
+
+[[params]]
+name = "message_id"
+type = "string"
+description = "Required for mode='file'. Exact Slack message ts (including a reply's own ts) or Discord message id."
+
+[[params]]
+name = "file_id"
+type = "string"
+description = "Required for mode='file'. One Slack files[].id or Discord attachments[].id from that message. Never pass a URL or MASC attachment handle."
 
 [[params]]
 name = "user_id"
@@ -115,5 +130,5 @@ name = "thread_ts"
 type = "string"
 description = """
 Slack message ts of the thread root, such as 1700000000.000100; required for \
-mode='thread'. Take it from a message's thread_ts, or from its ts when the \
-message starts the thread."""
+mode='thread' and Slack mode='file'. Take it from a message's thread_ts, or \
+use its own ts if it has no thread_ts."""

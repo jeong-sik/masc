@@ -60,6 +60,14 @@ val slack_file_of_object : Slack_file_object.t -> Keeper_chat_operation_payload.
 (** Normalize a file object for metadata capture or download. A blank string, a
     negative size and an absent field are [None]. *)
 
+val read_file :
+  base_path:string -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  keeper_name:string -> token:string -> authorize:(unit -> bool) ->
+  created_by:string -> Slack_file_object.t ->
+  (Keeper_chat_store.attachment, failure) result
+(** Read one previously selected, authorized upload with the same budgets
+    as a new turn. The lookup pins a new file to the requesting Keeper. *)
+
 val load
   :  base_path:string
   -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t

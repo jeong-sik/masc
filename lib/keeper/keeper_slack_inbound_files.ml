@@ -252,6 +252,45 @@ let log_failure ~keeper_name ((file : Payload.slack_file), failure) =
     (reason failure ^ detail)
 ;;
 
+let download_files ~base_path ~clock ~token ~authorize ~created_by ~retention files =
+  (* One deadline for every file of the message, as Discord's loader
+     keeps, so a slow file cannot hold the turn once per file. It starts
+     with the first request: waiting for the app's token spends none. *)
+  let deadline =
+    lazy (Eio.Time.now clock +. Env_config_slack.download_deadline_sec ())
+  in
+  let within_deadline request =
+    let remaining = Lazy.force deadline -. Eio.Time.now clock in
+    if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
+  in
+  let describe ~token ~file_id =
+    within_deadline (fun ~timeout_sec ->
+      Slack_rest_client.files_info ~authorize:(authorize token) ~clock ~timeout_sec ~token ~file_id ()
+      |> Result.map_error (fun error -> Details_unavailable (request_error error)))
+  in
+  let download ~token ~url ~max_bytes =
+    within_deadline (fun ~timeout_sec ->
+      match Slack_rest_client.download_private_file ~authorize:(authorize token)
+              ~clock ~timeout_sec ~token ~url ~max_bytes () with
+      | Ok file when authorize token () -> Ok file
+      | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
+      | Error error -> Error (Download_failed (request_error error)))
+  in
+  resolve ~retention ~token ~describe ~download ~store:(Attachment_store.create ~base_path)
+    ~created_by files
+;;
+
+let read_file ~base_path ~clock ~keeper_name ~token ~authorize ~created_by file =
+  let result =
+    download_files ~base_path ~clock ~token:(fun () -> Ok token) ~authorize:(fun _ -> authorize)
+      ~created_by ~retention:(Ephemeral { keeper = keeper_name }) [slack_file_of_object file]
+  in
+  match result.files, result.failures with
+  | [file], [] -> Ok file
+  | _, (_, failure) :: _ -> Error failure
+  | ([] | _ :: _ :: _), [] -> Error (Not_stored "unexpected Slack upload count")
+;;
+
 let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) =
   match slack_files source with
   | [] -> { files = []; failures = [] }
@@ -262,34 +301,10 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
          Slack_apps.await_delivery_token ~clock ~keeper_name
          |> Result.map_error Slack_app.token_error_to_string
        in
-       (* One deadline for every file of the message, as Discord's loader
-          keeps, so a slow file cannot hold the turn once per file. It starts
-          with the first request: waiting for the app's token spends none. *)
-       let deadline =
-         lazy (Eio.Time.now clock +. Env_config_slack.download_deadline_sec ())
-       in
-       let within_deadline request =
-         let remaining = Lazy.force deadline -. Eio.Time.now clock in
-         if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
-       in
        let authorize token =
          Slack_sender_access.authorize_read ~keeper:keeper_name ~token source.continuation_channel
        in
-       let describe ~token ~file_id =
-         within_deadline (fun ~timeout_sec ->
-           Slack_rest_client.files_info ~authorize:(authorize token) ~clock ~timeout_sec ~token ~file_id ()
-           |> Result.map_error (fun error -> Details_unavailable (request_error error)))
-       in
-       let download ~token ~url ~max_bytes =
-         within_deadline (fun ~timeout_sec ->
-           match Slack_rest_client.download_private_file ~authorize:(authorize token)
-                   ~clock ~timeout_sec ~token ~url ~max_bytes () with
-           | Ok file when authorize token () -> Ok file
-           | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
-           | Error error -> Error (Download_failed (request_error error)))
-       in
-       resolve ~retention:Durable ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
-         files
+       download_files ~base_path ~clock ~token ~authorize ~retention:Durable ~created_by:user_id files
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _

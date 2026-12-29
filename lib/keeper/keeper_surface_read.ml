@@ -92,7 +92,8 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
     match m.attachments with
     | None | Some [] -> []
     | Some files ->
-      let describe file = `Assoc (Keeper_chat_attachment.visible_fields ~writer file) in
+      let include_handle = writer = Some Outside_text_writer.Principal in
+      let describe file = `Assoc (Keeper_chat_attachment.visible_fields ~include_handle file) in
       ["attachments", `List (List.map describe files)]
   in
   `Assoc

@@ -25,6 +25,23 @@ type loaded = {
 val warning : file * failure -> string
 (** A single line for the Keeper. No download URL or storage error detail. *)
 
+val reason : failure -> string
+
+type upload = private
+  { identity : Outside_text_writer.identity
+  ; metadata : Yojson.Safe.t
+  ; read : authorize:(unit -> bool) -> (Keeper_chat_store.attachment, failure) result
+  }
+
+val inspect :
+  base_path:string -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  keeper_name:string -> token:string -> is_bound:(unit -> bool) ->
+  channel_id:string -> message_id:string -> file_id:string ->
+  (upload, failure) result
+(** The selected visible attachment and its original message author.
+    Only [read] may transfer bytes. It rechecks the binding and caller
+    authorization around the transfer. The web address stays private. *)
+
 val load :
   base_path:string ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -37,6 +54,14 @@ val load :
     remaining budget. Failures carry an ID and public reason for the turn. *)
 
 module For_testing : sig
+  val inspect :
+    base_path:string -> keeper_name:string ->
+    is_bound:(unit -> bool) ->
+    fetch_original:(unit -> (Yojson.Safe.t, failure) result) ->
+    fetch_bytes:(max_bytes:int -> string -> (string, failure) result) ->
+    channel_id:string -> message_id:string -> file_id:string ->
+    (upload, failure) result
+
   val resolve :
     base_path:string ->
     max_bytes:int ->

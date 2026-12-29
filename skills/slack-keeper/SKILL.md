@@ -142,7 +142,7 @@ Slack 이 거절한 것은 `Slack API error: invalid_blocks` 로 시작하고 `[
 
 ## 그 밖의 Slack 일
 
-- 불려 온 스레드의 앞 대화는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "thread"`, `channel_id`, `thread_ts` 를 주어 읽는다. 메시지마다 붙은 파일의 이름·종류·크기와 반응도 나온다. 파일 내용은 나오지 않는다.
+- `keeper_surface_read`에 `surface = "slack"`과 `channel_id`를 준다. 채널과 DM의 루트 글은 `mode = "messages"`, 답글은 `mode = "thread"`와 `thread_ts`로 확인한다. Keeper가 Slack 주체(`principal`)로 확인한 사람이 해당 글에 올린 파일은 해당 메시지의 `ts`와 `files[].id`를 골라 `mode = "file"`로 읽는다. `references/files-and-sessions.md`에서 예시와 판독 상태를 확인한다.
 - 채널이나 DM 의 최근 글은 `keeper_surface_read` 에 `surface = "slack"`, `mode = "messages"`, `channel_id` 를 주어 Slack 에서 읽는다. 최신 글이 먼저 온다. 더 오래된 글은 `next_cursor` 를 그대로 넘겨 읽는다. 스레드 답글은 나오지 않는다. `thread_ts` 가 자기 `ts` 와 같은 글이 스레드를 연 글이고, 답글은 그 `ts` 로 `mode = "thread"` 를 불러 읽는다. 브라우저로 Slack 웹을 열지 않는다.
 - 앱이 들어가 있지 않은 채널은 Slack 이 `not_in_channel` 로 거절한다. 그 채널에서 앱을 초대해 달라고 요청한 사람에게 알린다.
 - 고맙다거나 알겠다는 말처럼 글이 필요 없는 메시지에는 `keeper_surface_react` 로 이모지만 달아도 된다. 묻거나 시킨 말에는 글로 답한다.

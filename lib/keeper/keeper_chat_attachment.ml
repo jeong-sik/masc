@@ -13,12 +13,10 @@ let of_meta ~name (meta : Attachment_store.meta) : Keeper_chat_types.attachment 
   ; width = meta.width
   ; height = meta.height }
 
-let visible_fields ~writer (att : Keeper_chat_types.attachment) =
+let visible_fields ~include_handle (att : Keeper_chat_types.attachment) =
   let handle =
-    match writer with
-    | Some Outside_text_writer.Principal when Result.is_ok (Attachment_store.parse_id att.id) ->
-      ["attachment_id", `String att.id]
-    | Some (Principal | Manager | Standing _) | None -> []
+    if include_handle && Result.is_ok (Attachment_store.parse_id att.id)
+    then ["attachment_id", `String att.id] else []
   in
   let name =
     match Connector_file_metadata.display_name att.name with

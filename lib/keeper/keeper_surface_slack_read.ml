@@ -136,6 +136,11 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
    each writer's standing to the turn's [principal], and [fields] of the page.
    [what] names the read in the log and in the error; [scope] adds what the
    log line needs beyond the channel. *)
+let message_writer ~base_dir ~token ~authorize message =
+  let kind_of, _, _ = slack_writer_lookup ~base_dir ~token ~authorize in
+  Keeper_slack_thread_read.message_writer ~kind_of message
+;;
+
 let slack_page_read ~base_dir ~(meta : keeper_meta) ~continuation_channel ~principal
     ~what ~scope ~requested_channel ~limit ~fetch ~fields =
   with_slack_read ~keeper:meta.name ~continuation_channel ~what @@ fun ~token ~authorize ->

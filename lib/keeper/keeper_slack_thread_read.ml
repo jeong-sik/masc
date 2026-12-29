@@ -50,6 +50,20 @@ let conversation_messages (page : Rest.conversations_replies_ok) =
     page.Rest.messages
 ;;
 
+type file_absence = Message_not_in_thread | File_not_on_message
+
+let file_on_message ~thread_ts ~message_ts ~file_id page =
+  let ts = Slack_ts.to_string message_ts in
+  match List.filter (fun (item : Rest.thread_message) -> item.message.ts = ts)
+          (conversation_messages page) with
+  | [ ({ message; files; _ } : Rest.thread_message) ]
+    when Option.value message.thread_ts ~default:ts = Slack_ts.to_string thread_ts ->
+    (match List.find_opt (fun (f : Slack_file_object.t) -> f.if_id = file_id) files with
+     | Some file -> Ok (message, file)
+     | None -> Error File_not_on_message)
+  | [] | [_] | _ :: _ :: _ -> Error Message_not_in_thread
+;;
+
 (* Slack is asked at most once for each user in [kinds]. *)
 let kind_of_user kinds ~kind_of user_id =
   match Hashtbl.find_opt kinds user_id with

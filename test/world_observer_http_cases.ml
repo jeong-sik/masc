@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 module Json = Yojson.Safe.Util
 
 let field name item = Json.(member name item |> to_string)
@@ -64,16 +63,18 @@ let run ~serve ~configure ~ask =
     answer, List.map sent requests
   in
   let memory n = row "memory" "updated" (Printf.sprintf "r%d" n) in
-  let board = row "board" "PUBLIC" "광장" in
+  let board = row "board" "public" "광장" in
   let compare first second = scene ~focus:(`Int 1) ~compare_to:second [ first; memory 8 ] in
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
   List.iter
     (fun body -> ignore (request 400 body []))
     [ "{}"; scene []; scene ~focus:(`Int 3) [ board ]; scene [ row "private" "sent" "letter" ]
+    ; scene [ row "board" "direct" "letter" ]; scene [ row "board" "unlisted" "letter" ]
+    ; scene [ row "goal" "free-form" "status" ]; scene [ row "task" "executing" "wrong kind" ]
     ; scene ~mode:"imagine" [ board ]; compare board 2; compare (memory 7) 1; compare (memory 7) 3
     ; scene ~question:(`String (String.make 2049 'q')) [ board ]
     ; scene [ row ~next:2 "turn" "waiting" "dawn"; memory 8 ]
-    ; scene [ row ~next:2 "task" "Done" "work" ]
+    ; scene [ row ~next:2 "task" "done" "work" ]
     ];
   Masc_test_deps.with_process_env "MASC_MAX_BODY_BYTES" (Some "128")
     (fun () -> ignore (request 413 (scene ~question:(`String (String.make 140 'q')) [ board ]) []));
@@ -83,7 +84,7 @@ let run ~serve ~configure ~ask =
   in
   let imagine =
     scene ~mode:"imagine" ~question:(`String "바뀐다면?") ~focus:(`Int 2)
-      [ row ~text:long "board" "PUBLIC" long; memory 8 ]
+      [ row ~text:long "board" "public" long; memory 8 ]
   in
   let answer, sent = request 200 imagine [ narrate "두 번째 장면" [ 2; 1 ]; supported ] in
   check string "the answering model" "openrouter.z-ai-glm-5.3-flash" (field "runtime_id" answer);
@@ -114,11 +115,11 @@ let run ~serve ~configure ~ask =
   (* A full question with the relevant path well past the first screen. The
      unchosen details take the scene beyond 64 KiB and never leave the host. *)
   let quiet = List.init 100 (fun i ->
-    row ~text:(String.make 700 'p') "goal" "Completed" (Printf.sprintf "goal-%d" i)) in
+    row ~text:(String.make 700 'p') "goal" "completed" (Printf.sprintf "goal-%d" i)) in
   let whole =
     scene ~question:(`String "바다 팀은 무슨 일을 해?") ~incomplete:[ "board" ]
-      (quiet @ [ row ~next:102 "turn" "tool" "tide"; row ~next:103 "task" "InProgress" "등불"
-               ; row "goal" "Executing" "야간 운항" ])
+      (quiet @ [ row ~next:102 "turn" "tool" "tide"; row ~next:103 "task" "in_progress" "등불"
+               ; row "goal" "executing" "야간 운항" ])
   in
   let answer, sent =
     request 200 whole [ select [ 101 ]; narrate "항구" [ 103; 101 ]; supported ]
@@ -133,13 +134,13 @@ let run ~serve ~configure ~ask =
      check (list int) "only selected records and their links reach narration" [ 101; 102; 103 ] (numbers "evidence" draft);
      check (list int) "the reviewer sees only actually cited records" [ 103; 101 ] (numbers "evidence" judge);
      check string "review sees what the model wrote" "항구" (field "draft" judge);
-     check string "state is independent of commentary" "Executing" (field "state" (List.hd (entries "evidence" judge)));
+     check string "state is independent of commentary" "executing" (field "state" (List.hd (entries "evidence" judge)));
      List.iter (fun input ->
        check (list string) "source gaps" [ "board" ] (Json.filter_string (entries "incomplete" input));
        let goals = List.filter (fun r -> field "kind" r = "goal") (entries "counts" input) in
        let count state = List.find (fun r -> field "state" r = state) goals |> Json.member "count" |> Json.to_int in
-       check int "completed in the whole read" 100 (count "Completed");
-       check int "executing in the whole read" 1 (count "Executing"))
+       check int "completed in the whole read" 100 (count "completed");
+       check int "executing in the whole read" 1 (count "executing"))
        sent
    | _ -> fail "expected selection, narration and review");
   ignore (request 409 whole [ select [] ]);

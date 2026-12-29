@@ -1,5 +1,6 @@
 import { apiMutate } from '../../../core/transport'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
+import type { TaskStatus } from '../../work/types'
 import { participants, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
 
 export type Mode = 'observe' | 'imagine'
@@ -76,35 +77,45 @@ export function description(row: RecordView) {
 }
 
 export function sameRecord(a: RecordView, b: RecordView) {
-  if (a.place !== b.place || a.key !== b.key) return false
+  if (a.place !== b.place || a.key !== b.key || a.next !== b.next) return false
   // A running turn's activity is a dated observation. Its task link can change
   // the question's subject, while opening or closing a tool does not.
-  if (a.place === 'turn') return a.next === b.next
-  return a.state === b.state && a.version === b.version
+  return a.place === 'turn' || (a.state === b.state && a.version === b.version)
 }
 
-// Districts are immutable. A token arriving in one turn need not sort the
-// entire Task log again. JSON escapes newlines in the raw field values.
-const indexes = new WeakMap<District, { stamp: string; byKey: Map<string, RecordView> }>()
+// The six reads are immutable and refresh independently. Compare changed
+// reads by identity and version, without re-sorting a room on every token.
+const indexes = new WeakMap<District, ReadonlyMap<string, RecordView>>()
 function index(district: District) {
-  const cached = indexes.get(district)
-  if (cached) return cached
-  const entries = district.records.map(row => JSON.stringify([row.key, row.state, row.version]))
-  const value = {
-    stamp: JSON.stringify([district.state, Boolean(district.partial)]) + '\n' + entries.sort().join('\n'),
-    byKey: new Map(district.records.map(row => [row.key, row])),
+  let rows = indexes.get(district)
+  if (!rows) {
+    rows = new Map(district.records.map(row => [row.key, row]))
+    indexes.set(district, rows)
   }
-  indexes.set(district, value)
-  return value
+  return rows
 }
 
-export function newsKey(scene: Scene) {
-  return PLACES_IN_ORDER.map(place => index(scene[place]).stamp).join('\n\n')
+export function sameScene(previous: Scene, scene: Scene) {
+  return PLACES_IN_ORDER.every(place => {
+    const before = previous[place]
+    const now = scene[place]
+    if (before === now) return true
+    if (before.state !== now.state || before.partial !== now.partial || before.records.length !== now.records.length) return false
+    const rows = index(now)
+    // Opening a tool warrants another edition, even though a question or
+    // dated report about this same turn can stay on screen.
+    return before.records.every(row => {
+      const current = rows.get(row.key)
+      return current && current.state === row.state && current.version === row.version && current.next === row.next
+    })
+  })
 }
 
 export function stillShared(scene: Scene, selected: readonly RecordView[]) {
+  // The selector returns positions only. A draft can quote every selected
+  // record, including those that did not make the final citation list.
   return selected.every(row => {
-    const visible = index(scene[row.place]).byKey.get(row.key)
+    const visible = index(scene[row.place]).get(row.key)
     return visible && sameRecord(visible, row)
   })
 }
@@ -151,6 +162,13 @@ function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | 
   return { text, model, reviewer, selectors, selected, sources }
 }
 
+// Task_status_tag on the server. Goal phases already use the same spelling
+// as Patchbay signals apart from case.
+const taskStatus: Record<TaskStatus, string> = {
+  Todo: 'todo', Claimed: 'claimed', InProgress: 'in_progress',
+  AwaitingVerification: 'awaiting_verification', Done: 'done', Cancelled: 'cancelled',
+}
+
 export function narrate(rows: readonly RecordView[], pick: Selection | null, gaps: readonly Place[], theme: string,
   mode: Mode, question: string | null, signal: AbortSignal) {
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
@@ -158,7 +176,8 @@ export function narrate(rows: readonly RecordView[], pick: Selection | null, gap
     mode, theme, question, focus: pick ? 1 : null, incomplete: gaps,
     ...(pick?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => ({
-      kind: row.place, state: row.state, title: row.title, text: excerpt(row),
+      kind: row.place, state: row.place === 'task' ? taskStatus[row.state] : row.state.toLowerCase(),
+      title: row.title, text: excerpt(row),
       actor: row.actor, at: row.at === null ? null : Math.trunc(row.at),
       ref: row.publicRef, next: row.next ? numbers.get(row.next) : undefined,
     })),

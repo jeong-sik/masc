@@ -156,9 +156,9 @@ it('lets a whole-world question reach a later Keeper and Goal, then sends every 
   const rows = request.evidence
   const tide = rows.find(row => row.title === 'tide')!
   const task = rows[tide.next! - 1]!
-  expect(task).toMatchObject({ kind: 'task', ref: 'task-2', state: 'InProgress' })
-  expect(rows[task.next! - 1]).toMatchObject({ kind: 'goal', ref: 'goal-1', state: 'Executing' })
-  expect(rows.find(row => row.ref === 'goal-2')?.state).toBe('Completed')
+  expect(task).toMatchObject({ kind: 'task', ref: 'task-2', state: 'in_progress' })
+  expect(rows[task.next! - 1]).toMatchObject({ kind: 'goal', ref: 'goal-1', state: 'executing' })
+  expect(rows.find(row => row.ref === 'goal-2')?.state).toBe('completed')
   expect(JSON.stringify(request)).not.toMatch(/private-|hidden-description|비공개 편지|목록 밖 편지/)
   expect(view.getByRole('link', { name: /Goal · 운항 재개/ }).getAttribute('href')).toBe('#/work/goals/goal-1')
   click(/· Task · 2건/)
@@ -352,6 +352,9 @@ it('anchors an in-progress question to its post and requires an explicit change 
   expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.submit(input.closest('form')!)
   expect(host.requests).toHaveLength(1)
+  click(/질문 대상 변경 · 배 시간 수정/)
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(false)
+  expect((input as HTMLTextAreaElement).value).toBe(words)
   board.posts.splice(original, 1)
   click('다시 읽기')
   await view.findByRole('button', { name: /· Board · 1건/ })
@@ -376,10 +379,13 @@ it('withholds unreviewed text and citations outside the selected evidence', asyn
   click('지금 해설')
   await view.findByText(/기록의 출처를 확인/)
   expect(view.queryByText('선택 밖')).toBeNull()
-  host.answer = async () => Response.json({ error: 'withheld', code: 'conflict' }, { status: 409 })
-  click('지금 해설')
-  await view.findByText(/기록과 대조해/)
-  expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
+  for (const code of ['conflict', 'workspace_mismatch']) {
+    const error = `refusal-분기-${code}`
+    host.answer = async () => Response.json({ error, code }, { status: 409 })
+    click('지금 해설')
+    await view.findByText(error)
+    expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
+  }
 })
 
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {

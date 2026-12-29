@@ -1,9 +1,9 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, evidence, incomplete, narrate, newsKey, sameRecord, stillShared, type Mode, type Selection, type Story } from './narration'
+import { description, evidence, incomplete, narrate, sameRecord, sameScene, stillShared, type Mode, type Selection, type Story } from './narration'
 import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
@@ -25,6 +25,15 @@ export interface Draft {
 function bind(pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
   if (!pick || !rows[0]) return null
   return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
+}
+
+// Offer the edited version of the same record first. If it disappeared,
+// offer the current lead by name. Neither can replace the draft on its own.
+function alternative(scene: Scene, requested: Selection | null, rows: readonly RecordView[], moved: boolean) {
+  if (!requested) return []
+  if (moved && rows.length > 0) return rows
+  if (requested.compareTo || (!moved && requested.key !== null)) return []
+  return evidence(scene, { place: requested.place, key: null })
 }
 
 function Scope({ gaps }: { gaps: readonly Place[] }) {
@@ -86,7 +95,7 @@ function Report({ edition, point }: Pointer & { edition: Edition }) {
     </ol>
     <details>
       <summary>AI 해설 및 근거 검토</summary>
-      ${story.selectors.length > 0 && html`<small>자료 선택 · ${story.selectors.join(', ')}</small>`}
+      ${story.selectors.length > 0 && html`<small>자료 선택 ${story.selectors.length}회 · ${Array.from(new Set(story.selectors)).join(', ')}</small>`}
       <small>해설 · ${story.model}</small>
       <small>근거 대조 · ${story.reviewer}</small>
       <small>모델의 판단에는 오류가 있을 수 있습니다. 위 링크에서 원본을 확인하세요.</small>
@@ -117,16 +126,16 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const [problem, setProblem] = useState<string | null>(null)
   const [visible, setVisible] = useState(!document.hidden)
   const { run, loading, drop } = useLatestRead()
-  const last = useRef<{ reported: string | null; at: number } | null>(null)
+  const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
   const rows = evidence(scene, pick)
-  const moved = target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i]))
-  const fresh = target && requested ? evidence(scene, requested) : []
+  const moved = target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
+  const fresh = target ? alternative(scene, requested, rows, moved) : []
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
   const gaps = incomplete(scene, pick?.place)
   const ready = !lost && !moved && rows.length > 0
-  const key = pick ? null : newsKey(scene)
   const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
   const canFollow = connected && ready && !settling && visible
+  const pending = automatic && canFollow && !loading && (!last?.reported || !sameScene(last.reported, scene))
   const blank = words.trim() === ''
 
   useEffect(() => {
@@ -142,21 +151,21 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     const started = Date.now()
     // A cancellation or bad citation spent a request, but did not describe
     // this scene. An explicit restart may ask for it again after the interval.
-    last.current = { reported: null, at: started }
+    setLast({ reported: null, at: started })
     setProblem(null)
     void run(async (signal, wanted) => {
       const result = await narrate(rows, pick, gaps, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
       if (result.ok) {
-        last.current = { reported: question === null ? key : null, at: started }
+        const catalog = pick ? null : scene
+        setLast({ reported: question === null ? catalog : null, at: started })
         setEdition({ story: result.value, count: rows.length, gaps, mode, started, question })
       } else {
         setAutomatic(false)
         if (result.error.status === 413) setProblem(rows.length === 1
           ? '이 기록과 질문이 전송 한도를 넘습니다. 질문을 줄이거나 더 짧은 기록을 골라 주세요.'
           : '자료가 너무 큽니다. 기록을 하나 고르거나 더 짧은 질문을 보내 주세요.')
-        else if (result.error.status === 409) setProblem('기록과 대조해 답을 뒷받침할 수 없었습니다. 다른 근거를 고르거나 질문을 바꿔 보세요.')
-        else if (result.error.kind === 'decode') setProblem(result.error.message)
+        else if (result.error.kind === 'conflict_cas' || result.error.kind === 'decode') setProblem(result.error.message)
         else setProblem('해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }
     })
@@ -165,16 +174,16 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   // At most one in flight and one pending edition. The timer reads the
   // latest scene even when many changes arrived during the previous call.
   const follow = useEffectEvent(() => {
-    if (canFollow && automatic && !document.hidden && last.current?.reported !== key) ask(null)
+    if (pending && !document.hidden) ask(null)
   })
   // Suspense can hide this view before unmounting it. Retire its timer as
   // soon as the drawing leaves the screen.
   useLayoutEffect(() => {
-    if (!automatic || !canFollow || loading || last.current?.reported === key) return
-    const delay = last.current ? Math.max(0, last.current.at + MINUTE - Date.now()) : 0
+    if (!pending) return
+    const delay = last ? Math.max(0, last.at + MINUTE - Date.now()) : 0
     const timer = window.setTimeout(follow, delay)
     return () => window.clearTimeout(timer)
-  }, [automatic, canFollow, loading, key])
+  }, [pending, last])
 
   function stop() {
     setAutomatic(false)
@@ -243,8 +252,8 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
         </button>
       </div>
     </form>
-    <small>${!pick && '기본 모델이 조회된 전체 목록에서 자료를 고릅니다. '}
+    <small>${!pick && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
       ${pick ? '선택한 기록과 연결 자료' : '선별한 기록'}의 제목과 발췌(각 720자 이내), 질문으로 해설과 근거 검토를 따로 요청합니다.
-      ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}여러 번의 모델 호출로 비용이 발생할 수 있습니다.</small>
+      ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

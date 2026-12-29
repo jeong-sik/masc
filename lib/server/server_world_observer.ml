@@ -8,7 +8,7 @@ module Failure = Exact_lane_failure
 open Result.Syntax
 
 let unavailable message = Refusal.make Refusal.Code.Service_unavailable message
-let insufficient = Refusal.make Refusal.Code.Conflict "이 장면의 기록만으로는 답을 뒷받침할 수 없습니다."
+let withheld message = Refusal.make Refusal.Code.Conflict message
 
 let proceed _ =
   Eio.Fiber.check ();
@@ -140,7 +140,7 @@ let observe ~base_path ~net ~clock ~slots scene =
     | None -> Ok ([], [])
     | Some catalog ->
       let* selectors, selected = choose catalog in
-      if List.is_empty selected then Error (Refused insufficient)
+      if List.is_empty selected then Error (Refused (withheld "질문에 맞는 기록을 찾지 못했습니다. 대상을 직접 골라 보세요."))
       else Ok (selectors, Evidence.with_links scene selected)
   in
   let* narrator, draft = ask (Evidence.narrate scene selected) in
@@ -149,7 +149,8 @@ let observe ~base_path ~net ~clock ~slots scene =
   let* reviewer, verdict = ask (Evidence.review scene draft) in
   match verdict with
   | Evidence.Supported -> Ok (Evidence.publish ~selectors ~narrator ~reviewer draft)
-  | Evidence.Unsupported | Evidence.Insufficient -> Error (Refused insufficient)
+  | Evidence.Unsupported -> Error (Refused (withheld "해설과 인용한 기록이 맞지 않아 답을 표시하지 않았습니다."))
+  | Evidence.Insufficient -> Error (Refused (withheld "인용한 기록만으로는 답을 뒷받침할 수 없습니다. 다른 근거를 골라 보세요."))
 ;;
 
 let answer ~base_path body =

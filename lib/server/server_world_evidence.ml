@@ -77,14 +77,41 @@ let integer n = `Int n
 let string s = `String s
 let numbers ns = `List (List.map integer ns)
 
+(* Wire discriminants, independent of titles and localized descriptions.
+   Goal phases share the Patchbay signal vocabulary. A directed post cannot
+   enter a provider call even if a client includes it by mistake. *)
+let read_state kind json =
+  let* value = Fields.required_string_field json "state" in
+  let valid =
+    match kind with
+    | Goal -> Option.is_some (Patchbay_signal.goal_phase_of_string value)
+    | Task -> Option.is_some (Masc_domain.Task_status_tag.of_string value)
+    | Board ->
+      let module Board = Masc_board_handlers.Board_core_classify in
+      (match Board.visibility_of_string value with
+       | Some (Board.Public | Board.Internal) -> true
+       | Some (Board.Direct | Board.Unlisted) | None -> false)
+    | Memory ->
+      (match value with
+       | "added" | "updated" | "retracted" | "edge_added" | "index_upserted" -> true
+       | _ -> Option.is_some (World_memory_types.edge_kind_of_string value))
+    | Turn ->
+      (match value with
+       | "running" | "preparing" | "waiting" | "streaming" | "tool" | "failed" -> true
+       | _ -> false)
+    | Candle -> (match value with "enabled" | "disabled" | "off" -> true | _ -> false)
+  in
+  if valid then Ok value else Error "unknown or ineligible world record state"
+;;
+
 let record json =
   let* _ =
     Fields.object_fields ~context:"world record"
       ~required:[ "kind"; "state"; "title"; "text" ]
       ~optional:[ "next"; "actor"; "ref"; "at" ] json
   in
-  let* kind = kind (Fields.member json "kind") in
-  let* state = nonblank json "state" in
+  let* kind = kind (Fields.member "kind" json) in
+  let* state = read_state kind json in
   let* title = Fields.required_string_field json "title" in
   let* text = nonblank json "text" in
   let* ref_id = Fields.optional_string_field json "ref" in

@@ -194,7 +194,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.equal(questions[3].focus, null)
   assert.equal(questions[3].evidence.find(row => row.ref === 'r47').actor, 'tide')
-  assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'Executing')
+  assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
   const report = world.locator('.wl-report')
   await report.locator('summary').click()

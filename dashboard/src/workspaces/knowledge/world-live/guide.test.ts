@@ -11,9 +11,9 @@ const reviewed = (text: string, sources = [1]) => Response.json({
   text, sources, selected: sources, runtime_id: 'one', selector_runtime_ids: ['picker'], reviewer_runtime_id: 'judge',
 })
 
-const runningTurn: RecordView = {
+const runningTurn = {
   place: 'turn', state: 'waiting', version: 'same', key: 'one-turn', title: 'han', line: '기다리는 중', at: 10, href: '#han',
-}
+} satisfies RecordView
 
 function page(seq: number, connected = true, preview = runningTurn.line,
   turn: RecordView | null = runningTurn, draft: Draft | null = null) {
@@ -103,6 +103,7 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   view.rerender(page(4, false))
   await advance()
   expect(sent).toHaveLength(2)
+  expect(view.getByText('관측')).toBeTruthy()
   view.rerender(page(4))
   await advance()
   expect(sent).toHaveLength(3)
@@ -116,13 +117,14 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   expect(sent).toHaveLength(4)
   expect(sent[3]).toContain('기록 4')
   fireEvent.click(view.getByRole('button', { name: '중단' }))
-  await act(async () => { release(answer()) })
+  await act(async () => { release(reviewed('취소한 답')) })
   view.rerender(page(5))
   await advance()
   expect(sent).toHaveLength(4)
   expect(view.getByText('관측')).toBeTruthy()
   view.rerender(page(5, true, runningTurn.line, { ...runningTurn, key: 'next-turn' }))
   expect(view.queryByText('관측')).toBeNull()
+  expect(view.queryByText('취소한 답')).toBeNull()
 })
 
 it('keeps the report when the cited turn opens a tool during the request', async () => {
@@ -131,7 +133,7 @@ it('keeps the report when the cited turn opens a tool during the request', async
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise(resolve => { release = resolve })))
   const view = render(page(1))
   fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
-  const usingTool = { ...runningTurn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
+  const usingTool: RecordView = { ...runningTurn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
   view.rerender(page(1, true, '도구 사용 중', usingTool))
   await act(async () => { release(reviewed('도구 이전 관측')) })
   expect(view.getByText('도구 이전 관측')).toBeTruthy()
@@ -145,9 +147,9 @@ it('keeps a question bound through tool activity and blocks it when its task lin
   const turn = { ...runningTurn, next: 'task:task-a' }
   const draft: Draft = { words: '어떤 일을 하고 있어?', target: { pick: { place: 'turn', key: turn.key }, records: [turn] } }
   const view = render(page(1, true, turn.line, turn, draft))
-  const send = () => view.getByRole<HTMLButtonElement>('button', { name: '물어보기' })
+  const send = () => view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement
   expect(send().disabled).toBe(false)
-  const usingTool = { ...turn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
+  const usingTool: RecordView = { ...turn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
   view.rerender(page(1, true, '도구 사용 중', usingTool, draft))
   expect(send().disabled).toBe(false)
   view.rerender(page(1, true, usingTool.line, { ...usingTool, next: 'task:task-b' }, draft))
@@ -196,6 +198,6 @@ it('refreshes after a non-leading withdrawal or state change and ignores orderin
   view.rerender(show([8, 10], 'Completed', 'done'))
   expect(view.queryByText('관측 2')).toBeNull()
   await advance()
-  expect(sent[2]?.evidence.find(row => row.title === 'second')?.state).toBe('Completed')
+  expect(sent[2]?.evidence.find(row => row.title === 'second')?.state).toBe('completed')
   expect(view.getByText('관측 3')).toBeTruthy()
 })

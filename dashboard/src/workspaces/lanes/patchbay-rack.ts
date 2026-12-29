@@ -245,10 +245,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [showAllFlows, setShowAllFlows] = useState(false)
   const [guideAt, setGuideAt] = useState<string | null>(null)
   const [traceAt, setTraceAt] = useState<string | null>(null)
+  const rackPanelRef = useRef<HTMLDivElement>(null)
+  const rackTitleRef = useRef<HTMLHeadingElement>(null)
   const tracePickerRef = useRef<HTMLSelectElement>(null)
   const focusTracePicker = useRef(false)
   const inspectorFocus = useRef<string | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
+  const cableSettingsRef = useRef<HTMLDivElement>(null)
+  const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -302,8 +306,38 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // scope even when the picker was invoked by an older render.
   const cablePickPolicy = useRef<(id: string) => void>(() => {})
   const onPickCable = useCallback((id: string) => cablePickPolicy.current(id), [])
-  const focus = useCableFocus([epoch, draftId, presetId, walkthroughId, rackView].join('|'), onPickCable)
+  const rackScene = [epoch, draftId, presetId, walkthroughId, rackView].join('|')
+  const focus = useCableFocus(rackScene, onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
+  const closeCableSettings = useCallback((returnFocus: boolean) => {
+    if (returnFocus && selectedCableId !== null) {
+      pendingCableFocus.current = { scene: rackScene, cableId: selectedCableId }
+    }
+    selectCable(null)
+  }, [rackScene, selectCable, selectedCableId])
+  const dismissCableSettings = useCallback(() => {
+    const settings = cableSettingsRef.current
+    const inspector = cableInspectorRef.current
+    const active = settings?.ownerDocument.activeElement ?? null
+    const fromOpener = active !== null && active.hasAttribute('data-pb-cable-settings-opener')
+      && rackPanelRef.current?.contains(active) === true
+    closeCableSettings(active !== null && (active === inspector || settings?.contains(active) === true || fromOpener))
+  }, [closeCableSettings])
+  useLayoutEffect(() => {
+    const pending = pendingCableFocus.current
+    if (selectedCableId !== null || pending === null) return undefined
+    pendingCableFocus.current = null
+    if (pending.scene !== rackScene) return undefined
+    // Remeasurement can remove the wire if deselecting hides an endpoint again.
+    const frame = window.requestAnimationFrame(() => {
+      const rack = rackPanelRef.current
+      if (rack === null || rack.ownerDocument.activeElement !== rack.ownerDocument.body) return
+      const wire = rack.querySelector<SVGElement>(`[data-pb-wire="${CSS.escape(pending.cableId)}"]`)
+      wire?.focus()
+      if (wire === null || rack.ownerDocument.activeElement !== wire) rackTitleRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [rackScene, selectedCableId])
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
   useEffect(() => {
@@ -368,6 +402,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     presetSheet,
     keeperCard: { id: keeperCard.cardId, open: keeperCard.openKey !== null, close: keeperCard.close },
     focus,
+    dismissCableSettings,
     desk,
     forms,
     walkFormOpen,
@@ -761,8 +796,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       else connection.begin(jack)
     },
     onPulse: previewJack,
-    onEnterIn: (jack) => { if (armedOutJack !== null) focus.setHoveredInJack(jack) },
-    onLeaveIn: (jack) => { if (focus.hoveredInJack === jack) focus.setHoveredInJack(null) },
+    onEnterIn: focus.enterInJack,
+    onLeaveIn: focus.leaveInJack,
     onClickIn: (jack) => { if (armedOutJack !== null) connection.connect(armedOutJack, jack) },
   }
   const keeperCards: KeeperCards = {
@@ -952,10 +987,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [tracing, traceChoices])
   const toggleRackCable = (id: string) => {
     menu.close()
-    focus.disarm()
-    inspectorFocus.current = onLivePatch && id !== selectedCableId ? id : null
+    dropCable()
+    inspectorFocus.current = null
     focus.toggleCable(id)
   }
+  const guideTarget = connection.target
   const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
   useLayoutEffect(() => {
     if (outsideTrace) {
@@ -1158,19 +1194,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return html`
         <${ArmedBar}
           from=${shortJackLabel(armedOutJack, groupNameById, utilById)}
-          to=${focus.hoveredInJack === null ? null : shortJackLabel(focus.hoveredInJack, groupNameById, utilById)}
+          to=${guideTarget === null ? null : shortJackLabel(guideTarget.jack, groupNameById, utilById)}
           onPreview=${() => previewJack(armedOutJack)}
           onDrop=${dropCable}
         />
       `
     }
-    const { inspectedCable } = highlight
     const selectedCable = selected
     if (selectedCable !== null) {
       const route = savedPassageRoute(wiring, selectedCable, epoch)
       return html`
         <${CableStrip}
           cable=${selectedCable}
+          settingsRef=${cableSettingsRef}
           locked=${rights.shapeLocked}
           walks=${draft?.walks ?? []}
           judges=${draft?.judges ?? []}
@@ -1195,11 +1231,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
           walkthroughTarget=${pointedTestId}
           onChange=${modules.changePickedCable}
           onPreview=${() => requestPreview({ kind: 'cable', cableId: selectedCable.id })}
-          onUnplug=${modules.unplugPickedCable}
-          onClose=${() => selectCable(null)}
+          onUnplug=${() => {
+            rackTitleRef.current?.focus()
+            modules.unplugPickedCable()
+          }}
+          onClose=${() => closeCableSettings(true)}
         />
       `
     }
+    return flowBar()
+  }
+
+  const flowBar = () => {
+    const { inspectedCable } = highlight
     return html`
       <${FlowBar}
         chips=${flowChips}
@@ -1324,41 +1368,45 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       <div className="pb-deck">
         <div className="pb-deck-layout" data-inspector=${inspecting ? 'true' : undefined}>
-          <div className="pb-deck-rack">
-            ${onLivePatch && html`
-              <header className="pb-deck-head">
-                <div className="pb-deck-legend">
-                  <h2>배선 랙</h2>
-                  <span>패치 케이블</span>
-                  ${approvalPath && transport.approvalRoute && html`<span>서버 공용 승인</span>`}
-                </div>
-                <div className="pb-deck-actions">
-                  ${offersGuide && html`
-                    <button type="button" className="pb-btn" aria-expanded=${guiding}
-                      onClick=${guiding ? closeGuide : openGuide}>한 가닥 잇기</button>
-                  `}
-                  ${offersTrace && html`
-                    <button type="button" className="pb-btn" aria-expanded=${tracing}
-                      onClick=${() => {
-                        if (tracing) {
-                          setTraceAt(null)
-                          selectCable(null)
-                        } else if (!forms.keepBeforeMove({ keepsRule: true })) {
-                          closeGuide()
-                          focusTracePicker.current = true
-                          setTraceAt(deckScene)
-                        }
-                      }}>신호 추적</button>
-                  `}
-                  ${inspecting && html`<button type="button" className="pb-btn pb-btn--quiet"
-                    onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>`}
-                </div>
-              </header>
-            `}
+          <div className="pb-deck-rack" ref=${rackPanelRef}>
+            <header className="pb-deck-head">
+              <div className="pb-deck-legend">
+                <h2 ref=${rackTitleRef} tabIndex=${-1}>배선 랙</h2>
+                <span>패치 케이블</span>
+                ${onLivePatch && approvalPath && transport.approvalRoute && html`<span>서버 공용 승인</span>`}
+              </div>
+              <div className="pb-deck-actions">
+                ${offersGuide && html`
+                  <button type="button" className="pb-btn" aria-expanded=${guiding}
+                    onClick=${guiding ? closeGuide : openGuide}>한 가닥 잇기</button>
+                `}
+                ${offersTrace && html`
+                  <button type="button" className="pb-btn" aria-expanded=${tracing}
+                    onClick=${() => {
+                      if (tracing) {
+                        setTraceAt(null)
+                        selectCable(null)
+                      } else if (!forms.keepBeforeMove({ keepsRule: true })) {
+                        closeGuide()
+                        focusTracePicker.current = true
+                        setTraceAt(deckScene)
+                      }
+                    }}>신호 추적</button>
+                `}
+                ${preview.clearResult !== null && html`<button type="button" className="pb-btn pb-btn--quiet"
+                  onClick=${() => {
+                    rackTitleRef.current?.focus({ preventScroll: true })
+                    preview.clearResult?.()
+                  }}>미리보기 표시 지우기</button>`}
+              </div>
+            </header>
             ${guiding && html`
               <${WiringGuide}
                 source=${armedOutJack === null ? null : shortJackLabel(armedOutJack, groupNameById, utilById)}
-                receiver=${focus.hoveredInJack === null ? null : shortJackLabel(focus.hoveredInJack, groupNameById, utilById)}
+                receiver=${guideTarget === null ? null : {
+                  label: shortJackLabel(guideTarget.jack, groupNameById, utilById),
+                  compatibility: guideTarget.compatibility,
+                }}
                 cable=${selected}
                 onFocusJack=${focusGuideJack}
                 onInspect=${() => cableInspectorRef.current?.focus()}
@@ -1373,7 +1421,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onPick=${showCableInspector}
               />
             `}
-            ${!inspecting && (!guiding || armedOutJack === null) && secondBar()}
+            ${inspecting ? flowBar() : (!guiding || armedOutJack === null) && secondBar()}
             ${rackView === 'stage' && html`
               <${PatchbayStageView}
                 patch=${draft}
@@ -1384,6 +1432,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 hoveredCableId=${focus.hoveredCableId}
                 onHoverCable=${focus.setHoveredCableId}
                 activity=${activity}
+                previewStops=${preview.stoppedCables}
                 workByCable=${workByCable}
                 onOpenTriggerWizard=${canMutateWebhooks
                   ? () => webhooks.openDrawer(webhooks.drawer.target ?? undefined, 'wizard')
@@ -1478,6 +1527,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 unsavedCableIds=${wiring.unsavedIds}
                 ghostWire=${connection.ghostWire}
                 activity=${activity}
+                previewStops=${preview.stoppedCables}
                 workByCable=${workByCable}
                 layoutSignature=${shelfLayoutSignature({
                   mode: shown.mode,
@@ -1496,6 +1546,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             </div>
             `}
+            ${inspecting && html`
+              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
+                data-pb-cable-settings-opener="true"
+                onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>
+            `}
+          </div>
+          ${inspecting && html`
+            <aside className="pb-deck-inspector" ref=${cableInspectorRef} tabIndex=${-1} aria-label="선택한 연결">
+              ${secondBar()}
+            </aside>
+          `}
+          <div className="pb-deck-support">
             ${stored && approvalPath && transport.approvalRoute && html`
               <${PatchbayApprovalRoute}
                 key=${JSON.stringify([epoch, stored.id, isAdmin])}
@@ -1576,11 +1638,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `}
 
           </div>
-          ${inspecting && html`
-            <aside className="pb-deck-inspector" ref=${cableInspectorRef} tabIndex=${-1} aria-label="선택한 연결">
-              ${secondBar()}
-            </aside>
-          `}
         </div>
       </div>
 

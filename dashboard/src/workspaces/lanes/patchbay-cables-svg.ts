@@ -30,7 +30,8 @@ import {
 } from '../../patchbay/patchbay-model'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'
-import { PatchbayWirePacket } from './patchbay-wire-packet'
+import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel } from './patchbay-wire-packet'
+import type { PreviewGateStop } from './patchbay-signal-flow'
 import { clamp } from '../../components/common/pan-zoom'
 
 export type JackShelf = 'top' | 'bot'
@@ -66,6 +67,7 @@ export interface PatchbayCablesSvgProps {
   readonly unsavedCableIds: ReadonlySet<string>
   readonly ghostWire: GhostWireState | null
   readonly activity: CableActivity
+  readonly previewStops: ReadonlyMap<string, PreviewGateStop>
   /** What each cable at work says, by cable id. */
   readonly workByCable: ReadonlyMap<string, string>
   readonly layoutSignature: string
@@ -389,7 +391,8 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       aria-label="연결 케이블"
     >
       ${drawn.map((item) => {
-        const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.pulses !== undefined
+        const previewStop = props.previewStops.get(item.cable.id)
+        const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.pulses !== undefined || previewStop !== undefined
         const dimmed = hasFocus && !highlighted
         const { flowState } = item
         const isClosedGate = flowState === 'blocked'
@@ -426,9 +429,10 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
         const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
         const work = props.workByCable.get(item.cable.id) ?? null
+        const previewReason = previewStop === undefined ? null : previewStopLabel[previewStop]
         // The human label already includes the destination operation.
-        const summary = [wake, stateLabel, work].filter((s) => s !== null).join(', ')
-        const titleParts = [humanLabel, wake, stateLabel, silentReason, work, activityText]
+        const summary = [wake, stateLabel, previewReason, work].filter((s) => s !== null).join(', ')
+        const titleParts = [humanLabel, wake, stateLabel, previewReason, silentReason, work, activityText]
           .filter((s): s is string => s !== null && s.length > 0)
 
         return html`
@@ -441,6 +445,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             data-flow-state=${flowState}
             data-unsaved=${item.isUnsaved ? 'true' : 'false'}
             data-pulsing=${isPulsing ? 'true' : 'false'}
+            data-preview-stop=${previewStop}
             data-at-work=${work === null ? 'false' : 'true'}
             data-activity=${item.pulses?.[0]?.kind}
             data-hop=${item.pulses?.[0]?.hopIndex}
@@ -463,7 +468,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
               />
             `)}
 
-            ${isClosedGate
+            ${previewStop !== undefined
+              ? html`<${PatchbayPreviewStop} path=${item.pathD} stop=${previewStop} shelf=${{ mid: item.mid, width: layout.width }} />`
+              : isClosedGate
               ? html`
                   <g
                     className="pb-stop-mark"
@@ -493,7 +500,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
               <circle className="pb-wire-work-end" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="8.5" />
             `}
 
-            ${(item.isSelected || item.isHovered) && html`
+            ${previewStop === undefined && (item.isSelected || item.isHovered) && html`
               <g className="pb-cable-label" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>
                 <rect x=${fmt(-tagW / 2)} y="-10" width=${fmt(tagW)} height="20" rx="4" />
                 <text textAnchor="middle" dominantBaseline="central">${tagText}</text>
@@ -502,6 +509,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
 
             <path
               className="pb-cable-hit"
+              data-pb-wire=${item.cable.id}
               d=${item.pathD}
               role="button"
               tabIndex=${0}

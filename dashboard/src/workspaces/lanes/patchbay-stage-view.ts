@@ -22,7 +22,8 @@ import { isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
 import { portLabelOn, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
-import { PatchbayWirePacket } from './patchbay-wire-packet'
+import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel } from './patchbay-wire-packet'
+import type { PreviewGateStop } from './patchbay-signal-flow'
 import {
   isDynamicWebhookPackage,
   POKE_ARMED_LABEL,
@@ -77,6 +78,7 @@ export interface PatchbayStageViewProps {
   readonly groupNameById: ReadonlyMap<string, string>
   readonly selectedCableId: string | null
   readonly hoveredCableId?: string | null
+  readonly previewStops?: ReadonlyMap<string, PreviewGateStop>
   readonly onSelectCable: (cableId: string) => void
   readonly onHoverCable?: (cableId: string | null) => void
   readonly activity?: CableActivity
@@ -155,6 +157,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const drawn = reading.kind === 'drawn' ? reading : null
   // During a draft read the diagram can still show the previous endpoints.
   const activity = drawn?.behind ? undefined : props.activity
+  const previewStops = drawn?.behind ? undefined : props.previewStops
   const workByCable = drawn?.behind ? undefined : props.workByCable
   // The patch drawn is the document the server answered for, an edited one included, so its loop is that
   // document's.
@@ -810,8 +813,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 const selected = props.selectedCableId === wire.cableId
                 const hovered = props.hoveredCableId === wire.cableId
                 const pulses = activity?.byCable.get(wire.cableId)
+                const previewStop = previewStops?.get(wire.cableId)
                 const isPulsing = pulses !== undefined
-                const dimmed = hasWireFocus && !selected && !hovered && !isPulsing
+                const dimmed = hasWireFocus && !selected && !hovered && !isPulsing && previewStop === undefined
                 const isAddonWire = wire.fromKind === 'ADDON' || wire.toKind === 'ADDON'
                 const tone = selected || hovered
                   ? 'selected'
@@ -822,18 +826,21 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       : 'default'
                 const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${shortJackLabel(wire.toJack, props.groupNameById, utilById)}`
                 const work = workByCable?.get(wire.cableId)
-                const said = work === undefined ? label : `${label} · ${work}`
+                const said = [label, previewStop === undefined ? undefined : previewStopLabel[previewStop], work]
+                  .filter(part => part !== undefined).join(' · ')
                 return html`
                   <g
                     key=${wire.cableId}
                     className="pb-stage-wire"
                     data-testid=${`pb-stage-wire-${wire.cableId}`}
+                    data-pb-wire=${drawn?.behind ? undefined : wire.cableId}
                     data-geometry=${wire.geometry}
                     data-tone=${tone}
                     data-activity=${pulses?.[0]?.kind}
                     data-selected=${selected ? 'true' : 'false'}
                     data-hovered=${hovered ? 'true' : 'false'}
                     data-pulsing=${isPulsing ? 'true' : 'false'}
+                    data-preview-stop=${previewStop}
                     data-at-work=${work === undefined ? 'false' : 'true'}
                     data-dimmed=${dimmed ? 'true' : 'false'}
                     role="button"
@@ -864,6 +871,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                         path=${d}
                       />
                     `)}
+                    ${previewStop !== undefined && html`<${PatchbayPreviewStop} path=${d} stop=${previewStop} />`}
                     <circle className="pb-stage-plug-ring" cx=${from.x} cy=${from.y} r="5.2" />
                     <circle className="pb-stage-plug-dot" cx=${from.x} cy=${from.y} r="3" />
                     <circle className="pb-stage-plug-ring" cx=${to.x} cy=${to.y} r="5.2" />

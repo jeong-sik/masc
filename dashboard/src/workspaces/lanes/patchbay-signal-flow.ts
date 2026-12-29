@@ -25,6 +25,8 @@ import {
 export const PULSE_HOP_STAGGER_MS = 220
 export const PULSE_HOP_DURATION_MS = 640
 
+export type PreviewGateStop = Exclude<PatchbayGateState, 'open'>
+
 export interface SignalHop {
   readonly cableId: string
   readonly route: string
@@ -34,6 +36,8 @@ export interface SignalHop {
   readonly kind: PatchbaySignalKind
   readonly targetModule: string | null
   readonly gateState: PatchbayGateState
+  /** Where the simulation ends on this cable. An example may assume an unknown condition. */
+  readonly stop: PreviewGateStop | null
 }
 
 export interface SignalWave {
@@ -42,7 +46,7 @@ export interface SignalWave {
   readonly hops: readonly SignalHop[]
   readonly reachedJacks: readonly string[]
   readonly reachedModules: readonly string[]
-  readonly stoppedUtilities: ReadonlyMap<string, PatchbayGateState>
+  readonly stoppedUtilities: ReadonlyMap<string, PreviewGateStop>
   readonly cycleEdgesDetected: readonly string[]
   readonly totalDurationMs: number
 }
@@ -69,8 +73,8 @@ export function previewGateState(raw: string | null, context?: GateEvalContext):
   return raw?.trim() && context ? evaluateGateState(raw, { ...context, approvalClear: 'dynamic' }) : 'open'
 }
 
-function gateStopsWave(state: PatchbayGateState, assumeUnknown: boolean | undefined): boolean {
-  return state === 'closed' || (state === 'dynamic' && !assumeUnknown)
+function previewGateStop(state: PatchbayGateState, assumeUnknown: boolean | undefined): PreviewGateStop | null {
+  return state === 'closed' || (state === 'dynamic' && !assumeUnknown) ? state : null
 }
 
 function downstreamCablesFromTarget(
@@ -78,7 +82,7 @@ function downstreamCablesFromTarget(
   cables: readonly PatchbayCable[],
   utilById: ReadonlyMap<string, PatchbayUtility>,
   options: TraceSignalOptions,
-  stoppedUtilities: Map<string, PatchbayGateState>,
+  stoppedUtilities: Map<string, PreviewGateStop>,
 ): readonly PatchbayCable[] {
   const parsed = parseInJack(toJack)
   if (parsed === null) return []
@@ -92,9 +96,9 @@ function downstreamCablesFromTarget(
     })
 
     if (util.kind === 'GATE') {
-      const state = previewGateState(util.gate, options.gateContext)
-      if (gateStopsWave(state, options.assumeUnknown)) {
-        stoppedUtilities.set(util.id, state)
+      const stop = previewGateStop(previewGateState(util.gate, options.gateContext), options.assumeUnknown)
+      if (stop !== null) {
+        stoppedUtilities.set(util.id, stop)
         return []
       }
       return leavingBy('utility_fire')
@@ -142,7 +146,7 @@ function runWave(
   const cycleEdges = new Set<string>()
   const reachedJacks = new Set<string>([originJack])
   const reachedModules = new Set<string>()
-  const stoppedUtilities = new Map<string, PatchbayGateState>()
+  const stoppedUtilities = new Map<string, PreviewGateStop>()
   const originParsed = parseOutJack(originJack)
   if (originParsed !== null) {
     reachedModules.add(moduleAddrKey(originParsed.owner))
@@ -166,6 +170,7 @@ function runWave(
     const parsedTo = parseInJack(cable.toJack)
     const targetModule = parsedTo !== null ? moduleAddrKey(parsedTo.target) : null
     const gateState = previewGateState(cable.gate, options.gateContext)
+    const stop = previewGateStop(gateState, options.assumeUnknown)
 
     const delayMs = hopIndex * staggerMs
     const kind = classifyCableSignal(cable, utilities)
@@ -178,13 +183,14 @@ function runWave(
       kind,
       targetModule,
       gateState,
+      stop,
     })
 
     const endMs = delayMs + durationMs
     if (endMs > maxEndMs) maxEndMs = endMs
     reachedJacks.add(cable.fromJack)
 
-    if (gateStopsWave(gateState, options.assumeUnknown)) continue
+    if (stop !== null) continue
 
     reachedJacks.add(cable.toJack)
     if (targetModule !== null) reachedModules.add(targetModule)

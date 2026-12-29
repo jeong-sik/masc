@@ -43,6 +43,14 @@ describe('plugging cables on the rack', () => {
     await click(jackEl(OUT_JACK)!)
     await click(jackEl(IN_JACK)!)
     const guide = rack.getByRole('region', { name: '한 가닥 잇기' })
+    const wire = chassisEl().querySelector<SVGElement>('[data-pb-wire]')!
+    const opener = within(guide).getByRole('button', { name: '조건과 미리보기 열기' })
+    await act(async () => {
+      opener.focus()
+      fireEvent.keyDown(opener, { key: 'Escape' })
+    })
+    await waitFor(() => expect(document.activeElement).toBe(wire))
+    await act(async () => { fireEvent.keyDown(wire, { key: 'Enter' }) })
     await click(within(guide).getByRole('button', { name: '조건과 미리보기 열기' }))
     const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
     expect(document.activeElement).toBe(inspector)
@@ -61,6 +69,39 @@ describe('plugging cables on the rack', () => {
     await configure('always_open')
     await click(preview)
     expect(settings.getByRole('status').dataset.result).toBe('open')
+
+    await click(jackEl(OUT_JACK)!)
+    const repeatedReceiver = jackEl(IN_JACK)!
+    await act(async () => { repeatedReceiver.focus() })
+    expect(repeatedReceiver.dataset.compat).toBe('no')
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+    await act(async () => { repeatedReceiver.blur() })
+    await click(repeatedReceiver)
+    await act(async () => { fireEvent.pointerLeave(repeatedReceiver, { pointerType: 'touch' }) })
+    expect(document.activeElement).toBe(repeatedReceiver)
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+
+    const alternateReceiver = jackEl('group:reviewers.in.dispatch_one')!
+    await act(async () => {
+      fireEvent.pointerMove(alternateReceiver, pointerAt(160, 280))
+      fireEvent.pointerEnter(alternateReceiver, { pointerType: 'mouse' })
+    })
+    expect(within(guide).getByRole('status').dataset.compat).toBe('yes')
+    await act(async () => {
+      fireEvent.pointerLeave(alternateReceiver, { pointerType: 'mouse' })
+      fireEvent.pointerMove(chassisEl(), pointerAt(170, 250))
+    })
+    expect(document.activeElement).toBe(repeatedReceiver)
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+    expect(rack.getByTestId('patchbay-ghost-wire').classList.contains('pb-ghost--bad')).toBe(false)
+    await act(async () => { fireEvent.pointerEnter(alternateReceiver, { pointerType: 'mouse' }) })
+    expect(within(guide).getByRole('status').dataset.compat).toBe('yes')
+    await click(repeatedReceiver)
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+    expect(rack.getByTestId('patchbay-ghost-wire').classList.contains('pb-ghost--bad')).toBe(false)
+    expect(cableCount()).toBe(1)
+    expect(chassisEl().dataset.patching).toBe('true')
+    await click(within(guide).getByRole('button', { name: '케이블 내려놓기' }))
     expect(transport.savePatch).not.toHaveBeenCalled()
     await click(saveButton())
     const [, toml, createOnly] = vi.mocked(transport.savePatch).mock.calls[0]!
@@ -70,6 +111,52 @@ describe('plugging cables on the rack', () => {
     })
   })
 
+  it('holds a downstream preview stop on the wire and keeps selection in the rack', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
+    await mountRack({
+      ...snapshot,
+      patches: [{ ...patch, cables: patch.cables.map(cable =>
+        cable.id === 'gate-to-review' ? { ...cable, gate: 'approval_clear' } : cable) }],
+    })
+    await startEditing(container)
+    const rack = within(container)
+    const stopped = rack.getByTestId('patchbay-cable-gate-to-review')
+    const upstream = rack.getByTestId('patchbay-cable-submit-to-gate')
+    const receivingJack = () => jackEl('group:reviewers.in.dispatch_one')!
+    const previewFromSource = () => act(async () => {
+      fireEvent.click(jackEl('group:builders.out.task_submitted')!, { shiftKey: true })
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await previewFromSource()
+      expect(upstream.getAttribute('data-preview-stop')).toBeNull()
+      expect(stopped.dataset.previewStop).toBe('dynamic')
+      expect(within(stopped).getByTestId('pb-shelf-preview-gate-to-review').dataset.previewStop).toBe('dynamic')
+      expect(receivingJack().dataset.flashing).toBe('false')
+      await act(async () => { await vi.runOnlyPendingTimersAsync() })
+      expect(stopped.dataset.pulsing).toBe('false')
+      expect(stopped.dataset.previewStop).toBe('dynamic')
+
+      const hit = within(stopped).getByRole('button')
+      hit.focus()
+      await act(async () => { fireEvent.keyDown(hit, { key: 'Enter' }) })
+      expect(hit.getAttribute('aria-pressed')).toBe('true')
+      expect(document.activeElement).toBe(hit)
+
+      await act(async () => { fireEvent.click(rack.getByRole('button', { name: '선택한 연결 보기' })) })
+      const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
+      expect(document.activeElement).toBe(inspector)
+      await act(async () => {
+        fireEvent.change(within(inspector).getByTestId('pb-cable-gate-kind'), { target: { value: 'always_open' } })
+      })
+      expect(stopped.getAttribute('data-preview-stop')).toBeNull()
+      await previewFromSource()
+      expect(receivingJack().dataset.flashing).toBe('true')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('marks where the live rack preview stops for an approval-dependent Gate', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!
@@ -233,6 +320,23 @@ describe('plugging cables on the rack', () => {
     expect(patchSelect().value).toBe('patch-1')
     expect(q('pb-view-shelf')?.getAttribute('aria-pressed')).toBe('true')
     expect(cableCount()).toBe(1)
+  })
+
+  it('returns focus from inline preset settings to the selected wire on Escape', async () => {
+    await mountRack(makeFixtureSnapshot())
+    await previewPreset()
+    const wire = chassisEl().querySelector<SVGElement>('[data-pb-wire]')!
+    await act(async () => { fireEvent.click(wire) })
+    const rack = within(container)
+    const settings = rack.getByRole('region', { name: '선택한 연결 설정' })
+    const close = within(settings).getByRole('button', { name: '설정 닫기' })
+    await act(async () => {
+      close.focus()
+      fireEvent.keyDown(close, { key: 'Escape' })
+    })
+    expect(rack.queryByRole('region', { name: '선택한 연결 설정' })).toBeNull()
+    expect(q('pb-preset-exit')).not.toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(wire))
   })
 
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {

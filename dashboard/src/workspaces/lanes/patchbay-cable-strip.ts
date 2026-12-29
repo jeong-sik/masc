@@ -1,6 +1,6 @@
 /** The second bar of the rack while a cable is picked: when it delivers, what it lets through, and its record. */
 
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatDateTimeKo } from '../../lib/format-time'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
@@ -53,6 +53,7 @@ export interface PassageRecord extends SavedPassageRoute {
 
 export interface CableStripProps {
   readonly cable: PatchbayCable
+  readonly settingsRef?: Ref<HTMLDivElement>
   /** The patch's shape cannot change. */
   readonly locked: boolean
   readonly walks: readonly PatchbayWalk[]
@@ -217,7 +218,7 @@ export function CableStrip(props: CableStripProps) {
   const activityMeta = formatCableRecordKo(cable, props.nowSec)
   const targetAttr = (testId: string) => (walkthroughTarget === testId ? 'true' : undefined)
   return html`
-    <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip"
+    <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip" ref=${props.settingsRef}
       role="region" aria-label="선택한 연결 설정">
       <span className="pb-route-text pb-route-text--whole" title=${`${cable.fromJack} → ${cable.toJack}`}>
         ${describeCableFlow(cable, groupNameById, utilById)}

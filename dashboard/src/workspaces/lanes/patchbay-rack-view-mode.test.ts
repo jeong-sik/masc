@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err } from '../../lib/result'
 import { shellToasts } from '../../shell/shell-state'
@@ -217,6 +217,19 @@ describe('보기 and 편집', () => {
     await choosePatch('wkbl-handoff')
     expect(mode()).toBe('view')
     expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).toBeNull()
+
+    // Picking the wire temporarily reveals the hidden Keeper. Closing its settings
+    // returns to the rack title because neither the Keeper nor its wire stays visible.
+    await press('pb-flow-chip-2')
+    expect(onRack('patchbay-cable-c2')).not.toBeNull()
+    const rack = within(container)
+    const close = rack.getByRole('button', { name: '설정 닫기' })
+    await act(async () => {
+      close.focus()
+      fireEvent.click(close)
+    })
+    expect(onRack('patchbay-cable-c2')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(rack.getByRole('heading', { name: '배선 랙' })))
 
     await press('pb-modules-menu-btn')
     await press('pb-modules-show-all')

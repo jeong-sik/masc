@@ -30,6 +30,7 @@ class Installation(unittest.TestCase):
         self.record = self.root / "worker.json"
         self.key = self.root / "id_ed25519"
         self.pin = self.root / "known_hosts"
+        self.files = self.host["WorkerFiles"](self.record, self.key, self.pin)
         self.row = dict(name=self.name, sshLocalPort=self.port, sshAddress="127.0.0.1", config=self.config,
                         status="Stopped", vmType="vz", arch="aarch64")
         self.saved = dict(name=self.name, base=str(self.base), port=self.port, installed=True)
@@ -53,14 +54,37 @@ class Installation(unittest.TestCase):
         self.prepare = self.host["prepare"]
         self.enterContext(patch.dict(self.prepare.__globals__, capture=capture, check_guest=self.guest))
 
+    def test_worker_files_stay_bound_to_their_base_and_supplied_locations(self):
+        layout = self.host["worker_files"]
+        locate = self.host["worker_directory"]
+        paths = [Path("state") / "worker data" / leaf for leaf in ("worker.meta", "identity", "pin")]
+        peer = self.base / "peer"
+        (self.base / "state").mkdir()
+        (peer / "state").mkdir(parents=True)
+        files = layout(self.base, paths)
+        other = layout(peer, paths)
+        self.assertEqual(locate(self.base, files, create=True), files.root)
+        for src, target in zip(self.files, files, strict=True):
+            src.rename(target)
+        self.assertIsNone(locate(peer, other, create=False, optional=True))
+        self.assertFalse(other.root.exists())
+        self.assertEqual(self.prepare(self.base, files, "", self.port, True)["name"], self.name)
+        self.assertEqual(len([c for c in self.calls if "start" in c]), 1)
+        other.root.symlink_to(files.root)
+        with self.assertRaises(ValueError):
+            locate(peer, other, create=False)
+        for bad in (Path("../worker"), self.record, Path("foreign/group/worker"), paths[1]):
+            with self.assertRaises(ValueError):
+                layout(self.base, [bad, *paths[1:]])
+
     def test_resume_starts_only_the_recorded_worker_and_checks_the_pin(self):
-        result = self.prepare(self.base, self.root, "", self.port, True)
+        result = self.prepare(self.base, self.files, "", self.port, True)
         self.assertEqual(result, {"port": self.port, "name": self.name})
         self.assertIn(("limactl", "start", "--tty=false", self.name), self.calls)
         self.guest.assert_not_called()
         self.row["status"] = "Running"
-        self.prepare(self.base, self.root, "", self.port, False)
-        self.guest.assert_called_once_with(self.root, self.port)
+        self.prepare(self.base, self.files, "", self.port, False)
+        self.guest.assert_called_once_with(self.files, self.port)
         self.assertEqual(sum("start" in argv for argv in self.calls), 1)
 
     def test_dashboard_observes_without_creating_keys_booting_or_leasing(self):
@@ -68,6 +92,9 @@ class Installation(unittest.TestCase):
         self.row.update(cpus=2, memory=3 << 30, disk=16 << 30)
         home = self.base / ".masc"
         home.mkdir()
+        files = self.host["worker_files"](self.base, [
+            Path(".masc/ssh/firecracker") / path.name for path in self.files
+        ])
         native_capture = inspect.__globals__["capture"]
 
         def capture(*argv, **options):
@@ -77,22 +104,22 @@ class Installation(unittest.TestCase):
 
         with patch.dict(inspect.__globals__, supports_nested=lambda: True, capture=capture), \
                 patch("shutil.which", return_value="/fake/limactl"):
-            self.assertEqual(inspect(self.base, "", 0)["state"], "empty")
+            self.assertEqual(inspect(self.base, files, "", 0)["state"], "empty")
             self.assertEqual(list(home.iterdir()), [])
             (home / "ssh").mkdir()
             self.root.rename(home / "ssh/firecracker")
-            self.assertEqual(inspect(self.base, "", self.port)["state"], "stopped")
+            self.assertEqual(inspect(self.base, files, "", self.port)["state"], "stopped")
             self.assertEqual(self.calls, [("limactl", "list", "--format", "json")])
             self.row["status"] = "Running"
             sample = {"guests": [], "cpu_percent": 0}
             with patch.dict(inspect.__globals__, sample_worker=Mock(return_value=sample)) as patched:
-                self.assertEqual(inspect(self.base, "", self.port)["usage"], sample)
+                self.assertEqual(inspect(self.base, files, "", self.port)["usage"], sample)
                 patched["sample_worker"].assert_called_once_with(self.name)
                 with self.assertRaises(ValueError):
-                    inspect(self.base, "", self.port + 1)
+                    inspect(self.base, files, "", self.port + 1)
                 (home / "ssh/firecracker/known_hosts").write_text("wrong key\n")
                 with self.assertRaises(ValueError):
-                    inspect(self.base, "", self.port)
+                    inspect(self.base, files, "", self.port)
                 patched["sample_worker"].assert_called_once_with(self.name)
         self.guest.assert_not_called()
         self.assertFalse(any("start" in command for command in self.calls))
@@ -144,6 +171,7 @@ class Installation(unittest.TestCase):
         main = self.host["main"]
         out = io.StringIO()
         args = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", "--events"]
+        args.extend(["--worker-files", *(str(root.relative_to(self.base) / p.name) for p in self.files)])
         mask = os.umask(0o077)
         self.addCleanup(os.umask, mask)
         with (patch.dict(main.__globals__, supports_nested=Mock(return_value=True), shutil=Mock()),
@@ -162,7 +190,7 @@ class Installation(unittest.TestCase):
 
         self.key.unlink()
         with self.assertRaises(FileNotFoundError):
-            self.prepare(self.base, self.root, "", self.port, True)
+            self.prepare(self.base, self.files, "", self.port, True)
         self.assertFalse(self.key.exists())
 
         def keygen(*args):
@@ -177,10 +205,10 @@ class Installation(unittest.TestCase):
         with patch.dict(namespace, capture=keygen):
             fail = True
             with self.assertRaisesRegex(OSError, "interrupted"):
-                self.host["ensure_key"](self.root, new=True)
+                self.host["ensure_key"](self.key, new=True)
             self.assertFalse(self.key.exists())
             fail = False
-            self.host["ensure_key"](self.root, new=True)
+            self.host["ensure_key"](self.key, new=True)
             self.assertEqual(self.key.read_text(), "complete")
             self.assertEqual(self.key.with_suffix(".pub").read_text(), "public")
 
@@ -209,13 +237,13 @@ class Installation(unittest.TestCase):
             self.guest.side_effect = ValueError("guest not ready")
             errors = io.StringIO()
             with redirect_stderr(errors), self.assertRaisesRegex(ValueError, "guest not ready"):
-                self.prepare(self.base, self.root, "old", 0, False)
+                self.prepare(self.base, self.files, "old", 0, False)
             self.assertIn(self.name, errors.getvalue().splitlines()[-1])
             self.assertIn("timed out", errors.getvalue().splitlines()[-1])
             self.assertFalse(json.loads(self.record.read_text())["installed"])
             self.row["status"] = "Running"
             self.guest.side_effect = None
-            self.prepare(self.base, self.root, "new", 0, False)
+            self.prepare(self.base, self.files, "new", 0, False)
         self.assertTrue(json.loads(self.record.read_text())["installed"])
         self.assertEqual(sum("sudo" in args for args in self.calls), 2)
 
@@ -223,7 +251,7 @@ class Installation(unittest.TestCase):
         altered = "different host key\n"
         self.pin.write_text(altered)
         with self.assertRaisesRegex(ValueError, "host key changed"):
-            self.prepare(self.base, self.root, "", self.port, False)
+            self.prepare(self.base, self.files, "", self.port, False)
         self.assertEqual(self.pin.read_text(), altered)
         self.guest.assert_not_called()
 
@@ -232,11 +260,11 @@ class Installation(unittest.TestCase):
             with self.subTest(field=field):
                 self.record.write_text(json.dumps({**self.saved, field: value}))
                 with self.assertRaises(ValueError):
-                    self.prepare(self.base, self.root, "", self.port, True)
+                    self.prepare(self.base, self.files, "", self.port, True)
         self.record.write_text(json.dumps(self.saved))
         self.config["mounts"] = [{"location": "~"}]
         with self.assertRaises(ValueError):
-            self.prepare(self.base, self.root, "", self.port, False)
+            self.prepare(self.base, self.files, "", self.port, False)
         self.assertFalse(any("start" in args or "create" in args for args in self.calls))
         self.guest.assert_not_called()
 
@@ -249,7 +277,7 @@ class Installation(unittest.TestCase):
         with patch.dict(self.prepare.__globals__, instance=Mock(return_value=None), capture=capture,
                         guest_shim=Mock(return_value=b"shim"), bundle=failed, ZipFile=MagicMock()):
             with self.assertRaisesRegex(OSError, "download interrupted"):
-                self.prepare(self.base, self.root, "source", 0, False)
+                self.prepare(self.base, self.files, "source", 0, False)
         self.assertEqual(self.record.read_bytes(), identity)
         self.assertEqual(self.key.read_text(), "fixture")
         self.assertEqual([call.args[0] for call in capture.call_args_list], ["/usr/bin/ssh-keygen"])
@@ -465,10 +493,10 @@ class Installation(unittest.TestCase):
             for after in ("Stopped", "Broken"):
                 self.row["status"] = "Stopped"
                 with redirect_stderr(io.StringIO()) as notes, self.assertRaises(subprocess.CalledProcessError):
-                    self.prepare(self.base, self.root, "new", 0, False)
+                    self.prepare(self.base, self.files, "new", 0, False)
                 self.assertIn("limactl list" if after == "Broken" else "already stopped", notes.getvalue())
             with self.assertRaisesRegex(ValueError, "limactl list"):
-                self.prepare(self.base, self.root, "new", 0, False)
+                self.prepare(self.base, self.files, "new", 0, False)
         self.assertEqual(sum("start" in args for args in self.calls), 2)
         self.assertFalse(any("stop" in args for args in self.calls))
         self.assertFalse(json.loads(self.record.read_text())["installed"])

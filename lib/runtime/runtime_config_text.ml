@@ -207,8 +207,8 @@ type workspace_pool =
   | Operator_pool of string
 
 let workspace_pool_name = "masc-firecracker"
-let pool_key = ".masc/ssh/firecracker/id_ed25519"
-let pool_hosts = ".masc/ssh/firecracker/known_hosts"
+let pool_key = Managed_workspace_paths.identity_file
+let pool_hosts = Managed_workspace_paths.known_hosts_file
 
 let other_pool_endpoint (endpoint : Exec_ssh_endpoint.t) =
   not (String.equal endpoint.name workspace_pool_name)

@@ -41,7 +41,9 @@ class Mac(unittest.TestCase):
         shim = base / ".masc/microvm/shim/masc-exec-shim"
         shim.parent.mkdir(parents=True)
         shim.write_bytes(binary(NEW))
-        update = runpy.run_path(str(SCRIPTS / "workspace-host.py"))["update_shim"]
+        host = runpy.run_path(str(SCRIPTS / "workspace-host.py"))
+        update = host["update_shim"]
+        files = host["WorkerFiles"](root / "worker.json", key, root / "known_hosts")
         name, port = "masc-fc-012345678abc", 23451
         before = dict(name=name, state="running", local_shim=True, usage=dict(shim_source=OLD, guests=[]))
         after = {**before, "usage": dict(shim_source=NEW, guests=[])}
@@ -52,17 +54,17 @@ class Mac(unittest.TestCase):
         with patch.dict(update.__globals__, inspect_worker=inspect, check_guest=guest, capture=send,
                         public_key=Mock(return_value=PUBLIC), sys=SimpleNamespace(argv=[program])):
             with self.assertRaises(ValueError):
-                update(base, root, NEW, 0)
+                update(base, files, NEW, 0)
             with self.assertRaises(ValueError):
-                update(base, root, NEW, port)
+                update(base, files, NEW, port)
             with self.assertRaises(ValueError):
-                update(base, root, NEW, port)
+                update(base, files, NEW, port)
             send.assert_not_called()
             with self.assertRaises(ValueError):
-                update(base, root, NEW, port)
+                update(base, files, NEW, port)
             guest.assert_not_called()
-            self.assertEqual(update(base, root, NEW, port), dict(name=name, port=port))
-        guest.assert_called_once_with(root, port)
+            self.assertEqual(update(base, files, NEW, port), dict(name=name, port=port))
+        guest.assert_called_once_with(files, port)
         self.assertEqual(send.call_count, 2)
         with ZipFile(io.BytesIO(send.call_args.kwargs["data"])) as payload:
             self.assertEqual(set(payload.namelist()), {"key", "previous", "source", "shim"})

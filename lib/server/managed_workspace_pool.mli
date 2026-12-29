@@ -9,6 +9,11 @@ type selection = private
 val read : base_path:string -> (selection, string) result
 (** [marker] is absent if the operator has no explicit opt-out file. *)
 
+val resume_port : base_path:string -> (int option, string) result
+(** [Some port] requires a local worker record and the matching managed
+    endpoint layout. The installer verifies the record, worker and port
+    before resuming. Opting out for new Keepers preserves existing guests. *)
+
 val revision : selection -> string
 (** Compare the displayed choice and any concurrent opt-out, independently
     of edits to unrelated sections of runtime.toml. *)

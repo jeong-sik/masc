@@ -8,6 +8,7 @@ import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
+import { readMove } from './design-follow-clock.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -552,7 +553,7 @@ async function focusedInStage(page, selector) {
   }
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture,trial }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -600,6 +601,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     // The fixture worker checks their draft, frame and picture together.
     if (action.kind === 'elements' && action.design === design) {
       readings.push(action.picture)
+      if(trial?.gate)await trial.gate.promise
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
@@ -626,6 +628,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(trial)return readMove({page,trial,primary,card:cards[0],press,board,readings,studio,waitForPiece,capture})
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
@@ -976,6 +979,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  if(size==='phone')await capture(page,'phone-tap-different')
   // Send arrows to the actual focus owner, without focusing the handle in the test.
   await grip.and(page.locator(':focus')).waitFor()
   await page.keyboard.press('ArrowRight')

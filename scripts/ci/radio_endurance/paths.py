@@ -1,0 +1,64 @@
+"""Start private and public fixtures with a real stage asset and one completed airing."""
+from pathlib import Path
+import asyncio
+import json
+import subprocess
+import sys
+import time
+sys.path[:0]=[str(Path.cwd()/d) for d in ("addons/radio","addons/tests","addons")]
+from test_radio_web import MultiChannelWebReceiverTests
+from aiohttp.test_utils import TestServer, unused_port
+from hub import BroadcastHub
+from models import SegmentKind
+from public_receiver import SCHEDULE_CHECKED, build_receiver
+from web import build_app
+
+async def exercise(out):
+    test=MultiChannelWebReceiverTests()
+    await test.asyncSetUp()
+    servers=[]
+    process=None
+    hub=BroadcastHub(test.root/"media",clock=lambda:test.air.clock())
+    try:
+        video=out/"stage.mp4"
+        audio=out/"replay.mp3"
+        for target,hz in ((video,750),(audio,500)):
+            inputs=["-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=60"] if target==video else []
+            options=["-c:v","libx264","-preset","veryfast","-crf","25","-threads:v","1","-g","50","-movflags","+faststart","-c:a","aac"] if inputs else ["-c:a","libmp3lame"]
+            subprocess.run(["ffmpeg","-nostdin","-v","error",*inputs,"-f","lavfi","-i",f"sine=frequency={hz}:sample_rate=48000:duration={60 if inputs else 15}",*options,str(target)],check=True)
+        item=hub.vault.register_existing("operator",{"title":"Calibration","file_path":str(video),"duration":60},allow_any_path=True)
+        (test.store.audio_dir/"replay_check.mp3").write_bytes(audio.read_bytes())
+        when=test.now-95
+        entry=test.store.enqueue_segment(kind=SegmentKind.VOICE,duration=15,speaker="host-a",speaker_name="기술팀",
+            text="다시듣기 시험 기준음입니다.",title="여기는 지난 방송",programme_key="a"*64,audio_file="replay_check.mp3",now=when)
+        assert test.store.start_segment(entry["id"],when)
+        test.store.finish_segment(entry["id"],now=when+15)
+        port=unused_port()
+        origin=f"http://127.0.0.1:{port}"
+        begin=time.monotonic()
+        test.air.clock=lambda:test.now+time.monotonic()-begin
+        hub.stage.cue("operator",{"channel":"main","mode":"video","title":"영상 신호 점검",
+            "subtitle":"테스트 패턴과 기준음","visual_asset":item["asset_id"],"duration":60},vault=hub.vault)
+        upstream=TestServer(build_app(test.store,test.config,test.search,test.air,allowed_origin=origin,local_only=False,hub=hub))
+        await upstream.start_server()
+        servers.append(upstream)
+        relay=TestServer(build_receiver(origin=origin,port=upstream.port,data=test.data_dir,serve_site=True,clock=test.air.clock),port=port)
+        await relay.start_server()
+        servers.append(relay)
+        await asyncio.wait_for(relay.app[SCHEDULE_CHECKED].wait(),5)
+        process=await asyncio.create_subprocess_exec("node",Path(__file__).with_name("paths.cjs"),test.origin,origin,out)
+        code=await asyncio.wait_for(process.wait(),130)
+        assert code==0
+        assert not test.store.current_segment("main")
+        assert not test.store.count_pending_requests()
+    finally:
+        if process and process.returncode is None:
+            process.terminate()
+            try: await asyncio.wait_for(process.wait(),6)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+        for server in reversed(servers):await server.close()
+        hub.close()
+        await test.asyncTearDown()
+asyncio.run(exercise(Path(sys.argv[1])))

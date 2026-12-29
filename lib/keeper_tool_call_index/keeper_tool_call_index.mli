@@ -50,6 +50,21 @@ val latest_by_keeper :
     exceptions propagate without invalidating the index. Use a result value
     to represent a failure specific to one Keeper. *)
 
+val turn_identity : Yojson.Safe.t -> (string option * int) option
+(** Recorded trace, when present, and the absolute Keeper turn of a named tool. *)
+
+val recent_turn_rows :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  max_turns:int ->
+  holds:(trace:string option -> turn:int -> bool) ->
+  ((int * Yojson.Safe.t) list, string) result
+(** The latest whole turns by first call, in ledger order. [holds] is the
+    caller's pure conversation predicate. Positions retain gaps between rows
+    even when an intervening turn is excluded. A trace joins interleaved
+    calls, while equal numbers without a trace join only consecutive rows.
+    The selection and its payloads come from one index read. *)
+
 val recent_rows :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->

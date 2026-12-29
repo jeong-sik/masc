@@ -9,7 +9,7 @@ open Result.Syntax
 (* Bumped when a file made with the earlier schema could not answer a read
    below. A file that does not carry this number is deleted and rebuilt: the
    index is derived, so there is nothing to migrate. *)
-let schema_version = 9
+let schema_version = 10
 
 let database_path ~ledger_dir =
   Filename.concat ledger_dir Common.tool_call_read_index_basename
@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS rows (
   ts REAL NOT NULL,
   keeper_name TEXT NOT NULL,
   execution_id TEXT,
+  trace_id TEXT,
+  keeper_turn_id INTEGER,
   codebase TEXT,
   file_path TEXT,
   observation_invalid INTEGER NOT NULL,
@@ -30,6 +32,8 @@ CREATE TABLE IF NOT EXISTS rows (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_keeper_ts ON rows(keeper_name, ts);
 CREATE INDEX IF NOT EXISTS rows_ts ON rows(ts);
+CREATE INDEX IF NOT EXISTS rows_keeper_turn
+  ON rows(keeper_name, trace_id, keeper_turn_id, ts, ledger_path, ledger_offset);
 CREATE INDEX IF NOT EXISTS rows_keeper_execution ON rows(keeper_name, execution_id);
 CREATE INDEX IF NOT EXISTS rows_codebase_ts ON rows(codebase, ts, ledger_path, ledger_offset);
 CREATE INDEX IF NOT EXISTS rows_observation_invalid ON rows(observation_invalid);
@@ -198,6 +202,13 @@ let nullable_text_cell = function
     None
 ;;
 
+let nullable_int_cell = function
+  | Sqlite3.Data.INT value -> Some (Some (Int64.to_int value))
+  | Sqlite3.Data.NULL -> Some None
+  | Sqlite3.Data.NONE | Sqlite3.Data.TEXT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
+    None
+;;
+
 let tuning_pragmas_sql =
   [ "set cache size", "PRAGMA cache_size=-65536"
   ; "set mmap size", "PRAGMA mmap_size=268435456"
@@ -352,6 +363,24 @@ let tool_of_row = function
   | _ -> None
 ;;
 
+let turn_identity json =
+  match tool_of_row json, json with
+  | Some _, `Assoc fields ->
+    let trace =
+      match List.assoc_opt "trace_id" fields with
+      | Some (`String id) when String.trim id <> "" -> Some id
+      | _ -> None
+    in
+    let turn =
+      match List.assoc_opt "keeper_turn_id" fields with
+      | Some (`Int n) -> Some n
+      | Some (`String raw) -> int_of_string_opt (String.trim raw)
+      | _ -> None
+    in
+    Option.map (fun turn -> trace, turn) turn
+  | _ -> None
+;;
+
 let execution_id_of_row = function
   | `Assoc fields ->
     (match List.assoc_opt "execution_id" fields with
@@ -421,14 +450,14 @@ let indexable line =
               Some (Agent_observation.Code_address.codebase addressed.address),
               Some (Agent_observation.Code_address.path addressed.address), invalid)
        in
-       Ok (Some (keeper, ts, execution_id_of_row json, codebase, file_path, observation_invalid, answer_source_ids_of_row json))
+       Ok (Some (keeper, ts, execution_id_of_row json, codebase, file_path, observation_invalid, answer_source_ids_of_row json, turn_identity json))
      | _ -> Ok None)
 ;;
 
 let insert_sql =
   "INSERT OR REPLACE INTO rows (ledger_path, ledger_offset, ledger_length, ts, \
-   keeper_name, execution_id, codebase, file_path, observation_invalid) \
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+   keeper_name, execution_id, codebase, file_path, observation_invalid, trace_id, keeper_turn_id) \
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 ;;
 
 let insert_answer_source_sql =
@@ -916,7 +945,7 @@ let advance_file
                 in
                 match row with
                 | None -> Ok ()
-                | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources) ->
+                | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources, turn) ->
                   last_row := here;
                   let* () =
                     Sql.run_prepared store.db ~operation:"insert row" insert
@@ -929,6 +958,8 @@ let advance_file
                       ; Sqlite3.Data.opt_text codebase
                       ; Sqlite3.Data.opt_text file_path
                       ; int (if observation_invalid then 1 else 0)
+                      ; Sqlite3.Data.opt_text (Option.bind turn fst)
+                      ; (match turn with None -> Sqlite3.Data.NULL | Some (_, n) -> int n)
                       ]
                   in
                   match answer_sources with
@@ -1121,8 +1152,7 @@ let select_between_sql ~filtered =
 (* Reads the six location columns. The queries are newest first so a limit
    keeps the newest rows; the fold reverses them back to oldest first, which
    is the order the ledger readers return. *)
-let read_locations ?(require_execution = false) store ~operation sql values =
-  Sql.fold store.db ~operation sql values ~init:[] (fun found stmt ->
+let location_of_stmt ~require_execution ~operation stmt =
     match
       ( text_cell (Sqlite3.column stmt 0)
       , int_cell (Sqlite3.column stmt 1)
@@ -1133,9 +1163,14 @@ let read_locations ?(require_execution = false) store ~operation sql values =
     with
     | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id
       when not require_execution || Option.is_some execution_id ->
-      Ok
-        ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, execution_id) :: found)
-    | _ -> Error (operation ^ ": unexpected column types"))
+      Ok (path, Int64.to_int offset, Int64.to_int length, keeper, ts, execution_id)
+    | _ -> Error (operation ^ ": unexpected column types")
+;;
+
+let read_locations ?(require_execution = false) store ~operation sql values =
+  Sql.fold store.db ~operation sql values ~init:[] (fun found stmt ->
+    let+ location = location_of_stmt ~require_execution ~operation stmt in
+    location :: found)
 ;;
 
 let keeper_value keeper_name =
@@ -1416,6 +1451,89 @@ let latest_by_keeper ~store ~keeper_names ~project =
           (Ok String_map.empty) names
       in
       fun ~keeper_name -> String_map.find_opt keeper_name rows)
+;;
+
+(* Visit only index entries until the requested number of turn starts has
+   been reached. A later call of an earlier traced turn can be interleaved
+   with the selected turns. Retain it only if its start was selected too.
+   Without a trace, only the immediate predecessor can extend a turn. *)
+let turn_rows_sql = {|
+SELECT r.ledger_path, r.ledger_offset, r.ledger_length, r.keeper_name,
+       r.ts, r.execution_id, r.trace_id, r.keeper_turn_id,
+       CASE WHEN r.keeper_turn_id IS NULL THEN 0
+       WHEN r.trace_id IS NULL THEN NOT COALESCE((
+         SELECT p.trace_id IS NULL AND p.keeper_turn_id IS r.keeper_turn_id
+         FROM rows p WHERE p.keeper_name = r.keeper_name AND
+           (p.ts, p.ledger_path, p.ledger_offset) < (r.ts, r.ledger_path, r.ledger_offset)
+         ORDER BY p.ts DESC, p.ledger_path DESC, p.ledger_offset DESC LIMIT 1
+       ), 0)
+       ELSE NOT EXISTS (
+         SELECT 1 FROM rows p WHERE p.keeper_name = r.keeper_name
+           AND p.trace_id = r.trace_id AND p.keeper_turn_id = r.keeper_turn_id
+           AND (p.ts, p.ledger_path, p.ledger_offset) < (r.ts, r.ledger_path, r.ledger_offset)
+       ) END
+FROM rows r WHERE r.keeper_name = ?
+ORDER BY r.ts DESC, r.ledger_path DESC, r.ledger_offset DESC
+|}
+
+module Traced_turns = Set.Make (struct
+  type t = string * int
+  let compare (a, n) (b, m) =
+    let c = String.compare a b in
+    if c <> 0 then c else Int.compare n m
+end)
+
+let turn_locations store ~keeper_name ~max_turns ~holds =
+  let operation = "select whole turns" in
+  Sql.with_statement store.db ~operation turn_rows_sql (fun stmt ->
+    let* () = Sql.bind store.db ~operation stmt [Sqlite3.Data.TEXT keeper_name] in
+    let rec read remaining visited selected candidates =
+      if remaining = 0 then Ok (visited, selected, candidates)
+      else
+        let rc = Sqlite3.step stmt in
+        if rc = Sqlite3.Rc.DONE then Ok (visited, selected, candidates)
+        else if rc <> Sqlite3.Rc.ROW then Error (Sql.failure store.db ~operation rc)
+        else
+          let next = visited + 1 in
+          match nullable_text_cell (Sqlite3.column stmt 6), nullable_int_cell (Sqlite3.column stmt 7),
+                int_cell (Sqlite3.column stmt 8) with
+          | Some _, Some None, _ -> read remaining next selected candidates
+          | Some trace, Some (Some turn), Some first ->
+              if not (project (fun () -> holds ~trace ~turn))
+              then read remaining next selected candidates
+              else
+                let* location = location_of_stmt ~require_execution:false ~operation stmt in
+                let key = Option.map (fun id -> id, turn) trace in
+                let selected =
+                  match key with
+                  | Some key when first = 1L -> Traced_turns.add key selected
+                  | None | Some _ -> selected
+                in
+                read (if first = 1L then remaining - 1 else remaining) next selected
+                  ((next, key, (trace, turn), location) :: candidates)
+          | _ -> Error (operation ^ ": invalid turn metadata")
+    in
+    let+ visited, selected, candidates = read max_turns 0 Traced_turns.empty [] in
+    List.filter_map (fun (rank, key, identity, location) ->
+      match key with
+      | Some key when not (Traced_turns.mem key selected) -> None
+      | None | Some _ -> Some ((visited - rank, identity), location)) candidates)
+;;
+
+let recent_turn_rows ~store ~keeper_name ~max_turns ~holds =
+  if max_turns <= 0 then Ok []
+  else with_index ~store ~read:(fun ~files index ->
+    let* selection = turn_locations index ~keeper_name ~max_turns ~holds in
+    let positions, locations = List.split selection in
+    let* rows = rows_of_locations ~files locations in
+    let rec verify acc positions rows =
+      match positions, rows with
+      | [], [] -> Ok (List.rev acc)
+      | (position, identity) :: positions, row :: rows when turn_identity row = Some identity ->
+        verify ((position, row) :: acc) positions rows
+      | _ -> Error "turn read disagrees with the ledger"
+    in
+    verify [] positions rows)
 ;;
 
 let recent_rows_with ~on_scan ~store ?keeper_name ~n () =

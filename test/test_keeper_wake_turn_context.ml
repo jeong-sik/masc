@@ -328,7 +328,6 @@ let test_action_provenance_survives_task_switch () =
             @ (match task with None -> [] | Some id -> ["task_id", `String id])
             @ (match trace with None -> [] | Some id -> ["trace_id", `String id])) in
   let turns = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10
-      ~window_saturated:false
       [row ~task:"task-A" ~trace:"trace-A" 100;
        row ~task:"task-A" ~trace:"trace-A" 101;
        row ~task:"task-B" ~trace:"trace-B" 1;
@@ -367,28 +366,27 @@ let test_action_occurrences_keep_source_order () =
       Masc.Keeper_tool_call_row.input_form_field (`Assoc []);
       "disposition", `String "failed"; "wire_outcome", `String "error"]
       @ (match trace with None -> [] | Some id -> ["trace_id", `String id])) in
-  let project ~clipped rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10
-      ~window_saturated:clipped rows in
+  let project rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10 rows in
   let unknown_rows = [row 1 "x"; row 1 "x"; row 2 "y"; row 1 "x"] in
-  let unknown = project ~clipped:false unknown_rows in
+  let unknown = project unknown_rows in
   check (list int) "unknown trace numeric reuse is a new occurrence" [1;2;1]
     (List.map (fun (t : Actions.turn) -> t.turn_id) unknown);
   check (list int) "only contiguous unknown calls count together" [1;1;2]
     (Actions.digest_failures unknown |> List.map (fun (d : Actions.failure_digest) -> d.failure_count));
-  let clipped = project ~clipped:true unknown_rows in
-  check (list int) "clipping the first unknown occurrence preserves later turn 1" [2;1]
-    (List.map (fun (t : Actions.turn) -> t.turn_id) clipped);
+  let recent = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:2 unknown_rows in
+  check (list int) "dropping the first occurrence preserves later turn 1" [2;1]
+    (List.map (fun (t : Actions.turn) -> t.turn_id) recent);
   let newest_tools turns = Actions.digest_failures ~limit:2 turns
       |> List.map (fun (d : Actions.failure_digest) -> d.failure_tool) in
-  let single_turn = project ~clipped:false
+  let single_turn = project
       [row ~trace:"A" 1 "x"; row ~trace:"A" 1 "y"; row ~trace:"A" 1 "z"] in
   check (list string) "same-turn digest selection follows actual call order" ["z";"y"]
     (newest_tools single_turn);
-  let interleaved = project ~clipped:false
+  let interleaved = project
       [row ~trace:"A" 1 "x"; row ~trace:"B" 1 "y"; row ~trace:"A" 1 "x"] in
   check (list string) "regrouping interleaved turns does not reorder newest refusals" ["x";"y"]
     (newest_tools interleaved);
-  let same_trace_interleaved = project ~clipped:false
+  let same_trace_interleaved = project
       [row ~trace:"A" 1 "x"; row ~trace:"A" 2 "x"; row ~trace:"A" 1 "x"] in
   check (list int) "newest source occurrence supplies the digest turn after regrouping" [1]
     (Actions.digest_failures same_trace_interleaved
@@ -438,7 +436,7 @@ let test_a_row_without_its_input_form_is_not_read_as_arguments () =
   in
   let arguments = `Assoc [ "path", `String "/old/file.ml" ] in
   let turns =
-    Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 ~window_saturated:false
+    Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5
       [ row ~tool:"masc_board_comment" ~input:reference (refused reference)
       ; row ~tool:"tool_read_file" ~input:arguments (refused arguments)
       ; row ~tool:"masc_board_list" ~input:(`Assoc [])
@@ -636,7 +634,7 @@ let test_refused_artifact_reference_input_is_not_replayed () =
               | _ -> false))
        rows);
   let turns =
-    Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10 ~window_saturated:false rows
+    Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10 rows
   in
   let section turns =
     user_message { base_observation with WO.own_recent_actions = Ok turns }
@@ -1552,19 +1550,74 @@ let test_a_cleared_conversation_stays_out_of_the_next_turn () =
   check lines "the next one" ([ "asked for after"; "answered after" ], [ "tool_after" ]) (shown ())
 ;;
 
-(* The log is read a window of rows long, and a full window can begin in the
-   middle of a turn, so its first turn is dropped. Rows of the ended
-   conversation in the window show that it begins before the running one. *)
-let test_the_first_turn_after_a_clear_is_no_cut_one () =
+let test_recent_calls_follow_turn_boundaries () =
+  let open Masc in
+  let module Actions = Keeper_own_recent_actions in
   with_call_log
   @@ fun ~base_path:_ ~record ~turn ~refused ~calls ->
-  for _ = 1 to 100 do
-    refused 1 "tool_before"
-  done;
-  check (list string) "one turn fills the window" [] (calls ~max_turns:1);
-  Masc_test_deps.clear_session_record record ~next_turn:(turn 2) ~chat_end:0;
-  refused 2 "tool_after";
-  check (list string) "the turn after the clear is shown" [ "tool_after" ] (calls ~max_turns:1)
+  let trace_id = meta.runtime.trace_id in
+  let trace = Keeper_id.Trace_id.to_string trace_id in
+  let committed () =
+    Keeper_tool_call_log.log_call ~keeper_name:meta.name ~tool_name:"write"
+      ~input:(`Assoc ["id", `String "first"]) ~output_text:"recorded"
+      ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~trace_id:trace ~keeper_turn_id:1 ()
+  in
+  committed ();
+  for _ = 1 to 261 do refused 1 "middle" done;
+  List.iter (fun count ->
+    let last = Printf.sprintf "rejected_%d" count in
+    refused 1 last;
+    Keeper_tool_call_log.flush_now ();
+    let observations =
+      Result.bind (Keeper_session_record.conversation record ~trace_id)
+        (fun conversation -> Actions.collect ~conversation ~keeper_name:meta.name ~max_turns:10)
+    in
+    match observations with
+    | Ok [ ({ calls = first :: _; _ } as one) ] ->
+      check int "every call from the one turn" count (List.length one.calls);
+      check bool "the earliest write is completed" true (first.outcome = Actions.Ok_call);
+      (match first.input with
+       | Actions.Arguments raw ->
+         check string "write id" "first" Yojson.Safe.Util.(Yojson.Safe.from_string raw |> member "id" |> to_string)
+       | Actions.Unstated_input | Actions.Artifact_reference -> fail "missing write arguments");
+      (match Actions.digest_failures [one] with
+       | newest :: _ ->
+         check (pair string (option string)) "last refusal survives grouping"
+           (last, Some "refused") (newest.failure_tool, newest.failure_detail)
+       | [] -> fail "the summary lost the refusal")
+    | Ok _ -> fail "one busy turn disappeared"
+    | Error detail -> fail detail) [263; 264; 265];
+  refused 2 "second";
+  refused 1 "late_first";
+  refused 3 "third";
+  refused 2 "late_second";
+  check (list string) "select by first occurrence without a tail of the old turn"
+    ["second"; "late_second"; "third"] (calls ~max_turns:2);
+  Masc_test_deps.clear_session_record record ~next_turn:(turn 4) ~chat_end:0;
+  refused 4 "after";
+  refused 2 "late_cleared";
+  check (list string) "a delayed earlier row cannot displace a visible turn"
+    [ "after" ] (calls ~max_turns:1)
+;;
+
+let test_untraced_indexed_call_occurrences () =
+  let open Masc in
+  with_call_log
+  @@ fun ~base_path:_ ~record:_ ~turn:_ ~refused ~calls ->
+  let anonymous name =
+    Keeper_tool_call_log.log_call ~keeper_name:meta.name ~tool_name:name
+      ~input:(`Assoc []) ~output_text:"recorded" ~duration_ms:1.0
+      ~keeper_turn_id:7 ~wire_outcome:Tool_result.Ok ()
+  in
+  refused 1 "outside";
+  anonymous "first";
+  anonymous "second";
+  refused 1 "interleaved";
+  anonymous "last";
+  check (list string) "equal anonymous numbers on opposite sides are separate"
+    ["last"] (calls ~max_turns:1);
+  check (list string) "contiguous anonymous calls stay whole across a filtered turn"
+    ["first"; "second"; "last"] (calls ~max_turns:2)
 ;;
 
 let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
@@ -1798,8 +1851,10 @@ let () =
           test_autonomous_turn_recovers_task_free_work_from_history
         ; test_case "a cleared conversation stays out of the next turn" `Quick
           test_a_cleared_conversation_stays_out_of_the_next_turn
-        ; test_case "the first turn after a clear is no cut one" `Quick
-          test_the_first_turn_after_a_clear_is_no_cut_one ] );
+        ; test_case "recent actions follow whole turns across a clear" `Quick
+          test_recent_calls_follow_turn_boundaries
+        ; test_case "untraced occurrences use adjacency in the ledger" `Quick
+          test_untraced_indexed_call_occurrences ] );
       ( "threaded turn decision",
         [
           test_case "stimulus decision renders wake reason" `Quick

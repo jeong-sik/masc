@@ -31,6 +31,8 @@ import { checkWorld } from './theme-world.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRackNames } from './theme-rack.mjs'
+import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
+import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -147,7 +149,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -199,6 +201,8 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
+    if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
+    if (journey === 'patchbay-comparison') return await checkPatchbayComparison({ page, example, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')
@@ -404,11 +408,14 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
+  let patchbayFiles
   for (const journey of [
     'world',
     'approval-notice',
     'approval-route',
     'rack-names',
+    'patchbay-example',
+    'patchbay-comparison',
     'palette-studio',
     'patch-plan',
     'study',
@@ -430,6 +437,21 @@ try {
   ]) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
+    let example
+    if (journey === 'patchbay-example' || journey === 'patchbay-comparison') {
+      try {
+        if (journey === 'patchbay-example') {
+          patchbayFiles = await writePatchbayExample(directory)
+          example = patchbayFiles.file
+        } else {
+          if (!patchbayFiles) continue
+          example = await patchbayFiles.writeComparison()
+        }
+      } catch (error) {
+        recordFailure(journey, 'export', error)
+        continue
+      }
+    }
     if (journey === 'design-question') {
       try {
         sheets = await drawQuestionSheets(browser)
@@ -446,7 +468,7 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          await scenario(origin, mobile, journey, { sheets })
+          await scenario(origin, mobile, journey, { sheets, example })
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

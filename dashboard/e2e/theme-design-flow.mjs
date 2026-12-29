@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { openOfflineExample } from './offline-example.mjs'
 import { writeFlowExample } from '../fixtures/design-flow/export.ts'
 import { pages } from '../fixtures/design-flow/pages.ts'
 import { designDraftLink } from '../src/routes/paths.ts'
@@ -159,24 +159,7 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
 /** Open the artifact from disk as documented. A loopback origin would give
  * the example different browser capabilities from a file opened offline. */
 export async function checkFlowExample({ page, directory, capture }) {
-  const url = pathToFileURL(await writeFlowExample(directory)).href
-  const unexpected = []
-  const context = page.context()
-  // WebKit's offline emulation also prevents file navigation and local Blob
-  // reads. Only the exported document may be requested in this context.
-  if (context.browser().browserType().name() !== 'webkit') await context.setOffline(true)
-  await context.route('**/*', route => {
-    const request = route.request()
-    if (request.url() === url && request.isNavigationRequest()) return route.continue()
-    unexpected.push(request.url())
-    return route.abort()
-  })
-  await context.routeWebSocket('**/*', socket => {
-    unexpected.push(socket.url())
-    return socket.close()
-  })
-  await page.goto(url)
-  assert.equal(page.url(), url)
+  const unexpected = await openOfflineExample(page, await writeFlowExample(directory))
   console.info('Flow example from disk', await page.evaluate(() => ({
     protocol: location.protocol, secure: isSecureContext, online: navigator.onLine,
     digest: typeof globalThis.crypto?.subtle?.digest,

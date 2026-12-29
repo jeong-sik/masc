@@ -3,25 +3,13 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { build } from 'vite'
+import { bundleExample } from '../bundle-example'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '../..')
 
 export async function writeFlowExample(directory: string) {
-  const result = await build({
-    root, configFile: false, envFile: false, publicDir: false, logLevel: 'error',
-    build: {
-      write: false, cssCodeSplit: false, modulePreload: false, target: 'es2022', assetsInlineLimit: () => true,
-      rollupOptions: { input: resolve(here, 'preview.ts'), output: { format: 'iife', inlineDynamicImports: true } },
-    },
-  })
-  if (!('output' in result)) throw new Error('Expected one preview output.')
-  const script = result.output.find(file => file.type === 'chunk' && file.isEntry)
-  const style = result.output.find(file => file.type === 'asset' && file.fileName.endsWith('.css'))
-  if (script?.type !== 'chunk' || style?.type !== 'asset' || typeof style.source !== 'string') {
-    throw new Error('Missing preview script or stylesheet.')
-  }
+  const { css, js } = await bundleExample(new URL('./preview.ts', import.meta.url))
   const page = `<!doctype html>
 <html lang="ko" data-theme="light"><head>
 <meta charset="utf-8">
@@ -35,12 +23,12 @@ button, input, select, textarea { font:inherit; color:inherit; background:none; 
 .demo { padding:10px 16px; display:flex; align-items:center; flex-wrap:wrap; gap:2px 16px; background:#0d243e; color:#f8faff; font-size:14px }
 .demo b { color:#a2efd4 }
 .demo small { font-size:13px; color:#d7e4f0 }
-${style.source.replace(/<\/style/gi, '<\\/style')}
+${css}
 </style></head><body>
 <div class="demo"><b>WKBL · 예제</b><span>저장한 동작에서 ‘쿼터 점수까지 공유’ 또는 ‘복사 권한이 없을 때’를 골라 재생하세요.</span>
 <small>실제 복사나 Keeper 전송은 하지 않습니다.</small></div>
 <main id="example" class="db-room"></main>
-<script>${script.code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
+<script>${js}</script></body></html>`
   await mkdir(directory, { recursive: true })
   const file = resolve(directory, 'wkbl-flow.html')
   await writeFile(file, page)

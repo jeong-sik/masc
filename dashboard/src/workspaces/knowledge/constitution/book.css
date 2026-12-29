@@ -196,7 +196,7 @@
   white-space: normal;
   margin-block: .6rem;
 }
-.cb-thread:has(details[open]) .cb-opening { display: none; }
+.cb-thread:has(.cb-full-thread[open]) .cb-opening { display: none; }
 .cb-siblings[open] { max-height: 17rem; overflow-y: auto; }
 .cb-thread blockquote { padding-inline-start: .8rem; border-inline-start: 2px solid var(--cb-gilt); margin-block: .8rem; }
 .cb-thread blockquote p, .cb-thread details[open] {
@@ -356,7 +356,9 @@
     .cb-root[data-motion="true"] .cb-leaf {
       --cb-angle: -179deg;
       display: grid;
-      grid-area: 1 / 2;
+      /* An absolutely positioned leaf needs both ends. An auto edge
+         would reach the benches below the book or the opposite page. */
+      grid-area: 1 / 2 / 2 / 3;
       inset: 0;
       position: absolute;
       z-index: 1;
@@ -367,7 +369,7 @@
     }
     .cb-spread[data-turn="back"] .cb-leaf {
       --cb-angle: 179deg;
-      grid-area: 1 / 1;
+      grid-area: 1 / 1 / 2 / 2;
       transform-origin: right center;
     }
     .cb-spread[data-turn="open"] .cb-leaf {

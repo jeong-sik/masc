@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type Ref } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
 import { subscribeObserverResync } from '../../../core/observer'
 import { formatDateTimeKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
-import { ok } from '../../../lib/result'
 import { useBoardNotices } from '../board/board-notices'
 import { boardMemorySourceHref } from '../memory-graph-model'
 import { useSnapshot } from '../use-snapshot'
@@ -39,32 +38,40 @@ function Changes({ book, page }: { book: Book; page: Edition }) {
   </ol>`
 }
 
-function Thread({ debate, recordedAt }: { debate: Discussion; recordedAt: number }) {
+function Thread({ debate, page }: { debate: Discussion; page: Edition }) {
   const { post, comments, cited } = debate
   const href = (commentId: string | null) => boardMemorySourceHref({ kind: 'observed_board', postId: post.postId, commentId })
   // A reply added after the entry must not be presented as the adoption
   // discussion. An explicit reference always wins, even off the last page.
-  const featured = cited ?? comments.find(comment => comment.createdAt <= recordedAt)
+  const featured = cited ?? comments.find(comment => comment.createdAt <= page.at)
+  const others = comments.filter(comment => comment !== featured)
+  // A post may cover several articles. A full identifier in a later reply
+  // makes it findable here without treating it as an approval.
+  const mentions = others.filter(comment => comment.createdAt > page.at
+    && comment.content.split(/[^A-Za-z0-9_-]+/).includes(page.article.articleId))
+  function reply(comment: Discussion['comments'][number], label = '') {
+    return html`<blockquote key=${comment.commentId}>
+      <a href=${href(comment.commentId)}>${label}${comment.author} ↗</a>
+      <small>${formatDateTimeKo(comment.createdAt)}</small>
+      <p>${comment.content}</p>
+    </blockquote>`
+  }
   return html`<div className="cb-thread">
     <a href=${href(null)}>${post.title} ↗</a>
     <small>${post.author} · ${formatDateTimeKo(post.createdAt)}</small>
     ${!cited && html`<p className="cb-opening" aria-hidden="true">${post.body}</p>`}
-    ${featured && html`<blockquote>
-      <a href=${href(featured.commentId)}>${cited ? '인용 댓글' : '원장 기록 전 댓글'} · ${featured.author} ↗</a>
-      <small>${formatDateTimeKo(featured.createdAt)}</small>
-      <p>${featured.content}</p>
-    </blockquote>`}
+    ${featured && reply(featured, cited ? '인용 댓글 · ' : '원장 기록 전 댓글 · ')}
     ${post.closed?.summary && html`<blockquote>
       <b>마감 기록 · ${post.closed.closedBy}</b><p>${post.closed.summary}</p>
     </blockquote>`}
-    <details>
-      <summary>글과 댓글 읽기</summary>
+    ${mentions.length > 0 && html`<details>
+      <summary>기록 뒤 이 조항 ID를 언급한 댓글 · ${mentions.length}</summary>
+      ${mentions.map(comment => reply(comment))}
+    </details>`}
+    <details className="cb-full-thread">
+      <summary>${mentions.length ? '글과 나머지 댓글 읽기' : '글과 댓글 읽기'}</summary>
       <p>${post.body}</p>
-      ${comments.filter(comment => comment !== featured).map(comment => html`<blockquote key=${comment.commentId}>
-        <a href=${href(comment.commentId)}>${comment.author} ↗</a>
-        <small>${formatDateTimeKo(comment.createdAt)}</small>
-        <p>${comment.content}</p>
-      </blockquote>`)}
+      ${others.filter(comment => !mentions.includes(comment)).map(comment => reply(comment))}
     </details>
     ${post.comments.pageInfo.hasPreviousPage && html`<small>의석에는 여기 실린 댓글만 반영했습니다. <a href=${href(null)}>Board에서 앞선 댓글 보기</a></small>`}
   </div>`
@@ -86,18 +93,14 @@ function SameSource({ book, page, id }: ArticleProps & { id: string }) {
 }
 
 type ProceedingsProps = ArticleProps & { chamber: Ref<HTMLElement> }
+type CitationProps = ProceedingsProps & { index: number; select: (index: number) => void }
 
-function Citation({ book, page, chamber, index, select }: ProceedingsProps & { index: number; select: (index: number) => void }) {
+function Citation({ book, page, chamber, index, select, debate, notice }: CitationProps & {
+  debate: Discussion | null; notice?: ReactNode
+}) {
   const evidence = page.article.evidence
   const citation = evidence[index]
   const id = citation?.boardNodeId
-  const fetch = useCallback(async (signal: AbortSignal) => id ? readDebate(id, signal) : ok(null), [id])
-  const [result, reload] = useSnapshot<Discussion | null>(fetch)
-  const debate = result.kind === 'value' ? result.data : null
-  useBoardNotices(changed => {
-    if (id && (!changed || !debate || changed.has(debate.post.postId))) reload()
-  })
-  useEffect(() => id ? subscribeObserverResync(reload) : undefined, [id, reload])
   return html`
     <section className="cb-paper cb-right" aria-label="제정과 개정 경위">
       <h2>어떻게 조항이 됐을까</h2>
@@ -111,10 +114,7 @@ function Citation({ book, page, chamber, index, select }: ProceedingsProps & { i
       </div>
       ${!citation ? html`<p>이 조항에는 Board 출처가 기록되지 않았습니다.</p>` : html`
         ${!id ? html`<p>원문을 가리키는 Board 주소를 확인할 수 없습니다.</p>`
-          : debate ? html`<${Thread} debate=${debate} recordedAt=${page.at} />`
-          : result.kind === 'loading' ? html`<p role="status">토론을 읽는 중…</p>`
-          : html`<p role="status">${result.kind === 'failed' ? '토론 조회에 실패했습니다.' : '원문이 없거나 읽을 권한이 없습니다.'}
-            <button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button></p>`}
+          : debate ? html`<${Thread} debate=${debate} page=${page} />` : notice}
         <small className="cb-reference">${citation.reference}</small>
         ${id && html`<${SameSource} book=${book} page=${page} id=${id} />`}
       `}
@@ -123,7 +123,25 @@ function Citation({ book, page, chamber, index, select }: ProceedingsProps & { i
   `
 }
 
+// Mount the read and its subscriptions only for an actual Board coordinate.
+function LinkedCitation({ id, ...props }: CitationProps & { id: string }) {
+  const fetch = useCallback((signal: AbortSignal) => readDebate(id, signal), [id])
+  const [result, reload] = useSnapshot(fetch)
+  const debate = result.kind === 'value' ? result.data : null
+  useBoardNotices(changed => {
+    if (!changed || !debate || changed.has(debate.post.postId)) reload()
+  })
+  useEffect(() => subscribeObserverResync(reload), [reload])
+  const notice = result.kind === 'loading' ? html`<p role="status">토론을 읽는 중…</p>`
+    : html`<p role="status">${result.kind === 'failed' ? '토론 조회에 실패했습니다.' : '원문이 없거나 읽을 권한이 없습니다.'}
+        <button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button></p>`
+  return html`<${Citation} ...${props} debate=${debate} notice=${notice} />`
+}
+
 export function Proceedings(props: ProceedingsProps) {
   const [index, select] = useState(0)
-  return html`<${Citation} ...${props} key=${index} index=${index} select=${select} />`
+  const id = props.page.article.evidence[index]?.boardNodeId
+  return id
+    ? html`<${LinkedCitation} ...${props} key=${id} id=${id} index=${index} select=${select} />`
+    : html`<${Citation} ...${props} debate=${null} index=${index} select=${select} />`
 }

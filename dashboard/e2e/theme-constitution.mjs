@@ -7,6 +7,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 const at = Date.parse('2026-12-24T08:45:00Z') / 1000
 const postId = 'p-' + '5'.repeat(32)
 const commentId = 'c-' + '8'.repeat(32)
+const noticeId = 'c-' + '9'.repeat(32)
 const nodeId = btoa('BoardComment:' + commentId)
 function recorded(sequence, author, text) {
   const articleId = 'a-' + String(sequence).repeat(32)
@@ -33,7 +34,10 @@ export function constitutionFixture({ op, vars }) {
         content: '다음 당번에게도 마지막으로 확인한 시각이 보이면 좋겠습니다.', createdAt: at - 3600, audience: null,
         post: { postId, id: btoa('BoardPost:' + postId), title: '서쪽 부두의 야간 교대', author: 'mist',
           createdAt: at - 7200, closed: null, audience: { __typename: 'BoardAudienceTargets', targets: ['moon'] },
-          body: '등불을 함께 돌보기 위한 제안입니다.', comments: { edges: [], pageInfo: { hasPreviousPage: false } } } } }
+          body: '등불을 함께 돌보기 위한 제안입니다.',
+          comments: { edges: [{ node: { id: btoa('BoardComment:' + noticeId), commentId: noticeId, author: 'tide',
+            createdAt: at + 60, content: `새 문안을 ${second.article.articleId}로 기록했습니다.` } }],
+            pageInfo: { hasPreviousPage: false } } } } }
     case 'WorldConstitutionSeatQuery':
       assert.equal(vars.name, 'dawn')
       return { keepers: { members: [{ name: 'dawn', id: btoa('Keeper:dawn'),
@@ -51,6 +55,24 @@ async function readIllustration(layer) {
     await image.decode()
     return image.currentSrc
   })
+}
+
+// Test the actual rotating paper. Its starting rectangle must cover one
+// page without covering the people below it, in either direction.
+async function pauseTurn(reader, side) {
+  return reader.locator('.cb-leaf').evaluate((leaf, side) => {
+    const motion = leaf.getAnimations().find(a => a instanceof CSSAnimation)
+    if (!motion) return null
+    motion.pause()
+    motion.currentTime = 0
+    const page = leaf.parentElement.querySelector(side).getBoundingClientRect()
+    const start = leaf.getBoundingClientRect()
+    for (const edge of ['left', 'right', 'top', 'bottom']) {
+      if (Math.abs(start[edge] - page[edge]) > 1) throw new Error('Turning paper misses the ' + edge + ' edge')
+    }
+    motion.currentTime = motion.effect.getComputedTiming().endTime * .25
+    return new DOMMatrixReadOnly(getComputedStyle(leaf).transform).m13
+  }, side)
 }
 
 export async function checkConstitution({ page, origin, size, capture, choose }) {
@@ -84,19 +106,41 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   await readIllustration(reader.locator('.cb-cover'))
   await capture(page, size + '-constitution-cover')
   await hit('펼치기')
+  await cited.waitFor()
+  const opening = await pauseTurn(reader, '.cb-right')
+  const finishTurn = () => reader.locator('.cb-leaf').evaluate(leaf => {
+    for (const animation of leaf.getAnimations()) animation.finish()
+  })
+  if (size === 'desktop') {
+    assert(opening, 'Opening the binding should turn one leaf')
+    await capture(page, size + '-constitution-opening', { keepMotion: true })
+    await finishTurn()
+  } else assert.equal(opening, null, 'Reduced motion should keep the paper still')
+  await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
+  const mention = reader.getByRole('link', { name: /tide/ })
+  assert.equal(await mention.getAttribute('href'), `#/knowledge/board/${postId}?comment=${noticeId}`)
+  await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
   const seats = reader.getByRole('region', { name: '조항에 참여한 사람들' })
   await hit('촛불 의석 ↓')
   assert(await seats.evaluate(el => el === document.activeElement))
   await seats.getByRole('button', { name: /dawn/ }).click()
   const candle = seats.getByRole('link', { name: /Candle/ })
   await candle.waitFor()
-  await candle.scrollIntoViewIfNeeded()
+  assert(await candle.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+  }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
   await hit('다음 조항')
   await reader.getByText(last.article.text, { exact: true }).first().waitFor()
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   await reader.getByRole('article').press('ArrowLeft')
   await cited.waitFor()
+  const returning = await pauseTurn(reader, '.cb-left')
+  if (size === 'desktop') {
+    assert(returning * opening < 0, 'The previous page must turn the other way')
+    await finishTurn()
+  } else assert.equal(returning, null)
   await reader.locator('.cb-changes summary').click()
   await reader.getByRole('link', { name: /mist/ }).click()
   await reader.getByText(first.article.text, { exact: true }).first().waitFor()

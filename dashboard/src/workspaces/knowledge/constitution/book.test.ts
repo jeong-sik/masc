@@ -186,11 +186,14 @@ it('leaves an unavailable Board source unlinked and never follows a free-form ev
   expect(board.variablesOf('WorldConstitutionDebateQuery').map(q => q.id)).toEqual([nodeId])
 })
 
-it('keeps later replies in the thread without making them the account of enactment', async () => {
+it('separates full ID mentions after registration from the earlier discussion and unrelated replies', async () => {
   const { state, board } = fixture()
   const post = fakePost(postId, { comments: [
     fakeComment('before', { author: 'before', createdAtIso: new Date((at - 60) * 1000).toISOString() }),
-    fakeComment('after', { author: 'after', createdAtIso: new Date((at + 60) * 1000).toISOString() }),
+    fakeComment('after', { author: 'after', content: `${articleId}ab`,
+      createdAtIso: new Date((at + 60) * 1000).toISOString() }),
+    fakeComment('registration', { author: 'scribe', content: `${articleId}을 등록했어요.`,
+      createdAtIso: new Date((at + 120) * 1000).toISOString() }),
   ] })
   board.posts.splice(0, board.posts.length, post)
   const evidence = [{ reference: postId, boardNodeId: btoa(`BoardPost:${postId}`) }]
@@ -201,7 +204,11 @@ it('keeps later replies in the thread without making them the account of enactme
   const link = await screen.findByRole('link', { name: /before/ })
   expect(link.getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=before`)
   expect(link.closest('details')).toBeNull()
-  const summary = screen.getByText('글과 댓글 읽기')
+  const mentions = screen.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/)
+  fireEvent.click(mentions)
+  const notes = within(mentions.closest('details')!)
+  expect(notes.getByRole('link').getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=registration`)
+  const summary = screen.getByText('글과 나머지 댓글 읽기')
   const thread = summary.closest('details')!
   expect(thread.open).toBe(false)
   fireEvent.click(summary)
@@ -209,6 +216,7 @@ it('keeps later replies in the thread without making them the account of enactme
   const later = within(thread).getByRole('link', { name: /after/ })
   expect(later.getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=after`)
   expect(screen.getAllByRole('link', { name: /after/ })).toEqual([later])
+  expect(within(thread).queryByRole('link', { name: /scribe/ })).toBeNull()
   expect(board.faults).toEqual([])
 })
 

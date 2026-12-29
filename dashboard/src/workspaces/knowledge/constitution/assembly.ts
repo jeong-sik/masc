@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { formatMilliCandleObserved } from '../../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatDateTimeKo } from '../../../lib/format-time'
@@ -63,14 +63,15 @@ function Contributions({ name, debate }: { name: string; debate: Discussion }) {
 function Member({ person, book, page, debate }: { person: Seat; book: Book; page: Edition; debate: Discussion | null }) {
   const { name } = person
   const region = useRef<HTMLDivElement>(null)
-  useEffect(() => { region.current?.scrollIntoView?.({ block: 'nearest' }) }, [name])
   const [result, retry] = useSnapshot(useCallback((signal: AbortSignal) => readSeat(name, signal), [name]))
+  useLayoutEffect(() => { region.current?.scrollIntoView?.({ block: 'nearest' }) }, [name, result.kind])
   const member = result.kind === 'value' ? result.data : null
   const balance = formatMilliCandleObserved(member?.candleBalanceMilli)
   const works = [...book.current, ...book.archive].filter(row =>
     row.sequence !== page.sequence && (row.article.author === name || row.by === name || book.endedBy.get(row.sequence)?.by === name))
   return html`<div className="cb-member" ref=${region} role="region" aria-label=${`${name}의 참여 기록`}>
     <div className="cb-line">
+      ${member && !person.keeper && html`<span aria-hidden="true"><${KeeperBadge} variant="sigil" id=${name} portrait /></span>`}
       <strong>${name}</strong>
       <span>${Array.from(person.roles).join(' · ')}</span>
       ${result.kind === 'loading' && html`<span role="status">명부 확인 중…</span>`}

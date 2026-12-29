@@ -9,6 +9,13 @@ from models import SegmentKind
 out=Path(sys.argv[1]);summary=[]
 def save():
     (out/"rolling.json").write_text(json.dumps(summary,indent=2,ensure_ascii=False,allow_nan=False)+"\n")
+def origin_probe(url):
+    start=time.monotonic()
+    command=["ffprobe","-v","error","-protocol_whitelist","http,tcp","-f","hls","-live_start_index","0",
+        "-analyzeduration","1","-probesize","32","-read_intervals","%+#1","-select_streams","a:0",
+        "-show_entries","stream=time_base:packet=pts,data_hash","-show_data_hash","sha256","-of","json",url]
+    item=json.loads(subprocess.check_output(command,timeout=7))
+    return dict(raw=item,ms=round((time.monotonic()-start)*1000,2))
 def analyze(folder,channels):
     detail=[]
     for name in ("tv.mp4","radio.m4a"):
@@ -73,13 +80,16 @@ async def listen(station,client,profile,channels):
         target=dest/("after-%02d"%goal)
         if rev=="base":target=dest/("before-%02d"%goal)
         path=Path(os.environ["PRIOR"])/"scripts/radio-aircheck.py" if rev=="base" else Path("scripts/radio-aircheck.py")
+        probes=asyncio.gather(*(asyncio.to_thread(origin_probe,station.origin+links[k]) for k in ("tv","radio")))
         proc=await asyncio.create_subprocess_exec(sys.executable,"-B",path,"--port",str(station.port),"--channel","main",
             "--seconds",str(duration),"--out",target,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         body,err=await asyncio.wait_for(proc.communicate(),50)
+        orig=await probes
+        print("anchor",profile,goal,orig,flush=True)
         if not target.exists():target.mkdir()
         (target/"recorder.log").write_bytes(err)
         meta=dict(profile=profile,channels=channels,elapsed=status["elapsed_ms"],frames=output["frames"],wanted=goal,
-            seq=pos,rev=rev,requested=duration,exit=proc.returncode,error=err.decode()[:260])
+            anchors=orig,seq=pos,rev=rev,requested=duration,exit=proc.returncode,error=err.decode()[:260])
         summary.append(meta)
         save()
         print("started",meta,flush=True)
@@ -96,8 +106,8 @@ async def listen(station,client,profile,channels):
     task=asyncio.create_task(publish())
     try:
         await asyncio.wait_for(live.wait(),18)
-        for goal in [0,1,2,3,5]:
-            await capture(goal,4,"head")
+        for goal in range(9):
+            await capture(goal,[4,2,3,1,8,5,7,4,6][goal],"head")
     finally:
         task.cancel();await asyncio.gather(task,return_exceptions=True)
 async def main():
@@ -108,5 +118,15 @@ async def main():
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=14)) as http:
                 async with asyncio.timeout(95):await listen(t,http,profile,n)
         finally:await t.asyncTearDown()
-    assert len(summary)==15 and all(e["exit"]==0 and e["match"] for e in summary)
+    assert len(summary)==27
+    for e in summary:
+        rows=e["anchors"]
+        packets=[r["raw"]["packets"][0] for r in rows]
+        delta=packets[0]["pts"]-packets[1]["pts"]
+        assert all(p["raw"]["streams"][0]["time_base"]=="1/48000" for p in rows)
+        print("proof",e["profile"],e["seq"],e["requested"],delta,e["best"],e["exit"])
+        assert e["best"]["offset"]*1024==delta and e["best"]["count"]==e["best"]["packets"]
+        folder=out/e["profile"]/("after-%02d"%e["wanted"])
+        for name,p in zip(["tv.mp4","radio.m4a"],packets):
+            assert p["data_hash"]==json.loads((folder/(name+".packets.json")).read_text())[0]["data_hash"]
 asyncio.run(main())

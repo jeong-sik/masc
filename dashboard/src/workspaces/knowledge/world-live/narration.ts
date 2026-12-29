@@ -111,24 +111,26 @@ export function sameScene(previous: Scene, scene: Scene) {
   })
 }
 
-export function reportVisibility(scene: Scene, selected: readonly RecordView[]): 'current' | 'past' | 'hidden' {
+/** Null withdraws the report. A dated reference to a finished turn can
+ * stay, but that turn is no longer a destination on the live map. */
+export function endedTurns(scene: Scene, selected: readonly RecordView[]): ReadonlySet<string> | null {
   // The draft can quote every selected record, including uncited ones.
-  let past = false
+  const ended = new Set<string>()
   for (const row of selected) {
     const district = scene[row.place]
     const read = district.reportRead ?? (district.state === 'ready' ? district : null)
-    if (!read) return 'hidden'
+    if (!read) return null
     const visible = index(read).get(row.key)
     if (visible && sameRecord(visible, row)) continue
     // A successful read for this Keeper can establish that the prior turn
     // is no longer active. A missing or failed Keeper read cannot.
-    if (!visible && row.place === 'turn' && read.observedKeepers?.has(row.title)) {
-      past = true
+    if (!visible && row.place === 'turn' && read.observedKeepers?.has(row.keeper)) {
+      ended.add(row.key)
     } else {
-      return 'hidden'
+      return null
     }
   }
-  return past ? 'past' : 'current'
+  return ended
 }
 
 export interface Story {

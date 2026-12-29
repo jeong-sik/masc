@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
-import { resetObserverStateForTests } from '../../../core/observer'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
+import { keeperRosterSources, resetObserverStateForTests } from '../../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
 import { resourceCache } from '../../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../../core/time-window'
@@ -19,6 +19,7 @@ import { renderInShell } from '../../../test-support/relay-shell'
 import { RoutedScreen } from '../../../test-support/routed-screen'
 import { addedEdge, claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
 import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
+import { executionKey, planningKey } from '../../work/task-sources'
 import { MemoryTab } from '../memory-tab'
 
 function task(taskId: string, title: string, goalId: string | null) {
@@ -205,6 +206,34 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   expect(taskSource.getAttribute('href')).toBe('#/work/tasks/task-2')
   fireEvent.click(within(view.getByRole('article')).getByRole('button', { name: /han/ }))
   expect(view.getByRole('link', { name: /Keeper에서 열기/ }).getAttribute('href')).toContain('/han')
+  expect(host.requests).toHaveLength(1)
+})
+
+it('keeps a dated answer mounted during work refresh and hides it on loss of access', async () => {
+  const { view, host, click } = openWorld()
+  const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
+  fireEvent.click(cast.getByRole('button', { name: /han/ }))
+  await view.findByRole('button', { name: /Goal · 운항 재개/ })
+  host.answer = async () => reply('당시 관측', [1, 3], [1, 2, 3])
+  click('지금 해설')
+  const report = await view.findByText('당시 관측')
+  click('근거 2 지도에서 보기')
+  const mapButton = view.getByRole('button', { name: '근거 2 지도에서 보기' }) as HTMLButtonElement
+  act(() => {
+    for (const key of [keeperRosterSources.turns, executionKey, planningKey]) resourceCache.invalidateKey(key)
+  })
+  await waitFor(() => expect(mapButton.disabled).toBe(true))
+  expect(view.getByText('당시 관측')).toBe(report)
+  expect((view.getByRole('button', { name: '지금 해설' }) as HTMLButtonElement).disabled).toBe(true)
+  click('다시 읽기')
+  await waitFor(() => expect(mapButton.disabled).toBe(false))
+  expect(view.getByText('당시 관측')).toBe(report)
+  expect(view.getByRole('button', { name: /· Goal · 2건/ }).getAttribute('aria-description')).toContain('운항 재개')
+  act(() => resourceCache.rejectFrame(executionKey, currentSessionEpoch(), {
+    kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false,
+  }))
+  // The Task was selected but not cited. The narrator still read it.
+  await waitFor(() => expect(view.queryByText('당시 관측')).toBeNull())
   expect(host.requests).toHaveLength(1)
 })
 

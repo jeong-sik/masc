@@ -3,7 +3,7 @@ import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCur
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, evidence, incomplete, narrate, reportVisibility, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
+import { description, endedTurns, evidence, incomplete, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
 import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
@@ -73,13 +73,14 @@ interface Pointer {
   readonly point: (citation: Citation | null, reveal?: boolean) => void
 }
 
-function Report({ edition, point }: Pointer & { edition: Edition }) {
+function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; ended: ReadonlySet<string>; scene: Scene }) {
   const { story, mode, question, started } = edition
+  const firstLive = story.sources.findIndex(row => !ended.has(row.key))
   useLayoutEffect(() => {
-    const first = edition.story.sources[0]
-    if (first) point({ source: first, number: 1 })
+    const first = edition.story.sources[firstLive]
+    point(first ? { source: first, number: firstLive + 1 } : null)
     return () => point(null)
-  }, [edition, point])
+  }, [edition, firstLive, point])
   return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
     <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면</small>
     ${question && html`<b>${question}</b>`}
@@ -89,8 +90,10 @@ function Report({ edition, point }: Pointer & { edition: Edition }) {
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
         <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
-        <button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
-            onClick=${() => point({ source: row, number: i + 1 }, true)}>지도에서 보기</button>
+        ${ended.has(row.key) ? html`<small> · 턴 종료</small>`
+          : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
+            disabled=${scene[row.place].state !== 'ready'}
+            onClick=${() => point({ source: row, number: i + 1 }, true)}>지도에서 보기</button>`}
       </li>`)}
     </ol>
     <details>
@@ -190,7 +193,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     drop()
   }
 
-  const visibility = edition ? reportVisibility(scene, edition.story.selected) : null
+  const ended = edition && endedTurns(scene, edition.story.selected)
 
   return html`<section ref=${anchor} tabIndex=${-1} className="wl-guide" aria-label="세계 해설">
     <div className="wl-flex">
@@ -203,11 +206,11 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     </div>
     ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
     <div aria-live="polite">
-      ${edition && (visibility === 'hidden'
+      ${edition && (ended === null
         ? html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`
         : html`
-          ${visibility === 'past' && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
-          <${Report} edition=${edition} point=${point} />
+          ${ended.size > 0 && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
+          <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
         `)}
       ${problem && html`<p className="wl-warning">${problem}</p>`}
       ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button>

@@ -21,6 +21,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
       previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인' }),
   ], ago(0))
   const claims = [{ claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 }]
+  let nextShift = false
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
     priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
@@ -46,7 +47,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
           observer_instance_id: observerHeaders['x-masc-sse-instance-id'],
           keepers: ['dawn', 'moon', 'mist', 'tide', 'rain', 'noon'].map((keeper, index) => ({
             keeper_name: keeper, status: 'ok', turn: {
-              lane: 'chat_operation', owner_key: keeper, turn_ref: 'sample-' + keeper,
+              lane: 'chat_operation', owner_key: keeper, turn_ref: 'sample-' + keeper + (nextShift && keeper === 'dawn' ? '-next' : ''),
               started_at_unix: instant / 1000 - 200,
               preview: { activity: ['streaming', 'waiting', 'tool'][index % 3],
                 updated_at_unix: instant / 1000 - index * 20,
@@ -131,6 +132,20 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('근거 2 지도에서 보기')
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
   await capture(page, size + '-world-guide')
+  // A new turn in the roster first invalidates the entire read. Keep the
+  // operator's open disclosure and Goal pin, then retire the old turn pin.
+  const evidence = world.locator('.wl-report details')
+  await evidence.locator('summary').click()
+  const openReport = await evidence.elementHandle()
+  nextShift = true
+  notify({ dataset: 'keeper_turns' })
+  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor({ state: 'detached' })
+  await world.getByRole('button', { name: /· Keeper · 6명/ }).waitFor()
+  assert(await openReport.evaluate(node => node.isConnected && node.open), 'A roster refresh reset the open report')
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  assert.match(await world.getByRole('button', { name: /· Goal · 1건/ }).getAttribute('aria-description'), /야간 운항 재개/)
+  await evidence.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-turn')
   await world.getByRole('button', { name: /· Goal · 1건/ }).click()
   assert.equal(await world.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href'),
     '#' + entityPath(ROUTE.workGoals, task.goalId))
@@ -219,5 +234,5 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await capture(page, size + '-world-pinned')
   assert.deepEqual(log.faults, [])
   assert.equal(questions.length, 5)
-  console.info(size, 'World followed a Keeper, reviewed sources, compared changes and kept a draft pinned on SSE')
+  console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
 }

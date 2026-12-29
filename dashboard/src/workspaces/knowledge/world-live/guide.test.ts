@@ -12,24 +12,30 @@ const reviewed = (text: string, sources = [1]) => Response.json({
 })
 
 const runningTurn = {
-  place: 'turn', state: 'waiting', version: 'same', key: 'one-turn', title: 'han', line: '기다리는 중', at: 10, href: '#han',
+  place: 'turn', keeper: 'han', state: 'waiting', version: 'same', key: 'one-turn', title: '한', line: '기다리는 중', at: 10, href: '#han',
 } satisfies RecordView
 
-function page(seq: number, connected = true, preview = runningTurn.line,
-  turn: RecordView | null = runningTurn, draft: Draft | null = null, keeperObserved = true,
-  turnDistrict?: District) {
+function page(seq: number, options: {
+  connected?: boolean
+  turn?: RecordView | null
+  draft?: Draft
+  keeperObserved?: boolean
+  turnDistrict?: District
+  point?: (citation: Citation | null) => void
+} = {}) {
+  const { connected = true, turn = runningTurn, draft = null, keeperObserved = true, point = vi.fn() } = options
   const empty: District = { state: 'ready', note: null, records: [] }
   const scene: Scene = {
     board: empty, candle: empty, goal: empty, task: empty,
-    turn: turnDistrict ?? {
-      ...empty, records: turn ? [{ ...turn, line: preview }] : [],
-      observedKeepers: new Set(keeperObserved ? [runningTurn.title] : []),
+    turn: options.turnDistrict ?? {
+      ...empty, records: turn ? [turn] : [],
+      observedKeepers: new Set(keeperObserved ? [runningTurn.keeper] : []),
     },
     memory: { ...empty, records: [{
       place: 'memory', state: 'added', version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
   }
-  return html`<${Guide} scene=${scene} pick=${null} draft=${draft} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
+  return html`<${Guide} scene=${scene} pick=${null} draft=${draft} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${point} />`
 }
 
 afterEach(() => {
@@ -59,7 +65,7 @@ it('moves the map back to the first citation of a new edition even when it is th
   authSession.value = makeSignedInSession()
   const point = vi.fn<(citation: Citation | null) => void>()
   const empty: District = { state: 'ready', note: null, records: [] }
-  const keeper: RecordView = { place: 'turn', state: 'waiting', version: 'same', key: 'dawn', title: 'dawn', line: '준비', at: 12, href: '#dawn' }
+  const keeper: RecordView = { place: 'turn', keeper: 'dawn', state: 'waiting', version: 'same', key: 'dawn', title: 'dawn', line: '준비', at: 12, href: '#dawn' }
   function show(id: string) {
     const scene: Scene = {
       board: empty, candle: empty, goal: empty, memory: empty,
@@ -102,9 +108,9 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   expect(sent).toHaveLength(2)
   expect(sent[1]).toContain('기록 3')
   await act(async () => { release(answer()) })
-  view.rerender(page(3, true, '답변 수신 중'))
+  view.rerender(page(3, { turn: { ...runningTurn, line: '답변 수신 중', at: 11 } }))
   await advance()
-  view.rerender(page(4, false))
+  view.rerender(page(4, { connected: false }))
   await advance()
   expect(sent).toHaveLength(2)
   expect(view.getByText('관측')).toBeTruthy()
@@ -126,9 +132,9 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   await advance()
   expect(sent).toHaveLength(4)
   expect(view.getByText('관측')).toBeTruthy()
-  view.rerender(page(5, true, runningTurn.line, { ...runningTurn, key: 'next-turn' }))
+  view.rerender(page(5, { turn: { ...runningTurn, key: 'next-turn' } }))
   expect(view.getByText('관측')).toBeTruthy()
-  expect(view.getByText(/관측 이후 끝난 턴/)).toBeTruthy()
+  expect(view.queryByRole('button', { name: '근거 1 지도에서 보기' })).toBeNull()
   expect(view.queryByText('취소한 답')).toBeNull()
 })
 
@@ -136,17 +142,22 @@ it('shows a dated report when a cited turn ends during the request, if the Keepe
   authSession.value = makeSignedInSession()
   let release!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise(resolve => { release = resolve })))
-  const view = render(page(1))
+  const point = vi.fn<(citation: Citation | null) => void>()
+  const view = render(page(1, { point }))
   fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
   const usingTool: RecordView = { ...runningTurn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
-  view.rerender(page(1, true, '도구 사용 중', usingTool))
-  view.rerender(page(1, true, runningTurn.line, null))
-  await act(async () => { release(reviewed('도구 이전 관측')) })
+  view.rerender(page(1, { point, turn: usingTool }))
+  view.rerender(page(1, { point, turn: null }))
+  await act(async () => { release(reviewed('도구 이전 관측', [1, 2])) })
   expect(view.getByText('도구 이전 관측')).toBeTruthy()
-  expect(view.getByText(/관측 이후 끝난 턴/)).toBeTruthy()
+  expect(view.getByRole('link', { name: /Keeper/ }).getAttribute('href')).toBe('#han')
+  expect(view.queryByRole('button', { name: '근거 1 지도에서 보기' })).toBeNull()
+  expect(view.getByRole('button', { name: '근거 2 지도에서 보기' })).toBeTruthy()
+  expect(point.mock.calls.at(-1)?.[0]).toMatchObject({ number: 2, source: { key: 'memory:1' } })
 
-  view.rerender(page(1, true, runningTurn.line, null, null, false))
+  view.rerender(page(1, { point, turn: null, keeperObserved: false }))
   expect(view.queryByText('도구 이전 관측')).toBeNull()
+  expect(point.mock.calls.at(-1)?.[0]).toBeNull()
 })
 
 it('keeps an open report mounted during a turn refresh and hides it on a failed read', async () => {
@@ -158,15 +169,15 @@ it('keeps an open report mounted during a turn refresh and hides it on a failed 
   const details = report.querySelector('details')!
   details.open = true
   const stale: District = { state: 'stale', note: null, records: [] }
-  view.rerender(page(1, true, runningTurn.line, runningTurn, null, true, {
-    ...stale, reportRead: { records: [runningTurn], observedKeepers: new Set([runningTurn.title]) },
-  }))
+  view.rerender(page(1, { turnDistrict: {
+    ...stale, reportRead: { records: [runningTurn], observedKeepers: new Set([runningTurn.keeper]) },
+  } }))
   expect(view.getByText('관측 유지').closest('article')).toBe(report)
   expect(details.open).toBe(true)
 
   view.rerender(page(1))
   expect(view.getByText('관측 유지').closest('article')).toBe(report)
-  view.rerender(page(1, true, runningTurn.line, runningTurn, null, true, stale))
+  view.rerender(page(1, { turnDistrict: stale }))
   expect(view.queryByText('관측 유지')).toBeNull()
 })
 
@@ -174,13 +185,13 @@ it('keeps a question bound through tool activity and blocks it when its task lin
   authSession.value = makeSignedInSession()
   const turn = { ...runningTurn, next: 'task:task-a' }
   const draft: Draft = { words: '어떤 일을 하고 있어?', target: { pick: { place: 'turn', key: turn.key }, records: [turn] } }
-  const view = render(page(1, true, turn.line, turn, draft))
+  const view = render(page(1, { turn, draft }))
   const send = () => view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement
   expect(send().disabled).toBe(false)
   const usingTool: RecordView = { ...turn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
-  view.rerender(page(1, true, '도구 사용 중', usingTool, draft))
+  view.rerender(page(1, { turn: usingTool, draft }))
   expect(send().disabled).toBe(false)
-  view.rerender(page(1, true, usingTool.line, { ...usingTool, next: 'task:task-b' }, draft))
+  view.rerender(page(1, { turn: { ...usingTool, next: 'task:task-b' }, draft }))
   expect(send().disabled).toBe(true)
 })
 

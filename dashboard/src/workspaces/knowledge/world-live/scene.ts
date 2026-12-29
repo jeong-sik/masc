@@ -34,6 +34,7 @@ interface SourceState {
  * versions stay in the browser. Only public references go to the model. */
 export type RecordView = {
   [P in Place]: { readonly place: P; readonly state: SourceState[P] }
+    & (P extends 'turn' ? { readonly keeper: string } : unknown)
 }[Place] & {
   readonly key: string
   readonly version: string
@@ -71,7 +72,8 @@ export function unread(state: Exclude<District['state'], 'ready'>): District {
 
 function district<T>(obs: Observed<T>, build: (data: T) => District): District {
   if (obs.kind !== 'value') return unread(obs.kind === 'loading' ? 'loading' : 'unavailable')
-  if (obs.stale || obs.refreshError) return unread('stale')
+  if (obs.refreshError) return unread('unavailable')
+  if (obs.stale) return unread('stale')
   return build(obs.data)
 }
 
@@ -107,7 +109,7 @@ export function keepers({ turns, previews }: RunningTurnsRead): District {
         key: JSON.stringify(['turn', name, turn.turn_ref ?? turn.started_at_unix]),
         state: preview?.activity ?? 'running',
         version: JSON.stringify([task, preview?.preparation?.phase, preview?.preparation?.state, open]),
-        place: 'turn', title: name, line: preview ? turnDoing(preview).phrase : TURN_RUNNING_PHRASE,
+        place: 'turn', keeper: name, title: name, line: preview ? turnDoing(preview).phrase : TURN_RUNNING_PHRASE,
         at: (preview?.updated_at_unix ?? turn.started_at_unix) * 1000,
         href: `#${keeperPath(name, 'chat')}`,
         ...(task && { next: `task:${task}`, detail: `턴 시작 시 Task · ${task}` }),

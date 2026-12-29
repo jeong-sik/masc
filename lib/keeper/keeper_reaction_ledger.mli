@@ -425,7 +425,13 @@ val summary_for_keeper :
     all valid rows in the window (including repeated turn reactions on an
     existing stimulus), whereas ["latest_stimulus_id"] retains the stimulus
     identity of the last first-observed event in the window so duplicate replay
-    rows cannot overwrite the stimulus watermark. *)
+    rows cannot overwrite the stimulus watermark.
+
+    [recent_row_limit] and [recent_start_row] bound activity and pending work.
+    [quarantined_row_count] and [quarantine_reason_counts] cover all retained
+    rows. [recent_quarantined_row_count] covers only the tail. A failed scan
+    cannot establish that either count is zero. Removing a partition removes
+    its evidence, without acknowledging a repair. *)
 
 val fleet_summary_json :
   base_path:string ->
@@ -443,6 +449,8 @@ val fleet_summary_json :
     pending in the ledger fold remain actionable. Recoverable, fenced, unknown,
     unread, quarantined, or unmatched pending work still requires attention.
     The displayed ID cap is never used to decide the health verdict.
+    A retained quarantine outside the activity window still degrades the
+    fleet. The per-Keeper incidents name positions without exposing payloads.
 
     This is an occurrence-level, bounded, sequential observation. The existing
     ledger fold coalesces rows by stimulus ID and a reaction for an ID clears

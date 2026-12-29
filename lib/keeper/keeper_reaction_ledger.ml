@@ -1457,10 +1457,9 @@ let nested_float_field outer inner json =
   | None -> None
 ;;
 
-let summary_schema = "keeper.reaction_ledger.summary.v2"
-let fleet_summary_schema = "keeper.reaction_ledger.fleet_summary.v3"
-
-;;
+let summary_schema = "keeper.reaction_ledger.summary.v3"
+let fleet_summary_schema = "keeper.reaction_ledger.fleet_summary.v4"
+let quarantine_scope = `String "retained_ledger"
 
 module String_count_map = Map.Make (String)
 
@@ -1668,13 +1667,32 @@ let pending_needs_attention observation stimulus_id =
       | Lifecycle_unknown _ -> true
 ;;
 
+module History = Keeper_reaction_history
+module Histories = Map.Make (String)
+
+(* Only the last fleet occupies this index. The immutable inputs are checked
+   against their file paths and cursors, so concurrent refreshes can cost
+   another read but cannot mix workspace data. *)
+let last_fleet : History.t Histories.t Atomic.t = Atomic.make Histories.empty
+
+let incident_json keeper_name ({ day; row_in_day; reason } : History.incident) =
+  let reason = row_quarantine_reason_to_string reason in
+  let id = Printf.sprintf "%s/%s/%d/%s" keeper_name day row_in_day reason in
+  `Assoc
+    [ "incident_id", `String id; "day", `String day
+    ; "row_in_day", `Int row_in_day; "reason", `String reason ]
+;;
+
 type keeper_summary =
   { status : keeper_summary_status
   ; pending_attention_count : int
+  ; history : History.t option
   ; json : Yojson.Safe.t
   }
 
-let summarize_rows ~keeper_name ~pending_queue rows =
+let summarize_rows ~keeper_name ~pending_queue ~limit history =
+  let retained = History.reading history in
+  let rows = retained.recent in
   let scanned_row_count = List.length rows in
   let current_event_ids = ref Event_id_set.empty in
   let row_count = ref 0 in
@@ -1684,8 +1702,7 @@ let summarize_rows ~keeper_name ~pending_queue rows =
   let turn_finished_count = ref 0 in
   let event_queue_ack_count = ref 0 in
   let event_queue_cancelled_count = ref 0 in
-  let quarantined_row_count = ref 0 in
-  let quarantine_reason_counts = ref String_count_map.empty in
+  let recent_quarantined = ref 0 in
   let latest_recorded_at = ref None in
   let latest_stimulus_id = ref None in
   let stimulus_seen = Hashtbl.create 16 in
@@ -1695,13 +1712,6 @@ let summarize_rows ~keeper_name ~pending_queue rows =
   let stimulus_order = ref [] in
   let latest_board_cursor = ref None in
   let cursor_swept_stimulus_count = ref 0 in
-  let note_quarantine reason =
-    incr quarantined_row_count;
-    quarantine_reason_counts :=
-      increment_string_count
-        (row_quarantine_reason_to_string reason)
-        !quarantine_reason_counts
-  in
   (* Only schedule occurrences use [post_id] itself as the ledger identity.
      For other kinds an ID can name more than one queue entry (for example,
      separate comments on the same Board post). Do not let one such entry
@@ -1806,11 +1816,8 @@ let summarize_rows ~keeper_name ~pending_queue rows =
   in
   List.iter
     (function
-      | Dated_jsonl.Malformed_json _ -> note_quarantine Malformed_json_row
-      | Dated_jsonl.Parsed row ->
-        (match decode_current_row ~keeper_name row with
-         | Error reason -> note_quarantine reason
-         | Ok current_row -> note_current_row current_row))
+      | Error _ -> incr recent_quarantined
+      | Ok current_row -> note_current_row current_row)
     rows;
   let pending_stimulus_ids =
     !stimulus_order
@@ -1830,14 +1837,15 @@ let summarize_rows ~keeper_name ~pending_queue rows =
       0
       pending_stimulus_ids
   in
-  let degraded_signal_count = pending_attention_count + !quarantined_row_count in
+  let degraded_signal_count = pending_attention_count + retained.quarantined in
   let status =
-    if !row_count = 0 && !quarantined_row_count = 0 then Summary_empty
+    if retained.rows = 0 then Summary_empty
     else if degraded_signal_count = 0 then Summary_ok
     else Summary_degraded
   in
   { status
   ; pending_attention_count
+  ; history = Some history
   ; json = `Assoc
     [ "schema", `String summary_schema
     ; "keeper_name", `String keeper_name
@@ -1851,9 +1859,17 @@ let summarize_rows ~keeper_name ~pending_queue rows =
     ; "turn_finished_count", `Int !turn_finished_count
     ; "event_queue_ack_count", `Int !event_queue_ack_count
     ; "event_queue_cancelled_count", `Int !event_queue_cancelled_count
-    ; "quarantined_row_count", `Int !quarantined_row_count
-    ; ( "quarantine_reason_counts"
-      , string_count_map_json ~field:"reason" !quarantine_reason_counts )
+    ; "recent_row_limit", `Int limit
+    ; "recent_start_row",
+        (if scanned_row_count = 0 then `Null else `Int (retained.rows - scanned_row_count + 1))
+    ; "recent_quarantined_row_count", `Int !recent_quarantined
+    ; "quarantine_scope", quarantine_scope
+    ; "retained_row_count", `Int retained.rows
+    ; "quarantined_row_count", `Int retained.quarantined
+    ; "quarantine_reason_counts",
+        string_count_map_json ~field:"reason" (String_count_map.of_list retained.counts)
+    ; "quarantine_incidents", `List (List.map (incident_json keeper_name) retained.incidents)
+    ; "quarantine_incidents_truncated", `Bool (retained.quarantined > List.length retained.incidents)
     ; "cursor_swept_stimulus_count", `Int !cursor_swept_stimulus_count
     ; "pending_stimulus_count", `Int pending_stimulus_count
     ; "attention_required_stimulus_count", `Int pending_attention_count
@@ -1868,8 +1884,9 @@ let summarize_rows ~keeper_name ~pending_queue rows =
     ] }
 ;;
 
-let error_summary ~keeper_name error =
+let error_summary ~keeper_name ~limit error =
   { status = Summary_unknown
+  ; history = None
   ; pending_attention_count = 0
   ; json = `Assoc
     [ "schema", `String summary_schema
@@ -1884,8 +1901,15 @@ let error_summary ~keeper_name error =
     ; "turn_finished_count", `Int 0
     ; "event_queue_ack_count", `Int 0
     ; "event_queue_cancelled_count", `Int 0
-    ; "quarantined_row_count", `Int 0
+    ; "recent_row_limit", `Int limit
+    ; "recent_start_row", `Null
+    ; "recent_quarantined_row_count", `Null
+    ; "quarantine_scope", quarantine_scope
+    ; "retained_row_count", `Null
+    ; "quarantined_row_count", `Null
     ; "quarantine_reason_counts", `List []
+    ; "quarantine_incidents", `List []
+    ; "quarantine_incidents_truncated", `Null
     ; "cursor_swept_stimulus_count", `Int 0
     ; "pending_stimulus_count", `Int 0
     ; "attention_required_stimulus_count", `Int 0
@@ -1896,44 +1920,35 @@ let error_summary ~keeper_name error =
     ] }
 ;;
 
-let recent_rows
-  : (string * int, Dated_jsonl.recent_entry list) File_version_cache.Strict.Paths.t =
+let histories : (string * string * int, History.t) File_version_cache.Strict.Paths.t =
   File_version_cache.Strict.Paths.create ()
 ;;
 
-let read_recent_cached ~base_path ~keeper_name ~limit =
+let read_history ~base_path ~keeper_name ~limit =
   let open Result.Syntax in
   let* store = checked_store ~base_path ~keeper_name in
-  File_version_cache.Strict.Paths.load
-    recent_rows
-    (Dated_jsonl.base_dir store, limit)
+  File_version_cache.Strict.Paths.load histories
+    (Dated_jsonl.base_dir store, keeper_name, limit)
     ~paths:(fun () -> Dated_jsonl.paths store)
-    ~decode:(fun () -> Dated_jsonl.read_recent_result store limit)
+    ~decode:(fun () ->
+      let previous = Histories.find_opt keeper_name (Atomic.get last_fleet) in
+      History.read store ~keeper_name ~limit ~previous)
 ;;
 
-(* The status travels with the JSON so the fleet roll-up can read it without
-   parsing what this module just wrote. *)
 let summary_with_status ~base_path ~keeper_name ~pending_queue ~limit =
+  let limit = max 0 limit in
   try
-    match read_recent_cached ~base_path ~keeper_name ~limit with
-    | Ok rows -> summarize_rows ~keeper_name ~pending_queue rows
+    match read_history ~base_path ~keeper_name ~limit with
+    | Ok history -> summarize_rows ~keeper_name ~pending_queue ~limit history
     | Error error ->
-      error_summary
-        ~keeper_name
-        (Dated_jsonl.read_error_to_string error)
+      error_summary ~keeper_name ~limit (Dated_jsonl.read_error_to_string error)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn -> error_summary ~keeper_name (Printexc.to_string exn)
+  | exn -> error_summary ~keeper_name ~limit (Printexc.to_string exn)
 ;;
 
 let summary_for_keeper ~base_path ~keeper_name ~limit =
   (summary_with_status ~base_path ~keeper_name ~pending_queue:Queue_unobserved ~limit).json
-;;
-
-let summary_read_error_count json =
-  match Json_util.assoc_member_opt "read_error" json with
-  | Some (`String _) -> 1
-  | _ -> 0
 ;;
 
 let unavailable_fleet_summary_json () =
@@ -1952,7 +1967,11 @@ let unavailable_fleet_summary_json () =
     ; "turn_finished_count", `Int 0
     ; "event_queue_ack_count", `Int 0
     ; "event_queue_cancelled_count", `Int 0
-    ; "quarantined_row_count", `Int 0
+    ; "recent_row_limit_per_keeper", `Null
+    ; "recent_quarantined_row_count", `Null
+    ; "quarantine_scope", quarantine_scope
+    ; "retained_row_count", `Null
+    ; "quarantined_row_count", `Null
     ; "quarantine_reason_counts", `List []
     ; "quarantined_rows_by_keeper", `List []
     ; "cursor_swept_stimulus_count", `Int 0
@@ -2042,6 +2061,14 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
           ~limit:limit_per_keeper)
       durable_event_queue_summaries
   in
+  let index =
+    List.fold_left2 (fun acc name summary ->
+      match summary.history with
+      | Some history -> Histories.add name history acc
+      | None -> acc)
+      Histories.empty keeper_names summaries_with_status
+  in
+  Atomic.set last_fleet index;
   let summaries = List.map (fun summary -> summary.json) summaries_with_status in
   let pending_attention_count =
     List.fold_left (fun count summary -> count + summary.pending_attention_count)
@@ -2114,53 +2141,42 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
       summaries
   in
   let quarantined_rows_by_keeper =
-    List.filter_map
-      (fun summary ->
-        let quarantined_count = int_field "quarantined_row_count" summary in
-        if quarantined_count = 0
-        then None
-        else
-          Some
-            (`Assoc
-               [ "keeper_name"
-               , (match string_field "keeper_name" summary with
-                  | Some value -> `String value
-                  | None -> `String "unknown")
-               ; "quarantined_row_count", `Int quarantined_count
-               ; ( "quarantine_reason_counts"
-                 , `List (list_field "quarantine_reason_counts" summary) )
-               ]))
-      summaries
+    Histories.bindings index
+    |> List.filter_map (fun (keeper_name, history) ->
+         let retained = History.reading history in
+         if retained.quarantined = 0 then None
+         else
+           Some
+             (`Assoc
+                [ "keeper_name", `String keeper_name
+                ; "quarantined_row_count", `Int retained.quarantined
+                ; "quarantine_reason_counts",
+                    string_count_map_json ~field:"reason" (String_count_map.of_list retained.counts)
+                ]))
+  in
+  let retained_totals count =
+    Histories.fold (fun _ history total -> total + count (History.reading history)) index 0
   in
   let quarantine_reason_counts =
-    List.fold_left
-      (fun counts summary ->
-        List.fold_left
-          (fun counts item ->
-            match string_field "reason" item with
-            | Some reason ->
-              let count = int_field "count" item in
-              add_string_count reason count counts
-            | None -> counts)
-          counts
-          (list_field "quarantine_reason_counts" summary))
-      String_count_map.empty
-      summaries
+    Histories.fold (fun _ history counts ->
+      List.fold_left
+        (fun counts (reason, n) -> add_string_count reason n counts)
+        counts (History.reading history).counts)
+      index String_count_map.empty
     |> string_count_map_json ~field:"reason"
   in
-  let read_error_count =
-    List.fold_left
-      (fun acc summary -> acc + summary_read_error_count summary)
-      0
-      summaries
-  in
+  let read_error_count = List.length keeper_names - Histories.cardinal index in
   let pending_count = total_int "pending_stimulus_count" in
-  let quarantined_row_count = total_int "quarantined_row_count" in
+  let quarantined_row_count = retained_totals (fun reading -> reading.quarantined) in
   let row_count = total_int "row_count" in
   let durable_event_queue_discovery_error_count =
     match durable_event_queue_discovery.read_error with
     | Some _ -> 1
     | None -> 0
+  in
+  let counted n =
+    if read_error_count = 0 && durable_event_queue_discovery_error_count = 0
+    then `Int n else `Null
   in
   let status_reasons =
     []
@@ -2194,7 +2210,7 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
         (fun summary -> summary.status = Summary_degraded)
         summaries_with_status
     then Summary_degraded
-    else if row_count = 0 && durable_event_queue_count = 0 then Summary_empty
+    else if retained_totals (fun reading -> reading.rows) = 0 && durable_event_queue_count = 0 then Summary_empty
     else Summary_ok
   in
   `Assoc
@@ -2215,7 +2231,11 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
     ; "event_queue_ack_count", `Int (total_int "event_queue_ack_count")
     ; ( "event_queue_cancelled_count"
       , `Int (total_int "event_queue_cancelled_count") )
-    ; "quarantined_row_count", `Int quarantined_row_count
+    ; "recent_row_limit_per_keeper", `Int (max 0 limit_per_keeper)
+    ; "recent_quarantined_row_count", counted (total_int "recent_quarantined_row_count")
+    ; "quarantine_scope", quarantine_scope
+    ; "retained_row_count", counted (retained_totals (fun reading -> reading.rows))
+    ; "quarantined_row_count", counted quarantined_row_count
     ; "quarantine_reason_counts", quarantine_reason_counts
     ; "quarantined_rows_by_keeper", `List quarantined_rows_by_keeper
     ; "cursor_swept_stimulus_count", `Int (total_int "cursor_swept_stimulus_count")

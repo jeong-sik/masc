@@ -13,6 +13,8 @@ const checkBars = (app, width) => app.evaluate((root, width) => {
     const wrong = boxes.filter(({ box }, i) => {
       const before = boxes[i - 1]?.box
       if (Math.abs(box.height - boxes[0].box.height) > 0.5) return true
+      // A finger needs a phone's button to be as wide as it is high.
+      if (width < 480 && box.width < box.height - 0.5) return true
       if (!before || box.top >= before.bottom) return false
       return Math.abs(box.top - before.top) > 0.5 || box.left < before.right - 1.5
     })

@@ -3015,16 +3015,20 @@ export function mountStudio(host, bridge) {
     ui.manualMenu.open = open
     if (!open && inside) ui.manualMenu.querySelector('summary').focus()
   }
+  // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:
+  // the part of the page that it is in, or the page itself.
+  const hears = (e) => (host.contains(e.target) || e.target.contains(host)) && !e.isComposing &&
+    !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
   // The manual lies over the score, so Escape closes it before the score drops a selection.
-  host.querySelector('.music-studio').addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !ui.manualMenu.open || document.querySelector('dialog[open]')) return
+  function leaveManual(e) {
+    if (e.key !== 'Escape' || !ui.manualMenu.open || !hears(e)) return
     e.preventDefault()
     e.stopPropagation()
     showManual(false)
-  }, true)
+  }
+  document.addEventListener('keydown', leaveManual, true)
   function keys(e) {
-    if (e.defaultPrevented || !e.target?.matches) return
-    if (e.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
+    if (e.defaultPrevented || !e.target?.matches || !hears(e)) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
     const typing = e.target.matches('textarea, input:not([type=range])') || e.target.isContentEditable
     // It opens beside the score, which keeps the keyboard.
@@ -3168,6 +3172,7 @@ export function mountStudio(host, bridge) {
     cubaseView?.close()
     roll.close()
     host.removeEventListener('focusin', focused)
+    document.removeEventListener('keydown', leaveManual, true)
     host.removeEventListener('keydown', keys)
     document.removeEventListener('keydown', around)
     host.replaceChildren()

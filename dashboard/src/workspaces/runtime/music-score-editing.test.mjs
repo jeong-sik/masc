@@ -475,6 +475,11 @@ it('opens the manual beside the score, and tries one task from it on a practice 
   // The score has a use for Escape as well, and gets it once the manual is closed.
   ask(field('paper'), { key: 'Escape' })
   expect(field('manualMenu').open).toBe(false)
+  // After a click beside the controls the page holds the focus.
+  ask(document.body)
+  expect(field('manualMenu').open).toBe(true)
+  ask(document.body, { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
   ask(field('paper'))
   const name = field('manualMenu').querySelector('summary')
   field('learn').focus()

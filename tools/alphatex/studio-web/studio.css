@@ -318,6 +318,7 @@
   .ms-appbar h3 {flex:0 1 auto;max-width:70%}
   .ms-appbar .ms-popover {position:static}
   .ms-appbar .ms-popover > div {left:8px;right:8px;top:calc(100% - 4px);width:auto;max-width:none;box-sizing:border-box}
+  .music-studio :where(.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector) :is(button,summary) {min-width:var(--ms-control)}
   .ms-document {position:relative}
   .ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-always,.ms-edit-bar,.ms-inspector {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
   .ms-document :is(.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-always,.ms-edit-bar,.ms-inspector) > * {flex:none}

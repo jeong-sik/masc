@@ -9,14 +9,9 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import ExitStack, closing
-from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
-import re
-import stat
-import subprocess
 import sys
 import time
 import tomllib
@@ -27,47 +22,15 @@ if _RADIO_DIR not in sys.path:
 
 from models import HANDLE_RE, SLUG_RE
 
-OPERATOR_TIMEOUT = 10
-MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-
-
-class RadioCtlError(ValueError):
-    """Operator-facing error containing no raw credentials or stack traces."""
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import masc_operator as operator_client
+from masc_operator import OPERATOR_TIMEOUT, OperatorError as RadioCtlError
 
 
 def _slug(value: str, label: str) -> str:
     if not isinstance(value, str) or not SLUG_RE.fullmatch(value) or len(value) > 64:
         raise RadioCtlError(f"Invalid {label}: use lowercase letters, digits, and hyphens")
     return value
-
-
-def _port(value: int) -> int:
-    if type(value) is not int or not (1 <= value <= 65535):
-        raise RadioCtlError("masc-port must be an integer between 1 and 65535")
-    return value
-
-
-def read_session_cookie(base: Path) -> str:
-    with ExitStack() as resources:
-        directory = None
-        for part in ((base / ".masc").resolve(strict=True), "auth"):
-            directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-            resources.callback(os.close, directory)
-            info = os.fstat(directory)
-            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                raise RadioCtlError("Workspace auth directory must be owner-controlled")
-        fd = os.open("local-operator.session", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                    or info.st_nlink != 1 or info.st_mode & 0o077):
-                raise RadioCtlError("local-operator.session must be a private owner-only file")
-            cookie = stream.read(4096).strip(b" \t\n\r\f")
-    ident, _, secret = cookie.rpartition(b".")
-    if (not re.fullmatch(rb"[a-zA-Z0-9._:-]{1,255}", ident) or ident in (b".", b"..")
-            or not re.fullmatch(rb"[0-9a-f]{64}", secret)):
-        raise RadioCtlError("Refresh the local operator session with masc login")
-    return cookie.decode("ascii")
 
 
 def find_applied_instance(snapshot: dict, installation: str) -> dict:
@@ -108,75 +71,11 @@ def find_applied_instance(snapshot: dict, installation: str) -> dict:
     return inst
 
 
-def verify_workspace_server(base: Path, port: int, *, timeout: int = OPERATOR_TIMEOUT) -> None:
-    """Confirm that `port` is owned by `base` before reading or transmitting session cookies."""
-    cmd = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
-    try:
-        raw = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=timeout)
-    except FileNotFoundError:
-        raise RadioCtlError("Install masc or add it to PATH before connecting") from None
-    except PermissionError:
-        raise RadioCtlError("Check permission to run masc") from None
-    except subprocess.TimeoutExpired:
-        raise RadioCtlError("Workspace check timed out; verify MASC server and port") from None
-    except (subprocess.SubprocessError, OSError):
-        raise RadioCtlError(f"Failed verifying MASC workspace identity on port {port}") from None
-    try:
-        owner = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise RadioCtlError("Unexpected response from masc setup-server") from None
-    if not isinstance(owner, dict) or owner.get("server_answers") is not True:
-        raise RadioCtlError(f"MASC server did not answer on port {port}")
-    if owner.get("status") != "same_workspace":
-        raise RadioCtlError("Target MASC server is serving a different workspace")
-
-
-class RadioOperatorClient:
+class RadioOperatorClient(operator_client.LocalOperator):
     def __init__(self, base: Path, port: int, installation: str = "radio", *, timeout: int = OPERATOR_TIMEOUT):
-        self.base = base.resolve(strict=True)
-        self.port = _port(port)
         self.installation = _slug(installation, "installation")
-        self.timeout = max(5, min(int(timeout), 300))
-        verify_workspace_server(self.base, self.port, timeout=self.timeout)
-        try:
-            cookie = read_session_cookie(self.base)
-        except OSError:
-            raise RadioCtlError("Cannot read local operator session; run masc login") from None
-        self.headers = {"Cookie": f"__Host-masc_session={cookie}"}
-        health = self.http("/health")
-        if (health.get("paths") or {}).get("effective_base_path") != str(self.base):
-            raise RadioCtlError("Target MASC server is serving a different workspace")
-        csrf = self.http("/auth/session").get("csrf_token")
-        if not isinstance(csrf, str) or not re.fullmatch(r"[0-9a-f]{64}", csrf):
-            raise RadioCtlError("Invalid CSRF token; refresh local operator session")
-        self.headers.update({
-            "Origin": f"http://127.0.0.1:{self.port}",
-            "Content-Type": "application/json",
-            "x-masc-csrf-token": csrf,
-        })
+        super().__init__(base, port, timeout=timeout)
         self.instance = find_applied_instance(self.http("/api/v1/lane-addons"), self.installation)
-
-    def http(self, path: str, data: dict | None = None) -> dict:
-        try:
-            with closing(HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)) as conn:
-                conn.request(
-                    "GET" if data is None else "POST",
-                    path,
-                    headers=self.headers,
-                    body=None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8"),
-                )
-                with conn.getresponse() as resp:
-                    if resp.status != 200:
-                        raise RadioCtlError(f"{path} returned HTTP {resp.status}")
-                    raw = resp.read(MAX_RESPONSE_BYTES + 1)
-                    if len(raw) > MAX_RESPONSE_BYTES:
-                        raise RadioCtlError(f"{path} response exceeded size limit")
-                    parsed = json.loads(raw.decode("utf-8"))
-                    if not isinstance(parsed, dict):
-                        raise RadioCtlError(f"{path} returned unexpected JSON payload")
-                    return parsed
-        except (OSError, HTTPException, UnicodeDecodeError, json.JSONDecodeError):
-            raise RadioCtlError(f"Failed communicating with local MASC server on port {self.port}") from None
 
     def invoke(self, tool: str, arguments: dict) -> dict:
         resp = self.http("/api/v1/lane-addons/operator", {

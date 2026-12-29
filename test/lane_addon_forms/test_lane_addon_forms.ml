@@ -225,6 +225,47 @@ let terminal_reply_and_failed_lookup () =
   let other = {|{"kind":"another"}|} in
   let changed = Modal_form.modal_update_active_field (Fun.const other) draft in
   let edited = {failed with inline_modal=Some changed} in
+  let closed = {failed with inline_modal=None} in
+  let reopened, _ = Nav_forms.open_inline_modal closed menu in
+  let notify (model : Model.t) (result, level) =
+    let after, commands = step model id first `Post result in
+    Alcotest.(check bool) "a checked action reports its outcome without touching the current editor" true
+      (after.inline_modal == model.inline_modal && after.runtime.addon_action_visit = None &&
+       after.runtime.addon_pending_actions = [] && after.toast != model.toast &&
+       Option.exists (fun (notice : Model.toast) -> notice.level = level) after.toast &&
+       not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands));
+    if level = Model.Toast_success then
+      let receipt = Option.get (Observed.to_option after.runtime.addon_last_action_receipt) in
+      Alcotest.(check bool) "the completion remains available after the notification" true
+        (receipt.request_id = id && receipt.state = Confirmed)
+  in
+  List.iter (fun model -> List.iter (notify model)
+    [confirmed, Model.Toast_success; missing, Model.Toast_error;
+     read id Failed_before_effect None, Model.Toast_error]) [edited; closed; reopened];
+  let checking, commands = slash sending run in
+  let failed_check = reply checking id (lookup id commands) `Lookup lost in
+  notify failed_check (confirmed, Model.Toast_success);
+  let checking_other, commands = slash closed ("/addon status " ^ instance_id ^ " another-id") in
+  let owner = lookup "another-id" commands in
+  let reported = accept checking_other in
+  Alcotest.(check bool) "the newer manual read retains its notification" true
+    (reported.runtime.addon_action_visit = Some (owner, Check_action) &&
+     reported.toast == checking_other.toast &&
+     Option.is_none (Observed.to_option reported.runtime.addon_last_action_receipt));
+  let stopped, _ = slash closed ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
+  let discarded = accept stopped in
+  Alcotest.(check bool) "forget also releases the notification" true
+    (stopped.runtime.addon_action_visit = None && discarded.toast == stopped.toast &&
+     Option.is_none (Observed.to_option discarded.runtime.addon_last_action_receipt));
+  let next, commands = Update_nav_submit.submit_inline_modal ~now edited in
+  let other_id, owner = post commands in
+  let after = accept next in
+  Alcotest.(check bool) "a newer submission owns its form and notification" true
+    (after.inline_modal == next.inline_modal && after.toast == next.toast &&
+     after.runtime.addon_action_visit = Some (owner, Submit_action) &&
+     match after.runtime.addon_pending_actions with
+     | [item] -> item.request = other_id
+     | _ -> false);
   List.iter (fun result ->
     let after = reply edited id first `Post result in
     Alcotest.(check bool) "a new edit cannot be consumed or marked refused by the old reply" true

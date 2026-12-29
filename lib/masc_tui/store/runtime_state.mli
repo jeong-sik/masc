@@ -87,6 +87,10 @@ type pending_action = {
 type action_intent =
   | Submit_action
   | Check_action
+  | Report_checked_action of { worker : string; request : string }
+      (** A failed foreground read can still be corrected by the POST.
+          Retain only its address until the next action or status request.
+          This notice may never start or resume a submission. *)
   | Repeat_action of {
       previous : pending_action;
       expected_incarnation : string;

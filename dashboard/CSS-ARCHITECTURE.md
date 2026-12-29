@@ -132,7 +132,11 @@ document independent.
 
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
 on a ref containing the probe. Each manual run builds that ref and launches
-one browser with local fixtures. Chromium is the default. Add
+one browser with local fixtures. Add `-f dashboard_journeys='design design-flow'`
+to walk only the screens that you changed. [The browser scenario](e2e/theme-gallery.mjs)
+lists the names, and the job shows the ones it was given. Without names it walks
+all of them and opens every page in every theme, which a change to a theme, the
+shared styles or the shell needs. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
 Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
 a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has
@@ -196,6 +200,7 @@ under `dark` and `light` palettes. The light example uses #595959 on white
 to exercise secondary text near the 7:1 limit.
 
 For a focused run against the Vite development server, run
-`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the
-shared Mac. Append `--browser firefox` or `--browser webkit` to select an
-installed engine. The scenario starts and stops both local servers itself.
+`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs design` from `dashboard/` on
+the shared Mac, with the journeys to walk. Append `--browser firefox` or
+`--browser webkit` to select an installed engine. The scenario starts and stops
+both local servers itself.

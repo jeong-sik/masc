@@ -41,7 +41,7 @@ import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
 
-const { values } = parseArgs({ options: {
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
 } })
 const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
@@ -403,7 +403,7 @@ try {
   browser = await engine.launch({ headless: !values.headed, channel })
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
-    built: Boolean(values.built), headed: Boolean(values.headed),
+    built: Boolean(values.built), headed: Boolean(values.headed), journeys: positionals.length ? positionals : 'all',
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
@@ -416,8 +416,8 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  let patchbayFiles
-  for (const journey of [
+  // Walked in this order. Names on the command line choose some of them.
+  const journeys = [
     'keeper-prompt',
     'world',
     'approval-notice',
@@ -445,19 +445,30 @@ try {
     'studio',
     'editor',
     'routes',
-  ]) {
+  ]
+  // The comparison shows the pictures that these take.
+  const sources = { 'patchbay-comparison': ['approval-route', 'rack-names'] }
+  assert.deepEqual(positionals.filter(name => !journeys.includes(name)), [],
+    'Unknown journeys. Choose from ' + journeys.join(' '))
+  const chosen = new Set(positionals.flatMap(name => [name, ...(sources[name] ?? [])]))
+  const walked = journeys.filter(name => chosen.size === 0 || chosen.has(name))
+  // Every journey called patchbay-… opens this page.
+  let patchbayFiles
+  if (walked.some(name => name.startsWith('patchbay-'))) {
+    try {
+      patchbayFiles = await writePatchbayExample(directory)
+    } catch (error) {
+      recordFailure('patchbay-example', 'export', error)
+    }
+  }
+  for (const journey of walked) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
     if (journey === 'patchbay-example' || journey === 'patchbay-comparison') {
+      if (!patchbayFiles) continue
       try {
-        if (journey === 'patchbay-example') {
-          patchbayFiles = await writePatchbayExample(directory)
-          example = patchbayFiles.file
-        } else {
-          if (!patchbayFiles) continue
-          example = await patchbayFiles.writeComparison()
-        }
+        example = journey === 'patchbay-example' ? patchbayFiles.file : await patchbayFiles.writeComparison()
       } catch (error) {
         recordFailure(journey, 'export', error)
         continue

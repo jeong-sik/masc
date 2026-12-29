@@ -86,6 +86,13 @@ export interface Recipe {
   readonly id: string
   readonly area: string
   readonly title: string
+  readonly reference?: {
+    readonly kind: 'company' | 'research'
+    readonly source: string
+    readonly url: string
+    readonly observed: string
+    readonly experiment: string
+  }
   readonly when: string
   readonly parts: readonly Part[]
   readonly steps: readonly (readonly [Decision, string])[]
@@ -110,6 +117,12 @@ const sourceOf: Record<Signal, Part> = {
 const cases: readonly Recipe[] = [
   {
     id: '01', area: '경영·전략', title: '대형 계약 동시 검토',
+    reference: {
+      kind: 'company', source: 'GitLab · 계약 검토 절차',
+      url: 'https://handbook.gitlab.com/handbook/legal/customer-negotiations/',
+      observed: 'GitLab은 계약에 대한 법무 검토 완료 표시와 서명을 구분합니다.',
+      experiment: '검증 제출 시 법무와 재무 두 곳에 전달되는지 봅니다. 서명 권한과 계약 판본은 별도 대조가 필요합니다.',
+    },
     when: '영업이 서명 직전 계약서 7판을 상신',
     parts: ['결재선', '역할 분리', '합의 대조', '외부 원장', '결과 대조', 'Task'],
     steps: [
@@ -730,6 +743,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '46', area: '재무·자금', title: '법인별 월말 결산',
+    reference: {
+      kind: 'company', source: 'Stripe · Ledger',
+      url: 'https://stripe.dev/blog/ledger-stripe-system-for-tracking-and-validating-money-movement',
+      observed: 'Stripe는 원천 시스템의 각 식별자에 대응하는 원장 사건이 있는지 검사하고 수집 지연을 측정합니다.',
+      experiment: '결산 자료가 들어오면 세 담당자에게 전달되는지 봅니다. 누락 전표 검출은 원장 연동 뒤 따로 시험합니다.',
+    },
     when: '마감 대상 기간이 확정',
     parts: ['외부 원장', '합의 대조', '판정 기록'],
     steps: [
@@ -744,6 +763,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '47', area: '재무·자금', title: '이체 결과가 불명인 건',
+    reference: {
+      kind: 'company', source: 'Stripe · 요청의 멱등성',
+      url: 'https://stripe.com/blog/idempotency',
+      observed: 'Stripe는 같은 요청을 구분하는 키로 네트워크 장애 뒤 중복 처리를 막는 API 사례를 설명합니다.',
+      experiment: '도구 실패가 대조 담당자에게 가는지 확인합니다. 은행 처리는 원요청으로 조회하고 결과가 불명이면 새 이체를 보류합니다.',
+    },
     when: '은행 요청 뒤 응답이 끊김',
     parts: ['결과 대조', '외부 원장', '역할 분리'],
     steps: [
@@ -852,6 +877,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '55', area: '제품·배포', title: '코드 제출과 독립 검수',
+    reference: {
+      kind: 'company', source: 'GitLab · 코드 리뷰 지침',
+      url: 'https://handbook.gitlab.com/handbook/engineering/workflow/code-review/',
+      observed: 'GitLab은 리뷰어와 병합 권한을 가진 메인테이너의 역할을 구분합니다.',
+      experiment: '진척 없는 반려를 넣어 수정 담당과 기술 책임 양쪽으로 가고 통합 담당에게는 가지 않는지 봅니다.',
+    },
     when: '개발 작업을 검증에 제출',
     parts: ['Task', '그룹', '통과 기록', 'Switch'],
     steps: [
@@ -879,6 +910,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '57', area: '제품·배포', title: '소규모 배포 후 확대',
+    reference: {
+      kind: 'company', source: 'Amazon · 단계적 배포',
+      url: 'https://aws.amazon.com/builders-library/automating-safe-hands-off-deployments/',
+      observed: 'Amazon은 소수 인스턴스에 먼저 배포하고 그 구간의 지표로 문제를 감지해 되돌립니다.',
+      experiment: '관측 알림과 실제 배포 결과 알림을 구분합니다. 확대 중단과 복구는 연결한 배포 시스템에서 검증합니다.',
+    },
     when: '첫 배포 구간의 결과가 들어옴',
     parts: ['외부 원장', '결정표', '보상 처리'],
     steps: [
@@ -947,6 +984,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '62', area: '제품·배포', title: '장애 재발 방지 작업',
+    reference: {
+      kind: 'company', source: 'Cloudflare · 2019년 7월 2일 장애 보고서',
+      url: 'https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/',
+      observed: 'Cloudflare는 비긴급 변경이 일괄 배포된 경위를 공개하고 단계적 배포를 후속 조치로 제시했습니다.',
+      experiment: '후속 작업 완료와 목표 확인 요청을 다른 담당자에게 보냅니다. 고객 증상이 해결됐는지 원요청 기록으로 대조합니다.',
+    },
     when: '고객 장애 보고가 Board에 등록',
     parts: ['Board', 'Task', 'Goal', '작업 기억', '그룹'],
     steps: [
@@ -974,6 +1017,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '64', area: '모델·도구', title: '한 질문에 독립 패널 구성',
+    reference: {
+      kind: 'research', source: 'Wang 외 · Mixture-of-Agents',
+      url: 'https://arxiv.org/abs/2406.04692',
+      observed: '여러 모델의 응답을 다음 층의 모델에 제공해 답을 종합하는 구조를 연구했습니다.',
+      experiment: 'Fusion에서 종합 답과 답 없음의 수신자를 나눕니다. 답의 품질은 같은 질문으로 모델을 따로 실행해 비교합니다.',
+    },
     when: '전략팀이 근거가 첨부된 질문을 등록',
     parts: ['Fusion', 'Board', '모델 순서'],
     steps: [
@@ -988,6 +1037,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '65', area: '모델·도구', title: '평가자 사이의 불일치',
+    reference: {
+      kind: 'research', source: 'Zheng 외 · MT-Bench와 LLM 심판',
+      url: 'https://arxiv.org/abs/2306.05685',
+      observed: '모델 심판이 답의 제시 순서에 따라 선호를 바꾸는 위치 편향을 실험했습니다.',
+      experiment: '평가 조정과 상위 검토의 전달 경로를 확인합니다. 판정이 순서에 따라 뒤집히는지는 별도 평가에서 두 답의 순서를 바꿔 봅니다.',
+    },
     when: '독립된 평가 결과가 서로 다름',
     parts: ['Fusion', '판정 기록', '역할 분리'],
     steps: [
@@ -1108,6 +1163,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '74', area: '런타임·장비', title: 'GPU 메모리에 맞는 추론 배치',
+    reference: {
+      kind: 'research', source: 'Sun 외 · Llumnix',
+      url: 'https://www.usenix.org/conference/osdi24/presentation/sun-biao',
+      observed: '실행 중인 추론 요청과 메모리 상태를 인스턴스 사이에서 옮겨 부하를 조절하는 방법을 연구했습니다.',
+      experiment: '배정 신호와 도구 오류가 각각 어디로 가는지 봅니다. 실제 자원 할당과 지연 시간은 추론 서버에서 측정합니다.',
+    },
     when: '모델 적재 요청 도착',
     parts: ['자원 예약', '실행 계약', '모델 순서'],
     steps: [

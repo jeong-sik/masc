@@ -1065,6 +1065,8 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
        (patch_plan t (Server_patch_plan_http.run ~env ~base_path))
   |> Server_route.post access Server_patch_plan_http.review_path
        (patch_plan t (Server_patch_plan_http.review ~base_path))
+  |> Server_route.post access Server_patch_plan_http.rehearse_path
+       (patch_plan t (Server_patch_plan_http.rehearse ~base_path))
   |> Server_route.post
        access
        Auth_preview_keeper.conversation_path

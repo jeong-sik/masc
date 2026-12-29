@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parse } from 'smol-toml'
-import { inJack } from '../src/lib/patchbay-address.ts'
+import { inJack, outJack } from '../src/lib/patchbay-address.ts'
 import { openOfflineExample } from './offline-example.mjs'
 
 export async function checkRecipeExample({ page, example, size, capture }) {
@@ -26,10 +26,13 @@ export async function checkRecipeExample({ page, example, size, capture }) {
     await control('99').press('Home')
   }
   await library.getByLabel('추천 출력이 모두 있는 조합').check()
+  await library.getByLabel('참고 자료와 준비 범위').selectOption({ label: '기업 공개 자료' })
   await library.getByLabel('모듈 분야와 기능').selectOption('합의 대조')
   await show('library')
   await control('search').fill('계약 법무')
   await activate('01')
+  const legalGuide = library.getByRole('link', { name: /GitLab/ })
+  assert.equal(await legalGuide.getAttribute('href'), 'https://handbook.gitlab.com/handbook/legal/customer-negotiations/')
   await show('contract')
   await activate('configure')
   assert(await control('apply').isDisabled())
@@ -42,6 +45,22 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   await activate('back')
   await activate('configure')
   await show('recipients')
+  const legal = library.getByRole('region', { name: '법무 검토', exact: true })
+  await legal.locator('summary').click()
+  const hasIdle = legal.getByLabel('쉬는 멤버가 있을 때만')
+  await hasIdle.check()
+  await choose('otherwise-0', 'keeper:auditor')
+  await activate('trial')
+  const state = () => control('conditions').locator('[data-effect]').evaluateAll(items => items.map(el => el.dataset.effect))
+  assert.deepEqual(await state(), ['open', 'outside', 'closed', 'outside', 'open', 'outside'])
+  await choose('trial-idle', 'busy')
+  assert.deepEqual(await state(), ['closed', 'outside', 'open', 'outside', 'open', 'outside'])
+  await show('alternate')
+  await choose('trial-idle', 'unknown')
+  assert.deepEqual(await state(), ['dynamic', 'outside', 'dynamic', 'outside', 'open', 'outside'])
+  await activate('trial')
+  await legal.locator('summary').click()
+  await hasIdle.uncheck()
   await activate('apply')
   const result = page.locator('pre.recipe-example-toml')
   const first = parse(await result.innerText())
@@ -66,4 +85,65 @@ export async function checkRecipeExample({ page, example, size, capture }) {
     [inJack('group:ops', 'dispatch_one'), inJack('group:qa', 'dispatch_one')])
   assert.deepEqual(unexpected, [])
   console.info('Offline Patchbay recipes', size, 'kept both reviews and appended two notification routes')
+}
+
+// The browser checks the submitted graph and the paired response. The
+// HTTP suite routes these same events in a disposable server installation.
+export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
+  const topic = outJack('domain:verifier', 'verdict_stopped')
+  const received = []
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/auth/patch-plans/rehearse', async route => {
+    const req = route.request()
+    const body = req.postDataJSON()
+    const patch = parse(body.draft_toml)
+    const input = patch.cables.find(c => c.from === outJack('domain:verifier', 'all'))
+    const revise = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:fix'))
+    const alert = patch.cables.find(c => c.from === topic)
+    received.push({ req, body, patch, input, revise, alert })
+    return route.fulfill({ json: {
+      kind: 'rehearsed',
+      sample: { ...body.sample, effects: [{ kind: 'forward', cables: [input.id] }, { kind: 'wake', cables: [revise.id, alert.id] }] },
+      without_goal: { ...body.sample, goal_id: null, effects: [] },
+    } })
+  })
+  const control = id => sheet.getByTestId('recipe-' + id)
+  await page.getByTestId('pb-recipes-open').click()
+  await control('search').fill('독립 검수')
+  await control('55').click()
+  await control('configure').click()
+  await control('goal').selectOption('review-chain')
+  for (const [i, keeper] of ['dawn', 'mist', 'moon', 'mist'].entries()) {
+    await control('to-' + i).selectOption('keeper:' + keeper)
+  }
+  await control('split').check()
+  await control('trial').click()
+  await control('trial-from').selectOption(topic)
+  await control('trial-run').click()
+  const results = control('trial-results')
+  await results.waitFor()
+  assert.equal(received.length, 1)
+  const [{ req, body, patch, input, revise, alert }] = received
+  assert.equal(req.headers()['x-masc-expected-user-id'], 'example')
+  assert.equal(body.patch_id, 'recipe-55')
+  assert.equal(body.expected_revision, null)
+  assert.equal(patch.patch.enabled, false)
+  assert.deepEqual(body.sample, { from: topic, actor: null, goal_id: 'review-chain' })
+  assert.equal(input.when, 'goal:review-chain')
+  assert.equal(revise.to, alert.to)
+  assert.equal(revise.to, inJack('keeper:mist', 'inbox'))
+  for (const cable of [alert, revise]) {
+    await results.locator(`[data-cable="${cable.id}"] [data-effect="wake"]`).waitFor()
+    await results.locator(`[data-cable="${cable.id}"] [data-effect="outside"]`).waitFor()
+  }
+  const approval = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:ok'))
+  await results.locator(`[data-cable="${approval.id}"] [data-effect="other"]`).waitFor()
+  await results.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  assert(await sheet.evaluate(root => [root, ...root.querySelectorAll('.pb-recipe-scroll,.pb-trial-row,.pb-recipe-actions')]
+    .every(node => node.scrollWidth <= node.clientWidth + 1)), 'The comparison hides part of a route')
+  await capture(page, size + '-recipes-trial')
+  await control('trial-from').selectOption(outJack('domain:verifier', 'verdict_approved'))
+  await results.waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  console.info('Recipe trial', size, 'compared scoped verdicts and cleared both arms on editing')
 }

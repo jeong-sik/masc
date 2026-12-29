@@ -732,9 +732,9 @@ type via =
 
 (* A decision has no handles to the executor, an outbox or a passage
    recorder. A rehearsal uses the same roster and admission rules as a pass. *)
-let decide_step ~(config : Workspace.config) ~config_root ~reading
+let prepare_step ~(config : Workspace.config) ~config_root ~reading
     ~(step : Patchbay_engine.step) ~enabled_patches ~subject_owner
-    ~reader ~prior_delivery ?goal_links envelope =
+    ~reader ~prior_delivery ~keeper_absent =
   let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
   let receiver keeper_name = Patchbay_keeper_delivery.receiver_of (owner_of keeper_name) in
   let members, unread =
@@ -756,34 +756,49 @@ let decide_step ~(config : Workspace.config) ~config_root ~reading
   let members_unread = Patchbay_group_rosters.members_unread_of unread in
   let group_scan = Patchbay_group_rosters.group_scan unread in
   let unread_members = List.map fst unread.Patchbay_group_rosters.declarations in
-  let effects =
-    step ~patches:enabled_patches ~rosters
-      ~owner_of_subject
-      ~eval_gate:(reader ~config
-        ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
-      ~receiver
-      ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
-      ~unread_members
-      ~unread_aliases:unread.Patchbay_group_rosters.aliases
-      ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
-      ~group_scan
-      ~keeper_absent:(Patchbay_keeper_delivery.keeper_absent ~config)
-      ~prior_delivery
-      ?goal_links envelope
+  (* A paired preview changes the event's Goal link, not the membership or
+     gates. Keep the reader's lazy observations for both decisions. *)
+  let eval_gate = reader ~config
+    ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)) in
+  let decide ?goal_links envelope =
+    let effects =
+      step ~patches:enabled_patches ~rosters ~owner_of_subject ~eval_gate
+        ~receiver ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
+        ~unread_members ~unread_aliases:unread.Patchbay_group_rosters.aliases
+        ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
+        ~group_scan ~keeper_absent ~prior_delivery ?goal_links envelope
+    in
+    effects, receiver, members_unread
   in
-  effects, receiver, members_unread
+  rosters, decide
 
-let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch event =
+let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch ~source =
   let can_read_approvals = Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) in
-  let effects, _, _ =
-    decide_step ~config ~config_root:(config_root_of config) ~reading
+  let declarations = Hashtbl.create (List.length patch.Patchbay_toml.cables) in
+  let keeper_absent name =
+    match Hashtbl.find_opt declarations name with
+    | Some absent -> absent
+    | None ->
+        let absent = Patchbay_keeper_delivery.keeper_absent ~config name in
+        Hashtbl.add declarations name absent;
+        absent
+  in
+  let rosters, decide =
+    prepare_step ~config ~config_root:(config_root_of config) ~reading
       ~step:Patchbay_engine.step_trigger ~enabled_patches:[patch]
       ~subject_owner:(Owner_at_event None)
       ~reader:(read_gate ~can_read_approvals)
-      ~prior_delivery:(fun _ -> Patchbay_engine.Receipt_absent)
-      ~goal_links:(Patchbay_producer.goal_links event) (Patchbay_producer.envelope event)
+      ~keeper_absent ~prior_delivery:(fun _ -> Patchbay_engine.Receipt_absent)
   in
-  effects
+  fun event ->
+    let envelope = Patchbay_producer.envelope event in
+    (* In particular an approval on a group port must have come from a
+       member. A different keeper could ring unrelated cables instead. *)
+    if List.exists (Patchbay_first_class.equal_module_addr source)
+         (Patchbay_engine.heard_at ~rosters envelope) then
+      let effects, _, _ = decide ~goal_links:(Patchbay_producer.goal_links event) envelope in
+      Some effects
+    else None
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
     ?outcome ?rejection ?(via = Every_cable) ~subject_owner
@@ -816,13 +831,14 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
          owner and the reason the passage record gives come from the same
          records. *)
       let reading = Runtime_account_access.read_once () in
-      let effects, receiver, members_unread =
-        decide_step ~config ~config_root ~reading ~step ~enabled_patches ~subject_owner
+      let _, decide =
+        prepare_step ~config ~config_root ~reading ~step ~enabled_patches ~subject_owner
           ~reader:gate_reader
+          ~keeper_absent:(Patchbay_keeper_delivery.keeper_absent ~config)
           ~prior_delivery:(prior_delivery ~config
             ~not_before:(Option.value happened_at ~default:now) envelope)
-          ?goal_links envelope
       in
+      let effects, receiver, members_unread = decide ?goal_links envelope in
       let run effects =
         execute_effects ~config ~now ?happened_at ?outcome ~rejection
           ~exits:{ addon = emit_for_addon ~config;

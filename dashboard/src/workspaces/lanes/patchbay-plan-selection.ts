@@ -4,29 +4,13 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
 import { useLatestRead } from '../../lib/use-request'
 import { accessLost, type ApiError } from '../../core/transport'
-import type { PatchPlanner, PlanEffect, PlanSample } from '../../api/patchbay-plan-wire'
-import { describeCableFlow, renderPatchToml, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import type { PatchPlanner, PlanSample } from '../../api/patchbay-plan-wire'
+import { describeCableFlow, parseOutJack, renderPatchToml, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { GoalItem } from '../work/types'
 import { readCheckedSelection, selectedDraft, type CheckedPlan, type CheckedSelection } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
-
-const outcomes: Record<PlanEffect['kind'], string> = {
-  wake: 'Keeper 수신 대상',
-  forward: '다음 연결로 진행',
-  refresh: '새로고침 요청 대상',
-  act: '작업 요청 대상',
-  panel: '심의 요청 대상',
-  walk: '검토 요청 대상',
-  gate_shut: '통과 조건이 닫혀 멈춤',
-  gate_unread: '통과 조건을 확인할 수 없음',
-  links_unread: 'Goal 연결을 확인할 수 없음',
-  no_member: '받을 그룹 구성원 없음',
-  quorum_short: '정족수 부족',
-  unread: '전달에 필요한 정보 확인 불가',
-  withheld: '수신 권한으로 전달 보류',
-  loop: '순환 방지를 위해 멈춤',
-}
+import { outcomes } from './patchbay-trial-outcomes'
 
 interface SelectionProps {
   readonly plan: CheckedPlan
@@ -58,7 +42,7 @@ function TrialResult({ checked, groups }: {
     <section className="pb-plan-trial" aria-label="가상 사건 결과">
       <strong>${shortJackLabel(sample.from, groups)} · 시험 결과</strong>
       ${(sample.actor || sample.goalId) && html`
-        <p>${[sample.actor && '행위자 ' + sample.actor, sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
+        <p>${[sample.actor && 'Keeper ' + sample.actor, sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
       `}
       ${sample.effects.length === 0 ? html`<p>이 조건에서 전달될 연결이 없습니다.</p>` : html`
         <ul>
@@ -109,7 +93,11 @@ export function PlanSelection(props: SelectionProps) {
   const direct = new Set<string>(step.page === 'trial' ? step.selection.patch.cables.map(c => c.fromJack) : [])
   const chosen = trial ? plan.examples.find(choice => choice.from === from) : undefined
   const context = chosen?.context
-  const complete = !trial || (!!chosen && (actor ? keepers.includes(actor) : context !== 'check')
+  const worker = context === 'work' ? parseOutJack(from)?.owner : null
+  const fixed = worker?.kind === 'keeper' ? worker.name : null
+  const performer = fixed ?? actor
+  const requiredActor = context === 'check' || context === 'member' || context === 'work'
+  const complete = !trial || (!!chosen && (performer ? keepers.includes(performer) : !requiredActor)
     && (goal ? goals.some(g => g.id === goal) : context !== 'goal'))
   const all = selected.size === plan.sources.size
   const used = new Set<string>()
@@ -146,7 +134,7 @@ export function PlanSelection(props: SelectionProps) {
   const check = () => {
     if (locked || !selected.size || !complete || step.page === 'result') return
     const selection = (step.page === 'trial' ? step.selection : selectedDraft(plan, selected)).patch
-    const sample: PlanSample | null = chosen ? { from: chosen.from, actor: actor || null, goalId: goal || null } : null
+    const sample: PlanSample | null = chosen ? { from: chosen.from, actor: performer || null, goalId: goal || null } : null
     report(null)
     const fail = (cause: ApiError | string) => {
       if (typeof cause === 'string') report(cause)
@@ -215,18 +203,19 @@ export function PlanSelection(props: SelectionProps) {
               </option>`)}
             </select>
           </label>
-          ${(context === 'task' || context === 'check' || context === 'goal') && html`
+          ${(context === 'task' || requiredActor || context === 'goal') && html`
             <div className="pb-plan-trial-fields">
-              ${(context === 'task' || context === 'check') && html`
-                <label>${context === 'check' ? '검사를 시작한 Keeper' : '행위자'}
+              ${fixed ? html`<p>작업한 Keeper · ${fixed}</p>` : (context === 'task' || requiredActor) && html`
+                <label>${context === 'check' ? '검사를 시작한 Keeper' : context === 'member' ? '승인을 요청한 그룹 멤버'
+                  : context === 'work' ? '작업한 Keeper' : '행위자'}
                   <select disabled=${locked} value=${actor}
                     onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setActor(e.currentTarget.value) }}>
-                    <option value="">${context === 'check' ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
+                    <option value="">${requiredActor ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
                     ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>
                 </label>
               `}
-              ${(context === 'task' || context === 'goal') && html`
+              ${(context === 'task' || context === 'check' || context === 'work' || context === 'goal') && html`
                 <label>${context === 'goal' ? '사건이 생긴 Goal' : '연결된 Goal'}
                   <select disabled=${locked} value=${goal}
                     onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setGoal(e.currentTarget.value) }}>

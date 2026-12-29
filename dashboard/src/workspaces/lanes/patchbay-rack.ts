@@ -1533,6 +1533,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${ShellPart} name="업무 조합" onFail=${closeRecipes}>
           <${recipes.Component}
             epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
+            account=${isSignedInAccountMember(session) ? session.accountId : null}
+            rehearse=${transport.rehearse}
             canAppend=${canPlan} canWrite=${canWrite} isAdmin=${isAdmin} taken=${takenPatchIds}
             blocked=${loadError ?? (paused || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
             close=${closeRecipes} focusAfter=${() => recipeTrigger.current}

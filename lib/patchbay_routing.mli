@@ -116,11 +116,14 @@ val preview_draft :
   reading:Runtime_account_access.reading ->
   caller:Auth_gate.authenticated ->
   patch:Patchbay_toml.patch_doc ->
+  source:Patchbay_first_class.module_addr ->
   Patchbay_producer.t ->
-  Patchbay_engine.dispatched_effect list
-(** Decide one fresh example event on this draft alone, with no previous
-    receipt or subject owner. Reads the roster and gate state. The approval
-    queue stays unread for a non-operator. Cannot send or record the result. *)
+  Patchbay_engine.dispatched_effect list option
+(** Decide fresh events on this draft alone, with no previous receipt or
+    subject owner. Partially apply through [source] within one rehearsal to
+    share the roster and gate readings between its examples. [None] means
+    the event is not heard at that module. A non-operator cannot read the
+    approval queue. This cannot send or record the result. *)
 
 type subject_owner =
   | Owner_in_backlog

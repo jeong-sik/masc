@@ -1,9 +1,9 @@
 import { inJack, moduleAddrKey, outJack, type InPortName } from '../../../lib/patchbay-address'
 import { validatePatchSlug } from '../../../lib/patchbay-slug'
-import { gateText } from '../../../patchbay/patchbay-gate'
+import { gateText, parseGate, type Gate, type GateLeaf } from '../../../patchbay/patchbay-gate'
 import {
-  canConnectJacks, createEmptyPatch, encodeFilterExpr, isFusionSeat, newCable, parseInJack, parseOutJack,
-  rejectReasonCode, renderPatchToml, wakeOptionsFor,
+  canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isFusionSeat, newCable, parseInJack, parseOutJack,
+  nextUniqueSlug, rejectReasonCode, renderPatchToml, verdictBranch, verdictSwitch, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbayTemplate, type PatchbayWakeMode,
 } from '../../../patchbay/patchbay-model'
 import { events, type Recipe, type Signal } from './catalog'
@@ -31,6 +31,13 @@ export function panelsOf(templates: readonly PatchbayTemplate[]) {
 }
 
 export type Panel = ReturnType<typeof panelsOf>[number]
+export interface PanelChoice {
+  readonly route: number
+  readonly templateId: string
+  /** Null sends a missing synthesis to the original recipient. */
+  readonly failureTarget: string | null
+}
+
 /** Only the initiating task, check or verdict can scope a panel to a Goal.
  * Its result carries the Fusion run, not the Goal. */
 export const scopedSignals = new Set<Signal>([
@@ -49,6 +56,9 @@ export interface Route {
   /** Until the operator chooses, follow the same receiver default as a cable plugged by hand. */
   readonly excludeActor: boolean | null
   readonly idleOnly: boolean
+  readonly guard: Extract<GateLeaf, { kind: 'approval_clear' | 'goal_phase' }> | null
+  /** A different recipient for a *known false* condition. No retry of a failed delivery. */
+  readonly otherwise: string | null
 }
 
 export function newRoute(key: number, role: string, signal: Signal, ports: Ports): Route {
@@ -57,7 +67,7 @@ export function newRoute(key: number, role: string, signal: Signal, ports: Ports
     key, role, signal, included: true, target: '',
     source: choices?.length === 1 ? choices[0]!.value : '',
     delivery: 'dispatch_one', count: '2', wake: 'NOW', idleOnly: false,
-    excludeActor: null,
+    excludeActor: null, guard: null, otherwise: null,
   }
 }
 
@@ -75,10 +85,48 @@ export function description(recipe: Recipe): string {
   return `업무안 ${recipe.id} · ${recipe.when}. ${recipe.stop}. 확인할 증거는 ${recipe.proof}입니다.`
 }
 
-type Field = 'id' | 'goal' | 'panel' | `${'include' | 'from' | 'to' | 'count'}-${number}`
+function condition(row: Route, groupId: string | undefined): Gate | null {
+  const idle: Gate | null = row.idleOnly && groupId ? { kind: 'group_has_idle', groupId } : null
+  return row.guard && idle ? { kind: 'all', gates: [row.guard, idle] } : row.guard ?? idle
+}
+
+/** An alternate group gets one seat. Never copy another group's quorum,
+ * owner or idle rule onto it. */
+function alternate(value: string, ports: Ports): string | null {
+  const target = ports.targets.get(value)
+  return target ? inJack(target.value, target.group ? 'dispatch_one' : 'inbox') : null
+}
+
+// A Keeper's or group's verdict is narrower than the workspace stream.
+// Only combine the two workspace ports. A stopped rejection also fires
+// the separate stopped notification, never a third mutually exclusive arm.
+function branchOf(route: Route) {
+  const jack = parseOutJack(route.source)
+  if (jack?.owner.kind !== 'domain' || jack.owner.source !== 'verifier') return null
+  if (route.signal === 'pass' && jack.port.kind === 'verdict_approved') return verdictBranch.approved
+  if (route.signal === 'reject' && jack.port.kind === 'verdict_rejected') return verdictBranch.rejected
+  return null
+}
+
+export function canSplit(routes: readonly Route[], ports: Ports) {
+  const branches = new Set(routes.filter(row => row.included).map(branchOf))
+  return ports.verdictSource !== null && branches.has(verdictBranch.approved) && branches.has(verdictBranch.rejected)
+}
+
+type Field = 'id' | 'goal' | 'panel' | 'failure' | 'split' | `${'include' | 'from' | 'to' | 'count' | 'guard' | 'watch' | 'otherwise'}-${number}`
+export interface Composition {
+  readonly ok: true
+  readonly patch: PatchbayPatch
+  readonly added: readonly PatchbayCable[]
+  /** Only for the open sheet. A role is neither a grant nor persisted patch metadata. */
+  readonly labels: ReadonlyMap<string, string>
+  /** Only the Switch built here has these two known branches. */
+  readonly verdictSplit: { readonly id: string; readonly input: PatchbayCable } | null
+}
+
 export type ComposeResult =
   | { readonly ok: false; readonly reason: string; readonly field?: Field }
-  | { readonly ok: true; readonly patch: PatchbayPatch; readonly added: readonly PatchbayCable[] }
+  | Composition
 
 export function compose(options: {
   readonly recipe: Recipe
@@ -87,7 +135,8 @@ export function compose(options: {
   readonly base: PatchbayPatch | null
   readonly id: string
   readonly taken: readonly string[]
-  readonly panel: { readonly route: number; readonly templateId: string } | null
+  readonly panel: PanelChoice | null
+  readonly split?: boolean
   readonly panels: readonly Panel[]
   readonly isAdmin: boolean
   readonly goal?: string
@@ -109,23 +158,36 @@ export function compose(options: {
     archetype: 'pipeline', operatorAuthority: !!panel, utilities: panel?.utilities ?? [],
     mounted: panel ? [panel.address] : [], cables: panel?.inside ?? [],
   }
+  if (options.split && !canSplit(routes, ports)) {
+    return refuse('전체 검증 승인과 반려 출력을 모두 고르거나 판정 분기를 해제하세요.', 'split')
+  }
+  const split = options.split ? verdictSwitch(nextUniqueSlug('by-verdict', start.utilities.map(u => u.id))) : null
+  const address = split && moduleAddrKey({ kind: 'utility', id: split.id })
+  const utilities = split ? [...start.utilities, split] : start.utilities
   const cables = [...start.cables]
-  const add = (from: string, to: string, rule: Route | null, goal?: string): string | null => {
-    const allowed = canConnectJacks(from, to, start.utilities, cables, { isAdmin, owned: !!base?.access?.owner })
+  const labels = new Map<string, string>()
+  const add = (label: string, from: string, to: string, rule: Route | null, goal?: string, gate?: Gate | null): string | null => {
+    const allowed = canConnectJacks(from, to, utilities, cables, { isAdmin, owned: !!base?.access?.owner })
     if (!allowed.ok) return rejectReasonCode(allowed.reason)
     const fresh = {
       ...newCable(cables, from, to),
       whenFilter: goal ? encodeFilterExpr({ kind: 'goal', value: goal, raw: '' }) : 'any',
+      gate: gate ? gateText(gate) : null,
     }
+    labels.set(fresh.id, label)
     if (rule === null) {
       cables.push(fresh)
       return null
     }
     if (!wakeOptionsFor(fresh).some(opt => opt.mode === rule.wake)) return '이 경로에 맞는 전달 시점을 고르세요.'
-    const group = ports.targets.get(rule.target)?.group
-    const gate = rule.idleOnly && group ? gateText({ kind: 'group_has_idle', groupId: group.id }) : null
-    cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor, gate })
+    cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor })
     return null
+  }
+  let verdictSplit: Composition['verdictSplit'] = null
+  if (split && address && ports.verdictSource) {
+    const error = add('판정 분기', ports.verdictSource, inJack(address, 'trigger'), null, options.goal)
+    if (error) return refuse(error, 'split')
+    verdictSplit = { id: split.id, input: cables[cables.length - 1]! }
   }
   for (const row of routes) {
     if (!row.source || !ports.from.get(row.signal)?.some(choice => choice.value === row.source)) {
@@ -136,12 +198,44 @@ export function compose(options: {
     if (!target) return refuse(`${row.role} · 받을 그룹이나 Keeper를 고르세요.`, `to-${row.key}`)
     const to = destination(row, ports)
     if (!to) return refuse(`${row.role} · 합동 인원은 1명 이상의 정수로 정하세요.`, `count-${row.key}`)
-    const goal = scopedSignals.has(row.signal) ? options.goal : undefined
-    const error = panel && selected?.route === row.key
-      ? add(row.source, panel.input, null, goal) ?? add(panel.settled, to, row) ?? add(panel.degraded, to, row)
-      : add(row.source, to, row, goal)
+    const branch = address && branchOf(row)
+    const source = address && branch ? outJack(address, `branch:${branch}`) : row.source
+    const goal = !branch && scopedSignals.has(row.signal) ? options.goal : undefined
+    const guard = row.guard
+    if (guard?.kind === 'goal_phase') {
+      const parsed = parseGate(gateText(guard))
+      if (!ports.goals.has(guard.goalId) || parsed?.kind !== 'goal_phase' || parsed.goalId !== guard.goalId
+        || !GOAL_PHASE_OPTIONS.some(p => p.value === guard.phase)) {
+        return refuse(`${row.role} · 조건에 사용할 목표와 단계를 확인하세요.`, `watch-${row.key}`)
+      }
+    }
+    if ((guard?.kind === 'approval_clear' && !isAdmin) || (row.idleOnly && !target.group)) {
+      return refuse(`${row.role} · 현재 설정에서 사용할 수 없는 조건입니다.`, `guard-${row.key}`)
+    }
+    const gate = condition(row, target.group?.id)
+    let error: string | null
+    if (panel && selected?.route === row.key) {
+      const failure = selected.failureTarget === null ? to : alternate(selected.failureTarget, ports)
+      if (!failure || selected.failureTarget === row.target) return refuse('심의 실패를 받을 곳을 다시 고르세요.', 'failure')
+      error = add(`${row.role} · 심의 요청`, source, panel.input, null, goal, gate)
+        ?? add(`${row.role} · 종합 답`, panel.settled, to, row)
+        ?? add(`${row.role} · 심의 실패`, panel.degraded, failure, row)
+    } else {
+      error = add(row.role, source, to, row, goal, gate)
+    }
     if (error) return refuse(`${row.role} · ${error}`, `include-${row.key}`)
+    if (row.otherwise !== null) {
+      const fallback = alternate(row.otherwise, ports)
+      if (!gate || !fallback || row.otherwise === row.target) {
+        return refuse(`${row.role} · 조건이 닫혔을 때 받을 다른 곳을 고르세요.`, `otherwise-${row.key}`)
+      }
+      // Both arms use the same event scope. Negating the Gate cannot
+      // route an unrelated Goal or turn an unread condition into a pass.
+      const issue = add(`${row.role} · 대체`, source, fallback, row, goal, { kind: 'not', gate })
+      if (issue) return refuse(`${row.role} · ${issue}`, `otherwise-${row.key}`)
+    }
   }
-  const patch = { ...start, layout: undefined, selfRunningLoop: undefined, cables }
-  return { ok: true, patch: { ...patch, toml: renderPatchToml(patch) }, added: cables.slice(base?.cables.length ?? 0) }
+  const patch = { ...start, layout: undefined, selfRunningLoop: undefined, utilities, cables }
+  return { ok: true, patch: { ...patch, toml: renderPatchToml(patch) },
+    added: cables.slice(base?.cables.length ?? 0), labels, verdictSplit }
 }

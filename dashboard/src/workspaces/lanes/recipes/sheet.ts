@@ -1,5 +1,6 @@
 import { useRef, useState, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../../core/auth'
+import type { Rehearse } from '../../../api/patchbay-plan-wire'
 import { html } from '../../../lib/html'
 import { useFocusScope } from '../../../lib/use-focus-scope'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
@@ -14,6 +15,8 @@ export interface RecipeSheetProps {
   readonly isNew: boolean
   readonly canAppend: boolean
   readonly canWrite: boolean
+  readonly account: string | null
+  readonly rehearse?: Rehearse
   readonly isAdmin: boolean
   readonly taken: readonly string[]
   readonly blocked: string | null
@@ -30,7 +33,10 @@ function editable(props: RecipeSheetProps) {
   const stored = props.snapshot.patches.find(patch => patch.id === draft.id) ?? null
   const start = currentPatchEdit(draft, props.isNew, stored)
   if (!start) return null
-  return JSON.stringify([draft.id, start.revision, start.base?.access?.owner?.id, renderPatchToml(draft)])
+  return {
+    key: JSON.stringify([draft.id, start.revision, start.base?.access?.owner?.id, renderPatchToml(draft)]),
+    revision: start.revision ?? null,
+  }
 }
 
 export function RecipeSheet(props: RecipeSheetProps) {
@@ -41,8 +47,8 @@ export function RecipeSheet(props: RecipeSheetProps) {
     initialFocus: () => panel.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null,
   })
   const current = editable(props)
-  const [origin] = useState(current)
-  const base = origin !== null && origin === current ? props.draft : null
+  const [origin] = useState(current?.key)
+  const base = current && origin === current.key ? props.draft : null
   const taken = props.isNew && props.draft ? [...props.taken, props.draft.id] : props.taken
   const onDraft = (patch: PatchbayPatch, append: boolean) => {
     if (!props.canWrite || !isEpochCurrent(props.epoch) || props.blocked) return
@@ -54,6 +60,9 @@ export function RecipeSheet(props: RecipeSheetProps) {
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); props.close() }}>
       <div ref=${panel} className="pb-recipe-panel" tabIndex=${-1}>
         <${RecipeBrowser} inventory=${props.snapshot} base=${base} taken=${taken}
+          trial=${props.account && props.rehearse ? {
+            kind: 'server', account: props.account, rehearse: props.rehearse, revision: current?.revision ?? null,
+          } : null}
           isAdmin=${props.isAdmin} canWrite=${props.canWrite}
           blocked=${props.canWrite ? props.blocked : '쓰기 권한이 필요합니다.'}
           onDraft=${onDraft} onClose=${props.close} />

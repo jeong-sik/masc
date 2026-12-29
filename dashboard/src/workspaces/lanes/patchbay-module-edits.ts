@@ -9,6 +9,7 @@ import {
   removePanelFromPatch,
   removeUtilityFromPatch,
   removeWalkFromPatch,
+  verdictSwitch,
   type ModelUtility,
   type PanelMemberKind,
   type PatchbayCable,
@@ -22,7 +23,7 @@ import type { WalkChange } from './patchbay-walk-form'
 
 const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (kind === 'GATE'
   ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
-  : { id, kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] })
+  : verdictSwitch(id))
 
 function newMember(utilities: readonly PatchbayUtility[], preset: string, kind: PanelMemberKind): ModelUtility {
   const taken = utilities.flatMap((u) => 'fusionMember' in u && u.fusionPreset === preset && u.kind === kind

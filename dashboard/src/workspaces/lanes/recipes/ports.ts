@@ -65,6 +65,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventor
   const targets = new Map<string, Target>()
   const names = new Map(groups.map(g => [g.id, g.name]))
   const checks = new Set<string>()
+  let verdictSource: string | null = null
   for (const group of groups) {
     const value = moduleAddrKey({ kind: 'group', id: group.id })
     targets.set(value, { value, label: `그룹 · ${group.name} (${group.id})`, group })
@@ -81,6 +82,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventor
     if (!produced) continue
     const out = parseOutJack(jack)
     if (!out) continue
+    if (out.owner.kind === 'domain' && out.owner.source === 'verifier' && out.port.kind === 'all') verdictSource = jack
     if (out.owner.kind === 'goal') goals.add(out.owner.id)
     const kind = signal(out.port)
     if (kind === null) continue
@@ -95,7 +97,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventor
     bucket.push({ value: jack, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
-  return { from, targets, names, goals }
+  return { from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
 }
 
 export type Ports = ReturnType<typeof indexPorts>

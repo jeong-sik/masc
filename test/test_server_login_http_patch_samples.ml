@@ -47,7 +47,11 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
     | Some (Fixed event) -> event
     | Some (For_goal make) -> make ~goal_id:"launch"
     | Some (For_task make) -> make ~actor:None ~goal:None
-    | Some (For_check make) -> make ~keeper_name:"starter"
+    | Some (For_check make) -> make ~keeper_name:"starter" ~goal:None
+    | Some (For_work make) ->
+        let keeper_name = match jack.owner with F.Mod_keeper name -> name | _ -> "starter" in
+        make ~keeper_name ~goal:None
+    | Some (For_member make) -> make ~keeper_name:"starter"
     | Some (For_schedule make) ->
         let id = Option.get (F.schedule_id_of_module_addr jack.owner) in
         make ~keeper_name:(List.assoc id case.schedule_targets)
@@ -56,7 +60,11 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
   Alcotest.(check bool) "example actually rings the projected source" true
     (Patchbay_signal.out_port_matches_fact jack.port envelope.fact
      && List.exists (F.equal_module_addr jack.owner)
-          (Patchbay_signal.heard_at ~groups_of_keeper:(fun _ -> []) envelope))
+          (Patchbay_signal.heard_at ~groups_of_keeper:(fun keeper ->
+            match jack.owner, event with
+            | F.Mod_group group, (Approval_moved _ | Task_moved _ | Verdict_given _)
+              when String.equal keeper "starter" -> [group]
+            | _ -> []) envelope))
 
 (* Reproduce the reference edit through the tools. Only this scripted client
    knows the answer. The next turn starts from the actual checked result,

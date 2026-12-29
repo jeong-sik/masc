@@ -8,7 +8,7 @@
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
-import { patchPlanner, type PatchPlanner } from '../api/patchbay-plan-wire'
+import { patchPlanner, rehearseDraft, type PatchPlanner, type Rehearse } from '../api/patchbay-plan-wire'
 import { fetchCablePassages } from '../api/patchbay-cable-passages'
 import { readApprovalRoute, type ApprovalRoute } from '../api/dashboard-gate-read'
 import type { PatchbayRelayCancelCheckRunMutation } from '../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
@@ -172,6 +172,7 @@ export type CancelCheckRunOutcome = 'stop_requested' | 'already_ended' | 'unknow
 export interface PatchbayTransport {
   /** Available in personal sessions. Calling this client never saves a patch. */
   readonly planner?: PatchPlanner
+  readonly rehearse?: Rehearse
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** Shared Gate policy, independent of the patch document and its editable cables. */
   readonly approvalRoute?: (signal: AbortSignal, isAdmin: boolean) => Promise<Result<ApprovalRoute, ApiError>>
@@ -1248,6 +1249,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
 
 export const defaultPatchbayTransport: PatchbayTransport = {
   planner: patchPlanner,
+  rehearse: rehearseDraft,
   approvalRoute: (signal, isAdmin) => readApprovalRoute({ signal, includeEvidence: isAdmin }),
   passageEvidence,
   async loadSnapshot(signal) {

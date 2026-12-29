@@ -40,7 +40,7 @@ export interface PlanChangeIds {
 
 export interface PlanExample {
   readonly from: string
-  readonly context: 'task' | 'check' | 'goal' | 'fixed'
+  readonly context: 'task' | 'work' | 'check' | 'member' | 'goal' | 'fixed'
 }
 
 export interface PlanSample {
@@ -74,9 +74,25 @@ export interface PlanDocument extends PlanChangeIds {
   readonly activationBlocked: string | null
 }
 
-export interface ReviewedSelection extends PlanDocument {
-  readonly sample: (PlanSample & { readonly effects: readonly PlanEffect[] }) | null
+export interface TrialResult extends PlanSample {
+  readonly effects: readonly PlanEffect[]
 }
+
+export interface ReviewedSelection extends PlanDocument {
+  readonly sample: TrialResult | null
+}
+
+export interface DraftTrial extends Omit<PlanBase, 'runtimeId'> {
+  readonly sample: PlanSample
+  readonly context: PlanExample['context']
+  readonly cableIds: ReadonlySet<string>
+}
+
+export type Rehearsal =
+  | { readonly kind: 'blocked'; readonly reason: string }
+  | { readonly kind: 'rehearsed'; readonly sample: TrialResult; readonly withoutGoal: TrialResult | null }
+
+export type Rehearse = (account: string, request: DraftTrial, signal: AbortSignal) => Promise<Result<Rehearsal, ApiError>>
 
 export type PlanAnswer =
   | { readonly kind: 'reply'; readonly message: string }
@@ -177,7 +193,7 @@ export function readPlanAnswer(raw: unknown): PlanAnswer {
     evidence: readEvidence(row.evidence),
     examples: rows<PlanExample>(row, 'examples', item => ({
       from: required(item, 'from'),
-      context: choice(['task', 'check', 'goal', 'fixed'], required(item, 'context')),
+      context: choice(['task', 'work', 'check', 'member', 'goal', 'fixed'], required(item, 'context')),
     })),
     sincePrevious: row.since_previous === null ? null : readChanges(expectWireRecord(row.since_previous, context), 'previous'),
     explanation: required(row, 'explanation'),
@@ -189,16 +205,40 @@ export function readReviewedSelection(raw: unknown): ReviewedSelection {
   const row = expectWireRecord(raw, context)
   if (row.kind !== 'checked') throw new Error('선택한 연결의 검사 결과가 없습니다.')
   const checked = documentOf(row)
-  if (row.sample === null) return { ...checked, sample: null }
-  const trial = expectWireRecord(row.sample, context)
-  return { ...checked, sample: {
+  return { ...checked, sample: row.sample === null ? null : readSample(row.sample) }
+}
+
+function readSample(raw: unknown): TrialResult {
+  const trial = expectWireRecord(raw, context)
+  return {
     from: required(trial, 'from'),
     actor: trial.actor === null ? null : required(trial, 'actor'),
     goalId: trial.goal_id === null ? null : required(trial, 'goal_id'),
     effects: rows(trial, 'effects', effect => ({
       kind: choice(effects, required(effect, 'kind')), cables: ids(effect, 'cables'),
     })),
-  } }
+  }
+}
+
+/** Both decisions belong to exactly one submitted draft. A missing
+ * comparison is not evidence that a Goal filter kept an event out. */
+export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
+  const row = expectWireRecord(raw, context)
+  if (row.kind === 'blocked') return { kind: 'blocked', reason: required(row, 'reason') }
+  if (row.kind !== 'rehearsed') throw new Error('이 초안의 시험 결과를 확인할 수 없습니다.')
+  const { sample: asked, cableIds } = request
+  const read = (value: unknown, goal: string | null) => {
+    const trial = readSample(value)
+    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.goalId !== goal
+      || trial.effects.some(effect => !effect.cables.length || effect.cables.some(id => !cableIds.has(id)))) {
+      throw new Error('시험 결과의 사건 또는 연결이 초안과 다릅니다.')
+    }
+    return trial
+  }
+  const paired = asked.goalId !== null && (request.context === 'task' || request.context === 'check' || request.context === 'work')
+  if (!paired && row.without_goal !== null) throw new Error('요청하지 않은 비교 결과가 있습니다.')
+  return { kind: 'rehearsed', sample: read(row.sample, asked.goalId),
+    withoutGoal: paired ? read(row.without_goal, null) : null }
 }
 
 const baseFields = (request: PlanBase) => ({
@@ -207,6 +247,13 @@ const baseFields = (request: PlanBase) => ({
 })
 
 const headers = (account: string) => ({ 'X-Masc-Expected-User-Id': account })
+
+const sampleFields = (sample: PlanSample) => ({ from: sample.from, actor: sample.actor, goal_id: sample.goalId })
+
+export const rehearseDraft: Rehearse = (account, request, signal) => apiMutate('POST', `${path}/rehearse`, {
+  patch_id: request.patchId, draft_toml: request.draftToml,
+  expected_revision: request.expectedRevision, sample: sampleFields(request.sample),
+}, { headers: headers(account), signal, decode: raw => readRehearsal(raw, request) })
 
 export const patchPlanner: PatchPlanner = {
   choices: (account, signal) => apiGet(`${path}/runtimes`, {
@@ -221,8 +268,6 @@ export const patchPlanner: PatchPlanner = {
   }, { headers: headers(account), signal, decode: readPlanAnswer }),
   review: (account, request, signal) => apiMutate('POST', `${path}/review`, {
     ...baseFields(request), selection_toml: request.selectionToml,
-    ...(request.sample && { sample: {
-      from: request.sample.from, actor: request.sample.actor, goal_id: request.sample.goalId,
-    } }),
+    ...(request.sample && { sample: sampleFields(request.sample) }),
   }, { headers: headers(account), signal, decode: readReviewedSelection }),
 }

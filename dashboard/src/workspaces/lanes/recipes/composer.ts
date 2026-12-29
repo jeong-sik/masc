@@ -1,13 +1,15 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { PATCH_SLUG_MAX_LEN } from '../../../lib/patchbay-slug'
-import { describeCableFlow, nextUniqueSlug, parseInJack, parseOutJack, type PatchbayPatch } from '../../../patchbay/patchbay-model'
+import { nextUniqueSlug, type PatchbayPatch } from '../../../patchbay/patchbay-model'
 import { ROUTE } from '../../../routes/paths'
 import { type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
 import type { Ports } from './ports'
-import { RouteEditor } from './route-editor'
-import { compose, newRoute, scopedSignals, type Panel, type Route } from './wiring'
+import { Endpoint, RouteEditor } from './route-editor'
+import { Trial, type TrialContext } from './trial'
+import { TrialRoute } from './trial-results'
+import { canSplit, compose, newRoute, scopedSignals, type Panel, type PanelChoice, type Route } from './wiring'
 
 export interface DraftOptions {
   /** Null when there is no editable patch. A new patch is still possible. */
@@ -15,6 +17,7 @@ export interface DraftOptions {
   readonly taken: readonly string[]
   readonly isAdmin: boolean
   readonly blocked: string | null
+  readonly trial: TrialContext | null
   readonly onDraft: (patch: PatchbayPatch, append: boolean) => void
 }
 
@@ -27,7 +30,8 @@ export interface Selections {
   readonly append: boolean
   readonly scope: string
   readonly routes: readonly Route[]
-  readonly panel: { readonly templateId: string; readonly route: number } | null
+  readonly panel: PanelChoice | null
+  readonly split: boolean
 }
 
 export function Composer(props: DraftOptions & {
@@ -48,20 +52,28 @@ export function Composer(props: DraftOptions & {
   const [scope, setScope] = useState(resume?.scope ?? '')
   const [routes, setRoutes] = useState(() => resume?.routes ?? recipe.wires.map(([event, role], i) => newRoute(i, role, event, ports)))
   const [panel, setPanel] = useState<Selections['panel']>(resume?.panel ?? null)
+  const [split, setSplit] = useState(resume?.split ?? false)
+  const [testing, test] = useState(false)
   const recipients = useMemo(() => [...ports.targets.values()], [ports])
   const active = routes.filter(row => row.included)
   const update = (key: number, changes: Partial<Route>) => {
     setRoutes(previous => previous.map(row => row.key === key ? { ...row, ...changes } : row))
     if (changes.included === false && panel?.route === key) setPanel(null)
+    if (panel?.route === key && changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
   }
   const canScope = active.some(row => scopedSignals.has(row.signal))
-  const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin,
+  const hasVerdicts = active.some(row => row.signal === 'pass') && active.some(row => row.signal === 'reject')
+  const readyToSplit = canSplit(active, ports)
+  const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin, split,
     goal: canScope ? scope : '' })
   const blocked = props.blocked ?? (append && !base ? '현재 패치를 더 이상 편집할 수 없습니다.'
     : !recipients.length ? '받을 대상이 없습니다. Keeper를 등록하거나 그룹을 만든 뒤 다시 여세요.'
     : null)
   const problem = blocked ?? (result.ok ? null : result.reason)
   const missing = blocked || result.ok ? undefined : result.field
+  useLayoutEffect(() => {
+    if (problem || !props.trial) test(false)
+  }, [problem, props.trial])
   const goToField = () => {
     if (!missing) return
     const control = fields.current?.querySelector<HTMLElement>(`[name="recipe-${missing}"]`)
@@ -72,7 +84,7 @@ export function Composer(props: DraftOptions & {
   const choosePanel = (e: Change) => {
     const value = e.currentTarget.value
     const row = active.find(item => item.key === panel?.route) ?? active[0]
-    setPanel(value && row ? { templateId: value, route: row.key } : null)
+    setPanel(value && row ? { templateId: value, route: row.key, failureTarget: panel?.failureTarget ?? null } : null)
   }
   const apply = () => {
     if (!problem && result.ok) props.onDraft(result.patch, append)
@@ -81,10 +93,13 @@ export function Composer(props: DraftOptions & {
     <div className="pb-recipe-compose">
       <div className="pb-recipe-nav">
         <button type="button" className="pb-btn" data-testid="recipe-back"
-          onClick=${() => props.back({ id, append, scope, routes, panel })}>‹ 조합 보기</button>
+          onClick=${() => props.back({ id, append, scope, routes, panel, split })}>‹ 조합 보기</button>
         <h3>${recipe.title}</h3>
       </div>
-      <div className="pb-recipe-scroll" tabIndex=${0}>
+      ${testing && props.trial && !problem && result.ok ? html`
+        <${Trial} trial=${props.trial} composition=${result} routes=${active} ports=${ports}
+          append=${append} scope=${scope} />
+      ` : html`<div className="pb-recipe-scroll" tabIndex=${0}>
         <div className="pb-recipe-column" ref=${fields}>
           <div className="pb-recipe-controls">
             <label>반영 위치
@@ -110,7 +125,21 @@ export function Composer(props: DraftOptions & {
           <p>${canScope && scope
             ? '목표 범위는 작업·검사·판정에만 적용합니다. 다른 알림은 출력을 따로 확인하세요.'
             : '‘전체’는 같은 종류의 모든 사건을 받습니다. 필요 없는 연결은 체크를 빼세요.'}</p>
-          ${routes.map(row => html`<${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${recipients}
+          ${(split || hasVerdicts) && html`
+            <div className="pb-recipe-section">
+              <label className="pb-recipe-check">
+                <input type="checkbox" name="recipe-split" data-testid="recipe-split" checked=${split} disabled=${!split && !readyToSplit}
+                  onChange=${(e: ChangeEvent<HTMLInputElement>) => setSplit(e.currentTarget.checked)} />
+                검증 승인과 반려를 판정 분기(Switch)로 묶기
+              </label>
+              <p>${readyToSplit
+                ? '전체 판정에서 승인과 반려를 나눕니다. 진척 없는 반려는 반려 경로와 별도 알림에 모두 해당합니다.'
+                : ports.verdictSource
+                  ? '두 알림의 출력에서 모두 ‘전체’를 고르면 묶을 수 있습니다. Keeper와 그룹의 출력은 개별 범위를 유지합니다.'
+                  : '서버에 작업 공간 전체 검증 판정 출력이 없습니다.'}</p>
+            </div>
+          `}
+          ${routes.map(row => html`<${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${recipients} isAdmin=${isAdmin}
             panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
             setup=${isAdmin ? '#' + ROUTE.lanesAddons : null} />`)}
           <button type="button" className="pb-btn" onClick=${() => setRoutes(rows => [
@@ -133,12 +162,21 @@ export function Composer(props: DraftOptions & {
                   </select>
                 </label>
                 ${panel && isAdmin && html`<label>심의를 거칠 연결
-                  <select value=${panel.route} onChange=${(e: Change) => setPanel({ ...panel, route: Number(e.currentTarget.value) })}>
+                  <select value=${panel.route} onChange=${(e: Change) => {
+                    const route = Number(e.currentTarget.value)
+                    const target = active.find(row => row.key === route)?.target
+                    setPanel({ ...panel, route, failureTarget: target === panel.failureTarget ? null : panel.failureTarget })
+                  }}>
                     ${active.map(row => html`<option key=${row.key} value=${row.key}>${row.role}</option>`)}
                   </select>
                 </label>`}
+                ${panel && isAdmin && html`
+                  <${Endpoint} id="recipe-failure" label="심의 실패를 받을 곳" empty="종합 답과 같은 곳"
+                    choices=${recipients.filter(option => option.value !== active.find(row => row.key === panel.route)?.target)}
+                    value=${panel.failureTarget ?? ''} onPick=${(value: string) => setPanel({ ...panel, failureTarget: value || null })} />
+                `}
               </div>
-              ${panel && isAdmin && html`<p>운영자 패치가 됩니다. 선택한 사건을 패널에 보내고, 종합 답과 심의 실패는 각각 같은 수신자에게 연결합니다. 모델과 지시문은 랙에서 바꿀 수 있습니다.</p>`}
+              ${panel && isAdmin && html`<p>운영자 패치가 됩니다. 답을 종합하지 못한 경우만 따로 보낼 수 있습니다. 다른 그룹을 고르면 한 명에게 보냅니다. 모델과 지시문은 랙에서 바꿀 수 있습니다.</p>`}
             </div>
           ` : recipe.parts.includes('Fusion') && html`<p>패널 심의에는 운영자 권한과 서버가 제공하는 Fusion 템플릿이 필요합니다. 새 패치로 만들 때 선택할 수 있습니다.</p>`}
           <details>
@@ -149,10 +187,8 @@ export function Composer(props: DraftOptions & {
             <div className="pb-recipe-section">
               <h4>초안에 들어갈 연결</h4>
               <ul className="pb-recipe-wires">
-                ${result.added.filter(c => parseOutJack(c.fromJack)?.owner.kind !== 'utility').map(c => html`
-                  <li key=${c.id}>${describeCableFlow(c, ports.names, new Map())}
-                    ${parseInJack(c.toJack)?.port.kind === 'fusion_deliberate' && ' · 심의 내부 배선 포함'}
-                  </li>`)}
+                ${result.added.filter(c => result.labels.has(c.id)).map(c => html`
+                  <li key=${c.id}><${TrialRoute} cable=${c} composition=${result} ports=${ports} /></li>`)}
               </ul>
               <details>
                 <summary>전체 TOML 보기</summary>
@@ -162,12 +198,18 @@ export function Composer(props: DraftOptions & {
             </div>
           `}
         </div>
-      </div>
+      </div>`}
       <div className="pb-recipe-actions">
         <p role="status" className=${problem ? 'pb-recipe-warn' : ''}>${problem ?? (append
           ? base?.enabled ? '현재 초안에 추가합니다. 저장하면 켜진 패치에 반영됩니다.' : '기존 연결과 꺼짐 상태를 유지합니다.'
-          : '저장하거나 켜지 않습니다. 알림과 선택한 심의만 배선합니다.')}</p>
+          : '초안에 연결을 만듭니다. 저장하거나 켜지 않습니다.')}</p>
         ${missing && html`<button type="button" className="pb-btn" data-testid="recipe-fix" onClick=${goToField}>해당 항목으로</button>`}
+        ${props.trial && !problem && html`
+          <button type="button" className="pb-btn" data-testid="recipe-trial" aria-pressed=${testing}
+            onClick=${() => test(!testing)}>
+            ${testing ? '‹ 연결 수정' : props.trial.kind === 'server' ? '경로 시험' : '조건 실습'}
+          </button>
+        `}
         <button className="pb-btn pb-btn--primary" type="button" disabled=${!!problem} data-testid="recipe-apply"
           onClick=${apply}>${append ? '현재 초안에 추가' : '꺼진 초안 만들기'}</button>
       </div>

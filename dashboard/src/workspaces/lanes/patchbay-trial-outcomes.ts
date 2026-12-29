@@ -1,0 +1,18 @@
+import type { PlanEffect } from '../../api/patchbay-plan-wire'
+
+export const outcomes: Record<PlanEffect['kind'], string> = {
+  wake: 'Keeper 수신 대상',
+  forward: '다음 연결로 진행',
+  refresh: '새로고침 요청 대상',
+  act: '작업 요청 대상',
+  panel: '심의 요청 대상',
+  walk: '검토 요청 대상',
+  gate_shut: '통과 조건이 닫혀 멈춤',
+  gate_unread: '통과 조건을 확인할 수 없음',
+  links_unread: 'Goal 연결을 확인할 수 없음',
+  no_member: '받을 그룹 구성원 없음',
+  quorum_short: '정족수 부족',
+  unread: '전달에 필요한 정보 확인 불가',
+  withheld: '수신 권한으로 전달 보류',
+  loop: '순환 방지를 위해 멈춤',
+}

@@ -3,6 +3,7 @@
 
 val choices_path : string
 val review_path : string
+val rehearse_path : string
 val path : string
 
 type follow_up = { history : Server_patch_plan.exchange list; proposal_toml : string option }
@@ -15,6 +16,13 @@ val run :
 
 (** Read a person's selected cables without starting a model turn. *)
 val review :
+  base_path:string ->
+  current:(unit -> (Server_patch_plan_runtime.caller, Login_routes.answer) result) ->
+  body:string -> Login_routes.answer
+
+(** Route an example through the editor's checked draft without running its
+    effects. This requires a patch editor, never a personal model account. *)
+val rehearse :
   base_path:string ->
   current:(unit -> (Server_patch_plan_runtime.caller, Login_routes.answer) result) ->
   body:string -> Login_routes.answer

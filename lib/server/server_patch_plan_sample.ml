@@ -6,6 +6,15 @@ open Result.Syntax
 
 type t = { source : FC.out_jack; actor : string option; goal : string option }
 
+let uses_source (draft : Patchbay_toml.patch_doc) input =
+  List.exists (fun (c : Patchbay_signal.cable) ->
+    FC.equal_module_addr c.from_jack.owner input.source.owner
+    && (FC.equal_out_port c.from_jack.port input.source.port
+        (* A verdict Switch listens to all verdicts, but an example has
+           to specify the concrete decision. Never synthesize Out_all. *)
+        || (FC.equal_out_port c.from_jack.port FC.Out_all
+            && FC.equal_module_addr input.source.owner FC.Mod_verifier))) draft.cables
+
 let read (value : Yojson.Safe.t) =
   let bad = Error "Supply an example source, actor and Goal." in
   let name = function
@@ -51,12 +60,20 @@ let choice (catalog : Plan.catalog) (source : FC.out_jack) =
        | _ -> Error "The schedule has no available recipient.")
   | Some (For_task make) ->
       Ok {context = "task"; build = fun {actor; goal; _} -> Ok (make ~actor ~goal)}
+  | Some (For_work make) ->
+      Ok {context = "work"; build = function
+        | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
+        | _ -> invalid}
   | Some (For_goal make) ->
       Ok {context = "goal"; build = function
         | {actor = None; goal = Some goal_id; _} -> Ok (make ~goal_id)
         | _ -> invalid}
   | Some (For_check make) ->
       Ok {context = "check"; build = function
+        | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
+        | _ -> invalid}
+  | Some (For_member make) ->
+      Ok {context = "member"; build = function
         | {actor = Some keeper_name; goal = None; _} -> Ok (make ~keeper_name)
         | _ -> invalid}
 
@@ -108,13 +125,36 @@ let projected (decision : Engine.dispatched_effect) =
   let ids = Engine.effect_cables decision in
   `Assoc ["kind", `String kind; "cables", `List (List.map (fun id -> `String id) ids)]
 
-let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft input =
-  let* event = event catalog input in
-  let reading = Runtime_account_access.reading_of_trusted caller.trusted in
-  let effects = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who ~patch:draft event)
-  in
+let report input effects =
   let optional = function None -> `Null | Some value -> `String value in
-  Ok (`Assoc ["from", `String (FC.out_jack_to_string input.source);
-              "actor", optional input.actor; "goal_id", optional input.goal;
-              "effects", `List (List.map projected effects)])
+  `Assoc ["from", `String (FC.out_jack_to_string input.source);
+          "actor", optional input.actor; "goal_id", optional input.goal;
+          "effects", `List (List.map projected effects)]
+
+type trial = Selection | Rehearsal
+
+let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =
+  let* first = event catalog input in
+  let* contrast =
+    match trial, input.goal, first with
+    | Rehearsal, Some _, (Producer.Task_moved _ | Verdict_given _ | Check_finished _) ->
+        let other = {input with goal = None} in
+        let* second = event catalog other in
+        Ok (Some (other, second))
+    | _ -> Ok None
+  in
+  let reading = Runtime_account_access.reading_of_trusted caller.trusted in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let decide = Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who
+      ~patch:draft ~source:input.source.owner in
+    let run sample producer =
+      match decide producer with
+      | None -> Error "The example does not originate at this source. Check its group membership."
+      | Some effects -> Ok (report sample effects)
+    in
+    let* primary = run input first in
+    let* other = match contrast with
+      | None -> Ok `Null
+      | Some (other, second) -> run other second
+    in
+    Ok (primary, other))

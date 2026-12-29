@@ -107,7 +107,8 @@ def installation(evidence, number, record, source):
     preset = receipt(folder, 'preset', source)
     restart = receipt(folder, 'refusals', source)
     desktop = [picture(folder, preset, 'preview', 'IT 스튜디오 미리보기'),
-               picture(folder, preset, 'reopened', '저장 후 다시 연 패치')]
+               picture(folder, preset, 'reopened', '저장 후 다시 연 패치'),
+               picture(folder, preset, 'recipe-verdict', '55번 시연 · 진척 없는 반려와 빈 그룹의 서버 판정')]
     mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
     panels = [picture(folder, preset, 'panel-320', '자리 이름과 모델 순서'),
               picture(folder, preset, 'panel-unwired', '필요한 답과 연결 부족 안내')]
@@ -119,6 +120,9 @@ def installation(evidence, number, record, source):
                     'saved-real-submission-source', 'saved-no-retired-port'),
         observation('다시 연 배선', preset, 'reopened-drawing-matches-saved',
                     'reopened-cables-match-saved', 'reopened-patch-disabled'),
+        observation('그룹 유휴 조건과 대체 수신자', preset, 'recipe-closed'),
+        observation('승인·반려·진척 없는 반려의 분기와 저장본 유지', preset,
+                    'recipe-approved', 'recipe-rejected', 'recipe-stopped', 'recipe-no-save'),
         observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
         observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
         observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),

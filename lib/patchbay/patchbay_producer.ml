@@ -562,8 +562,10 @@ let on_port ~output ~action ~other : FC.out_port -> _ = function
 type example =
   | Fixed of t
   | For_task of (actor:string option -> goal:string option -> t)
+  | For_work of (keeper_name:string -> goal:string option -> t)
   | For_goal of (goal_id:string -> t)
-  | For_check of (keeper_name:string -> t)
+  | For_check of (keeper_name:string -> goal:string option -> t)
+  | For_member of (keeper_name:string -> t)
   | For_schedule of (keeper_name:string -> t)
 
 (* Choose by the same facts and ports as [produces], never by parsing a
@@ -577,7 +579,8 @@ let example (jack : FC.out_jack) =
       | Fixed event -> event
       | For_task make -> make ~actor:None ~goal:None
       | For_goal make -> make ~goal_id:event_id
-      | For_check make | For_schedule make -> make ~keeper_name:event_id
+      | For_check make | For_work make -> make ~keeper_name:event_id ~goal:None
+      | For_member make | For_schedule make -> make ~keeper_name:event_id
     in
     S.out_port_matches_fact jack.port (envelope event).fact
   in
@@ -588,35 +591,53 @@ let example (jack : FC.out_jack) =
     | [] | _ :: _ :: _ -> None
   in
   let port = FC.equal_out_port jack.port in
+  let approval moment ~keeper_name =
+    Approval_moved {approval_id = event_id; keeper_name; tool_name = event_id; moment; task = None}
+  in
+  let work move ~actor ~goal =
+    Task_moved {event_id; task_id; move; goals = goals goal; revision_digest; actor}
+  in
+  let verdict (verdict, flaw_progress) ~producer ~actor ~goal =
+    Verdict_given {event_id; task_id; verification_id = event_id; verdict;
+                   flaw_progress; goals = goals goal; producer; actor}
+  in
+  (* A stopped rejection also rings the ordinary rejection port.
+     Use a rejection with no flaw history for that ordinary example. *)
+  let decisions = if port FC.Out_verdict_stopped then verdicts
+    else List.filter (fun (_, progress) -> Option.is_none progress) verdicts
+  in
   if port FC.Out_all || port FC.Out_goal_phase_changed then None
   else match jack.owner with
   | FC.Mod_tasks ->
-      one (fun move -> For_task (fun ~actor ~goal ->
-          Task_moved {event_id; task_id; move; goals = goals goal; revision_digest; actor})) task_moves
+      one (fun move -> For_task (work move)) task_moves
   | Mod_verifier ->
-      (* A stopped rejection also rings the ordinary rejection port.
-         Use a rejection with no flaw history for that ordinary example. *)
-      let examples = if port FC.Out_verdict_stopped then verdicts
-        else List.filter (fun (_, progress) -> Option.is_none progress) verdicts
-      in
-      one (fun (verdict, flaw_progress) -> For_task (fun ~actor ~goal ->
-          Verdict_given {event_id; task_id; verification_id = event_id; verdict;
-                         flaw_progress; goals = goals goal; producer = None; actor})) examples
+      one (fun decision -> For_task (verdict decision ~producer:None)) decisions
   | Mod_goal scope ->
       one (fun move ->
           let make ~goal_id = Goal_recorded {event_id; goal_id; move; revision_digest; actor = None} in
           match scope with
           | FC.All_goals -> For_goal make
           | Specific_goal goal_id -> Fixed (make ~goal_id)) goal_moves
-  | Mod_keeper keeper_name ->
+  | (Mod_keeper _ | Mod_group _) when port FC.Out_task_created || port FC.Out_task_submitted ->
+      one (fun move -> For_work (fun ~keeper_name -> work move ~actor:(Some keeper_name))) task_moves
+  | (Mod_keeper _ | Mod_group _) when port FC.Out_verdict_approved || port FC.Out_verdict_rejected
+                                    || port FC.Out_verdict_stopped ->
+      one (fun decision -> For_work (fun ~keeper_name ->
+          verdict decision ~producer:(Some keeper_name) ~actor:None)) decisions
+  | Mod_keeper keeper_name when port FC.Out_turn_closed ->
       single (Fixed (Keeper_turn_closed {event_id; keeper_name}))
+  | Mod_keeper keeper_name ->
+      one (fun moment -> Fixed (approval moment ~keeper_name)) S.all_of_approval_moment
   | Mod_group group when port FC.Out_group_all_idle ->
       Some (Fixed (Group_all_idle {event_id; group_id = group}))
+  | Mod_group _ when port FC.Out_approval_requested || port FC.Out_approval_approved
+                     || port FC.Out_approval_rejected ->
+      one (fun moment -> For_member (approval moment)) S.all_of_approval_moment
   | Mod_group group ->
-      one (fun ending -> For_check (fun ~keeper_name ->
+      one (fun ending -> For_check (fun ~keeper_name ~goal ->
           Check_finished {
             finish = {run_id = event_id; group; check = group; keeper_name; task_id; ending; revision_digest};
-            goals = Goals_linked [] })) check_endings
+            goals = goals goal })) check_endings
   | Mod_schedule schedule_id ->
       single (For_schedule (fun ~keeper_name ->
         Schedule_due {schedule_id; occurrence_id = event_id; keeper_name; message = ""}))

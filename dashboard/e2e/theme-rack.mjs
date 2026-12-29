@@ -8,6 +8,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { contrastOn } from './theme-legibility.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
+import { checkRecipeTrial } from './theme-patchbay-recipes.mjs'
 
 async function checkRouteText(chip, name, channel = false) {
   const fits = await chip.evaluate((button, channel) => {
@@ -183,6 +184,10 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     const response = await route.fetch()
     const json = await response.json()
     json.data.patchbay.patches = [patch, office].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    json.data.patchbay.outJacks = [
+      patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'),
+      ...['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'].map(port => outJack('domain:verifier', port)),
+    ].map(jack => ({ jack, produced: true }))
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
     return route.fulfill({ response, json })
   })
@@ -200,6 +205,8 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await capture(page, size + '-rack-recipes')
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'detached' })
+  await recipes.and(page.locator(':focus')).waitFor()
+  await checkRecipeTrial({ page, origin, sheet, size, capture })
   await recipes.and(page.locator(':focus')).waitFor()
   assert.equal(await page.getByTestId('patchbay-patch-select').inputValue(), patch.id)
   assert.equal(await page.getByTestId('patchbay-unsaved-tag').count(), 0, 'Browsing left unsaved changes')

@@ -42,7 +42,7 @@ let with_workspace f =
 
 (* Content fixtures exercise the GET subroute; authorization cases pass the
    actual dashboard router to cross its Auth_gate permission middleware. *)
-let get ?router ?(headers = []) state target =
+let get ?router ?(headers = []) ?(see_header = fun _ -> ()) state target =
   let authority =
     match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
     | Ok authority -> authority
@@ -87,7 +87,7 @@ let get ?router ?(headers = []) state target =
     in
     let rec body = function
       | "\r" :: rest -> String.concat "\n" rest
-      | _ :: rest -> body rest
+      | line :: rest -> see_header line; body rest
       | [] -> Alcotest.fail "missing HTTP header boundary"
     in
     status, Yojson.Safe.from_string (body lines))
@@ -332,6 +332,64 @@ let test_store_failure_is_unavailable () =
     let status, _ = get state (batch_target "editor" [ "unknown" ]) in
     Alcotest.(check int) "unreadable batch is not an empty success" 503 status)
 
+let test_curator_status_follows_the_current_reader () =
+  let module Rbac = Masc_test_rbac_fixture in
+  let module Curator = Server_workspace_memory_curator in
+  with_workspace (fun env sw state config _store ->
+    let base_path = config.base_path in
+    Masc_test_deps.with_workspace base_path @@ fun () ->
+    Rbac.with_fixture ~base_path ~operator_keepers:["editor"] @@ fun fx ->
+    let saved = Server_auth.For_testing.snapshot_server_state () in
+    Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state saved);
+    Server_auth.publish_server_state state;
+    let router = Server_routes_http_routes_dashboard.add_routes
+        ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
+    let read ?see_header headers =
+      get ~router ~headers ?see_header state "/api/v1/dashboard/workspace-memory-curator" in
+    let worker = Rbac.worker_headers fx and admin = Rbac.admin_headers fx in
+    let owner headers =
+      let directives = ref [] in
+      let see_header line =
+        match String.split_on_char ':' (String.lowercase_ascii line) with
+        | ["cache-control"; value] ->
+          directives := List.map String.trim (String.split_on_char ',' value) @ !directives
+        | _ -> ()
+      in
+      let status, body = read ~see_header headers in
+      Alcotest.(check int) "state reader may check progress" 200 status;
+      Alcotest.(check bool) "responses cannot be reused by another session" true
+        (List.mem "private" !directives && List.mem "no-store" !directives);
+      member "owner" body
+    in
+    Alcotest.(check int) "anonymous read denied" 401 (fst (read []));
+    Alcotest.(check bool) "no owner still means no owner" true (owner worker = `Null);
+    (* Produce an actual read failure. The owner must finish its pass before
+       we compare what different sessions can see of that same failure. *)
+    let directory = Workspace_memory_ledger.directory ~base_path in
+    Fs_compat.mkdir_p directory;
+    Fs_compat.save_file_atomic_strict (Filename.concat directory "ledger.json") "{"
+    |> Result.get_ok;
+    Curator.start ~sw ~config;
+    Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) @@ fun () ->
+    (match Curator.For_testing.await_idle ~base_path () with
+     | Owner_idle _ -> ()
+     | Owner_stopped | Owner_missing -> Alcotest.fail "no classification attempt");
+    let diagnostic () =
+      let outcome = owner admin |> member "last_pass" |> member "outcome" in
+      let failure = member "classification" outcome in
+      Alcotest.(check bool) "operator can diagnose the failed pass" true
+        (member "kind" failure = `String "host_failed");
+      member "detail" failure |> to_string
+    in
+    let detail = diagnostic () in
+    Alcotest.(check bool) "a real diagnostic was present" true (String.length detail > 0);
+    List.iter (fun headers ->
+      let visible = owner headers in
+      Alcotest.(check bool) "only the phase crosses the member boundary" true
+        (visible = `Assoc ["phase", `String "idle"]))
+      [worker; Rbac.pat_headers fx.worker_pat; Rbac.pat_headers fx.admin_pat];
+    Alcotest.(check string) "switching readers did not consume the diagnostic" detail (diagnostic ()))
+
 let test_raw_io_routes_require_admin () =
   with_workspace (fun env sw state config store ->
     Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path ~operator_keepers:[ "editor" ]
@@ -511,7 +569,10 @@ let test_chat_history_body_is_encoded_on_the_cpu_executor () =
 
 let () =
   Alcotest.run "keeper_exact_tool_output_http"
-    [ "GET /tool-calls?execution_id",
+    [ "GET /workspace-memory-curator",
+      [ Alcotest.test_case "status is scoped to each dashboard reader" `Quick
+          test_curator_status_follows_the_current_reader ]
+    ; "GET /tool-calls?execution_id",
       [ Alcotest.test_case "old edit survives tail and peer traffic" `Quick test_old_edit_and_peer_identity
       ; Alcotest.test_case "batch keeps old exact rows and ambiguity" `Quick test_batch_uses_exact_index_and_keeps_ambiguity
       ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query

@@ -391,6 +391,14 @@ groups and classifications are filtered for this reader before hashing and
 counting. A blocked or unreadable database reports unavailable. A Curator
 conflict group and a World contradiction edge are separate records.
 
+`GET /api/v1/dashboard/workspace-memory-curator` checks `CanReadState`
+and projects the live job for the authenticated caller on each request.
+The response has `owner: null` when the server has no job. Readers without
+operator authority receive only `owner.phase`. The operator view includes
+workspace-wide counts and diagnostics. An admin's PAT needs the explicit
+operator Keeper effect for that view. Responses are private and must not
+be stored.
+
 On full surfaces that cannot call or load the shared reader, host
 selection can supply evidence when the same selection policy admits
 the Keeper. With selection disabled or the Keeper excluded, it skips

@@ -26,6 +26,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('drops the previous diagnostic when the new read only permits the current phase', async () => {
+  const detail = 'fixture-keeper: rejected job'
+  answer = ended({ kind: 'host_failed', detail })
+  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  await waitFor(() => expect(view.container.textContent).toContain(detail))
+  answer = { owner: { phase: 'asking' } }
+  view.rerender(html`<${CuratorStatus} readAt=${2} />`)
+  const phase = await view.findByRole('status')
+  expect(phase.textContent).toBeTruthy()
+  expect(view.container.textContent).not.toContain(detail)
+  expect(view.container.querySelector('time')).toBeNull()
+  expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+})
+
 it('does not report a job that was never turned on as a failure', async () => {
   answer = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
   const view = render(html`<${CuratorStatus} readAt=${1} />`)

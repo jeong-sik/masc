@@ -430,6 +430,12 @@ jobs:
           test "${#glibc_bins[@]}" -gt 0
           scripts/check-glibc-floor.sh "$floor" "${glibc_bins[@]}"
 
+      # Compiled at the same floor, in an image with a Swift toolchain. The
+      # script checks the floor of what it packed.
+      - name: Build the Linux music programs
+        if: runner.os == 'Linux'
+        run: scripts/build-alphatex-linux.sh dist
+
       - name: Bundle relocatable macOS libraries and Python
         if: runner.os == 'macOS'
         run: |
@@ -678,6 +684,12 @@ jobs:
               exit 1
             fi
             cp "dist/$shim" "release-assets/$shim"
+          done
+          # The music programs that scripts/install-alphatex.sh takes on Linux.
+          for arch in linux-x64 linux-arm64; do
+            asset="masc-alphatex-programs-$arch.tar.gz"
+            test -f "dist/$asset"
+            cp "dist/$asset" "release-assets/$asset"
           done
           # Each archive must hold every notice its packages.json lists, musl's
           # COPYRIGHT, and nothing else, and name the sha256 of the shim

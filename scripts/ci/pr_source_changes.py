@@ -76,7 +76,10 @@ NAMED_BUILD_INPUTS = frozenset({
     "dashboard/src/lib/diagram-fence-tags.json",
     "dashboard/src/lib/sse-wire.mjs",
     "tools/alphatex/alphatab-studio.patch",
+    "tools/alphatex/native/ICU-LICENSE.txt",
     "tools/alphatex/native/Info.plist",
+    "tools/alphatex/native/alsa/alsa.h",
+    "tools/alphatex/native/alsa/module.modulemap",
     "tools/alphatex/package.json",
     "tools/alphatex/pnpm-lock.yaml",
     "tools/alphatex/pnpm-workspace.yaml",
@@ -348,7 +351,8 @@ def needs_radio_programs_check(
 def needs_alphatex_check(paths: Iterable[str]) -> bool:
     return any(
         path.startswith("tools/alphatex/")
-        or path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py")
+        or path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py",
+                    "scripts/build-alphatex-linux.sh")
         for path in paths
     )
 

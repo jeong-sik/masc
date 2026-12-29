@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
 export const transportPath = fileURLToPath(new URL('./music-transport', import.meta.url))
+export const hasNativePlayback = () => existsSync(transportPath)
 export const midiTransportPath = fileURLToPath(new URL('./music-midi', import.meta.url))
 export const midiClipTransportPath = fileURLToPath(new URL('./music-midi-clip', import.meta.url))
 export const arrangementTransportPath = fileURLToPath(new URL('./music-arrangement', import.meta.url))

@@ -53,7 +53,7 @@ remains available on other terminals. In the score view:
   to save a variation. Escape cancels before opening the editor. `p` accepts a
   preset file path.
 - `l` toggles repeat, using the same rendered audio for each repetition.
-- `r` opens audio/MIDI input selection and the recording timeline on macOS.
+- `r` opens audio/MIDI input selection and the recording timeline on macOS and Linux.
 - `v` shows the source and complete official diagnostics; `s` stops playback;
   `q` or Escape returns to the conversation.
 
@@ -303,12 +303,17 @@ See [source-only MIDI input](MIDI-INPUT.md) for the protocol, ownership and chec
 ## Recording audio and MIDI
 
 On macOS, the installer compiles a CoreAudio/CoreMIDI companion using the Xcode
-command-line tools. In a score view press `r`, or run `masc-alphatex --record`.
+command-line tools. On Linux it takes the ALSA edition from the MASC release of
+the checkout, for x86-64 and ARM64; it needs glibc 2.35 and the ALSA library
+(`libasound2`). A checkout that differs from its release is compiled when Swift
+and `libasound2-dev` are installed. In a score view press `r`, or run `masc-alphatex --record`.
 Device discovery does not capture audio. Choose the audio input with `i` and
 the MIDI sources with `m`, then press `r` to begin a new take. `s` stops and saves;
 leaving the view also waits for file finalization. Recording never starts merely
 because the score view opens. The input may be a connected audio interface,
-built-in microphone, aggregate device or loopback device exposed by CoreAudio.
+built-in microphone, aggregate device or loopback device exposed by CoreAudio, or
+an ALSA device: `default`, or an ID from `--devices`. A USB device has an ID of
+its own there, because its ALSA name can move to another device.
 
 The take folder is displayed before recording. Its default is `music-sessions`
 under the process's working directory; `--session-root /path/to/folder` chooses
@@ -321,7 +326,7 @@ WAV channel waveforms and MIDI source/group/channel tracks share the native host
 clock. Waveforms show captured block extrema, not an editable sample waveform.
 Use arrows to scroll tracks or time, +/- to zoom, and `f` to follow incoming data.
 Space starts/stops playback of the saved take. With no MIDI output selected it
-plays the WAV; on macOS this uses the native audio output, with the system default
+plays the WAV; the native audio output is used when it is installed, with the system default
 as the initial route. Press `a` to cycle audio outputs or use `:output AUDIO_UID`.
 Press `o` to cycle MIDI destinations or use `:midi-output MIDI_UID` to play the
 original UMP alongside the WAV. `:source SOURCE_ID MIDI_UID` binds one recorded

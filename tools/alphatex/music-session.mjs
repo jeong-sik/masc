@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { prepareCapturedPlayback, prepareCapturedWave } from './capture-playback.mjs'
-import { midiDestinations, openPlayback } from './playback.mjs'
+import { midiDestinations, openPlayback, hasNativePlayback } from './playback.mjs'
 import { emitKeypressEvents } from 'node:readline'
 import { spawn } from 'node:child_process'
 import { devices, record } from './capture.mjs'
@@ -166,7 +166,7 @@ export async function viewSession({ directory, root = resolve('music-sessions'),
   function playWave() {
     if (player || playbackTask) { stopPlayer(); status = 'Playback stop requested'; return }
     if (phase !== 'saved' || !take) return
-    if (process.platform === 'darwin' || selectedMidi !== undefined || sourceOutputs.length || audioOutput !== undefined) { playCaptured(); return }
+    if (process.platform === 'darwin' || hasNativePlayback() || selectedMidi !== undefined || sourceOutputs.length || audioOutput !== undefined) { playCaptured(); return }
     pairedState = null
     const child = spawn('ffplay',
       ['-nodisp', '-autoexit', '-loglevel', 'error', join(take, 'audio.wav')],

@@ -44,6 +44,8 @@ export const programs = {
     defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
 }
 
+export const installedPrograms = () => Object.keys(programs).filter(name => !linux || !programs[name].macOnly)
+
 function program(name) {
   if (!Object.hasOwn(programs, name)) throw new Error(`unknown music program: ${name}`)
   return programs[name]
@@ -57,20 +59,23 @@ export function sourcePaths(names, { without = [] } = {}) {
 }
 export const programSources = (name, options) => sourcePaths(program(name).sources, options)
 
-export function compileArguments(name, output) {
+// `libraries` names the folder beside a program that holds the Swift libraries
+// it loads. Without it they are those of the toolchain that compiled it.
+export function compileArguments(name, output, { libraries } = {}) {
   const { frameworks, defines = [], script = false, infoPlist = false } = program(name)
   return [...(script ? [] : ['-parse-as-library']), ...defines.flatMap(value => ['-D', value]), '-O',
     ...programSources(name), '-o', output,
+    ...(libraries ? ['-no-toolchain-stdlib-rpath', '-Xlinker', '-rpath', '-Xlinker', `$ORIGIN/${libraries}`] : []),
     ...(linux ? ['-I', join(here, 'native', 'alsa')] : [...frameworks.flatMap(value => ['-framework', value]),
       ...(infoPlist ? ['-sectcreate', '__TEXT', '__info_plist', join(here, 'native', 'Info.plist')]
         .flatMap(value => ['-Xlinker', value]) : [])])]
 }
 
-export function compileProgram(name, output, { signal } = {}) {
+export function compileProgram(name, output, { signal, libraries } = {}) {
   return new Promise((resolve, reject) => {
     if (linux && program(name).macOnly) throw new Error(`${name} has no Linux edition`)
     const [command, ...first] = linux ? ['swiftc'] : ['xcrun', 'swiftc']
-    const compiler = spawn(command, [...first, ...compileArguments(name, output)],
+    const compiler = spawn(command, [...first, ...compileArguments(name, output, { libraries })],
       { stdio: ['ignore', 'inherit', 'inherit'], signal })
     compiler.once('error', reject)
     compiler.once('close', (code, killed) => code === 0 ? resolve()
@@ -80,15 +85,14 @@ export function compileProgram(name, output, { signal } = {}) {
 
 // A running program is never overwritten: each one is compiled beside its
 // place and renamed into it, and a program already there is left alone.
-export async function installPrograms(directory, { signal } = {}) {
-  for (const [name, { macOnly }] of Object.entries(programs)) {
-    if (linux && macOnly) continue
+export async function installPrograms(directory, { signal, libraries } = {}) {
+  for (const name of installedPrograms()) {
     const place = join(directory, name)
     if (await access(place, constants.X_OK).then(() => true, () => false)) continue
     const scratch = await mkdtemp(join(directory, `.${name}.`))
     try {
       const built = join(scratch, name)
-      await compileProgram(name, built, { signal })
+      await compileProgram(name, built, { signal, libraries })
       await chmod(built, 0o755)
       await rename(built, place)
     } finally { await rm(scratch, { recursive: true, force: true }) }

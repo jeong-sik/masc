@@ -81,6 +81,13 @@ Sonivox SoundFont retains `@coderline/alphatab/dist/soundfont/LICENSE`.
 The official-source test examples in `tools/alphatex/test/upstream.test.mjs`
 are attributed to the alphaTab v1.8.4 source (MPL-2.0).
 
+On Linux the companion's recording, playback and MIDI programs come in
+`masc-alphatex-programs-linux-<arch>.tar.gz`. Beside them, `lib/` holds the
+unmodified [Swift](https://www.swift.org) 6.4.4 runtime libraries that they load,
+under the Apache License 2.0 with the Runtime Library Exception
+(`SWIFT-LICENSE.txt`). One of these, `lib_FoundationICU.so`, contains
+[ICU](https://icu.unicode.org) under the Unicode License V3 (`ICU-LICENSE.txt`).
+
 ## Dashboard icon shapes
 
 `dashboard/src/shell/lane-addon-category-glyph-paths.ts` holds seven icon shapes copied from

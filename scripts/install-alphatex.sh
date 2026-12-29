@@ -20,13 +20,13 @@ done
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml pnpm-workspace.yaml alphatab-studio.patch native/Info.plist'
+runtime_files='package.json pnpm-lock.yaml pnpm-workspace.yaml alphatab-studio.patch native/Info.plist native/ICU-LICENSE.txt native/alsa/alsa.h native/alsa/module.modulemap'
 # The files are taken in byte order, whatever the locale, so the build and
 # every install list them alike. The case patterns open with a parenthesis:
 # bash 3.2, the sh of macOS, otherwise ends the command substitution at the
 # first closing one.
 runtime_files="$runtime_files$(LC_ALL=C; export LC_ALL
-  for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift "$repo_root"/tools/alphatex/studio-web/*.mjs; do
+  for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift "$repo_root"/tools/alphatex/native/linux/*.swift "$repo_root"/tools/alphatex/studio-web/*.mjs; do
     name=${path#"$repo_root/tools/alphatex/"}
     case $name in
       (native/test-*) ;;
@@ -75,7 +75,7 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 support_dir="$prefix/../share/masc/alphatex/$revision"
 if [ ! -f "$support_dir/.installed" ]; then
   mkdir -p "$support_dir"
-  mkdir -p "$support_dir/native" "$support_dir/studio-web"
+  mkdir -p "$support_dir/native/alsa" "$support_dir/native/linux" "$support_dir/studio-web"
   for file in $runtime_files; do
     install -m 644 "$repo_root/tools/alphatex/$file" "$support_dir/$file"
   done
@@ -93,16 +93,28 @@ if [ ! -f "$support_dir/.installed" ]; then
   chmod 755 "$support_dir/viewer.mjs"
   touch "$support_dir/.installed"
 fi
-# The audio and MIDI programs use the system CoreAudio/CoreMIDI drivers. Keep
-# them in the immutable runtime so updating a launcher cannot replace a running
-# recorder. native-programs.mjs lists each program and its sources.
-if [ "$(uname -s)" = Darwin ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    node "$support_dir/native-programs.mjs" install "$support_dir"
-  else
-    printf '%s\n' 'Recording, native playback and MIDI devices require the Xcode command-line tools; score viewing remains available.' >&2
-  fi
-fi
+# The audio and MIDI programs use the drivers of the system: CoreAudio and
+# CoreMIDI, or ALSA. Keep them in the immutable runtime so updating a launcher
+# cannot replace a running recorder. native-programs.mjs lists each program and
+# its sources. A release carries them compiled for Linux, where few machines
+# have a Swift toolchain; one compiles a checkout that differs from its release.
+case $(uname -s) in
+  Darwin)
+    if xcrun --find swiftc >/dev/null 2>&1; then
+      node "$support_dir/native-programs.mjs" install "$support_dir"
+    else
+      printf '%s\n' 'Recording, native playback and MIDI devices require the Xcode command-line tools; score viewing remains available.' >&2
+    fi ;;
+  Linux)
+    version=$(sed -n 's/^(version \(.*\))$/\1/p' "$repo_root/dune-project")
+    if ! node "$support_dir/native-release.mjs" install "$support_dir" "$version"; then
+      if command -v swiftc >/dev/null 2>&1; then
+        node "$support_dir/native-programs.mjs" install "$support_dir"
+      else
+        printf '%s\n' 'Recording, native playback and MIDI devices were not installed. Use the checkout of a release, or install Swift and libasound2-dev to compile them; score viewing remains available.' >&2
+      fi
+    fi ;;
+esac
 # The VST host lives inside this runtime: viewers start vst/host beside their
 # own modules, so a viewer never speaks to a host from another revision. The
 # Python environment depends only on the lock and is shared between runtimes.

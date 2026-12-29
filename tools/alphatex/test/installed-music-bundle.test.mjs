@@ -18,8 +18,9 @@ test('the installed revision follows changes to the Studio stylesheet and the GP
   const script = 'scripts/install-alphatex.sh'
   for (const path of [script, 'tools/vst/host.py', 'tools/vst/requirements.lock', 'dashboard/src/lib/sse-wire.mjs',
     'tools/alphatex/package.json', 'tools/alphatex/pnpm-lock.yaml', 'tools/alphatex/pnpm-workspace.yaml',
-    'tools/alphatex/alphatab-studio.patch', 'tools/alphatex/native/Info.plist']) await copy(path)
-  for (const folder of ['tools/alphatex', 'tools/alphatex/native', 'tools/alphatex/studio-web']) {
+    'tools/alphatex/alphatab-studio.patch', 'tools/alphatex/native/Info.plist', 'tools/alphatex/native/ICU-LICENSE.txt',
+    'tools/alphatex/native/alsa/alsa.h', 'tools/alphatex/native/alsa/module.modulemap']) await copy(path)
+  for (const folder of ['tools/alphatex', 'tools/alphatex/native', 'tools/alphatex/native/linux', 'tools/alphatex/studio-web']) {
     for (const file of await readdir(join(repo, folder), { withFileTypes: true })) {
       if (file.isFile() && /\.(mjs|py|swift|css)$/.test(file.name)) await copy(join(folder, file.name))
     }

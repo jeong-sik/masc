@@ -287,7 +287,8 @@ def validate_receipt(receipt, run, repo, tag):
 def validate_distribution(directory, checkout):
     expected = {'install.sh', 'install-runtime-setup.py', 'SHA256SUMS',
                 'masc-exec-shim-linux-amd64', 'masc-exec-shim-linux-arm64',
-                'masc-exec-shim-licenses-linux-amd64.tar.gz', 'masc-exec-shim-licenses-linux-arm64.tar.gz'}
+                'masc-exec-shim-licenses-linux-amd64.tar.gz', 'masc-exec-shim-licenses-linux-arm64.tar.gz',
+                'masc-alphatex-programs-linux-x64.tar.gz', 'masc-alphatex-programs-linux-arm64.tar.gz'}
     executable_names = load_release_executable_names()
     for arch in PLATFORMS:
         expected.update({f'{name}-{arch}' for name in executable_names})

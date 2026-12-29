@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { source } from './source'
-import shellCss from '../../src/styles/shell.css?raw'
 import { contrastRatio, type Rgb } from '../../src/lib/srgb-contrast'
 
 const ALL = [...source.raw, ...source.semantic]
+const shellCss = readFileSync(resolve(__dirname, '../../src/styles/shell.css'), 'utf8')
 
 describe('design-system tokens (source.ts)', () => {
   it('every token name is a valid CSS custom-property ident', () => {

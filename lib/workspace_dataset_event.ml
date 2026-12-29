@@ -318,6 +318,13 @@ let announce_with_fields fields dataset = send ~broadcast:to_observers fields da
 
 let announce dataset = announce_with_fields [] dataset
 
+let announce_world_additions ~keeper =
+  match Authz_types.Engine_name.of_string keeper with
+  | Error _ -> announce World_memory
+  | Ok added_by ->
+    send ~broadcast:(fun ~about:_ json -> Sse.broadcast_observer_extension ~added_by json)
+      [] World_memory
+
 let announce_to_observer_sessions dataset =
   send ~broadcast:Sse.broadcast_to_sse_observers [] dataset
 

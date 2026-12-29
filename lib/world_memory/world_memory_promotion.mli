@@ -6,13 +6,29 @@ open World_memory_types
 (** Names a claim only when all of a Keeper's cited sources belong to it. *)
 type shared_claims = World_memory_sources.shared_claims
 
+(** [Added_only] proves that every change before the digest inserted
+    a new shared fact with just this proposer. Existing facts, their
+    proposers and their relationships are untouched. History can still
+    roll out of the retention window. *)
+type update =
+  | Added_only of { keeper : string }
+  | Recheck
+
+type batch_report =
+  { upserted_facts : world_fact list
+  ; edges_added : world_edge list
+  ; digest : world_digest
+  ; digest_changed : bool
+  ; update : update option
+  }
+
 val apply
   :  base_path:string
   -> now:float
   -> keeper_id:string
   -> shared_claim:shared_claims
   -> Librarian_lifecycle.world_promotion list
-  -> (world_fact list * world_edge list * world_digest * bool, World_memory_db.error) result
+  -> (batch_report, World_memory_db.error) result
 (** Writes a batch of one Keeper's promotions and the digest, in one
     transaction. The batch is checked first: a batch that is refused opens no
     database and asks for no shared claim.
@@ -29,8 +45,8 @@ val apply
     statement has its own identity until classified. Facts that share a
     facet stay separate facts (§3.3).
 
-    Returns the facts written, the edges added, the digest, and whether the
-    digest changed. *)
+    Computes the update inside the write transaction and returns it only
+    after commit. No public change and no digest change give [None]. *)
 
 val fold
   :  base_path:string

@@ -97,7 +97,9 @@ val observer_event_visible_to
     {!observer_events_path}. Any [notifications/board] payload is redacted to
     an opaque [board_changed] invalidation frame preserving [event_id] with
     zero title, content preview, author, or post-id fields so clients refetch
-    as their {!Keeper_access.board_reader}. All other events return
+    as their {!Keeper_access.board_reader}. A World extension notice can
+    carry [impact=added_only] for a reader of the proposer. Other readers
+    receive the ordinary workspace notice. All other events return
     [Some frame] iff {!observer_event_visible_to} permits them, else [None]. *)
 val project_observer_event
   :  state:Authz_state.t

@@ -9,12 +9,7 @@
 
 open World_memory_types
 
-type batch_report =
-  { upserted_facts : world_fact list
-  ; edges_added : world_edge list
-  ; digest : world_digest
-  ; digest_changed : bool
-  }
+type batch_report = World_memory_promotion.batch_report
 
 (** Deterministic synchronous curation pass for a batch of promotions from
     [keeper_id]. Used both by the async curator fiber and by deterministic
@@ -50,13 +45,13 @@ val sync_wiki_and_artifacts_sync
 type t
 
 (** Spawn the single async World Curator daemon fiber under [sw].
-    [on_updated] is invoked on the Eio fiber after any committed digest change:
+    [on_updated] is invoked on the Eio fiber after a committed public change:
     the server tells the MCP subscribers and the open screens there. *)
 val start
   :  sw:Eio.Switch.t
   -> base_path:string
   -> now:(unit -> float)
-  -> on_updated:(unit -> unit)
+  -> on_updated:(World_memory_promotion.update -> unit)
   -> t
 
 (** Non-blocking enqueue of [Promote_to_world] proposals from a Keeper's

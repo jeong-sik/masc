@@ -185,6 +185,10 @@ val announce : dataset -> unit
     [workspace_dataset_changed:<name>] and logged at WARN; the caller's next
     suspension point still sees a cancellation. *)
 
+val announce_world_additions : keeper:string -> unit
+(** An ordinary World Memory invalidation. The account observer can also
+    indicate an addition to someone who may read its sole proposer. *)
+
 val announce_to_observer_sessions : dataset -> unit
 (** {!announce} to the observer sessions only: no external subscriber's
     callback runs. For a hook under a writer's lock that keeps external

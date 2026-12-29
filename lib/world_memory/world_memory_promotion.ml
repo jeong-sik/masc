@@ -3,6 +3,18 @@ open World_memory_types
 
 type shared_claims = World_memory_sources.shared_claims
 
+type update =
+  | Added_only of { keeper : string }
+  | Recheck
+
+type batch_report =
+  { upserted_facts : world_fact list
+  ; edges_added : world_edge list
+  ; digest : world_digest
+  ; digest_changed : bool
+  ; update : update option
+  }
+
 let curator = "world_curator"
 
 (* A fact keeps its own facets; the others take the places that are left. *)
@@ -186,6 +198,38 @@ let within_batch_limit items =
          max_promotion_batch_size count)
 ;;
 
+module Sequences = Set.Make (Int)
+
+(* A no-op can return an earlier row, even the same insert twice. Account
+   for every allocated sequence, not the number of inputs or the digest.
+   One revision, relationship or unexplained write rules out an extension. *)
+let update_of_batch ~keeper ~first ~after ~digest_changed ~edges facts =
+  let written =
+    List.filter (fun (fact : world_fact) -> fact.updated_seq >= first) facts
+  in
+  let inserted (fact : world_fact) =
+    fact.created_seq = fact.updated_seq && fact.revision = 1
+    && is_active_lifecycle fact.lifecycle && not (is_private_scope fact.scope)
+    && keepers_of_provenance fact.provenance = [ keeper ]
+  in
+  let sequences =
+    List.fold_left
+      (fun set (fact : world_fact) -> Sequences.add fact.updated_seq set)
+      Sequences.empty written
+  in
+  let accounted =
+    List.is_empty edges && after > first
+    && Sequences.cardinal sequences = after - first
+    && Sequences.for_all (fun seq -> seq < after) sequences
+  in
+  if accounted && List.for_all inserted written then Some (Added_only { keeper })
+  else if digest_changed || not (List.is_empty edges) then Some Recheck
+  else if first = after && List.is_empty written then None
+  else if accounted && List.for_all (fun (fact : world_fact) -> is_private_scope fact.scope) written
+  then None
+  else Some Recheck
+;;
+
 let apply ~base_path ~now ~keeper_id ~shared_claim items =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* items =
@@ -197,12 +241,18 @@ let apply ~base_path ~now ~keeper_id ~shared_claim items =
     in
     let actor = "librarian:" ^ keeper_id in
     World_memory_db.write ~base_path ~now ~actor (fun db ->
+      let* first = World_memory_db.cursor db in
       let* joined =
         each_in_order (apply_one db ~now ~actor ~keeper_id ~shared_claim) items
       in
-      let facts, edges = List.split (List.filter_map Fun.id joined) in
+      let* after = World_memory_db.cursor db in
+      let upserted_facts, edges = List.split (List.filter_map Fun.id joined) in
+      let edges_added = List.concat edges in
       let+ digest, digest_changed = World_memory_digest.commit_on db ~now ~actor:curator in
-      facts, List.concat edges, digest, digest_changed))
+      let update =
+        update_of_batch ~keeper:keeper_id ~first ~after ~digest_changed ~edges:edges_added upserted_facts
+      in
+      { upserted_facts; edges_added; digest; digest_changed; update }))
 ;;
 
 module Claim_map = Map.Make (struct

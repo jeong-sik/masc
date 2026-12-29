@@ -164,9 +164,25 @@ let observer_event_visible_to ~state caller ~about payload =
 let project_observer_event ~state caller ~about ~event_id ~frame ~payload =
   if is_board_notification payload
   then Some (Sse.format_event_yojson ~id:event_id opaque_board_changed_payload)
-  else if observer_event_visible_to ~state caller ~about payload
-  then Some frame
-  else None
+  else if not (observer_event_visible_to ~state caller ~about payload)
+  then None
+  else
+    match about, payload with
+    | (Sse.About.Workspace | Sse.About.Keeper _ | Sse.About.Operators), `Assoc fields
+      when List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type)
+        && List.assoc_opt "dataset" fields =
+           Some (`String (Workspace_dataset_event.dataset_name World_memory)) ->
+      (* Only the occurrence committed to the hub knows whether anything
+         was withdrawn. Never accept an impact field supplied in a payload. *)
+      let clean () = List.filter (fun (key, _) -> not (String.equal key "impact")) fields in
+      if Sse.extension_visible ~event_id ~frame
+          ~may_read:(Server_keeper_event_readers.reads ~state caller)
+      then Some (Sse.format_event_yojson ~id:event_id
+        (`Assoc (("impact", `String "added_only") :: clean ())))
+      else if List.mem_assoc "impact" fields
+      then Some (Sse.format_event_yojson ~id:event_id (`Assoc (clean ())))
+      else Some frame
+    | (Sse.About.Workspace | Sse.About.Keeper _ | Sse.About.Operators), _ -> Some frame
 ;;
 
 let with_authorized ?(forbid_query_token = false) ~login ~tier request reqd f =

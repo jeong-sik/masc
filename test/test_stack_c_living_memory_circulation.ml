@@ -409,7 +409,7 @@ let test_full_living_memory_circulation () =
   let mcp_notifications = Atomic.make 0 in
   let curator =
     WM.start_workspace_curator ~sw ~base_path:root ~now:(fun () -> 200.0)
-      ~on_updated:(fun () -> Atomic.incr mcp_notifications)
+      ~on_updated:(fun _ -> Atomic.incr mcp_notifications)
   in
   WM.promote_from_librarian ~base_path:root ~keeper_id:"keeper-alpha" plan_a.effects.promotions;
   WM.promote_from_librarian ~base_path:root ~keeper_id:"keeper-beta" plan_b.effects.promotions;
@@ -818,7 +818,7 @@ let test_stack_c_tool_blob_scope_classification () =
    | Error err -> fail (Search_idx.error_to_string err));
   (* 3. C3: .masc/world_memory.db (+ WAL/SHM) *)
   let curator =
-    WM.start_workspace_curator ~sw ~base_path:root ~now:(fun () -> 40.0) ~on_updated:(fun () -> ())
+    WM.start_workspace_curator ~sw ~base_path:root ~now:(fun () -> 40.0) ~on_updated:(fun _ -> ())
   in
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
@@ -1255,6 +1255,61 @@ let test_world_digest_lists_recent_facts_first () =
    source was classified folds into the claim's fact at the claim's next
    promotion; two proposers make the fact Canonical; a claim the ledger
    corroborates but one Keeper proposed is Consolidated. *)
+let test_world_update_after_commit () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  with_temp_dir @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let updates = ref [] in
+  let on_updated (update : Masc.World_memory_promotion.update) =
+    (* The observer can already read the commit. It will see every update
+       in order even though the mailbox processes a batch at a time. *)
+    let visible =
+      world (Masc.World_memory_view.read ~base_path ~reads_keeper:(String.equal "alpha"))
+    in
+    let count =
+      match visible with
+      | Missing -> -1
+      | Available view -> List.length view.facts
+    in
+    let impact = match update with Added_only { keeper } -> Some keeper | Recheck -> None in
+    updates := (impact, count) :: !updates
+  in
+  let curator = WM.start_workspace_curator ~sw ~base_path ~now:(fun () -> 10.) ~on_updated in
+  let promote keeper_id batch =
+    WM.promote_from_librarian ~base_path ~keeper_id batch;
+    WM_curator.flush curator
+  in
+  let proposal claim : Masc.Librarian_lifecycle.world_promotion =
+    { claim; scope = "workspace"; category = Types.Fact; facets = []
+    ; source_fact_ids = [ Types.memory_id_of_claim claim ]; receipt = None }
+  in
+  let first = proposal "The west pier is open" and second = proposal "The east pier is closed" in
+  promote "alpha" [ first; first ];
+  promote "alpha" [ first ];
+  promote "alpha" [ first; second ];
+  promote "alpha" [ { first with scope = "keeper:alpha"; claim = "Personal log" } ];
+  check (list (pair (option string) int)) "only committed insertions reach the open reader"
+    [ Some "alpha", 1; Some "alpha", 2 ] (List.rev !updates);
+  (* Adding a second proposer can withdraw an existing claim from alpha.
+     A new fact in the same transaction cannot make this a safe addition. *)
+  promote "beta" [ proposal "Low tide"; first ];
+  check (list (pair (option string) int)) "an existing row takes priority over a new one"
+    [ Some "alpha", 1; Some "alpha", 2; None, 1 ] (List.rev !updates);
+  promote "alpha" [ proposal "Should roll back"; proposal "  " ];
+  check int "no notification for a refused batch" 3 (List.length !updates);
+  check int "the rejected first item was not written" 3
+    (List.length (List.filter (fun (f : WM_types.world_fact) -> not (WM_types.is_private_scope f.scope))
+                    (active_facts ~base_path)));
+  WM_curator.enqueue_index_sync curator;
+  WM_curator.flush curator;
+  check (list (pair (option string) int)) "index work always asks for a full recheck"
+    [ Some "alpha", 1; Some "alpha", 2; None, 1; None, 1 ] (List.rev !updates)
+;;
+
 let test_world_promotions_join_their_ledger_claim () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -2025,6 +2080,8 @@ let () =
             test_world_memory_red_team_security_hardening
         ; test_case "the digest lists the most recently written facts first" `Quick
             test_world_digest_lists_recent_facts_first
+        ; test_case "only insert-only World transactions preserve the reader" `Quick
+            test_world_update_after_commit
         ; test_case "world promotions join their shared ledger claim" `Quick
             test_world_promotions_join_their_ledger_claim
         ; test_case "World facts fold when the ledger classifies" `Quick

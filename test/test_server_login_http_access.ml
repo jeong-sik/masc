@@ -935,6 +935,60 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                 [ "type", `String "keeper_chat_operation_event"
                 ; "name", `String "member-owned-keeper"
                 ]));
+      (* A World notice is public even to someone whose oldest history may
+         just have rolled off. Only a reader of the sole proposer can use
+         the extension hint. Both paths judge rights at delivery time. *)
+      let module Hub = Masc.Sse in
+      let module Dataset = Masc.Workspace_dataset_event in
+      let project (auth : Server_account_dashboard_bridge.authorized)
+          ~event_id ~frame ~payload =
+        match Server_account_dashboard_bridge.project_observer_event
+          ~state:auth.state auth.caller ~about:Hub.About.Workspace ~event_id ~frame ~payload with
+        | None -> Alcotest.fail "the World recheck is missing"
+        | Some projected ->
+          (match Hub.data_payload_of_frame projected with
+           | Ok data -> Yojson.Safe.from_string data
+           | Error _ -> Alcotest.fail "the World notice has no payload")
+      in
+      let receive send =
+        let seen = ref None in
+        let unsubscribe = Hub.subscribe_publication_inputs (fun event ->
+          match event.Hub.ext_payload with
+          | `Assoc fields when List.assoc_opt "dataset" fields = Some (`String "world_memory") ->
+            seen := Some event
+          | _ -> ())
+        in
+        Fun.protect ~finally:unsubscribe send;
+        match !seen with
+        | Some event -> event
+        | None -> Alcotest.fail "no World event"
+      in
+      let cursor = Hub.current_id () in
+      let live = receive (fun () -> Dataset.announce_world_additions ~keeper:"member-owned-keeper") in
+      let public = live.ext_payload in
+      let fields = Yojson.Safe.Util.to_assoc public in
+      Alcotest.(check (list string)) "ordinary subscribers receive no Keeper, fact or hint"
+        [ "dataset"; "ts_unix"; "type" ] (List.sort String.compare (List.map fst fields));
+      let check_projection label ~event_id ~frame ~payload =
+        let projected auth = project auth ~event_id ~frame ~payload in
+        Alcotest.(check bool) (label ^ " owner can retain the last reading") true
+          (Yojson.Safe.equal (`Assoc (("impact", `String "added_only") :: fields)) (projected member_auth));
+        Alcotest.(check bool) (label ^ " other reader gets an ordinary recheck") true
+          (Yojson.Safe.equal public (projected admin_auth))
+      in
+      check_projection "live" ~event_id:live.ext_event_id ~frame:live.ext_frame ~payload:public;
+      let replay = Hub.replay_after_for_account_observer ~may_read:(Fun.const false) cursor in
+      let replayed = List.find (fun (d : Hub.delivery) -> d.event_id = live.ext_event_id) replay.deliveries in
+      check_projection "replay" ~event_id:replayed.event_id ~frame:replayed.frame ~payload:replayed.payload;
+      let reset = receive (fun () -> Dataset.announce Dataset.World_memory) in
+      Alcotest.(check bool) "a subsequent general recheck never inherits the extension"
+        true (Yojson.Safe.equal reset.ext_payload (project member_auth ~event_id:reset.ext_event_id
+          ~frame:reset.ext_frame ~payload:reset.ext_payload));
+      let forged = `Assoc (("impact", `String "added_only") :: fields) in
+      let event_id = reset.ext_event_id in
+      Alcotest.(check bool) "the publisher cannot authorize an extension in its JSON"
+        true (Yojson.Safe.equal public (project member_auth ~event_id
+          ~frame:(Hub.format_event_yojson ~id:event_id forged) ~payload:forged));
       (* Single-user header/query sanitizer check (P1-3) *)
       let dirty_req =
         Httpun.Request.create

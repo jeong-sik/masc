@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import type { DesignPage, Pin, Word } from './design-answers'
 import { openLine, type Post } from './design-line'
 import { openPins } from './design-pins'
@@ -59,6 +59,75 @@ it.each([
   await vi.waitFor(() => expect(second.of(bakery).map(({ way }) => way))
     .toEqual(pins.map(pin => ({ kind: 'kept', pin }))))
   expect(calls).toEqual(['design'])
+})
+
+it.each([
+  { kind: 'unauthorized', status: 401 },
+  { kind: 'forbidden', status: 403 },
+  { kind: 'not_found', status: 404 },
+] as const)('does not resend a word after a confirmed $status refusal', async ({ kind, status }) => {
+  const calls: unknown[] = []
+  let recovered = false
+  const post: Post = async action => {
+    calls.push(action.kind)
+    if (action.kind === 'design') return page()
+    return recovered ? ok({ status: 'confirmed', result: kept })
+      : err({ kind, status, code: null, message: 'Request refused', retryable: false })
+  }
+  const here = tab(post)
+  here.leave(bakery, remark)
+  const other = tab(post)
+  expect(other.of(bakery)[0]?.way.kind).toBe('lost')
+  await here.still(bakery)
+  expect(here.of(bakery)[0]?.way.kind).toBe('refused')
+
+  recovered = true
+  const reopened = tab(post)
+  expect(reopened.of(bakery)[0]).toMatchObject({ ...remark, way: { kind: 'refused' } })
+  here.sendAll()
+  reopened.sendAll()
+  await Promise.all([here.still(bakery), reopened.still(bakery)])
+  expect(calls).toEqual(['pin'])
+
+  other.sendAll()
+  await other.still(bakery)
+  expect(other.of(bakery)[0]?.way.kind).toBe('refused')
+  expect(calls).toEqual(['pin', 'design'])
+  expect(await reopened.takeBack(bakery, reopened.of(bakery)[0]!)).toBeNull()
+  expect(tab(post).of(bakery)).toEqual([])
+})
+
+it('does not restore a word withdrawn in another tab while the refusal was on its way', async () => {
+  let finish = () => {}
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const here = tab(async () => {
+    await pending
+    return ok({ status: 'failed_before_effect', result: { code: 'missing' } })
+  })
+  here.leave(bakery, remark)
+  const other = tab(async () => null)
+  expect(await other.takeBack(bakery, other.of(bakery)[0]!)).toBeNull()
+  finish()
+  await here.still(bakery)
+  expect(here.of(bakery)).toEqual([])
+  expect(tab(async () => null).of(bakery)).toEqual([])
+})
+
+it('keeps the rejected word on screen when there is no room to persist the refusal', async () => {
+  const storage = window.localStorage
+  const here = tab(async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: storage.getItem.bind(storage),
+      setItem: () => { throw new Error('full') },
+      removeItem: storage.removeItem.bind(storage),
+    })
+    return ok({ status: 'failed_before_effect', result: { code: 'missing' } })
+  })
+  here.leave(bakery, remark)
+  await here.still(bakery)
+  vi.unstubAllGlobals()
+  expect(here.of(bakery)).toMatchObject([{ ...remark, way: { kind: 'refused' } }])
+  expect(tab(async () => null).of(bakery)).toEqual([])
 })
 
 it('says when no word is on its way any more', async () => {

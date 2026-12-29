@@ -41,7 +41,13 @@ export const aRound = (design: string, round: number, shown: Round['shown'], ord
   order, differ: ['colour', 'type'], shown, who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
 })
 
-class Refused extends Error {}
+class Refused extends Error {
+  readonly code: 'missing' | 'refused'
+  constructor(message: string, code: 'missing' | 'refused' = 'refused') {
+    super(message)
+    this.code = code
+  }
+}
 
 const text = (value: string, hint?: string) => ({ free_text: hint === undefined ? {} : { hint }, prompt: value })
 const choice = (choice_id: string, label: string) => ({ choice_id, label, description: null })
@@ -136,7 +142,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
 
   function designOf(name: unknown): KeptDesign {
     const one = designs.find(({ design }) => design === name)
-    if (one === undefined) throw new Refused('그런 디자인이 없습니다.')
+    if (one === undefined) throw new Refused('그런 디자인이 없습니다.', 'missing')
     return one
   }
 
@@ -289,7 +295,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       return reply({ status: 'confirmed', result: work(action) })
     } catch (error) {
       if (!(error instanceof Refused)) throw error
-      return reply({ status: 'failed_before_effect', result: { code: 'refused', message: error.message } })
+      return reply({ status: 'failed_before_effect', result: { code: error.code, message: error.message } })
     }
   }
 

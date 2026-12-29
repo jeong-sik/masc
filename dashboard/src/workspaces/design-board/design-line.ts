@@ -1,7 +1,7 @@
 /** Asks the design studio's worker: one question at a time, and pieces of pictures beside it. */
 
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import type { ApiError } from '../../core/transport'
+import { accessLost, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
@@ -70,14 +70,14 @@ export interface Acts {
 }
 
 /** What was read, or what to tell the person about why it was not. */
-export type Reply<T> = Result<T, string>
+export type Reply<T> = Result<T, string> & { readonly discardPrevious?: boolean }
 
 /** What became of an act. After `lost` it may be done or not, and the next reading of the design says which. */
 export type Became<T> =
   | { readonly kind: 'done'; readonly value: T }
-  | { readonly kind: 'refused'; readonly say: string }
+  | { readonly kind: 'refused'; readonly say: string; readonly discardPrevious?: boolean }
   /** `isLate`: no answer came in time, and a shorter one still may. */
-  | { readonly kind: 'lost'; readonly say: string; readonly isLate: boolean }
+  | { readonly kind: 'lost'; readonly say: string; readonly isLate: boolean; readonly discardPrevious?: boolean }
 
 /** Sends one action. `null` when this session may not ask any more. */
 export type Post = (action: Readonly<Record<string, unknown>>) => Promise<Result<unknown, ApiError> | null>
@@ -86,9 +86,22 @@ const refused = (more = '') => ({ kind: 'refused', say: `디자인 스튜디오�
 const lost = (say: string, isLate = false) => ({ kind: 'lost', say, isLate }) as const
 
 function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Became<T> {
-  if (answer === null) return lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.')
+  // Losing the session invalidates a reading. An act sent before the
+  // session changed may still have taken effect, so keep its outcome lost.
+  if (answer === null) {
+    return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
+  }
   if (!answer.ok) {
-    const { kind } = answer.error
+    const { kind, status } = answer.error
+    if (kind === 'epoch_stale') {
+      return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
+    }
+    if (status === 401 || status === 403 || status === 404) {
+      return { ...refused(), discardPrevious: true }
+    }
+    if (accessLost(answer.error)) {
+      return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
+    }
     return kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.', kind === 'timeout' || kind === 'network')
   }
   const { value } = answer
@@ -103,8 +116,11 @@ function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unkno
         console.error('[design-board] An answer of the design studio does not fit:', error.message)
         return unread
       }
-    case 'failed_before_effect':
-      return refused(isRecord(value.result) && typeof value.result.message === 'string' ? ` ${value.result.message}` : '')
+    case 'failed_before_effect': {
+      const result = isRecord(value.result) ? value.result : undefined
+      const refusal = refused(typeof result?.message === 'string' ? ` ${result.message}` : '')
+      return result?.code === 'missing' ? { ...refusal, discardPrevious: true } : refusal
+    }
     default:
       return unread
   }
@@ -118,7 +134,10 @@ function inTime<T>(answer: Promise<Became<T>>): Promise<Became<T>> {
   })
 }
 
-const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
+const replyOf = <T>(became: Became<T>): Reply<T> =>
+  became.kind === 'done' ? ok(became.value)
+    : became.discardPrevious ? { ok: false, error: became.say, discardPrevious: true }
+    : err(became.say)
 
 /** Brings kept files that somebody wants. What it asks goes beside the questions, which wait for each other. */
 export type Errand = (ask: <K extends keyof Readings>(kind: K, fields: Readings[K]) => Promise<Became<Results[K]>>) => Promise<void>

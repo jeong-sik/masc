@@ -4,6 +4,7 @@
 
 import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { readPersistedValue } from '../../lib/persisted-ui-signal'
+import { isRecord } from '../../lib/type-guards'
 import { readWord, type Pin, type Word } from './design-answers'
 import type { Line } from './design-line'
 import { troubleIn, type DesignStore } from './design-store'
@@ -27,6 +28,19 @@ interface Going {
   /** A tab can still send its own word when the browser refused to save it. */
   readonly inStorage: boolean
   readonly way: Exclude<Way, { readonly kind: 'kept' }>
+}
+
+// An older entry is a bare word whose delivery is unknown. A refusal
+// belongs to its author too, but must stay out of the retry queue.
+function readSavedWord(raw: string | null): Going | null {
+  return readPersistedValue<Going | null>(raw, null, text => {
+    const value: unknown = JSON.parse(text)
+    const word = readWord(value)
+    const refusal = isRecord(value) ? value.refusal : undefined
+    const way = typeof refusal === 'string' ? { kind: 'refused', say: refusal } as const
+      : { kind: 'lost', say: '' } as const
+    return { word, inStorage: true, way }
+  })
 }
 
 /** Only another note on the very same picture, about the same element, can confirm a lost write. */
@@ -74,17 +88,17 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
   function goingOf(design: string): Signal<readonly Going[]> {
     const had = going.get(design)
     if (had !== undefined) return had
-    let kept: readonly Word[] = []
+    let kept: readonly Going[] = []
     try {
       const storage = window.localStorage
       kept = Object.keys(storage).filter(key => key.startsWith(wordPrefix(design))).flatMap((key) => {
-        const word = readPersistedValue<Word | null>(storage.getItem(key), null, raw => readWord(JSON.parse(raw)))
-        return word === null ? [] : [word]
+        const saved = readSavedWord(storage.getItem(key))
+        return saved === null ? [] : [saved]
       })
     } catch {
       // A browser that lets nothing be stored has kept nothing.
     }
-    const words = signal<readonly Going[]>(kept.map(word => ({ word, inStorage: true, way: { kind: 'lost', say: '' } })))
+    const words = signal<readonly Going[]>(kept)
     going.set(design, words)
     return words
   }
@@ -118,10 +132,15 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
   /** Another tab may have withdrawn or delivered this word during the read or while another call was ahead of it. */
   function stillPending(design: string, word: Word): boolean {
     const local = goingOf(design).peek().find(one => one.word === word)
-    if (local === undefined) return false
+    if (local === undefined || local.way.kind === 'refused') return false
     if (!local.inStorage) return true
     try {
-      if (window.localStorage.getItem(wordKey(design, keyOf(word))) !== null) return true
+      const saved = readSavedWord(window.localStorage.getItem(wordKey(design, keyOf(word))))
+      if (saved?.way.kind === 'refused') {
+        turn(design, word, saved.way)
+        return false
+      }
+      if (saved !== null) return true
     } catch {
       turn(design, word, { kind: 'lost', say: '브라우저에 저장한 말을 확인하지 못했습니다.' })
       return false
@@ -161,10 +180,33 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
     return [...words.values()]
   }
 
+  function keepRefusal(design: string, word: Word, say: string) {
+    const local = goingOf(design).peek().find(one => one.word === word)
+    if (!local) return
+    if (local.inStorage) {
+      const key = wordKey(design, keyOf(word))
+      try {
+        // A withdrawal in another tab must win over a late refusal.
+        if (window.localStorage.getItem(key) === null) {
+          change(design, had => had.filter(one => one !== local))
+          return
+        }
+        window.localStorage.setItem(key, JSON.stringify({ ...word, refusal: say }))
+      } catch {
+        // Storage may be full. Retire the retry and keep the word in this tab.
+        try { window.localStorage.removeItem(key) } catch {
+          say += ' 브라우저에 거절 상태를 저장하지 못했습니다.'
+        }
+      }
+    }
+    turn(design, word, { kind: 'refused', say })
+  }
+
   async function sendOne(design: string, word: Word): Promise<void> {
     const became = await line.actIfCurrent('pin', { design, ...word }, () => stillPending(design, word))
     if (became === null) return
-    if (became.kind !== 'done') { turn(design, word, became); return }
+    if (became.kind === 'refused') return keepRefusal(design, word, became.say)
+    if (became.kind === 'lost') { turn(design, word, became); return }
     const { value: pin } = became
     // Until the design is known, the word has no other place on the screen.
     if (store.design(design).peek().kind !== 'known') await store.readDesign(design)

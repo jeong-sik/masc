@@ -1485,6 +1485,17 @@ it('engraves only the restored part and profile, falling back when the saved tra
   const first = await open('Bass')
   first.host.querySelectorAll<HTMLButtonElement>('.ms-track-info button[aria-current]')[1]!.click()
   expect(first.field('trackName').textContent).toBe('Keys')
+  const slash = first.field('profile').querySelector<HTMLOptionElement>('option[value=slash]')!
+  first.field('scoreView').click()
+  expect(slash.disabled).toBe(false)
+  first.field('profile').value = 'slash'
+  first.field('profile').dispatchEvent(new Event('change'))
+  first.field('sourceView').click()
+  expect(slash.disabled).toBe(true)
+  expect(first.field('profile').value).toBe('score-tab')
+  expect(first.field('scoreView').getAttribute('aria-pressed')).toBe('false')
+  expect(first.field('sourceView').getAttribute('aria-pressed')).toBe('true')
+  expect(first.field('trackName').textContent).toBe('Keys')
   first.field('profile').value = 'tab'
   first.field('profile').dispatchEvent(new Event('change'))
   leave(first.host)
@@ -1492,6 +1503,9 @@ it('engraves only the restored part and profile, falling back when the saved tra
   const second = await open('Keys')
   expect(engraved).toEqual([[1, 'tab']])
   second.field('rollView').click()
+  expect(second.field('rollView').getAttribute('aria-pressed')).toBe('true')
+  expect(second.field('score').hidden).toBe(true)
+  expect(second.field('profile').hidden).toBe(true)
   leave(second.host)
 
   const roll = await open('Keys')

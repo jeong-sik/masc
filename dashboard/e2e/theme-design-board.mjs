@@ -203,13 +203,18 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     // remark from the worker still has to reach the correct card.
     const thumbnail = oldest.locator(':scope > a img')
     const url = await thumbnail.evaluate(image => image.src)
+    const saved = await thumbnail.evaluateHandle(image => image)
     await oldest.locator(':scope > a').click()
     await board.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
+    assert.equal(await table.isVisible(), false)
+    assert.equal(await saved.evaluate(image => image.isConnected && image.getClientRects().length === 0), true)
     const more = { ...pins.at(-1), id: count + 1, x: 18, say: '여기서 다시 시작' }
     pins.push(more)
     await page.goBack()
     const added = oldest.getByRole('link', { name: new RegExp(more.say) })
     await added.waitFor()
+    assert(await thumbnail.evaluate((image, previous) => image === previous, saved))
+    await saved.dispose()
     assert.equal(await added.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: more.frame }))
     assert(await thumbnail.evaluate(async (image, original) => {
       await image.decode()
@@ -240,9 +245,17 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
     }
     await capture(page, 'desktop-design-history')
+    // This time the design goes away while the reader is in the draft.
+    await oldest.locator(':scope > a').click()
+    await board.locator('figure[data-draft="1"] img.db-page[src]').first().waitFor()
   } finally {
     designs.pop()
   }
+  await page.goBack()
+  const history = board.locator('.db-table')
+  await history.getByRole('alert').waitFor()
+  assert.equal(await history.locator('.db-drawn, .db-leaf, .db-remark').count(), 0)
+  console.info('DESIGN_REMOVED Back discarded the missing design and its remarks')
 }
 
 /** The tip of a pin, from the corner of its box. */

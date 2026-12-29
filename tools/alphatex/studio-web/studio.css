@@ -204,6 +204,7 @@
 /* The score bridge reads these roles for staff lines and measure numbers. */
 .ms-score {--line-2:var(--fg-3);--accent-brass-bright:var(--brass-1)}
 .ms-score svg {display:block}
+.ms-score[data-el=score] > svg[data-distant] {display:none}
 .ms-score .at {font:normal 36px/1 'MASC Bravura'}
 .ms-score text {dominant-baseline:alphabetic;white-space:pre}
 .ms-bar-highlight {position:absolute;pointer-events:none;border-left:2px solid var(--brass-1);background:var(--brass-soft)}

@@ -389,6 +389,7 @@ export function arrangementView(root, ruler, palette, actions) {
   const resize = new ResizeObserver(repaint)
   resize.observe(ruler)
   return {
+    list,
     draw,
     selectRange,
     repaint,

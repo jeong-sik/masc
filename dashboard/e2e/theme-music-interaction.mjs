@@ -175,14 +175,18 @@ export async function checkInteraction(page, app, directory, fonts) {
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
   await wheel(page, source, 100000)
-  assert(await source.evaluate(host => {
-    const view = host.getBoundingClientRect()
+  const showsMusic = () => source.evaluate(host => {
+    // A hidden SVG has a zero-sized client rect. Find the expected
+    // systems by their page coordinates before checking the real boxes.
+    const y = host.scrollTop, end = y + host.clientHeight
     const visible = [...host.querySelectorAll(':scope > svg')].filter(node => {
-      const box = node.getBoundingClientRect()
-      return box.bottom > view.top + 1 && box.top < view.bottom - 1
+      const top = parseFloat(node.style.top)
+      return top + parseFloat(node.getAttribute('height')) > y + 1 && top < end - 1
     })
-    return visible.some(svg => svg.querySelector('text, path')) && visible.every(svg => svg.hasChildNodes())
-  }), 'A wheel jump must reveal the last systems, including the notes, before a track change')
+    return visible.some(svg => svg.querySelector('text, path'))
+      && visible.every(svg => svg.getBoundingClientRect().height > 0 && svg.hasChildNodes())
+  })
+  assert(await showsMusic(), 'A wheel jump must reveal the last systems, including the notes, before a track change')
   const track = await last.locator('.ms-track-info button').first().evaluate(button => {
     const box = button.getBoundingClientRect()
     const x = box.left + box.width / 2, y = box.top + box.height / 2
@@ -266,8 +270,26 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await rows.locator('.ms-lane-selection:visible').count(), 0)
   const desktopWidth = await source.evaluate(node => Math.max(
     ...[...node.querySelectorAll(':scope > svg')].map(svg => svg.getBoundingClientRect().width)))
-  await el('scoreView').click()
   const paper = el('paper')
+  const [scrolled, , extent] = await wheel(page, source, 100000)
+  assert(scrolled > 0)
+  for (const name of ['scoreView', 'sourceView', 'scoreView']) {
+    const gesture = await sample(app, () => el(name).click())
+    assert.equal(gesture.source, 0, 'Switching editors must keep the original pages')
+    assert.equal(await el(name).getAttribute('aria-pressed'), 'true')
+    if (name === 'scoreView') {
+      assert.equal(await source.isVisible(), false)
+      assert(await paper.evaluate(node => document.activeElement === node))
+    } else {
+      assert.equal(await paper.isVisible(), false)
+      assert.equal(await source.evaluate(node => node.scrollTop), scrolled)
+      assert(await showsMusic(), 'The original must reopen at the last system')
+      const [middle, , total] = await wheel(page, source, -Math.round(scrolled / 2))
+      assert.equal(total, extent)
+      assert(middle > 0 && middle < scrolled)
+      assert(await showsMusic(), 'The systems between the ends must be visible on the first jump back')
+    }
+  }
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
   assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
@@ -445,8 +467,22 @@ export async function checkInteraction(page, app, directory, fonts) {
     const box = node.getBoundingClientRect()
     return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
   }), 'The new track must be under the pointer')
+  // Keep the outer list at one row while undo changes its content height.
+  // In a tall enough window the last available grip stop is the last row.
+  const content = await rows.evaluate(node => node.scrollHeight)
+  await page.setViewportSize({ width: 1440, height: 2 * content + 600 })
+  await afterLayout()
+  await grip.press('Home')
+  await afterLayout()
+  const held = await rows.evaluate(node => node.clientHeight)
+  const limit = () => grip.getAttribute('aria-valuemax').then(Number)
+  assert.equal(await limit(), content)
   await el('undo').click()
+  await afterLayout()
   assert.equal(await lanes.count(), parts)
+  assert.equal(await rows.evaluate(node => node.clientHeight), held)
+  assert.equal(await limit(), await rows.evaluate(node => node.scrollHeight))
+  assert((await limit()) < content)
   await page.setViewportSize({ width: 1440, height: 900 })
   await grip.press('Enter')
   await checkSourceRest(page, app, directory)

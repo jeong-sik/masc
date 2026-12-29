@@ -37,6 +37,7 @@ async function run(){
     await fs.writeFile(path.join(out,"credit.json"),JSON.stringify({result,blocked},null,2));
     assert(result.continuity&&!result.tuned&&result.source==="youtube");
     assert(result.before.includes("예비 방송")&&result.after.includes("예비 방송"),"Lost backup credit");
+    await require("./credit_hold.cjs")(browser,origin,out);
   }finally{await ctx.close();await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

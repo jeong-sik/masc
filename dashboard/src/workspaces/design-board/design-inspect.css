@@ -30,10 +30,10 @@
   from { opacity: 0.22; }
 }
 
-/* A press would take this one. */
+/* A press would take this one. Its line is thin, so that the press is seen. */
 .db-selection-box[data-over] {
-  outline-color: rgb(255 255 255 / 0.9);
-  box-shadow: inset 0 0 0 1.5px #096cdb, 0 0 0 2.5px rgb(0 51 117 / 0.5);
+  outline: 1px solid #096cdb;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.6);
   animation: none;
 }
 

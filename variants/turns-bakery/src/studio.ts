@@ -246,8 +246,6 @@ function together(all: Iterable<Worn>, own: ReadonlySet<Family>): Dressed {
 /** The sheet in a page of the browser. */
 interface Laid {
   readonly drawing: Drawing
-  /** What each use of a font takes that its words asked for, in the order that they did. */
-  readonly worn: ReadonlyMap<string, Worn>
   /** Brings in the fonts that it asks for at this frame. */
   readonly dress: (frame: Frame) => Promise<void>
   readonly see: (frame: Frame) => Promise<Seen>
@@ -271,23 +269,30 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
 
   /**
    * Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames,
-   * which are only seen. Each frame has a page of its own: what comes of it does not hang on the frames before, and several are
-   * drawn beside each other. A specimen has one page for all, since each frame can move its lines further apart for the next.
+   * which are only seen. The frames are shared out between several pages, which are looked at beside each other. A page for each
+   * frame would take longer: the first look at a page is the slowest. A specimen has one page for all, since each frame can move
+   * its lines further apart for the next.
    */
   const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: Laid['dress'], composed: Composed) => Promise<T>, end: (came: Came<T>) => Promise<R>, more?: (first: Seen) => readonly Frame[]): Promise<R> => {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets })
-    const letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(written(job)), own = ownIn(job)
+    const letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(written(job)), own = ownIn(job), settled = settledAt(job)
+    // What each use of a font takes that the words asked for at a frame, in the order that they did.
+    const uses = new Map<Frame, Map<string, Worn>>()
     let leads: Leads = new Map()
     const lay = async (): Promise<Laid> => {
       const drawing = await draw(browser, composed.drawn), worn = new Map<string, Worn>(), cuts = () => together(worn.values(), own).cuts
       const dress = async (frame: Frame): Promise<void> => {
+        const here = uses.get(frame) ?? new Map<string, Worn>()
+        uses.set(frame, here)
         // Lines that are set in another font can end elsewhere and ask for more.
         for (;;) {
-          const wanted = (await drawing.wants(frame)).filter(u => !worn.has(JSON.stringify(u)))
-          if (!wanted.length) return
           const before = cuts().length
-          for (const used of wanted) worn.set(JSON.stringify(used), await activeFonts.wear(used, letters, axes))
+          for (const used of await drawing.wants(frame)) {
+            const use = JSON.stringify(used), takes = worn.get(use) ?? await activeFonts.wear(used, letters, axes)
+            worn.set(use, takes)
+            here.set(use, takes)
+          }
           if (cuts().length === before) return
           await drawing.carry(rules(cuts(), leads, false))
         }
@@ -300,33 +305,25 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         await drawing.carry(rules(cuts(), leads, false))
         return drawing.see(frame)
       }
-      return { drawing, worn, dress, see }
+      return { drawing, dress, see }
     }
-    // A page goes before its place is given to the next one, so no more are ever open than there are places.
-    const inPage = async <X>(work: (laid: Laid) => Promise<X>): Promise<X> => {
-      const laid = await lay()
-      try { return await work(laid) } finally { await laid.drawing.close() }
-    }
-    const beside = crew(PAGES), further: Promise<{ readonly laid: Laid; readonly seen: Seen }>[] = []
-    const each: readonly (readonly Frame[])[] = job.specimen ? [job.frames] : job.frames.map(frame => [frame])
-    const asked = each.map((frames, i) => beside.put(() => inPage(async laid => {
-      for (const frame of settledAt(job)) await laid.see(frame)
-      const did: T[] = []
-      for (const frame of frames) {
-        const seen = await laid.see(frame)
-        // These go on beside the rest of what is done here.
-        if (!i) for (const other of more?.(seen) ?? []) further.push(beside.put(() => inPage(async its => ({ laid: its, seen: await its.see(other) }))))
-        did.push(await at(laid.drawing, seen, laid.dress, composed))
+    const beside = crew(job.specimen ? 1 : PAGES, lay, ({ drawing }) => drawing.close()), further: Promise<Seen>[] = []
+    let others: readonly Frame[] = []
+    const asked = job.frames.map((frame, i) => beside.put(async ({ drawing, dress, see }) => {
+      if (!i) for (const one of settled) await see(one)
+      const seen = await see(frame)
+      if (!i && more) {
+        others = more(seen)
+        further.push(...others.map(other => beside.put(laid => laid.see(other))))
       }
-      return { laid, did }
-    })))
-    await beside.done()
-    const done = await Promise.all(asked), others = await Promise.all(further)
+      return at(drawing, seen, dress, composed)
+    }))
+    const pages = await beside.done()
     // As if one page had gone through all of them: the frame that was asked for first, those that it named, and the others.
-    const pages = [...done.slice(0, 1), ...others, ...done.slice(1)].map(({ laid }) => laid)
+    const inOrder = [...settled, ...job.frames.slice(0, 1), ...others, ...job.frames.slice(1)]
     return end({
-      composed, all: done.flatMap(({ did }) => did), further: others.map(({ seen }) => seen), leads,
-      dressed: together(new Map(pages.flatMap(({ worn }) => [...worn])).values(), own),
+      composed, all: await Promise.all(asked), further: await Promise.all(further), leads,
+      dressed: together(new Map(inOrder.flatMap(frame => [...uses.get(frame) ?? []])).values(), own),
       refused: [...new Set(pages.flatMap(({ drawing }) => drawing.refused))],
     })
   }

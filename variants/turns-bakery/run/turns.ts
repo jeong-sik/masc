@@ -23,7 +23,7 @@ try {
     await draw()
     took.push(performance.now() - began)
   }
-  const first = part(all[0]!.took, 0.5)
-  for (const { name, took } of all) console.log(`TURNS ${process.platform} ${availableParallelism()} ${page} ${name.padEnd(6)} middle ${part(took, 0.5)} ms (${Math.round((part(took, 0.5) / first - 1) * 100)}%), fastest ${part(took, 0)}, quarter ${part(took, 0.25)}   [${took.map(Math.round).join(' ')}]`)
+  const first = part(all[0]!.took, 0.5), against = (took: readonly number[]) => took.map((ms, round) => ms / all[0]!.took[round]!).toSorted((a, b) => a - b)[Math.floor((took.length - 1) / 2)]!
+  for (const { name, took } of all) console.log(`TURNS ${process.platform} ${availableParallelism()} ${page} ${name.padEnd(6)} middle ${part(took, 0.5)} ms (${Math.round((part(took, 0.5) / first - 1) * 100)}%), in the same round ${Math.round((against(took) - 1) * 100)}%, fastest ${part(took, 0)}, quarter ${part(took, 0.25)}   [${took.map(Math.round).join(' ')}]`)
   console.log(`TURNS load ${loadavg().map(n => n.toFixed(1)).join(' ')}, ${Math.round(performance.now() / 1000)} s in all`)
 } finally { for (const end of ends) await end() }

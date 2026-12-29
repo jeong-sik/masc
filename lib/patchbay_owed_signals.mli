@@ -3,7 +3,9 @@
     completion ({!Patchbay_addon_host}) or a group check run's end
     ({!Keeper_check_run_service}, whose receipt is the run's record).
 
-    A signal is listed when its receipt comes to owe it. It leaves the list
+    A signal is listed when its receipt comes to owe it. An Add-on host
+    also lists the request during a settlement check so a failed read can
+    be retried without sending the action. It leaves the list
     once a publish answers [Ok] (it was marked sent, or the receipt owes
     nothing), or when its host forgets it because the receipt closed. A
     maintenance tick reads only listed receipts, and publishes again each one

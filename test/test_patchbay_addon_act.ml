@@ -470,21 +470,44 @@ let test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing () =
     Patchbay_runtime.recover_addon_acts ~config;
     check int "and it is not sent to the next worker" 1 (List.length !(worker.calls)))
 
+let settled_without_notice ~clock ~config ~task =
+  Lane_addon_runtime.For_testing.with_action_settled_observer
+    (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+    (fun () ->
+      let request_id = fire config (submitted ~task ~revision:"rev-1") in
+      let instance_id = Option.get (live_instance config) in
+      await clock (fun () ->
+        match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
+        | Lane_addon_action_dispatch.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+        | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> false);
+      request_id)
+
+let test_retry_settlement () =
+  with_chain (fun ~clock ~config ~config_root:_ ~worker ~declare:_ ->
+    let request_id = settled_without_notice ~clock ~config ~task:"task-retry" in
+    let other = settled_without_notice ~clock ~config ~task:"task-other" in
+    let masc_dir = Workspace.masc_dir config in
+    let path = AC.receipt_path ~masc_dir ~request_id |> unwrap in
+    let saved = In_channel.with_open_bin path In_channel.input_all in
+    let emit = Patchbay_routing.emit_for_addon ~config in
+    write path "{";
+    Patchbay_addon_host.settle ~config ~emit ~request_id;
+    Patchbay_addon_host.publish_owed ~config ~emit;
+    check delivery "an unreadable receipt cannot publish a completion" [] (told_reader config);
+    write path saved;
+    Patchbay_kept_sources.recover_sources ~config;
+    await clock (fun () -> ledger config request_id = Confirmed);
+    Patchbay_addon_host.publish_owed ~config ~emit;
+    check delivery "one completed signal after the read recovers"
+      (completion ~task:"task-retry") (told_reader config);
+    check closed "maintenance only reads requests it knows about" Open (ledger config other);
+    check int "neither action was dispatched twice" 2 (List.length !(worker.calls)))
+
 let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
   with_chain (fun ~clock ~config ~config_root:_ ~worker ~declare:_ ->
     (* A server that stops before it hears the worker finish leaves the receipt
        as it was when the action was handed over. *)
-    let request_id =
-      Lane_addon_runtime.For_testing.with_action_settled_observer
-        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
-        (fun () ->
-          let request_id = fire config (submitted ~task:"task-3" ~revision:"rev-1") in
-          let instance_id = Option.get (live_instance config) in
-          await clock (fun () ->
-            match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Lane_addon_action_dispatch.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
-            | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> false);
-          request_id) in
+    let request_id = settled_without_notice ~clock ~config ~task:"task-3" in
     check closed "the receipt is still open" Open (ledger config request_id);
     check delivery "and its completion was never published" [] (told_reader config);
     Patchbay_runtime.recover_addon_acts ~config;
@@ -499,17 +522,7 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
    maintenance tick after the folder comes back publishes it. *)
 let test_a_completion_owed_while_no_patch_is_read_stays_owed () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
-    let request_id =
-      Lane_addon_runtime.For_testing.with_action_settled_observer
-        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
-        (fun () ->
-          let request_id = fire config (submitted ~task:"task-7" ~revision:"rev-1") in
-          let instance_id = Option.get (live_instance config) in
-          await clock (fun () ->
-            match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Lane_addon_action_dispatch.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
-            | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> false);
-          request_id) in
+    let request_id = settled_without_notice ~clock ~config ~task:"task-7" in
     let patches = Filename.concat config_root "patches" in
     let aside = patches ^ ".aside" in
     Sys.rename patches aside;
@@ -1024,6 +1037,7 @@ let () =
             test_only_an_operators_cable_reaches_a_private_add_on
         ; test_case "a worker that ends first closes the receipt and publishes nothing" `Quick
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
+        ; test_case "maintenance retries only a failed settlement check" `Quick test_retry_settlement
         ; test_case "recovery settles a receipt a stopped server left open" `Quick
             test_recovery_settles_a_receipt_a_stopped_server_left_open
         ; test_case "a completion owed while no patch is read stays owed" `Quick

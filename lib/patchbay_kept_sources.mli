@@ -152,9 +152,9 @@ val recover_sources : config:Workspace.config -> unit
     ({!Patchbay_addon_host.publish_owed},
     {!Patchbay_fusion_host.publish_owed},
     {!Patchbay_walk_host.publish_owed}), each host on a fiber of its own.
-    With none listed this reads no receipt. An end its host never listed (a
-    receipt the start could not read, an add-on settle that failed) waits
-    for the next start.
+    The Add-on host also retries the retained result check for a known
+    request whose settlement failed. With none listed this reads no receipt.
+    An end its host could not identify at startup waits for the next start.
 
     A Task's creation, each of its moves and each verdict on it is routed
     from the backlog's outbox. The commit that makes the fact true writes

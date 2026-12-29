@@ -777,6 +777,68 @@ let test_history_deferral_reads_frozen_links_on_the_next_task () =
   Alcotest.(check (list string)) "only the unresolved Task remains"
     ["task-held"] (List.map (fun (row : Input.committed) -> row.input.task_id) retained)
 
+let test_owned_patch_keeps_verification_wakes_with_its_owner () =
+  let module F = Masc_test_rbac_fixture in
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  F.with_fixture ~base_path @@ fun fx ->
+  F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"reviewer-id"
+    ~engine_name:"reviewer";
+  F.create_person_keeper fx ~owner:fx.admin_user_id ~keeper_id:"auditor-id"
+    ~engine_name:"auditor";
+  write_raw (Filename.concat config_root "patches/owned-review.toml")
+    (Printf.sprintf {|[patch]
+name = "Owned review"
+description = ""
+enabled = true
+owner = %S
+
+[[cables]]
+id = "submitted"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:reviewer.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "other-owner"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:auditor.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+|} (Authz_types.User_id.to_string fx.worker_user_id));
+  let producer = "reviewer" in
+  let task_id = create_one config "Verify owned submission delivery" in
+  with_installed_runtime ~config @@ fun () ->
+  let check_rows expected =
+    let delivered = Replay.deliveries ~config in
+    Alcotest.(check (list string)) "the owner's cable carries each exact verification"
+      expected (List.map (fun (d : Replay.delivery) -> d.verification) delivered);
+    Alcotest.(check (list (pair string string))) "the owner receives each immediate wake"
+      (List.map (fun (d : Replay.delivery) -> d.event_id, "immediate") delivered)
+      (List.map (fun (id, urgency, _) -> id, urgency) (queued_events ~config producer));
+    Alcotest.(check int) "the other owner receives no queued event" 0
+      (List.length (queued_events ~config "auditor"));
+    let withheld =
+      List.filter_map (fun (line : Patchbay_passage.t) ->
+        match line.cable_id, line.outcome with
+        | "other-owner", Patchbay_passage.Not_delivered Owner_mismatch ->
+            S.verification_id line.envelope
+        | _ -> None) (passage_lines ~config)
+    in
+    Alcotest.(check (list string)) "the other cable was withheld for owner mismatch"
+      expected withheld
+  in
+  let first = submit_for_review config ~producer ~task_id in
+  check_rows [first];
+  decide_task config ~task_id ~verification_id:first
+    ~verdict:(Masc_domain.Verdict_rejected { reason = "Correct the report"; flaws = None });
+  let corrected = resubmit config ~producer ~task_id in
+  Alcotest.(check bool) "the corrected submission has a new verification" true
+    (not (String.equal first corrected));
+  check_rows [first; corrected]
+
 let suites =
   [ ( "kept rows"
     , [ Alcotest.test_case
@@ -813,6 +875,9 @@ let suites =
       ; Alcotest.test_case
             "a cold recovery of blocked submissions produces one action per verification"
             `Quick (test_rejection_resubmission_wakes_keep_their_own_evidence Blocked_queue)
+      ; Alcotest.test_case
+            "initial and corrected verification wakes stay with the patch owner"
+            `Quick test_owned_patch_keeps_verification_wakes_with_its_owner
       ; Alcotest.test_case
             "history deferral reads frozen links before routing the next Task"
             `Quick test_history_deferral_reads_frozen_links_on_the_next_task

@@ -73,6 +73,9 @@ status: reference
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
 - `GET /graphql?query=...` (`Query.worldMemory`, `Query.worldMemoryDiff`, `Query.keeperMemoryHealthFleet`, `Query.keeperMemoryHealth`)
   - world memory graph/claims (with typed `edges` and Pele compound clusters), what changed in it over a period or in one numbered change, and the memory health of the Keepers the caller may read
+  - the [shared memory reader](design/world-memory-reader.md) requests `myReviews` only for the records the session can read. A missing list means the personal state is unknown.
+- `POST /graphql` (`Mutation.saveWorldMemoryReview`)
+  - a signed-in human member marks or clears one visible version with its previous change ID. A personal decision does not change the shared ledger. Reconcile an uncertain outcome by reading the record again.
 - `GET /graphql?query=...` (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal`, `Query.keeperMemoryOsInternals`, `Query.keeperPersonalMemory`)
   - per-Keeper facts (`merged_from` provenance), journal, OS internals, and personal Memory, each a private read of that Keeper (personal Memory is also never kept in the browser cache)
 - `GET /graphql?query=...` (`Query.keeperToolApprovals`)

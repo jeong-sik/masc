@@ -40,7 +40,7 @@ const draws = async (): Promise<LookModule> => ({
 })
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 
-let rosterStatus = 200
+let rosterStatus: number | Promise<number> = 200
 let turns: readonly Record<string, unknown>[] = []
 let goals: readonly Record<string, unknown>[] = []
 let assignments: Readonly<Record<string, string>> | null = null
@@ -70,7 +70,8 @@ describe('a look on the Lanes screen', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (isKeepersRosterGqlUrl(url, init)) {
-        if (rosterStatus !== 200) return new Response('down', { status: rosterStatus })
+        const status = await rosterStatus
+        if (status !== 200) return new Response('down', { status })
         return json(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'ada', keepalive_running: true, status: 'idle', phase: 'idle' }] }))
       }
       if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: turns }))
@@ -336,12 +337,31 @@ describe('a look on the Lanes screen', () => {
     expect(document.activeElement).toBe(screen.getByTestId('lanes-looks'))
   })
 
-  it('says it when the Keepers could not be read, and draws no look that would count none', async () => {
-    rosterStatus = 500
-    updateUserPrefs({ lanesLook: 'glass' })
-    await mount()
-    expect(await screen.findByTestId('lanes-look-line')).toBeTruthy()
-    expect(drawn).toHaveLength(0)
+  it('keeps wired Goals usable through a pending and failed first roster read and adds task choices on recovery', async () => {
+    const room = pictureDesk()
+    assignments = { draft: 'ada' }
+    let finish!: (status: number) => void
+    rosterStatus = new Promise<number>(resolve => { finish = resolve })
+    try {
+      const current = renderPicture(room)
+      fireEvent.click(await screen.findByTestId('lanes-look-filter'))
+      const menu = within(await screen.findByRole('dialog'))
+      fireEvent.click(menu.getByRole('button', { name: 'Goal' }))
+      await menu.findByText(/Keeper 목록.*불러오는 중/)
+      fireEvent.click(await menu.findByRole('checkbox', { name: 'g-1' }))
+      await act(async () => { finish(500) })
+      await menu.findByText(/Keeper 목록.*읽지 못해/)
+      expect(await screen.findByTestId('lanes-look-line')).toBeTruthy()
+      expect(drawn).toHaveLength(0)
+      expect(menu.queryByRole('checkbox', { name: 'draft' })).toBeNull()
+      rosterStatus = 200
+      await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+      await menu.findByRole('checkbox', { name: 'draft' })
+      expect(menu.queryByText(/Keeper 목록/)).toBeNull()
+      expect(menu.getByRole('checkbox', { name: 'g-1', checked: true })).toBeTruthy()
+      await waitFor(() => expect(current()?.scene.value.flows?.map(f => f.id)).toEqual(['news']))
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { finish(500); room.leave() }
   })
 
   it('does not read the flows again because the screen was drawn again', async () => {

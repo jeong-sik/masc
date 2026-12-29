@@ -2,12 +2,13 @@
 import { ListFilter, X } from 'lucide-react'
 import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { PopoverMenu, type PopoverMenuControls } from '../../../components/primitives/popover-menu'
+import type { Observed } from '../../../core/resource-cache'
 import { html } from '../../../lib/html'
 import { keeperGroupName } from '../../../lib/keeper-group'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
-import type { PatchbaySnapshot } from '../../../patchbay/patchbay-model'
-import type { KeeperRosterItem } from '../../keepers/types'
-import type { TaskItem } from '../../work/types'
+import type { KeeperListing } from '../../keepers/keeper-roster-read'
+import type { ExecutionTasks } from '../../work/task-sources'
+import type { FlowRead } from '../lanes-flows-view'
 import type { LanesGoal } from '../lanes-model'
 import { ALL_VISIBLE, filterCount, type LookFilters, type PictureFilters } from './look-filters'
 import { cableGoals, heldGoal } from './look-scope'
@@ -61,14 +62,30 @@ const labels = { flows: '흐름', goals: 'Goal', keepers: 'Keeper', groups: '그
 const idsOf = (f: LookFilters, field: Facet) => field === 'keepers' || field === 'groups' ? f[field] : f[field].ids
 
 interface Sources {
-  readonly snapshot: PatchbaySnapshot | null
-  readonly keepers: readonly KeeperRosterItem[]
-  readonly tasks: readonly TaskItem[]
+  readonly flows: FlowRead
+  readonly roster: Observed<KeeperListing>
+  readonly tasks: Observed<ExecutionTasks>
   readonly goals: readonly LanesGoal[]
 }
 
+/** A partial list can still contain usable choices. Only mention the sources this tab needs. */
+function choiceNotice(facet: Facet, { flows, roster, tasks }: Sources) {
+  const pending: string[] = [], failed: string[] = []
+  function need(name: string, read: FlowRead | Observed<unknown>) {
+    if (read.kind === 'loading') pending.push(name)
+    else if (read.kind !== 'value') failed.push(name)
+  }
+  if (facet !== 'keepers') need('흐름', flows)
+  if (facet !== 'flows') need('Keeper 목록', roster)
+  if (facet === 'goals') need('작업', tasks)
+  if (failed.length > 0) return failed.join('·') + '을 읽지 못해 일부 항목이 빠질 수 있습니다.'
+  return pending.length > 0 ? pending.join('·') + '을 불러오는 중입니다.' : null
+}
+
 /** Offer Goals with something to show even if the planning read did not supply their titles. */
-function options({ snapshot, keepers, tasks, goals }: Sources) {
+function options({ flows, roster: listing, tasks, goals }: Sources) {
+  const snapshot = flows.kind === 'value' ? flows.snapshot : null
+  const keepers = listing.kind === 'value' ? listing.data.rows : []
   const roster = new Map(keepers.map(k => [k.name, k.name]))
   const groups = new Map(snapshot?.groups.map(g => [g.id, g.name]))
   for (const k of keepers) {
@@ -79,7 +96,7 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
   if (snapshot !== null) {
     for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) if (id !== null) linked.add(id)
   }
-  for (const task of tasks) {
+  for (const task of tasks.kind === 'value' ? tasks.data.tasks : []) {
     const held = heldGoal(task)
     // A task alone can put a Goal in the picture only through a Keeper the reader can see.
     if (held !== null && roster.has(held.name)) linked.add(held.id)
@@ -94,12 +111,14 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
 }
 
 export function LookFilterChoices(props: Sources & { readonly control: PictureFilters; readonly goalNotice: string | null }) {
-  const { control, snapshot, keepers, tasks, goals } = props
+  const { control, flows, roster, tasks, goals } = props
   const { filters } = control.state.value
   const [facet, setFacet] = useState<Facet>(() => facets.find(field => idsOf(filters, field).length > 0) ?? 'flows')
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
-  const items = useMemo(() => options({ snapshot, keepers, tasks, goals }), [snapshot, keepers, tasks, goals])[facet]
+  const items = useMemo(() => options({ flows, roster, tasks, goals }), [flows, roster, tasks, goals])[facet]
+  const notice = choiceNotice(facet, props)
+  const missing = notice === null ? '현재 목록에 없음' : '목록 확인 전'
   const ids = idsOf(filters, facet)
   const choice = facet === 'keepers' || facet === 'groups' ? null : filters[facet]
   const selected = new Set(ids)
@@ -133,18 +152,19 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
       <p>연결이나 현재 Keeper의 작업에 쓰이는 Goal을 고르세요. 여러 Goal이 쓰는 연결은 모두 숨길 때 사라집니다. Goal 없는 신호도 받으면 남습니다.</p>
       ${props.goalNotice !== null && html`<p role="status">${props.goalNotice}</p>`}
     `}
+    ${notice !== null && html`<p role="status">${notice}</p>`}
     <input ref=${search} className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}
       aria-label=${labels[facet] + ' 검색'} value=${query} autoComplete="off"
       onChange=${(e: ChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
     <div className="lk-filter-rows" key=${facet} role="group" aria-label=${labels[facet] + ' 선택'}>
-      ${rows.length === 0 && html`<p role="status">${query ? '검색 결과가 없습니다.' : '선택할 항목이 없습니다.'}</p>`}
+      ${rows.length === 0 && notice === null && html`<p role="status">${query ? '검색 결과가 없습니다.' : '선택할 항목이 없습니다.'}</p>`}
       ${rows.map(id => {
         const title = items.get(id)
         return html`
           <label key=${id}>
             <input type="checkbox" checked=${selected.has(id)} value=${id} onChange=${() => toggle(id)} />
             <span>${title ?? id}
-              ${title !== id && html`<small>${title === undefined ? '현재 목록에 없음' : id}</small>`}
+              ${title !== id && html`<small>${title === undefined ? missing : id}</small>`}
             </span>
           </label>
         `

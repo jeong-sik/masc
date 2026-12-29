@@ -50,6 +50,20 @@ class ProofInventoryTest(unittest.TestCase):
         (self.stage / f"{unit}.v").write_text(source)
         self.index(unit, refs)
 
+    def test_every_loaded_module_is_one_that_rocq_dep_lists(self):
+        source = self.stage / "Composition.v"
+        for text in ("From Other Require Rules.\nTheorem safe : True.\n",
+                     "(* note *) Require Other.Rules.\n",
+                     "Inductive call :=\n  | Load (name : nat)\n  | Save.\nDefinition first := Load 1.\n"):
+            with self.subTest(accepted=text):
+                source.write_text(text)
+                inventory.check_source(source)
+        for text in ("Instructions From Other Require Rules.\n", "Goal True.\n- From Other Require Rules.\n",
+                     "Load Rules.\n", 'Time Timeout 5 Load "Rules".\n'):
+            with self.subTest(refused=text), self.assertRaisesRegex(ValueError, "plain Require"):
+                source.write_text(text)
+                inventory.check_source(source)
+
     def test_same_leaf_in_different_modules(self):
         self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 1), 3)
         generated = (self.stage / "AllAssumptions.v").read_text()

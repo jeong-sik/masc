@@ -228,6 +228,7 @@ jobs:
       rocq: >-
         ${{ steps.filter.outputs.rocq == 'true' &&
             (steps.manual_proofs.outcome != 'success' || steps.manual_proofs.outputs.unchanged != 'true') }}
+      rocq_since: ${{ steps.filter.outputs.rocq_since }}
       radio_programs: ${{ steps.filter.outputs.radio_programs }}
       run_alphatex: >-
         ${{ steps.filter.outputs.alphatex == 'true' &&
@@ -316,6 +317,7 @@ jobs:
             echo "workflow_dispatch — check server and radio, then compare proof inputs on topic branches"
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
+            echo "rocq_since=" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
             echo "radio_programs=true" >> "$GITHUB_OUTPUT"
             # Alphatex has its own full manual dispatch.
@@ -389,9 +391,11 @@ jobs:
                         elif type == "string" and test("^[0-9a-f]{40}\\z") then .
                         else error("invalid diff base") end;
               if length == 1 then .[0] else error("expected one check plan") end |
-              if has("suite_since") and has("dashboard_since") then . else error("missing diff base") end |
+              if has("suite_since") and has("dashboard_since") and has("rocq_since")
+              then . else error("missing diff base") end |
               "src=\(.src|flag)",
               "rocq=\(.rocq|flag)",
+              "rocq_since=\(.rocq_since|base)",
               "radio_web=\(.radio_web|flag)",
               "radio_programs=\(.radio_programs|flag)",
               "alphatex=\(.alphatex|flag)",
@@ -937,9 +941,11 @@ jobs:
     # and the check can be required (see the 2026-12-18 header note).
     if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.rocq == 'true'
     runs-on: ubuntu-24.04
-    # Keep the PR limit. Only a manual dependency audit needs the second
-    # phase that loads the compiled terms and asks Rocq for their owners.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && 30 || 15 }}
+    # The limit that counts is on the verify step. GitHub reports a step over
+    # its limit as failed and a job over its limit as cancelled: an approved
+    # pull request (#63962) waited with no failed check to look at when one slow
+    # checkout (five minutes instead of fifteen seconds) used up the limit of 15.
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -947,16 +953,35 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch the commit the proofs are compared with
+        if: needs.changes.outputs.rocq_since != ''
+        env:
+          SINCE: ${{ needs.changes.outputs.rocq_since }}
+        run: git fetch -q --depth=1 origin "$SINCE"
+
       # Verify the Rocq proof suites under proofs/ and check byte-for-byte
       # parity with their committed OCaml extractions under lib/. The
       # verifier uses the same pinned image for local Docker runs and CI.
+      # Two pull requests can each prove their own part and not hold together,
+      # so main-minimal-build.yml proves the whole set after they merge.
       - name: Verify Rocq proof suites and extracted OCaml modules
         id: verify
         shell: bash
+        # A pull request into main proves what it changes and what builds on
+        # that. A release, a manual run and a change to the verifier, its tests
+        # or this selection prove all suites: 11 minutes at the median and 13
+        # at most on 2026-12-27, with 136 suites.
+        timeout-minutes: 30
         env:
           MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && '--composition' || '--json' }}
+          SINCE: ${{ needs.changes.outputs.rocq_since }}
         run: |
           set -euo pipefail
+          if [ -n "$SINCE" ]; then
+            # A report speaks for every suite, so this run leaves none.
+            bash proofs/verify.sh --with-tests --since="$SINCE"
+            exit 0
+          fi
           out="$RUNNER_TEMP/rocq"
           mkdir -m 700 "$out"
           status=0
@@ -964,6 +989,7 @@ jobs:
           bash proofs/ci-report.sh "$MODE" "$status" "$out" >>"$GITHUB_OUTPUT"
 
       - name: Upload the verified Rocq report
+        if: needs.changes.outputs.rocq_since == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}

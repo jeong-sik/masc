@@ -644,6 +644,7 @@ class PullRequestChecks(unittest.TestCase):
         plan = self.decision(merge, stack)
         self.assertIs(plan["graphql_schema"], True)
         self.assertIs(plan["rocq"], True)
+        self.assertEqual(plan["rocq_since"], target)
         self.assertIs(plan["radio_web"], False)
         self.assertEqual(plan["dashboard_since"], target)
         self.assertEqual(plan["suite_since"], target)
@@ -901,9 +902,41 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("test/test_installer.py", "value = 2\n")
         self.assertIs(self.decision(merge, "invalid")["binary_free"], True)
 
-    def test_a_proof_change_answers_true(self) -> None:
+    def test_a_proof_change_is_proved_against_its_base(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
-        self.assertIs(self.decision(merge)["rocq"], True)
+        plan = self.decision(merge)
+        self.assertIs(plan["rocq"], True)
+        self.assertEqual(plan["rocq_since"], base)
+
+    def test_a_change_to_how_proofs_are_checked_proves_every_suite(self) -> None:
+        for path in (*SOURCES.CHECK_DEFINITIONS, "scripts/ci/tests/test_rocq_selection.py"):
+            with self.subTest(path=path):
+                plan = self.decision(self.commit(path, "changed\n"))
+                self.assertIs(plan["rocq"], True)
+                self.assertIsNone(plan["rocq_since"])
+
+    def test_a_release_proves_every_suite_whatever_it_changes(self) -> None:
+        version = self.commit("dune-project", "(lang dune 3.0)\n")
+        proof = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        for head, base in (("release/v1.2.3", "main"), ("topic", "release/v1.2.3")):
+            for merge in (version, proof):
+                with self.subTest(head=head, base=base, merge=merge):
+                    self.env["GITHUB_HEAD_REF"] = head
+                    self.env["GITHUB_BASE_REF"] = base
+                    plan = self.decision(merge)
+                    self.assertIs(plan["rocq"], True)
+                    self.assertIsNone(plan["rocq_since"])
+
+    def test_only_the_proofs_of_main_are_taken_as_proved(self) -> None:
+        merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        for head, base in (("topic", "another-topic"), ("", "main"), ("topic", "")):
+            with self.subTest(head=head, base=base):
+                self.env["GITHUB_HEAD_REF"] = head
+                self.env["GITHUB_BASE_REF"] = base
+                plan = self.decision(merge)
+                self.assertIs(plan["rocq"], True)
+                self.assertIsNone(plan["rocq_since"])
 
     def test_a_regular_proof_doc_edit_skips_only_the_prover(self) -> None:
         path = "proofs/x/README.md"

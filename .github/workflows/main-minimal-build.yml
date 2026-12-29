@@ -42,6 +42,94 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A pull request proves the suites it changes and the ones that build on
+  # them. Two pull requests can each pass and not hold together, so the whole
+  # set is proved here, unless an earlier run proved the same inputs. A newer
+  # run replaces one that still waits and proves main as it is by then, so a
+  # commit can go without a run of its own.
+  proofs:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Name the inputs of a complete run
+        id: inputs
+        run: |
+          state=$(python3 -I -B proofs/changed_suites.py state)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a complete run on these inputs
+        id: receipt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/rocq/verified.json
+          key: main-proofs-v1-${{ steps.inputs.outputs.state }}
+
+      - name: Prove every suite
+        id: prove
+        if: steps.receipt.outputs.cache-hit != 'true'
+        shell: bash
+        # 13 minutes at most on 2026-12-27, with 136 suites. A step over its
+        # limit fails and reaches the report below. A job over its limit is
+        # cancelled and does not.
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rocq"
+          mkdir -m 700 "$out"
+          status=0
+          # The report goes to the file and everything else to the log.
+          bash proofs/verify.sh --with-tests --json 2>&1 >"$out/run.tmp" | tee "$out/log" || status=$?
+          bash proofs/ci-report.sh --json "$status" "$out"
+
+      - name: Upload the verified Rocq report
+        if: steps.receipt.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error
+
+      - name: Remember the report for these inputs
+        if: steps.receipt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/rocq/verified.json
+          key: ${{ steps.receipt.outputs.cache-primary-key }}
+
+      - name: Report proofs that fail on main
+        if: failure() && steps.prove.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          label=main-health
+          gh label create "$label" --color d93f0b --description "Nightly main health report" --force
+          log="$RUNNER_TEMP/rocq/log"
+          # The suites that failed, and the end of the log for any other reason.
+          digest=$(grep -a '^ERROR: ' "$log" | sort -u | head -n 40 || true; echo ...; tail -n 15 "$log")
+          body=$(printf '%s\n\n%s\n%s\n\n%s\n%s\n%s\n' \
+            "main 에서 Rocq 증명 전체를 확인하다 실패했습니다. PR 은 영향을 받는 묶음만 증명하므로, 따로 통과한 두 PR 이 함께는 맞지 않는 경우가 여기서 드러납니다." \
+            "- 실행: ${RUN_URL}" \
+            "- 커밋: \`${GITHUB_SHA}\`" \
+            '```' "$digest" '```')
+          existing=$(gh issue list --state open --label "$label" --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --label "$label" --title "main 증명이 빨갛습니다" --body "$body"
+          fi
+
   build:
     # A workflow_dispatch on a non-main ref runs as a proof run: it
     # exercises the full OCaml + dashboard build without reading or saving

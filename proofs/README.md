@@ -42,6 +42,15 @@ OCaml via `ExtrOcamlBasic`.
   suite that failed in that step. Each step writes a `begin` and an `end` line
   for a suite, so a run that was stopped was at the ones without an `end`.
 
+  `bash proofs/verify.sh --since=COMMIT` leaves out the suites that a change
+  since that commit cannot affect. It checks the suites whose files or
+  registry row differ, committed or not, and the ones that load a changed
+  module, directly or through other suites. `rocq dep` names the modules each
+  file loads. A change of a script under `proofs/` checks every suite. On a
+  branch, compare with the commit it started from:
+  `--since="$(git merge-base origin/main HEAD)"`. Such a run says nothing
+  about the suites it left out, so it writes no report.
+
 ## Suites
 
 [The suite registry](suites.tsv) names each proof source, extraction target
@@ -56,7 +65,8 @@ system behavior require separate evidence.
 
 Use `bash proofs/verify.sh --with-tests --json` for the same verification,
 integration tests and [report](../docs/guides/ROCQ-VERIFICATION.md) as the
-path-filtered Rocq workflow. The verifier uses regular
+complete run on main. A pull request runs `--with-tests --since` against the
+commit it merges into. The verifier uses regular
 files and directories under `proofs/` and `lib/`. The extraction unit writes its
 declared pair into the suite directory. Compiler startup files and ambient Python
 module paths are excluded from the run.

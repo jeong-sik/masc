@@ -246,3 +246,19 @@ it('keeps the wish and the menu until the request is there, and sends the same o
   expect(edit('wish').value).toBe('')
   expect(asked[1]).toEqual(asked[0])
 })
+
+it('sets a key by name from a bar to the end, and keeps it for bars that are added there', async () => {
+  const { host, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 66)])])
+  bar(2)
+  edit('signMenu').open = true
+  expect(edit('sign').value).toBe('C major')
+  edit('sign').value = 'G major'
+  edit('signForm').requestSubmit(edit('signOn'))
+  expect(edit('signNow').textContent).toBe('G장조')
+  expect(host.querySelectorAll('[data-el=paper] [data-key-sign]').length).toBe(1)
+  bar(2)
+  edit('after').click()
+  const { sheet, notes } = await saved()
+  expect(sheet.sections).toEqual([{ startTick: 1920, endTick: 5760, tonic: 'G', scale: 'major', chord: null }])
+  expect(notes).toEqual({ Lead: [[0, 64, 480], [1920, 66, 480]] })
+})

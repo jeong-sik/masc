@@ -1,6 +1,6 @@
 import { selectionBar } from './proposal-audition.mjs'
 import { scoreFretboard } from './score-fingering.mjs'
-import { scorePage, staffSpace, xAt } from './score-layout.mjs'
+import { opening, scorePage, staffSpace, xAt } from './score-layout.mjs'
 
 // Dimensions are in mm. The score renderer measures a staff in four spaces.
 export const printPapers = new Map([['A4', [210, 297]], ['Letter', [215.9, 279.4]], ['A3', [297, 420]]])
@@ -44,8 +44,10 @@ function align(parts, index) {
     width += Math.max(...bars.map(bar => xAt(bar, tick) - xAt(bar, previous)))
     anchors.push({ tick, x: width })
   }
-  const { signature, meter } = bars[0]
-  return { index, signature, meter, anchors, lead: Math.max(...bars.map(bar => bar.lead)), width }
+  // Drums and TAB have no key signature. They leave room for that of the other staves.
+  const { meter } = bars[0], fifths = bars.find(bar => bar.fifths)?.fifths ?? 0
+  const lastFifths = bars.find(bar => bar.lastFifths)?.lastFifths ?? 0
+  return { index, meter, fifths, lastFifths, anchors, lead: Math.max(...bars.map(bar => bar.lead)), width }
 }
 
 function combine(part, positions, width) {
@@ -87,13 +89,12 @@ function* systems(parts, width, perLine) {
   }
   for (let i = 0; i < rows.length; i++) {
     const bar = align(parts, i)
-    const changesMeter = bar.meter !== group.at(-1)?.meter
-    if (group.length && (group.length === perLine || used + bar.width + bar.lead + (changesMeter ? bar.signature : 0) > room)) {
+    if (group.length && (group.length === perLine || used + bar.width + bar.lead + opening(bar, group.at(-1)).signature > room)) {
       yield finish()
       group = []
       used = 0
     }
-    if (group.length && !changesMeter) bar.signature = 0
+    Object.assign(bar, opening(bar, group.at(-1)))
     used += bar.width + bar.lead + bar.signature
     group.push(bar)
   }

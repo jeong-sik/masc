@@ -3,7 +3,7 @@ import { scaleOf } from './harmony.mjs'
 import { customScale } from './scale-formula.mjs'
 
 // Key signatures in fifths, from seven flats to seven sharps.
-const roots = [
+export const keyNames = [
   ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'],
   ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'],
 ]
@@ -19,7 +19,7 @@ function signatures(song) {
   for (const event of scoredPerformance(song.midi, song.sheet).events) {
     if (event.kind !== 'meta' || event.type !== 0x59) continue
     const [byte, minor] = event.data, fifths = byte > 127 ? byte - 256 : byte
-    const tonic = event.data.length === 2 && roots[minor]?.[fifths + 7]
+    const tonic = event.data.length === 2 && keyNames[minor]?.[fifths + 7]
     const key = tonic ? { tonic, scale: minor ? 'minor' : 'major' } : null
     changes.push({ tick: event.tick, key })
   }
@@ -40,11 +40,14 @@ export function activeKeys(song, sections = song.sheet?.sections ?? []) {
     at(section.startTick).section = section
     at(section.endTick).section = null
   }
-  let signature = { tonic: 'C', scale: 'major' }, section = null
+  let signature = { tonic: 'C', scale: 'major' }, section = null, inFile = false
   return [...changes].sort(([a], [b]) => a - b).map(([tick, row]) => {
-    if (row.signature !== undefined) signature = row.signature
+    if (row.signature !== undefined) {
+      signature = row.signature
+      inFile = true
+    }
     if (row.section !== undefined) section = row.section
-    return { tick, key: section ?? signature }
+    return { tick, key: section ?? signature, fromFile: !section && inFile }
   })
 }
 
@@ -57,7 +60,7 @@ export function writtenKeyChanges(song, endTick) {
     if (tick >= endTick) break
     if (!key) throw new Error(tick + '틱의 MIDI 조표를 읽을 수 없습니다. 이 구간의 장조나 단조를 지정하세요.')
     const minor = key.scale === 'minor' ? 1 : 0
-    const names = roots[minor]
+    const names = keyNames[minor]
     let index = names.indexOf(key.tonic)
     if (index < 0) {
       // E.g. GP cannot write eight sharps for G-sharp major. Use the
@@ -75,7 +78,7 @@ export function writtenKeyChanges(song, endTick) {
 
 // A number denotes a scale degree, never the index of a pitch in a
 // pentatonic collection. Use its parent scale for the missing degrees.
-const parentScale = new Map([
+export const parentScale = new Map([
   ['minor pentatonic', 'minor'], ['minor blues', 'minor'],
   ['major pentatonic', 'major'], ['major blues', 'major'], ['whole tone', 'major'], ['altered', 'major'],
 ])

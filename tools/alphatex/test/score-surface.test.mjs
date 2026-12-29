@@ -308,11 +308,12 @@ test('a relative drag keeps human timing and all selected intervals, with TAB mo
   const page = scorePage(state, 1200)
   const start = { part: 'tab', note: a, notes: [a, b], time: 21, string: 1 }
   assert.deepEqual(scoreMove(page, state, start, { time: 154, string: 2 }), { tick: 120, pitch: -5, string: 2 })
-  const staff = { ...start, part: 'staff', pitch: a.pitch }
-  assert.deepEqual(scoreMove(page, state, staff, { part: 'staff', time: -180, pitch: 67 }), { tick: -21, pitch: 2 })
+  const { degree } = page.written(a), [bar] = page.rows[0].bars
+  const staff = { ...start, part: 'staff', degree }
+  assert.deepEqual(scoreMove(page, state, staff, { part: 'staff', time: -180, degree: degree + 1, bar }), { tick: -21, pitch: 2 })
   // The head would fit by itself but its partner is already at the top.
   assert.equal(scoreMove(page, state, { ...staff, notes: [a, note('top', 40, 127)] },
-    { part: 'staff', time: 21, pitch: 67 }).pitch, 0)
+    { part: 'staff', time: 21, degree: degree + 1, bar }).pitch, 0)
 })
 
 test('drum keys are reachable on their own staff and never acquire guitar fret numbers', () => {

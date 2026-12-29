@@ -907,10 +907,19 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   expect(host.requests[1]?.incomplete).toEqual(['memory'])
   const answer = within(view.getByRole('region', { name: '세계 해설' })).getByRole('article')
   expect(answer.textContent).toContain('원문 근거 누락 1건')
-  fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
-  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
-  expect(view.queryByText('조회한 공사 기록')).toBeNull()
-  click('질문 대상 변경 · 현재 공유 기억 전체')
+  let release!: () => void
+  host.holdWorld = new Promise<void>(resolve => { release = resolve })
+  const target = { name: '질문 대상 변경 · 현재 공유 기억 전체' }
+  try {
+    fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+    await waitFor(() => expect(host.maps).toEqual([{ includeWriters: false }]))
+    expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+    expect(view.queryByRole('button', target)).toBeNull()
+    expect(view.getByRole('textbox')).toHaveProperty('value', words)
+    expect(view.queryByText('조회한 공사 기록')).toBeNull()
+    expect(host.requests).toHaveLength(2)
+  } finally { release() }
+  fireEvent.click(await view.findByRole('button', target))
   host.answer = async () => reply('현재에는 개방', [1], [1], ['selector'])
   click('물어보기')
   await view.findByText('현재에는 개방')

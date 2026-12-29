@@ -21,7 +21,6 @@ async function run(){
    await ctx.route("**/*",async route=>{
      const req=route.request(),url=new URL(req.url())
      if(url.origin!==origin||!["GET","HEAD"].includes(req.method())){info.errors.push([name,req.method(),url.origin]);return route.abort()}
-     if(url.pathname==="/studio/meter-test.js")return route.fulfill({path:path.join(__dirname,"tones.js"),contentType:"application/javascript"})
      if(url.pathname.includes("/studio/output/")&&name==="radio"&&intercept&&url.pathname.endsWith("tv.m3u8"))return intercept(route)
      return route.continue()
    })

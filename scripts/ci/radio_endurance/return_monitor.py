@@ -3,7 +3,8 @@ import asyncio,hashlib,json,os,subprocess,sys,time
 import aiohttp
 from pathlib import Path
 sys.path[:0]=[str(Path.cwd()/p) for p in ("addons/radio","addons/tests","addons")]
-from test_radio_web import MultiChannelWebReceiverTests
+from test_radio_web import MultiChannelWebReceiverTests, radio_web
+from aiohttp import web
 from models import SegmentKind,SegmentStatus
 
 out=Path(sys.argv[1])
@@ -100,7 +101,18 @@ async def radio(client,station,children):
 async def main():
     station=MultiChannelWebReceiverTests()
     children=[]
-    await station.asyncSetUp()
+    # Serve the measurement code on the test server. The browser's worklet
+    # loader may not pass through Playwright request interception.
+    original=radio_web.build_app
+    async def analyser(request):
+        return web.Response(body=Path(__file__).with_name("tones.js").read_bytes(),content_type="application/javascript")
+    def fixture(*args,**kwargs):
+        app=original(*args,**kwargs)
+        app.router.add_get("/studio/meter-test.js",analyser)
+        return app
+    radio_web.build_app=fixture
+    try:await station.asyncSetUp()
+    finally:radio_web.build_app=original
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as client:
             async with asyncio.timeout(310):await radio(client,station,children)

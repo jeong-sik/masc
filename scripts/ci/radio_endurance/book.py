@@ -1,0 +1,164 @@
+"""Build a portable inspection desk from the actual, independently received streams."""
+import hashlib,json,math,shutil,statistics,subprocess,sys
+from pathlib import Path
+root,out=map(Path,sys.argv[1:])
+studio=root/"studio"
+archive=root/"programme"/"masc-aircheck"
+out.mkdir()
+raw=out/"data";raw.mkdir()
+images=out/"frames";images.mkdir()
+clips=out/"media";clips.mkdir()
+def read(path):
+    return json.loads(path.read_text())
+def save(path,obj):
+    path.write_text(json.dumps(obj,indent=2,allow_nan=False,ensure_ascii=False)+"\n")
+def digest(path):
+    with path.open("rb") as fp:return hashlib.file_digest(fp,"sha256").hexdigest()
+def record(path):
+    file=studio/path
+    shutil.copyfile(file,raw/path)
+    return read(file)
+def stream_hashes(file):
+    entries=bytearray()
+    with file.open() as rows:
+        for line in rows:
+            if line.startswith("#") or not line.strip():continue
+            value=bytes.fromhex(line.split(",")[5].strip())
+            assert len(value)==32
+            entries.extend(value)
+    return bytes(entries)
+def fingerprint(clip):
+    target=clips/clip
+    details=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+        "stream=codec_type,codec_name,width,height,sample_rate,channels,nb_read_frames,start_time,duration,avg_frame_rate",
+        "-threads","2","-count_frames","-of","json",str(target)]))["streams"]
+    video=next(r for r in details if r["codec_type"]=="video")
+    audio=next(r for r in details if r["codec_type"]=="audio")
+    assert video["width"]==1920 and video["height"]==1080 and video["codec_name"]=="h264"
+    assert audio["sample_rate"]=="48000" and audio["codec_name"]=="aac" and audio["channels"]==2
+    return dict(file="media/"+clip,sha256=digest(target),bytes=target.stat().st_size,video=video,audio=audio)
+sources=read(root/"source-runs.json")
+save(raw/"sources.json",sources)
+report=record("report.json")
+times=record("observed.json")
+files=record("files.json")
+intakes=record("aircheck.json")
+transports=record("transports.json")
+origin=record("origin.json")
+broadcast=record("console.json")
+cuts=record("cuts.json")
+shutil.copyfile(studio/"decoded.jsonl",raw/"decoded.jsonl")
+seconds=[json.loads(row) for row in (raw/"decoded.jsonl").read_text().splitlines()]
+count=report["minutes"]
+assert count in (3,121) and count==len(files)==len(cuts)==len(broadcast["history"])
+assert report["source"]==sources["studio"]["sha"] and not report["gap_count"] and not report["stable_wrong"]
+assert len(seconds)==count*60==report["matching_seconds"] and all(r["identical"] for r in seconds)
+assert not broadcast["errors"] and not report["last"]["bars"]
+assert len(intakes)==(7 if count==121 else 2)
+# Re-open and compare the packet sequences in this runner. No data is generated for missing intervals.
+hashes={}
+for kind in ("video","aac"):
+    stream=stream_hashes(studio/(kind+".sha256"))
+    if kind=="video":assert len(stream)==32*1800*count
+    hashes[kind]={"source":hashlib.sha256(stream).hexdigest(),"reference_count":len(stream)//32}
+    for k in ("srt","rtmp"):
+        ch=transports[k]
+        row=ch[kind]
+        check=stream_hashes(studio/(k+"-"+kind+".sha256"))
+        n=row["first_match"]*32
+        assert row["all_payloads_match"] and row["matches"]==row["expected"]==len(check)//32
+        assert check==stream[n:n+len(check)] and hashlib.sha256(check).hexdigest()==row["sequence_sha256"]
+        assert row["reference"]["sequence_sha256"]==hashes[kind]["source"]
+        hashes[kind][k]=dict(count=len(check)//32,sha256=row["sequence_sha256"],offset=n//32)
+save(raw/"reopened.json",hashes)
+periods=[]
+for i in range(count):
+    take=seconds[60*i:60*(i+1)]
+    stable=take[1:-1]
+    assert len(stable)==58 and all(abs(x["hz"]-cuts[i]["hz"])<=4 for x in stable)
+    obs=[j for j in range(1,len(times)) if i*60<=times[j]["at"]<(i+1)*60]
+    assert obs
+    dif=lambda k:sum(times[j][k]-times[j-1][k] for j in obs)
+    shot="screen-%02d.png"%(i+1)
+    shutil.copyfile(studio/shot,images/shot)
+    png=images/shot
+    assert png.stat().st_size==broadcast["history"][i]["received_png_bytes"]
+    ack=[times[j]["ack_ms"] for j in obs if times[j]["ack_ms"] is not None]
+    periods.append(dict(i=i,screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
+        hz=cuts[i]["hz"],observed_hz=statistics.median(v["hz"] for v in stable),seconds=sum(int(x["identical"]) for x in take),
+        start=round(times[obs[0]-1]["at"],3),end=times[obs[-1]]["at"],held=dif("hold"),sent=dif("frames"),
+        repeated=round(100*dif("hold")/dif("frames"),3),ack=round(statistics.median(ack),2),quiet=dif("silence"),
+        bars=dif("bars"),paints=dif("painted"),sample_count=len(obs),worst=max(times[j]["delay_ms"] if "delay_ms" in times[j] else times[j].get("max_late_ms",0) for j in obs)))
+assert sum(z["sent"] for z in periods)==times[-1]["frames"]-times[0]["frames"]
+save(raw/"minutes.json",periods)
+media=[]
+for k in ("srt","rtmp"):
+    for p in ("start","end"):
+        file=k+"-"+p+".mp4"
+        shutil.copyfile(studio/file,clips/file)
+        info=fingerprint(file)
+        assert int(info["video"]["nb_read_frames"])>0
+        media.append(dict(group=k.upper(),title="첫 부분" if p=="start" else "마지막 부분",**info))
+baseframes=stream_hashes(studio/"video.sha256")
+for x in intakes:
+    assert x["exit"]==0 and x["comparison"]["match"] and x["against_main"]["complete"]
+    directory=x["folder"]
+    source=studio/directory
+    (clips/directory).mkdir()
+    info=read(source/"measurement.json")
+    for file in ("index.html","measurement.json","tv.mp4","radio.m4a"):
+        shutil.copyfile(source/file,clips/directory/file)
+    for name,ext in (("tv","mp4"),("radio","m4a")):
+        assert digest(clips/directory/(name+"."+ext))==info[name]["sha256"]
+    tv=fingerprint(directory+"/tv.mp4")
+    assert int(tv["video"]["nb_read_frames"])==240
+    shot=stream_hashes(source/"video.sha256")
+    pt=x["against_main"]["frame"]*32
+    assert shot==baseframes[pt:pt+32*240]
+    media.append(dict(group="HLS",minute=x["minute"],start=x["start_after"],index="media/"+directory+"/index.html",**tv))
+save(raw/"clip-info.json",media)
+# The 47-second spoken programme and thirty-minute archive belong to a separate earlier transmission.
+shutil.copytree(archive,out/"first")
+cues=read(out/"first"/"programme"/"cues.json")
+assert len(cues["chapters"])==5
+assert digest(out/"first"/"programme"/"recording"/"tv.mp4")==cues["media"]["sha256"]
+assert digest(out/"first"/"programme"/"recording"/"radio.m4a")==cues["radio"]["sha256"]
+examples={}
+for k in ("input","updated"):
+    screens=read(root/k/"browser.json")
+    assert len(screens["samples"])==6 and not screens["errors"]
+    assert screens["afterGrantChange"]["visible"]==(k=="input")
+    for name in ("late","changed-grant","timeout","recovered","conflict"):
+        shutil.copyfile(root/k/(name+".png"),images/(k+"-"+name+".png"))
+    examples[k]=dict(focus=sum(v["view"]["focus"]=="sample" for v in screens["samples"]),first=screens["samples"][0]["elapsed"],
+        timeout=screens["samples"][3]["elapsed"],recovered=screens["samples"][4]["elapsed"])
+    for name in ("browser","server"):
+        shutil.copyfile(root/k/(name+".json"),raw/(k+"-"+name+".json"))
+negative={}
+for key,os_name in (("negative","linux"),("positive","macos")):
+    rows=read(root/key/"rolling.json")
+    bad=read(root/key/"single-packet"/"controls.json")
+    assert len(rows)==27 and all(p["exit"]==0 and p["match"] for p in rows)
+    assert [p["exit"] for p in bad]==[0,1,1]
+    changed=bad[1]
+    assert changed["observed"]["best"]["packets"]+1==changed["observed"]["best"]["count"]
+    negative[os_name]=dict(cases=len(rows),shifted=sum(int(e["comparison"]["method"]=="aac_overlap") for e in rows),
+       replaced=changed["change"]["bytes"],same=changed["observed"]["best"]["packets"],total=changed["observed"]["best"]["count"])
+    save(raw/(os_name+"-controls.json"),bad)
+    save(raw/(os_name+"-rolling.json"),rows)
+for mode in ("original","changed","different-windows"):
+    source=root/"negative"/"single-packet"/mode
+    (clips/mode).mkdir()
+    for filename in ("measurement.json","tv.mp4","radio.m4a","index.html"):shutil.copyfile(source/filename,clips/mode/filename)
+totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in periods),silent=sum(t["quiet"] for t in periods),
+            bars=sum(t["bars"] for t in periods),seconds=len(seconds),minutes=count,positions=len(intakes),programme=report["frames"],
+            preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
+            ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)
+save(raw/"combined.json",totals)
+data=dict(segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
+(out/"index.html").write_text(body)
+print("evidence",totals,len(media),hashes,negative,flush=True)
+checks={str(f.relative_to(out)):dict(bytes=f.stat().st_size,sha256=digest(f)) for f in sorted(out.rglob("*")) if f.is_file()}
+save(out/"inventory.json",checks)
+print("receipts",len(checks),sum(z["bytes"] for z in checks.values()),flush=True)

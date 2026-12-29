@@ -31,6 +31,7 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-book
           - radio-recognition
           - radio-paths
           - radio-reserve
@@ -1149,6 +1150,75 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: speech-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-book:
+    if: inputs.target == 'radio-book'
+    name: Verify an offline broadcast report with real programme and received clips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+      SOURCE_RUNS: ${{ inputs.radio_sources }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+          sparse-checkout: dashboard
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Read only test recordings produced on the validation branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/book_inputs.py "$RUNNER_TEMP/data" | tee "$out/inputs.txt"
+      - name: Compare packet counts, measured levels and hashes before packaging
+        run: |
+          set -euo pipefail
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 260 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip
+          out="$RUNNER_TEMP/proof"
+          ffmpeg -version > "$out/environment.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/book.py "$RUNNER_TEMP/data" "$out/masc-radio" 2>&1 | tee "$out/package.log"
+      - name: Operate the offline preview with isolated browser contexts
+        run: |
+          set -euo pipefail
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          { node --version; python3 --version; pnpm exec playwright --version; } >> "$RUNNER_TEMP/proof/environment.txt"
+          cd ..
+          out="$RUNNER_TEMP/proof"
+          node driver/scripts/ci/radio_endurance/book.cjs "$out/masc-radio" "$out"
+          cd "$out"
+          zip -qr -1 masc-radio.zip masc-radio
+          unzip -tq masc-radio.zip
+          sha256sum masc-radio.zip masc-radio/index.html > sha256.txt
+      - name: Save the viewing copy and all browser observations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: book-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

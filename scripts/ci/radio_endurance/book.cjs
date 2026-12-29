@@ -1,0 +1,199 @@
+"use strict"
+const engines=require("node:module").createRequire(process.cwd()+"/dashboard/package.json")("playwright")
+const {pathToFileURL,fileURLToPath}=require("node:url")
+const fs=require("node:fs")
+const path=require("node:path")
+const assert=require("node:assert/strict")
+const [root,out]=process.argv.slice(2)
+const url=pathToFileURL(path.join(root,"index.html")).href
+const results=[]
+const save=()=>fs.writeFileSync(path.join(out,"browser.json"),JSON.stringify(results,null,2)+"\n")
+const getJson=k=>JSON.parse(fs.readFileSync(path.join(root,k)))
+const rows=getJson("data/minutes.json"), clips=getJson("data/clip-info.json")
+const cues=getJson("first/programme/cues.json").chapters
+async function exercise(browser,name,width,height) {
+  const context=await browser.newContext({viewport:{width,height},locale:"ko-KR",reducedMotion:"reduce"})
+  const log={name,version:browser.version(),width,height,errors:[],requests:[],sizes:[],minutes:[],clips:[],cases:[],chapters:[]}
+  results.push(log)
+  const pg=await context.newPage()
+  pg.setDefaultTimeout(9000)
+  pg.on("pageerror",e=>log.errors.push(String(e)))
+  await context.route(/^https?:\/\//, r=>{log.requests.push(r.request().url());return r.abort()})
+  const shot=async (key,selector)=>{
+    if(name!=="chromium")return
+    const dest={path:path.join(out,name+"-"+width+"-"+key+".png")}
+    if (selector)await pg.locator(selector).screenshot(dest)
+    else await pg.screenshot(dest)
+  }
+  async function bounds(){
+    const val=await pg.evaluate(()=>({
+      view:innerWidth,doc:document.documentElement.scrollWidth,
+      out:[...document.querySelectorAll('button,a,summary,audio,video,select,input,table,img')].filter(e=>{
+        const r=e.getBoundingClientRect()
+        return r.width && (r.left<-.5 || r.right>innerWidth+.5)
+      }).map(e=>[e.tagName,e.id,e.href,e.getBoundingClientRect().x])
+    }))
+    log.sizes.push(val)
+    assert.equal(val.doc,val.view)
+    assert.deepEqual(val.out,[])
+  }
+  const valid=async()=> {
+    const links=await pg.evaluate(()=>[...document.querySelectorAll('a[href], img[src], video[src], audio[src]')].map(e=>e.href||e.src))
+    for(const v of links.filter(v=>v.startsWith("file:"))){
+      const file=fileURLToPath(v)
+      assert(file.startsWith(root+"/")&&fs.statSync(file).size,file)
+    }
+    return links.length
+  }
+  try {
+    await pg.goto(url)
+    await pg.waitForFunction(()=>document.getElementById("feature").videoWidth && document.getElementById("listen").duration>46 && document.getElementById("test").videoWidth)
+    await pg.evaluate(()=>document.fonts.ready.then(()=>null))
+    log.links=await valid()
+    await bounds()
+    await shot("top")
+    assert.equal(await pg.locator("video,audio").evaluateAll(v=>v.every(e=>e.paused)),true)
+    const act=async (i,id)=>{
+      await pg.locator("#chapters button").nth(i).click()
+      const t=cues[i].from_s
+      await pg.waitForFunction(([t,id])=>{
+        const m=document.getElementById(id)
+        return !m.paused && !m.seeking && m.currentTime>t+.1 && m.readyState>=2
+      },[t,id])
+      const got=await pg.evaluate(([id,i])=>{
+        const m=document.getElementById(id)
+        return {position:m.currentTime,id,active:[...document.querySelectorAll('audio, video')].filter(e=>!e.paused).map(e=>e.id),
+          pressed:[...document.querySelectorAll('#chapters button')].findIndex(e=>e.getAttribute("aria-pressed")==="true"),
+          caption:document.getElementById("words").textContent,visible:m.getBoundingClientRect().width>0}
+      },[id,i])
+      log.chapters.push(got)
+      assert(got.position<t+2 && got.pressed===i && got.visible && got.caption.includes(cues[i].text))
+      assert.deepEqual(got.active,[id])
+    }
+    await act(0,"feature")
+    await act(1,"feature")
+    await pg.click("#without-video")
+    await pg.waitForFunction(()=>!document.getElementById("listen").paused && document.getElementById("listen").currentTime>10.9 && document.getElementById("feature").paused)
+    log.audioPosition=await pg.locator("#listen").evaluate(r=>r.currentTime)
+    assert(log.audioPosition<14)
+    await bounds()
+    await act(2,"listen")
+    await act(3,"listen")
+    await pg.click("#with-video")
+    await pg.waitForFunction(()=>!document.getElementById("feature").paused && document.getElementById("feature").currentTime>29.3 && document.getElementById("listen").paused)
+    log.videoPosition=await pg.locator("#feature").evaluate(r=>r.currentTime)
+    assert(log.videoPosition<32)
+    await act(4,"feature")
+    await pg.locator("#feature").evaluate(v=>v.pause())
+    await pg.click("#without-video")
+    assert.equal(await pg.locator("video,audio").evaluateAll(v=>v.every(e=>e.paused)),true)
+    await pg.click("#with-video")
+    await pg.click('a[href="#timeline"]')
+    await shot("air","#timeline")
+    const seek=pg.locator("#seek")
+    assert.equal(await pg.locator("#plot rect").count(),rows.length)
+    await pg.click("#next")
+    assert.equal(await seek.inputValue(),"2")
+    await pg.click("#previous")
+    assert.equal(await seek.inputValue(),"1")
+    await seek.press("End")
+    assert.equal(+await seek.inputValue(),rows.length)
+    assert(await pg.isDisabled("#next"))
+    await seek.press("Home")
+    assert(await pg.isDisabled("#previous"))
+    await pg.locator("#plot").click()
+    assert(Math.abs(+await seek.inputValue()-Math.ceil(rows.length/2))<=1)
+    for(const key of ["ack","observed_hz","repeated"]){
+      await pg.click('[data-field="'+key+'"]')
+      const heights=await pg.locator("#plot rect").evaluateAll(v=>v.map(r=>+r.getAttribute("height")))
+      const peak=Math.max(.001,...rows.map(r=>r[key]))
+      heights.forEach((v,i)=>assert(Math.abs(v-Math.max(2,126*rows[i][key]/peak))<.001))
+    }
+    log.minutes=await pg.evaluate(async ()=>{
+      const {segments}=JSON.parse(document.getElementById("receipt").textContent)
+      const bar=document.getElementById("seek"), pic=document.getElementById("screen"), result=[]
+      for(const r of segments) {
+        bar.value=r.i+1
+        bar.dispatchEvent(new Event("input",{bubbles:true}))
+        await pic.decode()
+        result.push([bar.valueAsNumber,pic.getAttribute("src"),pic.naturalWidth,pic.naturalHeight,
+          document.getElementById("next").disabled,document.getElementById("previous").disabled,
+          document.getElementById("scene").textContent.includes(r.caption)])
+      }
+      return result
+    })
+    assert.equal(log.minutes.length,rows.length)
+    log.minutes.forEach(([n,file,w,h,end,start,c],i)=>assert(n===i+1 && file===rows[i].screen && w>0 && h>0 && end===(i===rows.length-1) && start===(i===0) && c))
+    await bounds()
+    const video=pg.locator("#test")
+    for(const lane of ["SRT","RTMP","HLS"]){
+      await pg.click('[data-lane="'+lane+'"]')
+      const opts=clips.map((m,i)=>[m,i]).filter(([m,i])=>m.group===lane)
+      assert.equal(await pg.locator("#sample option").count(),opts.length)
+      for(const [m,i] of opts){
+        if(i!==opts[0][1])await pg.selectOption("#sample",String(i))
+        await pg.waitForFunction(file=>{
+          const v=document.getElementById("test")
+          return v.readyState>=1 && v.videoWidth>0 && v.currentSrc.endsWith("/"+file)
+        },m.file)
+        assert(await video.evaluate(v=>v.muted&&v.paused))
+        await video.evaluate(v=>v.play())
+        await pg.waitForFunction(()=>document.getElementById("test").currentTime>.15)
+        const c=await video.evaluate(v=>{
+          v.pause()
+          return {src:v.getAttribute("src"),duration:v.duration,width:v.videoWidth,time:v.currentTime,muted:v.muted,
+            link:document.getElementById("get-clip").getAttribute("href"),compare:document.getElementById("compare").getAttribute("href"),
+            only:[...document.querySelectorAll("video,audio")].every(e=>e.paused)}
+        })
+        log.clips.push(c)
+        assert(c.only && c.src===m.file && c.link===m.file && c.compare===(m.index||null) && c.width===1920 && c.muted && c.duration>0)
+        if(m.index)assert(fs.statSync(path.join(root,m.index)).size)
+        await video.evaluate(v=>{v.muted=false})
+      }
+    }
+    await shot("relay","#outputs")
+    for(const k of ["late","conflict","timeout","recovered","changed-grant"]){
+      await pg.click('[data-case="'+k+'"]')
+      const files=await pg.locator("#checks img").evaluateAll(nodes=>Promise.all(nodes.map(async v=>{
+        await v.decode()
+        return [v.getAttribute("src"),v.naturalWidth,v.naturalHeight]
+      })))
+      assert.equal(files.length,2)
+      files.forEach(([s,w,h],i)=>assert(s==="frames/"+(i?"updated":"input")+"-"+k+".png" && w && h))
+      log.cases.push(files)
+    }
+    await shot("changed","#checks")
+    await pg.click("summary")
+    await bounds()
+    log.openedLinks=await valid()
+    await pg.click("#compare")
+    await pg.waitForFunction(()=>document.querySelector("video")?.videoWidth>0 && document.querySelector("audio")?.duration>0)
+    log.nested=await pg.evaluate(()=>[location.href,document.querySelector("video").videoWidth,document.querySelector("audio").duration])
+    assert(log.nested[0].endsWith("/"+clips.at(-1).index)&&log.nested[1]===1920)
+    assert.deepEqual(log.errors,[])
+    assert.deepEqual(log.requests,[])
+    log.ok=true
+  } catch(e) {
+    log.diagnostic=await pg.evaluate(()=>[location.href,[...document.querySelectorAll("video,audio")].map(v=>[v.id,v.currentSrc,v.currentTime,v.duration,v.readyState,v.paused,v.error?.message])]).catch(()=>null)
+    log.failure=String(e)
+    await pg.screenshot({path:path.join(out,"failure-"+name+"-"+width+".png")}).catch(()=>null)
+    console.error(e,log.diagnostic,log.errors)
+  } finally {
+    save()
+    await context.close()
+    console.log(name,width,log.ok,log.minutes.length,log.clips.length,log.cases.length)
+  }
+}
+async function main(){
+  for (const name of ["chromium","firefox","webkit"]){
+    const browser=await engines[name].launch()
+    try {
+      for(const [w,h] of [[1360,1000],[390,844],[320,640]]){
+        await exercise(browser,name,w,h)
+        if(!results.at(-1).ok)break
+      }
+    } finally {await browser.close()}
+  }
+  assert(results.length===9 && results.every(l=>l.ok))
+}
+main().catch(e=>{console.error(e);process.exitCode=1})

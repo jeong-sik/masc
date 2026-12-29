@@ -109,9 +109,9 @@ const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
 }
 
 /** Nobody knows yet whether it is saved. A person who does not want to wait for the server to be back reads again here. */
-function Unheard() {
+function Unheard({ alert = false }: { readonly alert?: boolean } = {}) {
   return html`
-    <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
+    <p className="mdl-hint" data-tone="rest" role=${alert ? 'alert' : undefined}>${resolveCopy(UNHEARD)}</p>
     <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}<//></div>
   `
 }
@@ -196,7 +196,7 @@ export function OutcomeLines({ outcome, isWaiting = false }: {
   readonly isWaiting?: boolean
 }) {
   const { stored, isUnheard } = useModels()
-  if (isWaiting && isUnheard) return html`<div className="mdl-outcome" role="alert"><${Unheard} /></div>`
+  if (isWaiting && isUnheard) return html`<div className="mdl-outcome"><${Unheard} alert=${true} /></div>`
   if (outcome === null) return null
   const isBad = outcome.kind === 'undone'
   const lines = isBad && outcome.why.kind === 'refused' ? reasonsOf(outcome.why, stored) : [outcomeWords(outcome, stored)]

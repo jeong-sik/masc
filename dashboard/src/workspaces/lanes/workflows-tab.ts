@@ -1017,7 +1017,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         </header>
 
         ${practice === 'invalid' && html`
-          <p role="alert">올바르지 않은 실습 주소입니다. <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
+          <p><span role="alert">올바르지 않은 실습 주소입니다.</span> <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
         `}
         ${isPatchbayView && practice !== 'invalid' && html`
           <${WorkflowsTabPatchbayHost}

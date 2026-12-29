@@ -1531,12 +1531,11 @@ export function ArtifactDraftEditor({
       ${exportNotice && html`
         <div
           className=${`kn-notice ${exportNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-draft-export-notice`}
-          role=${exportNotice.kind === 'error' ? 'alert' : 'status'}
           data-testid="artifact-draft-export-notice"
           data-export-error-kind=${exportNotice.kind}
         >
           <div className="kn-draft-export-notice-body">
-            <span>${exportNotice.message}</span>
+            <span role=${exportNotice.kind === 'error' ? 'alert' : 'status'}>${exportNotice.message}</span>
             ${exportNotice.kind === 'image_missing' && html`
               <div className="kn-draft-export-cmd-row">
                 <code className="kn-draft-export-cmd" data-testid="draft-export-setup-command">${exportNotice.setupCommand}</code>
@@ -1609,10 +1608,9 @@ export function ArtifactDraftEditor({
       ${publishNotice && html`
         <div
           className=${`kn-notice ${publishNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-section-head`}
-          role="alert"
           data-testid="artifact-draft-publish-notice"
         >
-          <span>${publishNotice.message}</span>
+          <span role="alert">${publishNotice.message}</span>
           ${publishNotice.kind === 'base_uncertain' && html`
             <button
               type="button"
@@ -1645,7 +1643,7 @@ export function ArtifactDraftEditor({
                 <span className="mono">${item.id}</span>
                 <span className="kn-badge kn-badge--warn">원격 삭제됨</span>
               </div>
-              <pre className="kn-diff-pre" data-testid=${`orphaned-dirty-text-${item.id}`}>${item.text}</pre>
+              <pre className="kn-diff-pre" tabIndex=${0} aria-label="원격 삭제된 미저장 본문" data-testid=${`orphaned-dirty-text-${item.id}`}>${item.text}</pre>
               <div className="kn-actions">
                 <button
                   type="button"
@@ -1778,11 +1776,11 @@ export function ArtifactDraftEditor({
                         <div className="kn-diff-3way-grid">
                           <div className="kn-diff-col">
                             <span className="kn-field-label">내 변경 (Ours)</span>
-                            <pre className="kn-diff-pre">${hunk.ours.join('\n')}</pre>
+                            <pre className="kn-diff-pre" tabIndex=${0} aria-label="내 변경 본문">${hunk.ours.join('\n')}</pre>
                           </div>
                           <div className="kn-diff-col">
                             <span className="kn-field-label">상대 변경 (Theirs)</span>
-                            <pre className="kn-diff-pre">${hunk.theirs.join('\n')}</pre>
+                            <pre className="kn-diff-pre" tabIndex=${0} aria-label="상대 변경 본문">${hunk.theirs.join('\n')}</pre>
                           </div>
                         </div>
                       </div>
@@ -2027,7 +2025,7 @@ export function ArtifactDraftEditor({
                       ${thread.proposal !== null && html`
                         <div className="kn-draft-proposal">
                           <span className="kn-field-label">제안 (${thread.proposal_status})</span>
-                          <pre className="kn-diff-pre">${thread.proposal}</pre>
+                          <pre className="kn-diff-pre" tabIndex=${0} aria-label="제안 본문">${thread.proposal}</pre>
                           ${thread.proposal_status === 'pending' && html`
                             <div className="kn-actions">
                               <button

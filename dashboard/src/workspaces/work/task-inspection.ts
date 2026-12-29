@@ -176,8 +176,8 @@ export function TaskInspectionNotice(props: {
   const { taskId, observation } = props
   const id = html`<span className="mono">${taskId}</span>`
   const unread = (reason: string | undefined) => html`
-    <div className="wk-notice wk-notice--err" role="alert" data-testid="task-inspection-failed">
-      Task(${id})가 어디에 있는지 확인하지 못했습니다${reason ? ` · ${reason}` : ''}
+    <div className="wk-notice wk-notice--err" data-testid="task-inspection-failed">
+      <span role="alert">Task(${id})가 어디에 있는지 확인하지 못했습니다${reason ? ` · ${reason}` : ''}</span>
       <button type="button" className="btn-ghost wk-btn-compact" onClick=${props.onRetry}>다시 확인</button>
     </div>
   `

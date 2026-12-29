@@ -4,6 +4,7 @@ import type { BilingualCopy } from '../../../lib/copy'
 import type { ModelService, ModelSettings } from '../model-types'
 import { refusalWords } from '../refusal-words'
 import type { Asked as Credential, Tone } from '../standing-words'
+import { same } from '../words'
 import type { Silence, StepAnswer } from './check-steps'
 
 export interface Verdict {
@@ -24,8 +25,6 @@ export interface Asked {
   /** Whether an order calls the account, so that its model can be changed there. */
   readonly isInOrder: boolean
 }
-
-export const same = (text: string): BilingualCopy => ({ ko: text, en: text })
 
 const NO_ANSWER: BilingualCopy = { ko: '응답이 없습니다', en: 'No answer' }
 

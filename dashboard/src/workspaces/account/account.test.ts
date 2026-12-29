@@ -679,10 +679,35 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }), { container })
     })
 
-    const banner = container.querySelector('[data-testid="account-changed-banner"]')
+    const banner = container.querySelector<HTMLElement>('[data-testid="account-changed-banner"]')
     expect(banner).not.toBeNull()
+    expect(banner?.getAttribute('role')).toBeNull()
     expect(banner?.textContent).toContain('u-old')
     expect(banner?.textContent).toContain('u-new')
+    const changedAlert = banner?.querySelector('[role="alert"]')
+    const reloadBtn = banner?.querySelector('button')
+    expect(changedAlert).not.toBeNull()
+    expect(reloadBtn).not.toBeNull()
+    expect(changedAlert?.contains(reloadBtn!)).toBe(false)
+
+    // Unavailable banner also keeps its reconnect button outside role="alert".
+    authSession.value = { kind: 'unavailable', reason: 'network unreachable' }
+    await act(async () => {
+      render(routed(AccountWorkspace, {
+        subroute: 'profile',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), { container })
+    })
+    const unavailable = container.querySelector<HTMLElement>('[data-testid="account-unavailable"]')
+    expect(unavailable).not.toBeNull()
+    expect(unavailable?.getAttribute('role')).toBeNull()
+    const unavailableAlert = unavailable?.querySelector('[role="alert"]')
+    const reconnectBtn = unavailable?.querySelector('button')
+    expect(unavailableAlert).not.toBeNull()
+    expect(unavailableAlert?.textContent).toContain('network unreachable')
+    expect(reconnectBtn).not.toBeNull()
+    expect(unavailableAlert?.contains(reconnectBtn!)).toBe(false)
   })
 
   it('reads the provider whoami names, and the profile tab shows it', async () => {

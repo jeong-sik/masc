@@ -235,7 +235,7 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
       </ol>`}
       ${item.rounds.map((r, i) => r.findings.length > 0 && html`
         <details key=${i}><summary>${i + 1}단계 · ${r.kind === 'review' ? '검수' : '자동 검사'} 당시 지적 ${r.findings.length}건</summary>
-          <ol className="lw-findings">${r.findings.map((f, index) => html`<li key=${index}>${f}</li>`)}</ol>
+          <ol className="lw-findings" tabIndex=${0} aria-label=${`${i + 1}단계 ${r.kind === 'review' ? '검수' : '자동 검사'} 지적 목록`}>${r.findings.map((f, index) => html`<li key=${index}>${f}</li>`)}</ol>
         </details>`)}
     </section>`)}
     ${!current?.opinion && !change && !history.length && html`<small>아직 기록된 작업이나 검수 의견이 없습니다.</small>`}
@@ -256,7 +256,7 @@ function JournalContent({ source }: { source: Props }) {
     return () => controller.abort()
   }, [source.run, source.sequence, source.target.epoch, source.target.instance.run_id])
   if (!result) return html`<p role="status">기록을 읽고 있습니다…</p>`
-  if (typeof result === 'string') return html`<p role="alert">${reasons[result]}
+  if (typeof result === 'string') return html`<p><span role="alert">${reasons[result]}</span>
     <button type="button" className="lw-link" onClick=${source.target.refresh}>진행 상황 다시 읽기</button></p>`
   if (source.opinionForAttempt !== undefined) {
     const latest = result.at(-1)

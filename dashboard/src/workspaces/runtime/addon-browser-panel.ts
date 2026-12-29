@@ -301,16 +301,16 @@ export function AddonBrowserPanel({ worker, modules, epoch, visible, rackUnavail
       ${reading && clients.length === 0 && html`<div role="status">브라우저 연결 확인 중…</div>`}
       ${!reading && data !== null && error !== null && html`<div role="status">이전에 확인한 연결입니다. 새로고침 후 다시 읽어 주세요.</div>`}
       ${issues.map((issue, i) => html`
-        <div key=${i} className="ap-error sev-warn" role="alert">
-          ${issueText(issue)}
-          ${snapshotUnavailable(issue) && html`
-            탭을 읽으려면 ‘연결 새로고침’을 눌러 다시 확인하세요.
-            ${issue.message && html`
-              <details className="addon-browser-history">
-                <summary>오류 상세</summary>
-                <span>${issue.message}</span>
-              </details>
-            `}
+        <div key=${i} className="ap-error sev-warn">
+          <span role="alert">
+            ${issueText(issue)}
+            ${snapshotUnavailable(issue) && ' 탭을 읽으려면 ‘연결 새로고침’을 눌러 다시 확인하세요.'}
+          </span>
+          ${snapshotUnavailable(issue) && issue.message && html`
+            <details className="addon-browser-history">
+              <summary>오류 상세</summary>
+              <span>${issue.message}</span>
+            </details>
           `}
         </div>
       `)}

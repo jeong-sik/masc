@@ -24,7 +24,7 @@ export function ActionSteps({ steps }: { readonly steps: readonly ActionStep[] }
   })
   const all = expanded || !blocked.length || blocked.length === steps.length
   return html`<div className="co-steps">
-    <ol aria-label="작업 단계">
+    <ol tabIndex=${0} aria-label="작업 단계">
       ${(all ? steps : blocked).map((step, i) => {
         const tone = statusTone(step.status)
         const Icon = tone === 'error' ? CircleX : tone === 'ok' ? CircleCheck

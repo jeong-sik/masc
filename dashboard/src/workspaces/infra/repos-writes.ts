@@ -45,7 +45,7 @@ export function DiffLines(props: {
   const language = languageTagOfPath(props.path)
   const tokens = useCodeTokens(lines.join('\n'), language === null ? null : `diff:${language}`)
   return html`
-    <pre className="rp-diff">${lines.map((line, index) =>
+    <pre className="rp-diff" tabIndex=${0} aria-label=${`${props.path} 변경 내용`}>${lines.map((line, index) =>
       html`<span key=${index} data-line=${classifyUnifiedDiffLine(line)}>${codeLineContent(tokens, index, line)}</span>`,
     )}${cut > 0 && html`<span data-line="cut">… ${formatCount(cut)}줄 더 있음</span>`}</pre>
   `

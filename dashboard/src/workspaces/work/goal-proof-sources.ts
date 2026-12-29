@@ -106,8 +106,8 @@ export function GoalProofSources({ goal, busy, current, draft, setDraft, request
         `}
       </details>
       ${changed ? html`
-        <div role="alert" className="wk-notice wk-notice--warn">
-          기준이나 검증 요청이 바뀌었습니다. 새 기준을 확인하고 근거를 다시 선택해 주세요.
+        <div className="wk-notice wk-notice--warn">
+          <span role="alert">기준이나 검증 요청이 바뀌었습니다. 새 기준을 확인하고 근거를 다시 선택해 주세요.</span>
           <button type="button" className="btn-ghost" onClick=${() => setDraft(null)}>선택 초기화</button>
         </div>
       ` : html`

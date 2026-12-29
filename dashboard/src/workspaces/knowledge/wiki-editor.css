@@ -599,6 +599,11 @@
   overflow-x: auto;
 }
 
+.kn-diff-pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .kn-draft-comments {
   display: flex;
   flex-direction: column;

@@ -233,9 +233,11 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
       `}
 
       ${session.kind === 'unavailable' && html`
-        <section className="ap-card" role="alert" data-testid="account-unavailable">
-          <h2 className="ap-card-title">서버에 연결할 수 없습니다</h2>
-          <p className="ap-muted">${session.reason}</p>
+        <section className="ap-card" data-testid="account-unavailable">
+          <div role="alert">
+            <h2 className="ap-card-title">서버에 연결할 수 없습니다</h2>
+            <p className="ap-muted">${session.reason}</p>
+          </div>
           <button
             type="button"
             className="btn-primary"
@@ -247,13 +249,15 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
       `}
 
       ${session.kind === 'account_changed' && html`
-        <section className="ap-card ap-inline-panel--err" role="alert" data-testid="account-changed-banner">
-          <h2 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h2>
-          <p className="ap-card-sub">
-            이전 계정(<code className="mono">${session.previousAccountId ?? '없음'}</code>)에서
-            새 계정(<code className="mono">${session.nextAccountId}</code>)(으)로 세션이 바뀌었습니다.
-            오동작 방지를 위해 이 탭의 모든 변경 요청이 중단되었습니다.
-          </p>
+        <section className="ap-card ap-inline-panel--err" data-testid="account-changed-banner">
+          <div role="alert">
+            <h2 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h2>
+            <p className="ap-card-sub">
+              이전 계정(<code className="mono">${session.previousAccountId ?? '없음'}</code>)에서
+              새 계정(<code className="mono">${session.nextAccountId}</code>)(으)로 세션이 바뀌었습니다.
+              오동작 방지를 위해 이 탭의 모든 변경 요청이 중단되었습니다.
+            </p>
+          </div>
           <button
             type="button"
             className="btn-primary"

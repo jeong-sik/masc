@@ -622,6 +622,13 @@ describe('Runtime → Prompts', () => {
     const rows = () => container.querySelectorAll('[data-testid="prompts-held-back-clear"]')
     mount()
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    const heldBack = container.querySelector<HTMLElement>('[data-testid="prompts-held-back"]')!
+    expect(heldBack.getAttribute('role')).toBeNull()
+    const heldBackAlert = heldBack.querySelector<HTMLElement>('[role="alert"]')!
+    expect(heldBackAlert.textContent).toContain('저장했지만 서버가 쓰지 않는 글 2개')
+    for (const btn of heldBack.querySelectorAll('button')) {
+      expect(heldBackAlert.contains(btn)).toBe(false)
+    }
     click('[data-testid="prompts-held-back-clear"]')
     await flushUi()
     expect(server.writes).toEqual([])

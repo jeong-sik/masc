@@ -5736,8 +5736,14 @@ describe('workspaces/work', () => {
     )
     await flushUi(6)
 
-    const failed = container.querySelector('.md-detail [data-testid="task-inspection-failed"]')
+    const failed = container.querySelector<HTMLElement>('.md-detail [data-testid="task-inspection-failed"]')
+    expect(failed?.getAttribute('role')).toBeNull()
     expect(failed?.textContent).toContain('Task(task-old)가 어디에 있는지 확인하지 못했습니다')
+    const failedAlert = failed?.querySelector('[role="alert"]')
+    const retryButton = failed?.querySelector('button')
+    expect(failedAlert).not.toBeNull()
+    expect(retryButton).not.toBeNull()
+    expect(failedAlert?.contains(retryButton!)).toBe(false)
     // A failed lookup is not an answer that the task is gone.
     expect(container.querySelector('[data-testid="task-not-observed"]')).toBeNull()
     const readsBeforeRetry = inspectedIds(fetchMock).length

@@ -2,8 +2,7 @@
 
 import type { BilingualCopy } from '../../../lib/copy'
 import { serviceNamed, type ModelSettings } from '../model-types'
-import { jobWords, seatWords } from '../words'
-import { same } from './check-words'
+import { jobWords, same, seatWords } from '../words'
 import { callersIn, FIRST_ORDER, isPut, quotedNames, SPREAD, turnOf, type Put } from './connect-plan'
 
 /** The number its step has on the card of the order. `null` when it is not after others there, as somebody has moved it since. */

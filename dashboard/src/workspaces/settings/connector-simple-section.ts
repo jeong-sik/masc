@@ -1412,8 +1412,8 @@ export function SimpleConnectorSection({
                     }
                   />
                   ${extractedIMessageId !== null && html`
-                    <div role="alert" className="ap-error sev-warn" data-testid="imessage-guid-warning">
-                      <span>
+                    <div className="ap-error sev-warn" data-testid="imessage-guid-warning">
+                      <span role="alert">
                         <code>chat_guid</code> 접두사(<code>iMessage;-;</code> 등)가 포함되면 수신 메시지가 매칭되지 않습니다.
                         <code>chat_identifier</code>(<code className="mono">${extractedIMessageId}</code>)만 입력하세요.
                       </span>

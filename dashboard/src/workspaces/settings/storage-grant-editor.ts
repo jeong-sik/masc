@@ -82,8 +82,8 @@ export function StorageGrantEditor({ folder, target, addons, fixed, busy, blocke
           `}
         </div>
         ${!isAddon && read.error ? html`
-          <div className="storage-row" role="alert">
-            <span>Keeper 목록을 읽지 못했습니다. ${read.error}</span>
+          <div className="storage-row">
+            <span role="alert">Keeper 목록을 읽지 못했습니다. ${read.error}</span>
             <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>다시 불러오기</button>
           </div>
         ` : !isAddon && !read.received ? html`<p role="status">할당 가능한 Keeper 확인 중…</p>`

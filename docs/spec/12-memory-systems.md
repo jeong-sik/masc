@@ -219,7 +219,9 @@ For each such match `Fts5_query` uses the inverse document frequency from
 [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
 occurrence in an average-length document. Repeating a word in the document
 does not increase this contribution. World search counts its short-term
-frequencies over the reader's visible rows before pagination. Keeper search
+frequencies over distinct visible indexed documents before pagination.
+A duplicate of a match or a miss counts once. The trigram ranking still
+uses SQLite's index-wide statistics. Keeper search
 counts them over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,

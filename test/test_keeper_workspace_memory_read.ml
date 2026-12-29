@@ -168,7 +168,7 @@ let test_same_id_new_kind_and_stale_index () =
   List.iter (fun key ->
     check int key Json.(fact |> member key |> to_int) Json.(hit |> member key |> to_int))
     ["revision"; "updated_seq"];
-  let guide = {entry with entry_id = "wiki:port"; summary = "Tugboat schedule"} in
+  let guide = {entry with entry_id = "wiki:port"; summary = "Tugboat schedule ZX"} in
   let sync now unread inputs =
     Index.sync ~base_path ~now ~actor:keeper_name ~unread inputs |> world in
   let _, _, original, _ = sync 5. [] [changed; guide] in
@@ -189,13 +189,27 @@ let test_same_id_new_kind_and_stale_index () =
         [Sqlite.Data.TEXT guide.entry_id] (fun stmt -> Ok (Sqlite.column_int stmt 0)))
     |> world |> Option.get |> List.length
   in
+  let short_hit () =
+    let module Search = Masc.World_memory_search in
+    let page = world (Search.find ~base_path ~reads_keeper:(Fun.const true) ~query:"ZX" ~limit:1) in
+    match page.hits with
+    | [ Search.Resource_hit hit ] when hit.target_id = guide.entry_id -> hit.score, page.total_matches
+    | _ -> fail "only the guide contains the short word"
+  in
+  let ranked = short_hit () in
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'artifact'";
+  check bool "a second copy of a miss cannot inflate the corpus" true (short_hit () = ranked);
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
+  check bool "a second copy of a match cannot change its frequency" true (short_hit () = ranked);
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,'Misdirected beacon',facets \
          FROM world_memory_fts WHERE entry_type = 'world_fact'; \
-         DELETE FROM world_memory_fts WHERE entry_type = 'artifact'; \
-         INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
-         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
+         DELETE FROM world_memory_fts WHERE entry_type = 'artifact'";
   let page = read base_path (lookup "Tugboat") in
   check (list string) "one place before the index refresh" [guide.entry_id]
     (List.map (field "target_id") (items "matches" page));

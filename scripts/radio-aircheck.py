@@ -125,6 +125,8 @@ async def record(base: str, name: str, file: Path, seconds: int) -> float:
         async with asyncio.timeout(seconds + 30):
             if await process.wait():
                 raise RuntimeError(f"Could not record {name}")
+    except TimeoutError as exc:
+        raise TimeoutError(f"Timed out recording {name}") from exc
     finally:
         await stop(process)
     return round(time.monotonic() - started, 3)
@@ -198,14 +200,24 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     paths = {"tv": directory / "tv.mp4", "radio": directory / "radio.m4a"}
     start = datetime.now(UTC)
-    async with asyncio.TaskGroup() as group:
-        jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
+    try:
+        async with asyncio.TaskGroup() as group:
+            jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
+    except* (RuntimeError, OSError) as failures:
+        # Report failed renditions together. A cancelled peer is not
+        # another failed capture and partial files are never measured.
+        raise RuntimeError(". ".join(dict.fromkeys(map(str, failures.exceptions)))) from None
     session, after = current(port, channel)
     if session != base:
         raise RuntimeError("The studio changed publishers during capture")
     report = {
         "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
         "output_frames": [before["frames"], after["frames"]],
+        # The recorder starts inside the live window. These observations
+        # cover the wall interval, not the PTS range in the saved files.
+        "while_recording": {
+            key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
+        },
         "capture_seconds": {name: job.result() for name, job in jobs.items()},
         **{name: measure(path, seconds, video=name == "tv") for name, path in paths.items()},
     }

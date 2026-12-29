@@ -52,10 +52,15 @@ class Vault:
     digest: str
 
 
+# Metadata belongs to the station thread. Whether a path really contains
+# the approved bytes is decided on the I/O thread when the cue opens.
+Masters = tuple[Local | Vault, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class Cue:
     segment: str
-    source: Speech | Local | Vault
+    source: Speech | Masters
     start: float
     end: float
 
@@ -63,8 +68,9 @@ class Cue:
 def master(
     candidates: Iterable[tuple[dict, str | None]], permit: Permit,
     music: Path | None, vault: MediaVault | None,
-) -> Local | Vault | None:
+) -> Masters | None:
     """The caller supplies the current track and the station's same-recording declarations."""
+    choices: list[Local | Vault] = []
     for row, pin in candidates:
         tid = row["id"]
         match row["source"]:
@@ -72,14 +78,14 @@ def master(
                 path = row.get("local_path")
                 if (isinstance(path, str) and Path(path).suffix.lower() == ".mp3"
                         and (pin is None or pin in permit.channel.approved)):
-                    return Local(music, path, pin)
+                    choices.append(Local(music, path, pin))
             case TrackSource.VAULT if vault:
                 digest = tid.removeprefix("vault:")
                 if digest in permit.channel.approved and (meta := vault.lookup_file_meta(digest)):
                     filename, mime, size = meta
                     if mime == "audio/mpeg" and 0 < size <= MAX_VOICE_BYTES:
-                        return Vault(vault, filename, size, digest)
-    return None
+                        choices.append(Vault(vault, filename, size, digest))
+    return tuple(choices) or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +104,23 @@ def _approved(permit: Permit, cue: Cue) -> Recording | Sound:
         if hashlib.sha256(audio).hexdigest() not in permit.channel.approved:
             return Sound.UNAPPROVED
         return Recording(audio, lambda: stat_voice_safe(permit.audio_dir, source.name) == stamp)
+    # A local path without a catalogue pin can be an unapproved copy.
+    # Try the other declared masters in station order before going silent.
+    refusal = Sound.UNREADABLE
+    for candidate in source:
+        result = _read_master(permit, candidate)
+        if isinstance(result, Recording):
+            return result
+        if result == Sound.UNAPPROVED:
+            refusal = result
+    return refusal
+
+
+def _read_master(permit: Permit, source: Local | Vault) -> Recording | Sound:
     if isinstance(source, Vault):
+        if source.digest not in permit.channel.approved:
+            return Sound.UNAPPROVED
+
         def read(end: int) -> bytes | None:
             return source.vault.verify_and_read_slice(source.filename, source.size, source.digest, 0, end)
 

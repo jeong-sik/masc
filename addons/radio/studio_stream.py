@@ -62,6 +62,7 @@ class Transmission:
         self.started = time.monotonic()
         self.accepted = 0
         self.octets = 0
+        self.peak_jpeg = 0
         self.painted = 0
         self.skipped = 0
         self.last_ack: float | None = None
@@ -96,6 +97,7 @@ class Transmission:
         return {
             "accepted": self.accepted, "viewers": self.confirmed, "bytes": self.octets,
             "elapsed_ms": round((now - self.started) * 1000),
+            "largest_jpeg_bytes": self.peak_jpeg, "jpeg_limit_bytes": MAX_PICTURE_BYTES,
             "painted": self.painted, "skipped": self.skipped,
             "last_paint_ms": round((now - self.last_ack) * 1000) if self.last_ack is not None else None,
             "paint_delay_ms": self.last_delay,
@@ -148,6 +150,7 @@ class Transmission:
             if self.current(programme):
                 self.accepted += 1
                 self.octets += len(body)
+                self.peak_jpeg = max(self.peak_jpeg, len(body))
                 self.picture = Frame(programme, body, self.accepted, time.monotonic())
                 if self.output:
                     self.output.start()

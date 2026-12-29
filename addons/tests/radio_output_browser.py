@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import subprocess
 import sys
 import time
@@ -50,6 +51,8 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     audio = pcm(tv)
     radio = pcm(folder / "radio.m4a")
     report = json.loads((folder / "measurement.json").read_text())
+    counters = report["while_recording"]
+    assert counters["frames"] > 0 and counters["slate_frames"] == 0, counters
     picture = next(row for row in report["tv"]["streams"] if row["codec_type"] == "video")
     size, fps = FORMATS[profile]
     assert (picture["width"], picture["height"]) == size
@@ -221,11 +224,13 @@ class OutputExercise:
         await asyncio.wait_for(self.relay.app[SCHEDULE_CHECKED].wait(), 5)
         return origin
 
-    async def stage(self, show: bool) -> None:
+    async def stage(self, action: str) -> None:
+        show = action != "clear"
         if show:
-            path = self.station.root / "card.png"
+            path = self.station.root / f"{action}.png"
+            size = "320x180" if action == "stage" else "640x360"
             await asyncio.to_thread(subprocess.run, [
-                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180",
+                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}",
                 "-frames:v", "1", "-threads", "1", str(path),
             ], check=True)
             picture = self.hub.vault.register_existing("operator", {
@@ -284,6 +289,19 @@ class OutputExercise:
         stdout, _ = await self.recorder.communicate()
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
+        if self.links:
+            # Point this recorder alone at an empty executable search path.
+            # Both rendition jobs fail. Neither may publish a success report.
+            failed = self.folder / "failed-capture"
+            recorder = await asyncio.create_subprocess_exec(
+                sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",
+                "--seconds", "1", "--out", failed, env={**os.environ, "PATH": str(station.root / "empty")},
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            result, errors = await recorder.communicate()
+            (self.folder / "recorder-error.log").write_bytes(errors)
+            assert recorder.returncode == 1 and not result and failed.is_dir() and not any(failed.iterdir())
+            assert b"ffmpeg" in errors and b"Traceback" not in errors
         try:
             return await asyncio.to_thread(inspect_capture, recording, self.format, self.channels)
         finally:

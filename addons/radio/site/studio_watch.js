@@ -50,8 +50,11 @@
     automatic.textContent = auto ? t("Audio only", "소리만 듣기") : t("Visual radio", "보이는 라디오");
     automatic.setAttribute("aria-pressed", String(auto));
     jump.textContent = t("View stage", "무대 보기");
+    const focus = document.activeElement;
     automatic.hidden = nativeStage;
     jump.hidden = !nativeStage;
+    if (focus === automatic && nativeStage) jump.focus({ preventScroll: true });
+    if (focus === jump && !nativeStage) automatic.focus({ preventScroll: true });
     expand.textContent = t("Full screen", "전체 화면");
   }
 
@@ -111,11 +114,15 @@
   }
 
   function stageChanged() {
-    const live = Boolean(channel && !broadcast.hidden && !window.RadioReplay?.session?.active
-      && ((!video.hidden && !video.error && !video.ended && video.readyState >= 2)
-        || (!image.hidden && image.complete && image.naturalWidth)));
-    if (nativeStage && !live && document.fullscreenElement === broadcast) document.exitFullscreen().catch(() => {});
-    nativeStage = live;
+    // A new src and a seek can both empty the decoder. Keep the same
+    // fullscreen surface during a cut. Wait for the first playable frame
+    // before taking over from a listener's automatic picture.
+    const live = channel && !broadcast.hidden && !window.RadioReplay?.session?.active;
+    const hasVideo = !video.hidden && video.hasAttribute("src") && !video.error && !video.ended;
+    const hasImage = !image.hidden && image.hasAttribute("src") && (!image.complete || image.naturalWidth > 0);
+    const ready = (hasVideo && video.readyState >= 2) || (hasImage && image.complete);
+    nativeStage = Boolean(live && (ready || (nativeStage && (hasVideo || hasImage))));
+    if (!nativeStage && document.fullscreenElement === broadcast) document.exitFullscreen().catch(() => {});
     label();
     showProgramme();
     fullscreenControl();

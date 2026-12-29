@@ -11,7 +11,7 @@ from aiohttp import web
 from models import SegmentKind, slug
 from receiver_version import STUDIO_PATH
 from studio_output import Disabled, Output, Permit
-from studio_sound import Cue, Local, Speech, Vault
+from studio_sound import Cue, Masters, Speech
 from studio_stream import Programme, Studios
 
 # The local controls, programme reads and WebSockets stay here. Only the
@@ -76,7 +76,7 @@ def programme(
     channel: str,
     air: Mapping[str, object],
     stage: Mapping[str, object] | None,
-    recording: Local | Vault | None = None,
+    recording: Masters | None = None,
 ) -> Programme:
     """Keep scripts, service URLs and listener identities out of the video path."""
     selected = _fields(air["channel"])

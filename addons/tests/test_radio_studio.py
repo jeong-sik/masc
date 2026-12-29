@@ -12,9 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_radio_receiver_version as receiver
 from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
-from models import SegmentKind
+from media_vault import MediaVault
+from models import SegmentKind, TrackSource
 from station_breaks import Rotation, StationBreaks, StationClip
-from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT
+from studio_hls import CUT_WAIT, Simulcast
+from studio_output import Output, Permit
+from studio_sound import Cue, Recording, Sound, Speech, _approved, master
+from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT, Frame, Programme, Transmission
 
 SEND = "/studio/publish?ch="
 WATCH = "/studio/watch?ch="
@@ -26,7 +30,7 @@ WAVE = "/studio/wave.mjs"
 # Opaque frame boundaries for the wire tests. radio_studio_browser uses
 # real canvas JPEGs, decoded on a second browser context.
 FIRST = b"\xff\xd8\xffone\xff\xd9"
-SECOND = b"\xff\xd8\xfftwo\xff\xd9"
+SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
 class LocalStudio(receiver.StationCase):
@@ -234,6 +238,7 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual(receipt["painted"], 2)
             self.assertEqual(receipt["skipped"], 1)
             self.assertEqual(receipt["bytes"], 3 * len(FIRST) + len(SECOND))
+            self.assertEqual(receipt["largest_jpeg_bytes"], max(len(FIRST), len(SECOND)))
             self.assertIsNotNone(receipt["last_paint_ms"])
             self.assertIsNotNone(receipt["paint_delay_ms"])
             self.assertEqual(await viewer.receive_bytes(), FIRST)
@@ -312,6 +317,84 @@ class LocalStudio(receiver.StationCase):
         await sender.send_bytes(FIRST)
         self.assertIsNone((await sender.receive_json())["output"])
         self.assertEqual((await self.local.get("/studio/output/main/unknown/tv.m3u8")).status, 404)
+
+    def grant(self, audio: bytes) -> tuple[Output, Permit]:
+        directory = self.config.data_dir
+        assert directory is not None
+        profile = directory / "studio-output.toml"
+        profile.write_text(f'[channels.main]\napproved_sha256 = ["{hashlib.sha256(audio).hexdigest()}"]\n')
+        profile.chmod(0o600)
+        output = Output(directory, self.store.audio_dir, "ffmpeg")
+        permission = output.permission("main")
+        assert isinstance(permission, Permit)
+        return output, permission
+
+    async def test_cut_while_reading_audio_waits_for_the_picture_and_uses_its_cue(self) -> None:
+        output, permit = self.grant(b"local")
+        first = Cue("first", Speech("first.mp3"), self.at, self.at + 10)
+        second = Cue("second", Speech("second.mp3"), self.at, self.at + 10)
+        for following, delay in ((second, 0), (first, 0), (second, CUT_WAIT + 0.25)):
+            with self.subTest(following=following.segment, delay=delay):
+                initial = Programme({}, first.end, first)
+                room = Transmission(lambda: initial, self.air.clock)
+                room.programme = initial
+                room.picture = Frame(initial, FIRST, 1, 0)
+                waiting = asyncio.Event()
+                reads = []
+
+                async def decode(cue: Cue | None, at: float) -> bytes:
+                    reads.append(cue)
+                    if len(reads) == 1:
+                        room.invalidate()
+                    return b"one" if cue == first else b"two"
+
+                async def next_frame(previous: int | None) -> None:
+                    waiting.set()
+                    await room.next_frame(previous)
+
+                stream = Simulcast(output, permit, "main", room.identity, room.latest, next_frame,
+                                   room.clock, PICTURE_TIMEOUT)
+                with patch.object(stream.sound, "block", new=decode):
+                    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+                        due = asyncio.get_running_loop().time() - delay
+                        sample = group.create_task(stream._sample(due, None, False))
+                        await waiting.wait()
+                        self.assertFalse(sample.done())
+                        room.programme = Programme({}, following.end, following)
+                        room.picture = Frame(room.programme, SECOND, 2, 0)
+                        room.advanced.set()
+                frame, audio = sample.result()
+                self.assertIs(frame, room.picture)
+                self.assertEqual(audio, b"one" if following == first else b"two")
+                self.assertEqual(reads, [first] if following == first else [first, second])
+
+    async def test_unapproved_local_copy_can_only_fall_back_to_a_declared_approved_master(self) -> None:
+        approved = b"ID3 approved"
+        refused = b"ID3 replaced"
+        _, permit = self.grant(approved)
+        vault = MediaVault(self.store.db, self.root / "vault")
+        path = self.root / "master.mp3"
+        path.write_bytes(approved)
+        asset = vault.register_existing("operator", {"file_path": str(path), "title": "Test"}, allow_any_path=True)
+        digest = asset["asset_id"]
+        path.write_bytes(refused)
+        first = {"id": "local:" + "1" * 64, "source": TrackSource.LOCAL, "local_path": str(path)}
+        alternate = {"id": "vault:" + digest, "source": TrackSource.VAULT}
+        only = master([(first, None)], permit, self.root, vault)
+        assert only
+        self.assertEqual(_approved(permit, Cue("only", only, 0, 1)), Sound.UNAPPROVED)
+        both = master([(first, None), (alternate, None)], permit, self.root, vault)
+        assert both
+        cue = Cue("both", both, 0, 1)
+        recording = _approved(permit, cue)
+        assert isinstance(recording, Recording)
+        self.assertEqual(recording.audio, approved)
+        self.assertTrue(recording.current())
+        stored = vault.file_path(digest)
+        assert stored is not None
+        stored.write_bytes(refused)
+        self.assertFalse(recording.current())
+        self.assertIsInstance(_approved(permit, cue), Sound)
 
     async def test_stopping_does_not_wait_for_the_last_screen_to_acknowledge(self) -> None:
         async with asyncio.timeout(PICTURE_TIMEOUT / 2):

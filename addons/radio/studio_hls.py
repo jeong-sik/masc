@@ -71,7 +71,8 @@ async def _start(
         "-f", "s16le", "-ar", str(RATE), "-ac", str(channels), "-probesize", "32", "-analyzeduration", "0",
         "-i", f"pipe:{audio.fileno()}", "-map", "0:v:0", "-map", "1:a:0", "-map", "1:a:0",
         "-vf", f"scale={picture.width}:{picture.height},setsar=1,format=yuv420p",
-        "-c:v", "libx264", "-threads:v", "2" if picture.height >= 1080 else "1", "-preset", "veryfast", "-tune", "zerolatency",
+        "-c:v", "libx264", "-threads:v", "2" if picture.height >= 1080 else "1",
+        "-preset", "superfast" if picture.height >= 1080 else "veryfast", "-tune", "zerolatency",
         "-crf", "20", "-maxrate", f"{picture.peak_kbps}k", "-bufsize", f"{picture.peak_kbps * 2}k",
         "-flags:v", "+cgop", "-g", str(SEGMENT_SECONDS * picture.fps), "-sc_threshold", "0",
         "-c:a", "aac", "-b:a", f"{96 * channels}k", "-f", "hls", "-hls_time", str(SEGMENT_SECONDS),
@@ -108,6 +109,8 @@ class Simulcast:
         self.slate_frames = 0
         self.held_frames = 0
         self.max_cut_wait = 0.0
+        self.encoder_late = 0.0
+        self.max_encoder_late = 0.0
         self.silent_blocks = 0
         self.silent_run = 0
         self.max_silent_run = 0
@@ -126,6 +129,8 @@ class Simulcast:
             "silent_ms": round(1000 * self.silent_run / self.picture.fps),
             "max_silent_ms": round(1000 * self.max_silent_run / self.picture.fps),
             "max_cut_wait_ms": round(self.max_cut_wait * 1000, 1),
+            "encoder_late_ms": round(self.encoder_late * 1000, 1),
+            "max_encoder_late_ms": round(self.max_encoder_late * 1000, 1),
             "slate_frames": self.slate_frames, "silent_blocks": self.silent_blocks,
             "playlists": {name.split(".")[0]: self.base + name for name in PLAYLISTS}
             if self.state == State.LIVE else None,
@@ -206,7 +211,12 @@ class Simulcast:
 
     async def _sample(self, due: float, previous: int | None, slate: bool) -> tuple[Frame | None, bytes]:
         loop = asyncio.get_running_loop()
-        at = self.clock() - (loop.time() - due)
+        now = loop.time()
+        at = self.clock() - (now - due)
+        # A backed-up encoder can first observe a cut after the nominal
+        # picture time has passed. Allow the publisher a real chance to
+        # respond. The outer encoder deadline still bounds total lateness.
+        cut_deadline = now + CUT_WAIT
         frame = self.latest()
         if frame and frame.number == previous and loop.time() < due + 1 / self.picture.fps:
             # A slightly late JPEG still fits in the current interval.
@@ -215,12 +225,12 @@ class Simulcast:
             frame = await self._next(due + 1 / self.picture.fps, previous)
         cue = block = None
         while True:
-            if not frame and not slate and loop.time() < due + CUT_WAIT:
+            if not frame and not slate and loop.time() < cut_deadline:
                 # A new scene and fonts may take longer. Pay this delay
                 # once per cut, inside the HLS segment. Keep the original
                 # sample time as the encoder regains the station clock.
                 waiting = loop.time()
-                frame = await self._next(due + CUT_WAIT)
+                frame = await self._next(cut_deadline)
                 self.max_cut_wait = max(self.max_cut_wait, loop.time() - waiting)
             source = frame.programme.cue if frame else None
             if block is None or cue != source:
@@ -235,7 +245,7 @@ class Simulcast:
             current = self.latest()
             if current and current.programme.cue == cue:
                 return current, block
-            if (not frame and not current) or loop.time() >= due + CUT_WAIT:
+            if (not frame and not current) or loop.time() >= cut_deadline:
                 return current, self.sound.silence
             frame = current
 
@@ -263,5 +273,7 @@ class Simulcast:
                 await loop.sock_sendall(sender, block)
                 self._meter(block)
                 self.frames += 1
+                self.encoder_late = max(0.0, loop.time() - (started + self.frames / self.picture.fps))
+                self.max_encoder_late = max(self.max_encoder_late, self.encoder_late)
                 if self.state == State.STARTING and all((folder / name).is_file() for name in PLAYLISTS):
                     self.state = State.LIVE

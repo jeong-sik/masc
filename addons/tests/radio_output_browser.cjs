@@ -40,6 +40,16 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       const connect = AudioNode.prototype.connect;
       const start = AudioBufferSourceNode.prototype.start;
       const draw = CanvasRenderingContext2D.prototype.drawImage;
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      window.jpegByScene = {};
+      HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+        if (this.id !== "output" || type !== "image/jpeg") return encode.apply(this, arguments);
+        const name = document.getElementById("sending-scene").textContent;
+        return encode.call(this, blob => {
+          if (blob) window.jpegByScene[name] = Math.max(window.jpegByScene[name] || 0, blob.size);
+          callback(blob);
+        }, type, quality);
+      };
       window.monitorPictures = 0;
       CanvasRenderingContext2D.prototype.drawImage = function (...args) {
         const result = draw.apply(this, args);
@@ -249,6 +259,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(await recording, "recorded");
     const steady = (await readStatus()).transmission;
     report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
+    report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
+    assert(steady.largest_jpeg_bytes > 0 && steady.largest_jpeg_bytes <= steady.jpeg_limit_bytes);
+    assert(Math.max(...Object.values(report.jpegByScene)) >= steady.largest_jpeg_bytes);
     assert(steady.output.silent_blocks > 0);
     assert.equal(steady.output.slate_frames, 0, "Unexpected colour bars in the programme");
     assert(steady.output.max_silent_ms > 3500, "Console did not detect the interruption");
@@ -285,19 +298,56 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
     assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));
     await capture(publicPage, "visual-standby-receiver");
+    await publicPage.focus("#air-screen");
     assert.equal(await command("stage"), "stage");
     await publicPage.waitForSelector("#stage-jump:visible");
     await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
     report.stage = await publicPage.locator("#stage-image").evaluate(img => ({
       width: img.naturalWidth, height: img.naturalHeight, top: img.getBoundingClientRect().top + scrollY,
     }));
+    report.stage.focus = await publicPage.evaluate(() => document.activeElement?.id);
+    assert.equal(report.stage.focus, "stage-jump");
     assert.equal(report.stage.width, 320);
     assert.equal(report.stage.height, 180);
     assert(report.stage.top < 200);
     assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "broadcast-stage");
     await capture(publicPage, "visual-stage-receiver");
+    if (report.fullscreen) {
+      await publicPage.click("#picture-fullscreen");
+      await publicPage.waitForFunction(() => document.fullscreenElement?.id === "broadcast-stage");
+    }
+    // Hold the next response until the page has observed the src change
+    // and painted with the new image still in flight.
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await publicPage.route("**/media/*", async route => {
+      await pending;
+      await route.fallback();
+    }, { times: 1 });
+    const duringCut = () => publicPage.evaluate(() => ({
+      auto: !document.getElementById("studio-screen").hidden,
+      stage: !document.getElementById("stage-jump").hidden,
+      fullscreen: document.fullscreenElement?.id === "broadcast-stage",
+    }));
+    try {
+      const request = publicPage.waitForRequest("**/media/*");
+      assert.equal(await command("next-card"), "next-card");
+      await request;
+      await publicPage.waitForFunction(() => !document.getElementById("stage-image").complete);
+      await publicPage.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      report.stage.pending = await duringCut();
+      assert.deepEqual(report.stage.pending, { auto: false, stage: true, fullscreen: !!report.fullscreen });
+    } finally {
+      release();
+    }
+    await publicPage.waitForFunction(() => document.getElementById("stage-image").naturalWidth === 640);
+    report.stage.loaded = await duringCut();
+    assert.deepEqual(report.stage.loaded, report.stage.pending);
+    await publicPage.screenshot({ path: path.join(screens, "visual-stage-cut.png") });
+    if (!report.fullscreen) await publicPage.focus("#stage-jump");
     assert.equal(await command("clear"), "clear");
     await publicPage.waitForSelector("#broadcast-stage", { state: "hidden" });
+    await publicPage.waitForFunction(() => !document.fullscreenElement);
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "studio-screen");
     const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });

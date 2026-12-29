@@ -58,6 +58,9 @@ export function outputMonitor(t) {
       ? t("Waiting for a screen to draw a frame.", "아직 수신기가 표시한 화면이 없습니다.")
       : t("Last confirmation ", "마지막 표시 확인 ") + (data.last_paint_ms / 1000).toFixed(1)
         + t(" s ago · frame to ACK ", "초 전 · 접수부터 확인까지 ") + data.paint_delay_ms + " ms";
+    $("jpeg-size").textContent = data.jpeg_limit_bytes
+      ? t("Largest accepted JPEG ", "가장 큰 접수 화면 ") + (data.largest_jpeg_bytes / 1024).toFixed(1)
+        + " / " + data.jpeg_limit_bytes / 1024 + " KiB" : "";
     if (!output) return;
     const state = $("hls-state");
     let status;
@@ -85,6 +88,8 @@ export function outputMonitor(t) {
     $("hls-stats").textContent = size(output) + " · " + output.frames + t(" frames", "프레임")
       + t(" · repeated ", " · 반복 ") + output.held_frames
       + (output.frames ? " (" + (100 * output.held_frames / output.frames).toFixed(1) + "%)" : "")
+      + t(" · late input (now / max) ", " · 입력 지연(현재 / 최대) ")
+      + output.encoder_late_ms + " / " + output.max_encoder_late_ms + " ms"
       + t(" · colour bars ", " · 컬러바 ") + output.slate_frames
       + t(" · silent blocks ", " · 무음 블록 ") + output.silent_blocks;
   }

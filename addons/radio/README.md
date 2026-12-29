@@ -913,25 +913,32 @@ the sending computer can sustain and check the actual counters.
 
 Both playlists use 48 kHz AAC. Choose `audio = "mono"` for 96 kbit/s
 (the default) or `audio = "stereo"` for 192 kbit/s and separate left and
-right channels. Mono sources remain centred. Each playlist holds six
-roughly two-second fragmented MP4 segments. A late frame holds
-the last current picture. On a cut the HLS writer waits up to one segment
-(two seconds) for the new plate before falling back to colour bars and silence. This
-wait does not block the studio screens or the station clock.
-The console counts both and displays the actual rate of accepted pictures.
+right channels. Mono sources remain centred. When FFmpeg places a mono
+signal on both channels its peak on each side is about 3 dB lower than
+the mono input. Each playlist holds six roughly two-second fragmented
+MP4 segments. A late frame holds
+the last current picture. The console reports the largest JPEG accepted
+and how late the audio and video inputs reached the encoder relative to
+the end of each frame interval. This does not measure listener latency.
+On a cut the HLS writer gives the new picture up to one segment (two
+seconds) from observation before falling back to colour bars and silence.
+The overall six-second write deadline still applies. This wait leaves
+the studio screens and station clock running. The console counts
+repeats, colour bars and silent blocks separately.
 The meter measures the current block's input peak before AAC encoding. It
 shows elapsed digital silence when all samples in the block are zero.
 
 Approved voice, station spots and MP3 tracks start at the current offset.
 A track needs a local or vault master, either the track itself or the same
 recording declared by the station. The exact bytes also need an output
-grant. The maximum file size is 16 MiB. The encoder never captures provider
+grant. On opening a track the encoder checks the current master first,
+then its declared equivalents in station order until one passes.
+The maximum file size is 16 MiB. The encoder never captures provider
 players, guest microphones, the screen or camera. Panel segments, stage
 media and ineligible recordings are silent. An approved local file that
 changes mid-track goes silent. A mute block lasts one video frame.
-Prepared media may still be in a
-player's buffer when a permission changes. Already downloaded files remain
-with their recipient.
+Prepared media may still be in a player's buffer when a permission
+changes. Already downloaded files remain with their recipient.
 
 To record a sample from the start of the available live window, choose a
 new output directory. The following example uses the private listener
@@ -945,7 +952,9 @@ The command copies both live streams to `tv.mp4` and `radio.m4a` without
 re-encoding. It writes sizes, digests, decoded frame counts, measured
 integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
-container timestamps. Open `index.html` in the same directory for an
+container timestamps. The counters under `while_recording` cover the wall
+time of the capture. The first recorded frames can predate that interval
+because the player opens an existing live window. Open `index.html` in the same directory for an
 offline review with seek buttons. The report flags digital quiet below
 −60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
 −60 dB for 2 s. An intentional still or pause can also meet these criteria.

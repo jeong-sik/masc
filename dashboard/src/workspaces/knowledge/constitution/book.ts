@@ -52,6 +52,10 @@ function Contents({ book, pages, page, open }: {
   const [shown, setShown] = useState(false)
   const contents = useRef<HTMLButtonElement>(null)
   const id = useId()
+  useEffect(() => {
+    setQuery('')
+    setShown(false)
+  }, [page?.sequence])
   const term = query.trim().toLocaleLowerCase()
   const results = shown ? pages.filter(({ sequence, by, article, reason }) => {
     const end = book.endedBy.get(sequence)
@@ -159,7 +163,7 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
         <button type="button" aria-label="다음 조항" aria-disabled=${!next} onClick=${() => next && open(next)}>
           <${ChevronRight} size=${19} aria-hidden="true" /></button>
       </nav>`}
-      ${pages.length > 0 && html`<${Contents} key=${page?.sequence ?? 'missing'} book=${book} pages=${pages} page=${page} open=${open} />`}
+      ${pages.length > 0 && html`<${Contents} book=${book} pages=${pages} page=${page} open=${open} />`}
       ${page && html`<button type="button" className="cb-fold" onClick=${() => { setTurn('open'); fold(!closed) }}>
         <${closed ? BookOpen : BookText} size=${16} aria-hidden="true" />${closed ? '펼치기' : '표지 보기'}
       </button>`}

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
+import * as observer from '../../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
 import { html } from '../../../lib/html'
 import { ROUTE } from '../../../routes/paths'
@@ -72,6 +73,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resetRouterForTests()
   resetRelayEnvironmentForTest()
@@ -170,9 +172,92 @@ it('finds a past text by the reason for its withdrawal without turning pages whi
   fireEvent.click(screen.getByRole('button', { name: /초안 614/ }))
   expect(currentRoute.value.query.record).toBe('1')
   expect(screen.queryByRole('searchbox')).toBeNull()
-  expect(screen.getByRole('button', { name: '목차' }).getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(contents)
+  fireEvent.keyDown(contents, { key: 'ArrowLeft' })
+  expect(currentRoute.value.query.record).toBe('3')
+  fireEvent.keyDown(contents, { key: 'ArrowRight' })
   expect(within(screen.getByRole('region', { name: '조문' })).getByText(first.article.text)).toBeTruthy()
   expect(screen.getByText(repeal.reason)).toBeTruthy()
+})
+
+it('keeps an open discussion and witness through Board updates, clearing both when access is lost', async () => {
+  const { board, state } = fixture()
+  const frames = new Set<observer.ObserverListener>()
+  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+    frames.add(listener)
+    return () => { frames.delete(listener) }
+  })
+  async function notify(...notices: Record<string, string>[]) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => {
+        for (const params of notices) {
+          for (const send of frames) {
+            send({ event: 'message', id: null, raw: '', data: { method: 'notifications/board', params } })
+          }
+        }
+        await vi.advanceTimersToNextTimerAsync()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+  const original = HTMLElement.prototype.scrollIntoView
+  const scroll = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    read()
+    await screen.findByRole('link', { name: /dew/ })
+    const summary = screen.getByText('글과 댓글 읽기')
+    const thread = summary.closest('details')!
+    fireEvent.click(summary)
+    scroll.mockClear()
+    const witness = screen.getByRole('button', { name: /dew/ })
+    fireEvent.click(witness)
+    const seat = screen.getByRole('region', { name: /dew/ })
+    await waitFor(() => expect(scroll).toHaveBeenCalled())
+    scroll.mockClear()
+    const op = 'WorldConstitutionDebateQuery'
+    await notify({ event_type: 'vote.changed', comment_id: commentId },
+      { event_type: 'post.changed', change: 'deleted', post_id: 'other' })
+    expect(board.variablesOf(op)).toHaveLength(1)
+    expect(thread.open).toBe(true)
+    expect(seat.isConnected).toBe(true)
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    board.instead.set(op, async answer => {
+      await held
+      return answer()
+    })
+    board.posts[0]!.comments.push(fakeComment('later', { author: 'sun' }))
+    await notify({ event_type: 'board.changed' })
+    await waitFor(() => expect(board.variablesOf(op)).toHaveLength(2))
+    expect(thread.isConnected && thread.open).toBe(true)
+    expect(seat.isConnected).toBe(true)
+    await act(async () => { release() })
+    await within(thread).findByRole('link', { name: /sun/ })
+    expect(state.seats).toEqual(['dew'])
+    expect(witness.getAttribute('aria-expanded')).toBe('true')
+    expect(scroll).not.toHaveBeenCalled()
+    board.instead.set(op, () => Response.json({ errors: [{ message: 'no longer authorized' }] }))
+    await notify({ event_type: 'comment.created', post_id: postId })
+    await screen.findByRole('button', { name: '다시 읽기' })
+    expect(thread.isConnected).toBe(false)
+    expect(seat.isConnected).toBe(false)
+    expect(screen.queryByRole('link', { name: /dew/ })).toBeNull()
+    board.instead.delete(op)
+    fireEvent.click(screen.getByRole('button', { name: '다시 읽기' }))
+    await screen.findByRole('link', { name: /dew/ })
+    await waitFor(() => expect(state.seats).toEqual(['dew', 'dew']))
+    expect(scroll).not.toHaveBeenCalled()
+    board.posts.length = 0
+    await notify({ event_type: 'post.changed', change: 'deleted', post_id: postId })
+    await screen.findByRole('button', { name: '다시 읽기' })
+    expect(screen.queryByRole('region', { name: /dew/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /dew/ })).toBeNull()
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
 })
 
 it('rejects late Board evidence after a page turn and drops the old book when the next session cannot read it', async () => {
@@ -296,7 +381,26 @@ it('counts days separately from actions and keeps the boundary at local midnight
   expect(summary.recent.map(row => row.sequence)).toEqual([7, 6, 4])
   expect(summary.buckets[0]).toBe(1)
   expect(summary.buckets.at(-3)).toBe(2)
-  expect(Array.from(summary.months.values(), rows => rows.map(row => row.sequence))).toEqual([[7, 6], [4, 5]])
+  expect(summary.ahead).toBe(1)
+  expect(Array.from(summary.months.values(), rows => rows.map(row => row.sequence))).toEqual([[8, 7, 6], [4, 5]])
+})
+
+it('lets a reader with a slow clock open an entry from its month outside the current count', async () => {
+  const { state } = fixture()
+  const at = Date.now() / 1000 + 86400
+  state.book = () => Response.json({ data: { worldConstitution: { ...ledger, current: [5],
+    records: [{ ...first, at }, { ...repeal, at }, { ...reintroduced, at }],
+  } } })
+  read()
+  await screen.findByText(reintroduced.article.text)
+  expect(screen.getByRole('status')).toBeTruthy()
+  fireEvent.click(screen.getByText('변경 연표'))
+  const period = screen.getByRole<HTMLSelectElement>('combobox', { name: '변경 기간' })
+  const events = within(screen.getByRole('region', { name: '변경 연표' }))
+  expect(events.queryByRole('button')).toBeNull()
+  fireEvent.change(period, { target: { value: period.options[1]?.value } })
+  fireEvent.click(events.getByRole('button', { name: /철회/ }))
+  expect(currentRoute.value.query.record).toBe('1')
 })
 
 it('navigates from a withdrawal to its old text, never to a later adoption under the same ID', async () => {

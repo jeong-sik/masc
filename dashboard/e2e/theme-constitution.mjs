@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 
 const day = 86400
 const at = Math.floor(Date.now() / 1000) - 5 * day
@@ -41,6 +42,7 @@ export function constitutionFixture({ op, vars }) {
             createdAt: at + 60, content: `새 문안을 ${second.article.articleId}로 기록했습니다.` } }],
             pageInfo: { hasPreviousPage: false } } } } }
     case 'WorldConstitutionSeatQuery':
+      if (vars.name === 'rain') return { keepers: { members: [] } }
       assert.equal(vars.name, 'dawn')
       return { keepers: { members: [{ name: 'dawn', id: btoa('Keeper:dawn'),
         observation: { __typename: 'KeeperRosterReady', candleBalanceMilli: '87025', group: '항만 기록실' } }] } }
@@ -77,7 +79,39 @@ async function pauseTurn(reader, side) {
   }, side)
 }
 
-export async function checkConstitution({ page, origin, size, capture, choose }) {
+// The authenticated observer can replace any Board event with this opaque
+// notice. Read the new body while keeping the actual open disclosure and
+// the selected witness, even after scrolling away from the benches.
+async function checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard }) {
+  const thread = reader.locator('.cb-full-thread')
+  await thread.locator('summary').click()
+  const witness = seats.getByRole('button', { name: /rain/ })
+  await witness.click()
+  const member = seats.getByRole('region', { name: /rain/ })
+  await member.waitFor()
+  await member.getByRole('status').waitFor({ state: 'detached' })
+  const opened = await thread.elementHandle()
+  const seated = await member.elementHandle()
+  const viewport = page.locator('.cb-root')
+  await viewport.evaluate(el => { el.scrollTop = 0 })
+  const update = '교대할 때 마지막 점검 시각도 알려 주세요.'
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const req = route.request()
+    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
+    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const data = constitutionFixture(request)
+    data.node.post.body = update
+    return route.fulfill({ json: { data } })
+  })
+  notifyBoard({ type: 'board_changed', event_type: 'board.changed' })
+  await thread.getByText(update).waitFor()
+  assert(await opened.evaluate(el => el.isConnected && el.open))
+  assert(await seated.evaluate(el => el.isConnected))
+  assert.equal(await witness.getAttribute('aria-expanded'), 'true')
+  assert.equal(await viewport.evaluate(el => el.scrollTop), 0, 'A new post body must not scroll to a witness')
+}
+
+export async function checkConstitution({ page, origin, size, capture, choose, notifyBoard }) {
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeConstitution)
   const reader = page.getByRole('region', { name: '헌법 열람' })
   const binding = page.getByRole('button', { name: /^헌법 장정/ })
@@ -171,6 +205,14 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   assert(!(await found.innerText()).includes(commentId))
   await search.press('Escape')
   assert(!await search.isVisible())
+  await hit('목차')
+  await search.fill('moon')
+  await reader.getByRole('region', { name: '헌법 목차' }).getByRole('button', { name: /moon/ }).click()
+  await paper.filter({ hasText: last.article.text }).waitFor()
+  const contents = reader.getByRole('button', { name: '목차', exact: true })
+  assert(await contents.evaluate(el => document.activeElement === el))
+  await page.keyboard.press('ArrowLeft')
+  await cited.waitFor()
   await hit('표지 보기')
   await readIllustration(reader.locator('.cb-cover'))
   await capture(page, size + '-constitution-cover')
@@ -221,6 +263,7 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   await paper.filter({ hasText: first.article.text }).waitFor()
   await reader.getByRole('link', { name: /후속 문안/ }).click()
   await cited.waitFor()
+  await checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard })
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
   await reader.getByRole('article').waitFor()
   assert(await cited.isVisible())

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type Ref, type RefObject } from 'react'
 import { formatMilliCandleObserved } from '../../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatDateTimeKo } from '../../../lib/format-time'
@@ -61,11 +61,20 @@ function Contributions({ name, debate }: { name: string; debate: Discussion }) {
   </div>`
 }
 
-function Member({ person, book, page, debate }: { person: Seat; book: Book; page: Edition; debate: Discussion | null }) {
+function Member({ person, book, page, debate, reveal }: {
+  person: Seat; book: Book; page: Edition; debate: Discussion | null; reveal: RefObject<HTMLButtonElement | null>
+}) {
   const { name } = person
   const region = useRef<HTMLDivElement>(null)
   const [result, retry] = useSnapshot(useCallback((signal: AbortSignal) => readSeat(name, signal), [name]))
-  useLayoutEffect(() => { region.current?.scrollIntoView?.({ block: 'nearest' }) }, [name, result.kind])
+  // Reveal the balance once for the click that asked for it. A witness
+  // returning to an updated thread must never pull the reader down again.
+  useLayoutEffect(() => {
+    if (result.kind === 'loading' || !reveal.current) return
+    const trigger = reveal.current
+    reveal.current = null
+    if (trigger.isConnected) region.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [name, result.kind, reveal])
   const member = result.kind === 'value' ? result.data : null
   const balance = formatMilliCandleObserved(member?.candleBalanceMilli)
   const works = [...book.current, ...book.archive].filter(row =>
@@ -99,6 +108,7 @@ export function Assembly({ book, page, debate, chamber }: {
   book: Book; page: Edition; debate: Discussion | null; chamber: Ref<HTMLElement>
 }) {
   const [opened, choose] = useState<string | null>(null)
+  const reveal = useRef<HTMLButtonElement>(null)
   const members = seats(book, page, debate)
   const active = members.find(person => person.name === opened)
   return html`<section className="cb-assembly" ref=${chamber} tabIndex="-1" aria-label="조항에 참여한 사람들">
@@ -106,7 +116,11 @@ export function Assembly({ book, page, debate, chamber }: {
     <p>${book.current.includes(page) ? '다음 턴에 모든 Keeper가 읽습니다.' : '지금은 적용되지 않는 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
     <div className="cb-benches">
       ${members.map(member => html`<button className="cb-seat" type="button" key=${member.name}
-          aria-expanded=${active === member} onClick=${() => choose(active === member ? null : member.name)}>
+          aria-expanded=${active === member} onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+            const selected = active === member ? null : member.name
+            reveal.current = selected ? event.currentTarget : null
+            choose(selected)
+          }}>
         <span className="cb-portrait" aria-hidden="true">
           <${KeeperBadge} variant="sigil" id=${member.name} portrait=${member.keeper} />
         </span>
@@ -114,7 +128,8 @@ export function Assembly({ book, page, debate, chamber }: {
         <small>${[...member.roles].join(' · ')}</small>
       </button>`)}
     </div>
-    ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page} debate=${debate} />`}
+    ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page}
+      debate=${debate} reveal=${reveal} />`}
     <small>수신자는 글이나 댓글에서 지목된 사람입니다. 찬반은 추정하지 않습니다.</small>
   </section>`
 }

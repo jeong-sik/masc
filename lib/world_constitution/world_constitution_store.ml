@@ -104,6 +104,7 @@ type line_end =
 
 type rejected_line = {
   line_number : int;
+  decoded_before : int;
   line_end : line_end;
   detail : string;
 }
@@ -190,16 +191,16 @@ let unfinished_line_detail =
 
 let parse_with ~keep_history ~resolve_subject contents =
   let end_offset = String.length (complete_lines contents) in
-  let rec scan line_number held entries rejected isolated = function
+  let rec scan line_number decoded_before held entries rejected isolated = function
     | [] -> { end_offset; articles = held; entries = List.rev entries;
               rejected = List.rev rejected; isolated = List.rev isolated }
     | line :: rest ->
       if String.equal (String.trim line) "" then
-        scan (line_number + 1) held entries rejected isolated rest
+        scan (line_number + 1) decoded_before held entries rejected isolated rest
       else (
         let reject line_end detail =
-          scan (line_number + 1) held entries
-            ({ line_number; line_end; detail } :: rejected) isolated rest
+          scan (line_number + 1) decoded_before held entries
+            ({ line_number; decoded_before; line_end; detail } :: rejected) isolated rest
         in
         (* [split_on_char] leaves the text after the last newline as the
            final element, so only that element can be unterminated. It is
@@ -218,16 +219,17 @@ let parse_with ~keep_history ~resolve_subject contents =
                 (World_constitution_wire.decode_error_to_string error)
             | Ok entry ->
               let entries = if keep_history then entry :: entries else entries in
+              let decoded_before = decoded_before + 1 in
               match List.find_opt (fun subject -> not (resolve_subject subject))
                       (subjects_of_entry entry) with
               | None ->
-                scan (line_number + 1) (apply held entry) entries rejected isolated rest
+                scan (line_number + 1) decoded_before (apply held entry) entries rejected isolated rest
               | Some subject ->
                 let article_ids = article_ids_of_entry entry in
-                scan (line_number + 1) (without_ids held article_ids) entries rejected
+                scan (line_number + 1) decoded_before (without_ids held article_ids) entries rejected
                   ({ line_number; subject; article_ids } :: isolated) rest)))
   in
-  scan 1 [] [] [] [] (String.split_on_char '\n' contents)
+  scan 1 0 [] [] [] [] (String.split_on_char '\n' contents)
 
 let parse ~resolve_subject contents =
   parse_with ~keep_history:true ~resolve_subject contents

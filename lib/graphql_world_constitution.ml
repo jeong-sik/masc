@@ -2,6 +2,7 @@ module Schema = Gql_field_error.Schema
 module Norm = World_constitution_types
 module Store = World_constitution_store
 module Index = Map.Make (String)
+module Gaps = Set.Make (Int)
 
 type movement = Addition | Replacement | Removal
 
@@ -53,8 +54,15 @@ let board_node reference =
    not appear to replace an earlier text across a gap in the record. *)
 let project ~resolve_subject ~reads_keeper (ledger : Store.ledger) =
   let id = Norm.Article_id.to_string in
+  (* A rejected line has no trustworthy target. It breaks attribution
+     across that point, but cannot revoke any text held by the store. *)
+  let gaps =
+    List.fold_left (fun acc (line : Store.rejected_line) ->
+      Gaps.add line.decoded_before acc) Gaps.empty ledger.rejected
+  in
   let step (index, records, restricted, seq) entry =
     let sequence = seq + 1 in
+    let last_gap = Gaps.find_last_opt (fun n -> n < sequence) gaps |> Option.value ~default:0 in
     let movement, by, at, reason, article, affected =
       match entry with
       | Norm.Added a -> Addition, a.author, a.at, None, Some a, [ a.id ]
@@ -71,7 +79,9 @@ let project ~resolve_subject ~reads_keeper (ledger : Store.ledger) =
            let key = id key in
            match Index.find_opt key index with
            | None -> index, previous
-           | Some record -> Index.remove key index, record :: previous)
+           | Some record ->
+             let previous = if record > last_gap then record :: previous else previous in
+             Index.remove key index, previous)
         (index, []) affected
     in
     if not (subjects_match resolve_subject) then index, records, restricted, sequence

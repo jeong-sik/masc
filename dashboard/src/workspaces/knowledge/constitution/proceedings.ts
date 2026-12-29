@@ -99,14 +99,14 @@ function SameSource({ book, page, id }: ArticleProps & { id: string }) {
 type ProceedingsProps = ArticleProps & { chamber: Ref<HTMLElement> }
 type CitationProps = ProceedingsProps & { index: number; select: (index: number) => void }
 
-function Citation({ book, page, chamber, index, select, debate, notice }: CitationProps & {
-  debate: Discussion | null; notice?: ReactNode
+function Citation({ book, page, chamber, index, select, debate, notice, refreshing }: CitationProps & {
+  debate: Discussion | null; notice?: ReactNode; refreshing?: boolean
 }) {
   const evidence = page.article.evidence
   const citation = evidence[index]
   const id = citation?.boardNodeId
   return html`
-    <section className="cb-paper cb-right" aria-label="제정과 개정 경위">
+    <section className="cb-paper cb-right" aria-label="제정과 개정 경위" aria-busy=${refreshing || undefined}>
       <h2>어떻게 조항이 됐을까</h2>
       <${Changes} book=${book} page=${page} />
       <div className="cb-line">
@@ -129,16 +129,19 @@ function Citation({ book, page, chamber, index, select, debate, notice }: Citati
 // Mount the read and its subscriptions only for an actual Board coordinate.
 function LinkedCitation({ id, ...props }: CitationProps & { id: string }) {
   const fetch = useCallback((signal: AbortSignal) => readDebate(id, signal), [id])
-  const [result, reload] = useSnapshot(fetch)
+  const [result, reload, revalidate] = useSnapshot(fetch)
   const debate = result.kind === 'value' ? result.data : null
-  useBoardNotices(changed => {
-    if (!changed || !debate || changed.has(debate.post.postId)) reload()
-  })
+  useBoardNotices((changed, deleted) => {
+    if (debate && changed && !changed.has(debate.post.postId)) return
+    if (!debate || !deleted || deleted.has(debate.post.postId)) reload()
+    else revalidate()
+  }, 'content')
   useEffect(() => subscribeObserverResync(reload), [reload])
   const notice = result.kind === 'loading' ? html`<p role="status">토론을 읽는 중…</p>`
     : html`<p role="status">${result.kind === 'failed' ? '토론 조회에 실패했습니다.' : '원문이 없거나 읽을 권한이 없습니다.'}
         <button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button></p>`
-  return html`<${Citation} ...${props} debate=${debate} notice=${notice} />`
+  return html`<${Citation} ...${props} debate=${debate} notice=${notice}
+    refreshing=${result.kind === 'value' && result.stale} />`
 }
 
 export function Proceedings(props: ProceedingsProps) {

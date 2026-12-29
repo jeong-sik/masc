@@ -21,6 +21,7 @@
 .cb-isolated { font-size: var(--fs-13); color: var(--fg-2); }
 .cb-root .cb-isolated summary { width: fit-content; color: var(--fg-2); }
 .cb-chronicle { margin-block: .16rem .5rem; }
+.cb-clock { font-size: var(--fs-13); color: var(--warn-fg); }
 .cb-root .cb-chronicle > button {
   display: flex;
   flex-wrap: wrap;

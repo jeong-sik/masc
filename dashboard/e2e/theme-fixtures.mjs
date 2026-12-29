@@ -306,6 +306,11 @@ export async function themeFixtures() {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
+  function notify(payload) {
+    if (!observers.size) throw new Error('No dashboard observer connected')
+    const event = JSON.stringify(payload)
+    for (const stream of observers) stream.write(`data: ${event}\n\n`)
+  }
   return {
     missing,
     hold(path) {
@@ -317,9 +322,10 @@ export async function themeFixtures() {
       }
     },
     notifyDataset(change) {
-      if (!observers.size) throw new Error('No dashboard observer connected')
-      const event = JSON.stringify({ type: 'workspace_dataset_changed', ...change })
-      for (const stream of observers) stream.write(`data: ${event}\n\n`)
+      notify({ type: 'workspace_dataset_changed', ...change })
+    },
+    notifyBoard(params) {
+      notify({ jsonrpc: '2.0', method: 'notifications/board', params })
     },
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {

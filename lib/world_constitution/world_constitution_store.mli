@@ -61,6 +61,9 @@ type line_end =
 
 type rejected_line = {
   line_number : int;  (** 1-based, counting every line including blanks. *)
+  decoded_before : int;
+      (** Number of decoded moves before the gap, including isolated moves.
+          History links use that order. Blank and rejected lines are not moves. *)
   line_end : line_end;
   detail : string;
 }

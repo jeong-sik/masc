@@ -53,20 +53,26 @@ let test_world_constitution () =
                          by = "alice"; at = 11.; reason = Some "both cover the same decision" });
     put (Norm.Removed { id = merged.id; by = "bob"; at = 12.; reason = Some "rescinded" });
     put (Norm.Added first);
-    Out_channel.output_string out "\nnot-json\n";
+    Out_channel.output_string out "\n";
     put (Norm.Removed { id = first.id; by = "unknown"; at = 13.; reason = Some "untrusted" });
     put (Norm.Added second);
+    put (Norm.Added held);
+    Out_channel.output_string out "\nnot-json\n";
+    put (Norm.Added first);
+    Out_channel.output_string out "\n";
     put (Norm.Added held));
   let book = read all in
   let rows = book |> member "records" |> to_list in
   let row seq = List.find (fun r -> member "sequence" r |> to_int = seq) rows in
   let check_numbers = Alcotest.(check (list int)) in
-  check_numbers "same order as the prompt after readoption" [ 7; 8 ] (numbers "current" book);
-  check_numbers "bad line" [ 7 ] (numbers "unreadableLines" book);
-  check_numbers "unknown actor" [ 8 ] (numbers "isolatedLines" book);
+  check_numbers "the gap does not revoke a held norm" [ 7; 10 ] (numbers "current" book);
+  check_numbers "bad line" [ 11 ] (numbers "unreadableLines" book);
+  check_numbers "unknown actor" [ 7 ] (numbers "isolatedLines" book);
   check_numbers "the amendment names both previous editions" [ 1; 2 ] (numbers "previous" (row 3));
   check_numbers "removal points back to the amended text" [ 3 ] (numbers "previous" (row 4));
   check_numbers "no link across isolation" [] (numbers "previous" (row 8));
+  check_numbers "no link across an undecodable move" [] (numbers "previous" (row 9));
+  check_numbers "links resume after the gap and skip blanks" [ 9 ] (numbers "previous" (row 10));
   Alcotest.(check string) "reason belongs to the remover" "rescinded"
     (row 4 |> member "reason" |> to_string);
   let citations seq = row seq |> member "article" |> member "evidence" |> to_list
@@ -77,8 +83,8 @@ let test_world_constitution () =
     [ Some Graphql_node_ref.(encode (Board (Comment comment))); None ] (citations 3);
   let limited = read (String.equal "alice") in
   Alcotest.(check bool) "partial history is labelled" true (member "restricted" limited |> to_bool);
-  check_numbers "a hidden actor cannot make an old edition current" [ 8 ] (numbers "current" limited);
-  check_numbers "no hidden author, remover or unresolved subject" [ 1; 5; 8 ]
+  check_numbers "a hidden actor cannot make an old edition current" [ 10 ] (numbers "current" limited);
+  check_numbers "no hidden author, remover or unresolved subject" [ 1; 5; 8; 9; 10 ]
     (limited |> member "records" |> to_list |> List.map (fun r -> member "sequence" r |> to_int))
 
 let test_world_constitution_unavailable () =

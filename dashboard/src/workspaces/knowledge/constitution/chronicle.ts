@@ -15,11 +15,14 @@ export function chronicle(records: readonly Change[], asOf: number) {
   const buckets = Array<number>(windowDays).fill(0)
   const recent: Change[] = []
   const months = new Map<string, Change[]>()
-  const ordered = records.filter(row => row.at <= asOf && Number.isFinite(unixSecondsToDate(row.at).getTime()))
+  const ordered = records.filter(row => Number.isFinite(unixSecondsToDate(row.at).getTime()))
     .sort((a, b) => b.at - a.at || b.sequence - a.sequence)
+  let ahead = 0
   for (const row of ordered) {
     const day = daysAhead(row.at, asOf) + windowDays - 1
-    if (day >= 0 && day < windowDays) {
+    // A slow device clock must not hide a real entry from its month.
+    if (row.at > asOf) ahead++
+    else if (day >= 0 && day < windowDays) {
       buckets[day] = (buckets[day] ?? 0) + 1
       recent.push(row)
     }
@@ -28,7 +31,7 @@ export function chronicle(records: readonly Change[], asOf: number) {
     if (entries) entries.push(row)
     else months.set(key, [row])
   }
-  return { newest: ordered[0], recent, months, buckets, days: buckets.filter(n => n > 0).length }
+  return { newest: ordered[0], recent, months, buckets, ahead, days: buckets.filter(n => n > 0).length }
 }
 
 function movement(row: Change) {
@@ -39,7 +42,7 @@ function movement(row: Change) {
 
 export function Chronicle({ book, open }: { book: Book; open: (page: Edition) => void }) {
   const { records, restricted, unreadableLines, isolatedLines } = book.ledger
-  const { newest, recent, buckets, days, months } = useMemo(() => chronicle(records, book.readAt), [records, book.readAt])
+  const { newest, recent, buckets, days, months, ahead } = useMemo(() => chronicle(records, book.readAt), [records, book.readAt])
   const [period, select] = useState('')
   const range = months.get(period) ?? recent
   const [expanded, toggle] = useState(false)
@@ -57,6 +60,9 @@ export function Chronicle({ book, open }: { book: Book; open: (page: Edition) =>
     control.current?.focus({ preventScroll: true })
   }
   return html`<div className="cb-chronicle">
+    ${ahead > 0 && html`<p role="status" className="cb-clock">
+      기기 시각보다 늦은 기록 ${ahead}건은 최근 30일 집계에서 제외했습니다. 월별 연표에서 확인할 수 있습니다.
+    </p>`}
     <button type="button" aria-expanded=${expanded} aria-controls=${expanded ? id : undefined}
       ref=${control} onClick=${() => toggle(!expanded)}>
       <span className="cb-track" aria-hidden="true">

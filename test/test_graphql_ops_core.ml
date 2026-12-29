@@ -513,13 +513,16 @@ let test_plan_without_task () =
 ;;
 
 (* One day of the Task ledger, one line per row. *)
-let write_ledger_day config ~day lines =
+let ledger_day_path config ~day =
   let month =
     Filename.concat (Dated_jsonl.Store.dir (Workspace.task_ledger config)) "2026-11"
   in
   Fs_compat.mkdir_p month;
-  Fs_compat.save_file
-    (Filename.concat month (Printf.sprintf "%02d.jsonl" day))
+  Filename.concat month (Printf.sprintf "%02d.jsonl" day)
+;;
+
+let write_ledger_day config ~day lines =
+  Fs_compat.save_file (ledger_day_path config ~day)
     (String.concat "" (List.map (fun line -> line ^ "\n") lines))
 ;;
 
@@ -672,6 +675,122 @@ let test_task_history_damaged_ledger () =
   | Ok _ -> Alcotest.fail "a ledger that does not read looks like a Task nothing happened to"
 ;;
 
+let check_ledger config ~task_id ?verification_id ~unreadable expected =
+  match Task.History.read ?verification_id config ~task_id with
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok { changes; unreadable_rows } ->
+    Alcotest.(check int) "all damaged rows remain visible" unreadable unreadable_rows;
+    Alcotest.(check (list int)) "only this request's rows" expected
+      (List.map change_number changes)
+;;
+
+let append_line path line =
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 path
+    (fun channel -> output_string channel (line ^ "\n"))
+;;
+
+let test_task_history_sparse_reads () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task_id = add_history_task config in
+  let path = ledger_day_path config ~day:3 in
+  let decision verification n =
+    Printf.sprintf
+      {|{"type":"task_completion_verdict","task_id":"%s","verification_id":"%s","n":%d}|}
+      task_id verification n
+  in
+  write_ledger_day config ~day:3 [ transition ~task_id:"other" 9; "{bad" ];
+  write_ledger_day config ~day:6 [ decision "v1" 1; decision "v2" 2 ];
+  let opens = ref 0 in
+  Dated_jsonl.For_testing.with_before_file_open ~path ~before_open:(fun () -> incr opens)
+  @@ fun () ->
+  let exact verification_id = check_ledger config ~task_id ~verification_id ~unreadable:1 in
+  exact "v1" [ 1 ];
+  Alcotest.(check int) "the first read inspected the older day" 1 !opens;
+  exact "v2" [ 2 ];
+  let history = history_page ~config ~task_id 10 in
+  Alcotest.(check (list int)) "the screen sees both decisions" [ 2; 1 ]
+    (history_changes history);
+  Alcotest.(check int) "the screen sees the damage" 1
+    Yojson.Safe.Util.(history |> member "unreadableRows" |> to_int);
+  Alcotest.(check int) "neither reader reopened the unrelated file" 1 !opens;
+  check_ledger config ~task_id:"other" ~unreadable:1 [ 9 ];
+  Alcotest.(check int) "another Task still reads that file" 2 !opens;
+  append_line path
+    (Printf.sprintf
+       {|{"type":"task_transition","task":"%s","verification_id":"v2","n":3}|} task_id);
+  exact "v2" [ 2; 3 ];
+  Alcotest.(check int) "a late submission requires a fresh read" 3 !opens;
+  Alcotest.(check (list int)) "the older change is pageable" [ 2; 1; 3 ]
+    (history_changes (history_page ~config ~task_id 10))
+;;
+
+let test_task_history_replaced_files () =
+  with_workspace @@ fun ~base_path ~config ->
+  let task_id = add_history_task config in
+  let path = ledger_day_path config ~day:3 in
+  let row = transition ~task_id 4 in
+  let cut = String.length row - 1 in
+  Fs_compat.save_file path (String.sub row 0 cut);
+  check_ledger config ~task_id ~unreadable:1 [];
+  append_line path (String.sub row cut 1);
+  check_ledger config ~task_id ~unreadable:0 [ 4 ];
+  let replacement = Filename.concat base_path "replacement" in
+  let other = String.make (String.length task_id) 'x' in
+  write_ledger_day config ~day:3 [ transition ~task_id:other 5 ];
+  check_ledger config ~task_id ~unreadable:0 [];
+  Fs_compat.save_file replacement (row ^ "\n");
+  Unix.rename replacement path;
+  check_ledger config ~task_id ~unreadable:0 [ 4 ];
+  check_ledger config ~task_id:other ~unreadable:0 [];
+  Unix.rename path replacement;
+  Unix.symlink replacement path;
+  match Task.History.read config ~task_id:other with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an old absence masked a replaced ledger file"
+;;
+
+let test_task_history_changed_selection () =
+  with_workspace @@ fun ~base_path ~config ->
+  let task_id = add_history_task config in
+  write_ledger_day config ~day:6 [ transition ~task_id 2; "{bad" ];
+  let path = ledger_day_path config ~day:6 in
+  let segment = Dated_jsonl.Layout.rotated_segment_name ~day_prefix:"06" ~sequence:1 in
+  Fs_compat.save_file (Filename.concat (Filename.dirname path) segment)
+    (transition ~task_id 1 ^ "\n{torn\n");
+  let replacement = Filename.concat base_path "replacement" in
+  let replace n =
+    Out_channel.with_open_bin replacement (fun output ->
+      output_string output (verdict ~task_id n ^ "\n"));
+    Unix.rename replacement path
+  in
+  let reads = ref 0 in
+  let inspect acquired =
+    Dated_jsonl.For_testing.with_settled_read_contention ~path
+      ~contended:(fun () -> Alcotest.fail "no other writer")
+      ~acquired:(fun () -> incr reads; acquired ())
+  in
+  let recovered =
+    inspect (fun () -> if !reads = 1 then replace 3)
+      (fun () -> history_page ~config ~task_id 10)
+  in
+  Alcotest.(check (list int)) "discard the entire invalidated read" [ 3; 1 ]
+    (history_changes recovered);
+  Alcotest.(check int) "count the damage in the retained segment only once" 1
+    Yojson.Safe.Util.(recovered |> member "unreadableRows" |> to_int);
+  Alcotest.(check (list string)) "no stale ordinals in the resumed day"
+    (history_cursors (history_page ~config ~task_id 10)) (history_cursors recovered);
+  reads := 0;
+  let changed_twice =
+    inspect (fun () -> if !reads <= 2 then replace (3 + !reads))
+      (fun () -> Task.History.read config ~task_id)
+  in
+  match changed_twice with
+  | Error error when Dated_jsonl.needs_fresh_window error ->
+    Alcotest.(check int) "one retry on a changing file" 2 !reads
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok _ -> Alcotest.fail "a second invalidation must be visible"
+;;
+
 (* A Keeper and the screen read one history. *)
 let test_task_history_tool () =
   let open Yojson.Safe.Util in
@@ -732,6 +851,12 @@ let () =
       , [ Alcotest.test_case "pages by edge cursors" `Quick test_task_history_connection
         ; Alcotest.test_case "a damaged row is counted and an unread ledger is an error" `Quick
             test_task_history_damaged_ledger
+        ; Alcotest.test_case "unchanged days absent from this Task stay closed" `Quick
+            test_task_history_sparse_reads
+        ; Alcotest.test_case "completed tails, replacements and unsafe files" `Quick
+            test_task_history_replaced_files
+        ; Alcotest.test_case "discard partial rows and cursors if the file changes" `Quick
+            test_task_history_changed_selection
         ; Alcotest.test_case "the tool answers with the same changes" `Quick
             test_task_history_tool
         ] )

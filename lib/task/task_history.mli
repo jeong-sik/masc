@@ -14,9 +14,12 @@ type positioned_change = { position : position; row : Yojson.Safe.t }
 val read :
   ?verification_id:string -> Workspace_core.config -> task_id:string ->
   (t, Dated_jsonl.read_error) result
-(** Reads every day of the ledger that retention has left. Nothing is kept
-    between reads, so a caller on an Eio fiber runs it on a worker. When given
-    a verification ID, keeps only ledger rows for that submission and verdict. *)
+(** Reads the retained ledger. A caller on an Eio fiber runs it on a worker.
+    When given a verification ID, keeps only rows for that submission and
+    verdict. A per-file index of Task name hashes skips unchanged files
+    that cannot contain the Task. Their damaged rows still count. Rows returned
+    to the caller are always read from storage. Both readers enumerate again
+    once if their file selection becomes invalid during a scan. *)
 
 val read_with_positions :
   Workspace_core.config -> task_id:string ->

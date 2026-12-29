@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { Guide, type Citation } from './guide'
@@ -24,6 +24,21 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
+})
+
+it('never starts an old scene request with a replacement administrator session', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  authSession.value = makeSignedInSession()
+  const provider = vi.fn<typeof fetch>(async () => Response.json({ text: '관측', sources: [1], runtime_id: 'one' }))
+  vi.stubGlobal('fetch', provider)
+  const view = render(page(1))
+  fireEvent.click(view.getByRole('button', { name: '실시간 해설 켜기' }))
+  act(() => {
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ accountId: 'next-admin' })
+  })
+  await act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
+  expect(provider).not.toHaveBeenCalled()
 })
 
 it('moves the map back to the first citation of a new edition even when it is the same person', async () => {

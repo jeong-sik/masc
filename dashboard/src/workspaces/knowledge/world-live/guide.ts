@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
@@ -66,6 +67,7 @@ interface Props extends Pointer {
 }
 
 export function Guide({ scene, pick, theme, speaker, connected, lost, point }: Props) {
+  const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>('observe')
   const [words, setWords] = useState('')
   const [automatic, setAutomatic] = useState(false)
@@ -88,7 +90,9 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
   }, [])
 
   function ask(question: string | null) {
-    if (!ready || loading) return
+    // A delayed dispatch belongs to the reader who collected these records.
+    // A new administrator's callable session cannot take that reader's place.
+    if (!ready || loading || !isEpochCurrent(reader) || !canManageWorkspaceContent(authSession.peek())) return
     const started = Date.now()
     // A cancellation or bad citation spent a request, but did not describe
     // this scene. An explicit restart may ask for it again after the interval.
@@ -116,7 +120,9 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
   const follow = useEffectEvent(() => {
     if (canFollow && automatic && !document.hidden && last.current?.reported !== key) ask(null)
   })
-  useEffect(() => {
+  // Suspense can hide this view before unmounting it. Retire its timer as
+  // soon as the drawing leaves the screen.
+  useLayoutEffect(() => {
     if (!automatic || !canFollow || loading || last.current?.reported === key) return
     const delay = last.current ? Math.max(0, last.current.at + MINUTE - Date.now()) : 0
     const timer = window.setTimeout(follow, delay)

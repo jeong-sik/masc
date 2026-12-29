@@ -25,6 +25,13 @@ export function namesFor(id: PictureId) {
   return id === 'city' || id === 'dusk' ? HARBOR : NAMES[id] ?? TOWN
 }
 
+/** The guide gets the same legend as the pins, so a visitor can ask about
+ * the wharf or the newsroom without knowing their data source names. */
+export function legendFor(id: PictureId) {
+  const names = namesFor(id)
+  return PLACES_IN_ORDER.map(place => `${place}=${names[place]}`).join(', ')
+}
+
 export function report(district: District, place: Place) {
   switch (district.state) {
     case 'unavailable': return '확인 불가'

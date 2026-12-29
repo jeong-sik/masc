@@ -162,6 +162,7 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
     evidence: [{ kind: 'turn' }, { kind: 'task' }, { kind: 'goal' }],
   }])
   expect(JSON.stringify(host.requests)).not.toMatch(/private-|hidden-description|관련 없는 배/)
+  expect(host.requests[0]?.theme).toContain('board=저잣거리')
   click('근거 2 지도에서 보기')
   const goal = view.getByRole('button', { name: /· Goal · 1건/ })
   expect(goal.getAttribute('aria-description')).toContain('운항 재개')

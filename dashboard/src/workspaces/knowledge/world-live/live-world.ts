@@ -8,7 +8,7 @@ import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
 import { Guide, type Citation } from './guide'
 import { Inspector } from './inspector'
-import { VOICES, WorldMap } from './map'
+import { legendFor, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
 import { useScene, type LiveWorldProps } from './use-scene'
 import './live-world.css'
@@ -53,7 +53,7 @@ export function LiveWorld(props: LiveWorldProps) {
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick}
-          theme=${title} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
+          theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>
             <p>장소와 Keeper를 누르면 기록과 원문을 볼 수 있습니다. 모델 해설은 쓰기 권한이 있는 관리자에게 열립니다.</p>
           </aside>`}

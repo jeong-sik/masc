@@ -27,5 +27,6 @@ val read :
 (** Scan the selected day files once for the agent, keeping its newest
     [limit] events in time order, then append order. Verdicts belong to the
     producer. A failed scan exposes no prefix. The observation states the
-    scope of the read, damage, and any matching backlog states without
-    a corresponding row in the interval. The backlog supplies no events. *)
+    scope of the read, damaged rows and unsupported transitions separately.
+    Matching backlog states without a corresponding row in the interval
+    are listed separately, active first. The backlog supplies no events. *)

@@ -234,14 +234,14 @@ let test_task_receipts () =
     task_ok (W.commit_verdict_r config ~task_id ~verification_id ~verdict
       ~authority:(Masc_domain.Human_operator { operator_id = "reviewer" }) ()) |> ignore
   in
-  let first = submit "first draft" in
+  let first = submit "note:first draft" in
   let pending = started @ ["task_submitted_for_verification"] in
   check string "verified submission" first (ev_detail_str (List.nth (verify pending) 2) "verification_id");
   decide first (Verdict_rejected { reason = "missing result"; flaws = None });
   let rejected = pending @ ["task_rejected"] in
   check string "rejected the same submission" first
     (ev_detail_str (List.nth (verify rejected) 3) "verification_id");
-  let next = submit "including the result" in
+  let next = submit "note:including the result" in
   check bool "new submission" false (String.equal first next);
   let submitted = rejected @ ["task_submitted_for_verification"] in
   let revision = List.nth (verify submitted) 4 in
@@ -266,6 +266,65 @@ let test_task_receipts () =
   check bool "no invented title" true Yojson.Safe.Util.(List.hd after |> member "detail" |> member "title" = `Null)
 ;;
 
+let test_system_verdict_and_release () =
+  let module W = Lib.Workspace in
+  with_submission_store @@ fun () ->
+  with_task @@ fun config ~agent_name ~task_id ->
+  ignore (task_ok (W.claim_task_r config ~agent_name ~task_id ~auto_start:true ()));
+  ignore (task_ok (W.transition_task_r config ~agent_name ~task_id
+    ~action:Submit_for_verification ~notes:"note:submission for review" ()));
+  let verification_id =
+    match (List.hd (W.get_tasks_raw config)).task_status with
+    | AwaitingVerification { verification_id; _ } -> verification_id
+    | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> fail "expected request"
+  in
+  let judge = "system-reviewer" in
+  let authority = Masc_domain.System_llm_agent { agent_run_id = judge } in
+  let verdict = Masc_domain.Verdict_rejected { reason = "missing proof"; flaws = None } in
+  ignore (task_ok (W.commit_verdict_r config ~task_id ~verification_id ~authority ~verdict ()));
+  let item =
+    match Workspace_task_rejection_outbox.pending config with
+    | Ok [item] -> item
+    | Ok ([] | _ :: _ :: _) -> fail "expected a pending rejection"
+    | Error detail -> fail detail
+  in
+  (match task_ok (W.release_unroutable_rejected_task_r config ~item
+            ~still_unroutable:(fun () -> Ok true) ()) with
+   | Released _ -> ()
+   | Producer_became_routable | Producer_route_unread _ | Rejection_superseded ->
+       fail "the rejected work is still assigned");
+  let rows = task_rows (build config ~agent_name) in
+  check (list string) "release after rejection"
+    ["task_claimed"; "task_started"; "task_submitted_for_verification"; "task_rejected"; "task_released"]
+    (List.map ev_type rows);
+  check string "judge" judge (ev_detail_str (List.nth rows 3) "actor");
+  check string "system released the work" "system" (ev_detail_str (List.nth rows 4) "actor_kind");
+  check int "neither change counts as the judge's work" 0
+    (List.length (task_rows (build config ~agent_name:judge)))
+;;
+
+let test_task_midnight () =
+  with_task @@ fun config ~agent_name:_ ~task_id:_ ->
+  let module Loop = Workspace_task_loop_event in
+  let midnight = Option.get (Masc_domain.parse_iso8601_opt "2026-12-01T00:00:00Z") in
+  let write offset task_id =
+    let at = midnight +. offset in
+    Workspace_utils_ops.log_event_at config ~at
+      (`Assoc [ Loop.Key.recorded_at, `String (Masc_domain.iso8601_of_unix_seconds at)
+              ; Loop.Key.event_type, `String Loop.claim_type
+              ; Loop.Key.transition_task, `String task_id
+              ; "agent", `String "worker"; "actor_kind", `String "agent" ])
+  in
+  List.iter (fun (offset, id) -> write offset id)
+    [ -2., "early"; -1., "before"; 0., "after"; 1., "late" ];
+  let read = Lib.Agent_timeline_task.read config ~matches:(String.equal "worker")
+    ~since:(midnight -. 1.) ~until:midnight ~limit:2 in
+  check (list string) "inclusive range across monthly logs"
+    ["before"; "after"]
+    (List.map (fun (event : Lib.Agent_timeline_task.event) ->
+       Yojson.Safe.Util.(event.detail |> member "task_id" |> to_string)) read.events)
+;;
+
 let test_task_history_coverage () =
   let module W = Lib.Workspace in
   let open Yojson.Safe.Util in
@@ -284,6 +343,17 @@ let test_task_history_coverage () =
   check int "no rows created from the snapshot" 0 (List.length (task_rows absent));
   check string "separate snapshot" "in_progress"
     (absent |> task_field "snapshot_only" |> to_list |> List.hd |> member "status" |> to_string);
+  let backlog = W.read_backlog config in
+  let old =
+    { (List.hd backlog.tasks) with id = "task-000";
+      task_status = Done { assignee = agent_name; completed_at = "2026-01-01T00:00:00Z"; notes = None } }
+  in
+  W.write_backlog config { backlog with tasks = old :: backlog.tasks };
+  let limited = build ~limit:1 config ~agent_name in
+  check int "both states are known" 2 (to_int (task_field "snapshot_only_count" limited));
+  check string "active work before older completion" task_id
+    (limited |> task_field "snapshot_only" |> to_list |> List.hd |> member "task_id" |> to_string);
+  check bool "snapshot list truncated" true (to_bool (task_field "snapshot_truncated" limited));
   Fs_compat.save_file dir "broken directory";
   let broken = own () in
   check string "read broken" "unreadable" (to_string (task_field "status" broken));
@@ -300,9 +370,16 @@ let test_task_history_coverage () =
   ignore (task_ok (W.transition_task_r config ~agent_name ~task_id ~action:Claim ()));
   ignore (task_ok (W.cancel_task_as_operator_r config ~operator_id:"ops" ~task_id ~reason:"stop" ()));
   W.log_event config (`Assoc ["type", `String "task_transition"; "agent", `String agent_name]);
+  W.log_event config (`Assoc [
+    "type", `String "task_transition"; "agent", `String agent_name;
+    "task", `String task_id; "ts", `String (Masc_domain.now_iso ());
+    "from_status", `String "in_progress"; "to_status", `String "done";
+    "action", `String "complete"
+  ]);
   let partial = own () in
   check string "damaged event" "partial" (to_string (task_field "status" partial));
   check int "one damaged" 1 (to_int (task_field "unreadable_rows" partial));
+  check int "one unsupported, no invented verdict" 1 (to_int (task_field "unsupported_rows" partial));
   check (list string) "unaffected rows survive"
     (started @ ["task_released"; "task_claimed"; "task_cancelled"])
     (List.map ev_type (task_rows partial));
@@ -740,6 +817,8 @@ let () =
         ] );
       ( "task-ledger",
         [ test_case "verdict lineage outlives snapshot" `Quick test_task_receipts
+        ; test_case "system verdict and release" `Quick test_system_verdict_and_release
+        ; test_case "UTC month boundary" `Quick test_task_midnight
         ; test_case "auto-start, release, cancellation, absent and broken history" `Quick test_task_history_coverage
         ] );
       ( "keeper-chat-source",

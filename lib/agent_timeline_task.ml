@@ -35,7 +35,7 @@ type change =
   ; verification : string option
   }
 
-type row = Other | Unreadable | Change of change
+type row = Other | Unreadable | Unsupported of float | Change of change
 
 let nonempty value = not (String.equal (String.trim value) "")
 
@@ -106,8 +106,7 @@ let of_json ~matches json =
   in
   let transition task_id at before after =
     let* actor = get "agent" in
-    let* actor_kind = get "actor_kind" in
-    let* kind, action =
+    let edge =
       match (before : Tag.t), (after : Tag.t) with
       | Todo, Claimed -> Some (Claimed, Masc_domain.Claim)
       | Claimed, In_progress -> Some (Started, Start)
@@ -118,15 +117,23 @@ let of_json ~matches json =
       | (Todo | Claimed | In_progress | Awaiting_verification | Done | Cancelled),
         (Todo | Claimed | In_progress | Awaiting_verification | Done | Cancelled) -> None
     in
-    let agent = actor_is Agent in
-    let assignee = if kind = Claimed then Some actor else get "assignee" in
-    if (not agent && not (actor_is Operator || actor_is System))
-       || (not agent && kind <> Released && kind <> Cancelled)
-       || (before <> Tag.Todo && Option.is_none assignee)
-       || get "action" <> Some (Masc_domain.task_action_to_string action)
-    then None
-    else make ~task_id ~at ~kind ~after ~actor ~actor_kind ~assignee
-           ~applies:((agent && matches actor) || Option.exists matches assignee)
+    match edge with
+    | None ->
+      if ambiguous json || not (nonempty task_id && Float.is_finite at)
+         || Option.is_none (get "action")
+      then None
+      else Some (Unsupported at)
+    | Some (kind, action) ->
+      let* actor_kind = get "actor_kind" in
+      let agent = actor_is Agent in
+      let assignee = if kind = Claimed then Some actor else get "assignee" in
+      if (not agent && not (actor_is Operator || actor_is System))
+         || (not agent && kind <> Released && kind <> Cancelled)
+         || (before <> Tag.Todo && Option.is_none assignee)
+         || get "action" <> Some (Masc_domain.task_action_to_string action)
+      then None
+      else make ~task_id ~at ~kind ~after ~actor ~actor_kind ~assignee
+             ~applies:((agent && matches actor) || Option.exists matches assignee)
   in
   let verdict task_id at decision =
     let* producer = get Event_kind.Task.producer_payload_key in
@@ -171,9 +178,10 @@ type scan =
   ; last : (float * Tag.t * string option) By_task.t
   ; matched : int
   ; damaged : int
+  ; unsupported : int
   }
 
-let empty = { newest = By_time.empty; last = By_task.empty; matched = 0; damaged = 0 }
+let empty = { newest = By_time.empty; last = By_task.empty; matched = 0; damaged = 0; unsupported = 0 }
 
 let add ~since ~until ~limit ~matches data entry =
   let row =
@@ -184,6 +192,9 @@ let add ~since ~until ~limit ~matches data entry =
   match row with
   | Other -> data
   | Unreadable -> { data with damaged = data.damaged + 1 }
+  | Unsupported at ->
+    if at < since || at > until then data
+    else { data with unsupported = data.unsupported + 1 }
   | Change change ->
     let at = change.event.at in
     if at < since || at > until then data
@@ -255,9 +266,13 @@ let snapshot_only ~matches last (task : Masc_domain.task) =
       Tag.equal status after && (Option.is_none pending || pending = verification)
   in
   if witnessed || not (matches owner) then None
-  else Some (`Assoc
+  else Some (task, status, pending)
+;;
+
+let snapshot_json ((task : Masc_domain.task), status, pending) =
+  `Assoc
     ([ "task_id", `String task.id; "status", `String (Tag.to_string status)
-     ; "verification_id", Json_encode.string_opt pending ] @ metadata task))
+     ; "verification_id", Json_encode.string_opt pending ] @ metadata task)
 ;;
 
 let read config ~matches ~since ~until ~limit =
@@ -265,7 +280,7 @@ let read config ~matches ~since ~until ~limit =
   let data, status, incomplete =
     match scan_result with
     | Error _ -> empty, "unreadable", true
-    | Ok data when data.damaged > 0 -> data, "partial", true
+    | Ok data when data.damaged > 0 || data.unsupported > 0 -> data, "partial", true
     | Ok data -> data, "observed", false
   in
   let authority, backlog = snapshot config in
@@ -282,17 +297,25 @@ let read config ~matches ~since ~until ~limit =
         { event with detail = `Assoc (("metadata_source", `String authority) :: metadata task @ fields) }
       | Some _, _ | None, _ -> event)
   in
+  let current, terminal =
+    List.partition
+      (fun ((task : Masc_domain.task), _, _) -> not (Masc_domain.task_status_is_terminal task.task_status))
+      snapshots
+  in
   let count = List.length snapshots in
+  let shown = List.take limit current in
+  let shown = shown @ List.take (limit - List.length shown) terminal in
   let snapshot_read = Option.is_some backlog in
   let observation =
     `Assoc
       [ "status", `String status
       ; "scope", `String "retained_task_ledger"
       ; "unreadable_rows", (if Result.is_error scan_result then `Null else `Int data.damaged)
+      ; "unsupported_rows", (if Result.is_error scan_result then `Null else `Int data.unsupported)
       ; "matched_events", (if Result.is_error scan_result then `Null else `Int data.matched)
       ; "backlog_authority", `String authority
       ; "snapshot_only_count", (if snapshot_read then `Int count else `Null)
-      ; "snapshot_only", `List (List.take limit snapshots)
+      ; "snapshot_only", `List (List.map snapshot_json shown)
       ; "snapshot_truncated", (if snapshot_read then `Bool (count > limit) else `Null)
       ]
   in

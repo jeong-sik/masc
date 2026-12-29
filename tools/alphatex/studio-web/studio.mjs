@@ -1229,6 +1229,10 @@ export function mountStudio(host, bridge) {
     ui.properties.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
   let propertyError
+  function clearPropertyError() {
+    if (propertyError && ui.message.textContent === propertyError) message(notices())
+    propertyError = undefined
+  }
   function commitProperties() {
     const previous = propertyInput
     const result = editFromRoll(applyValues)
@@ -1245,8 +1249,8 @@ export function mountStudio(host, bridge) {
   }
   function finishProperties(cancel) {
     if (cancel) {
-      if (ui.message.textContent === propertyError) message(notices())
-      propertyError = propertyInput = undefined
+      clearPropertyError()
+      propertyInput = undefined
       drawRoll()
       updateProposalPanel()
     } else if (!commitProperties()) return
@@ -1369,12 +1373,17 @@ export function mountStudio(host, bridge) {
     updateControl(ui.cancelProperties, { disabled: busy || !pending })
     writeLabel(ui.saved, pending ? '속성 입력 중' : dirty() ? '편집 중' : '저장됨')
   }
-  ui.properties.oninput = event => {
-    if (event.target === ui.timeUnit) return
-    if (event.target === ui.tick) noteClock.describe()
-    readProperties(event.target)
+  function inputProperties(changed) {
+    // A rejection describes the previous input. Do not erase notices
+    // that arrived since, or claim the new values have been applied.
+    clearPropertyError()
+    readProperties(changed)
+    noteClock.describe(!!propertyInput)
     showSaveState(pendingValues())
     updateProposalPanel()
+  }
+  ui.properties.oninput = event => {
+    if (event.target !== ui.timeUnit) inputProperties(event.target)
   }
   ui.timeUnit.onchange = () => {
     if (!drawnValues || !noteClock.switchUnit(drawnValues, mixed)) {
@@ -1382,12 +1391,7 @@ export function mountStudio(host, bridge) {
       propertyError = notices('단위를 바꾸려면 시작과 길이를 먼저 확인하세요.')
       return message(propertyError)
     }
-    if (ui.message.textContent === propertyError) message(notices())
-    propertyError = undefined
-    noteClock.describe()
-    readProperties()
-    showSaveState(pendingValues())
-    updateProposalPanel()
+    inputProperties()
   }
   function drawRoll() {
     if (!song || !track()) return
@@ -1420,7 +1424,10 @@ export function mountStudio(host, bridge) {
       const placeholder = mixed.includes(field) ? '여러 값' : ''
       if (ui[field].placeholder !== placeholder) ui[field].placeholder = placeholder
     }
-    if (!pendingValues()) propertyInput = propertyError = undefined
+    if (!pendingValues()) {
+      clearPropertyError()
+      propertyInput = undefined
+    }
     drawnValues = {
       pitch: String(at.pitch), tick: noteClock.format(at.tick),
       velocity: mixed.includes('velocity') ? '' : String(at.velocity),
@@ -1433,7 +1440,7 @@ export function mountStudio(host, bridge) {
       if (box.value !== value || (typed !== null && box.validity.badInput)) box.value = value
       if (box.readOnly !== readOnly) box.readOnly = readOnly
     }
-    noteClock.describe()
+    noteClock.describe(!!propertyInput)
     const locked = busy || !editable
     const disabled = locked || !n
     for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })

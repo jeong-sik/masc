@@ -26,10 +26,11 @@ export function noteTime(ui, clock) {
       field.setAttribute('aria-label', label + '(' + name + ')')
     }
   }
-  function describe() {
+  function describe(pending) {
     const at = read(ui.tick)
+    const label = pending ? '입력 중 · ' : ''
     const summary = Number.isSafeInteger(at) && at >= 0
-      ? position(clock, at) + ' · 시작 ' + at + '틱 · 4분음표 ' + clock.ppq + '틱'
+      ? label + position(clock, at) + ' · 시작 ' + at + '틱 · 4분음표 ' + clock.ppq + '틱'
       : '시작 위치를 확인하세요. 곡 처음은 0입니다.'
     writeLabel(ui.notePosition, summary)
   }

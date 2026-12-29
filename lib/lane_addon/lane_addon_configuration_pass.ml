@@ -514,6 +514,13 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   if declared_changed || notices_changed
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
   Lane_addon_superseded_removal.remove_superseded m (Lane_addon_superseded_removal.keep_owed_receipts m ~config removal);
+  (* A bounded page walk with no deliveries resumes once per maintenance
+     pass. Continuing its tail is not a new request to revisit the head. *)
+  List.iter (fun (e : Lane_addon_instance.entry) ->
+    match e.host_listing, e.host_progress with
+    | Continue_after _, (Quiet | Finishing false) when e.running && not e.stopping ->
+        Lane_addon_instance.host_event e Lane_host_progress_laws.Request
+    | From_start, _ | Continue_after _, _ -> ()) (Lane_addon_instance.entries m);
   List.iter (fun package_id -> Lane_addon_instance.publish_owner_event ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~package_id Lane_addon_instance.Configuration_observed) changed;
   Ok (Lane_addon_instance_record.notify_change m))
 
@@ -523,18 +530,8 @@ let wake_expired_exact_waits m ~now =
     |> List.iter (fun e ->
       if (not e.Lane_addon_instance.stopping)
          && List.exists
-              (fun (wait : Lane_addon_instance.exact_wait) ->
-                 match wait.Lane_addon_instance.reason with
-                 | Lane_addon_exact.Lane_unavailable (Every_slot_held { until }) ->
-                   Float.compare until now <= 0
-                 | Lane_addon_exact.Lane_unavailable
-                     ( Lane_unconfigured
-                     | Lane_off
-                     | No_admitted_slots
-                     | Lane_registry_unavailable _ )
-                 | Lane_addon_exact.Provider_refused _
-                 | Lane_addon_exact.Attempt_in_progress ->
-                   false)
+              (fun wait -> Option.exists (fun until -> Float.compare until now <= 0)
+                  (Lane_addon_instance.exact_retry_at wait))
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
       then Lane_addon_instance.wake_host e))
 

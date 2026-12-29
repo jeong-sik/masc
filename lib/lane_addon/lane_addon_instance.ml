@@ -92,6 +92,7 @@ type owned_connection =
    request, so a wake raised for an action never schedules a second capture
    of the same state. *)
 type observation_request = Idle | Run_actions | Refresh_sources | Observe_now
+type host_listing = From_start | Continue_after of { id : string; revisit : bool }
 (* A cycle-wide failure, or the first request-local failure in the last cycle. *)
 type host_issue =
   | Listing_failed of string
@@ -103,6 +104,11 @@ type host_issue =
   | No_exact_runner
   | No_web_search_runner
 type exact_wait = { request_id : string; output : string; reason : Lane_addon_exact.not_final }
+let exact_retry_at (wait : exact_wait) =
+  match wait.reason with
+  | Lane_addon_exact.Lane_unavailable (Every_slot_held {until}) -> Some until
+  | Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots | Lane_registry_unavailable _)
+  | Provider_refused _ | Attempt_in_progress -> None
 type host_wait_reason =
   | Awaiting_operator
   | Source_unavailable of string
@@ -197,6 +203,7 @@ type entry = {
   schedule_waiters : queued_action Queue.t;
   mutable current_action : current_action option;
   mutable host_progress : Host_progress.state;
+  mutable host_listing : host_listing;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : String_set.t option;
 }
@@ -403,7 +410,11 @@ let host_event e event =
   if next=e.host_progress && event=Host_progress.Request then
     e.coalesced_wakes <- e.coalesced_wakes + 1;
   set_host_progress e next
-let wake_host e = host_event e Host_progress.Request
+let wake_host e =
+  (match e.host_listing with
+   | From_start -> ()
+   | Continue_after page -> e.host_listing <- Continue_after {page with revisit=true});
+  host_event e Host_progress.Request
 let clear_wake e =
   let promise, resolver = Eio.Promise.create () in
   e.wake <- promise; e.resolver <- resolver; e.pending <- Idle

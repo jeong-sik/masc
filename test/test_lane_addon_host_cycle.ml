@@ -1299,6 +1299,28 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       check int "all 70 chained requests completed across bounded cycles" 70
         (List.length !(worker.delivered)))
 
+let test_maintenance_reaches_a_ready_tail () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let listing = List.init 65 (fun index -> exact (id (index + 1))) in
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    incr state.resolutions;
+    if !(state.resolutions) = 65 then Ok answered else Error Exact.Lane_off in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1) ~listing
+    (fun clock config worker _state root ->
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let maintain () =
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
+      maintain ();
+      await clock (fun () -> cycles config >= 2);
+      check (list string) "the first 64 waits did not hide the ready tail" [id 65]
+        (List.map (text "request_id") !(worker.delivered));
+      await clock (fun () -> cycles config >= 3);
+      maintain ();
+      await clock (fun () -> cycles config >= 4);
+      check (list string) "one delivery across the resumed walk and rescan" [id 65]
+        (List.map (text "request_id") !(worker.delivered)))
+
 let test_host_cycle_bounds_endless_pages () =
   let page_calls = ref 0 in
   let endless_page ~after _requests =
@@ -3047,6 +3069,8 @@ let () =
             test_host_cycle_bounds_passes_and_services_queued_action
         ; test_case "page bound stops an endless waiting listing without starving observe" `Quick
             test_host_cycle_bounds_endless_pages
+        ; test_case "a finite listing continues after a full window of waiting pages" `Quick
+            test_maintenance_reaches_a_ready_tail
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

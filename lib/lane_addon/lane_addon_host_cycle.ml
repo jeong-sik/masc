@@ -106,10 +106,22 @@ let exact_attempt_undeclared_output = "-"
 (* Per-cycle pass and page bounds in [run_host_cycle] so an endless chain of
    newly-emitted requests or an unbounded paged listing yields back to the
    instance actor loop for [action_queue], [observe], and [host_status]
-   updates. When forward progress (at least one delivery) occurred and more
-   work remains, [wake_host] schedules the next bounded cycle. *)
+   updates. A continued listing retains a cursor, never a running RPC. *)
 let max_host_cycle_passes = 64
 let max_host_cycle_pages = 64
+
+(* Do not accumulate an endless listing in the status. A deadline in an
+   earlier window must still wake the worker when a slot becomes free. *)
+let earliest_slot_wait waits =
+  List.fold_left (fun earliest ((_, reason) as wait) ->
+    match reason with
+    | Lane_addon_instance.Awaiting_operator | Source_unavailable _ -> earliest
+    | Exact_waiting exact ->
+        match Lane_addon_instance.exact_retry_at exact, earliest with
+        | None, _ -> earliest
+        | Some until, Some (time, _) when time <= until -> earliest
+        | Some until, _ -> Some (until, wait)) None waits
+  |> Option.map snd |> Option.to_list
 
 let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* A cycle can read an open ask before the operator answers and settle after
@@ -401,14 +413,15 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
       | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ ->
           Lane_addon_host_walk.Here (run_request ~position request) in
-  let more_work = ref false in
+  let after = match e.Lane_addon_instance.host_listing with
+    | From_start -> None | Continue_after page -> Some page.id in
+  let next_page = ref None and repeat = ref false in
   let rec pass ~pass_num =
     check_live ();
     (* One listing is what the worker answers in the package's
        host_request_listing. A Pages worker is read one page at a time, as the
        walk reaches each. Every page lists ids above the last id of the page
-       before it, so the listing starts no request twice; an empty page ends
-       it. *)
+       before it. Only an empty page ends it. *)
     let read ~after =
       check_live ();
       port.Lane_addon_instance.list_requests ~after |> Result.map_error (fun detail -> Lane_addon_instance.Listing_failed detail) in
@@ -424,11 +437,11 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
             let last = List.fold_left (fun _ request -> request) first rest in
             Lane_addon_host_walk.Page (first, rest, fun () ->
               if !pages_read >= max_host_cycle_pages then (
-                more_work := true;
+                next_page := Some (Lane_addon_host_request.request_id last);
                 Ok Lane_addon_host_walk.Done)
               else page ~after:(Some (Lane_addon_host_request.request_id last)))) in
     let* listing = match e.Lane_addon_instance.package.host_request_listing with
-      | Lane_addon_types.Pages -> page ~after:None
+      | Lane_addon_types.Pages -> page ~after
       | Lane_addon_types.One_answer ->
           let* answer = read ~after:None in
           let* requests = Lane_addon_host_request.listing_of_json answer |> refused in
@@ -441,10 +454,10 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         ~propagates:(function Host_cycle_stopped -> true | _ -> false) ~step listing with
     | Some issue -> Error issue
     | None ->
-        if !more_work then Ok ()
+        if Option.is_some !next_page then Ok ()
         else if Hashtbl.length delivered > delivered_before then
-          if pass_num >= max_host_cycle_passes then (
-            more_work := true;
+          if Option.is_some after || pass_num >= max_host_cycle_passes then (
+            repeat := true;
             Ok ())
           else pass ~pass_num:(pass_num + 1)
         else Ok () in
@@ -458,6 +471,11 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
        | Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _ | Lane_addon_instance.Exact_waiting _ ->
          Some (request_id, reason))
     | Request_delivered | Request_failed _ -> None) in_order in
+  let waiting = match after with
+    | None -> waiting
+    | Some _ ->
+        let earlier = e.Lane_addon_instance.host_status.waiting in
+        (if Option.is_some !next_page then earliest_slot_wait earlier else earlier) @ waiting in
   let exact_waiting = List.filter_map (function
     | _, Lane_addon_instance.Exact_waiting exact -> Some exact
     | _, (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) -> None) waiting in
@@ -469,12 +487,20 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1; waiting; exact_waiting;
     observed_at = Some (Time_compat.now ()); issue = current; rechecked = Hashtbl.create 4 };
   log_host_issue_change e ~previous ~current;
-  if !more_work && Result.is_ok outcome && not e.Lane_addon_instance.stopping then
-    if Hashtbl.length delivered > 0 then Lane_addon_instance.wake_host e
-    else
-      Log.Misc.warn
-        "Lane Add-on instance %s (package %s): host cycle reached %d-page limit with no delivered requests; waiting for next host event"
-        e.Lane_addon_instance.instance_id e.Lane_addon_instance.package.id max_host_cycle_pages
+  if Result.is_error outcome then e.Lane_addon_instance.host_listing <- From_start
+  else if not e.Lane_addon_instance.stopping then (
+    let revisit = match e.Lane_addon_instance.host_listing with
+      | From_start -> false | Continue_after page -> page.revisit in
+    match !next_page with
+    | Some id ->
+        let requested = match e.Lane_addon_instance.host_progress with
+          | Host_progress.Walking (again, _) | Batching again | Finishing again -> again
+          | Requested -> true | Quiet | Retired -> false in
+        e.Lane_addon_instance.host_listing <- Continue_after {id; revisit = revisit || requested};
+        if Hashtbl.length delivered > 0 then Lane_addon_instance.wake_host e
+    | None ->
+        e.Lane_addon_instance.host_listing <- From_start;
+        if !repeat || revisit then Lane_addon_instance.wake_host e)
 
 (* RFC operator-quiz §4.6. An answer is a host event (§4.4, event 3); a worker
    that is down lists the question again when it starts and receives the

@@ -141,6 +141,13 @@ type owned_connection =
 
 type observation_request = Idle | Run_actions | Refresh_sources | Observe_now
 
+type host_listing = From_start | Continue_after of { id : string; revisit : bool }
+(** A bounded walk yielded before seeing the empty page. [revisit] remembers
+    a delivery or external request to read again from the beginning. *)
+
+val exact_retry_at : exact_wait -> float option
+(** Earliest known slot release, or [None] if only a new event can help. *)
+
 type host_wait_reason =
   | Awaiting_operator
   | Source_unavailable of string
@@ -226,6 +233,7 @@ type entry = {
   schedule_waiters : queued_action Queue.t;
   mutable current_action : current_action option;
   mutable host_progress : Lane_host_progress_laws.state;
+  mutable host_listing : host_listing;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : Set.Make(String).t option;
 }

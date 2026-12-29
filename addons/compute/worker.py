@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 from pathlib import Path
 import re
 import subprocess
@@ -16,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -55,6 +54,10 @@ OPERATOR_TOOL = tool("lane_operator", "Manage the attached compute worker as an 
 
 class UncertainReply(InvalidInput):
     """The compute worker may have accepted a request without returning a receipt."""
+
+    def __init__(self, message, *, ssh=None):
+        super().__init__(message)
+        self.ssh = ssh
 
 
 TOOLS = [
@@ -151,10 +154,13 @@ class Forward:
             raise UncertainReply(uncertain) from error
         if completed.returncode:
             # Report the fixed protocol marker. SSH diagnostics can contain host paths and user data.
-            detail = (f"Compute SSH exited with status {completed.returncode}. "
-                      f"Check that the Linux launcher accepts {self.argv[-1]} on the configured key.")
-            logging.warning("%s", detail)
-            raise UncertainReply(f"{detail} {uncertain}")
+            command = self.argv[-1]
+            advice = ("Check the connection, SSH identity and pinned host key." if completed.returncode == 255
+                      else "Check that the Compute service is running and accepts the forced command.")
+            raise UncertainReply(
+                f"Compute SSH for {command} exited with status {completed.returncode}. {advice} {uncertain}",
+                ssh={"command": command, "exit_status": completed.returncode},
+            )
         if len(completed.stdout) > MAX_WIRE_BYTES:
             raise UncertainReply(uncertain)
         try:
@@ -188,6 +194,8 @@ def operator_reply(forward: Forward | None, arguments):
         payload = {"status": "confirmed", "result": result}
     except UncertainReply as error:
         payload = {"status": "outcome_unknown", "result": {"message": str(error)}}
+        if error.ssh is not None:
+            payload["result"]["ssh"] = error.ssh
     except InvalidInput as error:
         payload = {"status": "failed_before_effect", "result": {"message": str(error)}}
     if reads_only:

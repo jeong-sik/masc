@@ -429,9 +429,14 @@ class ComputeJobsTest(unittest.TestCase):
                 stub.touch()
                 client = LANE.Forward(host="localhost", user="compute", port=22, identity=stub,
                                       known_hosts=stub, worker_id="test-worker", operator=True)
-                with mock.patch.object(subprocess, "run", return_value=wrong_key), self.assertLogs(level="WARNING"):
-                    unavailable = LANE.operator_reply(client, {"tool": "cancel", "arguments": {"job_id": job}})
-                self.assertEqual(unavailable["structuredContent"]["status"], "outcome_unknown")
+                for code in (wrong_key.returncode, 255):
+                    failed = subprocess.CompletedProcess(client.argv, code, stdout=b"", stderr=b"private-host-detail")
+                    with mock.patch.object(subprocess, "run", return_value=failed):
+                        unavailable = LANE.operator_reply(client, {"tool": "cancel", "arguments": {"job_id": job}})
+                    payload = unavailable["structuredContent"]
+                    self.assertEqual(payload["status"], "outcome_unknown")
+                    self.assertEqual(payload["result"]["ssh"], {"command": client.argv[-1], "exit_status": code})
+                    self.assertNotIn(failed.stderr.decode(), json.dumps(unavailable))
                 self.assertFalse(self.jobs.status("keeper-b", job)["cancel_requested"])
 
                 def admin(operation, args=None):
@@ -540,7 +545,7 @@ class ComputeJobsTest(unittest.TestCase):
 
             def call(self, _owner, operation, args):
                 self.calls += 1
-                if self.calls == 1:
+                if self.calls <= 2:
                     raise LANE.InvalidInput("batch read refused")
                 return operator_dispatch(outer.jobs, "test-worker", OWNERS, {
                     "worker": "test-worker", "operation": operation, "arguments": args,
@@ -552,10 +557,17 @@ class ComputeJobsTest(unittest.TestCase):
             try:
                 route = Route("keeper-a", server.server_port, "compute-ready", "builder", keyfile)
                 operator = Operator()
-                with self.assertLogs(level="WARNING"):
-                    watch(self, [route], StopWhenIdle(), operator=operator)
-                    self.assertFalse(requests)
-                    watch(self, [route], StopWhenIdle(), operator=operator)
+                class ObserveRecovery(Event):
+                    def wait(self, timeout=None):
+                        if operator.calls >= 3:
+                            self.set()
+                        return self.is_set()
+
+                with self.assertLogs(level="WARNING") as warnings:
+                    watch(self, [route], ObserveRecovery(), operator=operator)
+                self.assertEqual(len(requests), 1)
+                # One outage warning, then one separate webhook retention failure.
+                self.assertEqual(len(warnings.records), 2)
                 self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["group_id"],
                                  group["group_id"])
                 watch(self, [route], StopWhenIdle(), operator=operator)

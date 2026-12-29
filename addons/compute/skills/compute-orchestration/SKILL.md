@@ -11,7 +11,9 @@ explicitly pass. It has no network or shared project checkout.
 1. Find the installed Compute tools with `keeper_tool_search`. Call
    `compute_profiles` for the images, CPU and memory available, free queue
    slots and `wake_on_finish`. These numbers are a snapshot. Use the smallest
-   suitable profile for each independent job.
+   suitable profile for each independent job. Use programs present in the
+   selected image. A shell job can check for an optional program with
+   `command -v` before using it.
 2. For one job use `compute_submit`. For several, call `compute_group_submit`
    once with a stable `request_id` and a `jobs` list. Each member needs a
    distinct `name`, a `profile` and an `argv`. For example, two independent
@@ -22,9 +24,9 @@ explicitly pass. It has no network or shared project checkout.
    {
      "request_id": "sample-checks-1",
      "jobs": [
-       {"name": "lines", "profile": "arm64", "argv": ["/bin/sh", "-c", "wc -l < sample"],
+       {"name": "digest", "profile": "arm64", "argv": ["sha256sum", "sample"],
         "inputs": [{"path": "sample", "artifact": "<artifact>"}]},
-       {"name": "bytes", "profile": "arm64", "argv": ["/bin/sh", "-c", "wc -c < sample"],
+       {"name": "bytes", "profile": "arm64", "argv": ["stat", "-c", "%s", "sample"],
         "inputs": [{"path": "sample", "artifact": "<artifact>"}]}
      ]
    }

@@ -380,6 +380,57 @@ let test_interact_actions_match_the_schema () =
        ~property:"action")
 ;;
 
+(* Two operations may name the same tool call only when one call really does
+   both jobs. A pattern that lists several operations before one arm, with the
+   arm's body written for only the last of them, makes every listed operation
+   claim that call: the table once reported Pointer_down and Pointer_up as
+   console reads, and the clipboard and network interception as cookie reads.
+   Each legitimate sharing is listed here by name; a new one is a decision. *)
+let test_capability_table_sharing_is_listed () =
+  let module Cap = Masc.Browser_capabilities in
+  let allowed =
+    [ [ "list_tabs"; "list_windows"; "read_dialog" ] (* BrowserTabs list_tabs rows carry windowId and dialog *)
+    ; [ "list_tabs"; "list_windows" ] (* ego list_tabs rows carry windowId; its dialog is a separate read *)
+    ; [ "middle_click"; "right_click" ] (* click_at with a button *)
+    ; [ "key_chord"; "press_key" ] (* press_key with modifiers *)
+    ; [ "html5_drop"; "pointer_drag" ] (* drag_to on an ego connection *)
+    ; [ "click"; "click_snapshot_target" ] (* click with target on an ego connection *)
+    ; [ "click"; "click_snapshot_target"; "frame_interaction" ] (* click with target on an ego connection, inside frames too *)
+    ; [ "read_frames"; "read_snapshot" ] (* an ego connection reads frames through its snapshot *)
+    ; [ "fill"; "fill_snapshot_target" ] (* fill with target on an ego connection *)
+    ; [ "hover"; "hover_snapshot_target" ] (* hover with target on an ego connection *)
+    ; [ "double_click"; "double_click_snapshot_target" ] (* double-click with target on an ego connection *)
+    ]
+  in
+  let invocation = function
+    | Cap.Available invocation | Cap.Conditional { invocation; _ } -> Some invocation
+    | Cap.Unsupported _ -> None
+  in
+  let by_call = Hashtbl.create 64 in
+  List.iter
+    (fun (entry : Cap.entry) ->
+       match invocation entry.support with
+       | None -> ()
+       | Some inv ->
+         let key = inv.Cap.tool, inv.Cap.action, inv.Cap.mode in
+         let known = Option.value (Hashtbl.find_opt by_call key) ~default:[] in
+         Hashtbl.replace by_call key (Cap.operation_name entry.operation :: known))
+    (Cap.catalog Browser_lane.Ego_task_space);
+  Hashtbl.iter
+    (fun _ operations ->
+       match operations with
+       | [] | [ _ ] -> ()
+       | _ :: _ :: _ ->
+         let sorted = List.sort String.compare operations in
+         check
+           bool
+           (Printf.sprintf "operations sharing one tool call are a listed pair: %s"
+              (String.concat ", " sorted))
+           true
+           (List.mem sorted allowed))
+    by_call
+;;
+
 (* Board sub-board access. [Masc.Board] owns the vocabulary through
    [sub_board_access_of_string_opt]; the schema writes the three strings by
    hand, in two places. *)
@@ -581,6 +632,7 @@ let () =
         ; test_case "operator tool enums" `Quick test_operator_tool_enum_mirrors
         ; test_case "browser read mode" `Quick test_browser_read_mode_mirror
         ; test_case "capability table names advertised values" `Quick test_capability_table_names_advertised_values
+        ; test_case "capability table sharing is listed" `Quick test_capability_table_sharing_is_listed
         ; test_case "interact arguments match the schema" `Quick test_interact_arguments_match_the_schema
         ; test_case "interact actions match the schema" `Quick test_interact_actions_match_the_schema
         ; test_case "sub_board access values decode" `Quick

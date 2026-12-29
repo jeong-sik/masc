@@ -2,8 +2,9 @@
    schema enums and the workspace_goals validator. Internal [all_actions]
    additionally covers verifier commits. This guards those lists: every entry round-trips
    through of_string, and the derived strings match the expected set AND order
-   (so deriving does not silently change the advertised enum order). to_string / action_to_string are the exhaustive
-   compile-time witnesses; this test guards the [all] / [all_actions] lists. *)
+   (so deriving does not silently change the advertised enum order).
+   to_string / action_to_string are the exhaustive compile-time witnesses; this
+   test guards the [all] / [all_actions] lists. *)
 
 module GP = Goal_phase
 open Alcotest

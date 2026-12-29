@@ -1,6 +1,7 @@
 """Thirty minutes of continuous dual HLS reception, advancing the station with live cuts."""
 import asyncio,hashlib,json,os,re,shutil,statistics,subprocess,sys,time
 from array import array
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 import aiohttp
@@ -80,7 +81,7 @@ async def radio(client,station,children):
             "-map","0:a:0","-t",str(total),"-ac","2","-ar","48000","-c:a","pcm_s16le","-f","s16le","pipe:1"]
         if name=="tv":
             command+=["-map","0:v:0","-t",str(total),"-vf","scale=64:36:flags=area,format=yuv420p","-fps_mode:v","passthrough",
-                "-c:v","rawvideo","-threads:v","1","-f","framehash","-hash","sha256",str(out/"video.sha256"),
+                "-c:v","rawvideo","-threads:v","1","-enc_time_base:v","1:90000","-f","framehash","-hash","sha256",str(out/"video.sha256"),
                 "-map","0:v:0","-map","0:a:0","-c","copy","-t",str(total),"-f","segment","-segment_time","60",
                 "-reset_timestamps","1",str(clips/"minute-%02d.mp4")]
         p=await asyncio.create_subprocess_exec(*command,stdout=asyncio.subprocess.PIPE)
@@ -152,9 +153,11 @@ async def radio(client,station,children):
         async with client.get(station.origin+links[name]) as revoked:
             assert revoked.status==404
     data=[v.split(",") for v in (out/"video.sha256").read_text().splitlines() if v and not v.startswith("#")]
+    scale=Fraction(next(line.split()[-1] for line in (out/"video.sha256").read_text()[:500].splitlines() if line.startswith("#tb 0:")))
+    assert scale==Fraction(1,90000),scale
     pts=[int(v[2]) for v in data]
     frames=[v[-1].strip() for v in data]
-    video_gaps=[(i,b-a) for i,(a,b) in enumerate(pairwise(pts)) if b-a!=1]
+    video_gaps=[(i,b-a) for i,(a,b) in enumerate(pairwise(pts)) if b-a!=3000]
     same=0;worst=0
     for a,b in pairwise(frames):
         same=same+1 if a==b else 0
@@ -168,12 +171,14 @@ async def radio(client,station,children):
         if i in (0,14,29):shutil.copyfile(file,samples/file.name)
     save("files.json",copied)
     report.update(source=os.environ["SOURCE"],format="full-hd",minutes=minutes,frames=len(frames),
+        counter_time_base="1/90000",first_video_pts=pts[0],last_video_pts=pts[-1],
         discontinuities=video_gaps[:20],gap_count=len(video_gaps),longest_same_small_image=worst+1,
         recorded_files=len(copied),recorded_bytes=sum(x["bytes"] for x in copied),first=rows[0],last=rows[-1],
         inspected=len(rows),air_still_live=current["output"]["state"]=="live",stopped=True,
         status_ms=percentile([r["status_ms"] for r in rows]),ack_ms=percentile([r["ack_ms"] for r in rows if r["ack_ms"] is not None]))
     save("report.json",report)
     print("result",report,flush=True)
+    assert 0<=pts[0]<3000 and total*90000-3000<=pts[-1]<total*90000
     assert len(copied)==minutes and len(frames)==30*total and not video_gaps
     assert report["air_still_live"] and report["matching_seconds"]==total and not report["stable_wrong"]
     assert report["sha256"][0]==report["sha256"][1] and worst<60

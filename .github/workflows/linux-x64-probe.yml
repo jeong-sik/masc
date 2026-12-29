@@ -25,6 +25,7 @@ on:
           - radio-endurance
           - radio-full
           - radio-tour
+          - radio-boundary
           - radio-archive
           - radio-paths
           - radio-reserve
@@ -710,6 +711,51 @@ jobs:
           path: |
             ${{ runner.temp }}/proof
             !${{ runner.temp }}/proof/*.s16le
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-boundary:
+    if: inputs.target == 'radio-boundary'
+    name: Diagnose the one-frame count discrepancy against all saved minute files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Retrieve both artifacts from the failed run verbatim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AIR_RUN" --jq .display_title)" = "radio-tour · $SOURCE"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "tour-$SOURCE" --dir "$RUNNER_TEMP/tour"
+          test "$(head -1 "$RUNNER_TEMP/tour/source.txt")" = "$SOURCE"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "minute-files-$SOURCE" --dir "$RUNNER_TEMP/clips"
+      - name: Decode all pictures and compare repeated measurements at two time bases
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          ffmpeg -version > "$out/environment.txt"
+          python3 -u -B scripts/ci/radio_endurance/boundary.py "$RUNNER_TEMP/tour" "$RUNNER_TEMP/clips" "$out" | tee "$out/log.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: boundary-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error
 

@@ -242,19 +242,7 @@ let test_captured_client_cache () =
     let store = Masc.Keeper_types_support.keeper_metrics_store config keeper in
     let trace_id = "trace-captured" and runtime_id = "client" and conversation_id = "session-a" in
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper
-      ~trace_id ~absolute_turn:7 ~blocks:[ Block_id.Dynamic_context, "작업" ]
-      ~assembled:(Some "작업");
-    let capture =
-      match Capture.read_turn ~config ~keeper ~turn_ref with
-      | Ok capture -> capture
-      | Error error -> Alcotest.fail (Capture.read_error_to_string error)
-    in
-    let read () =
-      let client_cache = Client_cache.read ~store ~keeper ~turn_ref in
-      Capture.capture_response_to_json ~keeper ~client_cache capture
-      |> Yojson.Safe.Util.member "client_cache"
-    in
+    let read () = Client_cache.read ~store ~keeper ~turn_ref |> Client_cache.to_json in
     let sample input_tokens cache_read_input_tokens : R.sample =
       { input_tokens; cache_read_input_tokens; output_tokens = 1
       ; cache_creation_input_tokens = None; cost_usd = None }

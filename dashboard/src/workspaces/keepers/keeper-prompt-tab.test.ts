@@ -351,6 +351,38 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(server.count(CAPTURE_7)).toBe(1)
   })
 
+  it('refreshes a late client total without replacing the selected request or counting writes as hits', async () => {
+    let settled = false
+    const turns = measuredTurns()
+    const final = turns.entries[0]!.record
+    final.input_tokens = 51_906
+    final.cache_read_input_tokens = 51_175
+    final.cache_creation_input_tokens = 729
+    serve({
+      turnRecords: () => jsonResponse(turns),
+      capture7: () => jsonResponse(capture7({
+        client_cache: settled ? {
+          state: 'measured', scope: 'client_turn', runtime_id: final.runtime_profile,
+          input_tokens: 988_277, cache_read_input_tokens: 67_893,
+        } : { state: 'unreported' },
+      })),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
+    settled = true
+    click('.refresh-btn')
+    await waitFor(() => {
+      const client = container.querySelector<HTMLDataElement>('[data-testid="keeper-cache-panel"] data')
+      expect(Number(client?.value)).toBeCloseTo(6.869835, 5)
+      const meter = container.querySelector('[role="meter"]')
+      expect(Number(meter?.getAttribute('aria-valuemax'))).toBe(51_906)
+      expect(Number(meter?.getAttribute('aria-valuenow'))).toBe(51_175)
+      expect(Number(meter?.querySelector('.kpt-cache-create')?.getAttribute('width'))).toBe(729)
+      expect(Number(meter?.querySelector('.kpt-cache-uncached')?.getAttribute('width'))).toBe(2)
+    })
+  })
+
   it.each([
     ['capture time', { captured_at: capture7().captured_at + 1 }],
     ['block order', { blocks: capture7().blocks.reverse() }],

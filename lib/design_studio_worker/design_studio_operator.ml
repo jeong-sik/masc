@@ -438,6 +438,8 @@ let read kit ~max_reply_bytes = function
   | Front { from } -> was_read (Board.front kit ~from)
   | Design { design; from } ->
     let* design = design_called kit design in
+    (* Whoever opens a design points at its elements next, and after a rest the first press waited for the engine. *)
+    Engine.wake kit.engine;
     was_read (Board.design kit design ~from)
   | Release_files { design; tar } -> release_files kit ~design ~tar
   | Pictures asked -> Ok (files kit asked)

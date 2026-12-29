@@ -199,6 +199,10 @@ it('puts an element back on Escape, and leaves nothing where the button goes up'
   expect(lifted()).toBeNull()
   release(page, mouse(235, 562))
   // Nor does a press that ends beside the page point at its edge.
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  expect(box()).toBeTruthy()
+  fireEvent.pointerUp(page, mouse(-60, 550))
+  expect(box()).toBeNull()
   fireEvent.click(page, mouse(-60, 550))
   expect(screen.queryByRole('group', { name: '이 자리에 남길 말' })).toBeNull()
   // The next press is an ordinary one.
@@ -229,6 +233,11 @@ it('leaves the page to a finger that scrolls, and points where it taps', async (
   fireEvent.pointerMove(page, finger(195, 620))
   expect(lifted()).toBeNull()
   expect(capture).not.toHaveBeenCalled()
+  // A mouse gave up what it carried, and its button went up elsewhere.
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  fireEvent.pointerDown(page, finger(195, 550))
   fireEvent.click(page, finger(195, 550))
   expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
 })

@@ -337,6 +337,14 @@ let looks_without_leaving_words ~sw folder =
   texts "no pin" [] (left run);
   is "no new draft" true (List.length (kept run) = 2)
 
+let an_open_design_wakes_the_engine ~sw folder =
+  ignore (two_drafts ~sw folder : run);
+  let begun = ref 0 and never () = Promise.await (fst (Promise.create ())) in
+  let run = start ~sw folder ~begins:(fun _ () -> incr begun; never ()) in
+  let opened = later ~sw (fun () -> story run) in
+  is "it is shown at once" true (Option.is_some (opened ()));
+  Alcotest.(check int) "and the engine starts besides" 1 !begun
+
 let compares_the_chosen_render_results ~sw folder =
   let run = two_drafts ~sw folder in
   let _, design, _ = operates run (action "design" (show [])) in
@@ -842,6 +850,7 @@ let () =
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
       test "looks without leaving words" looks_without_leaving_words;
+      test "finds the engine awake" an_open_design_wakes_the_engine;
       test "compares the chosen render results" compares_the_chosen_render_results;
       test "checks cases for one render" checks_cases_for_one_render;
       test "leaves words at a place" words_stay_at_their_place;

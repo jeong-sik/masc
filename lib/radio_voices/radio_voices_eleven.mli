@@ -10,6 +10,12 @@ type t = {
 
 val address : string
 
+type service
+(** One attempt uses the same credentials to check any rest and to call
+    the provider. The secret stays here. *)
+
+val service : Radio_voices_health.t -> t -> service
+val key_id : service -> Radio_voices_health.key option
 val has_key : t -> bool
 
 type patience = {
@@ -20,9 +26,9 @@ type patience = {
 type refusal = Radio_voices_laws.trouble * string
 
 val recorded :
-  t -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
+  service -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
 (** The MP3 file with these words. *)
 
-val flash : t -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
-val turbo : t -> _ Eio.Time.clock -> patience -> voice:string -> string -> (string, refusal) result
+val flash : service -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
+val turbo : service -> _ Eio.Time.clock -> patience -> voice:string -> string -> (string, refusal) result
 (** The same from its quick models. The file is whole, as {!Radio_sounds.Mp3} counts it. *)

@@ -6,7 +6,7 @@ type t
 val create :
   Eio_unix.Stdenv.base ->
   sw:Eio.Switch.t ->
-  Radio_voices_reading.voices ->
+  Radio_voices_reading.t ->
   live:Radio_voices_laws.choice option ->
   station:string ->
   on_air:(Radio_station.Config.t -> (Radio_station.Config.t, string) result) ->
@@ -23,6 +23,7 @@ type request
 val request : Yojson.Safe.t -> (request, string) result
 (** An [action] with its fields:
     - [status];
+    - [health] reads the on-air renderer, separately from preview audio;
     - [save]: the [revision] that the page shows, a [speaker] and their [profile],
       which has the keys of a speaker's table in [station.toml];
     - [preview]: a [revision], a [speaker], a [route] (one entry of [models]) and

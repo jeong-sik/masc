@@ -24,7 +24,7 @@ let with_studio act =
           let service = {
             calls = ref 0; number = ref "firstVoiceId"; answer = ref (fun () -> Ok line)
           } in
-          let connect ~url:_ talk =
+          let connect ~url:_ ~closed:_ talk =
             incr service.calls;
             Result.bind (!(service.answer) ()) (fun bytes ->
                 let final = Yojson.Safe.to_string

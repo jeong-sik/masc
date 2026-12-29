@@ -1,5 +1,6 @@
 module Config = Radio_station.Config
 module Eleven = Radio_voices_eleven
+module Health = Radio_voices_health
 module Json = Addon_records.Json
 module Laws = Radio_voices_laws
 module Machine = Radio_voices_machine
@@ -31,10 +32,19 @@ type failure = { by : Laws.reader option; why : string; rest : int option }
    by itself. *)
 type resting = string * Laws.reader * string option
 
-type t = { env : Eio_unix.Stdenv.base; voices : voices; rests : (resting, float) Hashtbl.t }
+type t = {
+  env : Eio_unix.Stdenv.base;
+  voices : voices;
+  health : Health.t;
+  rests : (resting, float * Health.key option) Hashtbl.t;
+}
 
-let create env voices = { env; voices; rests = Hashtbl.create 16 }
+let create env voices =
+  let now () = Eio.Time.now (Eio.Stdenv.clock env) in
+  { env; voices; health = Health.create ~now; rests = Hashtbl.create 16 }
+
 let voices t = t.voices
+let health t = Health.snapshot t.health (Eleven.key_id (Eleven.service t.health t.voices.eleven))
 
 let limits (station : Config.t) = {
   service = {
@@ -166,9 +176,9 @@ let candidates numbers plan (line : line) =
 
 let missing what = Error (Laws.N_line, what)
 
-let with_number candidate act = match candidate.number with
+let with_number t candidate act = match candidate.number with
   | Ok number -> act number
-  | Error why -> missing why
+  | Error why -> Health.failed t.health candidate.reader No_voice; missing why
 
 (* Without ffmpeg a sound of another kind is of no use. *)
 let with_ffmpeg t act = match t.voices.ffmpeg with
@@ -182,18 +192,18 @@ let whole care sound = match (care : Master.care) with
   | Play_as_it_is | Convert -> Ok sound
   | Refuse -> Result.map (fun (_ : float) -> sound) (Radio_sounds.Mp3.seconds ~live:false sound)
 
-let ask t limits (line : line) candidate =
-  let clock = Eio.Stdenv.clock t.env and eleven = t.voices.eleven in
+let ask t limits (line : line) candidate service =
+  let clock = Eio.Stdenv.clock t.env in
   let master care sound =
     here (Master.make t.env ~ffmpeg:t.voices.ffmpeg ~seconds:limits.ffmpeg candidate.timing care sound) in
   let heard sound = let* sound = sound in master candidate.care (Mp3 sound) in
   let { speaker; words; language; _ } : line = line in
   match candidate.reader with
   | R_paid ->
-    heard (with_number candidate (fun voice -> Eleven.recorded eleven clock limits.service ~voice ~language words))
+    heard (with_number t candidate (fun voice -> Eleven.recorded (Lazy.force service) clock limits.service ~voice ~language words))
   | R_flash ->
-    heard (with_number candidate (fun voice -> Eleven.flash eleven clock limits.service ~voice ~language words))
-  | R_turbo -> heard (with_number candidate (fun voice -> Eleven.turbo eleven clock limits.service ~voice words))
+    heard (with_number t candidate (fun voice -> Eleven.flash (Lazy.force service) clock limits.service ~voice ~language words))
+  | R_turbo -> heard (with_number t candidate (fun voice -> Eleven.turbo (Lazy.force service) clock limits.service ~voice words))
   | R_masc ->
     (match t.voices.masc with
      | None -> missing "there is no masc"
@@ -253,48 +263,74 @@ let rest_of_a_program = 60
 
 let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
 
-let rests t line candidate =
+let tag candidate service = match candidate.reader with
+  | R_paid | R_flash | R_turbo -> Eleven.key_id (Lazy.force service)
+  | R_masc | R_preset | R_engine | R_system -> None
+
+let rests t line candidate service =
   match Hashtbl.find_opt t.rests (resting line candidate) with
-  | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
+  | Some (until, key) ->
+    Eio.Time.now (Eio.Stdenv.clock t.env) < until && Option.equal Health.equal_key key (tag candidate service)
   | None -> false
 
-let give_rest t line candidate trouble =
+let give_rest t line candidate service trouble =
   let rest = Laws.rest shortest_rest longest_rest usual_rest rest_of_a_program trouble in
   Option.iter (fun seconds ->
     Hashtbl.replace t.rests (resting line candidate)
-      (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds)) rest;
+      (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds, tag candidate service)) rest;
   rest
 
 (* Decide once, after permission, whether an attempt needs the reader.
    A damaged copy can require a new call even though the file exists. *)
-type 'a source = Disk_result of 'a | Needs_reader of (unit -> 'a)
+type 'a source = Disk_result of 'a | Needs_reader of (Eleven.service Lazy.t -> 'a)
+
+let result_of_attempt t ~requested ~alternate candidate result =
+  let used = candidate.reader in
+  match result with
+  | Ok _ -> Health.rendered t.health ~requested ~used ~alternate
+  | Error (trouble, _) ->
+    (match used with
+     | R_paid | R_flash | R_turbo ->
+       (* The service reports HTTP and socket errors when they occur.
+          Failure after receiving audio belongs to the local renderer. *)
+       (match trouble with
+        | Laws.N_here -> Health.failed t.health used Processing
+        | N_closed | N_told _ | N_line | N_silent | N_slow | N_program -> ())
+     | R_masc | R_preset | R_engine | R_system -> Health.failed t.health used Unavailable)
 
 let try_voices t line ~wanted ~withdrawn ~unvoiced source all =
-  let waiting (candidate, choice) = match Lazy.force choice with
+  let waiting (_, candidate, choice, service) = match Lazy.force choice with
     | Disk_result _ -> false
-    | Needs_reader _ -> rests t line candidate in
+    | Needs_reader _ -> rests t line candidate service in
   let rec go failures left =
     let* permitted = wanted () in
     match Laws.next permitted waiting left with
     | T_withdrawn -> Ok (withdrawn, List.rev failures)
     | T_nobody -> Ok (unvoiced, List.rev failures)
-    | T_reads ((candidate, choice), later) ->
+    | T_reads ((index, candidate, choice, service), later) ->
       let result = match Lazy.force choice with
         | Disk_result result -> result
-        | Needs_reader read -> read () in
+        | Needs_reader read ->
+          let result = read service in
+          (match all with
+           | first :: _ -> result_of_attempt t ~requested:first.reader ~alternate:(index > 0) candidate result
+           | [] -> ());
+          result in
       (match result with
        | Ok result -> Ok (result, List.rev failures)
        | Error (trouble, why) ->
-         let rest = give_rest t line candidate trouble in
+         let rest = give_rest t line candidate service trouble in
          go ({ by = Some candidate.reader; why; rest } :: failures) later) in
-  go [] (List.map (fun candidate -> candidate, lazy (source candidate)) all)
+  let prepare index candidate =
+    index, candidate, lazy (source candidate), lazy (Eleven.service t.health t.voices.eleven) in
+  go [] (List.mapi prepare all)
 
 let read_checked t limits plan line ~wanted =
   let read candidate =
     let heard sound = Read { file = candidate.file; seconds = seconds sound } in
     if kept t candidate.file then Disk_result (Result.map heard (use_again t candidate.file))
-    else Needs_reader (fun () ->
-        let* sound = ask t limits line candidate in
+    else Needs_reader (fun service ->
+        let* sound = ask t limits line candidate service in
         let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
         heard sound) in
   match candidates (t.voices.numbers ()) plan line with
@@ -389,8 +425,8 @@ let measure audio = Radio_sounds.Mp3.seconds ~live:false audio
 
 let sample p candidate =
   let folder = p.studio.voices.folder in
-  let fresh () =
-    let* audio = ask p.studio p.budget p.line candidate in
+  let fresh service =
+    let* audio = ask p.studio p.budget p.line candidate service in
     let+ duration = here (measure audio) in
     `Heard (candidate.file, audio, duration) in
   match Voice.read ~folder candidate.file ~most:Voice.most_bytes with

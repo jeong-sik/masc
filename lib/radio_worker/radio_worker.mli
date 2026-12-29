@@ -8,11 +8,11 @@ type t
 val create :
   Eio_unix.Stdenv.base -> sw:Eio.Switch.t ->
   db:Radio_store.Database.t -> station:string -> configuration:Configure.t ->
-  voices:Radio_voices.Reading.voices -> live:Radio_voices_laws.choice option ->
+  voices:Radio_voices.Reading.t -> live:Radio_voices_laws.choice option ->
   audience:(unit -> Radio_store.Audience.t) -> now:(unit -> float) ->
   mic:(string -> string) -> returns:(string -> string option) ->
   settings_changed:(unit -> unit) -> max_reply_bytes:int -> t
-(** A worker holds one voice desk across calls. [station] names station.toml.
+(** [voices] is the station's on-air reader, shared with its voice desk. [station] names station.toml.
     The roster is read again under the lock that protects a change to the
     radio's records. [settings_changed] invalidates the cached settings
     whenever a save reached the write, including an uncertain outcome.

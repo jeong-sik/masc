@@ -1,0 +1,41 @@
+(** Bounded observations of a station's automatic speech. Only fixed
+    categories and numeric protocol codes leave the renderer. *)
+
+type t
+
+val create : now:(unit -> float) -> t
+
+type key
+(** An in-memory identity. It is never part of the report. *)
+
+val key : string -> key
+val equal_key : key -> key -> bool
+val admit : t -> key -> bool
+(** A different key starts with no verdict. The same explicitly rejected
+    key is skipped across all speakers and readers of this station. *)
+val accepted : t -> key -> unit
+
+type detail = Invalid_key | Quota | Voice_not_found | Unspecified
+
+type issue =
+  | Http of int * detail
+  | Websocket of int option
+  | Timeout
+  | Connection
+  | Invalid_audio
+  | Processing
+  | Unavailable
+  | No_voice
+
+val http : int -> string -> issue
+(** Read only a bounded [detail.status] of an error response. *)
+
+val failed : ?key:key -> t -> Radio_voices_laws.reader -> issue -> unit
+val rendered :
+  t -> requested:Radio_voices_laws.reader -> used:Radio_voices_laws.reader -> alternate:bool -> unit
+(** Record a fresh rendering. Cache hits and private auditions cannot attest
+    to a new recording for this station. *)
+
+val snapshot : t -> key option -> Yojson.Safe.t
+(** Read the observations for the operator. Looking at the currently
+    configured key changes no verdict and makes no network request. *)

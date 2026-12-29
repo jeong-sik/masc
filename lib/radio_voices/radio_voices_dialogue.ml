@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 open Result.Syntax
 
 type line = { send : string -> unit; hear : unit -> string option }
-type connect = url:string -> (line -> (string, string) result) -> (string, string) result
+type connect = url:string -> closed:(int -> unit) -> (line -> (string, string) result) -> (string, string) result
 
 let address = "wss://api.elevenlabs.io"
 let model = Radio_station.Config.route_name (Eleven_turbo None)
@@ -40,9 +40,9 @@ let rec gather line kept ~heard =
     else if last then Ok (Buffer.contents kept)
     else gather line kept ~heard
 
-let ask connect ~address ~key ~voice words ~heard =
+let ask connect ~address ~key ~voice words ~heard ~closed =
   let url =
     Printf.sprintf "%s/v1/text-to-dialogue/stream-input?model_id=%s&output_format=mp3_44100_128" address model in
-  connect ~url (fun line ->
+  connect ~url ~closed (fun line ->
     List.iter (fun message -> line.send (Yojson.Safe.to_string message)) (messages ~key ~voice words);
     gather line (Buffer.create 65_536) ~heard)

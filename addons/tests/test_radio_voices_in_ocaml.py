@@ -198,7 +198,11 @@ class Service(BaseHTTPRequestHandler):
         self.server.log.write(f"eleven {self.path} {asked} {written(body)}")
         status, _, wait = told(body["text"], "eleven").partition(":")
         cut = status == "cut"
-        sound = (self.server.sounds / ("good" if cut else status)).read_bytes() if not status.isdigit() else b"{}"
+        if status == "invalid_key":
+            status = "401"
+            sound = b'{"detail":{"status":"invalid_api_key","message":"private message"}}'
+        else:
+            sound = (self.server.sounds / ("good" if cut else status)).read_bytes() if not status.isdigit() else b"{}"
         self.send_response(int(status) if status.isdigit() else 200)
         self.send_header("Content-Length", str(len(sound) + cut))
         self.send_header("Connection", "close")

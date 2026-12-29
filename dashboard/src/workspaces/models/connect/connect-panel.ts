@@ -119,8 +119,8 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
       </div>
       <div ref=${list} className="mdl-connect-list" tabIndex=${-1} aria-busy=${isLooking ? 'true' : undefined}>
         ${trouble !== null && html`
-          <div className="mdl-note" role="alert">
-            <p className="mdl-note-text">${say('연결할 수 있는 것을 읽지 못했습니다.', 'Could not read what there is to connect.')} ${trouble}</p>
+          <div className="mdl-note">
+            <p className="mdl-note-text" role="alert">${say('연결할 수 있는 것을 읽지 못했습니다.', 'Could not read what there is to connect.')} ${trouble}</p>
             <div className="mdl-note-acts"><${Press} onPress=${() => { void session.lookAgain() }}>${say('다시 찾기', 'Look again')}<//></div>
           </div>
         `}

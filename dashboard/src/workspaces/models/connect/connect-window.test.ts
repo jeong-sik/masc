@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../../lib/html'
 import { ok } from '../../../lib/result'
@@ -56,7 +56,9 @@ it('lets the account in again once the file with its corrected command is read i
 
   server.saves(at('r2'))
   const band = screen.getByRole('alert')
-  await act(async () => { fireEvent.click(within(band).getByRole('button', { name: '다시 불러오기' })) })
+  const reload = screen.getByRole('button', { name: '다시 불러오기' })
+  expect(band.contains(reload)).toBe(false)
+  await act(async () => { fireEvent.click(reload) })
   await vi.waitFor(() => { expect(screen.queryByTestId('connect-misdirected')).toBeNull() })
   expect(signInAgain()).not.toBeNull()
   expect(server.sent).toEqual([{ revision: 'corrected', changes: [] }])

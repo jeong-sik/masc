@@ -75,7 +75,7 @@ function Article({ source, title }: { source: Props; title: string }) {
       <button type="button" className="lw-link" onClick=${close}>본문 닫기</button>
     </div>
     ${result === undefined ? html`<p role="status">공개 문서를 읽고 있습니다…</p>`
-      : result === null ? html`<div role="alert">본문을 확인하지 못했습니다. 문서가 바뀌었거나 서버에 연결할 수 없습니다.
+      : result === null ? html`<div><span role="alert">본문을 확인하지 못했습니다. 문서가 바뀌었거나 서버에 연결할 수 없습니다.</span>
         <button type="button" className="lw-link" onClick=${() => { set(undefined); retry(n => n + 1) }}>다시 읽기</button></div>`
       : html`
         <small>${library.hostname} · 글만 보기${result.revised && ' · ' + result.revised}</small>

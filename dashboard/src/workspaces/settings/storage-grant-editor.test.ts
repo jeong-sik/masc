@@ -30,6 +30,7 @@ function host(folder: SharedFolder = studio) {
     reads: 0,
     candidateReads: 0,
     candidates: [keeper, { keeperName: 'reviewer', keeperRevision: 'reviewer-1' }],
+    candidatesReply: (): Response => reply({ sharedStorageCandidates: state.candidates }),
     addons: [] as StorageAddon[],
     writes: [] as GrantEdit[],
     tokens: [] as (string | null)[],
@@ -50,7 +51,7 @@ function host(folder: SharedFolder = studio) {
     }
     if (url.searchParams.get('operationName') === 'StorageGrantsCandidatesQuery') {
       state.candidateReads++
-      return reply({ sharedStorageCandidates: state.candidates })
+      return state.candidatesReply()
     }
     state.reads++
     return state.inventory()
@@ -273,5 +274,22 @@ describe('Shared storage assignments', () => {
     expect(await saveGrant(edit)).toBeNull()
     expect(server.writes).toHaveLength(0)
     expect(server.candidateReads).toBe(0)
+  })
+
+  it('scopes keeper-list load error role="alert" to the message text, leaving the retry button outside', async () => {
+    const server = host()
+    server.candidatesReply = () => reply(null, 500)
+    const view = panel()
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper 할당' }))
+
+    const alert = await view.findByRole('alert')
+    const retryBtn = view.getByRole('button', { name: '다시 불러오기' })
+    expect(alert.textContent).toContain('Keeper 목록을 읽지 못했습니다.')
+    expect(alert.contains(retryBtn)).toBe(false)
+
+    server.candidatesReply = () => reply({ sharedStorageCandidates: server.candidates })
+    fireEvent.click(retryBtn)
+    await view.findByRole('option', { name: 'composer' })
+    expect(server.candidateReads).toBe(2)
   })
 })

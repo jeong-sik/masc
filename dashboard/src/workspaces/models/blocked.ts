@@ -10,8 +10,8 @@ import { clockWords, say } from './words'
 
 export function Banner({ text, action, onAct }: { readonly text: string; readonly action: string; readonly onAct: () => void }) {
   return html`
-    <div className="mdl-note" role="alert">
-      <p className="mdl-note-text">${text}</p>
+    <div className="mdl-note">
+      <p className="mdl-note-text" role="alert">${text}</p>
       <div className="mdl-note-acts"><button type="button" className="btn-ghost btn-sm" onClick=${onAct}>${action}</button></div>
     </div>
   `

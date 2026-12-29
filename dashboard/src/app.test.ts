@@ -4,7 +4,7 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { h } from './lib/html'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../fixtures/observer/headers'
-import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from './app'
+import { App, RECONNECT_EVERY_MS, ShellToastHost, shouldBootstrapCommandPaletteShortcut } from './app'
 import {
   authSession,
   bumpSessionEpoch,
@@ -43,6 +43,7 @@ import {
   historicalIncidents,
   inboxPendingCount,
   openInspectDrawer,
+  pushShellToast,
   railExpanded,
   refreshPendingHitl,
   resetShellStateForTests,
@@ -581,7 +582,9 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
 
     const alert = await within(container).findByRole('alert')
-    fireEvent.click(within(alert).getByRole('button', { name: '새로고침' }))
+    const reloadBtn = within(container).getByRole('button', { name: '새로고침' })
+    expect(alert.contains(reloadBtn)).toBe(false)
+    fireEvent.click(reloadBtn)
     expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
   })
@@ -599,7 +602,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       render(h(App, {}), { container })
     })
     const alert = await within(container).findByRole('alert')
-    expect(within(alert).queryByRole('button', { name: '새로고침' })).toBeNull()
+    expect(within(container).queryByRole('button', { name: '새로고침' })).toBeNull()
+    expect(alert.contains(within(container).getByRole('button', { name: '다시 시도' }))).toBe(false)
 
     isReady = true
     await within(container).findByText('the account', {}, { timeout: SERVER_BOOT_POLL_MS * 5 })
@@ -621,6 +625,19 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
     await waitFor(() => expect(shellToasts.value).toHaveLength(1))
     expect(within(container).queryByText('the account')).not.toBeNull()
+  })
+
+  it('scopes ShellToastHost role="alert" to the message text, leaving action and close buttons outside', async () => {
+    await act(async () => {
+      pushShellToast('저장하지 못했습니다', 'error', 0, { label: '다시 시도', run: vi.fn() })
+      render(h(ShellToastHost, {}), { container })
+    })
+    const alert = within(container).getByRole('alert')
+    const actionBtn = within(container).getByRole('button', { name: '다시 시도' })
+    const closeBtn = within(container).getByRole('button', { name: '닫기' })
+    expect(alert.textContent).toBe('저장하지 못했습니다')
+    expect(alert.contains(actionBtn)).toBe(false)
+    expect(alert.contains(closeBtn)).toBe(false)
   })
 
   it('draws the workspace again when the address changes under its error card, by the query alone', async () => {
@@ -965,7 +982,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesThatFails })
     vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
     vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockResolvedValue({ default: () => { throw theFailure } })
-    const card = () => container.querySelector<HTMLElement>('.ap-gate[role="alert"]')
+    const card = () => container.querySelector<HTMLElement>('.ap-gate')
 
     try {
       await act(async () => {
@@ -979,7 +996,11 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       // `다시 시도` draws the same address again. While the workspace still fails, that is one more failure.
       const workspaceFailures = () => historicalIncidents.value.filter((incident) => incident.source === 'workspace').length
       const failuresAtFirstCard = workspaceFailures()
-      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: '다시 시도' }))
+      const retryBtn = within(card() as HTMLElement).getByRole('button', { name: '다시 시도' })
+      const gateAlert = card()?.querySelector('[role="alert"]')
+      expect(gateAlert).not.toBeNull()
+      expect(gateAlert?.contains(retryBtn)).toBe(false)
+      fireEvent.click(retryBtn)
       await waitFor(() => {
         expect(workspaceFailures()).toBe(failuresAtFirstCard + 1)
       })
@@ -1304,5 +1325,8 @@ describe('the gate while the server cannot be reached', () => {
     await passTime(0)
     expect(button().textContent?.trim()).toBe('다시 연결')
     expect(button().disabled).toBe(false)
+    const gateAlert = gate('unavailable')?.querySelector('[role="alert"]')
+    expect(gateAlert).not.toBeNull()
+    expect(gateAlert?.contains(button())).toBe(false)
   })
 })

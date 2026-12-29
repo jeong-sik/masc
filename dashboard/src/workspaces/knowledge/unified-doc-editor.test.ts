@@ -255,6 +255,12 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       expect(view.queryByTestId('edit-conflict')).not.toBeNull()
       expect(view.getByTestId('conflict-merged-count').textContent).toContain('1개 블록')
     })
+    const conflictDiffPres = Array.from(view.getByTestId('edit-conflict').querySelectorAll<HTMLPreElement>('pre.kn-diff-pre'))
+    expect(conflictDiffPres.length).toBeGreaterThanOrEqual(2)
+    for (const pre of conflictDiffPres) {
+      expect(pre.tabIndex).toBe(0)
+      expect(pre.getAttribute('aria-label')).toBeTruthy()
+    }
 
     // Select 'theirs' for hunk 0 and retry -> verifies expected=2 AND merged b1 carried over!
     fireEvent.click(view.getByTestId('hunk-0-theirs'))
@@ -274,7 +280,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     await waitFor(() => {
       expect(view.queryByTestId('artifact-draft-publish-retry')).not.toBeNull()
     })
-    fireEvent.click(view.getByTestId('artifact-draft-publish-retry'))
+    const publishNotice = view.getByTestId('artifact-draft-publish-notice')
+    const publishRetryBtn = view.getByTestId('artifact-draft-publish-retry')
+    const publishAlert = publishNotice.querySelector<HTMLElement>('[role="alert"]')
+    expect(publishNotice.getAttribute('role')).toBeNull()
+    expect(publishAlert).not.toBeNull()
+    expect(publishAlert!.contains(publishRetryBtn)).toBe(false)
+    fireEvent.click(publishRetryBtn)
     await waitFor(() => {
       expect(onPublished).toHaveBeenCalledWith(2)
     })
@@ -1716,6 +1728,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     await waitFor(() => {
       expect(view.queryByTestId(`orphaned-reinsert-btn-${b2}`)).not.toBeNull()
     })
+    const orphanedPre = view.getByTestId(`orphaned-dirty-text-${b2}`)
+    expect(orphanedPre.tabIndex).toBe(0)
+    expect(orphanedPre.getAttribute('aria-label')).toBe('원격 삭제된 미저장 본문')
 
     view.getByTestId(`orphaned-reinsert-btn-${b2}`).click()
     await waitFor(() => {
@@ -2129,6 +2144,11 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       const notice = view.getByTestId('artifact-draft-export-notice')
       expect(notice.getAttribute('data-export-error-kind')).toBe('image_missing')
       expect(view.getByTestId('draft-export-setup-command').textContent).toBe('masc document-renderer-setup')
+      expect(notice.getAttribute('role')).toBeNull()
+      const liveText = notice.querySelector<HTMLElement>('[role="status"], [role="alert"]')
+      expect(liveText).not.toBeNull()
+      expect(liveText!.contains(view.getByTestId('draft-export-copy-setup-cmd'))).toBe(false)
+      expect(liveText!.contains(view.getByRole('button', { name: '내보내기 안내 닫기' }))).toBe(false)
     })
   })
 

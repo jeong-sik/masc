@@ -4,7 +4,9 @@ import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { daysAhead, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelSettings, type ModelStep, type SeatName } from './model-types'
 import type { PlaceIn } from './parts'
-import { same } from './connect/check-words'
+
+/** Text that reads identically in Korean and English (model IDs, clock strings, raw reasons). */
+export const same = (text: string): BilingualCopy => ({ ko: text, en: text })
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })

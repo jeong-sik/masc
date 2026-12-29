@@ -980,6 +980,10 @@ describe('editing a post as its author', () => {
     board.posts[0] = { ...original, title: 'different title', body: 'first concurrent edit' }
     announce(original.postId)
     await post().findByRole('button', { name: '저장된 제목 사용' })
+    const titleDiff = post().getByRole('group', { name: '현재 저장된 제목' })
+    const bodyDiff = post().getByRole('group', { name: '현재 저장된 본문' })
+    expect(titleDiff.tabIndex).toBe(0)
+    expect(bodyDiff.tabIndex).toBe(0)
     const apply = () => button('비교한 내용 반영')
     expect(apply().disabled).toBe(true)
     press(button('저장된 제목 사용'))

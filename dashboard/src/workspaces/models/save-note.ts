@@ -50,8 +50,8 @@ function Note({ unsaved, title, number, onNumber, onWithout, children }: {
   const without = withoutWrong(unsaved, stored)
   const note = useInSight<HTMLDivElement>()
   return html`
-    <div ref=${note} className="mdl-note" role="alert" data-testid="models-note">
-      <div className="mdl-note-text">
+    <div ref=${note} className="mdl-note" data-testid="models-note">
+      <div className="mdl-note-text" role="alert">
         <p>${title && html`<b>${title}</b>${' '}`}${sentenceOf(unsaved, stored)}</p>
         ${reasonsOf(unsaved.why, stored, unsaved.edit.target).map((reason) => html`<p key=${reason}>${reason}</p>`)}
       </div>

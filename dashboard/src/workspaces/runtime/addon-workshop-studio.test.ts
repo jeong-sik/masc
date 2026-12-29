@@ -656,6 +656,27 @@ it('reads only matching private records and releases them when the evidence chan
   expect(query.arguments).toEqual({ tool: 'workshop_journal_v1', arguments: { operation: 'inspect', run: 'r1', expected_seq: 17 } })
   v.rerender(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
     journal: { ...progress.journal, sequence: 18 }, controls: { ...controls, sequence: 18 } } } }]))
-  await screen.findByRole('alert')
+  const alert = await screen.findByRole('alert')
+  const reloadBtn = screen.getByRole('button', { name: '진행 상황 다시 읽기' })
+  expect(alert.contains(reloadBtn)).toBe(false)
   expect(screen.queryByText(answer)).toBeNull()
+})
+
+it('exposes keyboard-focusable .lw-findings list with accessible label in WorkshopJournal', async () => {
+  post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17,
+    attempts: [{
+      attempt: 1,
+      rounds: [{ kind: 'review', ok: false, findings: ['첫 문장의 주어와 서술어가 어긋납니다.'] }],
+      sessions: [],
+    }],
+  } }))
+  const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), refresh }
+  render(html`<${WorkshopJournal} target=${target} run="r1" sequence=${17} />`)
+  await open(screen.getByText(/담당자별 작업/))
+  const findingText = await screen.findByText('첫 문장의 주어와 서술어가 어긋납니다.')
+  const list = findingText.closest<HTMLOListElement>('ol.lw-findings')
+  expect(list).not.toBeNull()
+  expect(list?.tabIndex).toBe(0)
+  expect(list?.getAttribute('aria-label')).toBe('1단계 검수 지적 목록')
 })

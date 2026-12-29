@@ -277,10 +277,12 @@ function WorkspaceErrorCard({ error, onRetry, onLanes }: {
     code_missing: { title: '화면을 불러오지 못했습니다', text: '새로고침하면 열립니다.', action: '새로고침', run: () => window.location.reload() },
   }[!isCodeMissing ? 'render' : wasAway ? 'server_away' : 'code_missing']
   return html`
-    <section className="ap-gate" role="alert">
+    <section className="ap-gate">
       <div className="ap-card">
-        <h1 className="ap-card-title">${card.title}</h1>
-        <p className=${`ap-muted${isCodeMissing ? '' : ' mono'}`}>${card.text}</p>
+        <div role="alert">
+          <h1 className="ap-card-title">${card.title}</h1>
+          <p className=${`ap-muted${isCodeMissing ? '' : ' mono'}`}>${card.text}</p>
+        </div>
         <div className="ap-placeholder-actions">
           <button type="button" className="btn-primary" onClick=${card.run}>${card.action}</button>
           <button type="button" className="btn-ghost" onClick=${onLanes}>Lanes로 이동</button>
@@ -315,7 +317,6 @@ export function ShellToastHost(): ReactElement | null {
       ${items.map((toast) => html`
         <div
           key=${toast.id}
-          role=${toast.tone === 'error' ? 'alert' : 'status'}
           className=${`ap-toast ap-toast--${toast.tone}`}
           data-toast-id=${toast.id}
           onMouseEnter=${() => pauseShellToastTimer(toast.id, 'hover')}
@@ -328,7 +329,7 @@ export function ShellToastHost(): ReactElement | null {
             resumeShellToastTimer(toast.id, 'focus')
           }}
         >
-          <span>${toast.message}</span>
+          <span role=${toast.tone === 'error' ? 'alert' : 'status'}>${toast.message}</span>
           ${toast.action && html`
             <button type="button" className="btn-ghost btn-compact" onClick=${toast.action.run}>${toast.action.label}</button>
           `}
@@ -404,15 +405,17 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): ReactEl
   }
 
   return html`
-    <section className="ap-gate" role="alert" data-testid="route-gate-unavailable">
+    <section className="ap-gate" data-testid="route-gate-unavailable">
       <div className="ap-card">
-        <h1 className="ap-card-title">
-          ${boot?.kind === 'not_ready' ? 'MASC 서버가 아직 준비되지 않았습니다' : 'MASC 서버에 연결할 수 없습니다'}
-        </h1>
-        <p className="ap-muted">${reason}</p>
-        <p className="ap-muted" data-testid="route-gate-unavailable-retry">
-          연결될 때까지 ${RECONNECT_EVERY_MS / 1000}초마다 다시 시도합니다.
-        </p>
+        <div role="alert">
+          <h1 className="ap-card-title">
+            ${boot?.kind === 'not_ready' ? 'MASC 서버가 아직 준비되지 않았습니다' : 'MASC 서버에 연결할 수 없습니다'}
+          </h1>
+          <p className="ap-muted">${reason}</p>
+          <p className="ap-muted" data-testid="route-gate-unavailable-retry">
+            연결될 때까지 ${RECONNECT_EVERY_MS / 1000}초마다 다시 시도합니다.
+          </p>
+        </div>
         <div className="ap-placeholder-actions">
           <button
             type="button"
@@ -562,10 +565,12 @@ function drawWorkspace(
     }
     if (decision.reason === 'account_changed') {
       return html`
-        <section className="ap-gate" role="alert" data-testid="route-gate-account-changed">
+        <section className="ap-gate" data-testid="route-gate-account-changed">
           <div className="ap-card ap-inline-panel--err">
-            <h1 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h1>
-            <p className="ap-muted">세션을 다시 불러온 뒤 계속 진행하세요.</p>
+            <div role="alert">
+              <h1 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h1>
+              <p className="ap-muted">세션을 다시 불러온 뒤 계속 진행하세요.</p>
+            </div>
             <div className="ap-placeholder-actions">
               <button
                 type="button"

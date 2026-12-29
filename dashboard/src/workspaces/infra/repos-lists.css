@@ -284,6 +284,11 @@
   line-height: 1.45;
 }
 
+.rp-diff:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 /* Child combinator: a line's own token spans stay inline. */
 .rp-diff > span {
   display: block;

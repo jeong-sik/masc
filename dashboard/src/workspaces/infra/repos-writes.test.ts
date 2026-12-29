@@ -24,9 +24,12 @@ describe('DiffLines', () => {
     expect(lines(container)[1]?.querySelector('.tok-kw')?.textContent).toBe('let')
   })
 
-  it('draws plain lines for a file no language owns', () => {
+  it('draws plain lines for a file no language owns and exposes keyboard-focusable diff pre', () => {
     const { container } = render(html`<${DiffLines} patch=${patch} path="Makefile" maxLines=${10} />`)
     expect(lines(container)).toHaveLength(5)
     expect(container.querySelector('.rp-diff [class^="tok-"]')).toBeNull()
+    const pre = container.querySelector<HTMLPreElement>('pre.rp-diff')!
+    expect(pre.tabIndex).toBe(0)
+    expect(pre.getAttribute('aria-label')).toBe('Makefile 변경 내용')
   })
 })

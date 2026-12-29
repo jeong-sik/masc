@@ -4,6 +4,7 @@
   font-size: var(--fs-13);
 }
 .co-steps ol { max-height: 18rem; overflow-y: auto; list-style: none; padding: 0; margin: 0; }
+.co-steps ol:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .co-steps li {
   display: grid;
   grid-template-columns: auto auto minmax(0,1fr) auto auto;

@@ -122,5 +122,9 @@
   }
   .pb-wait [data-part="run"] { --pb-part: Highlight; }
   .pb-wait [data-part="busy"] { --pb-part: CanvasText; }
+  .pb-wait-bar [data-part="ongoing"] {
+    background-color: CanvasText;
+    background-image: repeating-linear-gradient(120deg, transparent 0 4px, Canvas 4px 6px);
+  }
   .pb-wait-key span:not([data-part])::before { background-color: Canvas; }
 }

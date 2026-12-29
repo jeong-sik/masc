@@ -1,11 +1,12 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { ok } from '../../../lib/result'
 import { fakeLineServer } from '../../../test-support/model-line'
 import { makeSettings } from '../../../test-support/model-settings'
 import { createSaveLine } from '../save-line'
 import type { FlowServer } from './connect-flow'
 import { foundRow, inPlace, openConnectSession } from './connect-session'
-import type { Found } from './connections-read'
+import type { Connections, Found } from './connections-read'
 import type { signIn } from './sign-in'
 
 const found = (service: string, login: string | null = null): Found => ({ service, label: service, way: { kind: 'own_login', variable: null }, login, sameLoginAs: [] })
@@ -73,4 +74,31 @@ it('ends the login of a row when another one is unfolded, and does not connect w
   expect(seen.map((signal) => signal.aborted)).toEqual([true])
   expect(session.flow.rows.value.get('service/codex')?.phase).toEqual({ kind: 'idle' })
   expect(connect).not.toHaveBeenCalled()
+})
+
+afterEach(() => {
+  resetAuthStateForTests()
+})
+
+it('blocks lookAgain and drops in-flight find replies after sessionEpoch advances without close', async () => {
+  const reread = vi.fn(async () => null)
+  let resolveFetch: ((value: ReturnType<typeof ok<Connections>>) => void) | null = null
+  const fetch = vi.fn(() => new Promise<ReturnType<typeof ok<Connections>>>((resolve) => {
+    resolveFetch = resolve
+  }))
+  const session = openConnectSession(serverWith({ reread }), fetch)
+
+  // Case 1: In-flight find reply arriving after sessionEpoch advances is dropped.
+  const inflight = session.lookAgain()
+  expect(reread).toHaveBeenCalledTimes(1)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  bumpSessionEpoch()
+  resolveFetch!(ok({ found: [found('codex')], services: [], ownServer: null }))
+  await inflight
+  expect(session.look.value.connections).toBeNull()
+
+  // Case 2: Calling lookAgain after sessionEpoch advanced calls neither server.reread nor fetch.
+  await session.lookAgain()
+  expect(reread).toHaveBeenCalledTimes(1)
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

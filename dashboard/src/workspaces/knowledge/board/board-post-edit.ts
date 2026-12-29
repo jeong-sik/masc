@@ -54,7 +54,7 @@ export function BoardPostEdit(props: {
     return html`
       <div className="kn-stack-1">
         <span className="kn-field-label">현재 저장된 ${label}</span>
-        <div className="kn-diff-box"><pre>${current[field]}</pre></div>
+        <div className="kn-diff-box" tabIndex=${0} role="group" aria-label=${`현재 저장된 ${label}`}><pre>${current[field]}</pre></div>
         ${conflict(field) ? html`
           <div className="kn-actions">
             <button type="button" className="btn-ghost" onClick=${() => setDraft({

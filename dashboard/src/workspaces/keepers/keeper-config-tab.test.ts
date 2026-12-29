@@ -1044,6 +1044,75 @@ describe('Keeper connections', () => {
     })
   })
 
+  it('suppresses toast and error when admin permission drops synchronously before an in-flight OAuth mutation resolves', async () => {
+    resetShellStateForTests()
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    let resolveRefresh: ((r: Response) => void) | null = null
+    let resolveClient: ((r: Response) => void) | null = null
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
+      if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
+      if (url.includes('/graphql')) {
+        return json({ data: {
+          gateConnectors: [],
+          keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha'] },
+        } })
+      }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
+      if (url.includes('/attached-tools')) {
+        return json({
+          providers: [{
+            ...slack, attached: true, enabled: true, tools: ['a'], accounts,
+            login_kept_here: true, app_required: true, client_secret_required: true,
+          }],
+        })
+      }
+      const path = new URL(url, 'http://localhost').pathname
+      if (path.endsWith('/identity-refresh') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveRefresh = resolve })
+      }
+      if (path.endsWith('/oauth/client') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveClient = resolve })
+      }
+      return json({ ok: true })
+    })
+
+    const { view } = renderAlpha()
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
+    await waitFor(() => expect(resolveRefresh).not.toBeNull())
+
+    // Same-epoch permission drop synchronously right before resolving the fetch (before React effect commits)
+    await act(async () => {
+      authSession.value = makePlayerSession()
+      resolveRefresh!(json({ ok: true }))
+    })
+    expect(shellToasts.value).toEqual([])
+    expect(within(view.getByTestId('keeper-service-logins')).queryByRole('alert')).toBeNull()
+
+    // Restore admin, submit OAuth client form, and drop permission synchronously before settlement
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+    })
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 앱 설정' }))
+    fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'cid-perm' } })
+    fireEvent.input(view.getByLabelText('OAuth Client Secret'), { target: { value: 'csec-perm' } })
+    fireEvent.click(view.getByRole('button', { name: '공용 앱 저장' }))
+    await waitFor(() => expect(resolveClient).not.toBeNull())
+
+    await act(async () => {
+      authSession.value = makePlayerSession()
+      resolveClient!(json({ error: { message: 'late client failure' } }, 400))
+    })
+    expect(shellToasts.value).toEqual([])
+    expect(view.queryByText(/late client failure/)).toBeNull()
+  })
+
   it('KeeperWebhooksCard marks aria-invalid only for local key format errors and not for server save errors', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)

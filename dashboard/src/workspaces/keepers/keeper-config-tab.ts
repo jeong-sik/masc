@@ -225,6 +225,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     mountedRef.current
     && activeKeeperRef.current === targetKeeper
     && isEpochCurrent(startEpoch)
+    && canAdminOperatorKeeper(ownership, authSession.peek())
     && providerBusyRef.current.get(provider) === token
   const endProviderBusy = (provider: string, token: number, targetKeeper: string, startEpoch: number) => {
     if (activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || providerBusyRef.current.get(provider) !== token) return
@@ -399,7 +400,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       // Another Keeper's request (or an earlier A→B→A visit) finishing is not this one's to clear.
       const stillCurrent = account === undefined
         ? isProviderTokenCurrent(prov.provider, token, targetKeeper, startEpoch)
-        : mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && accountBusyTokenRef.current === token
+        : mountedRef.current
+          && activeKeeperRef.current === targetKeeper
+          && isEpochCurrent(startEpoch)
+          && canAdminOperatorKeeper(ownership, authSession.peek())
+          && accountBusyTokenRef.current === token
       if (!stillCurrent) return
       if (res.ok) {
         setOauthError(null)
@@ -440,7 +445,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
       const stillCurrent = account === undefined
         ? isProviderTokenCurrent(prov.provider, token, targetKeeper, startEpoch)
-        : mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && accountBusyTokenRef.current === token
+        : mountedRef.current
+          && activeKeeperRef.current === targetKeeper
+          && isEpochCurrent(startEpoch)
+          && canAdminOperatorKeeper(ownership, authSession.peek())
+          && accountBusyTokenRef.current === token
       if (!stillCurrent) return
       if (res.ok) {
         // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
@@ -641,7 +650,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       dryRun,
       changes: sent,
     })
-    if (!isEpochCurrent(startEpoch)) return
+    if (!isEpochCurrent(startEpoch) || !canAdminOperatorKeeper(ownership, authSession.peek())) return
     const isStillHere = mountedRef.current && activeKeeperRef.current === targetKeeper
     if (!dryRun && !res.ok && !(isStillHere && isDockShown.current)) {
       pushShellToast(`${targetKeeper} 설정을 저장하지 못했습니다: ${res.error.message}`, 'error')
@@ -902,7 +911,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       clientSecret: clientDrawer.clientSecret,
                       scopes: clientDrawer.scopes,
                     })
-                    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || clientBusyTokenRef.current !== token) return
+                    if (
+                      !mountedRef.current
+                      || activeKeeperRef.current !== targetKeeper
+                      || !isEpochCurrent(startEpoch)
+                      || !canAdminOperatorKeeper(ownership, authSession.peek())
+                      || clientBusyTokenRef.current !== token
+                    ) return
                     if (!res.ok) {
                       setOauthError(`앱 등록 실패: ${res.error.message}`)
                       return

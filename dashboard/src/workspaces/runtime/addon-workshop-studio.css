@@ -181,6 +181,7 @@
 .lw-report li > small { display: block; }
 .lw-report li p { margin-top: var(--sp-1); white-space: pre-line; }
 .lw-findings { max-height: 25em; overflow: auto; }
+.lw-findings:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .lw-reader { gap: var(--sp-1); padding-block: var(--sp-1); }
 .lw-reader button.lw-link { justify-self: start; text-align: start; color: var(--info-fg); font-size: var(--fs-13); }
 .lw-report > .lw-reader > h3 { color: var(--ok-fg); }

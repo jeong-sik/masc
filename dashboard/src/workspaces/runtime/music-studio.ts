@@ -194,8 +194,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
       </button>
     </p>`}
     ${available === 'active' && placement !== undefined && placement.kind !== 'here' && html`
-      <p role=${placement.kind === 'checking' ? 'status' : 'alert'}>
-        ${placementMessage(placement)}
+      <p>
+        <span role=${placement.kind === 'checking' ? 'status' : 'alert'}>${placementMessage(placement)}</span>
         ${placement.kind === 'elsewhere' && html`
           <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
             그 설치의 Music Studio 열기
@@ -207,8 +207,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
       </p>
     `}
     ${error &&
-    html`<p role="alert">
-      ${error}
+    html`<p>
+      <span role="alert">${error}</span>
       <button type="button" className="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         설치 다시 확인
       </button>

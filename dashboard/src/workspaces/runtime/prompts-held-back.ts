@@ -70,8 +70,8 @@ export function HeldBackTexts(props: {
   const texts = heldBack.flatMap((text) => (text?.heldBackReason == null ? [] : [text]))
   if (texts.length === 0) return null
   return html`
-    <div role="alert" className="ap-error" data-testid="prompts-held-back">
-      <div>저장했지만 서버가 쓰지 않는 글 ${texts.length}개</div>
+    <div className="ap-error" data-testid="prompts-held-back">
+      <div role="alert">저장했지만 서버가 쓰지 않는 글 ${texts.length}개</div>
       ${texts.map((text) => html`
         <${HeldBackText} key=${text.id} text=${text} canEdit=${props.canEdit} writes=${props.writes} />
       `)}

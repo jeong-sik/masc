@@ -59,8 +59,8 @@ export function ConnectNote() {
   const { stored } = useModels()
   const missed = connectMissed.value
   return missed && html`
-    <div className="mdl-note" role="alert">
-      <div className="mdl-note-text"><p>${missed.service !== null && html`<b>${missed.service}</b>${' '}`}${outcomeWords(missed.outcome, stored)}</p></div>
+    <div className="mdl-note">
+      <div className="mdl-note-text" role="alert"><p>${missed.service !== null && html`<b>${missed.service}</b>${' '}`}${outcomeWords(missed.outcome, stored)}</p></div>
       <div className="mdl-note-acts"><${Press} onPress=${dismissMissed}>${say('닫기', 'Close')}<//></div>
     </div>
   `

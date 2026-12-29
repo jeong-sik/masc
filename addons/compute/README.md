@@ -162,6 +162,41 @@ the worker retains the disk and logs unconfirmed
 writeback even after it releases the VM. Check recent output against its
 source or rebuild it. A later successful sync cannot restore lost bytes.
 
+### One workspace pool for new Keepers
+
+For a dedicated Linux worker, replace the individual `[workspaces.*]`
+entries with one template. Keep the profile and resource limits. A worker
+offering only workspaces can set `keepers = []` to admit no compute jobs.
+
+```toml
+[workspace_pool]
+profile = "linux"
+work_size = "2g"
+idle_sec = 30
+```
+
+Use a separate worker state directory and a separate SSH key held only by
+the MASC server. This key can select any Keeper in this pool. Give each
+independent MASC workspace its own pool, state and key. Never give that
+key to an individual Keeper or add it to a guest image.
+
+```text
+restrict,command="/home/compute/bin/masc-firecracker workspace-pool-request /home/compute/.local/state/masc-pool" ssh-ed25519 PUBLIC_KEY_FOR_SERVER
+```
+
+On the corresponding MASC endpoint, keep `remote_root = "/masc-work"`
+and add `workspace_pool = "firecracker"`. Set `default_for_new_keepers = true`
+on at most one such endpoint. The server binds each SSH channel to the
+Keeper principal. Each Keeper gets a separate persistent disk. A request
+can select neither the profile nor the worker's launch command.
+
+With a default, `masc keeper-create --name builder --instructions 'Review local files.'`
+uses create-only admission. The dashboard offers the same selection. The
+saved declaration names the SSH endpoint and inherits its offline guest
+network. Explicit sandbox choices and existing declarations stay in place.
+To stop assigning this pool automatically, set `default_for_new_keepers = false`.
+Keep the endpoint, key and worker available to its existing Keepers.
+
 The command holds its normal Keeper timeout. The worker reserves the same
 CPU and memory for a workspace as for a job of that profile, once per VM.
 Other work can reclaim an idle workspace before its idle interval ends.

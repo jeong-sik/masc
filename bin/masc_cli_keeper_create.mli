@@ -69,11 +69,16 @@ val target_origin : host:string -> port:int -> (string, string) result
     since an IPv6 wildcard leaves 127.0.0.1 at its port to whichever process
     binds it. Refusals end with ["Nothing was created."]. *)
 
+val workspace_default_requested : flags -> bool
+(** Omitting all sandbox options requests the server's configured workspace
+    pool. Send that declaration with create-only admission. *)
+
 val declaration_of_flags : flags -> (Yojson.Safe.t, string) result
 (** The [keeper_up] declaration these flags describe, or the one sentence the
     operator has to act on.
 
-    Refuses a missing [network_mode]. On a create that field decides whether
+    Except for a workspace pool request, refuses a missing [network_mode].
+    On a create that field decides whether
     the guest reaches the network at all and the server's default is [none],
     so an omission here is how a keeper whose work is web search is made
     unable to do it. The spelling is not judged: a value this command does not

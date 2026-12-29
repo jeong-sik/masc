@@ -79,7 +79,11 @@ let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool
     tool_result_error ~class_:Tool_result.Runtime_failure
       (Runtime_startup_state.message reason)
   | Not_initialized | Available ->
-  match Keeper_turn_up_args.parse ?docker_preflight ?judged_keeper ctx configuration_args with
+  let create_only = match intent with
+    | Keeper_turn_up_admission.Create_only -> true
+    | Upsert | Start_declaration _ -> false
+  in
+  match Keeper_turn_up_args.parse ?docker_preflight ~create_only ?judged_keeper ctx configuration_args with
   | Error result -> result
   | Ok p ->
     (match

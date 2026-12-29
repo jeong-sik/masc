@@ -18,9 +18,9 @@ let instructions_flag =
 
 let sandbox_profile_flag =
   let doc =
-    "Sandbox isolation profile: docker, microvm or remote_ssh. Required unless \
-     --edit is given; a creation without one is refused by the server. The \
-     spelling is the server's to judge, not this command's."
+    "Sandbox isolation profile (docker, microvm or remote_ssh). Omit all \
+     sandbox flags to create a new Keeper on the configured Firecracker \
+     workspace pool. That path refuses to update existing Keepers."
   in
   Arg.(value & opt string "" & info [ "sandbox-profile" ] ~docv:"PROFILE" ~doc)
 
@@ -42,9 +42,8 @@ let network_mode_flag =
      gains is in this help text without an edit here. *)
   let doc =
     Printf.sprintf
-      "Whether the sandbox guest reaches the network: %s. Required: the \
-       server's own default for docker and microvm is none, which is why this \
-       command will not send a declaration that leaves it unsaid. %s"
+      "Whether the sandbox guest reaches the network (%s). Required with \
+       an explicit sandbox profile. A managed workspace pool runs offline. %s"
       (String.concat ", " (List.map fst Masc_cli_keeper_create.network_mode_behaviours))
       (String.concat
          " "
@@ -327,6 +326,10 @@ let post_declaration ~base_path ~host ~port (request : Masc_cli_keeper_create.re
     code
 
 let run base_path host port flags_result edit create_only =
+  let create_only =
+    create_only || (not edit && Result.fold ~ok:Masc_cli_keeper_create.workspace_default_requested
+      ~error:(fun _ -> false) flags_result)
+  in
   let declaration_result =
     match edit, flags_result with
     | true, Ok flags when not (flags_are_absent flags) ->
@@ -392,8 +395,11 @@ let cmd =
          when --host is non-loopback or the local-operator credential is \
          missing."
     ; `P
-        "--network-mode is required, on the flags and in the --edit form \
-         alike. The server's default for docker and microvm is none, which \
+        "With all sandbox flags omitted, a new Keeper uses the installed \
+         workspace pool. Its Firecracker guest works offline. This requires \
+         a configured default and always implies --create-only. With an \
+         explicit profile or --edit, --network-mode is required. The \
+         server's default for docker and microvm is none, which \
          gives the guest no network at all, so a Keeper whose work is web \
          search or repository traffic has to say here which network it gets. \
          This command refuses rather than choosing for you. The modes, from \

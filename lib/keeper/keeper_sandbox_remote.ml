@@ -8,6 +8,7 @@ open Result.Syntax
 
 type openssh =
   { endpoint : Exec_ssh_endpoint.t
+  ; workspace_keeper : Keeper_id.Keeper_name.t option
   ; ssh_bin : string
   ; identity_file : string
   ; known_hosts_file : string
@@ -325,7 +326,17 @@ let workspace_root (t : t) =
   | Openssh _ | Microvm _ -> per_keeper_workspace_root t
 ;;
 
+let bind_workspace ~keeper_name (o : openssh) =
+  let workspace_keeper =
+    match o.endpoint.channel with
+    | Shell -> None
+    | Firecracker_pool _ -> Keeper_id.Keeper_name.of_string keeper_name |> Result.to_option
+  in
+  { o with workspace_keeper }
+;;
+
 let of_openssh ~base_path ~keeper_name (o : openssh) =
+  let o = bind_workspace ~keeper_name o in
   let remote_root = Exec_ssh_endpoint.effective_remote_root o.endpoint in
   let identity = openssh_identity ~base_path o in
   { name = o.endpoint.name
@@ -540,12 +551,34 @@ type carrier =
 (* What the login shell of an OpenSSH endpoint runs for [command]. *)
 let ready_command command = Printf.sprintf "echo %s && exec %s" ready_line command
 
+type ssh_operation = Open_master | Probe_shim | Run_shim
+
+let ssh_command (o : openssh) operation =
+  match o.endpoint.channel with
+  | Shell ->
+    let shim = openssh_shim o.endpoint in
+    (match operation with
+     | Open_master -> Printf.sprintf "%s %s && exec cat" shim probe_flag
+     | Probe_shim -> ready_command (shim ^ " " ^ probe_flag)
+     | Run_shim -> ready_command shim)
+  | Firecracker_pool _ ->
+    (* The server principal, never a path or a command from the request.
+       An unbound endpoint (e.g. a group check box) cannot open a channel. *)
+    (match o.workspace_keeper with
+     | None -> "false"
+     | Some name ->
+       let verb = match operation with
+         | Open_master -> "open" | Probe_shim -> "probe" | Run_shim -> "run"
+       in
+       Printf.sprintf "masc-workspace %s %s" (Keeper_id.Keeper_name.to_string name) verb)
+;;
+
 let carrier t =
   match t.transport with
   | Openssh openssh ->
     Ssh_client
       { openssh
-      ; request = openssh_prefix openssh @ [ ready_command (openssh_shim openssh.endpoint) ]
+      ; request = openssh_prefix openssh @ [ ssh_command openssh Run_shim ]
       }
   | Docker_exec c ->
     Local_process
@@ -689,7 +722,7 @@ let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : op
       (Keeper_ssh_connection.limits
          ~opens_within_sec:(first_answer_sec ~connect_timeout_sec:endpoint.connect_timeout_sec))
     { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
-    ; open_command = Printf.sprintf "%s %s && exec cat" (openssh_shim endpoint) probe_flag
+    ; open_command = ssh_command o Open_master
     ; identity_file = o.identity_file
     ; known_hosts_file = o.known_hosts_file
     }
@@ -1116,7 +1149,7 @@ let ask_shim_over_ssh t (openssh : openssh) =
           let waited_sec = Keeper_ssh_connection.answers_within_sec in
           (match
              Keeper_ssh_connection.run lease
-               ~command:(ready_command (openssh_shim openssh.endpoint ^ " " ^ probe_flag))
+               ~command:(ssh_command openssh Probe_shim)
                ~ready_line ~ready_within_sec:waited_sec ~timeout_sec:waited_sec ~request:""
                ~on_request_write:ignore ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore
                ~on_ended:(hand_over session)
@@ -1366,6 +1399,7 @@ let observed_openssh ~base_path (o : openssh) =
 ;;
 
 let report_openssh ~keeper_name ~base_path (o : openssh) =
+  let o = bind_workspace ~keeper_name o in
   match observed_openssh ~base_path o with
   | Some shared ->
     report_shared ~keeper_name ~lane:"remote_ssh" ~endpoint:o.endpoint.name shared
@@ -2102,7 +2136,7 @@ let send_over_ssh (openssh : openssh) lease ~session ~deadline ~budget ~frame ~o
   in
   match
     Keeper_ssh_connection.run lease
-      ~command:(ready_command (openssh_shim openssh.endpoint))
+      ~command:(ssh_command openssh Run_shim)
       ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
   with

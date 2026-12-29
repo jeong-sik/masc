@@ -52,8 +52,16 @@ type tenant = private
   }
 [@@deriving show, eq]
 
+type channel =
+  | Shell
+  | Firecracker_pool of { default_for_new_keepers : bool }
+[@@deriving show, eq]
+(** A pool takes a server-bound Keeper name and one of three shim operations.
+    Its forced-command key belongs to this MASC server, never to a guest. *)
+
 type t =
   { name : string  (** Registry key — the [<name>] in the table header. *)
+  ; channel : channel
   ; host : string  (** Remote host (required). *)
   ; user : string  (** Remote unix user (required). *)
   ; port : int  (** ssh port. Default {!default_port}. *)
@@ -104,6 +112,9 @@ val make_tenant :
 
 val effective_remote_root : t -> string
 val keeper_parent : t -> string
+
+val creation_default : t list -> (t option, string) result
+(** At most one pool may be selected for new Keepers. *)
 
 val same_account : t -> t -> bool
 (** Whether two registry entries reach one remote account: the same host,

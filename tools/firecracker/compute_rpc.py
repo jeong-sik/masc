@@ -176,7 +176,7 @@ def serve(config: Path) -> None:
     cfg = fields(tomllib.loads(config.read_text()), {
         "worker_id", "state_dir", "shim_path", "shim_source", "keepers", "profiles",
         "max_cpus", "max_memory_mib", "max_queued",
-    }, {"workspaces"})
+    }, {"workspaces", "workspace_pool"})
     worker_id = label(cfg["worker_id"], "worker ID")
     state = state_path(Path(cfg["state_dir"]))
     shim = Path(cfg["shim_path"])
@@ -185,7 +185,7 @@ def serve(config: Path) -> None:
     max_cpus = positive(cfg, "max_cpus")
     max_memory = positive(cfg, "max_memory_mib")
     max_queued = positive(cfg, "max_queued")
-    if not isinstance(cfg["keepers"], list) or not cfg["keepers"]:
+    if not isinstance(cfg["keepers"], list) or (not cfg["keepers"] and "workspace_pool" not in cfg):
         raise Refusal("configure at least one allowed Keeper")
     keepers = frozenset(label(keeper, "Keeper name") for keeper in cfg["keepers"])
     if not isinstance(cfg["profiles"], dict) or not cfg["profiles"]:
@@ -205,13 +205,13 @@ def serve(config: Path) -> None:
         profiles[label(name, "profile")] = Profile(
             profile["image"], cpus, memory, profile["work_size"], positive(profile, "timeout_sec"),
         )
-    specs = workspace_ssh.declarations(cfg.get("workspaces", {}), profiles)
+    specs = workspace_ssh.policy(cfg, profiles)
     if specs:
         logging.basicConfig(level=logging.INFO)
     with locked(state):
         path = state / "compute.sock"
         operator_path = state / "operator.sock"
-        workspace_path = state / "workspace.sock"
+        workspace_path = state / ("pool.sock" if "workspace_pool" in cfg else "workspace.sock")
         clear_socket(path)
         clear_socket(operator_path)
         clear_socket(workspace_path)

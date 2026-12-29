@@ -413,7 +413,7 @@ let build_box : Exec_ssh_endpoint.t =
   ; identity_file = ".masc/ssh/build-box.key"
   ; known_hosts_file = ".masc/ssh/known_hosts.d/build-box"
   ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
-  ; max_concurrent_sessions = 1; env_allowlist = []; tenant = None; private_home = false
+  ; max_concurrent_sessions = 1; env_allowlist = []; channel = Exec_ssh_endpoint.Shell; tenant = None; private_home = false
   ; allowed_paths = [] }
 ;;
 
@@ -427,7 +427,30 @@ let openssh_stub ~dir ~mode endpoint : Keeper_sandbox_remote.openssh * string =
   let identity_file = Filename.concat dir "key" in
   let known_hosts_file = Filename.concat dir "hosts" in
   List.iter Ssh_stand_in.save_key [ identity_file; known_hosts_file ];
-  { endpoint; ssh_bin; identity_file; known_hosts_file }, frame_path
+  { endpoint; workspace_keeper = None; ssh_bin; identity_file; known_hosts_file }, frame_path
+;;
+
+let test_pool_follows_the_principal () =
+  let base_path = temp_dir () in
+  let endpoint = { build_box with remote_root = "/masc-work"
+    ; channel = Firecracker_pool { default_for_new_keepers = true } } in
+  let create keeper_name = Keeper_sandbox_ssh.create ~base_path ~keeper_name ~endpoint () in
+  let route keeper =
+    match create keeper with
+    | Error error -> fail error
+    | Ok state ->
+      check string "private directory" ("/masc-work/" ^ keeper)
+        (Keeper_sandbox_remote.workspace_root state);
+      (match Keeper_sandbox_remote.carrier state with
+       | Ssh_client { openssh; request } ->
+         check string "bound run" ("masc-workspace " ^ keeper ^ " run") (List.hd (List.rev request));
+         openssh
+       | Local_process _ | Guest_agent _ -> fail "missing SSH channel")
+  in
+  let a = route "keeper-a" and b = route "keeper-b" in
+  check bool "different SSH connection identities" true (a <> b);
+  check bool "stable connection for the same owner" true (a = route "keeper-a");
+  check bool "unsafe principal refused" true (Result.is_error (create "name extra"))
 ;;
 
 (* The OpenSSH command stays one shell word, because sshd hands the remote
@@ -1897,7 +1920,7 @@ let test_check_box_requests_belong_to_no_keeper () =
     ; identity_file = "key"; known_hosts_file = "hosts"
     ; remote_root = "/srv/masc"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
-    ; tenant = None
+    ; channel = Exec_ssh_endpoint.Shell; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
   let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
@@ -1971,7 +1994,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; identity_file = "key"; known_hosts_file = "hosts"
     ; remote_root = "/srv/masc"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
-    ; tenant = None
+    ; channel = Exec_ssh_endpoint.Shell; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
   let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
@@ -2037,7 +2060,7 @@ let test_shared_openssh_dispatches_belong_to_their_keepers () =
       ; identity_file = "key"; known_hosts_file = "hosts"
       ; remote_root = "/srv/masc"; connect_timeout_sec = 1
       ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]
-      ; tenant = None
+      ; channel = Exec_ssh_endpoint.Shell; tenant = None
       ; private_home = false; allowed_paths = [] }
   in
   let state keeper_name =
@@ -2353,6 +2376,7 @@ let () =
               test_container_exec_probe_argv_prefers_probe_prefix
           ; test_case "openssh command stays one word" `Quick
               test_openssh_command_stays_one_word
+          ; test_case "pool routes follow the Keeper principal" `Quick test_pool_follows_the_principal
           ; test_case "an outdated shim's repair is the transport's" `Quick
               test_the_outdated_shim_repair_is_the_transports
           ; test_case "the outdated-shim warning names the microVM repair" `Quick

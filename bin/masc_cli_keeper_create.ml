@@ -217,16 +217,29 @@ let target_origin ~host ~port =
          host)
 ;;
 
+let workspace_default_requested (flags : flags) =
+  Option.is_none flags.sandbox_profile && Option.is_none flags.network_mode
+  && Option.is_none flags.microvm_backend && Option.is_none flags.remote_endpoint
+  && Option.is_none flags.sandbox_image
+;;
+
+let sandbox_fields (flags : flags) =
+  match flags.sandbox_profile, flags.network_mode with
+  | None, None when workspace_default_requested flags -> Ok []
+  | None, _ -> Error missing_sandbox_profile_message
+  | Some _, None -> Error missing_network_mode_message
+  | Some profile, Some mode ->
+    Ok [ "sandbox_profile", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string profile)
+       ; "network_mode", `String (Keeper_types_profile_sandbox.network_mode_to_string mode) ]
+;;
+
 let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
   match String_util.trim_nonempty flags.name with
   | None -> Error missing_name_message
   | Some name ->
-    (match flags.sandbox_profile with
-     | None -> Error missing_sandbox_profile_message
-     | Some sandbox_profile ->
-       (match flags.network_mode with
-        | None -> Error missing_network_mode_message
-        | Some network_mode ->
+    (match sandbox_fields flags with
+     | Error message -> Error message
+     | Ok sandbox ->
           let instructions =
             match String_util.trim_nonempty flags.instructions with
             | None -> []
@@ -279,16 +292,8 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
           in
           Ok
             (`Assoc
-                ([ "name", `String name
-                 ; ( "sandbox_profile"
-                   , `String
-                       (Keeper_types_profile_sandbox.sandbox_profile_to_string
-                          sandbox_profile) )
-                 ; ( "network_mode"
-                   , `String
-                       (Keeper_types_profile_sandbox.network_mode_to_string
-                          network_mode) )
-                 ]
+                ([ "name", `String name ]
+                 @ sandbox
                  @ instructions
                  @ sandbox_image
                  @ microvm_backend
@@ -297,7 +302,7 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
                  @ board_interests
                  @ skills
                  @ max_context_override
-                 @ activation_mode))))
+                 @ activation_mode)))
 ;;
 
 let form_stem = Masc.Keeper_turn_up_args.creation_stem

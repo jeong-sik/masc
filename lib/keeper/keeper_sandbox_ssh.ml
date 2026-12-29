@@ -454,6 +454,7 @@ let openssh_configuration ?ssh_bin ~base_path
     | None -> Option.value (Atomic.get ssh_bin_override) ~default:"ssh"
   in
   { endpoint
+  ; workspace_keeper = None
   ; ssh_bin
   ; identity_file = resolve_path ~base_path endpoint.identity_file
   ; known_hosts_file = resolve_path ~base_path endpoint.known_hosts_file
@@ -469,6 +470,12 @@ let end_connections_with_key key =
 
 let create ?ssh_bin ~base_path ~keeper_name
     ~(endpoint : Exec_ssh_endpoint.t) () =
+  let* () =
+    match endpoint.channel with
+    | Shell -> Ok ()
+    | Firecracker_pool _ ->
+      Result.map (fun _ -> ()) (Keeper_id.Keeper_name.of_string keeper_name)
+  in
   let* () =
     Exec_ssh_endpoint.validate_destination
       ~host:endpoint.host ~user:endpoint.user

@@ -337,6 +337,22 @@ describe('Keeper creation asks where its commands run', () => {
     })
   })
 
+  it.each(['use', 'override'])('offers the installed workspace pool and respects the chosen sandbox (%s)', async (choice) => {
+    const pool = field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'pool'] }, 'pool')
+    schema([instructions, { ...profile, default_value: 'remote_ssh' }, image, pool])
+    const { view, create, onCreated, enterRole, chooseDocker } = form()
+    const selected = await view.findByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
+    expect(selected.value).toBe('pool')
+    expect(view.getByText(/Firecracker 기본 작업 공간/)).toBeTruthy()
+    enterRole()
+    if (choice === 'override') await chooseDocker()
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: choice === 'override' ? [withRole, ...docker] : [withRole, set(profile, 'remote_ssh'), set(pool, 'pool')],
+    }))
+  })
+
   it.each(['line', 'list'])('asks remote SSH for its endpoint (%s) and sends no image', async (source) => {
     const connection = source === 'list' ? field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'build'] }, null) : endpoint
     schema([instructions, profile, image, connection, backend])

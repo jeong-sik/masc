@@ -103,12 +103,12 @@ let with_ssh_fixture ?(before_session = "") f =
     { name = "fixture"; host = "fixture.invalid"; user = "masc"; port = 22
     ; identity_file; known_hosts_file
     ; remote_root = Filename.concat fixture.dir "remote"; connect_timeout_sec = 1
-    ; max_concurrent_sessions = 1; env_allowlist = []; tenant = None
+    ; max_concurrent_sessions = 1; env_allowlist = []; channel = Exec_ssh_endpoint.Shell; tenant = None
     ; private_home = false; allowed_paths = [] } in
   f { fixture with endpoint =
         Remote.of_openssh ~base_path:(Filename.concat fixture.dir "host")
           ~keeper_name:"stdio-fixture"
-          { endpoint; ssh_bin; identity_file; known_hosts_file } }
+          { endpoint; workspace_keeper = None; ssh_bin; identity_file; known_hosts_file } }
 
 let with_runtime f =
   Eio_main.run @@ fun env ->

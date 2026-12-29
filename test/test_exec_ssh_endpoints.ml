@@ -131,7 +131,7 @@ let test_roundtrip_full_fields () =
       ; connect_timeout_sec = 3
       ; max_concurrent_sessions = 2
       ; env_allowlist = [ "PATH"; "HOME" ]
-      ; tenant = None
+      ; channel = Exec_ssh_endpoint.Shell; tenant = None
       ; private_home = true
       ; allowed_paths = [ "/app"; "/srv/data" ]
       }
@@ -239,7 +239,7 @@ let test_roundtrip_defaults () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
-      ; tenant = None
+      ; channel = Exec_ssh_endpoint.Shell; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -266,7 +266,7 @@ let test_roundtrip_no_stray_name_field () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
-      ; tenant = None
+      ; channel = Exec_ssh_endpoint.Shell; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -496,11 +496,44 @@ let test_absent_section_is_empty_registry () =
   | Ok cfg ->
     check int "no endpoints" 0 (List.length cfg.Runtime_schema.exec_ssh_endpoints)
 
+let test_workspace_pool () =
+  let pool name =
+    endpoint_toml ~remote_root:"/masc-work" name
+      {|workspace_pool = "firecracker"
+default_for_new_keepers = true|}
+  in
+  let selected toml =
+    match parse_cfg toml with
+    | Error errors -> fail (render_errors errors)
+    | Ok config ->
+      (match Exec_ssh_endpoint.creation_default config.Runtime_schema.exec_ssh_endpoints with
+       | Ok (Some endpoint) -> endpoint
+       | Ok None -> fail "no pool selected"
+       | Error error -> fail error)
+  in
+  let first = selected (endpoint_toml "other" "" ^ pool "vm") in
+  check string "pool name" "vm" first.name;
+  let decoded = selected (Exec_ssh_endpoint.to_toml first) in
+  check bool "pool roundtrip" true (Exec_ssh_endpoint.equal first decoded);
+  List.iter (fun toml ->
+    match parse_cfg toml with
+    | Error _ -> ()
+    | Ok _ -> fail "invalid pool was accepted")
+    [ pool "one" ^ pool "two"
+    ; endpoint_toml "shell" "default_for_new_keepers = true"
+    ; endpoint_toml "bad-root" {|workspace_pool = "firecracker"|}
+    ; pool "vm" ^ "\nprivate_home = true\n"
+    ; pool "vm" ^ "\nenv_allowlist = [\"TOKEN\"]\n"
+    ; pool "vm" ^ "\nallowed_paths = [\"/srv\"]\n"
+    ]
+;;
+
 let () =
   run "exec ssh endpoints"
     [ ( "parse"
       , [ test_case "minimal endpoint + defaults" `Quick test_parse_minimal_endpoint
         ; test_case "explicit overrides" `Quick test_explicit_overrides
+        ; test_case "unique default pool and its constraints" `Quick test_workspace_pool
         ; test_case "absent section" `Quick test_absent_section_is_empty_registry
         ] )
     ; ( "roundtrip"

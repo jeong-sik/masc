@@ -547,7 +547,7 @@ let endpoint_config ~host =
     ; connect_timeout_sec = 1
     ; max_concurrent_sessions = 2
     ; env_allowlist = []
-    ; tenant = None
+    ; channel = Exec_ssh_endpoint.Shell; tenant = None
     ; private_home = false
     ; allowed_paths = [ "/app" ]
     }
@@ -575,7 +575,7 @@ let ssh_fixture endpoint ~mode =
   List.iter Ssh_stand_in.save_key [ identity_file; known_hosts_file ];
   let endpoint =
     Keeper_sandbox_remote.of_openssh ~base_path:base ~keeper_name:"keeper-a"
-      { endpoint; ssh_bin = install_ssh f ~mode; identity_file; known_hosts_file }
+      { endpoint; workspace_keeper = None; ssh_bin = install_ssh f ~mode; identity_file; known_hosts_file }
   in
   { f with endpoint }
 ;;

@@ -137,6 +137,53 @@ let test_complete_terms_precede_partial_evidence () =
      && Json.member "all_terms_count" shortened = `Null)
 ;;
 
+(* The reader has more matches than fit even on the largest page.
+   A private collection reverses the two frequencies for its owner only. *)
+let test_rank_resources_before_pagination () =
+  with_workspace @@ fun base_path ->
+  let module Index = Masc.World_memory_index in
+  let module Search = Masc.World_memory_search in
+  let entry keeper term i : Index.input =
+    let entry_id = Printf.sprintf "%s-%d" keeper i in
+    { entry_id; kind = Wiki_page; title = "항만 운항 공지"
+    ; uri = "masc://keepers/" ^ keeper ^ "/notes/" ^ entry_id
+    ; summary = term ^ " 관련 항로와 담당자 연락처를 확인하세요."
+    ; facets = ["안내문"]; sha256 = None }
+  in
+  let alert = entry keeper_name "결항안내" Search.max_limit in
+  let regular = List.init Search.max_limit (entry keeper_name "안개지연") in
+  let private_rows = List.init (2 * Search.max_limit) (entry "writer" "결항안내") in
+  let sync now inputs =
+    ignore (Index.sync ~base_path ~now ~actor:keeper_name ~unread:[] inputs |> world)
+  in
+  let page label reads_keeper =
+    let start = Sys.time () in
+    let result = world (Search.find ~base_path ~reads_keeper ~query:"안개지연 결항안내"
+      ~limit:Search.max_limit) in
+    Printf.eprintf "World resource lookup (%s): %d matches, %.3f ms CPU\n%!"
+      label result.total_matches ((Sys.time () -. start) *. 1000.);
+    let hits = List.map (function
+      | Search.Resource_hit hit -> hit.target_id, hit.score
+      | Search.Fact_hit _ -> fail "no fact in this resource index") result.hits in
+    check int "the page is full" Search.max_limit (List.length hits);
+    hits, result.total_matches
+  in
+  let visible = String.equal keeper_name in
+  sync 1. (alert :: regular);
+  let before, count = page "only visible resources stored" visible in
+  check string "rare visible notice leads" alert.entry_id (fst (List.hd before));
+  check int "one visible match beyond the page" (Search.max_limit + 1) count;
+  sync 2. (alert :: regular @ private_rows);
+  let broader, total = page "all sources granted" (Fun.const true) in
+  check int "all resources match for a shared reader" (count + List.length private_rows) total;
+  check bool "the formerly common notices now fill the first page" true
+    (List.for_all (fun (id, _) ->
+       List.exists (fun (row : Index.input) -> row.entry_id = id) regular) broader);
+  let restricted = page "private resources hidden" visible in
+  check bool "every public ID, score and count matches the isolated corpus"
+    true (restricted = (before, count))
+;;
+
 let test_same_id_new_kind_and_stale_index () =
   with_workspace @@ fun base_path ->
   let module Index = Masc.World_memory_index in
@@ -613,6 +660,8 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "trigram frequency excludes private resources before pagination" `Quick
+          test_rank_resources_before_pagination
       ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"
           `Quick test_same_id_new_kind_and_stale_index
       ; test_case "reader decisions still hold at the end of a search" `Quick

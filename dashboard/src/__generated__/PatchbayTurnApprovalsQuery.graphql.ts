@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<50484f81df08b2b699df89cf3ff6bed9>>
- * @relayHash 043678bf85dbc3d3a9a481a3d62a11bc
+ * @generated SignedSource<<ba45894727d75dd649c8572e0c062a7e>>
+ * @relayHash 5fa5f36f2ffaf86082ff1e3b3e05e7e5
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,13 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 18151d3f1c08b5a515bf15568a04316df019efec5e0afa2885f556784b9139c6
+// @relayRequestID fda7a4a8513ff5c5edec9802cdd2178adf64d3151ad9bdf8766576afd5d31694
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardGateApprovalQueuePhase = "BLOCKED" | "HUMAN_REQUIRED" | "JUDGING" | "QUEUED" | "%future added value";
 export type DashboardGateDecisionKind = "APPROVE" | "REJECT" | "%future added value";
 export type DashboardGateDecisionSource = "ALWAYS_ALLOWED" | "AUTO_JUDGE" | "HUMAN_OPERATOR" | "%future added value";
+export type DashboardGateStepKind = "ALLOWED" | "CLOSED_UNUSED" | "CONSUMED" | "REQUESTED" | "%future added value";
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
 export type PatchbayCableTurnBoundary = "LOG_START" | "READ_ERROR" | "WINDOW_LIMIT" | "%future added value";
 export type DashboardGateTurnInput = {
@@ -48,6 +49,7 @@ export type PatchbayTurnApprovalsQuery$data = {
       readonly __typename: "DashboardGateRecentResolvedReady";
       readonly items: ReadonlyArray<{
         readonly approvalId: string;
+        readonly approvalRef: string;
         readonly continuationHistory: {
           readonly attempts: ReadonlyArray<{
             readonly callsUntil: number;
@@ -64,6 +66,10 @@ export type PatchbayTurnApprovalsQuery$data = {
         readonly decisionSource: DashboardGateDecisionSource;
         readonly heldTool: string | null | undefined;
         readonly keeperName: string;
+        readonly recentSteps: ReadonlyArray<{
+          readonly at: number;
+          readonly kind: DashboardGateStepKind;
+        }> | null | undefined;
         readonly resolvedAt: number;
         readonly toolName: string;
         readonly turnRef: string | null | undefined;
@@ -253,6 +259,38 @@ v7 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
+                    "name": "approvalRef",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "DashboardGateStep",
+                    "kind": "LinkedField",
+                    "name": "recentSteps",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "kind",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "at",
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
                     "name": "decisionKind",
                     "storageKey": null
                   },
@@ -399,16 +437,16 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "043678bf85dbc3d3a9a481a3d62a11bc",
-    "id": "18151d3f1c08b5a515bf15568a04316df019efec5e0afa2885f556784b9139c6",
+    "cacheID": "5fa5f36f2ffaf86082ff1e3b3e05e7e5",
+    "id": "fda7a4a8513ff5c5edec9802cdd2178adf64d3151ad9bdf8766576afd5d31694",
     "metadata": {},
     "name": "PatchbayTurnApprovalsQuery",
     "operationKind": "query",
-    "text": "query PatchbayTurnApprovalsQuery(\n  $turn: DashboardGateTurnInput!\n) {\n  dashboardGate(forTurn: $turn) {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          origin {\n            turnRef\n          }\n          toolName\n          heldTool\n          requestedAt\n          phase\n          waitsForPerson\n        }\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          keeperName\n          turnRef\n          toolName\n          heldTool\n          resolvedAt\n          decisionKind\n          decisionSource\n          continuationHistory {\n            boundary\n            runningSince\n            runningRef\n            attempts {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n        }\n        page {\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query PatchbayTurnApprovalsQuery(\n  $turn: DashboardGateTurnInput!\n) {\n  dashboardGate(forTurn: $turn) {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          origin {\n            turnRef\n          }\n          toolName\n          heldTool\n          requestedAt\n          phase\n          waitsForPerson\n        }\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          keeperName\n          turnRef\n          toolName\n          heldTool\n          resolvedAt\n          approvalRef\n          recentSteps {\n            kind\n            at\n          }\n          decisionKind\n          decisionSource\n          continuationHistory {\n            boundary\n            runningSince\n            runningRef\n            attempts {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n        }\n        page {\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a64c163699a66438f2441c9dc5ff3e3b";
+(node as any).hash = "4aed2650aa1db6674289deaead506d6a";
 
 export default node;

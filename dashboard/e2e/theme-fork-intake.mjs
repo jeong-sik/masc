@@ -30,16 +30,30 @@ export async function forkIntakeFixture(page, origin, keeper, parent) {
   }
   const verify = async ({ swarm, capture, size, reveal }) => {
     assert.deepEqual(reads, [])
+    const started = Date.now()
     await swarm.getByRole('button', { name: /운영 Keeper Fork 보기/ }).click()
     const report = swarm.getByRole('region', { name: 'Fork 요청부터 수신까지' })
     await report.getByText('합류 후 34초').waitFor()
     await report.getByText('수신 미확인').waitFor()
     assert.deepEqual(reads, [parent])
     assert.ok(await report.evaluate(el => el.scrollWidth <= el.clientWidth))
-    assert.equal(await report.getByRole('button', { name: /#11/ }).count(), 1)
+    const rows = await report.getByRole('list', { name: /분기 \d+ 진행 순서/ }).evaluateAll(lists =>
+      lists.map(list => [...list.children].map(stage => stage.getBoundingClientRect().toJSON())))
+    assert.equal(rows.length, 2)
+    for (const stages of rows) {
+      assert.equal(stages.length, 5)
+      const inOrder = stages.every((box, i) => box.width > 0 && box.height > 0 &&
+        (i === 0 || box.left >= stages[i - 1].right || box.top >= stages[i - 1].bottom))
+      assert.ok(inOrder, 'Fork stages are visible in order without overlap')
+    }
+    const receipt = report.getByRole('button', { name: /#11/ })
+    assert.equal(await receipt.count(), 1)
+    await receipt.click({ trial: true })
+    console.info('Patchbay fork intake', size, 'open to actionable receipt', Date.now() - started, 'ms')
     await reveal(report)
     await capture(page, size + '-run-forks')
     await swarm.getByRole('button', { name: /운영 Keeper Fork 접기/ }).click()
+    await report.waitFor({ state: 'detached' })
   }
   return { access, verify }
 }

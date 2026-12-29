@@ -47,6 +47,12 @@ type permission_check =
   | Permission_outside_role
   | Permission_outside_set of { name : string }
 
+val narrowing_of_set :
+  Authz_state.t -> Authz_types.Permission_set_id.t -> permission_narrowing
+(** What the set would keep for a Member, also before the Member joins.
+    An unavailable or blocked set keeps nothing. For an existing user,
+    {!narrowing_of_principal} first checks whether a set applies at all. *)
+
 val narrowing_of_principal :
   Authz_state.t -> Authz_types.Principal.t -> permission_narrowing
 (** The narrowing in force for [principal] in [state]: {!Unnarrowed} for a

@@ -207,7 +207,7 @@ let no_access () = withheld "해설을 요청할 권한을 확인할 수 없습�
 
 let admitted (caller : Auth_gate.authenticated) =
   Eio.Fiber.check ();
-  match Access.active_binding_state ~permission:Masc_domain.CanAdmin caller.binding with
+  match Access.active_binding_state ~permission:World_access.ask_observer caller.binding with
   | None -> Error (no_access ())
   | Some state -> Ok state
 ;;

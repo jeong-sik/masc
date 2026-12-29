@@ -280,6 +280,8 @@ let entry state ~at_ms (permission_set_id, (set : Pss.permission_set)) =
         [ "permission_set_id", `String (Authz_types.Permission_set_id.to_string permission_set_id)
         ; "name", `String (E.Name.to_string set.definition.E.name)
         ; "permissions", `List permissions
+        ; "world_access", World_access.for_browser ~acts:true ~role:Masc_domain.Worker
+            ~narrowing:(Auth.narrowing_of_set state permission_set_id)
         ; "scope", scope
         ; "holders", `List holders
         ; "open_invitations", `Int (List.length invitations)
@@ -308,6 +310,11 @@ let effects : Yojson.Safe.t =
        (Effect.Set.elements (Effect.Set.of_list Effect.all)))
 ;;
 
+let world_access =
+  let preview role = World_access.for_browser ~acts:true ~role ~narrowing:Auth.Unnarrowed in
+  `Assoc [ "member", preview Masc_domain.Worker; "admin", preview Masc_domain.Admin ]
+;;
+
 let list (t : R.t) request =
   match R.admin_reading t request with
   | Error answer -> answer
@@ -325,6 +332,7 @@ let list (t : R.t) request =
        R.json
          R.Ok_200
          [ "permission_sets", `List entries
+         ; "world_access", world_access
          ; "member_permissions", member_permissions
          ; "effects", effects
          ])

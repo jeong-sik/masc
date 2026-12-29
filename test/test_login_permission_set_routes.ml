@@ -680,12 +680,19 @@ let a_revision_that_was_given_up_is_shown_and_made_again () =
         (List.assoc_opt id (listed (Ps.list routes (read admin))))
         (List.assoc_opt "revocation_pending")
     in
+    let memory () =
+      let fields = List.assoc id (listed (Ps.list routes (read admin))) in
+      List.assoc "world_access" fields
+      |> Yojson.Safe.Util.member "read_memory" |> Yojson.Safe.Util.to_string
+    in
     Alcotest.(check (option json_testable)) "the set is blocked" (Some (`Bool true)) (pending ());
+    Alcotest.(check string) "a blocked revision cannot promise a read" "outside_permission_set" (memory ());
     Alcotest.(check int)
       "revised again"
       204
       (code (Ps.revise routes (request admin) ~permission_set_id:id ~body:revised_body));
-    Alcotest.(check (option json_testable)) "the block is closed" (Some (`Bool false)) (pending ()))
+    Alcotest.(check (option json_testable)) "the block is closed" (Some (`Bool false)) (pending ());
+    Alcotest.(check string) "the new revision grants the read" "allowed" (memory ()))
 ;;
 
 let every_name_the_list_offers_can_be_saved () =

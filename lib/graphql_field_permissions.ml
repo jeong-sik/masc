@@ -4,8 +4,8 @@
 
 (* Who may enter a field. [Holds] asks the role the caller has; [Owns_provider]
    and [Owns_keeper] ask whether the caller manages providers or Keepers of
-   their own, which no role permission says: a [Player] and a service hold
-   [CanReadState] and own none. [Any_caller] admits every caller the route
+   their own, which no role permission says. A service can read state
+   without owning a Keeper. [Any_caller] admits every caller the route
    signed in: [node(id:)] leaves the check to the Node type the id names. *)
 type field_gate =
   | Any_caller
@@ -88,7 +88,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealthFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryDiff", Holds Masc_domain.CanReadState)
-  ; ("Query", "worldMemoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldMemoryDiff", Holds World_access.read_memory)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   (* A plan can only be reached through taskInspection. Its body also
@@ -137,7 +137,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "wikiPage", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiPages", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Holds Masc_domain.CanReadState)
-  ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldMemory", Holds World_access.read_memory)
   ; ("Query", "worldConstitution", Holds Masc_domain.CanReadState)
   ; ("Query", "boardPostMemories", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAsks", Holds Masc_domain.CanReadState)

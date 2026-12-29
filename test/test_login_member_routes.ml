@@ -992,6 +992,71 @@ let a_person_reads_their_own_access () =
             (read cookie))))
 ;;
 
+(* Follow a real browser session across attachment and promotion. Compare
+   the way in, what the Admin sees for the Member, and the actual read and
+   model gates, including a set with an intentionally misleading name. *)
+let world_access_follows_the_browser () =
+  let module Gate = Masc.Auth_gate in
+  let module Route = Masc.Route_access in
+  let module Sets = Login_permission_set_routes in
+  let module Json = Yojson.Safe.Util in
+  F.with_fixture_eio (fun t ->
+    let routes = t.F.login_routes and admin = Some t.admin_session in
+    let catalog () = Yojson.Safe.from_string (Sets.list routes (read admin)).body in
+    let preview role = Json.(member role (member "world_access" (catalog ()))) in
+    let access label user cookie ~readable ~ask =
+      let shown = member "world_access" (access_through routes t.admin_session user) |> Option.get in
+      let decide access =
+        let req : Gate.request =
+          { credentials =
+              { authorization = []; internal_token = []; query_credential = false
+              ; session_cookies = [Bs.Cookie.to_value cookie] }
+          ; method_ = Q.Unsafe; origin = Q.Same_origin; csrf = Some (Bs.csrf_token cookie) }
+        in
+        Gate.decide (get_ok (Z.read t.zone)) ~now_ms:(t.now_ms ()) access req
+      in
+      let memory =
+        match decide (Route.Ready_read Route.Signed_in) with
+        | Ok (Gate.Authenticated caller) ->
+          List.for_all (fun field ->
+            Masc.Graphql_field_permissions.authorize_caller_entry caller ~parent:"Query" ~field
+            |> Result.is_ok) ["worldMemory"; "worldMemoryDiff"]
+        | Ok (Anonymous | Judged_by_route) | Error _ -> false
+      in
+      let observer = Result.is_ok (decide (Route.Token_permission World_access.ask_observer)) in
+      let verify key expected actual =
+        let answer = Json.(member key shown |> to_string) in
+        Alcotest.(check string) (label ^ " " ^ key) expected answer;
+        Alcotest.(check bool) (label ^ " at the gate") actual (String.equal answer "allowed")
+      in
+      verify "read_memory" readable memory;
+      verify "ask_observer" ask observer;
+      shown
+    in
+    let worker = access "member" t.worker_user_id t.worker_session in
+    Alcotest.(check json) "an unrestricted invitation" (preview "member")
+      (worker ~readable:"allowed" ~ask:"outside_role");
+    ignore (access "player" t.player_user_id t.player_session ~readable:"outside_role" ~ask:"outside_role");
+    let created = Sets.create routes (request admin)
+        ~body:{|{"name":"Read everything","permissions":[],"scope":{"runtimes":"all","allowed_effects":"all"}}|} in
+    let id = Option.get (member "permission_set_id" created) |> Json.to_string in
+    let expected =
+      let entries = Json.(member "permission_sets" (catalog ()) |> to_list) in
+      List.find (fun set -> Json.(member "permission_set_id" set |> to_string) = id) entries
+      |> Json.member "world_access"
+    in
+    let attached = Sets.attach_member routes (request admin) ~user_id:(User_id.to_string t.worker_user_id)
+        ~body:(Printf.sprintf {|{"permission_set_id":%S}|} id) in
+    Alcotest.(check int) "attached" 204 (code attached);
+    Alcotest.(check json) "the preview is what the holder gets" expected
+      (worker ~readable:"outside_permission_set" ~ask:"outside_role");
+    committed "grant Admin, making the same set dormant" (F.grant_worker_admin t);
+    Alcotest.(check json) "the role takes precedence" (preview "admin")
+      (worker ~readable:"allowed" ~ask:"allowed");
+    committed "disable the account" (disable t.zone ~admin:t.admin_user_id t.worker_user_id);
+    ignore (worker ~readable:"not_acting" ~ask:"not_acting"))
+;;
+
 (* ["allowed"] is not all of an answer when a tool asks for a Keeper. The word beside
    it says on which Keepers the call goes through, so [Keeper_access.check], which
    judges the call, admits the person on those and on no other. *)
@@ -1469,6 +1534,7 @@ let () =
             `Quick
             the_ways_in_a_person_wrote_are_counted_while_they_are_open
         ; Alcotest.test_case "a person reads their own" `Quick a_person_reads_their_own_access
+        ; Alcotest.test_case "World previews agree with browser access" `Quick world_access_follows_the_browser
         ; Alcotest.test_case
             "the word for the Keeper of a tool is how the call is judged"
             `Quick

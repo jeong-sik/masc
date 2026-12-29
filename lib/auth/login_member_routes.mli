@@ -151,6 +151,8 @@ val narrowed_permissions
       with [permission_set_id], [name], [applied] ([true] while the stored role
       is Member, and [false] when an Admin holds it dormantly) and
       [narrowed_permissions], the role permissions cut by the set.
+    - [world_access]: {!World_access.for_browser} for the person's current
+      role, standing and applied set.
     - [permissions]: every permission of the catalog in declaration order, each
       with [held] from {!Auth.check_permission} and [tools], the names of the
       catalog tools that need it, sorted.

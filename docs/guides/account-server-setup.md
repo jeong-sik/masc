@@ -446,6 +446,17 @@ requests below.
   whether the person may call that tool, and `keeper` beside the answer says on
   whose Keepers. `patches` is `null` while the server refuses a patch file, and
   the server log names the file.
+- **World access.** Both access responses include `world_access`. Its
+  `read_memory` and `ask_observer` decisions apply to a browser session.
+  `outside_role` means the role lacks permission, `outside_permission_set`
+  means the set restricts it, and `not_acting` means the person cannot act.
+  `allowed` lets someone request the operation. The server checks individual
+  sources separately. The permissions also apply to other workspace actions.
+  In `GET /api/v1/auth/permission-sets`, the top-level `world_access` previews
+  the `member` and `admin` roles without a set. Each set previews an active
+  Member with that set. This reflects the current definition. It can change
+  before a person signs in. A Slack guest invitation alone grants neither
+  a browser session nor a workspace role.
 - **Stopping a person.** `POST /api/v1/auth/members/<user_id>/disable` ends
   every browser session and every PAT the person has, and every invitation
   they issued. After `.../enable` they sign in again and issue new tokens: a

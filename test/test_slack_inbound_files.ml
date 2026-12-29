@@ -763,7 +763,20 @@ let test_historical_upload_reads_the_actual_file () =
       | Ok [] -> fail "empty delivery"
       | Error error -> fail error) [image; frame; discord_frame; result])
     [Client.Codex; Client.Mcp];
-  check string "video explicitly remains a reference" "reference_only" (status (read "video/mp4" tiny_mp4));
+  let from_fields fields =
+    let presentation = Result.get_ok (Content.presentation_of_fields fields) in
+    status (read ~presentation "video/mp4" tiny_mp4)
+  in
+  List.iter (fun fields ->
+    check string "a video defaults to a reference" "reference_only" (from_fields fields))
+    [ []; ["video_poster", `Bool false] ];
+  (* Exercise the real bounded poster path on a truncated movie. Even on
+     hosts without ffmpeg the tool must report the missed frame. *)
+  Eio_main.run (fun env ->
+    Process_eio.init ~cwd_default:env#cwd ~proc_mgr:env#process_mgr ~clock:env#clock;
+    Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+      check string "requesting a frame runs the renderer" "unavailable"
+        (from_fields ["video_poster", `Bool true])));
   let observe _ ~kind:_ ~media_type:_ _ = M.Owned (M.Unavailable M.Invalid_source_reference) in
   let blocked = read ~observe "text/csv" csv in
   check string "a declared reader refusal cannot fall through to text" "unavailable" (status blocked);

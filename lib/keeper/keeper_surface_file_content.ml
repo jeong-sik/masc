@@ -12,6 +12,21 @@ type presentation =
   | Video_poster of (Attachment_store.t -> meta:Attachment_store.meta -> raw_bytes:string ->
       (string * string, Attachment_store.derivative_error) result)
 
+let video_poster store ~meta ~raw_bytes =
+  let blocking : Attachment_store.blocking_runner =
+    { run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) } in
+  try Attachment_store.get_video_poster ~blocking store ~meta ~raw_bytes with
+  | Sys_error _ | Unix.Unix_error _ ->
+    Error (Attachment_store.Transform_failed "Video poster storage unavailable")
+;;
+
+let presentation_of_fields fields =
+  match List.assoc_opt "video_poster" fields with
+  | None | Some (`Bool false) -> Ok As_uploaded
+  | Some (`Bool true) -> Ok (Video_poster video_poster)
+  | Some _ -> Error "video_poster must be a boolean"
+;;
+
 (* Discord has no link to a MASC person. Its gateway records who opened
    this conversation. Equality only permits this user's own upload in
    that room, never a change in trust for the text or subsequent actions. *)

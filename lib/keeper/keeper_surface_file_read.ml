@@ -15,14 +15,6 @@ type selection =
   ; presentation : Content.presentation
   }
 
-let video_poster store ~meta ~raw_bytes =
-  let blocking : Attachment_store.blocking_runner =
-    { run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) } in
-  try Attachment_store.get_video_poster ~blocking store ~meta ~raw_bytes with
-  | Sys_error _ | Unix.Unix_error _ ->
-    Error (Attachment_store.Transform_failed "Video poster storage unavailable")
-;;
-
 let request args =
   let open Result.Syntax in
   let* surface = Call.strict_string_opt "surface" args in
@@ -35,10 +27,7 @@ let request args =
   in
   let* fields = Json_decode_fields.object_fields ~context:"mode='file'" ~required
       ~optional:["video_poster"] args in
-  let* poster =
-    if List.mem_assoc "video_poster" fields then Json_decode_fields.required_bool_field args "video_poster"
-    else Ok false in
-  let presentation = if poster then Content.Video_poster video_poster else Content.As_uploaded in
+  let* presentation = Content.presentation_of_fields fields in
   let id key =
     let* value = Call.strict_string_opt key args in
     match value with

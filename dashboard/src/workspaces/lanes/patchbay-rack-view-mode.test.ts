@@ -76,8 +76,9 @@ describe('보기 and 편집', () => {
   }
   const mode = () => onRack('pb-mode-toggle')?.dataset.mode
   // What a reader hid lives in this browser across tests; each test starts with every module shown.
-  afterEach(() => {
-    hiddenModulesByPatch.value = new Map()
+  afterEach(async () => {
+    if (hiddenModulesByPatch.peek().size === 0) return
+    await act(async () => { hiddenModulesByPatch.value = new Map() })
   })
 
   // 「새 패치」 lived only in the 추가 menu, which 보기 does not draw, so a reader on a saved
@@ -299,6 +300,37 @@ describe('보기 and 편집', () => {
     expect(onRack('patchbay-cable-strip')).toBeNull()
     expect(onRack('pb-flow-chip-1')?.dataset.active).toBe('false')
     expect(container.querySelector('.pb-cable--focused')).toBeNull()
+  })
+
+  it('keeps the wiring layout across the two edit scopes and starts fresh on another patch', async () => {
+    const snapshot = handoffSnapshot()
+    const original = snapshot.patches[0]!
+    const other = { ...original, id: 'other', name: '다른 패치' }
+    await mountRack({ ...snapshot, patches: [original, other] })
+    await startEditing(container)
+    const rack = within(container)
+    const adjust = async () => {
+      await act(async () => { fireEvent.click(rack.getByRole('button', { name: '간격' })) })
+    }
+    const gap = () => rack.getByRole<HTMLInputElement>('slider', { name: /모듈 사이/ })
+    await adjust()
+    const initial = gap().value
+    await act(async () => {
+      fireEvent.input(gap(), { target: { value: '42' } })
+      fireEvent.click(rack.getByRole('button', { name: '곡선' }))
+    })
+    await press('pb-all-modules')
+    expect(onRack('pb-connected')).toBeNull()
+    await press('pb-connected-only')
+    expect(gap().value).toBe('42')
+    expect(rack.getByRole('button', { name: '곡선', pressed: true })).toBeTruthy()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+
+    await choosePatch(other.id)
+    await startEditing(container)
+    await adjust()
+    expect(gap().value).toBe(initial)
+    expect(rack.getByRole('button', { name: '직각', pressed: true })).toBeTruthy()
   })
 
   it('edits the three branches in place, then wires a new receiver from search without changing the others', async () => {

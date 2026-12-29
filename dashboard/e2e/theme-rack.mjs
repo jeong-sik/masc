@@ -38,8 +38,18 @@ export async function withRackGoals(page, origin) {
 }
 
 async function checkBanksFit(rack) {
-  const visible = await rack.evaluate(root => {
+  const visible = await rack.evaluate(async root => {
+    // Let the resize observers measure the new banks and redraw the overlay.
+    await document.fonts.ready
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
     const viewport = root.querySelector('.pb-connected-scroll').getBoundingClientRect()
+    for (const text of root.querySelectorAll('.pb-connected-title > div, .pb-port-label')) {
+      const label = text.getBoundingClientRect()
+      const card = text.closest('.pb-connected-card').getBoundingClientRect()
+      if (!label.height || label.top < card.top - 1 || label.bottom > card.bottom + 1) {
+        throw Error('Label outside card: ' + text.textContent)
+      }
+    }
     return [...root.querySelectorAll('.pb-connected-card, [data-pb-jack]')].every(el => {
       const box = el.getBoundingClientRect()
       return box.width > 0 && box.left >= viewport.left && box.right <= viewport.right
@@ -90,13 +100,53 @@ async function checkConnectedLayout(page, patch, size, capture) {
   await rack.getByRole('button', { name: '기본 간격' }).click()
   await spacing.click()
   await rack.getByRole('button', { name: 'dawn 위치 이동' }).press('ArrowLeft')
-  assert((await measure()).offset < initial.offset, 'The receiver did not move')
+  const moved = await measure()
+  assert(moved.offset < initial.offset, 'The receiver did not move')
+
+  // The same draft on the full shelf includes moon, an unused receiver.
+  const unused = page.getByTestId('pb-jack-' + inJack(moduleAddrKey({ kind: 'keeper', name: 'moon' }), 'inbox'))
+  await page.getByTestId('pb-all-modules').click()
+  await unused.waitFor()
+  await page.getByTestId('patchbay-cable-submit').waitFor({ state: 'attached' })
+  await unused.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
+  await page.mouse.move(0, 0)
+  await capture(page, size + '-rack-all-modules')
+  await page.getByTestId('pb-connected-only').click()
+  await rack.getByTestId('patchbay-cable-submit').waitFor({ state: 'attached' })
+  assert.equal(await unused.count(), 0)
+  assert.equal((await measure()).offset, moved.offset, 'Visiting the full shelf lost the position of dawn')
   await rack.getByRole('button', { name: '자동 정렬' }).click()
   assert.equal((await measure()).offset, initial.offset)
   await checkBanksFit(rack)
   assert(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Moving modules edited the patch')
   await rack.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, size + '-rack-connected')
+
+  // Resize this same edit session at maximum text size, without a trip to account settings.
+  const viewport = page.viewportSize()
+  const scale = await page.evaluate(() => {
+    const style = document.documentElement.style
+    const old = style.getPropertyValue('--ui-scale')
+    style.setProperty('--ui-scale', '1.35')
+    return old
+  })
+  try {
+    await checkBanksFit(rack)
+    const large = await measure()
+    assert(large.between > initial.between, 'The module rows did not grow with the text')
+    await rack.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await capture(page, size + '-rack-large-text')
+    await resizeDashboard(page, { ...viewport, width: size === 'phone' ? 412 : 1140 })
+    await checkBanksFit(rack)
+    const resized = await measure()
+    assert.notEqual(resized.across, large.across, 'Automatic spacing did not follow the rack width')
+    console.info('Patchbay rack', size, { initial, moved, large, resized })
+  } finally {
+    await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', value), scale)
+    await resizeDashboard(page, viewport)
+  }
+  await checkBanksFit(rack)
+  assert.deepEqual(await measure(), initial, 'Restoring the viewport changed the wiring layout')
 }
 
 // The long Keeper sends one signal and receives another. A short name

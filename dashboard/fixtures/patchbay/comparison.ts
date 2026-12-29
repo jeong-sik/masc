@@ -10,6 +10,8 @@ const layout = {
 }
 const comparisons = [
   layout,
+  { name: '편집 범위', first: 'rack-all-modules', second: 'rack-connected',
+    hint: '전체 모듈에는 아직 연결하지 않은 moon도 보입니다. 좌우 배선에는 연결된 모듈만 남습니다.' },
   { name: '차단과 통과', first: 'guided-cable-blocked', second: 'guided-cable-open',
     hint: '통과 조건을 바꿨을 때 미리보기 결과가 어떻게 달라지는지 확인하세요.' },
   { name: '승인 후 실행', first: 'run-trace', second: 'run-continuation',

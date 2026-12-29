@@ -23,7 +23,9 @@ export interface WiringOverlay {
   readonly layoutKey: string
 }
 
-interface ConnectedShelfProps {
+interface RackShelfProps {
+  readonly documentKey: string
+  readonly connected: boolean
   readonly cables: readonly PatchbayCable[]
   readonly groups: ReadonlyMap<string, string>
   readonly utilities: ReadonlyMap<string, PatchbayUtility>
@@ -31,7 +33,7 @@ interface ConnectedShelfProps {
   readonly onPick: (id: string) => void
   readonly onClearFilters: () => void
   readonly showHidden: (() => void) | null
-  readonly canvas: (overlay: WiringOverlay) => ReactNode
+  readonly canvas: (overlay?: WiringOverlay) => ReactNode
   readonly picker: ReactNode
 }
 
@@ -81,10 +83,12 @@ function Grip({ name, at, move }: {
   `
 }
 
-export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picker, onPick, onClearFilters, showHidden }: ConnectedShelfProps) {
+/** Keep just one chassis and one socket per address when changing edit scope. */
+export function RackShelf({ documentKey, connected, cables, jacks, groups, utilities, canvas, picker, onPick, onClearFilters, showHidden }: RackShelfProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
+    if (!connected) return
     const el = viewport.current
     if (!el) return
     const read = () => setWidth(el.clientWidth)
@@ -92,20 +96,34 @@ export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picke
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
     observer?.observe(el)
     return () => observer?.disconnect()
-  }, [])
+  }, [connected])
   // Use the space left by the inspector and sidebar. Only an explicit increase in spacing
   // should put the other end of a connection off the edge of a phone.
   const compact = width > 0 && width < 640
   const minAcross = compact ? 56 : 112
   const [customAcross, setAcross] = useState<number | null>(null)
   const [customBetween, setBetween] = useState<number | null>(null)
-  const autoAcross = compact ? width / 5 : width ? Math.min(232, width - 504) : 232
-  const across = Math.max(minAcross, customAcross ?? Math.floor(autoAcross / 4) * 4)
+  // Reserve a fifth of the available width for cables, rounded down to a slider step.
+  const autoAcross = width > 0 ? Math.min(232, Math.floor((width / 5) / 4) * 4) : 232
+  const across = Math.max(minAcross, customAcross ?? autoAcross)
   const between = customBetween ?? (compact ? 10 : 16)
   const [shape, setShape] = useState<Shape>('step')
   const [spacing, setSpacing] = useState(false)
   const [positions, setPositions] = useState<ReadonlyMap<string, Point2D>>(new Map())
-  const { senders, receivers, unavailable } = useMemo(() => wiringColumns(cables), [cables])
+  const columns = useMemo(() => connected ? wiringColumns(cables) : null, [connected, cables])
+  // Reset only the layout. Remounting the full shelf would lose its scroll
+  // position when the first cable creates a draft on an empty rack.
+  const [layoutFor, setLayoutFor] = useState(documentKey)
+  if (layoutFor !== documentKey) {
+    setLayoutFor(documentKey)
+    setAcross(null)
+    setBetween(null)
+    setShape('step')
+    setSpacing(false)
+    setPositions(new Map())
+  }
+  if (!columns) return canvas()
+  const { senders, receivers, unavailable } = columns
 
   function card(item: WiringCard, side: Side) {
     const { key, ports, address } = item

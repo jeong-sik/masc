@@ -9,6 +9,12 @@ export const scenes: readonly { name: string; shots: readonly { id: string; labe
     { id: 'rack-connected', label: '좌우 배선' },
     { id: 'rack-office', label: '다섯 갈래 배선' },
   ] },
+  { name: '모듈 편집', shots: [
+    { id: 'rack-all-modules', label: '전체 모듈' },
+    { id: 'rack-large-text', label: '좌우 배선 135%' },
+    { id: 'rack-goals', label: '목표 검색' },
+    { id: 'rack-receivers', label: '받는 잭 검색' },
+  ] },
   { name: '신호 추적', shots: [
     { id: 'run-order', label: '실행 순서' },
     { id: 'run-trace', label: '승인 기록' },

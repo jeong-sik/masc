@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef } from 'react'
 import { inJack, outJack } from '../../lib/patchbay-address'
-import { EFFECT_FILTER_PREFIX } from '../../patchbay/patchbay-effect-filter'
+import { toolBranch, type ToolConnection } from '../../patchbay/patchbay-tool-branch'
 import { keeperKey } from './patchbay-rack-helpers'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { CableFocus } from './patchbay-cable-focus'
@@ -18,7 +18,6 @@ import {
   SILENT_JACK_REASON,
   type GateEvalContext,
   type PatchbayCable,
-  type PatchbayJudge,
   type PatchbayPatch,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
@@ -105,8 +104,8 @@ export function useCableConnection(input: CableConnectionInput) {
 
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
-  const plug = (fromJack: string, toJack: string, review?: {
-    effect: string; judge: string | PatchbayJudge; inspect: (id: string) => void
+  const plug = (fromJack: string, toJack: string, review?: ToolConnection & {
+    readonly inspect: (id: string) => void
   }): boolean => {
     if (blockedReason !== null || inactiveOutput(fromJack, producedByJack)) return false
     const checked = check(fromJack, toJack)
@@ -117,10 +116,8 @@ export function useCableConnection(input: CableConnectionInput) {
       return false
     }
     const wire = newCable(cables, fromJack, toJack)
-    const added = review ? {
-      ...wire, whenFilter: EFFECT_FILTER_PREFIX + review.effect,
-      judge: typeof review.judge === 'string' ? review.judge : review.judge.id,
-    } : wire
+    const { added, append } = review ? toolBranch(wire, review)
+      : { added: wire, append: (lines: readonly PatchbayCable[]) => [...lines, wire] }
     const patchId = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)
     if (draft === null) {
       input.startNew({ ...createEmptyPatch(patchId, patchId), cables: [added] })
@@ -129,7 +126,7 @@ export function useCableConnection(input: CableConnectionInput) {
       // A new judge and the scoped cable enter the draft in one edit.
       const judge = review?.judge
       input.edit((prev) => ({
-        ...prev, cables: [...prev.cables, added],
+        ...prev, cables: append(prev.cables),
         ...(typeof judge === 'object' && { judges: [...(prev.judges ?? []), judge], clearedJudges: false }),
       }))
     }
@@ -137,17 +134,17 @@ export function useCableConnection(input: CableConnectionInput) {
     input.onConnected(patchId)
     if (review) review.inspect(added.id)
     else focus.selectCable(added.id)
-    preview.flash(added, { id: patchId, cables: [...cables, added], utilities }, gateContext)
+    preview.flash(added, { id: patchId, cables: append(cables), utilities }, gateContext)
     return true
   }
 
   const connect = (from: string, to: string) => plug(from, to)
-  const connectTool = (keeper: string, effect: string, judge: string | PatchbayJudge, inspect: (id: string) => void) => {
+  const connectTool = (request: ToolConnection, inspect: (id: string) => void) => {
     if (!draft || !isAdmin || owned) return false
-    const key = keeperKey(keeper)
+    const key = keeperKey(request.keeper)
     const from = outJack(key, 'tool_input')
     if (!begin(from)) return false
-    if (plug(from, inJack(key, 'tool_run'), { effect, judge, inspect })) return true
+    if (plug(from, inJack(key, 'tool_run'), { ...request, inspect })) return true
     dropCable()
     return false
   }

@@ -610,4 +610,42 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), own.id)
   assert.ok(await inspector.getByRole('checkbox', { name: '다른 대화에 게시' }).isChecked())
   console.info('Patchbay judge wiring', size, 'resumed instructions, posting and code use separate draft cables')
+
+  // Let channel-check take both posting destinations, then move only the
+  // local replies. Inspect all three cables after the split.
+  await inspector.getByRole('checkbox', { name: '같은 대화에 게시' }).check()
+  await effect.selectOption('answers_here')
+  const split = wiring.getByRole('button', { name: '이 작업만 분리' })
+  await activate(split)
+  const target = wiring.getByRole('combobox', { name: '패치 심판' })
+  await target.and(page.locator(':focus')).waitFor()
+  await target.selectOption('code-check')
+  await activate(wiring.getByRole('button', { name: '분리 취소' }))
+  await split.and(page.locator(':focus')).waitFor()
+  await activate(split)
+  assert.equal(await target.inputValue(), '', 'The cancelled judge is still selected')
+  await activate(wiring.getByRole('button', { name: '새 심판 만들기' }))
+  await wiring.getByTestId('pb-judge-id').fill('reply-check')
+  await instructions.fill('원래 대화에서 요청한 내용만 담았는지 확인합니다.')
+  const preview = wiring.getByRole('group', { name: '분리 미리보기' })
+  await reveal(preview)
+  assert.ok(await preview.evaluate(region => [...region.querySelectorAll('strong')].every(el => {
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+  })), 'The original judge and both branches must fit the rack')
+  await capture(page, size + '-approval-tool-split')
+  await activate(wiring.getByTestId('pb-judge-add'))
+  await inspector.and(page.locator(':focus')).waitFor()
+  assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), 'reply-check')
+  await reveal(local)
+  await capture(page, size + '-approval-tool-separated')
+  for (const [task, judge] of [
+    ['같은 대화에 게시', 'reply-check'], ['다른 대화에 게시', own.id], ['코드 실행', 'code-check'],
+  ]) {
+    await activate(local.getByRole('button', { name: task }))
+    assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), judge)
+    assert.equal(await selectedEffects.count(), 1)
+    assert.ok(await inspector.getByRole('checkbox', { name: task }).isChecked())
+  }
+  console.info('Patchbay split', size, 'cancelled once, then checked replies, channel posts and code separately')
 }

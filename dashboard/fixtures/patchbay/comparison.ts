@@ -20,6 +20,8 @@ const comparisons = [
     hint: '승인된 도구가 언제 실행됐는지 후속 턴의 시간순 기록에서 확인하세요.' },
   { name: '작업별 심판', first: 'approval-tool-start', second: 'approval-tool-branches',
     hint: 'dawn이 다른 대화에 게시할 때는 channel-check가, 코드를 실행할 때는 새로 연결한 code-check가 검토합니다.' },
+  { name: '한 작업 분리', first: 'approval-tool-split', second: 'approval-tool-separated',
+    hint: '같은 대화에 게시만 reply-check로 옮깁니다. 다른 대화에 게시와 코드 실행은 기존 심판에게 남습니다.' },
 ]
 
 export function Comparison({ source, active }: { source: HTMLElement; active: boolean }) {

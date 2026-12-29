@@ -71,6 +71,7 @@ import {
 } from './patchbay-keeper-cards'
 import { Judges, useJudgeEntry } from './patchbay-judges'
 import { ToolWiring } from './patchbay-tool-wiring'
+import type { ToolConnection } from '../../patchbay/patchbay-tool-branch'
 import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
@@ -1761,8 +1762,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 pause=${wiringPause}
                 startEditing=${viewing ? () => switchMode('edit') : undefined}
                 inspect=${inspectToolCable}
-                connect=${(keeper: string, effect: string, judge: string | PatchbayJudge) =>
-                  connection.connectTool(keeper, effect, judge, inspectToolCable)}
+                connect=${(request: ToolConnection) => connection.connectTool(request, inspectToolCable)}
               />
             `}
 

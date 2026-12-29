@@ -23,7 +23,7 @@ export interface NewApprovalRule {
 export interface NewPatchJudge {
   readonly initialId: string
   readonly judge: PatchbayJudge
-  readonly wiring: { readonly keeper: string; readonly effect: string } | null
+  readonly wiring: { readonly keeper: string; readonly effect: string; readonly splitKey: string | null } | null
 }
 
 export interface UnsavedPatch {

@@ -1,16 +1,10 @@
 (* The label an auto-judge resume failure travels under.
 
-   [auto_judge_resume_failure_code_to_string] is the only exported way into
-   two closed variants -- six resume codes, and the ten completion rejections
-   one of them carries -- and no case named a single constructor of either.
-   The mapping underneath is ten arms of copy-paste from
-   [Keeper_approval_queue.Exact_attempt_*], which is where two arms end up
-   sharing a label and an operator reads someone else's reason.
-
-   Two things are pinned. Each label is spelled out, because the string is what
-   leaves the process and a rename is a contract change rather than a
-   refactor. And all fifteen are checked distinct, which is the half that
-   survives someone updating an expectation to match a collision. *)
+   [auto_judge_resume_failure_code_to_string] maps two closed variants --
+   six resume codes, and the ten completion rejections one of them carries.
+   Two invariants are checked: all fifteen labels remain distinct so two arms
+   never collapse onto one reason, and every completion-rejection label
+   carries the [completion_rejected:] prefix. *)
 
 open Alcotest
 module Gate = Masc.Keeper_gate

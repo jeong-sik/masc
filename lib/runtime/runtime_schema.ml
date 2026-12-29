@@ -450,9 +450,8 @@ type model_spec =
         ({!Keeper_official_client_host.resolve_reasoning_effort} rejects it
         outright), so this is the only declared control over how much a
         Claude Code / Codex / Antigravity turn reasons. [None] leaves the
-        turn at the caller default. Looked up via
-        {!Runtime.reasoning_effort_of_runtime_id}, symmetric to the
-        [temperature] path. *)
+        turn at the caller default. Official-client runtimes read this field
+        from the selected model declaration. *)
   ; context_rollover_threshold : float option
     (** [context-rollover-threshold] — per-model proactive context rollover
         occupancy in [0.0, 1.0] (fraction of the declared context window). When

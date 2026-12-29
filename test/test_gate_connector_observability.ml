@@ -1,10 +1,9 @@
-(** Pins the connector outcome vocabulary that Slack and Discord share.
+(** Checks that Slack and Discord share the same connector outcome types and
+    label functions from {!Gate_connector_observability}.
 
-    These strings are metric label values, so changing one is a wire change
-    for anything aggregating across connectors. Before
-    {!Gate_connector_observability} existed the two modules each declared
-    their own copy and [Slack_observability]'s docstring described itself as
-    a mirror of Discord's — a mirror the compiler could not check.
+    Before {!Gate_connector_observability} existed the two modules each
+    declared their own copy and [Slack_observability]'s docstring described
+    itself as a mirror of Discord's — a mirror the compiler could not check.
 
     The [same_type_as_*] bindings below are the point of the module: they only
     compile while both connectors name the same constructor of the same type.
@@ -51,9 +50,8 @@ let test_both_connectors_name_one_type () =
     (Slack.gateway_route_label route_shared)
 ;;
 
-(* The event vocabularies are deliberately not shared: the two platforms do
-   not emit the same events. Pinning them here records that the split is a
-   decision, not an oversight. *)
+(* The event vocabularies are platform-specific, except [Message_create],
+   whose label both connectors must agree on. *)
 let test_event_vocabularies_stay_separate () =
   check
     string

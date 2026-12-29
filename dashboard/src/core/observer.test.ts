@@ -450,6 +450,53 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     } finally {
       unsub2()
       try { ctrl2.close() } catch { /* already closed */ }
+    }
+
+    // 3. Hidden tab (queueMicrotask branch): stopObserverStream() blocks a late microtask flush.
+    setVisibility('hidden')
+    let ctrl3!: ReadableStreamDefaultController<Uint8Array>
+    const stream3 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl3 = controller
+      },
+    })
+    const received3: ObserverFrame[] = []
+    const unsub3 = subscribeObserverFrames((f) => received3.push(f))
+    const rafCallsBeforeHidden = raf.rafSpy.mock.calls.length
+    const microtaskCallbacks: Array<() => void> = []
+
+    const p3 = startObserverStream({
+      fetchImpl: async () => new Response(stream3, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      const qmSpy = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((cb: VoidFunction) => {
+        microtaskCallbacks.push(cb)
+      })
+      try {
+        ctrl3.enqueue(encoder.encode('id: 303\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+        await flushMicrotasks(4)
+      } finally {
+        qmSpy.mockRestore()
+      }
+
+      expect(raf.rafSpy).toHaveBeenCalledTimes(rafCallsBeforeHidden)
+      expect(microtaskCallbacks).toHaveLength(1)
+      expect(received3).toHaveLength(0)
+
+      stopObserverStream()
+      await p3
+
+      // Even when the queued microtask fires after stop, the flush token blocks it.
+      microtaskCallbacks[0]!()
+      expect(received3).toHaveLength(0)
+      expect(invalidateSpy).toHaveBeenCalledTimes(0)
+      expect(observerLastEventId.value).toBeNull()
+    } finally {
+      unsub3()
+      try { ctrl3.close() } catch { /* already closed */ }
       raf.restore()
     }
   })

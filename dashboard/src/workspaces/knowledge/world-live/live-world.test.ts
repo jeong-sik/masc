@@ -64,6 +64,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     revision,
     world: { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
     holdWorld: null as Promise<void> | null,
+    holdCurator: null as Promise<void> | null,
     ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
@@ -88,11 +89,13 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
           ...host.world,
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
         }))
-      case 'CuratorConflictsQuery': return Response.json({ data: { workspaceMemoryLedger: {
-        status: 'AVAILABLE', conflicts: [{ id: 'group-id', text: '따로 읽은 분류', members: [
-          { sourceState: 'PRESENT', currentClaim: '분류 원문' },
-        ] }],
-      } } })
+      case 'CuratorConflictsQuery':
+        if (host.holdCurator) await host.holdCurator
+        return Response.json({ data: { workspaceMemoryLedger: {
+          status: 'AVAILABLE', conflicts: [{ id: 'group-id', text: '따로 읽은 분류', members: [
+            { sourceState: 'PRESENT', currentClaim: '분류 원문' },
+          ] }],
+        } } })
       case 'WorldBoardQuery': return board.fetch(input, init)
       case 'KeeperRosterRelayQuery': return Response.json(makeKeepersRosterGqlEnvelope({
         observer_instance_id: 'room', keepers: crew.map(name => ({ name, phase: 'running', health: 'healthy', keepalive_running: true })),
@@ -298,6 +301,45 @@ function liveUpdates() {
   return { notify, close: () => act(async () => { events.close(); await running }) }
 }
 
+it('explains an interrupted classification read, drops the late result and keeps view choices after rechecking', async () => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { view, host, click } = openWorld()
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const notice = /분류를 다시 읽어 주세요/
+    notify(1, { dataset: 'memory_sources' })
+    await waitFor(() => expect(observerLastEventId.value).toBe('1'))
+    expect(view.queryByText(notice)).toBeNull()
+    host.holdCurator = new Promise<void>(resolve => { finish = resolve })
+    click('분류 읽기')
+    await view.findByText('분류를 읽고 있습니다.')
+    notify(2, { dataset: 'memory_sources' })
+    await view.findByText(notice)
+    await act(async () => finish())
+    expect(view.queryByText('분류 원문')).toBeNull()
+    expect(view.getByText(notice)).toBeTruthy()
+    click('분류 읽기')
+    const filter = await view.findByRole('combobox', { name: '확인 가능한 원문' })
+    fireEvent.change(filter, { target: { value: 'incomplete' } })
+    const summary = view.getByText('확인된 원문 1건 보기')
+    fireEvent.click(summary)
+    fireEvent(summary.closest('details')!, new Event('toggle'))
+    notify(3, { dataset: 'memory_sources' })
+    await view.findByText(notice)
+    expect(view.queryByText('분류 원문')).toBeNull()
+    click('분류 읽기')
+    expect((await view.findByText('분류 원문')).closest('details')?.open).toBe(true)
+    expect(view.getByRole('combobox', { name: '확인 가능한 원문' })).toHaveProperty('value', 'incomplete')
+    expect(view.queryByText(notice)).toBeNull()
+    expect(host.requests).toEqual([])
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
 it('withdraws only the changed Keeper sources, including late reads, while the same shared record stays in use', async () => {
   const { notify, close } = liveUpdates()
   try {
@@ -325,6 +367,7 @@ it('withdraws only the changed Keeper sources, including late reads, while the s
     notify(1, { dataset: 'memory_sources' })
     await waitFor(() => expect(view.queryByText('열어 둔 원문')).toBeNull())
     expect(view.queryByText('분류 원문')).toBeNull()
+    expect(view.getByText(/분류를 다시 읽어 주세요/).getAttribute('role')).toBe('status')
     expect(view.getByRole('heading', { name: '부두 개방' })).toBe(statement)
     expect(document.activeElement).toBe(search)
     expect(search).toHaveProperty('value', '개방')

@@ -363,7 +363,8 @@ describe('KeeperSlackBotSection', () => {
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     openKeeperSettings('sangsu', 'connections')
-    const link = await view.findByRole<HTMLAnchorElement>('link', { name: 'Slack MCP 설정 열기' })
+    const link = await view.findByRole('link', { name: 'Slack MCP 설정 열기' })
+    if (!(link instanceof HTMLAnchorElement)) throw new Error('expected a navigable service link')
     expect(link.hash).toBe('#/keepers/sangsu/config?section=oauth&provider=slack')
     act(() => { navigate(link.hash.slice(1)) })
     fireEvent.click(await view.findByRole('button', { name: 'Slack 앱 설정' }))

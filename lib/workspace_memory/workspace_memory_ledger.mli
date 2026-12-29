@@ -97,8 +97,14 @@ val directory : base_path:string -> string
 val load : base_path:string -> (t, string) result
 (** [empty] when the ledger file does not exist. A missing [base_path], an
     unreadable file or a file [of_json] refuses is an error, never [empty].
-    Reads under {!File_lock_eio.with_lock} when the workspace-memory directory
-    exists. *)
+    A reader sees an atomically replaced snapshot without taking the
+    writer's lock. *)
+
+val read_curator_for_reader
+  :  reads_keeper:(string -> bool) -> base_path:string -> (t, string) result
+(** One strict read of the file-backed Curator ledger, filtered as in
+    {!for_reader}. Missing and unreadable files are errors. This can supply
+    source classifications alongside a World fact without replacing it. *)
 
 val save : base_path:string -> t -> (unit, string) result
 (** Locked atomic replacement ({!File_lock_eio.with_lock} +

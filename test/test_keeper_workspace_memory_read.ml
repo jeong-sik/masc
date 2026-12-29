@@ -14,9 +14,9 @@ let require = function Ok value -> value | Error detail -> fail detail
 let world result = Result.map_error Masc.World_memory_db.error_to_string result |> require
 let keeper_name = "reader"
 
-let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) ?source owner now claim =
+let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) ?sources owner now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
-  let source_fact_ids = [Option.value source ~default:(owner ^ "-source")] in
+  let source_fact_ids = Option.value sources ~default:[owner ^ "-source"] in
   let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids } in
   let fact =
     Masc.World_memory_facts.put ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
@@ -160,7 +160,7 @@ let test_source_identity_is_observed_on_demand () =
     |> require
   in
   save 1 original;
-  let id = publish base_path ~source keeper_id 1. "Harbour gates open at dawn" in
+  let id = publish base_path ~sources:[source] keeper_id 1. "Harbour gates open at dawn" in
   let check_states expected =
     let hits = read base_path (`Assoc ["query", `String "Harbour"]) |> items "matches" in
     let hit = match hits with [hit] -> hit | _ -> fail "expected the published World fact" in
@@ -179,6 +179,62 @@ let test_source_identity_is_observed_on_demand () =
   check_states "not_current";
   Fs_compat.save_file path "{broken";
   check_states "unresolved"
+;;
+
+let test_visible_curator_classification_of_world_sources () =
+  with_workspace @@ fun base_path ->
+  let module Types = Masc.Keeper_memory_os_types in
+  let owner = "writer" in
+  let source who claim : Ledger.pending_fact =
+    { fact = Ledger.Ordinary { keeper_id = who; claim_sha256 = Agent_core_sha256.hex claim }
+    ; claim }
+  in
+  let a = source owner "Doors at eight" and b = source owner "Doors at nine" in
+  let sources = [Types.memory_id_of_claim a.claim; Types.memory_id_of_claim b.claim] in
+  let id = publish base_path ~sources owner 1. "Timetable for the hall" in
+  let save selected assignments =
+    Ledger.apply Ledger.empty ~selected assignments
+    |> Result.map_error Ledger.apply_error_to_string |> require |> Ledger.save ~base_path |> require
+  in
+  let assign first second =
+    save [a; b] [ { fact = a.fact; decision = first }; { fact = b.fact; decision = second } ]
+  in
+  let check_page expected =
+    let hit = match read base_path (`Assoc ["query", `String "Timetable"]) |> items "matches" with
+      | [hit] -> hit
+      | [] | _ :: _ :: _ -> fail "missing or repeated World hit"
+    in
+    let opened = read base_path (detail id) in
+    check string "the same World ID remains readable" id
+      (Json.member "fact" opened |> field "fact_id");
+    List.iter (fun row ->
+      check string "current Curator classification" expected (field "curator_sources" row);
+      check bool "no private source text, ID or conflict description" false
+        (List.exists (String_util.contains_substring (Yojson.Safe.to_string row))
+           (a.claim :: b.claim :: "Internal dispute" :: sources)))
+      [hit; opened];
+    check_conflicts base_path []
+  in
+  check_page "unresolved";
+  assign (Ledger.Create_claim a.claim) (Ledger.Join_new_claim a.fact);
+  check_page "one_claim";
+  assign (Ledger.Create_claim a.claim) (Ledger.Create_claim b.claim);
+  check_page "multiple_claims";
+  assign (Ledger.Create_conflict "Internal dispute") (Ledger.Join_new_conflict a.fact);
+  check_page "in_conflict";
+  let hidden = source "another" "Private source" in
+  save [a; b; hidden]
+    [ { fact = a.fact; decision = Ledger.Create_conflict "Internal dispute" }
+    ; { fact = b.fact; decision = Ledger.Create_claim b.claim }
+    ; { fact = hidden.fact; decision = Ledger.Join_new_conflict a.fact } ];
+  let visible =
+    Ledger.read_curator_for_reader ~base_path ~reads_keeper:(String.equal owner) |> require
+  in
+  check bool "a dispute with a hidden member supplies no visible hint" true
+    (Ledger.disposition visible a.fact = None && Ledger.conflicts visible = []
+     && Option.is_some (Ledger.disposition visible b.fact));
+  Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
+  check_page "unresolved"
 ;;
 
 let test_briefing_and_librarian_bounds () =
@@ -313,7 +369,9 @@ let test_curator_and_corrupt_world () =
 let () =
   run "Keeper shared memory reads"
     [ "conflicts",
-      [ test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
+          test_visible_curator_classification_of_world_sources
+      ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
       ; test_case "original claim changes and unavailable evidence reach search and detail" `Quick
           test_source_identity_is_observed_on_demand
       ; test_case "a changed index reaches both bounded memory readers" `Quick

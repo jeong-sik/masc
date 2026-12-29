@@ -435,6 +435,17 @@ A fact can have several states. None authorizes an action or a lifecycle
 change. Discovery, index and briefing do not read these source stores.
 Use the returned revision to detect changes between search and detail.
 
+When a World page names ordinary sources, a single separate read of the
+Curator ledger supplies `curator_sources` for the page. The host applies
+the reader's permissions to every member of each group first. `one_claim`
+uses the same grouping rule as promotion. `multiple_claims` means every
+source was classified but the claims differ. Any visible conflict yields
+`in_conflict` even if another source has no classification. Missing,
+hidden, excluded or unreadable classifications otherwise give `unresolved`.
+No group IDs or Curator text are included. A Curator conflict does not
+create a World edge or change its conflict count. The Curator, original
+stores and World revision can change independently between observations.
+
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the

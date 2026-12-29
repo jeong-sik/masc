@@ -14,6 +14,14 @@ val shared_claim : t -> shared_claims
 (** A nonempty list of ordinary memory IDs of this Keeper must all
     belong to one claim. Missing classifications are not abstentions. *)
 
+type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
+
+val alignment : t -> world_fact -> alignment
+(** Use an index of the reader's visible ledger. [One_claim] requires the
+    same resolution as {!proposed_claim}. A visible conflict takes precedence
+    over missing classifications. [Multiple_claims] requires every source
+    to have a claim. No state verifies what the World fact says. *)
+
 val proposed_claim : shared_claim:shared_claims -> world_fact -> shared_claim option
 (** Every proposing Keeper must identify the same claim before a
     separate fact can transfer its support. *)

@@ -21,11 +21,15 @@ let proposed_claim ~(shared_claim : shared_claims) (fact : world_fact) =
   else common_claim ~resolve (proposals_of_provenance fact.provenance)
 ;;
 
-type t = { claims : shared_claim list; shared_claim : shared_claims }
+type t =
+  { claims : shared_claim list
+  ; shared_claim : shared_claims
+  ; lookup : keeper_id:string -> string -> Ledger.disposition option
+  }
 let claims t = t.claims
 let shared_claim t = t.shared_claim
 
-let index ledger ~fact ~disposition rows =
+let of_ledger ledger =
   let claims = Hashtbl.create 1024 in
   List.iter
     (fun (provenance : Ledger.claim_provenance) ->
@@ -37,25 +41,48 @@ let index ledger ~fact ~disposition rows =
        Hashtbl.replace claims provenance.claim_id { claim_id = provenance.claim_id; corroborated })
     (Ledger.all_claim_provenance ledger);
   let by_source = Hashtbl.create 1024 in
-  List.iter (fun row ->
-    match fact row with
+  List.iter (fun (fact, disposition) ->
+    match fact with
     | Ledger.Ordinary { keeper_id; claim_sha256 } ->
       let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
-      Hashtbl.replace by_source (keeper_id, id) row
-    | Ledger.Source_bound _ -> ()) rows;
-  let find ~keeper_id source = Hashtbl.find_opt by_source (keeper_id, source) in
+      Hashtbl.replace by_source (keeper_id, id) disposition
+    | Ledger.Source_bound _ -> ()) (Ledger.dispositions ledger);
+  let lookup ~keeper_id source = Hashtbl.find_opt by_source (keeper_id, source) in
   let shared_claim ~keeper_id ~source_fact_ids =
     let resolve source =
-      match Option.map disposition (find ~keeper_id source) with
+      match lookup ~keeper_id source with
       | Some (Ledger.Claim_member id) -> Hashtbl.find_opt claims id
       | Some (Ledger.Conflict_member _ | Ledger.Excluded _) | None -> None
     in
     common_claim ~resolve source_fact_ids
   in
   let claims = Hashtbl.fold (fun _ claim acc -> claim :: acc) claims [] in
-  find, { claims; shared_claim }
+  { claims; shared_claim; lookup }
 ;;
 
-let of_ledger ledger =
-  snd (index ledger ~fact:fst ~disposition:snd (Ledger.dispositions ledger))
+type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
+
+let alignment t (fact : world_fact) =
+  if is_private_scope fact.scope then Unresolved
+  else
+    match proposed_claim ~shared_claim:t.shared_claim fact with
+    | Some _ -> One_claim
+    | None ->
+      let sources (p : proposal) =
+        match p.source_fact_ids with
+        | [] -> [ None ]
+        | ids -> List.map (t.lookup ~keeper_id:p.keeper_id) ids
+      in
+      let rows = List.concat_map sources (proposals_of_provenance fact.provenance) in
+      let conflict = function
+        | Some (Ledger.Conflict_member _) -> true
+        | Some (Ledger.Claim_member _ | Ledger.Excluded _) | None -> false
+      in
+      let classified = function
+        | Some (Ledger.Claim_member _) -> true
+        | Some (Ledger.Conflict_member _ | Ledger.Excluded _) | None -> false
+      in
+      if List.exists conflict rows then In_conflict
+      else if rows <> [] && List.for_all classified rows then Multiple_claims
+      else Unresolved
 ;;

@@ -106,6 +106,8 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
       (rejected.disposition = Tool_result.Failed Tool_result.Policy_rejection
        && rejected.failure_effect_disposition = Tool_result.Proven_pre_effect))
     [ []; ["query", `List []]; [query; query]; [query; "source", `Null];
+      [query; "source", `String "currnt"]; [query; "source", `String "memory"];
+      [query; "source", `List [ `String "current" ]];
       [query; "cursor", `Null]; [query; "limit", `String "5"]; [query; "limit", `Int 0];
       [query; "limit", `Int 11] ];
   Alcotest.(check string) "invalid lookups never revoke changed file claims"

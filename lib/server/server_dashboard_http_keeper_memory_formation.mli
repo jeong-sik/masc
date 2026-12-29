@@ -6,9 +6,10 @@ val captured_search_tool_use_id :
   Keeper_provider_input_snapshot.manifest ->
   Keeper_provider_input_snapshot.part_content ->
   string option
-(** Verify the result's owning assistant called [keeper.memory.search] in the
-    same bound request. The manifest and result must already be resolved for
-    an authorized Keeper and turn. Missing or unverified evidence yields [None]. *)
+(** Bind one successful result to the assistant call, its search scope and
+    its page in the same request. This does not open a retrieval receipt.
+    The manifest and part must already be resolved for an authorized Keeper
+    and turn. Missing or inconsistent evidence yields [None]. *)
 
 val handle_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
@@ -17,6 +18,8 @@ val handle_get :
     captured reply on the supplied [turn_ref]. Successful exact responses
     echo [reply_id], while turn-only responses keep their existing shape.
     A tool lookup reads the named result and its owning assistant message.
+    Ordinary formation requires a unique returned claim with the exact
+    identity and version, and a matching search or browse receipt.
     An [origin=automatic_digest] lookup reads the
     bound carrier and resolves its emitted facts together. An
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange

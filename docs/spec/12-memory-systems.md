@@ -177,6 +177,24 @@ historical evidence. Compare the actual request, message index and ordered
 identities for that turn before counting delivery. Missing evidence leaves delivery unknown. Neither a
 capture nor a retrieval proves that the model relied on it.
 
+The private reply reader binds each inline tool result to one successful
+call in the same captured exchange. The outer and inner call IDs must
+agree. Duplicate JSON fields, a contradictory structured copy, an extra
+result block or a known omission in the serializer's message rows prevent
+attribution. Merged rows can carry multiple occurrences. Where ancestry
+is unavailable the evidence describes the captured request only. A Fleet
+stamp on a verified Outside context preserves its ordinary digest.
+
+For ordinary formation the reader uses the live search argument decoder.
+The returned scope, normalized query, page and count must agree with that
+call. Only `current` or `all` can return an ordinary current claim. Its
+text must identify the requested `memory_id`, with exactly one such row
+and the requested `fact_version`. A unique retrieval receipt for the same
+Keeper must record that version and the same query or browse. A later
+reply can contain that earlier exchange. Reading it cannot establish that
+the claim is still current. A World by-ID read instead binds the requested
+ID and the public revision and sequence to the captured response.
+
 `keeper_memory_search` requires a string query. A deliberately blank query
 browses durable stores. An invalid query, source, limit or cursor shape
 is refused before file revalidation. A stale but well-formed cursor can

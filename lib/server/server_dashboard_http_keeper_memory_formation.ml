@@ -3,6 +3,7 @@ module Snapshot = Keeper_provider_input_snapshot
 module Reply_capture = Server_keeper_reply_capture_read
 module Formation = Keeper_memory_formation
 module Event = Keeper_memory_os_events
+module Search = Keeper_memory_search_request
 module Message = Agent_core.Types
 module World_history = World_memory_fact_history
 
@@ -150,26 +151,6 @@ let single_field name fields =
   | [] | _ :: _ -> None
 ;;
 
-let matches_payload lookup (json : Yojson.Safe.t) =
-  let matches_fact = function
-    | `Assoc fields ->
-      single_field "store" fields = Some (`String "current_memory_snapshot")
-      && single_field "memory_id" fields = Some (`String lookup.memory_id)
-      && single_field "fact_version" fields = Some (`String lookup.fact_version)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
-  in
-  match json with
-  | `Assoc fields ->
-    single_field "retrieval_id" fields = Some (`String lookup.retrieval_id)
-    && (match single_field "matches" fields with
-        | Some (`List matches) ->
-          (match List.filter matches_fact matches with
-           | [ _ ] -> true
-           | [] | _ :: _ -> false)
-        | Some _ | None -> false)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
-;;
-
 let rec unique_json_fields (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->
@@ -179,47 +160,22 @@ let rec unique_json_fields (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> true
 ;;
 
-let decode_captured_message ~reject_duplicate_fields text =
+let decode_captured_message text =
   match
     let json = Yojson.Safe.from_string text in
-    if reject_duplicate_fields && not (unique_json_fields json) then Error Unavailable
+    if not (unique_json_fields json) then Error Unavailable
     else Ok (Keeper_context_core_message_json.message_of_json json)
   with
   | outcome -> outcome
   | exception (Yojson.Json_error _ | Invalid_argument _) -> Error Unavailable
 ;;
 
-let read_captured_message ?(reject_duplicate_fields = false) ~config ~keeper ~turn_ref ~index manifest =
+let read_captured_message ~config ~keeper ~turn_ref ~index manifest =
   let* part =
     Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest
     |> Result.map_error snapshot_error
   in
-  decode_captured_message ~reject_duplicate_fields part.pc_text
-;;
-
-let captured_search_id lookup (message : Message.message) =
-  if message.role <> Message.Tool then None
-  else
-    let search_refs =
-      List.filter_map (function
-        | Message.ToolResult
-            { tool_use_id; content; outcome; json; content_blocks }
-          when Option.is_none content_blocks
-               && not (Message.tool_result_outcome_is_error outcome)
-               && (match Yojson.Safe.from_string content with
-                | payload ->
-                  matches_payload lookup payload
-                  && Option.fold ~none:true ~some:(matches_payload lookup) json
-                | exception Yojson.Json_error _ -> false) -> Some tool_use_id
-        | Message.ToolResult _
-        | Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
-        | Message.RedactedThinking _ | Message.ToolUse _ | Message.ToolReference _
-        | Message.Image _ | Message.Document _ | Message.Audio _ -> None)
-        message.content
-    in
-    match search_refs with
-    | [ tool_use_id ] -> Some tool_use_id
-    | [] | _ :: _ -> None
+  decode_captured_message part.pc_text
 ;;
 
 let captured_tool_input ~descriptor_id tool_use_id (message : Message.message) =
@@ -243,46 +199,61 @@ let captured_tool_input ~descriptor_id tool_use_id (message : Message.message) =
     | _, _ -> None
 ;;
 
-let captured_search_tool_use_id ~config (manifest : Snapshot.manifest) (part : Snapshot.part_content) =
-  let open Option.Syntax in
-  let* _ = manifest.mf_snapshot.reply_request_node_id in
-  let* assistant_index = assistant_index_for_result part.pc_part.part_index manifest in
-  let* result = decode_captured_message ~reject_duplicate_fields:true part.pc_text |> Result.to_option in
-  if result.role <> Message.Tool then None
+(* Every reference starts with one result and one owning call. Both
+   representations of an inline result must describe the same answer. *)
+let result_payload (message : Message.message) =
+  if message.role <> Message.Tool then None
   else
-    let* tool_use_id =
-      match result.tool_call_id, result.content with
-      | Some owner, [ Message.ToolResult { tool_use_id; outcome; content_blocks; _ } ]
-        when Option.is_none content_blocks && String.trim tool_use_id <> ""
-             && String.equal owner tool_use_id
-             && not (Message.tool_result_outcome_is_error outcome) -> Some tool_use_id
-      | Some _, [ (Message.ToolResult _ | Message.Text _ | Message.Thinking _
-                  | Message.ReasoningDetails _ | Message.RedactedThinking _ | Message.ToolUse _
-                  | Message.ToolReference _ | Message.Image _ | Message.Document _ | Message.Audio _) ]
-      | Some _, ([] | _ :: _ :: _) | None, _ -> None
-    in
-    let* assistant =
-      read_captured_message ~reject_duplicate_fields:true ~config ~keeper:part.pc_keeper
-        ~turn_ref:part.pc_turn_ref ~index:assistant_index manifest
-      |> Result.to_option
-    in
-    let+ _ = captured_tool_input ~descriptor_id:"keeper.memory.search" tool_use_id assistant in
-    tool_use_id
+    match message.content with
+    | [ Message.ToolResult {tool_use_id; content; outcome; json; content_blocks} ]
+      when String.trim tool_use_id <> "" && message.tool_call_id = Some tool_use_id
+           && Option.is_none content_blocks && not (Message.tool_result_outcome_is_error outcome) ->
+      (match Yojson.Safe.from_string content with
+       | payload when unique_json_fields payload
+                      && Option.fold ~none:true ~some:(Yojson.Safe.equal payload) json ->
+         Some (tool_use_id, payload)
+       | _ | exception Yojson.Json_error _ -> None)
+    | [] | _ :: _ :: _
+    | [ (Message.ToolResult _ | Text _ | Thinking _ | ReasoningDetails _
+        | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _) ] -> None
 ;;
 
-let verify_capture ~config ~keeper ~(manifest : Snapshot.manifest) lookup =
-  let turn_ref = lookup.turn_ref in
-  match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result lookup.index manifest with
-  | Some _, Some assistant_index ->
-    let* result = read_captured_message ~config ~keeper ~turn_ref ~index:lookup.index manifest in
-    (match captured_search_id lookup result with
-     | None -> Error Not_found
-     | Some tool_use_id ->
-       let* assistant = read_captured_message ~config ~keeper ~turn_ref ~index:assistant_index manifest in
-       if Option.is_some (captured_tool_input ~descriptor_id:"keeper.memory.search" tool_use_id assistant)
-       then Ok ()
-       else Error Not_found)
-  | None, _ | Some _, None -> Error Not_found
+let require_evidence value = Option.to_result ~none:Not_found value
+
+let captured_exchange ~config ~descriptor_id (manifest : Snapshot.manifest) ~index ~read_result =
+  let snapshot = manifest.mf_snapshot in
+  let* _ = require_evidence snapshot.reply_request_node_id in
+  let* assistant_index = require_evidence (assistant_index_for_result index manifest) in
+  let* result = read_result () in
+  let* tool_use_id, payload = require_evidence (result_payload result) in
+  let* assistant =
+    read_captured_message ~config ~keeper:snapshot.keeper ~turn_ref:snapshot.turn_ref
+      ~index:assistant_index manifest in
+  let* input = require_evidence (captured_tool_input ~descriptor_id tool_use_id assistant) in
+  if Snapshot.reply_omits_messages ~config manifest ~parts:[assistant_index; index]
+  then Error Not_found
+  else Ok (tool_use_id, input, payload)
+;;
+
+let captured_search ~config manifest ~index ~read_result =
+  let* id, input, payload =
+    captured_exchange ~config ~descriptor_id:"keeper.memory.search" manifest ~index ~read_result in
+  let+ search = require_evidence (Search.captured ~input ~payload) in
+  id, search
+;;
+
+let captured_search_tool_use_id ~config manifest (part : Snapshot.part_content) =
+  let read_result () = decode_captured_message part.pc_text in
+  Result.to_option (captured_search ~config manifest ~index:part.pc_part.part_index ~read_result)
+  |> Option.map fst
+;;
+
+let verify_capture ~config ~keeper ~manifest lookup =
+  let read_result () =
+    read_captured_message ~config ~keeper ~turn_ref:lookup.turn_ref ~index:lookup.index manifest in
+  let* _, search = captured_search ~config manifest ~index:lookup.index ~read_result in
+  require_evidence (Search.ordinary_event search ~retrieval_id:lookup.retrieval_id
+    ~memory_id:lookup.memory_id ~fact_version:lookup.fact_version)
 ;;
 
 let world_fact_of_payload (json : Yojson.Safe.t) : World_history.captured option =
@@ -316,42 +287,12 @@ let world_fact_of_payload (json : Yojson.Safe.t) : World_history.captured option
     | _, _, _, _, _, _, _ -> None
 ;;
 
-let captured_world_fact (message : Message.message) =
-  if message.role <> Message.Tool then None
-  else
-    match message.content with
-    | [ Message.ToolResult { tool_use_id; content; outcome; json; content_blocks } ] ->
-      if tool_use_id = "" || message.tool_call_id <> Some tool_use_id
-         || Option.is_some content_blocks || Message.tool_result_outcome_is_error outcome
-      then None
-      else
-        (match Yojson.Safe.from_string content with
-         | payload ->
-           if unique_json_fields payload && Option.fold ~none:true ~some:(Yojson.Safe.equal payload) json
-           then Option.map (fun fact -> tool_use_id, fact) (world_fact_of_payload payload)
-           else None
-         | exception Yojson.Json_error _ -> None)
-    | [] | _ :: _ :: _
-    | [ (Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
-        | Message.RedactedThinking _ | Message.ToolUse _ | Message.ToolReference _
-        | Message.Image _ | Message.Document _ | Message.Audio _) ] -> None
-;;
-
-let read_world_fact ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.manifest) =
-  match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result index manifest with
-  | Some _, Some assistant_index ->
-    let read_message ~index =
-      read_captured_message ~reject_duplicate_fields:true ~config ~keeper ~turn_ref ~index manifest
-    in
-    let* result = read_message ~index in
-    (match captured_world_fact result with
-     | None -> Error Not_found
-     | Some (tool_use_id, fact) ->
-       let* assistant = read_message ~index:assistant_index in
-       let input = captured_tool_input ~descriptor_id:"keeper.workspace.memory.read" tool_use_id assistant in
-       if input <> Some (`Assoc [ "id", `String fact.fact_id ]) then Error Not_found
-       else Ok fact)
-  | None, _ | Some _, None -> Error Not_found
+let read_world_fact ~config ~keeper ~turn_ref ~index ~manifest =
+  let read_result () = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
+  let* _, input, payload =
+    captured_exchange ~config ~descriptor_id:"keeper.workspace.memory.read" manifest ~index ~read_result in
+  let* fact = require_evidence (world_fact_of_payload payload) in
+  if input <> `Assoc [ "id", `String fact.fact_id ] then Error Not_found else Ok fact
 ;;
 
 module Proof = Keeper_memory_formation_proof
@@ -371,7 +312,7 @@ let response_json lookup ~status events =
 ;;
 
 let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
-  let* () = verify_capture ~config ~keeper ~manifest lookup in
+  let* expected = verify_capture ~config ~keeper ~manifest lookup in
   let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
   let* event =
     Event.find_observed_version ~keepers_dir ~keeper_id:keeper
@@ -380,6 +321,7 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
   in
   match event with
   | None -> Error Not_found
+  | Some event when event.kind <> expected -> Error Not_found
   | Some { observed_version = None; _ } -> Error Unavailable
   | Some { observed_version = Some observed; _ }
     when not (String.equal lookup.fact_version observed.fact_version) -> Error Unavailable
@@ -398,26 +340,19 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
      | Error (Formation.Snapshot_ambiguous | Formation.Journal_unreadable) -> Error Unavailable)
 ;;
 
+let read_carrier ~config ~keeper ~turn_ref ~index manifest ordinal =
+  if index <> Snapshot.message_part_index manifest ordinal
+     || Snapshot.reply_omits_messages ~config manifest ~parts:[index]
+  then Error Not_found
+  else read_captured_message ~config ~keeper ~turn_ref ~index manifest
+;;
+
 let verify_automatic_capture ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.manifest) =
   let snapshot = manifest.mf_snapshot in
   match snapshot.reply_request_node_id, snapshot.automatic_memory_digest with
   | Some _, Some digest ->
-    let message_offset = if Option.is_some snapshot.system_prompt then 1 else 0 in
-    if index <> message_offset + digest.captured_message_index then Error Not_found
-    else
-      let* message = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
-      (match message.role, message.origin, message.content with
-       | User, Outside_context, [ Text _ ] ->
-         if message.name = None && message.tool_call_id = None && message.metadata = []
-         then Ok digest
-         else Error Not_found
-       | (Assistant | System | Tool), _, _
-       | User, (Conversation | System_context | Historical_system_context
-               | Recovery_instruction | Tool_result_followup | Agent_instruction), _
-       | User, Outside_context, ([] | _ :: _ :: _)
-       | User, Outside_context,
-         [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
-           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
+    let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest digest.captured_message_index in
+    if Keeper_fleet_context.is_outside_carrier message then Ok digest else Error Not_found
   | None, _ | Some _, None -> Error Not_found
 ;;
 
@@ -471,19 +406,16 @@ let read_world_recall ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.man
   let snapshot = manifest.mf_snapshot in
   match snapshot.reply_request_node_id, snapshot.automatic_world_recall with
   | Some _, Some recall ->
-    let message_offset = if Option.is_some snapshot.system_prompt then 1 else 0 in
-    if index <> message_offset + recall.world_message_index then Error Not_found
+    let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest recall.world_message_index in
+    if message.role <> Message.User || message.origin <> Message.System_context
+       || message.name <> None || message.tool_call_id <> None || message.metadata <> []
+    then Error Not_found
     else
-      let* message = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
-      if message.role <> Message.User || message.origin <> Message.System_context
-         || message.name <> None || message.tool_call_id <> None || message.metadata <> []
-      then Error Not_found
-      else
-        (match message.content with
-         | [ Text _ ] -> Ok recall.world_facts
-         | [] | _ :: _ :: _
-         | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
-             | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
+      (match message.content with
+       | [ Text _ ] -> Ok recall.world_facts
+       | [] | _ :: _ :: _
+       | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
+           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
   | None, _ | Some _, None -> Error Not_found
 ;;
 

@@ -19,6 +19,7 @@ type tool_schema =
 
 type pending_ordinary_digest =
   { bound_message_index : int
+  ; bound_messages : Agent_core.Types.message list
   ; source : Keeper_memory_os_recall.ordinary_digest_proof
   }
 
@@ -37,7 +38,7 @@ let bind_ordinary_digest ?fleet_context ~outside_text source messages =
       (match message.origin with
       | Outside_context when matches message ->
         (match found with
-        | None -> find_unique next (Some { bound_message_index = index; source }) rest
+        | None -> find_unique next (Some { bound_message_index = index; bound_messages = messages; source }) rest
         | Some _ -> None)
       | Outside_context | System_context | Recovery_instruction ->
         find_unique next found rest
@@ -239,6 +240,10 @@ let message_rows_match_archive ~message_count
         | next :: rest -> check_source source next rest rows)
   in
   input_message_count = message_count && check_rows (-1) source_indices_by_wire_row
+;;
+
+let row_references (rows : Llm_provider.Request_wire_observer.message_rows) index =
+  List.exists (List.mem index) rows.source_indices_by_wire_row
 ;;
 
 let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~message_count
@@ -638,30 +643,19 @@ let of_json = function
       | json -> Result.map Option.some (artifact_of_json json)
     in
     let* messages = list_field "messages" message_of_json fields in
-    let* () =
-      match automatic_memory_digest with
-      | None -> Ok ()
-      | Some digest ->
-        (match List.nth_opt messages digest.captured_message_index with
-         | Some message -> (
-             match message.msg_role with
-             | Agent_core.Types.User -> Ok ()
-             | System | Assistant | Tool ->
-               Error "automatic digest must name a captured user message")
-         | None -> Error "automatic digest must name a captured user message")
+    let check_carrier index origin =
+      match List.nth_opt messages index with
+      | Some message
+        when message.msg_role = User
+             && Option.fold ~none:true ~some:(( = ) origin) message.msg_origin -> Ok ()
+      | Some _ | None -> Error "memory evidence must name the matching user context"
     in
-    let* () =
-      match automatic_world_recall with
+    let* () = match automatic_memory_digest with
       | None -> Ok ()
-      | Some recall ->
-        (match List.nth_opt messages recall.world_message_index with
-         | Some message -> (
-             match message.msg_role with
-             | Agent_core.Types.User -> Ok ()
-             | System | Assistant | Tool ->
-               Error "World recall must name a captured user message")
-         | None -> Error "World recall must name a captured user message")
-    in
+      | Some digest -> check_carrier digest.captured_message_index Outside_context in
+    let* () = match automatic_world_recall with
+      | None -> Ok ()
+      | Some recall -> check_carrier recall.world_message_index System_context in
     let* tool_schemas = list_field "tool_schemas" tool_schema_of_json fields in
     Ok
       { keeper
@@ -751,7 +745,7 @@ let write_best_effort
       ~trace_id
       ~absolute_turn
       ~runtime_profile
-      ~wire
+      ~(wire : Llm_provider.Request_wire_observer.observation)
       ~reply_request_node_id
       ~automatic_memory_digest
       ~system_prompt
@@ -769,13 +763,19 @@ let write_best_effort
       Schema_observation.measure ~site:Worker_work (fun () ->
         let automatic_memory_digest =
           match reply_request_node_id, automatic_memory_digest with
-          | Some _, Some { bound_message_index; source } ->
+          | Some _, Some { bound_message_index; bound_messages; source }
+            when (messages == bound_messages || messages = bound_messages)
+                 && Option.fold ~none:true
+                      ~some:(fun rows ->
+                        message_rows_match_archive ~message_count:(List.length messages) rows
+                        && row_references rows bound_message_index)
+                      wire.message_rows ->
             Some { captured_message_index = bound_message_index
                  ; snapshot_revision = source.snapshot_revision
                  ; snapshot_sha256 = source.snapshot_digest ()
                  ; facts = source.facts
                  }
-          | None, _ | Some _, None -> None
+          | None, _ | Some _, _ -> None
         in
         ( (if String.equal system_prompt "" then None else Some (payload_of_string system_prompt))
         , List.map message_payload messages
@@ -1036,6 +1036,18 @@ let read_reply_message_rows ~config manifest =
     | exception (Invalid_argument _ | Unix.Unix_error _ | Stack_overflow) -> None)
 ;;
 
+let message_part_index manifest index =
+  if Option.is_some manifest.mf_snapshot.system_prompt then index + 1 else index
+;;
+
+let reply_omits_messages ~config manifest ~parts =
+  match read_reply_message_rows ~config manifest with
+  | None -> false
+  | Some rows ->
+    let offset = message_part_index manifest 0 in
+    List.exists (fun part -> not (row_references rows (part - offset))) parts
+;;
+
 (* Only a part this row lists is read. The blob store is shared by the whole
    workspace, so a digest alone must not open any blob in it. *)
 let read_snapshot_part ~(config : Workspace.config) ~index snapshot =
@@ -1139,7 +1151,6 @@ let manifest_to_json
       manifest
   =
   let snapshot = manifest.mf_snapshot in
-  let prefix = if Option.is_some snapshot.system_prompt then 1 else 0 in
   let reply_request =
     match include_reply_evidence, snapshot.reply_request_node_id with
     | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
@@ -1156,7 +1167,7 @@ let manifest_to_json
     match include_reply_evidence, snapshot.automatic_memory_digest with
     | true, Some digest ->
       [ "automatic_memory_digest",
-        `Assoc (("part_index", `Int (prefix + digest.captured_message_index))
+        `Assoc (("part_index", `Int (message_part_index manifest digest.captured_message_index))
                 :: ordinary_digest_summary digest)
       ]
     | false, _ | true, None -> []
@@ -1165,7 +1176,7 @@ let manifest_to_json
     match include_reply_evidence, snapshot.automatic_world_recall with
     | true, Some recall ->
       [ "automatic_world_recall",
-        world_recall_to_json ~index_key:"part_index" ~index:(prefix + recall.world_message_index)
+        world_recall_to_json ~index_key:"part_index" ~index:(message_part_index manifest recall.world_message_index)
           ~include_details:false recall ]
     | false, _ | true, None -> []
   in

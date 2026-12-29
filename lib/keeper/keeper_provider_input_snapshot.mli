@@ -42,8 +42,9 @@ val bind_ordinary_digest :
   Agent_core.Types.message list ->
   pending_ordinary_digest option
 (** [Some] only when exactly one fresh Outside_context message contains the
-    entire issued carrier or its exact fleet projection. A conversation message or replayed historical
-    context cannot establish fresh inclusion. *)
+    entire issued carrier or its exact Fleet projection. Saving the proof
+    requires the same projected messages. A conversation message, replayed
+    context or a known omission at serialization cannot attest fresh recall. *)
 
 type ordinary_digest =
   { captured_message_index : int
@@ -193,6 +194,14 @@ val read_reply_message_rows :
   Llm_provider.Request_wire_observer.message_rows option
 (** The serialized positions for a bound reply's exact archive. Missing or
     invalid supplemental evidence leaves the archive itself readable. *)
+
+val message_part_index : manifest -> int -> int
+(** Map a zero-based message ordinal to its part, accounting for the optional
+    system prompt. Tool schemas follow the messages. *)
+
+val reply_omits_messages : config:Workspace.config -> manifest -> parts:int list -> bool
+(** True only when valid serializer ancestry shows a requested message part
+    was omitted. Absent ancestry gives no evidence of actual transmission. *)
 
 val read_part :
   config:Workspace.config ->

@@ -453,10 +453,18 @@ let test_board_visibility_advertised_values_decode () =
 ;;
 
 let test_memory_search_source_mirror () =
-  check_mirror_in_sync
-    ~label:"memory_search_source_enum_strings"
-    ~owner:Masc.Keeper_tool_memory_runtime.valid_memory_search_source_strings
-    ()
+  let search =
+    List.filter (fun (schema : Masc_domain.tool_schema) -> String.equal schema.name "keeper_memory_search")
+      Tool_shard_types.base_tools in
+  let module Request = Masc.Keeper_memory_search_request in
+  let advertised = advertised_values_for_schemas search ~property:"source" in
+  check (list string) "the search tool advertises exactly its accepted scopes"
+    (List.sort_uniq String.compare Request.source_names) advertised;
+  List.iter (fun name ->
+    match Request.parse (`Assoc ["query", `String ""; "source", `String name]) with
+    | Error reason -> fail reason
+    | Ok request -> check string "the advertised scope selects that store" name
+        (Request.source_name request.source)) advertised
 ;;
 
 let test_fs_write_mode_mirror () =

@@ -18,7 +18,8 @@ template_variables: [relevant_rule, not_relevant_rule]
 다른 팀의 글이라도 이 Keeper의 담당 제품에 미치는 영향과 확인할 일이
 분명하면 그 근거로 판단하세요.
 
-`signal.reply_to_other_author`가 참이면 다른 사람이 쓴 댓글에 단 답글입니다.
+`signal.reply_to_other_author`가 참이면 이 Keeper가 아닌 사람이 쓴 댓글에 단 답글입니다.
+답글을 쓴 사람이 자신의 댓글에 이어 쓴 경우도 포함합니다.
 수정이나 재제출을 부탁하는 말의 대상은 그 대화 상대일 수 있습니다.
 이 Keeper에게도 필요한 검토나 조치가 현재 답글에서 드러나는지 확인하세요.
 같은 분야의 일을 한다는 이유만으로 다른 사람의 요청을 이 Keeper에게도

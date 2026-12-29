@@ -173,7 +173,8 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 
 승인에도 리뷰어 이름, 검토한 커밋, 본 것과 안 본 것을 적는다.
 
-게시 직전에 상태와 head, base, 리뷰 목록을 다시 읽는다.
+게시 직전에 상태와 head, base, 리뷰를 다시 읽는다. 전체 조회에 성공한 뒤 센다.
+`gh api … | grep -c … || true`는 실패도 0건으로 보이게 한다.
 
 ```sh
 gh api "repos/jeong-sik/masc/pulls/$pr" --jq '[.state,.draft,.head.sha,.base.sha]'
@@ -204,9 +205,9 @@ gh api --method POST "repos/jeong-sik/masc/pulls/$pr/reviews" \
 
 ### 다시 리뷰한다
 
-리베이스 뒤 이전 승인이 새 head에 연결될 수 있다. `headForcePush.eventId`로 `reviewEvents`에서 전후 커밋을 찾는다.
-`earlierReviewIds`는 push 전, `sameTimeReviewIds`는 선후를 가릴 수 없는 리뷰다. `reviews.nodes[].id`로 본문과 제출 시각을 대조한다.
-기록이 없거나 본문의 SHA가 다르면 기존 링크만으로 새 head 검토를 증명할 수 없다.
+리베이스 뒤 옛 승인이 새 head에 연결될 수 있다. `headForcePush.eventId`로 `reviewEvents`에서 전후 커밋을 찾는다.
+`earlierReviewIds`는 push 전, `sameTimeReviewIds`는 선후 미상이다. `reviews.nodes[].id`로 본문과 제출 시각을 대조한다.
+기록이 없거나 본문의 SHA가 다르면 기존 링크만으로 새 head 검토를 단정하지 않는다.
 
 1. 이전 지적마다 현재 head 에서 풀렸는지 확인한다.
 2. 이전 head 와 새 head 의 차이를 읽는다.

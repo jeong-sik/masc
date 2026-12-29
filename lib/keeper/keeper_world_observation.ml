@@ -747,7 +747,7 @@ let pending_board_event_of_delegate_completion
       (dc : Keeper_event_queue.delegate_completion)
   : pending_board_event
   =
-  (* The row is already [event=... post_id=... author=... content=...], so the
+  (* The row is already [event=... event_id=... author=... content=...], so the
      title states the outcome and nothing else: a sentence here would repeat
      what the structured fields say, and model-facing prose belongs in the
      config prompt files rather than in this module. [Delegate_no_reply] has no

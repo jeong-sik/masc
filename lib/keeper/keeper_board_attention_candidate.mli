@@ -278,9 +278,11 @@ val of_board_signal :
   recorded_at:float ->
   Board_dispatch.addressed_board_signal ->
   candidate
-(** Constructs a candidate from the producer-owned current typed signal
-    and its event-time audience. It does not re-read or retain mutable Board
-    thread history. *)
+(** Call after [Keeper_board_audience.route_for_keeper] returns
+    [Judge_discoverable] for this Keeper and signal. For [Thread_participants]
+    replies, that route establishes that the Keeper did not write the parent
+    comment. This constructor uses the recorded audience and signal without
+    re-reading or retaining mutable Board thread history. *)
 
 val author_of_signal :
   base_path:string -> Board_dispatch.board_signal -> (author, string) result

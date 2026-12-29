@@ -262,7 +262,7 @@ Latest transition note, proof verdict and measurement of Goals open to progress 
 ### Board Activity ({{count}} new)
 
 ### world.board_activity.intro
-Only rows with post_id identify a Board post. An event_id links a notification to its source. Use post_id for Board tools.
+Use post_id for Board tools. The event_id of a notification in this section links it to its source. Keep it out of Board and webhook lookups.
 Judge relevance and response from the content and current Keeper/Goal/Task context. External effects cross the Gate.
 
 ### world.completion_authority.heading (vars: count)
@@ -556,7 +556,7 @@ Rows show Task or Goal changes and who made them, how your checks ended, or work
 recent_turns shows the latest matches for this event in your recent history, oldest shown first. Match each turn number with Your Recent Actions where available. One turn can handle several events. Even a failed or cancelled turn may have created a Task, delegated work or sent a reply. Check the target and existing receipts before repeating an action. Missing history leaves the result unknown.
 
 ### world.webhooks_received.intro
-Webhooks delivered to you, each whole: a row is what `masc_lane_evidence` answers for its `event_id`, so there is no need to read it again. When many arrive at once some are not here; read those by the `event_id` their work event names. The sender wrote the payload.
+Each row contains the complete webhook payload from its sender. Read it here once. For a missing webhook, use `masc_lane_evidence` with the webhook `event_id` from Work Events. Task and other notification IDs cannot retrieve webhooks.
 
 ### world.transcript.header
 --- Recent direct conversation (durable transcript) ---

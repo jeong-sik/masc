@@ -189,7 +189,7 @@ class Installation(unittest.TestCase):
         prefix = 5534
 
         class Asset(BaseHTTPRequestHandler):
-            def log_message(self, *args):
+            def log_message(self, format, *args):
                 pass
 
             def do_GET(self):

@@ -19,31 +19,6 @@ val playback_dedup_window_sec : float
 
 val request_timeout_seconds : unit -> float
 
-(** {1 Voice config} *)
-
-val default_agent_voices : unit -> (string * string) list
-(** [agent_id -> voice_id] pairs from {!Voice_runtime_overlay}, used as a
-    fallback when the JSON config is missing. *)
-
-val agent_voices : unit -> (string * string) list
-(** Effective [agent_id -> voice_id] pairs from the loaded config,
-    falling back to {!default_agent_voices}. *)
-
-val tuning_for_agent : string -> Voice_config.voice_tuning
-(** Per-agent TTS tuning ([stability] / [similarity_boost] /
-    [style]); falls back to the [Voice_config] defaults when the
-    config fails to load. *)
-
-val get_voice_for_agent : string -> string
-(** Resolve the [agent_id]'s voice via {!agent_voices}, defaulting
-    to ["Sarah"] when no mapping is registered. *)
-
-(** {1 URI / endpoint resolution} *)
-
-val voice_mcp_uri : unit -> Uri.t
-(** MCP voice URL from the configured endpoint, falling back to
-    [default_voice_uri "/mcp"] on any resolution failure. *)
-
 (** {1 Playback timeout} *)
 
 val playback_timeout_margin_sec : float

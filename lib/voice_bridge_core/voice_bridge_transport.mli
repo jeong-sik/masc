@@ -52,7 +52,7 @@ type synthesis_failure =
 val speak_via_http_tts_to_file
   :  Voice_config.endpoint
   -> api_key:string
-  -> agent_id:string
+  -> tuning:Voice_config.voice_tuning
   -> message:string
   -> voice:string
   -> model:string

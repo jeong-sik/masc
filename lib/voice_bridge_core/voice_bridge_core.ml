@@ -5,11 +5,7 @@
     Enables multi-agent voice collaboration via turn-based speaking.
     Core constraint: "병렬 수집 → 순차 출력" (parallel collection → sequential output)
 
-    TTS Strategy (priority order):
-    1. ElevenLabs API direct (ELEVENLABS_API_KEY)
-    2. Railway proxy (ELEVENLABS_PROXY_URL)
-    3. Voice MCP session endpoint (HTTP /mcp)
-    4. text_fallback (silent)
+    TTS routes come from the active voice configuration.
 *)
 
 (** ============================================
@@ -62,64 +58,7 @@ let record_playback ~agent_id ~message =
            Monotonic_deadline.after ~seconds:playback_dedup_window_sec
        })
 
-(** Default agent voices from the voice runtime overlay. *)
-let default_agent_voices () = Voice_runtime_overlay.default_agent_voices ()
-
 let request_timeout_seconds () = default_timeout_seconds
-
-(* [Voice_config.load_detailed] separates "voice was never set up" from "a
-   config exists and is broken", and its own interface says the second must
-   reach the operator instead of being answered with defaults. The readers
-   below matched [Error _], so a broken config was indistinguishable from an
-   absent one and every caller got a plausible substitute.
-
-   Measured: [runtime.toml [voice]] carried [max_retries] on both endpoint
-   lists, which the field whitelist does not accept. Voice had been failing to
-   load since 2026-08-28 — when voice_config.ml introduced that whitelist —
-   and nothing said so. The only surface that reported it was
-   [GET /api/v1/voice/config], which returns 500 and is not called on a
-   normal turn.
-
-   [Not_configured] stays silent: an environment without voice is not a
-   fault. [Invalid] is logged once per read. *)
-let config_or_report ~what = function
-  | Ok config -> Some config
-  | Error Voice_config.Not_configured -> None
-  | Error (Voice_config.Invalid message) ->
-    Log.Voice.error
-      "[VoiceBridge] %s falling back: voice config is present but unusable: %s"
-      what
-      message;
-    None
-;;
-
-(* A config without a [tts] section answers these the same way no config
-   does: voice output is not set up, so there are no per-agent voices and no
-   tuning to speak of. *)
-let agent_voices () =
-  match config_or_report ~what:"agent_voices" (Voice_config.load_detailed ()) with
-  | Some { Voice_config.tts = Some tts; _ } -> tts.Voice_config.agent_voices
-  | Some { Voice_config.tts = None; _ } | None -> default_agent_voices ()
-
-let tuning_for_agent agent_id =
-  match config_or_report ~what:"tuning_for_agent" (Voice_config.load_detailed ()) with
-  | Some { Voice_config.tts = Some tts; _ } -> Voice_config.tuning_for_agent tts agent_id
-  | Some { Voice_config.tts = None; _ } | None ->
-      { Voice_config.stability = 0.5; similarity_boost = 0.75; style = 0.0 }
-
-let default_voice_uri path =
-  Uri.of_string (Voice_runtime_overlay.default_session_url ~path)
-
-let voice_mcp_uri () =
-  match Voice_config.load_detailed () with
-  | Ok config -> (
-      match Voice_runtime_overlay.session_endpoint_result config with
-      | Ok endpoint -> (
-          match Voice_runtime_overlay.session_mcp_url_of_endpoint endpoint with
-          | Ok url -> Uri.of_string url
-          | Error _ -> default_voice_uri "/mcp" )
-      | Error _ -> default_voice_uri "/mcp")
-  | Error _ -> default_voice_uri "/mcp"
 
 (** ============================================
     Structured Logging
@@ -425,25 +364,6 @@ let run_local_playback ?(on_opened = Fun.id) ~agent_id ~message ~audio_file () =
             try_candidates [] candidates
           end)
 
-
-(** Voice used when [Voice_config.load_detailed ()] itself fails. This is the
-    only remaining hardcoded fallback; the normal "agent not listed"
-    path now reads [config.tts.default_voice] via {!default_voice}. *)
-let last_resort_voice = "Sarah"
-
-let default_voice () =
-  match config_or_report ~what:"default_voice" (Voice_config.load_detailed ()) with
-  | Some { Voice_config.tts = Some tts; _ } -> tts.Voice_config.default_voice
-  | Some { Voice_config.tts = None; _ } | None -> last_resort_voice
-
-(** Pick the voice for [agent_id]: the explicit per-agent mapping in
-    [config.tts.agent_voices] when present, otherwise
-    [config.tts.default_voice], otherwise [last_resort_voice]. *)
-let get_voice_for_agent agent_id =
-  let voices = agent_voices () in
-  match List.assoc_opt agent_id voices with
-  | Some voice -> voice
-  | None -> default_voice ()
 
 (** ============================================
     TTS Adapters

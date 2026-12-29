@@ -1206,7 +1206,7 @@ let test_multi_account () =
               , Masc.Voice_speak.speak_via_http_tts_to_file
                   voice_endpoint
                   ~account_request:person_turn
-                  ~agent_id:"reader"
+                  ~tuning:{ Voice_config.stability = 0.5; similarity_boost = 0.75; style = 0. }
                   ~message:"hello"
                   ~voice:"voice"
                   ~model:"model"

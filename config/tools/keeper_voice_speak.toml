@@ -6,18 +6,18 @@ Speak a short utterance out loud on this host, for the operator near it \
 somewhere instead, use keeper_voice_clip: it makes the clip without playing \
 it here.
 
-status='spoken' with played_seconds: this host played it and the user has \
-heard it — do NOT repeat or rephrase the same content. status='synthesized': \
-the clip was made and attached to the chat, but this host did not play it \
+status='spoken' with played_seconds: playback was reported. This cannot \
+confirm the listener heard it. Do not repeat the same content. status='synthesized': \
+the clip was made without confirmed playback by this host \
 (local_playback_status and local_playback_reason say why) — do not tell the \
 user it was played. Duplicate identical messages within 30s return \
-status='dedup_skipped'. A TTS failure is an error (ok=false). Concurrent \
+status='dedup_skipped'. Missing speech clock or TTS failure is an error. \
+There is no automatic text delivery. Concurrent \
 calls are serialized by a global lock. A synthesized clip is also stored as \
 an attachment: attachment_id names it, and keeper_surface_post with \
 attachment_ids=[that id] and as_voice_message=true sends it to Discord as a \
 voice message. attachment_error says why a clip could not be stored. \
-chat_error says why the message and its clip are not in the chat: with \
-status='synthesized' nobody has heard or read it."""
+chat_error describes a failed chat write."""
 
 # Held back from the request until the model asks for it by name. Not
 # called once on 2026-08-29 or 2026-08-30 across the fleet.

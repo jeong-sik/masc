@@ -36,7 +36,7 @@ let allocate_audio_file ~format =
 let synthesize_http
       endpoint
       ~account_request
-      ~agent_id
+      ~tuning
       ~message
       ~voice
       ~model
@@ -49,15 +49,15 @@ let synthesize_http
   Voice_bridge_transport.speak_via_http_tts_to_file
     endpoint
     ~api_key
-    ~agent_id
+    ~tuning
     ~message
     ~voice
     ~model
     ~output_file
 ;;
 
-let speak_via_http_tts_to_file endpoint ~account_request ~agent_id ~message ~voice ~model ~output_file =
-  synthesize_http endpoint ~account_request ~agent_id ~message ~voice ~model ~output_file
+let speak_via_http_tts_to_file endpoint ~account_request ~tuning ~message ~voice ~model ~output_file =
+  synthesize_http endpoint ~account_request ~tuning ~message ~voice ~model ~output_file
   |> Result.map_error snd
 ;;
 
@@ -101,7 +101,82 @@ let message_preview message =
 
 
 let available_tts_endpoints ?provider (tts : Voice_config.tts_config) =
-  Voice_runtime_overlay.select_endpoints ?provider tts.Voice_config.endpoints
+  Voice_runtime_overlay.select_endpoints ?provider tts.endpoints
+  |> List.filter (fun endpoint ->
+    match Voice_runtime_overlay.speaker_of_endpoint endpoint with
+    | Over_http | By_command | By_mcp_tool -> true
+    | Does_not_speak -> false)
+;;
+
+type prepared_speech =
+  { agent_id : string
+  ; tts : Voice_config.tts_config
+  ; endpoints : Voice_config.endpoint list
+  ; playback : bool
+  }
+
+let prepare_speech ~(config : Voice_config.t) ~agent_id ?provider () =
+  match config.tts with
+  | None -> Error "voice config has no [tts] section, so TTS is not set up"
+  | Some tts ->
+    match available_tts_endpoints ?provider tts with
+    | [] -> Error "no configured TTS endpoint"
+    | endpoints ->
+      Ok { agent_id; tts; endpoints
+         ; playback = Voice_config.local_playback_enabled_for_agent config agent_id }
+;;
+
+type voice_setup = No_configuration | Missing_tts | No_speaker | Configured
+
+type assignment =
+  { endpoint_id : string
+  ; selected_voice : string
+  ; voices : string list
+  }
+
+type agent_voice =
+  { setup : voice_setup
+  ; assignments : assignment list
+  ; transcribes : bool
+  ; makes_clip : bool
+  ; sends_audio : bool
+  ; plays_locally : bool
+  ; speaks_via_mcp : bool
+  }
+
+let get_agent_voice ~agent_id =
+  let empty setup transcribes =
+    { setup; assignments = []; transcribes; makes_clip = false
+    ; sends_audio = false; plays_locally = false; speaks_via_mcp = false }
+  in
+  match Voice_config.load_detailed () with
+  | Error Voice_config.Not_configured -> Ok (empty No_configuration false)
+  | Error (Voice_config.Invalid reason) -> Error reason
+  | Ok config ->
+    let transcribes =
+      Option.exists (fun stt ->
+        Voice_probe.available_stt_endpoints stt
+        |> List.exists (fun (endpoint : Voice_config.endpoint) ->
+          match Voice_catalogue.transcriber_of_kind endpoint.kind with
+          | Over_http | By_command -> true
+          | Does_not_transcribe -> false)) config.stt
+    in
+    match prepare_speech ~config ~agent_id () with
+    | Error _ ->
+      Ok (empty (if Option.is_none config.tts then Missing_tts else No_speaker) transcribes)
+    | Ok { tts; endpoints; playback; _ } ->
+      let assignments =
+        List.map (fun (endpoint : Voice_config.endpoint) ->
+          { endpoint_id = endpoint.id
+          ; selected_voice = Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id
+          ; voices = Voice_config.voices_at_endpoint tts endpoint }) endpoints
+      in
+      let speakers = List.map Voice_runtime_overlay.speaker_of_endpoint endpoints in
+      let sends_audio = List.mem Voice_runtime_overlay.Over_http speakers in
+      let makes_clip = sends_audio || List.mem Voice_runtime_overlay.By_command speakers in
+      Ok { setup = Configured; assignments; transcribes; makes_clip; sends_audio
+         ; plays_locally = makes_clip && playback
+         ; speaks_via_mcp = List.mem Voice_runtime_overlay.By_mcp_tool speakers }
 ;;
 
 (** ============================================
@@ -243,10 +318,10 @@ let extract_mcp_result json =
 ;;
 
 let call_voice_mcp_endpoint ~clock ~endpoint ~tool_name ~arguments =
-  let uri =
-    match Voice_runtime_overlay.session_mcp_url_of_endpoint endpoint with
-    | Ok url -> Uri.of_string url
-    | Error _ -> voice_mcp_uri ()
+  let* uri =
+    Voice_runtime_overlay.session_mcp_url_of_endpoint endpoint
+    |> Result.map Uri.of_string
+    |> Result.map_error (fun reason -> Connection_failed reason)
   in
   let request_body =
     `Assoc
@@ -321,7 +396,7 @@ let try_http_tts_for_browser_audio
              ~message
              ~voice:(Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id)
              ~model
-             ~agent_id
+             ~tuning:(Voice_config.tuning_for_agent tts agent_id)
              ~output_file:audio_file)
        with
        | Ok file_size -> Ok (audio_file, file_size)
@@ -471,7 +546,7 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                         speak_via_http_tts_to_file
                           endpoint
                           ~account_request
-                          ~agent_id
+                          ~tuning:(Voice_config.tuning_for_agent tts agent_id)
                           ~message
                           ~voice
                           ~model
@@ -521,12 +596,13 @@ let attempt_tts_endpoint
       ~account_request
       ~agent_id
       ~message
-      ~voice
+      ~playback
       ~priority
       ~(tts : Voice_config.tts_config)
       ?audio_device
       endpoint
   =
+  let voice = Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id in
   let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
   let model =
     Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
@@ -574,7 +650,7 @@ let attempt_tts_endpoint
                   ~message
                   ~voice
                   ~model
-                  ~agent_id
+                  ~tuning:(Voice_config.tuning_for_agent tts agent_id)
                   ~output_file:audio_file
                 |> Result.map_error (function
                   | Voice_bridge_transport.Clip_unavailable, _ -> `Clip_unavailable
@@ -582,7 +658,10 @@ let attempt_tts_endpoint
          in
          (* The player records dedup before it starts. Do not retry a
             cancelled playback or remove a clip handed to macOS open. *)
-         let playback = run_local_playback ~on_opened ~agent_id ~message ~audio_file () in
+         let playback =
+           if playback then run_local_playback ~on_opened ~agent_id ~message ~audio_file ()
+           else `Skipped "local playback disabled for agent"
+         in
          Ok playback)
      with
      | Ok playback_result ->
@@ -694,34 +773,15 @@ let attempt_tts_endpoint
     clip so the dashboard can play the utterance. The MCP server still
     owns local playback; the HTTP clip is dashboard-only. *)
 let agent_speak_json
+      { agent_id; tts; endpoints; playback }
       ~clock
       ~account_request
-      ~agent_id
       ~message
-      ?provider
       ?(priority = 1)
       ?audio_device
       ()
   =
-  (* The config is read before the dedup check: a config that does not load
-     refuses every message, including one that played a moment ago under a
-     config that did. *)
-  match Voice_config.load_detailed () with
-  | Error (Voice_config.Invalid msg) ->
-    (* An explicit voice config exists but is broken: surface the
-       load failure instead of substituting a hardcoded model. *)
-    Error (Printf.sprintf "voice config load failed: %s" msg)
-  | Error Voice_config.Not_configured ->
-    (* Voice is not set up in this environment: TTS is explicitly
-       disabled, which is not an error of the config itself. *)
-    Error "no configured TTS endpoint"
-  | Ok { Voice_config.tts = None; _ } ->
-    (* The config loaded and has no [tts] section. Refused here, before any
-       endpoint is asked: there is no model to send, and an empty string in
-       its place would reach providers as model_id "". *)
-    Error "voice config has no [tts] section, so TTS is not set up"
-  | Ok { Voice_config.tts = Some tts; _ } ->
-    if is_dedup_hit ~agent_id ~message
+  if is_dedup_hit ~agent_id ~message
     then (
       log_info
         (Printf.sprintf
@@ -735,16 +795,7 @@ let agent_speak_json
             ; "reason", `String "identical message was played recently"
             ]))
     else (
-      let voice = get_voice_for_agent agent_id in
-      let provider =
-        provider
-        |> Option.map String.trim
-        |> function
-        | Some value when value <> "" -> Some value
-        | _ -> None
-      in
       cleanup_old_audio_files ();
-      let endpoints = available_tts_endpoints ?provider tts in
       let rec try_endpoints attempted = function
         | [] ->
           Error
@@ -758,7 +809,7 @@ let agent_speak_json
                ~account_request
                ~agent_id
                ~message
-               ~voice
+               ~playback
                ~priority
                ~tts
                ?audio_device
@@ -784,63 +835,25 @@ let agent_speak_json
                   endpoint.id
                   error))
       in
-      if endpoints = []
-      then Error "no configured TTS endpoint"
-      else
-        match try_endpoints [] endpoints with
+      match try_endpoints [] endpoints with
         | Ok (kind, result) when kind = Voice_config.Voice_mcp ->
           with_mcp_browser_audio ~account_request ~tts ~agent_id ~message ~audio_device result
         | Ok (_, result) -> Ok result
         | Error _ as error -> error)
 ;;
 
-let agent_speak
-      ~clock
-      ~account_request
-      ~agent_id
-      ~message
-      ?provider
-      ?priority
-      ?audio_device
-      ()
-  =
-  match
-    agent_speak_json
-      ~clock
-      ~account_request
-      ~agent_id
-      ~message
-      ?provider
-      ?priority
-      ?audio_device
-      ()
-  with
-  | Error _ as error -> error
-  | Ok payload -> decode_agent_speak_result payload
+let speak_prepared prepared ~clock ~account_request ~message ?priority ?audio_device () =
+  let* payload =
+    agent_speak_json prepared ~clock ~account_request ~message ?priority ?audio_device ()
+  in
+  decode_agent_speak_result payload
 ;;
 
-
-let get_agent_voice ~agent_id =
+let agent_speak ~clock ~account_request ~agent_id ~message ?provider ?priority ?audio_device () =
   match Voice_config.load_detailed () with
-  | Ok { Voice_config.tts = Some tts; _ } ->
-    let voice = Voice_config.voice_for_agent tts agent_id in
-    Ok
-      (`Assoc
-          [ "agent_id", `String agent_id
-          ; "voice", `String voice
-          ; ( "available_voices"
-            , `List
-                (List.map
-                   (fun value -> `String value)
-                   (Voice_config.available_voices tts)) )
-          ])
-  | Ok { Voice_config.tts = None; _ } | Error _ ->
-    let voice = get_voice_for_agent agent_id in
-    Ok
-      (`Assoc
-          [ "agent_id", `String agent_id
-          ; "voice", `String voice
-          ; ( "available_voices"
-            , `List (List.map (fun (_, v) -> `String v) (agent_voices ())) )
-          ])
+  | Error (Voice_config.Invalid msg) -> Error (Printf.sprintf "voice config load failed: %s" msg)
+  | Error Voice_config.Not_configured -> Error "no configured TTS endpoint"
+  | Ok config ->
+    let* prepared = prepare_speech ~config ~agent_id ?provider () in
+    speak_prepared prepared ~clock ~account_request ~message ?priority ?audio_device ()
 ;;

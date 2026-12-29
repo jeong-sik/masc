@@ -175,10 +175,6 @@ val lines_to_json
   -> string
   -> Yojson.Safe.t
 
-(** Build the [text_fallback] response for a voice agent that
-    chose to emit text instead of audio. *)
-val keeper_text_fallback_json : agent_id:string -> message:string -> Yojson.Safe.t
-
 (** Hook used by the tool dispatcher to dispatch into module-tagged
     sub-handlers. Default is a no-op fallback. *)
 val tag_dispatch_fn

@@ -1,12 +1,12 @@
 name = "keeper_voice_agent"
 domain = "messaging"
 description = """
-Get your own voice capability and configuration.
-
-Reports assigned voice, \
-available voices, and voice_loop guidance: operator audio is transcribed to \
-normal keeper text turns and keeper output uses keeper_voice_speak/dashboard \
-audio clips. No network required."""
+Read your own voice configuration without contacting providers. \
+The first active speaker supplies voice. assignments names the voice for \
+each active endpoint in order. Missing configuration, a missing TTS section \
+or no active speaker gives a null voice. Invalid configuration is an error. \
+voice_loop lists configured routes. This does not check credentials, hardware, \
+provider health or delivery."""
 
 # Held back from the request until the model asks for it by name. Not
 # called once on 2026-08-29 or 2026-08-30 across the fleet.

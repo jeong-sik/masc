@@ -119,7 +119,29 @@ type mcp_call_error = Voice_speak.mcp_call_error =
 let mcp_call_error_to_string = Voice_speak.mcp_call_error_to_string
 let probe_tts = Voice_speak.probe_tts
 let render_audio = Voice_speak.render_audio
+type prepared_speech = Voice_speak.prepared_speech
+let prepare_speech = Voice_speak.prepare_speech
+let speak_prepared = Voice_speak.speak_prepared
 let agent_speak = Voice_speak.agent_speak
+
+type voice_setup = Voice_speak.voice_setup = No_configuration | Missing_tts | No_speaker | Configured
+
+type assignment = Voice_speak.assignment =
+  { endpoint_id : string
+  ; selected_voice : string
+  ; voices : string list
+  }
+
+type agent_voice = Voice_speak.agent_voice =
+  { setup : voice_setup
+  ; assignments : assignment list
+  ; transcribes : bool
+  ; makes_clip : bool
+  ; sends_audio : bool
+  ; plays_locally : bool
+  ; speaks_via_mcp : bool
+  }
+
 let get_agent_voice = Voice_speak.get_agent_voice
 
 (* E09 Phase 2d re-exports: the capture pipeline lives in Voice_capture now. *)

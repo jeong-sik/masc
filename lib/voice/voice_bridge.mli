@@ -205,6 +205,25 @@ val render_audio :
     A local clip failure stops the chain. The caller owns the returned file
     and its cleanup. *)
 
+type prepared_speech
+
+val prepare_speech :
+  config:Voice_config.t -> agent_id:string -> ?provider:string -> unit ->
+  (prepared_speech, string) result
+(** Select the active speakers before requesting approval. The prepared value
+    keeps that agent's selection and settings for this call. *)
+
+val speak_prepared :
+  prepared_speech ->
+  clock:_ Eio.Time.clock ->
+  account_request:Runtime_account_access.request ->
+  message:string ->
+  ?priority:int ->
+  ?audio_device:string ->
+  unit ->
+  (agent_speak_result, string) result
+(** Use the selected endpoints. A later local playback opt-out still applies. *)
+
 val agent_speak :
   clock:_ Eio.Time.clock ->
   account_request:Runtime_account_access.request ->
@@ -235,8 +254,27 @@ val agent_speak :
 
     This is the only speak path. *)
 
-val get_agent_voice :
-  agent_id:string -> (Yojson.Safe.t, string) result
+type voice_setup = No_configuration | Missing_tts | No_speaker | Configured
+
+type assignment =
+  { endpoint_id : string
+  ; selected_voice : string
+  ; voices : string list
+  }
+
+type agent_voice =
+  { setup : voice_setup
+  ; assignments : assignment list
+  ; transcribes : bool
+  ; makes_clip : bool
+  ; sends_audio : bool
+  ; plays_locally : bool
+  ; speaks_via_mcp : bool
+  }
+
+val get_agent_voice : agent_id:string -> (agent_voice, string) result
+(** Configuration, in execution order, without contacting a service. A missing
+    configuration has no assignments. An invalid configuration is an error. *)
 
 (** {1 Speech-to-Text} *)
 

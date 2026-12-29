@@ -1,5 +1,4 @@
 open Keeper_meta_contract
-open Keeper_types_profile
 module StringMap = Set_util.StringMap
 
 let error_json ?(fields = []) (message : string) =
@@ -402,16 +401,6 @@ let lines_to_json
                 omitted)
          ])
   else `List kept
-;;
-
-let keeper_text_fallback_json ~(agent_id : string) ~(message : string) =
-  let voice = Voice_bridge.get_voice_for_agent agent_id in
-  `Assoc
-    [ "status", `String "text_fallback"
-    ; "agent_id", `String agent_id
-    ; "voice", `String voice
-    ; "message_preview", `String (short_preview ~max_len:50 message)
-    ]
 ;;
 
 let tag_dispatch_fn

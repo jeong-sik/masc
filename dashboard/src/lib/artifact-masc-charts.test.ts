@@ -31,7 +31,7 @@ describe('stacked columns', () => {
     const svg = draw('stacked', [
       ['주', '앱', '웹', '전화'],
       ['1주', 40, 20, 20],
-      ['2주', 80, '', 0],
+      ['2주', 80, 0, 0],
     ])!
     const app = shape(svg, '1주 · 앱: 40')!
     const web = shape(svg, '1주 · 웹: 20')!
@@ -43,6 +43,10 @@ describe('stacked columns', () => {
     expect(phone.top).toBeCloseTo(whole.top, 0)
     expect(app.bottom).toBeCloseTo(whole.bottom, 0)
     expect(shape(svg, '2주 · 전화: 0')).toBeNull()
+  })
+
+  it('leaves the table alone when a part is missing, so a partial sum never looks like the total', () => {
+    expect(draw('stacked', [['주', '앱', '웹'], ['1주', 40, 20], ['2주', 40, '']])).toBeNull()
   })
 
   it('leaves the table alone when a value is negative', () => {

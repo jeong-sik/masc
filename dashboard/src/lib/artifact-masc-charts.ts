@@ -120,6 +120,8 @@ function canDraw(kind: MascChartKind, columns: ReadonlyArray<readonly (number | 
     case 'area':
       return columns.length === 1
     case 'stacked':
+      // A total with an unknown part is not known either.
+      return !hasNegative && columns.every((column) => !column.includes(null))
     case 'heatmap':
       return !hasNegative
     case 'pie':
@@ -1006,7 +1008,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData)
 
     for (let s = 0; s < data.series.length; s += 1) {
       const value = data.series[s]!.values[c]
-      if (value === null || value === undefined || value === 0) continue
+      if (!value) continue
       const bottom = yOf(below) - (below > 0 ? STACK_GAP : 0)
       below += value
       const segmentH = Math.max(1, bottom - yOf(below))
@@ -1026,7 +1028,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData)
       }
     }
 
-    if (totalsFit && data.series.some((ser) => ser.values[c] !== null)) {
+    if (totalsFit) {
       svg.appendChild(valueLabel(center, yOf(below) - 6, totalLabels[c]!, 'var(--fg-1)'))
     }
 

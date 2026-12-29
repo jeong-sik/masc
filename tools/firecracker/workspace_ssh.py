@@ -8,6 +8,7 @@ SSH multiplexing keeps the master channel open independently of VM leases.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
 from enum import Enum
 import logging
 import os
@@ -20,10 +21,12 @@ from threading import TIMEOUT_MAX, Thread
 import time
 from typing import BinaryIO, cast
 
-from boot_plan import Refusal, keeper_segment, positive, text, volume_bytes
-from compute_guest import Cancellation, Firecracker, GuestTransportError, Profile, chunk, with_guest
+from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
+from compute_guest import (
+    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, with_guest,
+)
 from compute_jobs import Jobs, fields
-from compute_workspaces import Backend, Workspace
+from compute_workspaces import Backend, PriorGuest, Workspace
 from fc_runtime import inspect_guests
 from fc_store import directory
 
@@ -56,15 +59,28 @@ def declarations(raw: object, profiles: Mapping[str, Profile]) -> dict[str, Work
     return specs
 
 
-def recover(backend: Firecracker):
-    # This namespace only contains workspaces. A crashed supervisor can no
-    # longer hold a channel. Reclaim its generations, including those that
-    # disappeared from the declaration, before scheduling any new work.
+def prior_guests(backend: Firecracker) -> list[PriorGuest]:
+    # Use the actual resource sizes, including for removed declarations
+    # and profiles that have changed since the last service started.
+    prior = []
+    seen = set()
     for guest in inspect_guests(backend.store, backend.workspace, None):
-        name = guest["id"]
-        if not isinstance(name, str):
-            raise Refusal("workspace guest has no name")
-        backend.release_guest(name, dict(guest))
+        name = keeper_segment(text(guest, "id"))
+        if name in seen:
+            raise Refusal("duplicate workspace guest")
+        seen.add(name)
+        if guest["owner_alive"]:
+            raise Refusal("another worker still owns a workspace")
+        state = text(mapping(guest["status"], "guest status"), "state")
+        if state not in ("running", "stopped"):
+            raise Refusal("unknown workspace guest status")
+        config = mapping(guest["configuration"], "guest configuration")
+        resources = mapping(config["resources"], "guest resources")
+        memory, extra = divmod(positive(resources, "memoryInBytes"), 1024 * 1024)
+        if extra:
+            raise Refusal("invalid workspace memory size")
+        prior.append(PriorGuest(backend, name, guest, positive(resources, "cpus"), memory, state == "running"))
+    return prior
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -80,6 +96,32 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 class Request(socketserver.StreamRequestHandler):
+    def detach(self):
+        # End the caller's wait before the lease starts its idle interval.
+        with suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+
+    def grant(self, conn: socket.socket, _stream: BinaryIO):
+        try:
+            socket.send_fds(self.connection, [b"+"], [conn.fileno()])
+        except OSError as error:
+            # A disconnected SSH client says nothing about VM health.
+            self.detach()
+            raise Refusal("workspace client disconnected before handoff") from error
+
+    def serve_channel(self, server: Server, owner: str, spec: Workspace, started: float):
+        with server.jobs.workspaces.lease(owner, spec, server.jobs, server.backend) as guest:
+            with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant, starting=False)
+            logging.info("Workspace %s generation %s channel ready in %.3fs",
+                         owner, guest["generation"], time.monotonic() - started)
+            try:
+                # The forced command closes its control socket after the
+                # guest channel, including on cancellation or process death.
+                self.connection.settimeout(None)
+                self.rfile.read(1)
+            finally:
+                self.detach()
+
     def handle(self):
         server = cast(Server, self.server)
         try:
@@ -93,21 +135,13 @@ class Request(socketserver.StreamRequestHandler):
                 raise Refusal("workspace is not configured")
 
             started = time.monotonic()
-            with server.jobs.workspaces.lease(owner, spec, server.jobs, server.backend) as guest:
-                def grant(conn: socket.socket, _stream: BinaryIO):
-                    socket.send_fds(self.connection, [b"+"], [conn.fileno()])
-
-                try:
-                    with_guest(guest["vsock"], server.backend.identity, Cancellation(), grant)
-                    logging.info("Workspace %s generation %s channel ready in %.3fs",
-                                 owner, guest["generation"], time.monotonic() - started)
-                    # The forced command closes its control socket after the
-                    # guest channel, including on cancellation or process death.
-                    self.connection.settimeout(None)
-                    self.rfile.read(1)
-                finally:
-                    # Detach the SSH caller before waiting for idle reclamation.
-                    self.connection.shutdown(socket.SHUT_WR)
+            try:
+                self.serve_channel(server, owner, spec, started)
+            except GuestUnavailable:
+                # Only the pre-handoff handshake can take this path. The
+                # forced command has no descriptor and has sent no input.
+                logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
+                self.serve_channel(server, owner, spec, started)
         except (OSError, ValueError, GuestTransportError) as error:
             logging.warning("Workspace request failed: %s", error)
 

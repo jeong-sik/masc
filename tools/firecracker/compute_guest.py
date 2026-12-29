@@ -43,6 +43,10 @@ class GuestStreamEnded(GuestTransportError):
     """The relay closed before sending a complete frame."""
 
 
+class GuestUnavailable(GuestTransportError):
+    """The existing guest disappeared before a request could be handed over."""
+
+
 @dataclass(frozen=True)
 class Profile:
     image: str
@@ -144,7 +148,7 @@ _T = TypeVar("_T")
 
 
 def with_guest(vsock: str, identity: str, cancellation: Cancellation,
-               request: Callable[[socket.socket, BinaryIO], _T]) -> _T:
+               request: Callable[[socket.socket, BinaryIO], _T], *, starting: bool = True) -> _T:
     # Readiness retries end before any request byte is sent. A broken
     # connection after submission never triggers a second command.
     deadline = time.monotonic() + 25
@@ -166,7 +170,10 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                         raise ConnectionError("guest relay closed before hello") from error
                     if kind != 1:
                         raise GuestTransportError("missing guest hello")
-                    peer = json.loads(hello)
+                    try:
+                        peer = json.loads(hello)
+                    except ValueError as error:
+                        raise GuestTransportError("invalid guest hello") from error
                     if peer != {
                         "relay_version": 2, "source_identity": identity, "root_read_only": True,
                         "no_new_privs": True, "uid": os.getuid(), "gid": os.getgid(),
@@ -184,13 +191,15 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                 raise
             except OSError as error:
                 cancellation.check()
+                if not starting:
+                    raise GuestUnavailable("existing guest did not answer the handshake") from error
                 if time.monotonic() >= deadline:
                     raise GuestTransportError("guest socket did not become available") from error
         cancellation.event.wait(0.25)
 
 
 def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
-                 cancellation: Cancellation, timeout: int, stdin: bytes = b"") -> Run:
+                 cancellation: Cancellation, timeout: int, stdin: bytes = b"", starting: bool = True) -> Run:
     data = json.dumps({
         "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
         "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
@@ -202,7 +211,7 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
         return receive(stream)
 
-    return with_guest(vsock, identity, cancellation, request)
+    return with_guest(vsock, identity, cancellation, request, starting=starting)
 
 
 def receive(stream: BinaryIO) -> Run:
@@ -339,14 +348,14 @@ class Firecracker:
         if not preserve_work:
             delete_volume(self.store, Volume(self.workspace, name))
 
-    def flush_work_disk(self, name: str, guest: dict) -> None:
-        # GNU sync -f uses syncfs on the filesystem containing the workspace.
-        run = run_on_guest(
-            guest["vsock"], self.identity, "/masc-work/" + name,
-            ["/usr/bin/sync", "-f", "."], cancellation=Cancellation(), timeout=15,
-        )
-        if not run.ok:
-            raise GuestTransportError("workspace filesystem sync did not complete successfully")
+    def sync_guest(self, guest: dict, *, starting: bool):
+        # A synchronous ext4 mount alone does not flush dirty shared mappings.
+        # Use a program on the read-only root, never one from the work disk.
+        result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
+                              ["/usr/bin/sync", "-f", "/masc-work"], cancellation=Cancellation(),
+                              timeout=15, starting=starting)
+        if not result.ok:
+            raise Refusal("guest did not confirm syncfs on /masc-work")
 
     def release_guest(self, name: str, guest: dict | None):
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)

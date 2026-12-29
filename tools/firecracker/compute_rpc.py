@@ -217,12 +217,13 @@ def serve(config: Path) -> None:
         clear_socket(workspace_path)
         # Never mix durable Keeper volumes with disposable compute job IDs.
         work_backend = None
+        prior = None
         work_dir = state / "workspaces"
         if specs or work_dir.exists():
             work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"])
-            workspace_ssh.recover(work_backend)
+            prior = workspace_ssh.prior_guests(work_backend)
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
-                    profiles, max_cpus, max_memory, max_queued)
+                    profiles, max_cpus, max_memory, max_queued, prior=prior)
         try:
             with (ExitStack() as services, Server(path, jobs, worker_id, keepers) as server,
                   Server(operator_path, jobs, worker_id, keepers, operator=True) as operator):
@@ -235,7 +236,11 @@ def serve(config: Path) -> None:
                     work = services.enter_context(workspace_ssh.Server(workspace_path, jobs, work_backend, specs))
                     services.enter_context(serving(work, "workspace"))
                 with serving(operator, "compute-operator"):
-                    server.serve_forever()
+                    try:
+                        server.serve_forever()
+                    finally:
+                        # Stop dispatch before waiting for active SSH channels to drain.
+                        jobs.stop_admission()
         finally:
             path.unlink(missing_ok=True)
             operator_path.unlink(missing_ok=True)

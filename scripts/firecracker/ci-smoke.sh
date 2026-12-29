@@ -83,6 +83,7 @@ for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg he
     mktemp flock chmod mv rm sha256sum curl sync; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
+cc -Wall -Wextra -Werror scripts/firecracker/ci-workspace-map.c -o "$root/usr/bin/workspace-map"
 # Inspect one ELF at a time. Batched ldd output also contains absolute
 # program names as headers. Static executables need no interpreter.
 for executable in "$root"/usr/bin/* _build/default/bin/masc_exec_shim.exe; do

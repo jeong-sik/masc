@@ -40,15 +40,32 @@ async function device(browser,width,height){
       report.minutes.push(x);
     }
     await p.click("#prev");
-    assert.equal(Number(await p.locator("button[aria-pressed=true]").textContent()),29);
+    assert.equal(Number(await p.locator("#sweep button[aria-pressed=true]").textContent()),29);
     await p.click("#next");
     await p.locator("#sweep button").last().focus();
     await p.keyboard.press("Home");
     await p.keyboard.press("ArrowRight");
-    assert.equal(Number(await p.locator("button[aria-pressed=true]").textContent()),2);
+    assert.equal(Number(await p.locator("#sweep button[aria-pressed=true]").textContent()),2);
     await p.keyboard.press("End");
-    assert.equal(Number(await p.locator("button[aria-pressed=true]").textContent()),30);
+    assert.equal(Number(await p.locator("#sweep button[aria-pressed=true]").textContent()),30);
     await p.locator("#tour").screenshot({path:path.join(out,width+"-detail.png")});
+    report.profiles=[];
+    for(const mode of ["variable","aligned"]){
+      await p.click("#"+mode);
+      const values=await p.locator("#engines tr td:nth-child(2)").allTextContents();
+      assert.deepEqual(values,mode==="aligned"?["720p24","720p24","720p24"]:["1080p30","540p12","720p24"]);
+      report.profiles.push([mode,values]);
+    }
+    report.readers=[];
+    for(const n of [1,8,32,64]){
+      await p.locator('#concurrency [data-n="'+n+'"]').click();
+      assert.equal(await p.locator("#http tr").count(),3);
+      const values=await p.locator("#http tr td:nth-child(2)").allTextContents();
+      assert.deepEqual(values,Array(3).fill((n*2)+"건"));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      report.readers.push([n,values]);
+    }
+    await p.locator("#reports").screenshot({path:path.join(out,width+"-measurements.png")});
     await p.click("#show");
     const cue=JSON.parse(await fs.readFile(path.join(folder,"programme","cues.json"))).chapters[1];
     await p.locator(".step").nth(1).click();

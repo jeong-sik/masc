@@ -757,6 +757,7 @@ jobs:
       contents: read
     env:
       SOURCE: ${{ inputs.candidate_sha }}
+      MERGED: ${{ inputs.radio_base }}
       SOURCE_RUNS: ${{ inputs.radio_sources }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -769,13 +770,27 @@ jobs:
           path: driver
           sparse-checkout: scripts/ci/radio_endurance
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.radio_base }}
+          path: integrated
+          sparse-checkout: |
+            addons/radio
+            addons/tests
+            scripts
+          persist-credentials: false
       - name: Check provenance before reading each matching artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C integrated rev-parse HEAD)" = "$MERGED"
           mkdir "$RUNNER_TEMP/proof"
+          for file in addons/radio addons/protocol.py addons/tests/{radio_ci_requirements.txt,radio_output_browser.cjs,radio_output_browser.py,radio_studio_browser.cjs,radio_studio_browser.py,test_radio_web.py} scripts/radio-aircheck.{html,py}; do
+            test "$(git rev-parse "HEAD:$file")" = "$(git -C integrated rev-parse "HEAD:$file")"
+            printf '%s %s\n' "$file" "$(git rev-parse "HEAD:$file")" >> "$RUNNER_TEMP/proof/same-files.txt"
+          done
           printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$RUNNER_TEMP/proof/source.txt"
           python3 -u -B driver/scripts/ci/radio_endurance/collect.py "$RUNNER_TEMP/evidence" | tee "$RUNNER_TEMP/proof/sources.log"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce

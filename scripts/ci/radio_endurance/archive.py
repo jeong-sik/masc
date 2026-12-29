@@ -48,16 +48,23 @@ voices=[dict(speaker=part["speaker"],title=part["title"],**loudness(part["from_s
 store("voice-levels.json",dict(reference=show["media"]["integrated_lufs"],whole=full,chapters=voices))
 print("speech meter",full,[s["integrated_lufs"] for s in voices],flush=True)
 live=check("tour","report.json")
-clips=check("tour","files.json")
+inputs=check("tour","files.json")
+# Reopen the uploaded original files. At this point and only for inspection,
+# use the verified payloads on exact one-minute boundaries.
+from partition import split
+os.environ["AIR_RUN"]=str(drivers["tour"])
+clips=split(tour,files,root/"normalized",raw/"partition.json")
+files=root/"normalized"
 onair=check("tour","console.json")
 assert live["source"]==source and live["air_still_live"] and live["stopped"]
-assert len(list(files.glob("*.mp4")))==len(clips)==len(onair["history"])==live["minutes"]==30
+assert len(inputs)==len(list(files.glob("*.mp4")))==len(clips)==len(onair["history"])==live["minutes"]==30
 assert not onair["errors"]
 master=[line.split(",")[-1].strip() for line in (tour/"video.sha256").read_text().splitlines() if line and not line.startswith("#")]
 timings=[json.loads(line) for line in (tour/"decoded.jsonl").read_text().splitlines()]
 assert len(master)==live["frames"]==54000 and len(timings)==live["matching_seconds"]==1800
 assert all(t["identical"] for t in timings)
 assert not live["gap_count"] and not live["stable_wrong"]
+assert live["counter_time_base"]=="1/90000" and live["last_video_pts"]-live["first_video_pts"]==53999*3000
 assert all(c["name"]==f"minute-{n:02d}.mp4" and c["minute"]==n+1 for n,c in enumerate(clips))
 for name in ["decoded.jsonl","observed.json","cuts.json","origin.json"]:
     shutil.copyfile(tour/name,raw/name)
@@ -142,7 +149,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
     rows=list(pool.map(reopen,enumerate(clips)))
 elapsed=round(time.monotonic()-t0,3)
 store("files.json",rows)
-output=dict(pictures=sum(x["pictures_matching"] for x in rows),
+timed=data(raw/"partition.json")
+output=dict(video_count=timed["matches"]["video"],audio_count=timed["matches"]["audio"],
+    max_offset_error_us=max(abs(x) for x in timed["offset_error_us"]),pictures=sum(x["pictures_matching"] for x in rows),
     decoded_pictures=sum(x["frames"] for x in rows),audio=track,
     seconds=sum(x["matches"] for x in rows),offsets_ms=[e["offset_ms"] for e in edges],
     min_rms=min(e["min_rms"] for e in edges),max_quiet_ms=max(e["max_quiet_ms"] for e in edges),elapsed_s=elapsed)
@@ -185,6 +194,44 @@ data_set=dict(sha=source,driver=os.environ["GITHUB_SHA"],origin=drivers,recorded
         withdraw_ms=soak["failures_injected"]["both_secondary_links_withdrawn_ms"]),
     stops=[dict(name=s["name"],elapsed=s["elapsed"],exit=s["exit"]) for s in stops],
     gaps={key:[round(g["scheduledMs"],1) for g in obs["gaps"]] for key,obs in listeners["handover"].items()})
+def merged_profiles():
+    analyzed=[]
+    for engine in ["chromium","firefox","webkit"]:
+        d=root/"aligned"/engine
+        meter=data(d/"recording"/"measurement.json")
+        signals=data(d/"recording"/"decoded.json")
+        stream=next(t for t in meter["tv"]["streams"] if t["codec_type"]=="video")
+        assert [stream["height"],stream["avg_frame_rate"],meter["radio"]["streams"][0]["channels"]]==[720,"24/1",2]
+        assert int(stream["nb_read_frames"])==signals["frames"]==576 and signals["identical_pcm_samples"]==2304000
+        analyzed.append(dict(name=engine,height=720,rate="24/1",frames=576,sample=meter["while_recording"],
+             pcm=signals["identical_pcm_samples"],receipts=signals))
+        shutil.copyfile(d/"recording"/"measurement.json",raw/("merged-"+engine+".json"))
+    return analyzed
+public=check("visitors","listeners.json")
+profile=check("load","profile.json")
+integrated=os.environ["MERGED"]
+assert integrated==public["source"]==profile["source"]
+assert len(profile["windows"])==len(profile["checks"])==10 and not profile["errors"]
+assert public["retired"]==404
+conditions=[]
+for stage in ("live","down","returned"):
+    for count in (1,8,32,64):
+        group=[q for q in public["groups"] if q["phase"]==stage and q["concurrent"]==count]
+        assert len(group)==2
+        times=[]
+        for row in group:
+            assert row["received"]==count and row["distinct_items"]==1
+            for case in row["observations"]:
+                assert case["programme_ok"] and case["media_ok"] and case["video_ok"]
+                times.append(case["each_ms"])
+        times.sort()
+        conditions.append(dict(phase=stage,count=count,measured=len(times),p95=times[math.ceil(.95*len(times))-1],maximum=max(times)))
+loads={}
+for tag in ("solo","monitor","both","auto","proxy"):
+    group=[entry for entry in profile["windows"] if entry["mode"]==tag]
+    assert len(group)==2
+    loads[tag]=dict(repeated=sum(v["held"] for v in group),total=sum(v["delta"] for v in group))
+data_set.update(merged=integrated,profiles=merged_profiles(),batches=conditions,load=loads)
 store("receipt.json",data_set)
 template=Path(__file__).with_name("archive.html").read_text()
 (out/"index.html").write_text(template.replace("/*RECEIPT*/",json.dumps(data_set,ensure_ascii=False,allow_nan=False).replace("<","\\u003c")))

@@ -777,18 +777,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (jack) jack.focus()
     else pushShellToast(direction === 'out' ? '현재 랙에 선택할 내보냄 잭이 없습니다.' : '현재 랙에 연결할 수 있는 받음 잭이 없습니다.', 'info')
   }
-  const showApprovalRules = () => {
+  const openApprovalRules = () => {
     const details = approvalRulesRef.current
-    if (details === null) return
-    if (viewing && editsRules) switchMode('edit')
-    details.open = true
-    details.querySelector('summary')?.focus()
+    if (details) details.open = true
+    return details
   }
   const inspectBotScope = (keeper: string) => {
-    const details = approvalRulesRef.current
-    if (!details || !savedScopeRef.current) return
-    details.open = true
-    savedScopeRef.current(keeper, 'bot')
+    if (savedScopeRef.current && openApprovalRules()) savedScopeRef.current(keeper, 'bot')
+  }
+  const showApprovalRules = () => {
+    const details = openApprovalRules()
+    if (details === null) return
+    if (viewing && editsRules) switchMode('edit')
+    details.querySelector('summary')?.focus()
   }
   const showCableInspector = (id: string) => {
     if (rackView === 'diagram') showRackView('shelf')

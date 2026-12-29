@@ -10,8 +10,12 @@ import { followReads, type RereadCause, type ServerRead } from './observer-notic
  */
 export function useFollowedReads(
   reads: readonly ServerRead[], reread: (cause: RereadCause) => void, keeper?: string | null,
+  accepts?: (due: readonly ServerRead[]) => boolean,
 ) {
   const epoch = sessionEpoch.value
+  // A change in which notices apply must not discard a queued read.
+  // The read itself always uses the latest selection and permissions.
+  const relevant = useEffectEvent((due: readonly ServerRead[]) => accepts?.(due) ?? true)
   const read = useEffectEvent((cause: RereadCause) => {
     if (isEpochCurrent(epoch)) reread(cause)
   })
@@ -22,9 +26,9 @@ export function useFollowedReads(
       timer = undefined
       read(cause)
     }
-    const stopFollowing = followReads(reads, (_due, cause) => {
+    const stopFollowing = followReads(reads, (due, cause) => {
       if (cause === 'maybe_behind') readNow(cause)
-      else timer ??= setTimeout(readNow, WORK_READ_COALESCE_MS, cause)
+      else if (relevant(due)) timer ??= setTimeout(readNow, WORK_READ_COALESCE_MS, cause)
     }, keeper)
     return () => {
       stopFollowing()

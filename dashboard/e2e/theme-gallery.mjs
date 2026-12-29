@@ -237,7 +237,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     for (const marked of ['html', '.ap-shell'])
       assert.equal(await page.locator(marked).getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
-    if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose })
+    if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
     if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
     if (journey === 'palettes') {

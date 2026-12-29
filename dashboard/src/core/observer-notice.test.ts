@@ -113,14 +113,17 @@ describe('followReads', () => {
   })
 
   it('scopes a pending receipt to its Keeper and still catches up on shared and unknown notices', () => {
-    const reads = ['cable_queue_sample', 'gate_queue', 'connector_turns'] as const
+    const reads = ['cable_queue_sample', 'cable_queue_membership', 'gate_queue', 'connector_turns'] as const
     const stop = followReads(reads, (due, cause) => heard.push([due, cause]), 'alpha')
     try {
-      for (const name of ['keeper_runtime_trace', 'keeper_queue', 'keeper_turns']) {
+      for (const [name, expected] of [
+        ['keeper_runtime_trace', 'cable_queue_sample'], ['keeper_queue', 'cable_queue_membership'],
+        ['keeper_turns', 'connector_turns'],
+      ] as const) {
         send({ ...topic(name), scope: ['keeper', 'beta'] })
         expect(heard).toEqual([])
         send({ ...topic(name), scope: ['keeper', 'alpha'] })
-        expect(heard.splice(0)).toEqual([[[name === 'keeper_turns' ? 'connector_turns' : 'cable_queue_sample'], 'changed']])
+        expect(heard.splice(0)).toEqual([[[expected], 'changed']])
       }
       send({ ...topic('gate_queue'), scope: 'workspace' })
       expect(heard.splice(0)).toEqual([[['gate_queue'], 'changed']])

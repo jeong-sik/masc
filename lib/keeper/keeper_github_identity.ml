@@ -1337,6 +1337,29 @@ type login_exit =
   | Exited_zero of login_lane * (unit, string) result
   | Exited_failed of Unix.process_status * string
 
+(* [observe] answers a status query successfully even when GitHub refused
+   the credential. A write needs positive evidence on both paths. Keep the
+   status query diagnostic, and keep probe output out of write failures. *)
+let verified_login (lane : login_lane) =
+  let authenticated_login (result : auth_result) =
+    match result.authenticated, result.login with
+    | true, Some login when String.trim login <> "" -> Some (String.lowercase_ascii login)
+    | (true | false), (Some _ | None) -> None
+  in
+  match lane.observe_after_login () with
+  | Error _ ->
+    Error "GitHub login was written but could not be checked. Inspect keeper-github status."
+  | Ok observation ->
+    (match authenticated_login observation.stored, authenticated_login observation.effective with
+     | None, _ ->
+       Error "GitHub did not verify the stored login. Check keeper-github status before retrying."
+     | Some _, None ->
+       Error "The saved GitHub login works but the effective login failed. Check keeper-github status."
+     | Some stored, Some effective when String.equal stored effective -> Ok observation
+     | Some _, Some _ ->
+       Error "The saved and effective GitHub accounts differ. Check keeper-github status and projected credentials.")
+;;
+
 let stream_login ~config ~keeper_name ~scopes ~make_lane ~is_closed ~send_event =
   let base_path = config.Workspace.base_path in
   let send event json =
@@ -1445,7 +1468,7 @@ let stream_login ~config ~keeper_name ~scopes ~make_lane ~is_closed ~send_event 
          (match secured with
           | Error message -> report_failure message
           | Ok () ->
-            (match while_response_open lane.observe_after_login with
+            (match while_response_open (fun () -> verified_login lane) with
              | Response_closed -> ()
              | Stage_finished (Ok observation) ->
                send
@@ -1542,7 +1565,13 @@ let run_inherited ~timeout_sec ~env = function
    Measured 2026-09-03 against [login_argv] with no terminal attached: [gh]
    writes nothing to stdout and puts the one-time code and the verification URL
    on stderr, so the stderr callback is the one an operator reads. *)
+let device_login_notice =
+  "Approving another GitHub CLI login can revoke an earlier login on the same account. \
+   For shared accounts, use keeper-github set-token with a dedicated credential."
+;;
+
 let run_cli_login ~(lane : login_lane) ~scopes =
+  prerr_endline device_login_notice;
   let status, _stdout, _stderr =
     lane.run_login
       ~scopes
@@ -1567,37 +1596,30 @@ let run_cli_login ~(lane : login_lane) ~scopes =
       prerr_endline ("gh auth login failed: " ^ Process_exit_text.short status);
       false
   in
-  let observed =
-    match lane.observe_after_login () with
-    | Error message ->
-      prerr_endline message;
-      false
-    | Ok observation ->
-      observation_to_yojson observation |> Yojson.Safe.pretty_to_string |> print_endline;
-      true
-  in
-  if secured && observed then 0 else 1
+  if secured && print_observation_result (verified_login lane) then 0 else 1
 ;;
 
-let set_token ~(lane : login_lane) ~base_path ~keeper_name ~token =
+let set_token ~(lane : login_lane) ~token =
   let token = String.trim token in
   if String.equal token "" then Error "token must not be empty"
   else
-    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-    let redact text = Keeper_secret_redaction.redact_text redaction text in
-    let status, _stdout, stderr = lane.run_login_with_token ~token in
+    (* The new secret is not part of a snapshot taken before the write. *)
+    let status, _stdout, _stderr = lane.run_login_with_token ~token in
     match status with
     | Unix.WEXITED 0 ->
-      let* () = lane.secure_after_login () in
-      lane.observe_after_login ()
+      let* () =
+        (match Fs_compat.execution_context () with
+         | Fs_compat.Eio_fiber -> Eio.Cancel.protect lane.secure_after_login
+         | Fs_compat.Non_eio -> lane.secure_after_login ())
+        |> Result.map_error (fun _ -> "Could not secure the newly written GitHub login.")
+      in
+      verified_login lane
     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-      let detail = String.trim (redact stderr) in
-      let msg = if String.equal detail "" then Process_exit_text.short status else detail in
-      Error ("gh auth login --with-token failed: " ^ msg)
+      Error ("gh auth login --with-token failed: " ^ Process_exit_text.short status)
 ;;
 
-let run_cli_set_token ~(lane : login_lane) ~base_path ~keeper_name ~token =
-  match set_token ~lane ~base_path ~keeper_name ~token with
+let run_cli_set_token ~(lane : login_lane) ~token =
+  match set_token ~lane ~token with
   | Error message ->
     prerr_endline message;
     1

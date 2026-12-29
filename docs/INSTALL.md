@@ -603,11 +603,12 @@ For an MCP-only server, use `masc start --base-path "$HOME/masc-workspace"` and 
 Setup does not ask about these tools. Each one is its own command, listed
 below; run it after setup, once a Keeper needs the tool.
 
-- **GitHub.** `masc keeper-github login --keeper <name>` shows a one-time code
-  to approve. `masc keeper-github set-token --keeper <name>` reads a token from
-  standard input, such as the output of `gh auth token`. The Keeper then pushes
-  and opens pull requests as that account. Revoking or refreshing the copied
-  token on this computer disconnects the Keeper.
+- **GitHub.** Use `masc keeper-github set-token --keeper <name>` with a
+  credential limited to the repositories and permissions the Keeper needs.
+  The command hides terminal input and also accepts standard input. A device
+  login can revoke an earlier login for the same account. Read the
+  [Keeper login guide](KEEPER-IDENTITY-MANUAL.md#github) before adding
+  several Keepers to one account.
 - **Web search.** `masc web-search-setup --base-path <workspace>`
   writes nothing. It prints each provider's state, the search order a call would
   use now, and the variable to export for a provider that has no key. A key is
@@ -656,10 +657,9 @@ masc web-search-setup --provider-order zai --base-path "$HOME/masc-workspace"
 # Connect and check an existing SearXNG endpoint
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub: share a gh login with a Keeper (token on standard input)
-gh auth token | masc keeper-github set-token --keeper <name> --base-path "$HOME/masc-workspace"
-# GitHub: a one-time code you approve
-masc keeper-github login --keeper <name> --base-path "$HOME/masc-workspace"
+# Enter a dedicated token at the hidden prompt, then check both identities
+masc keeper-github set-token --keeper builder --base-path "$HOME/masc-workspace"
+masc keeper-github status --keeper builder --base-path "$HOME/masc-workspace"
 ```
 
 Pass the workspace server's `--port` to `web-search-setup` if you selected a

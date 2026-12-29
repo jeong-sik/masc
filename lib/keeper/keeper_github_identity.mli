@@ -308,7 +308,9 @@ val stream_login :
   (unit, string) result
 (** Run one device-flow login on the lane [make_lane] answers with, and report
     it as redacted streaming events: an [output] event per chunk, then either
-    [complete] carrying the lane's observation or [error] carrying the failure.
+    [complete] carrying the lane's verified observation or [error] carrying the failure.
+    After the write, the stored and effective probes must both identify
+    the same account. A failed check leaves the secured file in place.
     [make_lane] is called after the caller has opened its response, so a lane
     that reaches another machine to shape itself does not delay the reply, and
     a lane that cannot be shaped is reported as an [error] event. Closing the
@@ -328,6 +330,9 @@ val stream_login :
     slot first, and that wait carries no ceiling of its own. The caller must
     validate Keeper existence, and must pick the lane, before invoking it. *)
 
+val device_login_notice : string
+(** Shown before a device approval, on both the CLI and the HTTP stream. *)
+
 val run_cli_login : lane:login_lane -> scopes:login_scope list -> int
 (** Run one login on [lane], writing the child's stdout chunks to this
     process's stdout and its stderr chunks to this process's stderr as they
@@ -336,19 +341,18 @@ val run_cli_login : lane:login_lane -> scopes:login_scope list -> int
     to run inside an [Eio_main.run] with [Process_eio] initialized: without one
     the host lane collects the child's output and replays it after exit, and the
     remote lane has no runtime to open a switch on. Answers 0 only when the
-    login exited 0 and the observation could be read. *)
+    login exited 0, its files were secured and the stored and effective
+    identities authenticated as the same account. *)
 val set_token :
   lane:login_lane ->
-  base_path:string ->
-  keeper_name:string ->
   token:string ->
   (observation, string) result
-(** Set a personal access token (e.g. Fine-grained PAT) for the keeper on [lane]. *)
+(** Set a personal access token for the Keeper on [lane]. Verify the same
+    postcondition as {!run_cli_login}. The child's output may contain the
+    submitted credential and is never included in a login failure. *)
 
 val run_cli_set_token :
   lane:login_lane ->
-  base_path:string ->
-  keeper_name:string ->
   token:string ->
   int
 (** Run token login on [lane] with [token] and print the resulting observation. *)

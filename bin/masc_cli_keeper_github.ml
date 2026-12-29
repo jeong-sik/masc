@@ -96,9 +96,18 @@ let on_login_lane ~config ~meta ~hostname run =
 let read_token () =
   if Unix.isatty Unix.stdin
   then (
-    prerr_string "Enter GitHub personal access token (PAT): ";
-    flush stderr;
-    String.trim (read_line ()))
+    let term = Unix.tcgetattr Unix.stdin in
+    let previous = Sys.signal Sys.sigint (Sys.Signal_handle (fun _ -> raise Sys.Break)) in
+    Fun.protect
+      ~finally:(fun () ->
+        Sys.set_signal Sys.sigint previous;
+        Unix.tcsetattr Unix.stdin Unix.TCSANOW term;
+        prerr_newline ())
+      (fun () ->
+        Unix.tcsetattr Unix.stdin Unix.TCSANOW { term with c_echo = false };
+        prerr_string "Enter this Keeper's GitHub personal access token (hidden): ";
+        flush stderr;
+        String.trim (read_line ())))
   else String.trim (In_channel.input_all stdin)
 
 let login =
@@ -121,13 +130,15 @@ let set_token =
     "Set a personal access token (e.g. Fine-grained PAT) for a Keeper, read from standard input."
     (fun ~(config : Masc.Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) ~hostname ->
       match read_token () with
+      | exception (End_of_file | Sys.Break) ->
+        prerr_endline "token entry cancelled";
+        1
       | "" ->
         prerr_endline "token must not be empty";
         1
       | token ->
         on_login_lane ~config ~meta ~hostname (fun lane ->
-          Identity.run_cli_set_token ~lane ~base_path:config.base_path ~keeper_name:meta.name
-            ~token))
+          Identity.run_cli_set_token ~lane ~token))
 
 (* Status reads the machine the login was written to, so a Remote_ssh Keeper
    answers from its endpoint and needs the same runtime [login] opens. Logout

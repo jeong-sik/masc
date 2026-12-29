@@ -24,8 +24,9 @@ type t = {
   place : place;
   picture : string option;  (** The picture the person saw. A position alone identifies no element. *)
   picked : string option;
-      (** The mark of the element that the person picked there, such as the group
-          around the smallest thing. [None]: they picked nothing else. *)
+      (** The mark of the element that stood out when the words were left: the
+          smallest thing there, or a group around it that the person picked.
+          [None]: nothing did. *)
   say : string;
   at : float;
   there : there option;

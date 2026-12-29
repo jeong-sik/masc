@@ -96,7 +96,7 @@ export interface Word {
   readonly frame: string
   /** A position by itself does not identify a drawing. */
   readonly picture?: string
-  /** The element around the innermost one there, by its mark, when the person picked that. */
+  /** The element that stood out when the word was left, by its mark. None where the board could not tell. */
   readonly picked?: string
   readonly x: number
   readonly y: number
@@ -353,14 +353,20 @@ const Paint = Schema.String.pipe(Schema.pattern(/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})
 const Length = Schema.Finite.pipe(Schema.nonNegative())
 const ElementShape = Schema.Struct({
   mark: Schema.NonEmptyString, tag: Schema.NonEmptyString, label: Schema.String, part: Schema.optional(Schema.NonEmptyString),
+  around: Schema.optional(Schema.NonNegativeInt),
   x: Schema.Finite, y: Schema.Finite, width: Length, height: Length, fill: Schema.optional(Paint),
   font: Schema.optional(Schema.Struct({
     family: Schema.NonEmptyString, size: Length, weight: Length, style: Schema.optional(Schema.NonEmptyString),
     ink: Schema.optional(Paint),
   })),
 })
+/** `around` is the place in the list of the box that this one lies in. */
 export type MeasuredElement = typeof ElementShape.Type
-const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
+const MeasuredShape = Schema.Struct({
+  // An element comes after what it lies in, so that the way outwards has an end.
+  elements: Schema.Array(ElementShape).pipe(Schema.filter<readonly MeasuredElement[]>(elements =>
+    elements.every(({ around }, place) => around === undefined || around < place) || 'an element comes before what it lies in')),
+})
 const SourceLinks = Schema.Struct({
   revision: Schema.NonNegativeInt,
   view: Schema.optional(Schema.NonEmptyString),
@@ -452,7 +458,7 @@ export interface Results {
   /** Those of them that had room in one answer. The first that was asked for always has. */
   readonly pictures: { readonly pictures: readonly (Piece | Unread)[] }
   readonly page: Piece
-  readonly inspect: typeof Inspection.Type
+  readonly elements: typeof MeasuredShape.Type
   readonly element_sources: SourceSnapshot
   readonly compare: typeof Difference.Type
   readonly foundation: FoundationView
@@ -476,7 +482,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   release_files: Schema.decodeUnknownSync(ReleaseFilesShape),
   pictures: Schema.decodeUnknownSync(Schema.Struct({ pictures: Schema.Array(Schema.Union(PieceShape, UnreadShape)) })),
   page: Schema.decodeUnknownSync(PieceShape),
-  inspect: Schema.decodeUnknownSync(Inspection),
+  elements: Schema.decodeUnknownSync(MeasuredShape),
   element_sources: Schema.decodeUnknownSync(SourceLinks),
   compare: Schema.decodeUnknownSync(Difference),
   foundation: Schema.decodeUnknownSync(FoundationShape),

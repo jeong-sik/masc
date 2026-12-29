@@ -1,5 +1,6 @@
 // A word left at a place of a picture reaches the studio once, at that place, and as the word of the person who left it.
 
+import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import answers from '../../api/fixtures/design-studio-answers.json'
@@ -79,11 +80,11 @@ const signIn = (accountId: string) => act(async () => { authSession.value = make
 const sentPins = () => studio.calls.filter(({ kind }) => kind === 'pin')
 const kindOf = (body: Record<string, unknown>) => (body.arguments as { action?: { kind: string } } | undefined)?.action?.kind
 
-// The sample heading is at y=40. Our scrolled page puts it at y=550.
-const properties = () => Response.json({
-  status: 'confirmed', result: { path: answers.inspect.path.map(box => ({ ...box, y: box.y + 510 })) },
-})
-const box = () => document.querySelector<HTMLElement>('.db-selection-box')
+// The sample heading is at y=28. Our scrolled page puts a pin at y=550.
+const elements = answers.elements.elements.map(box => ({ ...box, y: box.y + 510 }))
+const [root, title] = elements
+const measured = (boxes: readonly unknown[] = elements) => Response.json({ status: 'confirmed', result: { elements: boxes } })
+const box = () => document.querySelector<HTMLElement>('.db-selection-box:not([data-over])')
 
 function animationFrames() {
   const frames = new Map<number, FrameRequestCallback>()
@@ -107,14 +108,130 @@ function animationFrames() {
 const openDraft = () => {
   const readings: unknown[] = []
   between = async (_, body) => {
-    if (kindOf(body) !== 'inspect') return undefined
+    if (kindOf(body) !== 'elements') return undefined
     readings.push(body.arguments)
-    return properties()
+    return measured()
   }
   resetRouterForTests(designDraftLink(board, bread.design, 4))
   render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
   return readings
 }
+
+/** A draft whose picture has come. The pointer is on it, and so are the measured boxes. */
+const openPicture = async () => {
+  const open = pictures.openShelf
+  const here = signal<pictures.Picture>({ kind: 'here', url: 'blob:bread', points: 780 })
+  vi.spyOn(pictures, 'openShelf').mockImplementation((line, decode) => ({ ...open(line, decode), picture: () => here }))
+  const readings = openDraft()
+  const page = await screen.findByAltText('시안 4 시안')
+  const capture = vi.spyOn(page, 'setPointerCapture').mockImplementation(() => undefined)
+  fireEvent.pointerEnter(page)
+  await waitFor(() => {
+    fireEvent.pointerMove(page, mouse(195, 550))
+    expect(over()).toBeTruthy()
+  })
+  return { page, readings, capture }
+}
+/** The mouse over this place of the page, whose button is down or not. */
+const mouse = (x: number, y: number, buttons = 0) =>
+  ({ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: 100 + x / 2, clientY: y / 2 - 100 })
+const over = () => document.querySelector<HTMLElement>('.db-selection-box[data-over]')
+const lifted = () => document.querySelector('[data-lifted]')
+const release = (page: HTMLElement, at: ReturnType<typeof mouse>) => {
+  fireEvent.pointerUp(page, at)
+  fireEvent(page, new PointerEvent('lostpointercapture', { bubbles: true, pointerId: at.pointerId }))
+  fireEvent.click(page, at)
+}
+const proposal = () => screen.findByRole('group', { name: '배치와 부품 제안' })
+
+it('takes hold of the element under the pointer as soon as it is pressed, without asking the studio', async () => {
+  const { page, readings } = await openPicture()
+  const heading = over()!.style.width
+  fireEvent.pointerMove(page, mouse(195, 700))
+  expect(over()!.style.width).not.toBe(heading)
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  const held = box()
+  expect(held?.style.width).toBe(heading)
+  expect(over()).toBeNull()
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  release(page, mouse(195, 550))
+  expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
+  // The box that closed at the press stays, and does not close once more.
+  expect(box()).toBe(held)
+  expect(readings).toHaveLength(1)
+})
+
+it('carries an element from where it is pressed, and proposes the move only when it is let go', async () => {
+  const { page, readings } = await openPicture()
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(201, 550, 1))
+  expect(lifted()).toBeNull()
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  expect(lifted()).toBeTruthy()
+  expect(screen.queryByRole('group', { name: '이 자리에 남길 말' })).toBeNull()
+  release(page, mouse(215, 562))
+  expect((await proposal()).textContent).toContain('오른쪽 20px · 아래 12px')
+  // Once cancelled, it does not come back with the element.
+  await press('제안 취소')
+  await press('화면')
+  await press('느린빵')
+  expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
+
+  // The box around it was chosen by its name, and is taken from anywhere in it. It has twelve pixels to its left.
+  await press('화면')
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(155, 550, 1))
+  release(page, mouse(155, 550))
+  expect((await proposal()).textContent).toContain('「화면」 왼쪽 12px')
+  expect(sentPins()).toHaveLength(0)
+  await press('제안 남기기')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, picked: root!.mark, say: '「화면」 왼쪽 12px' }]))
+  expect(readings).toHaveLength(1)
+})
+
+it('puts an element back on Escape, and leaves nothing where the button goes up', async () => {
+  const { page } = await openPicture()
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  expect(lifted()).toBeNull()
+  fireEvent.pointerMove(page, mouse(235, 562, 1))
+  expect(lifted()).toBeNull()
+  release(page, mouse(235, 562))
+  // Nor does a press that ends beside the page point at its edge.
+  fireEvent.click(page, mouse(-60, 550))
+  expect(screen.queryByRole('group', { name: '이 자리에 남길 말' })).toBeNull()
+  // The next press is an ordinary one.
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  release(page, mouse(195, 550))
+  expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
+
+  // Let go and taken again, it goes back to where it was let go, and is still proposed.
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 562, 1))
+  release(page, mouse(215, 562))
+  await proposal()
+  const piece = screen.getByRole('button', { name: '선택한 요소 이동' })
+  piece.setPointerCapture = vi.fn()
+  fireEvent.pointerDown(piece, mouse(215, 562, 1))
+  fireEvent.pointerMove(piece, mouse(275, 562, 1))
+  expect(lifted()).toBe(piece)
+  fireEvent.keyDown(piece, { key: 'Escape' })
+  expect(lifted()).toBeNull()
+  fireEvent.pointerUp(piece, mouse(275, 562))
+  expect((await proposal()).textContent).toContain('오른쪽 20px · 아래 12px')
+})
+
+it('leaves the page to a finger that scrolls, and points where it taps', async () => {
+  const { page, capture } = await openPicture()
+  const finger = (x: number, y: number) => ({ ...mouse(x, y, 1), pointerType: 'touch' })
+  fireEvent.pointerDown(page, finger(195, 550))
+  fireEvent.pointerMove(page, finger(195, 620))
+  expect(lifted()).toBeNull()
+  expect(capture).not.toHaveBeenCalled()
+  fireEvent.click(page, finger(195, 550))
+  expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
+})
 
 it('keeps private code addresses on the selected measured element, separate from notes and parents', async () => {
   openDraft()
@@ -280,7 +397,7 @@ it('keeps a group move separate from the original pin and discards a cancelled c
   expect(sentPins()).toHaveLength(0)
   await press('제안 남기기')
   await waitFor(() => expect(sentPins()).toMatchObject([{
-    draft: 4, frame: '390', picture: shot(4)[0]!.picture, picked: answers.inspect.path[0]!.mark, x: 195, y: 550,
+    draft: 4, frame: '390', picture: shot(4)[0]!.picture, picked: root!.mark, x: 195, y: 550,
     say: '「화면」 오른쪽 12px · 다시 쓸 수 있는 부품으로 만들기\n여백을 두세요',
   }]))
   expect(readings).toHaveLength(1)
@@ -289,11 +406,8 @@ it('keeps a group move separate from the original pin and discards a cancelled c
 
 it('distinguishes an existing part from its containers and requests a change without editing the drawing', async () => {
   const source = drafts[0]
-  const group = { mark: 'e3', tag: 'section', label: '메뉴', x: 20, y: 530, width: 350, height: 80 }
-  const [root, title] = answers.inspect.path.map(item => ({ ...item, y: item.y + 510 }))
-  between = async (_, body) => kindOf(body) === 'inspect'
-    ? Response.json({ status: 'confirmed', result: { path: [root, group, title] } })
-    : undefined
+  const group = { mark: 'e3', tag: 'section', label: '메뉴', around: 0, x: 20, y: 530, width: 350, height: 80 }
+  between = async (_, body) => (kindOf(body) === 'elements' ? measured([root, group, { ...title, around: 1 }]) : undefined)
   openQuestion()
   await press('그림에 말 남기기')
   await press('배치·부품 제안')
@@ -353,15 +467,15 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   })
   const readings: unknown[] = []
   between = async (_, body) => {
-    if (kindOf(body) !== 'inspect') return undefined
+    if (kindOf(body) !== 'elements') return undefined
     readings.push(body.arguments)
-    return properties()
+    return measured()
   }
   openQuestion()
   await press('그림에 말 남기기')
   const area = await screen.findByRole('region', { name: '요소 속성' })
   expect(readings).toEqual([{ action: {
-    kind: 'inspect', design: 'slow-bread', draft: 4, frame: '390', x: 195, y: 550, picture: shot(4)[0]!.picture,
+    kind: 'elements', design: 'slow-bread', draft: 4, frame: '390', picture: shot(4)[0]!.picture,
   } }])
   expect(sentPins()).toHaveLength(0)
   expect(studio.answers).toHaveLength(0)
@@ -388,7 +502,7 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   expect(studio.answers).toHaveLength(0)
 })
 
-it('previews a pin locally, abandons a cancelled drag and inspects only the final drop', async () => {
+it('previews a pin locally, abandons a cancelled drag and shows what lies under the final drop', async () => {
   const readings = openDraft()
   await press('그림에 말 남기기')
   await screen.findByRole('region', { name: '요소 속성' })
@@ -460,46 +574,41 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   expect(offset).toBe(40)
   expect(frames.size).toBe(0)
   restore()
-  expect(readings).toHaveLength(1)
+  expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
   fireEvent.pointerUp(pin, { ...start, clientX: 205, clientY: 170 })
-  await waitFor(() => expect(readings).toMatchObject([
-    { action: { x: 195, y: 550 } }, { action: { x: 205, y: 650 } },
-  ]))
+  await screen.findByRole('button', { name: '화면', pressed: true })
+  expect(readings).toHaveLength(1)
   await press('더 크게')
   await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 205, y: 650 }]))
 })
 
-it('does not show a late answer for the previous spot or send superseded moves to the worker', async () => {
+it('shows what lies at the last spot when the answer comes late, and asks no second time', async () => {
   let finish!: (response: Response) => void
   const readings: unknown[] = []
   between = (_, body) => {
-    if (kindOf(body) !== 'inspect') return undefined
+    if (kindOf(body) !== 'elements') return undefined
     readings.push(body.arguments)
-    if (readings.length === 1) return new Promise<Response>(resolve => { finish = resolve })
-    return Promise.resolve(Response.json({ status: 'confirmed', result: { path: [] } }))
+    return new Promise<Response>(resolve => { finish = resolve })
   }
   openQuestion()
   await press('그림에 말 남기기')
   await waitFor(() => expect(readings).toHaveLength(1))
   const pin = screen.getByRole('button', { name: /핀. 화살표/ })
-  fireEvent.keyDown(pin, { key: 'ArrowRight' })
-  fireEvent.keyDown(pin, { key: 'ArrowRight' })
-  await act(async () => finish(properties()))
+  // Down from the heading, and beside all of the page's boxes.
+  fireEvent.keyDown(pin, { key: 'ArrowDown', shiftKey: true })
+  for (let i = 0; i < 5; i++) fireEvent.keyDown(pin, { key: 'ArrowRight', shiftKey: true })
+  await act(async () => finish(measured()))
   await screen.findByText(/측정한 요소가 없습니다/)
-  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
   expect(box()).toBeNull()
-  expect(readings).toMatchObject([{ action: { x: 195 } }, { action: { x: 211 } }])
+  fireEvent.keyDown(pin, { key: 'ArrowLeft', shiftKey: true })
+  await screen.findByRole('button', { name: '화면', pressed: true })
+  expect(readings).toHaveLength(1)
   expect(sentPins()).toHaveLength(0)
 })
 
 it.each(['gradient', 'picture', '#33445580', undefined])('does not guess contrast on %s', async fill => {
-  between = async (_, body) => {
-    if (kindOf(body) !== 'inspect') return undefined
-    const [page, title] = answers.inspect.path
-    const path = [{ ...page, fill: '#ffffff' }, { ...title, fill }]
-    if (!fill) path.shift()
-    return Response.json({ status: 'confirmed', result: { path } })
-  }
+  between = async (_, body) => kindOf(body) !== 'elements' ? undefined
+    : measured(fill ? [{ ...root, fill: '#ffffff' }, { ...title, fill }] : [{ ...title, around: undefined }])
   openQuestion()
   await press('그림에 말 남기기')
   const area = await screen.findByRole('region', { name: '요소 속성' })
@@ -510,7 +619,7 @@ it.each(['gradient', 'picture', '#33445580', undefined])('does not guess contras
 })
 
 it('keeps comments usable if the exact drawing is no longer measurable', async () => {
-  between = async (_, body) => kindOf(body) === 'inspect'
+  between = async (_, body) => kindOf(body) === 'elements'
     ? Response.json({ status: 'failed_before_effect', result: { code: 'missing', message: '그림이 바뀌었습니다.' } })
     : undefined
   openQuestion()

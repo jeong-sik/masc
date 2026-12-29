@@ -40,7 +40,8 @@ export interface Readings {
   /** Also the archive of a release, or `most` bytes of it. */
   readonly pictures: { readonly of: readonly { readonly sha: string; readonly from: number; readonly most?: number }[] }
   readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
-  readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say' | 'picked'>
+  /** All that was measured in a picture of a draft. */
+  readonly elements: { readonly design: string; readonly draft: number; readonly frame: string; readonly picture: string }
   readonly element_sources: { readonly design: string; readonly draft: number; readonly mark: string }
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
@@ -60,7 +61,7 @@ export interface Acts {
   readonly unpin: { readonly design: string; readonly id: number }
   readonly implementation: { readonly design: string; readonly draft: number; readonly previous?: string; readonly url: string }
   readonly unlink_implementation: { readonly design: string; readonly draft: number; readonly previous: string }
-  readonly set_element_sources: Readings['inspect'] & {
+  readonly set_element_sources: Readings['elements'] & {
     readonly mark: string; readonly revision: number; readonly next: ElementSources
   }
   /** Lets a Keeper read and change a design, or no longer. */
@@ -126,8 +127,6 @@ export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
   /** Leave superseded read calls out of the worker queue. */
   readIfCurrent<K extends keyof Readings>(kind: K, fields: Readings[K], current: () => boolean): Promise<Reply<Results[K]> | null>
-  /** Leave superseded pointer positions out of the worker queue. */
-  inspect(fields: Readings['inspect'], current: () => boolean): Promise<Reply<Results['inspect']> | null>
   /** What a person does goes before everything that is only read. */
   act<K extends keyof Acts>(kind: K, fields: Acts[K]): Promise<Became<Results[K]>>
   /** Check when the act reaches the front of the queue. A null result means it was never sent. */
@@ -193,7 +192,6 @@ export function openLine(post: Post): Line {
   return {
     read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
     readIfCurrent: (kind, fields, current) => queued(readings, async () => current() ? replyOf(await send(kind, fields)) : null),
-    inspect: (fields, current) => queued(readings, async () => current() ? replyOf(await send('inspect', fields)) : null),
     act: (kind, fields) => queued(acts, () => send(kind, fields)),
     actIfCurrent: (kind, fields, current) => queued(acts, async () => current() ? send(kind, fields) : null),
     fetchBeside: (source) => { next = source },

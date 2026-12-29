@@ -258,9 +258,9 @@
       ]
     }
   },
-  "inspect": { "path": [
+  "elements": { "elements": [
     { "mark": "e1", "tag": "main", "label": "", "x": 12, "y": 16, "width": 366, "height": 400, "fill": "#fafafa" },
-    { "mark": "e2", "tag": "h1", "label": "느린빵", "part": "shop-title", "x": 32.5, "y": 28, "width": 250, "height": 42,
+    { "mark": "e2", "tag": "h1", "label": "느린빵", "part": "shop-title", "around": 0, "x": 32.5, "y": 28, "width": 250, "height": 42,
       "font": { "family": "system-ui", "size": 28, "weight": 700, "style": "italic", "ink": "#26384d" } }
   ] },
   "reader": { "readers": ["sign-painter"] }

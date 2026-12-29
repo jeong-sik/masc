@@ -57,7 +57,16 @@
   border-radius: 4px;
 }
 
-/* A second outline follows the handle. Keep the original selection and page under it. */
+/* The element is cut out of the page, and the mat shows where it was. */
+.db-move-hole {
+  position: absolute;
+  background:
+    linear-gradient(var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--db-mat);
+  box-shadow: inset 0 3px 9px rgb(0 0 0 / 0.5), inset 0 0 0 1px rgb(0 0 0 / 0.25);
+}
+
 .db-move-preview {
   position: absolute;
   inset: 0;
@@ -65,11 +74,46 @@
   pointer-events: none;
 }
 
+/* Let go, it drops back onto the page. */
 .db-move-box {
   position: absolute;
-  background: rgb(255 210 74 / 0.16);
-  border: 2px dashed #ffce47;
-  box-shadow: 0 0 0 1px #251600, inset 0 0 0 1px #251600;
+  background: rgb(255 210 74 / 0.16) no-repeat;
+  outline: 2px dashed #ffce47;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px #251600, 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 10px rgb(0 0 0 / 0.27);
+  cursor: grab;
+  transition: scale var(--t-fast) ease-out, box-shadow var(--t-fast) ease-out;
+  animation: db-settle 170ms ease-out;
+}
+
+button.db-move-box {
+  pointer-events: auto;
+}
+
+.db-move-box[data-lifted] {
+  scale: 1.02;
+  box-shadow: 0 0 0 1px #251600, 0 3px 6px rgb(0 0 0 / 0.4), 0 18px 36px rgb(0 0 0 / 0.53);
+  cursor: grabbing;
+  will-change: translate;
+  animation: none;
+}
+
+/* What the person had in hand is out of the way while the pointer carries something else. It is back if that is put back. */
+.db-in-the-air ~ :is(.db-pin[data-in-hand], .db-move-preview) {
+  opacity: 0;
+}
+
+@keyframes db-settle {
+  from {
+    scale: 1.02;
+    box-shadow: 0 0 0 1px #251600, 0 3px 6px rgb(0 0 0 / 0.4), 0 18px 36px rgb(0 0 0 / 0.53);
+  }
+
+  60% { scale: 0.992; }
+}
+
+.db-sheet:has([data-lifted]) {
+  cursor: grabbing;
 }
 
 .db-move-grip {
@@ -85,11 +129,12 @@
   color: #251600;
   box-shadow: 0 0 0 1px #251600, 0 2px 8px rgb(0 0 0 / 0.32);
   scroll-margin-block: 28px 96px;
-  cursor: grab;
   touch-action: none;
-  pointer-events: auto;
 }
 
-.db-move-grip:active {
-  cursor: grabbing;
+/* A mouse takes the piece anywhere. There the handle would only cover it. */
+@media not (any-pointer: coarse) {
+  .db-move-grip {
+    visibility: hidden;
+  }
 }

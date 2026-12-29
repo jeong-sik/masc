@@ -2,11 +2,14 @@
 import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { useEffect, useRef, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
-import { nameOf, type Inspection } from './design-inspect'
+import type { Point } from './design-elements'
+import { boxOn, nameOf, type Inspection } from './design-inspect'
+import { received } from './design-leaf'
+import { pointOn } from './design-pin-handle'
+import type { Shelf } from './design-pictures'
 import './design-arrange.css'
-
-type Point = { readonly x: number; readonly y: number }
 
 const PLACEMENT = {
   same: '그룹과 겹침 유지',
@@ -31,11 +34,19 @@ export interface Arrangement {
   readonly ready: ReadonlySignal<boolean>
 }
 
+/** What the pointer carried away from its place. The proposal stays with that element: cancelled once, it does not come back
+ *  with the next look at it. */
+export interface Carried {
+  readonly mark: string
+  readonly edit: Signal<Proposal | null>
+}
+export const carriedBy = (mark: string, { x, y }: Point): Carried => ({ mark, edit: signal<Proposal | null>({ ...original, x, y }) })
+
 // Each inspection belongs to one point, one drawing and one selected ancestor.
 // Returning to the same coordinates on another drawing must not revive a proposal.
-export function arrange({ item, path }: Extract<Inspection, { kind: 'found' }>): Arrangement {
+export function arrange({ item, path }: Extract<Inspection, { kind: 'found' }>, carried?: Carried): Arrangement {
   const selection = { target: item, parents: path.slice(0, path.indexOf(item)) }
-  const edit = signal<Proposal | null>(null)
+  const edit = carried?.mark === item.mark ? carried.edit : signal<Proposal | null>(null)
   // The other pins only need to know which handle to show. The submit
   // button only needs to know whether the proposal has anything to say.
   const open = computed(() => edit.value !== null)
@@ -51,12 +62,15 @@ function offset(start: number, size: number, limit: number, by: number) {
   return Math.max(first, Math.min(last, Math.round(by)))
 }
 
-function move({ target, edit }: Arrangement, shot: Shot, x: number, y: number) {
+/** How far a box goes when it is drawn so far. */
+export const shiftOf = ({ x, y, width, height }: MeasuredElement, shot: Shot, by: Point): Point =>
+  ({ x: offset(x, width, shot.width, by.x), y: offset(y, height, shot.height, by.y) })
+
+function move({ target, edit }: Arrangement, shot: Shot, by: Point) {
   const before = edit.peek()
   if (!before) return
-  const left = offset(target.x, target.width, shot.width, x)
-  const top = offset(target.y, target.height, shot.height, y)
-  if (left !== before.x || top !== before.y) edit.value = { ...before, x: left, y: top }
+  const { x, y } = shiftOf(target, shot, by)
+  if (x !== before.x || y !== before.y) edit.value = { ...before, x, y }
 }
 
 const STEP: Readonly<Record<string, Point>> = {
@@ -75,25 +89,47 @@ interface Drag {
 }
 
 /** Pointer coordinates are in the visible page. The proposal is in unscaled drawing pixels. */
-function pointer(grip: HTMLButtonElement | null, shot: Shot, event: Pick<Drag, 'clientX' | 'clientY'>): Point | null {
-  const box = grip?.parentElement?.getBoundingClientRect()
-  if (!box || !box.width || !box.height) return null
+function pointer(piece: HTMLElement | null, shot: Shot, { clientX, clientY }: Pick<Drag, 'clientX' | 'clientY'>): Point | null {
+  const box = piece?.parentElement?.getBoundingClientRect()
+  return box ? pointOn(shot, box, clientX, clientY) : null
+}
+
+/** The part of the picture that lies in this box, at some way from its place. */
+function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement, by: Point) {
+  const picture = received(shelf.picture(shot.picture))
   return {
-    x: (event.clientX - box.left) * shot.width / box.width,
-    y: (event.clientY - box.top) * shot.height / box.height,
+    ...boxOn(shot, item),
+    translate: `${by.x * scale}px ${by.y * scale}px`,
+    backgroundImage: picture?.kind === 'here' ? `url("${picture.url}")` : undefined,
+    backgroundPosition: `${-item.x * scale}px ${-item.y * scale}px`,
+    backgroundSize: `${shot.width * scale}px ${shot.height * scale}px`,
   }
 }
 
-export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arrangement; shot: Shot; at: Point; scale: number }) {
+/** What the pointer carries, before it is let go. */
+export function InTheAir({ shelf, item, shot, by, scale }: {
+  shelf: Shelf; item: MeasuredElement; shot: Shot; by: Point; scale: number
+}) {
+  return html`
+    <span className="db-move-preview db-in-the-air" aria-hidden="true">
+      <span className="db-move-box" data-lifted="true" style=${pieceOf(shelf, shot, scale, item, by)}></span>
+    </span>`
+}
+
+export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
+  shelf: Shelf; arrangement: Arrangement; shot: Shot; at: Point; scale: number
+}) {
   const { target, edit } = arrangement
-  const grip = useRef<HTMLButtonElement>(null)
+  const piece = useRef<HTMLButtonElement>(null)
+  const grip = useRef<HTMLSpanElement>(null)
   const drag = useRef<Drag | null>(null)
   const release = () => {
     if (drag.current?.frame != null) cancelAnimationFrame(drag.current.frame)
     drag.current = null
+    delete piece.current?.dataset.lifted
   }
   useEffect(() => {
-    grip.current?.focus({ preventScroll: true })
+    piece.current?.focus({ preventScroll: true })
     grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     return release
   }, [arrangement])
@@ -101,14 +137,17 @@ export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arra
   if (!current) return null
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     if (!event.isPrimary || event.button !== 0 || drag.current) return
+    // A finger on the rest of the piece scrolls the page.
+    if (event.pointerType === 'touch' && !grip.current?.contains(event.target as Node)) return
     const point = pointer(event.currentTarget, shot, event)
     if (!point) return
     event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.dataset.lifted = 'true'
     drag.current = { id: event.pointerId, point, start: current, clientX: event.clientX, clientY: event.clientY, frame: null }
   }
   const place = (held: Drag, at: Pick<Drag, 'clientX' | 'clientY'> = held) => {
-    const to = pointer(grip.current, shot, at)
-    if (to) move(arrangement, shot, held.start.x + to.x - held.point.x, held.start.y + to.y - held.point.y)
+    const to = pointer(piece.current, shot, at)
+    if (to) move(arrangement, shot, { x: held.start.x + to.x - held.point.x, y: held.start.y + to.y - held.point.y })
   }
   // A burst of samples needs one measurement and one change to the live
   // description. Never wait on a frame for the release coordinate.
@@ -129,33 +168,37 @@ export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arra
     release()
     place(held, event)
   }
-  const cancel = (event: PointerEvent<HTMLButtonElement>) => {
-    const held = drag.current
-    if (!held || held.id !== event.pointerId) return
+  const giveUp = (held: Drag) => {
     release()
-    move(arrangement, shot, held.start.x, held.start.y)
+    move(arrangement, shot, held.start)
+  }
+  const cancel = (event: PointerEvent<HTMLButtonElement>) => {
+    if (drag.current?.id === event.pointerId) giveUp(drag.current)
   }
   const key = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (drag.current !== null) {
+      // This ends the move and not the proposal, which the board would close.
+      if (!isDismissEscape(event)) return
+      event.preventDefault()
+      giveUp(drag.current)
+      return
+    }
     const step = STEP[event.key]
-    if (!step || drag.current || event.ctrlKey || event.altKey || event.metaKey) return
+    if (!step || event.ctrlKey || event.altKey || event.metaKey) return
     event.preventDefault()
     const pace = event.shiftKey ? LARGE_STEP : 1
-    move(arrangement, shot, current.x + step.x * pace, current.y + step.y * pace)
+    move(arrangement, shot, { x: current.x + step.x * pace, y: current.y + step.y * pace })
   }
-  const across = (x: number) => `${x * 100 / shot.width}%`
-  const downPage = (y: number) => `${y * 100 / shot.height}%`
-  const transform = `translate(${current.x * scale}px, ${current.y * scale}px)`
   return html`
     <span className="db-move-preview">
-      <span className="db-move-box" aria-hidden="true" style=${{
-        transform, left: across(target.x), top: downPage(target.y), width: across(target.width), height: downPage(target.height),
-      }}></span>
-      <button type="button" ref=${grip} className="db-move-grip" data-in-hand="true"
+      <button type="button" ref=${piece} className="db-move-box" data-in-hand="true"
         aria-label="선택한 요소 이동" title="끌어서 이동 · 방향키 1px · Shift와 방향키 10px"
-        style=${{ transform, left: across(at.x), top: downPage(at.y) }}
+        style=${pieceOf(shelf, shot, scale, target, current)}
         onPointerDown=${down} onPointerMove=${slide} onPointerUp=${drop}
         onPointerCancel=${cancel} onLostPointerCapture=${cancel} onKeyDown=${key}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4" /></svg>
+        <span ref=${grip} className="db-move-grip" style=${{ left: (at.x - target.x) * scale, top: (at.y - target.y) * scale }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4" /></svg>
+        </span>
       </button>
     </span>`
 }
@@ -184,7 +227,7 @@ export function ArrangeOptions({ arrangement }: { arrangement: Arrangement }) {
   if (!change) return null
   return html`
     <div className="db-arrange" role="group" aria-label="배치와 부품 제안">
-      <p role="status">${arrangement.words.value || '화살표 손잡이를 끌거나 방향키로 옮겨 보세요.'}</p>
+      <p role="status">${arrangement.words.value || '끌거나 방향키로 옮겨 보세요.'}</p>
       ${parents.length > 0 && html`
         <select aria-label="그룹과 겹치는 순서" value=${change.placement}
           onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {

@@ -41,7 +41,7 @@ type reading =
   | Release_files of { design : string; tar : string }
   | Pictures of wanted list
   | Page of { design : string; draft : int; from : int }
-  | Inspect of { design : string; place : Pins.place; picture : string }
+  | Elements of { design : string; draft : int; frame : string; picture : string }
   | Sources of { design : string; draft : int; mark : string }
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
   | Foundation of Mix.parent_pin
@@ -53,7 +53,7 @@ type act =
   | Pin of { design : string; place : Pins.place; picture : string option; picked : string option; say : string }
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
-  | Set_sources of { design : string; place : Pins.place; picture : string; mark : string;
+  | Set_sources of { design : string; draft : int; frame : string; picture : string; mark : string;
                      revision : int; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
@@ -119,8 +119,8 @@ let kinds = Argument_shape.(
           let+ asked = need "of" (many ~least:1 wanted) in Pictures asked);
       "page", reads (let+ design = design and+ draft = need "draft" from_one and+ from = from "from" in
                      Page { design; draft; from });
-      "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
-                        Inspect { design; place; picture });
+      "elements", reads (let+ design = design and+ draft = need "draft" from_one and+ frame = need "frame" text
+                         and+ picture = need "picture" Words.sha in Elements { design; draft; frame; picture });
       "element_sources", reads (let+ design = design and+ draft = need "draft" from_one and+ mark = mark in
                                 Sources { design; draft; mark });
       "compare", reads (let+ design = design and+ frame = need "frame" text
@@ -143,9 +143,10 @@ let kinds = Argument_shape.(
                                      and+ previous = need "previous" Links.url in
                                      Implementation { design; draft; previous = Some previous; url = None });
       "set_element_sources", does (
-          let+ design = design and+ place = place and+ picture = need "picture" Words.sha and+ mark = mark
+          let+ design = design and+ draft = need "draft" from_one and+ frame = need "frame" text
+          and+ picture = need "picture" Words.sha and+ mark = mark
           and+ revision = need "revision" count and+ next = need "next" Links.sources in
-          Set_sources { design; place; picture; mark; revision; next });
+          Set_sources { design; draft; frame; picture; mark; revision; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" Exports.a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
@@ -277,19 +278,18 @@ let page (kit : Kit.t) name n ~from =
 
 (* A vote can keep a picture long after its measurements are gone. Never
    project the measurements of a newer drawing onto that picture. *)
-let inspect (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
+let elements (kit : Kit.t) name ~draft ~frame picture =
   let* design = design_called kit name in
   let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
   match Places.picture kit design draft frame with
   | None -> refused Missing "이 화면의 측정값이 없습니다."
   | Some shown when not (String.equal shown.picture picture) ->
     refused Missing "지금 보는 그림과 측정한 그림이 다릅니다."
-  | Some shown when x >= shown.width || y >= shown.height -> refused Invalid "그림 밖의 위치입니다."
   | Some shown ->
-    (match Engine.ask kit.engine ~until:kit.until (Protocol.inspect ~facts:shown.facts ~x ~y) with
-     | Ok path -> Ok path
+    (match Engine.ask kit.engine ~until:kit.until (Protocol.measured ~facts:shown.facts) with
+     | Ok measured -> Ok measured
      | Error trouble ->
-       prerr_endline ("Design Studio could not read a measured element: " ^ Engine.words_of trouble);
+       prerr_endline ("Design Studio could not read what was measured in a drawing: " ^ Engine.words_of trouble);
        refused Unavailable "요소 속성을 읽지 못했습니다.")
 
 let selected_drawing (kit : Kit.t) (design : Designs.t) frame side =
@@ -387,12 +387,12 @@ let link_result encode result =
   | Links.No_draft -> refused Missing "그런 시안이 없습니다."
   | Links.Changed -> refused Invalid "구현 링크가 바뀌었습니다. 최신 주소를 확인한 뒤 다시 편집해 주세요."
 
-let set_sources (kit : Kit.t) ~design ~(place : Pins.place) ~picture ~mark ~revision next =
-  let* marks, _ = inspect kit design place picture in
+let set_sources (kit : Kit.t) ~design ~draft ~frame ~picture ~mark ~revision next =
+  let* marks, _ = elements kit design ~draft ~frame picture in
   if List.mem mark marks then
     link_result Links.sources_json
-      (Links.replace_sources kit.store ~design ~draft:place.draft ~mark ~revision next ~now:(kit.now ()))
-  else refused Invalid "선택한 위치에서 이 요소를 찾을 수 없습니다."
+      (Links.replace_sources kit.store ~design ~draft ~mark ~revision next ~now:(kit.now ()))
+  else refused Invalid "이 그림에서 그 요소를 찾을 수 없습니다."
 
 (* -- Who comes in. -- *)
 
@@ -442,7 +442,7 @@ let read kit ~max_reply_bytes = function
   | Release_files { design; tar } -> release_files kit ~design ~tar
   | Pictures asked -> Ok (files kit asked)
   | Page { design; draft; from } -> Result.map piece_json (page kit design draft ~from)
-  | Inspect { design; place; picture } -> Result.map snd (inspect kit design place picture)
+  | Elements { design; draft; frame; picture } -> Result.map snd (elements kit design ~draft ~frame picture)
   | Sources { design; draft; mark } ->
     let+ links = was_read (Store.read kit.store (Links.of_element ~design ~draft ~mark)) in
     Links.sources_json links
@@ -464,8 +464,8 @@ let act kit ~max_reply_bytes = function
   | Unpin { design; id } -> unpin kit design id
   | Implementation { design; draft; previous; url } ->
     link_result (fun () -> `Assoc []) (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ()))
-  | Set_sources { design; place; picture; mark; revision; next } ->
-    set_sources kit ~design ~place ~picture ~mark ~revision next
+  | Set_sources { design; draft; frame; picture; mark; revision; next } ->
+    set_sources kit ~design ~draft ~frame ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
 

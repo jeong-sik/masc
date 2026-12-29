@@ -197,11 +197,11 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         flows.unshift({ flow, revision: revision + 1 })
         return { revision: revision + 1 }
       }
-      case 'inspect': {
+      case 'elements': {
         const one = designOf(action.design)
         const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
         if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
-        return { path: [] }
+        return { elements: [] }
       }
       case 'element_sources':
       case 'set_element_sources': {

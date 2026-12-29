@@ -27,7 +27,7 @@ import { edited } from './edits.ts'
 import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines, valuesIn } from './lines.ts'
-import { inspectAt, named, placeAt } from './place.ts'
+import { measuredIn, named, placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
@@ -98,7 +98,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
     named: async question => named(await facts(question.facts), question.mark),
-    inspect: async question => inspectAt(await facts(question.facts), question.x, question.y),
+    measured: async question => measuredIn(await facts(question.facts)),
     look: ({ draft, frame, at: place, scale, state, stress, moments, cases }) => inTurn(async hand => {
       if ([state, stress, moments, cases].filter(Boolean).length > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
       const odd = (cases ?? []).find(one => one.at !== undefined && !MARKED.test(one.at))?.at

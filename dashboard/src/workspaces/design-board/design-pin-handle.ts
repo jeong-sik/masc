@@ -1,21 +1,23 @@
 /** Map the point at the tip of a held pin to the pixels of the original drawing. */
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
-import type { Shot, Word } from './design-answers'
-
-type Point = Pick<Word, 'x' | 'y'>
+import type { Shot } from './design-answers'
+import type { Point } from './design-elements'
 
 const within = (at: number, size: number) => Math.round(Math.max(0, Math.min(size - 1, at)))
 
-/** A point of the window as a place of the page that is drawn in this box, in the page's own pixels. A page that has no
- *  size on the screen yet has no places. */
-export function placeOn({ width, height, frame, picture }: Shot, box: DOMRect, left: number, top: number) {
+/** A point of the window in the pixels of the page that is drawn in this box, also beside the page. A page that has no size
+ *  on the screen yet has no places. */
+export function pointOn({ width, height }: Shot, box: DOMRect, left: number, top: number): Point | null {
   if (box.width === 0 || box.height === 0) return null
-  return {
-    frame, picture,
-    x: within(((left - box.left) / box.width) * width, width),
-    y: within(((top - box.top) / box.height) * height, height),
-  }
+  return { x: ((left - box.left) / box.width) * width, y: ((top - box.top) / box.height) * height }
+}
+
+/** The same as a place on the page, where a pin can go in. */
+export function placeOn(shot: Shot, box: DOMRect, left: number, top: number) {
+  const point = pointOn(shot, box, left, top)
+  const { frame, picture, width, height } = shot
+  return point && { frame, picture, x: within(point.x, width), y: within(point.y, height) }
 }
 
 const MOVES: Readonly<Record<string, readonly [number, number]>> = {

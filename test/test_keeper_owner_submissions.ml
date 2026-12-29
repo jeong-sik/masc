@@ -183,6 +183,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          check string "cancellation precondition" expected_state
            Yojson.Safe.Util.(before |> member "state" |> to_string);
          let result = Keeper_tool_surface_ops.keeper_delegate_cancel_body
+           ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config ~caller:"agent-operation-caller" reference in
          (match result with
           | Tool_result.Failed failure ->
@@ -194,6 +195,19 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
             fail "nonqueued cancellation must fail");
          check string "state refusal keeps its public error" "not_queued"
            Yojson.Safe.Util.(Tool_result.data result |> member "error" |> to_string);
+         let data = Tool_result.data result in
+         let lookup = Yojson.Safe.Util.member "status_lookup" data in
+         let checked = Keeper_tool_surface_ops.keeper_delegate_status_body
+           ~config ~caller:"agent-operation-caller" lookup in
+         check bool "the returned reference can be used unchanged" true
+           (Tool_result.is_success checked);
+         check json "the lookup reaches the original target and operation" before
+           (Tool_result.data checked);
+         check string "the state is read after refusal" expected_state
+           Yojson.Safe.Util.(data |> member "state_after_refusal" |> to_string);
+         List.iter (fun key ->
+           check json ("refusal omits " ^ key) `Null (Yojson.Safe.Util.member key data))
+           [ "input"; "source"; "completed_reply" ];
          check string "refused cancellation preserves the exact operation"
            (Yojson.Safe.to_string before) (Yojson.Safe.to_string (read ()))
        in
@@ -409,6 +423,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        end else begin
        let cancelled =
          Keeper_tool_surface_ops.keeper_delegate_cancel_body
+           ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config
            ~caller:"agent-operation-caller"
            reference
@@ -648,6 +663,25 @@ let test_failed_delegate_effect_notices () =
       in
       check (option string) "only the recorded effect carries a notice" expected
         (member "effect_notice" single |> to_string_option);
+      let cancel keeper_caller caller =
+        Keeper_tool_surface_ops.keeper_delegate_cancel_body
+          ~keeper_caller ~config ~caller (reference id)
+        |> Tool_result.data
+      in
+      let refused = cancel Keeper_access.Operator_keeper_turn caller in
+      check string "a failed operation stays failed" "Failed"
+        (member "state_after_refusal" refused |> to_string);
+      let follow = Keeper_tool_surface_ops.keeper_delegate_status_body ~config ~caller
+          (member "status_lookup" refused) in
+      check json "the returned lookup preserves the recorded effect" single
+        (Tool_result.data follow);
+      let unreadable = cancel Keeper_access.Unresolved_turn caller in
+      check string "a refused read leaves the cancellation refusal intact" "not_queued"
+        (member "error" unreadable |> to_string);
+      check json "no state when read access is denied" `Null (member "state_after_refusal" unreadable);
+      let other = cancel Keeper_access.Operator_keeper_turn "caller-b" in
+      check json "a different caller gets no lookup" `Null (member "status_lookup" other);
+      check json "a different caller gets no state" `Null (member "state_after_refusal" other);
       let foreign = read ~caller:"caller-b" id in
       check bool "another caller has no access" false (Tool_result.is_success foreign);
       check bool "the denial contains no effect information" true
@@ -697,6 +731,7 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
        in
        let cancel ~caller given =
          Keeper_tool_surface_ops.keeper_delegate_cancel_body
+           ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config ~caller (reference given)
        in
        let field_names result =

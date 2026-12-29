@@ -2078,7 +2078,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '설정 파일을 저장합니다. 서버가 읽고 나면 자동으로 실행될 수 있습니다.'}
+              ${!createBusy && createBlockedReason !== null ? createBlockedReason
+                : draftSource?.kind === 'manifest_path' && draftSource.snapshot
+                  ? '꺼진 상태로 등록합니다. 입력 파일을 확인한 뒤 켜세요.'
+                  : '설정 파일을 저장합니다. 서버가 읽고 나면 자동으로 실행될 수 있습니다.'}
             </span>
             <button
               type="button"

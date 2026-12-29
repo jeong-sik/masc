@@ -466,6 +466,30 @@ let test_validate_args_masc_board_list_rejects_unknown_field () =
       (Yojson.Safe.to_string forwarded)
   | Error _ -> ()
 
+let test_keeper_memory_search_page_limits () =
+  let validate limit =
+    Tool_input_validation.validate_args
+      ~schema:keeper_memory_search_schema
+      ~name:"keeper_memory_search"
+      ~args:(`Assoc [ "query", `String "handoff"; "limit", `Int limit ])
+      ()
+  in
+  List.iter (fun limit ->
+    match validate limit with
+    | Ok forwarded ->
+      Alcotest.(check int) "a boundary value reaches search unchanged" limit
+        Yojson.Safe.Util.(forwarded |> member "limit" |> to_int)
+    | Error _ -> Alcotest.failf "valid page size %d was refused" limit)
+    [ 1; 10 ];
+  List.iter (fun limit ->
+    match validate limit with
+    | Ok _ -> Alcotest.failf "invalid page size %d reached dispatch" limit
+    | Error result ->
+      Alcotest.(check bool) "the pre-hook refuses the call before the store is read" true
+        (Tool_result.failure_class result = Some Tool_result.Policy_rejection))
+    [ 0; 11 ]
+;;
+
 let test_validate_args_keeper_memory_search_rejects_removed_kind () =
   match
     Tool_input_validation.validate_args
@@ -1258,6 +1282,8 @@ let suites =
         test_validate_args_masc_board_post_get_accepts_comment_cursor
       ; Alcotest.test_case "masc_board_list still rejects unknown field" `Quick
         test_validate_args_masc_board_list_rejects_unknown_field
+      ; Alcotest.test_case "keeper_memory_search page bounds apply before dispatch" `Quick
+          test_keeper_memory_search_page_limits
       ; Alcotest.test_case "keeper_memory_search rejects removed kind" `Quick
         test_validate_args_keeper_memory_search_rejects_removed_kind
       ; Alcotest.test_case "keeper_memory_search rejects removed memory source" `Quick

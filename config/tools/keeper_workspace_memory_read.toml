@@ -5,7 +5,7 @@ Read shared workspace memory. With no selector, get the inventory including conf
 
 Use view=index to inspect conflicts. Each World Memory conflict names two facts. Pass from_fact_id and to_fact_id separately as id to open each side. Curator claims and conflict groups have their own id.
 
-Use query for up to five lexical matches. A world_fact match opens by target_id. A claim that relies on a Keeper you may not read is left out. Use view=briefing for a size-limited list of readable World Memory claims, the canonical ones first. Without a World Memory digest, the status is pending. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
+Use query for up to five lexical matches. total_matches counts visible hits before the limit. The first all_terms_count hits cover every literal term, possibly in a title or facet. The rest are partial. If query_truncated is true, narrow the query. Zero complete matches cannot settle a decision. A world_fact match opens by target_id. A claim that relies on a Keeper you may not read is left out. Use view=briefing for a size-limited list of readable World Memory claims, the canonical ones first. Without a World Memory digest, the status is pending. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
 
 defer_loading = true
 

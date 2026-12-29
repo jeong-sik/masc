@@ -3,11 +3,11 @@
     by {!Keeper_memory_digest}.
 
     Search-capable surfaces receive the cache-stable frozen-epoch ordinary
-    memory digest (byte-identical across turns until the next Librarian commit
-    or molt advances the revision, or a wording change of one of its line
-    fragments under [config/prompts] gives it a new hash — never
-    ["bodies omitted"]), plus source-bound
-    availability and lookup guidance. Authoritative demand recall retires the
+    memory digest (byte-identical for the same facts, revision, byte budget,
+    render format and line fragments under [config/prompts]), plus source-bound
+    availability and lookup guidance. Direct and discoverable searches both
+    use demand recall. A surface without retrieval can still receive inline
+    ordinary facts. Authoritative demand recall retires the
     superseded current artifact pin, preserving dated history. *)
 
 (** Render only the ordinary snapshot. Kept as the focused ordinary-store
@@ -57,7 +57,7 @@ type turn_settlement_status =
 
 val render_demand_notice
   :  memory_select_route:Keeper_request_tool_access.route
-  -> memory_search_available:bool
+  -> memory_search_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> keepers_dir:string
   -> keeper_id:string
@@ -70,7 +70,7 @@ val render_demand_notice
 val render_demand_notice_if_current
   :  writer_current:(unit -> bool)
   -> memory_select_route:Keeper_request_tool_access.route
-  -> memory_search_available:bool
+  -> memory_search_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> keepers_dir:string
   -> keeper_id:string
@@ -79,7 +79,7 @@ val render_demand_notice_if_current
 
 val render_if_enabled_with_delivered
   :  ?artifact_reader_available:bool
-  -> ?memory_search_available:bool
+  -> ?memory_search_route:Keeper_request_tool_access.route
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
@@ -97,7 +97,7 @@ val render_if_enabled_with_delivered
     invalidations in the exact directory from which they were delivered. *)
 val render_if_enabled_for_workspace_with_delivered
   :  ?artifact_reader_available:bool
-  -> ?memory_search_available:bool
+  -> ?memory_search_route:Keeper_request_tool_access.route
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
@@ -108,7 +108,7 @@ val render_if_enabled_for_workspace_with_delivered
 
 val render_if_enabled
   :  ?artifact_reader_available:bool
-  -> ?memory_search_available:bool
+  -> ?memory_search_route:Keeper_request_tool_access.route
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

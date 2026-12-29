@@ -750,10 +750,10 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 이 그룹이 정한 검사: {{check_names}}. 산출물을 검사에 내려면 `keeper_check_start`에 검사 이름 하나와 Task, `artifact:<경로>` 목록을 준다. 끝나면 새 턴으로 알림이 온다. 그 일을 검증에 낼 때는 `evidence_refs`에 검사한 `artifact:<경로>` 전부와 `check:<run_id>`를 함께 넣는다. 검사한 파일을 빼거나 고쳐서 내면 그 검사는 낸 파일의 근거가 되지 않는다. 검사가 보지 않은 파일도 같이 낼 수 있고, masc가 그 이름을 따로 적는다.
 
 ### context.memory_os_recall.digest_header (vars: revision, fact_count, derived_count, sha256)
-Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stored facts; {{derived_count}} derived; sha256={{sha256}}; frozen until next Librarian commit):
+Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stored facts; {{derived_count}} derived; sha256={{sha256}}; frozen for this snapshot):
 
 ### context.memory_os_recall.digest_more (vars: omitted)
-- ... (+{{omitted}} more fact(s) in this epoch; query with keeper_memory_search)
+- {{omitted}} more stored fact(s) omitted.
 
 ### context.memory_os_recall.still_current (vars: memory_ids)
 - Still current, and not repeated because this session already received them: the facts whose memory_id starts with one of {{memory_ids}}.
@@ -797,34 +797,37 @@ Source-bound memory snapshot is absent. No source-bound facts are current.
 Source-bound memory is unavailable. Prior claims are unverified.
 
 ### context.memory_os_recall.retrieval_search
-Use keeper_memory_search with a query relevant to the current input or task. Historical results require checking before use. Only returned, currently verified facts apply.
+Use keeper_memory_search for missing evidence. Check partial or historical matches against their sources.
+
+### context.memory_os_recall.retrieval_discoverable
+Load keeper_memory_search through keeper_tool_search for missing evidence. Check partial or historical matches against their sources.
+
+### context.memory_os_recall.retrieval_unavailable
+Memory retrieval is unavailable. Check any inline facts against current evidence. Unlisted facts and file claims remain unverified.
 
 ### context.memory_os_recall.lookup_scope
-Revisions identify frozen memory-epoch snapshots, not verified truth or event time. Earlier Recall blocks, retrieved claims and artifact references are historical, except the facts this block names as still current; this notice verifies no claim.
+Revision identifies a snapshot. Earlier claims and artifacts are historical unless listed here or named as still current. This notice verifies no claim.
 
 ### context.memory_os_recall.disabled
 Recall is disabled. Earlier Recall facts are historical and have not been refreshed.
 
 ### context.workspace_memory.available (vars: ledger_sha256, claim_count, conflict_count, classified_count, briefing_status, retrieval_route)
 ## Shared workspace memory ledger
-Current ledger SHA-256: {{ledger_sha256}}
-Classified facts: {{classified_count}}. Shared claims: {{claim_count}}. Conflicts: {{conflict_count}}.
-Status: model_classified. Semantic verification: not_performed.
-{{briefing_status}}
-{{retrieval_route}}
-These are model interpretations. Keep the source context and uncertainty when applying a recalled claim.
+{{ledger_sha256}} · {{classified_count}} classified · {{claim_count}} shared · {{conflict_count}} conflicts
+{{briefing_status}} {{retrieval_route}}
+Check scope, dates and sources before acting. These claims are unverified.
 
 ### context.workspace_memory.retrieval_direct
-Shared memory bodies are deferred. When prior knowledge could change the current decision, use `keeper_workspace_memory_read` with `{"query":"<topic>"}`. Choose queries from your responsibilities, interests and current task. Open a `world_fact` match by passing its `target_id` as `id`. To compare conflicting facts, use `{"view":"index"}` and select a pair in `conflicts`. Pass its `from_fact_id` and `to_fact_id` separately as `{"id":"<fact ID>"}`. Curator claims and conflict groups have their own `id` in search and index results. A matching topic does not establish the same project, context branch or current validity. Use `{"view":"briefing"}` for a short workspace-wide list of the shared facts.
+Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=index for conflict endpoints or a Curator group id.
 
 ### context.workspace_memory.retrieval_discoverable
-Shared memory bodies are deferred. The workspace memory reader is available through deferred tool discovery. Use `keeper_tool_search` to find and load `keeper_workspace_memory_read`, then query for the current purpose and inspect selected IDs and sources. A matching topic does not establish the same event or applicability.
+Load keeper_workspace_memory_read via keeper_tool_search to check prior decisions.
 
 ### context.workspace_memory.retrieval_unavailable
-Shared memory bodies are deferred, but this request has no callable or loadable shared-memory reader. The host-selected memory section, when present, reports evidence retrieved for the current purpose and remaining gaps. No broad briefing has been substituted for selected evidence.
+Shared memory tools unavailable. Rely only on evidence supplied in this turn.
 
 ### context.workspace_memory.retrieval_preview
-Shared memory bodies are deferred. This operator preview has no final request tool surface. The actual request determines whether shared-memory queries can be called directly, loaded through tool discovery, or are unavailable.
+The request determines which tools are available.
 
 ### context.workspace_memory.host_selected (vars: payload)
 ## Host-selected shared memory
@@ -832,10 +835,10 @@ The following is source-scoped memory data. Comparison material describes other 
 {{payload}}
 
 ### context.workspace_memory.briefing_current
-Briefing: ready. It is the World Memory digest, a size-limited list of shared claims with the canonical ones first. This is shared context, not a complete live snapshot of every lane.
+A partial briefing is available (view=briefing).
 
 ### context.workspace_memory.briefing_pending
-Briefing: none yet. Shared claims and conflicts remain available through the read tool.
+No briefing available.
 
 ### context.workspace_memory.unavailable
 ## Shared workspace memory ledger

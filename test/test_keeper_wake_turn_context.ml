@@ -939,8 +939,7 @@ let test_direct_turn_discovers_published_workspace_memory () =
     let direct = render () in
     List.iter (fun needle -> check bool "direct reply can inspect shared ledger" true
       (contains ~needle direct))
-      [ledger_sha256; "keeper_workspace_memory_read"; "model_classified"; "not_performed";
-       "owner conversation"];
+      [ledger_sha256; "keeper_workspace_memory_read"; "owner conversation"];
     let shared = Prompt.format_workspace_memory_observation ~access:(direct_shared_reader ()) (Ledger.observe ~reads_keeper:(Fun.const true) ~base_path)
       |> Option.get in
     check bool "direct reply uses the same shared publication renderer" true
@@ -949,8 +948,6 @@ let test_direct_turn_discovers_published_workspace_memory () =
     let target = Filename.concat (Ledger.directory ~base_path) "ledger.json" in
     Sys.remove target;
     let unavailable = render () in
-    check bool "missing ledger loses the read target" false
-      (contains ~needle:"Current ledger SHA-256" unavailable);
     check bool "unavailable direct reply does not reuse a stale read target" false
       (contains ~needle:ledger_sha256 unavailable))
 

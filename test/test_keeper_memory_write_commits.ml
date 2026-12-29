@@ -655,11 +655,8 @@ let test_invalid_write_is_proven_pre_effect () =
      = Tool_result.Proven_pre_effect)
 ;;
 
-(* The source parser sits behind Safe_ops.json_string, which returns its
-   default for both an absent key and a key holding a non-string. Before the
-   fix {"source": ["current"]} reached Current while {"source": "currnt"} was
-   refused, so a type error was treated more permissively than a value error.
-   These pin the parser itself; the handler now feeds it the member directly. *)
+(* Only a missing source takes the default. A present string must name
+   a supported store. Non-string arguments are rejected by search_request. *)
 let test_source_parser_accepts_every_supported_value () =
   List.iter
     (fun s ->
@@ -1178,7 +1175,7 @@ let test_source_recall_preserves_cancellation () =
        ignore
          (Recall.render_if_enabled_with_delivered
             ~artifact_reader_available:true
-            ~memory_search_available:false
+            ~memory_search_route:Unavailable
             ~config
             ~meta
             ~keepers_dir

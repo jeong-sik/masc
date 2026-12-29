@@ -583,10 +583,10 @@ let test_full_living_memory_circulation () =
 
   (* Mixed + short (<3 char) FTS5 token search check ("C3" and "C3 WAL"). *)
   (match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"C3" ~limit:5 with
-   | Ok hits -> check bool "short (<3 char) FTS5 query matches C3 fact" true (List.length hits >= 1)
+   | Ok { hits; _ } -> check bool "short (<3 char) FTS5 query matches C3 fact" true (List.length hits >= 1)
    | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"C3 WAL" ~limit:5 with
-   | Ok hits -> check bool "mixed short+trigram FTS5 query matches" true (List.length hits >= 1)
+   | Ok { hits; _ } -> check bool "mixed short+trigram FTS5 query matches" true (List.length hits >= 1)
    | Error err -> fail (Masc.World_memory_db.error_to_string err));
 
   let world_facts = world_facts_after_3 in
@@ -603,7 +603,7 @@ let test_full_living_memory_circulation () =
     ; (fun () ->
         for _ = 1 to 10 do
           match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"SQLite WAL" ~limit:5 with
-          | Ok (_ :: _) -> Atomic.incr concurrent_ok
+          | Ok { hits = _ :: _; _ } -> Atomic.incr concurrent_ok
           | _ -> fail "concurrent search_fts failed"
         done)
     ; (fun () ->
@@ -713,13 +713,13 @@ let test_full_living_memory_circulation () =
   let recall_turn_1 =
     Recall.render_demand_notice
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
   let recall_turn_2 =
     Recall.render_demand_notice
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
   check string "Per-Keeper Memory Digest is 100% byte-identical across turns within epoch"
@@ -884,7 +884,8 @@ let test_world_memory_red_team_security_hardening () =
   Out_channel.with_open_bin db_file (fun _ -> ());
   check bool "an unwritten world database is absent" true (Masc.World_memory_db.presence ~base_path:root = Absent);
   check bool "0-byte search_fts returns Ok []" true
-    (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"anything" ~limit:10 = Ok []);
+    (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"anything" ~limit:10
+     = Ok { hits = []; total_matches = 0; all_terms_count = Some 0 });
   check bool "a 0-byte database reads as an empty memory" true
     (Masc.World_memory_snapshot.read ~base_path:root () = Ok Masc.World_memory_snapshot.empty);
   check bool "0-byte read_change_log returns Ok ([], 0)" true
@@ -1648,6 +1649,8 @@ let test_world_reader_selection () =
   let open Yojson.Safe.Util in
   check int "the workspace tool returns at most five lexical matches" 5
     (Option.get search.data |> member "workspace_memory" |> member "matches" |> to_list |> List.length);
+  check int "the full visible match count survives the page limit" 7
+    (Option.get search.data |> member "workspace_memory" |> member "total_matches" |> to_int);
   check bool "incompatible selectors are rejected" true
     ((Reader.handle ~keeper_name:"reader" ~base_path ~args:(`Assoc ["id", `String "id"; "query", `String "Orchid"])).disposition
      = Tool_result.Failed Tool_result.Policy_rejection)

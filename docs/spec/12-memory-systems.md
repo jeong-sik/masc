@@ -141,11 +141,15 @@ out are counted, with a pointer to `keeper_memory_search`. The digest bytes stay
 snapshot revision advances. A malformed snapshot is reported as unavailable
 rather than silently treated as empty memory.
 
-Explicit Memory OS search answers in two tiers. First come the claims that
-hold the whole query as one run of text, in store order. Then come the claims
-that hold any query term, ordered by the BM25 score of a SQLite FTS5 trigram
-index (`Keeper_memory_search_index`); when the index cannot be built, that
-tier keeps store order. It does not reorder facts by timestamp.
+Explicit Memory OS search returns whole-query hits in store order, then hits
+with every literal term in any order, then partial hits. Within each tier
+ordinary claims precede file claims. An exact file path or basename can supply
+a term. SQLite FTS5 trigram BM25 orders indexed fragments within a group.
+Short terms use literal matching with ASCII word boundaries for short ASCII
+words. If ranking fails, a partial scan keeps store order within each group
+and indicates incomplete coverage. For current results the ordered
+`selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
+`query_terms` and `unfiltered`. A hit can share a term with an unrelated event.
 It returns exact fact identities and derivation support. The
 `keeper_memory_retract` tool accepts one of those ordinary-current identities
 plus a non-empty reason, atomically removes it, and records every derived fact
@@ -344,8 +348,18 @@ groups and classifications are filtered for this reader before hashing and
 counting. A blocked or unreadable database reports unavailable. A Curator
 conflict group and a World contradiction edge are separate records.
 
-The file uses strict atomic replacement and strict schema decoding. Malformed
-state is an error; a missing file reads as empty.
+The Curator file uses strict atomic replacement and schema decoding. A
+missing file is a separate discovery state.
+
+`keeper_workspace_memory_read` returns at most five search hits. On both
+backends, `total_matches` counts readable matches before the limit and
+`truncated` indicates more results. The first `all_terms_count` matches in the
+unsliced ordering cover every literal query term. On World Memory this can
+include matches on titles and facets. A World query exceeding 2,048 bytes or
+16 distinct terms sets `query_truncated` and leaves `all_terms_count` null.
+A narrower query can recover the missing distinction. Curator search puts
+the whole phrase first and can fall back to literal and all-term hits when
+its index fails. A search match alone cannot establish applicability.
 
 ## See also
 

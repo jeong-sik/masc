@@ -746,10 +746,9 @@ let assemble_hooks
                 (if not post_tool_round && recall_permitted
                  then
                    let ordinary_recall =
-                     (* Search-capable recall injects store availability and
-                        lookup guidance only. Source claims are revalidated at
-                        retrieval, not while preparing every turn. Artifact-only
-                        surfaces use a retained paged projection instead.
+                     (* Demand recall includes an ordinary digest. File claims
+                        wait for retrieval. An artifact-only surface instead
+                        receives a reference to a retained paged projection.
                         On by default; [memory_os] recall = false in
                         runtime.toml turns it off.
                         The work is skipped, not just filtered, on post-tool
@@ -763,7 +762,8 @@ let assemble_hooks
                        Keeper_memory_os_recall.render_if_enabled_for_workspace_with_delivered
                          ~memory_select_route:(Keeper_request_tool_access.route personal_recall_access
                            ~name:"keeper_memory_select")
-                         ~memory_search_available:(recall_tool_available "keeper_memory_search")
+                         ~memory_search_route:(Keeper_request_tool_access.route personal_recall_access
+                           ~name:"keeper_memory_search")
                          ~artifact_reader_available:
                            (recall_tool_available Keeper_runtime_schemas_toml.artifact_read.name)
                          ~config
@@ -855,9 +855,10 @@ let assemble_hooks
                 let ctx = extra_system_context_assembly.extra_system_context in
                 let effective_system_prompt = Keeper_context_assembly.effective_system_prompt
                     ~base_text:base_system_prompt extra_system_context_assembly in
-                (* Capture the logical assembly here. A retry can prepare it
-                   again under the same turn reference. The turn record keeps
-                   the final request's block sizes and digests separately. *)
+                (* Capture the assembly before a resumed client leaves out
+                   blocks its session holds. A retry can prepare another
+                   assembly under the same turn reference. The turn record
+                   keeps the final request's block sizes and digests separately. *)
                 (* Only a request that does not follow this turn's tool results
                    writes the capture. That request carries every block. One
                    that follows tool results carries only the System

@@ -156,7 +156,7 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
       ~finally:(fun () -> Unix.chmod unreadable_host 0o600)
       (fun () ->
         let prompt = Masc.Keeper_memory_os_recall.render_if_enabled
-            ~memory_search_available:false ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:200.0 () |> Option.get in
+            ~memory_search_route:Unavailable ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:200.0 () |> Option.get in
         let reference = List.hd (List.rev (String.split_on_char '\n' prompt))
           |> Yojson.Safe.from_string in
         let body = match Tool_output.normalized_artifact_ref_of_json reference with
@@ -180,7 +180,7 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
            && contains ~needle:unreadable body
            && contains ~needle:"reason=source_changed" body);
         let inline = Masc.Keeper_memory_os_recall.render_if_enabled
-            ~artifact_reader_available:false ~memory_search_available:false
+            ~artifact_reader_available:false ~memory_search_route:Unavailable
             ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:200.0 () |> Option.get in
         Alcotest.(check bool) "tool-less fallback also withholds unreadable claim" false
           (contains ~needle:("claim about " ^ unreadable) inline);

@@ -5,9 +5,9 @@
 type t = private { descriptors : Keeper_tool_descriptor.t list }
 
 val capture : config:Workspace.config -> keeper_name:string -> t
-(** Every built-in Tool descriptor followed by the descriptors of the Lane
-    Add-on exports attached to [keeper_name] now. What woke the turn is not
-    asked. *)
+(** Built-ins available to this Keeper, then its Lane Add-on exports.
+    A memory selector without an admitted destination is absent from both
+    direct tools and discovery. Its handler still checks at invocation. *)
 
 val capture_with_exports :
   config:Workspace.config -> keeper_name:string -> exports:Lane_addon_tool_export.t list -> t

@@ -300,9 +300,13 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       |> List.filter_map (fun (ordinal, text) ->
            if String_util.contains_all_query_terms_ci text query then Some ordinal else None) in
     let taken = Array.make (List.length candidates) false in
-    let selected = List.fold_left (fun ordered ordinal ->
+    let ordered = List.fold_left (fun ordered ordinal ->
       if taken.(ordinal) then ordered else (taken.(ordinal) <- true; ordinal :: ordered))
       [] (literal @ fragments @ remaining) |> List.rev in
+    let covered = Array.make (Array.length taken) false in
+    List.iter (fun i -> covered.(i) <- true) (literal @ remaining);
+    let complete, partial = List.partition (Array.get covered) ordered in
+    let selected = complete @ partial in
     let candidates = Array.of_list candidates in
     let matches = List.take limit selected |> List.map (fun ordinal ->
       let kind, row = candidates.(ordinal) in
@@ -311,6 +315,9 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       "semantic_verification", `String "not_performed";
       "ledger_sha256", member "ledger_sha256" snapshot;
       "query", `String query; "total_matches", `Int (List.length selected);
+      "all_terms_count", `Int (List.length complete);
+      "query_truncated", `Bool false;
+      "truncated", `Bool (List.length selected > List.length matches);
       "matches", `List matches])
 
 let search = search_with_rank ~rank:Keeper_memory_search_index.rank

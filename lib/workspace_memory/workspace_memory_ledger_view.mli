@@ -79,8 +79,9 @@ val search :
   query:string ->
   limit:int ->
   (Yojson.Safe.t, string) result
-(** Rank claim/conflict texts using the memory search index. Results carry
-    IDs for explicit detail reads; lexical relevance is not truth validation.
+(** Rank claim/conflict texts using the memory search index. Whole queries
+    come first, then all literal terms, then partial matches. Counts include
+    visible matches outside the page. Results carry IDs for detail reads.
     An unavailable index preserves literal and all-term matches in store order,
     with literal matches first. Ledger read failures remain errors. *)
 

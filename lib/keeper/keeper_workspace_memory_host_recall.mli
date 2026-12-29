@@ -20,7 +20,8 @@ type rendered = { text : string; world_facts : delivered_fact list }
 val prepare : config:Workspace.config -> keeper_id:string -> purpose:Yojson.Safe.t -> prepared
 (** Offers what the turn of [keeper_id] may read of shared memory
     ({!Keeper_access.reads_in_turn_of}), as when it asks the reader itself. The
-    rest is neither named nor counted. *)
+    rest is neither named nor counted. With selection switched off or a
+    Keeper excluded, no candidate store is read and no section is added. *)
 
 val render_prepared_with_evidence : prepared -> rendered
 (** Revalidate selected source records before reusing the prepared projection.

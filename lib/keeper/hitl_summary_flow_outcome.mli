@@ -37,8 +37,6 @@ type flow_outcome =
   | Cancellation_settlement_failed
   | Crashed
 
-val outcome_label : flow_outcome -> string
-
 val with_outcome_sink : flow_outcome option ref -> (unit -> 'a) -> 'a
 
 val next_observed_outcome :

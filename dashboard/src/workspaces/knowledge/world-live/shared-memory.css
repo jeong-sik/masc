@@ -110,10 +110,11 @@
     padding-block: 0;
     margin-block-end: var(--sp-1);
   }
-  .wr-head > div { flex-wrap: nowrap; }
-  .wr-head h1 { font-size: 1.25rem; flex: none; }
-  /* Reserve two lines even when the refresh clock is absent. */
-  .wr-head .wl-live { flex: 1; min-width: 0; min-height: 3em; align-content: center; }
+  /* The title and the clock together fit beside the tools button.
+     Keep the clock on its own baseline even when it only says 조회 완료. */
+  .wr-head > div { flex-flow: column nowrap; align-items: start; gap: 0; min-width: 0; }
+  .wr-head h1 { font-size: 1.25rem; }
+  .wr-head .wl-live { inline-size: 100%; }
   .wr-head .wr-tools-toggle { display: inline-flex; min-height: 2.75rem; }
   .wr-root[data-tools="false"] .wr-head nav,
   .wr-root[data-tools="false"] > .wr-help { display: none; }

@@ -26,7 +26,7 @@ function event(now, seq) {
   })
 }
 
-export async function checkReadingTools({ page, desk, size, capture, search }) {
+export async function checkReadingTools({ page, desk, size, capture, search, refreshCurrent }) {
   const tools = desk.getByRole('navigation', { name: '기억 도구' })
   const toggle = desk.getByRole('button', { name: '안내·도구' })
   const primary = desk.getByRole('navigation', { name: '기억 보기' })
@@ -54,6 +54,35 @@ export async function checkReadingTools({ page, desk, size, capture, search }) {
       return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
     }), 'A compact navigation control is covered')
   }
+  const clockPosition = () => desk.evaluate(el => {
+    const clock = el.querySelector('.wr-head .wl-live')
+    const bounds = clock.getBoundingClientRect()
+    const text = document.createRange()
+    text.selectNodeContents(clock)
+    return {
+      firstLine: text.getClientRects()[0].top,
+      height: bounds.height, width: bounds.width,
+      tabs: el.querySelector('.wr-bar').getBoundingClientRect().top,
+      search: el.querySelector('input[type=search]').getBoundingClientRect().top,
+      clipped: clock.scrollWidth > clock.clientWidth || clock.scrollHeight > clock.clientHeight,
+    }
+  })
+  const initial = await clockPosition()
+  console.info(size, '320px clock initial', JSON.stringify(initial))
+  assert(!initial.clipped)
+  async function sameClock(stage) {
+    const now = await clockPosition()
+    console.info(size, '320px clock', stage, JSON.stringify(now))
+    assert(!now.clipped)
+    for (const key of ['firstLine', 'height', 'width', 'tabs', 'search']) {
+      assert(Math.abs(initial[key] - now[key]) <= 1, key + ' changed while reading at 320px')
+    }
+  }
+  await refreshCurrent(async () => {
+    await sameClock('pending')
+    await capture(page, 'phone-memory-clock-narrow')
+  })
+  await sameClock('returned')
   await resizeDashboard(page, screen)
   await toggle.press('Enter')
   await tools.waitFor({ state: 'hidden' })
@@ -69,14 +98,24 @@ async function watchPaper(button, heading, link) {
     action.focus({ preventScroll: true })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const targets = [title, action, more].map(node => ({ node, start: node.getBoundingClientRect() }))
+    const clock = action.closest('.wr-root').querySelector('.wr-head .wl-live')
+    const startClock = clock.getBoundingClientRect()
     const initial = targets[1].start
     const x = initial.left + initial.width / 2
     const y = initial.top + initial.height / 2
-    const result = { frames: 0, moved: 0, detached: false, focused: true, hit: true, shift: null }
+    const result = { frames: 0, moved: 0, detached: false, focused: true, hit: true, clock: 0, shift: null, shifted: [] }
     // Include recent-input shifts, restricted to the observed interval.
     // This is not a page-lifetime cumulative layout shift score.
     function add(entries) {
-      for (const entry of entries) result.shift += entry.value
+      for (const entry of entries) {
+        result.shift += entry.value
+        for (const source of entry.sources ?? []) {
+          const node = source.node
+          const target = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node
+          const name = target?.classList?.[0] ?? target?.nodeName
+          if (name && !result.shifted.includes(name)) result.shifted.push(name)
+        }
+      }
     }
     const observer = globalThis.PerformanceObserver?.supportedEntryTypes?.includes('layout-shift')
       ? new PerformanceObserver(list => add(list.getEntries())) : null
@@ -91,6 +130,8 @@ async function watchPaper(button, heading, link) {
         const rect = node.getBoundingClientRect()
         result.moved = Math.max(result.moved, Math.abs(start.left - rect.left), Math.abs(start.top - rect.top))
       }
+      const box = clock.getBoundingClientRect()
+      result.clock = Math.max(result.clock, Math.abs(box.height - startClock.height), Math.abs(box.top - startClock.top))
       result.frames++
       result.focused &&= action === document.activeElement
       result.hit &&= action.contains(document.elementFromPoint(x, y))
@@ -219,6 +260,7 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await watch.dispose()
   console.info(size, '298 records, 101 arrivals, unavailable then restored marks', JSON.stringify(result))
   assert(result.frames > 1 && !result.detached && result.focused && result.hit && result.moved <= 1)
+  assert(result.clock <= 1, 'The refresh clock moved or wrapped')
   if (size === 'phone') {
     await desk.getByRole('button', { name: '← 목록으로' }).click()
     assert(await row.evaluate(node => document.activeElement === node))

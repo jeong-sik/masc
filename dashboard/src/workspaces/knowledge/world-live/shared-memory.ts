@@ -13,7 +13,7 @@ import {
 import { pushShellToast } from '../../../shell/shell-state'
 import { CuratorConflicts } from '../curator-conflicts'
 import type { ReaderSection } from '../world-memory-location'
-import { useMemoryDistrict } from './current-memory'
+import { lastReadLabel, useMemoryDistrict } from './current-memory'
 import { Guide } from './guide'
 import { RecordQueue, Replacements, Selected, timestamp, useReadingPosition } from './inspector'
 import { choose } from './map'
@@ -53,8 +53,7 @@ function forReading(memory: District): Scene {
 
 function Status({ lastRead, state }: Pick<LiveWorldProps, 'lastRead'> & Pick<District, 'state'>) {
   const lost = observerStreamLost.value
-  const time = lastRead && new Date(lastRead.at).toLocaleTimeString('ko-KR', { hour12: false })
-  const label = lost ? '연결 끊김' : lastRead ? `마지막 조회 ${time} · ${lastRead.failed ? '갱신 실패' : '갱신 중'}`
+  const label = lost ? '연결 끊김' : lastRead ? lastReadLabel(lastRead)
     : state === 'ready' ? '조회 완료' : state === 'loading' ? '읽는 중' : state === 'stale' ? '다시 확인 중' : '조회 실패'
   return html`<span className="wl-live" data-connected=${!lost && !lastRead && state === 'ready'}>${label}</span>
     <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'

@@ -1,10 +1,17 @@
 import { useMemo } from 'react'
+import { formatTimeHms } from '../../../lib/format-time'
 import { isWorldMemorySequence, worldMemoryEventHref, worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import type { WorldEdgeKind } from '../memory-graph-model'
 import type { WorldMemoryNow } from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
 import { archive, ready, unread, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
+
+/** Same local clock and width for the archive and the map, including
+ * the transition from one to two digits for each part of the time. */
+export function lastReadLabel({ at, failed }: NonNullable<LiveWorldProps['lastRead']>) {
+  return `마지막 조회 ${formatTimeHms(at / 1000)} · ${failed ? '갱신 실패' : '갱신 중'}`
+}
 
 export function useMemoryDistrict({ memory, current, scope, lastRead, sequence }: LiveWorldProps): District {
   const onlyAdditions = !!lastRead

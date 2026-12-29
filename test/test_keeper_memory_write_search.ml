@@ -603,7 +603,7 @@ let test_search_keeps_exact_matches_in_store_order () =
   replace_current_facts
     ~keepers_dir
     ~keeper_id:meta.name
-    [ fact "alpha only"; first_match; newer_match ];
+    [ fact "alpha only"; first_match; newer_match; fact "beta before alpha" ];
   let search query =
     Runtime.keeper_memory_search_json
       ~config
@@ -619,16 +619,16 @@ let test_search_keeps_exact_matches_in_store_order () =
   in
   let response = search "alpha beta" in
   Alcotest.(check (list string))
-    "complete-query matches keep store order, and a claim holding one term follows"
-    [ first_match.claim; newer_match.claim; "alpha only" ]
+    "whole-query hits keep store order, then every term, then a single term"
+    [ first_match.claim; newer_match.claim; "beta before alpha"; "alpha only" ]
     (match_texts response);
-  check_current_search_selection ~eligible:3 ~offset:0
-    ~reasons:["whole_query"; "whole_query"; "query_terms"] response;
+  check_current_search_selection ~eligible:4 ~offset:0
+    ~reasons:["whole_query"; "whole_query"; "all_terms"; "query_terms"] response;
   let browse = search "" in
   Alcotest.(check (list string)) "unfiltered browsing preserves store order"
-    ["alpha only"; first_match.claim; newer_match.claim] (match_texts browse);
-  check_current_search_selection ~eligible:3 ~offset:0
-    ~reasons:["unfiltered"; "unfiltered"; "unfiltered"] browse;
+    ["alpha only"; first_match.claim; newer_match.claim; "beta before alpha"] (match_texts browse);
+  check_current_search_selection ~eligible:4 ~offset:0
+    ~reasons:["unfiltered"; "unfiltered"; "unfiltered"; "unfiltered"] browse;
   match json_field "matches" response with
   | `List matches ->
     Alcotest.(check bool)

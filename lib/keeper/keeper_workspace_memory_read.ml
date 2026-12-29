@@ -86,12 +86,15 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
       `Assoc [ "status", `String status; "briefing", briefing ])
   | Search query ->
     (match World_memory_search.find ~reads_keeper ~base_path ~query ~limit:search_limit with
-     | Ok hits ->
+     | Ok { hits; total_matches; all_terms_count } ->
        ok_data
          (`Assoc
             [ "status", `String "available"
             ; "query", `String query
-            ; "total_matches", `Int (List.length hits)
+            ; "total_matches", `Int total_matches
+            ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
+            ; "query_truncated", `Bool (Option.is_none all_terms_count)
+            ; "truncated", `Bool (total_matches > List.length hits)
             ; "matches", `List (List.map World_memory_types.search_hit_to_json hits)
             ])
      | Error e -> err_of e)

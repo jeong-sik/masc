@@ -45,7 +45,7 @@ let distinct_words query =
       (Set_util.StringSet.empty, [])
       (String_util.query_tokens query)
   in
-  List.rev words |> List.take max_words
+  List.rev words
 ;;
 
 (* Each statement gives the kind, the id, the title, the body, the facets and
@@ -66,15 +66,18 @@ let statement (words : Fts5_query.words) =
     , [ Sqlite3.Data.TEXT expression ] )
 ;;
 
-let hit_of_row words stmt =
+let hit_of_row ~terms words stmt =
   let text = Sqlite3.column_text stmt in
   let* entry_type =
     text 0 |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string
   in
   let title = text 2 and body = text 3 in
   let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
-  Fts5_query.score words ~full_text (title ^ " " ^ body ^ " " ^ text 4)
-  |> Option.map (fun score -> { entry_type; target_id = text 1; title; body; score })
+  let searchable = title ^ " " ^ body ^ " " ^ text 4 in
+  Fts5_query.score words ~full_text searchable
+  |> Option.map (fun score ->
+    let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
+    covers, { entry_type; target_id = text 1; title; body; score })
 ;;
 
 let compare_hits (a : search_hit) (b : search_hit) =
@@ -102,9 +105,19 @@ let readable_ids ~reads_keeper db =
     | Fts_indexed (_ : index_entry_kind) -> Set_util.StringSet.mem hit.target_id entries
 ;;
 
+type page =
+  { hits : search_hit list
+  ; total_matches : int
+  ; all_terms_count : int option
+  }
+
 let find ~reads_keeper ~base_path ~query ~limit =
-  match Fts5_query.words (distinct_words (sanitized query)) with
-  | None -> Ok []
+  let all = distinct_words (sanitized query) in
+  let shortened = String.length query > max_query_bytes || List.length all > max_words in
+  let terms = List.take max_words all in
+  let count n = if shortened then None else Some n in
+  match Fts5_query.words terms with
+  | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
   | Some words ->
     let sql, values = statement words in
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -112,12 +125,16 @@ let find ~reads_keeper ~base_path ~query ~limit =
         World_memory_db.read ~base_path (fun db ->
           let* reads = readable_ids ~reads_keeper db in
           Sql.fold db ~operation:"search" sql values ~init:[] (fun hits stmt ->
-            let+ hit = hit_of_row words stmt in
+            let+ hit = hit_of_row ~terms words stmt in
             match hit with
-            | Some hit when reads hit -> hit :: hits
+            | Some ((_, row) as hit) when reads row -> hit :: hits
             | Some _ | None -> hits))
       in
-      Option.value hits ~default:[]
-      |> List.sort compare_hits
-      |> List.take (Int.max 0 (Int.min max_limit limit)))
+      let hits = Option.value hits ~default:[] in
+      let complete, partial = List.partition fst hits in
+      let ranked rows = List.map snd rows |> List.sort compare_hits in
+      { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
+      ; total_matches = List.length hits
+      ; all_terms_count = count (List.length complete)
+      })
 ;;

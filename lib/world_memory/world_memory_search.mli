@@ -19,13 +19,23 @@ val remove
   -> target_id:string
   -> (unit, World_memory_db.error) result
 
+type page =
+  { hits : search_hit list
+  ; total_matches : int
+  ; all_terms_count : int option
+  }
+(** Counts precede the page limit and follow reader visibility. [None] means
+    the search bound shortened the query, so full coverage is unknown. *)
+
 val find
   :  reads_keeper:(string -> bool)
   -> base_path:string
   -> query:string
   -> limit:int
-  -> (search_hit list, World_memory_db.error) result
-(** The best [limit] hits among what this reader gets: the shared facts
+  -> (page, World_memory_db.error) result
+(** Hits containing every literal term in their title, body or facets come
+    before partial hits. Each group keeps the FTS order. The best [limit]
+    hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries
     ({!World_memory_types.index_entry_readable}). A row the reader does not get
     takes no place in [limit]. A private fact is never a hit. *)

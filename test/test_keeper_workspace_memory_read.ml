@@ -102,6 +102,34 @@ let test_open_both_sides () =
     Json.(read base_path (detail hidden) |> member "found" |> to_bool)
 ;;
 
+let test_complete_terms_precede_partial_evidence () =
+  with_workspace @@ fun base_path ->
+  let search query = read base_path (`Assoc [ "query", `String query ]) in
+  let complete = publish base_path keeper_name 1. "배포일은 목요일로 정했다. 프리징은 수요일이다." in
+  let private_match =
+    publish base_path ~scope:"keeper:reader" keeper_name 2. "배포 프리징"
+  in
+  let incidental = [ "게임 배포"; "배포 요약"; "공연 배포"; "배포 회의"; "배포 대기" ] in
+  List.iteri (fun i text -> ignore (publish base_path "writer" (float_of_int (i + 3)) text))
+    incidental;
+  let result = search "배포 프리징" in
+  let matches = items "matches" result in
+  check string "both terms reach the first result" complete (field "target_id" (List.hd matches));
+  check int "only one visible hit covers both terms" 1
+    Json.(result |> member "all_terms_count" |> to_int);
+  check bool "the remaining page does not count private evidence" true
+    (Json.(result |> member "total_matches" |> to_int) = List.length incidental + 1
+     && Json.(result |> member "truncated" |> to_bool)
+     && List.for_all (fun hit -> field "target_id" hit <> private_match) matches);
+  let partial = search "배포 missing" in
+  check int "partial evidence is still available" 0 Json.(partial |> member "all_terms_count" |> to_int);
+  check bool "partial hits remain readable" true (items "matches" partial <> []);
+  let shortened = search ("배포 " ^ String.make 2048 'a') in
+  check bool "the result cannot establish coverage of a shortened query" true
+    (Json.(shortened |> member "query_truncated" |> to_bool)
+     && Json.member "all_terms_count" shortened = `Null)
+;;
+
 let test_retired_peers () =
   with_workspace @@ fun base_path ->
   let first = publish base_path keeper_name 1. "Open on Monday" in
@@ -179,7 +207,8 @@ let test_curator_and_corrupt_world () =
 let () =
   run "Keeper shared memory reads"
     [ "conflicts",
-      [ test_case "open both facts from the index" `Quick test_open_both_sides
+      [ test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "open both facts from the index" `Quick test_open_both_sides
       ; test_case "retired endpoints leave active reads" `Quick test_retired_peers
       ; test_case "Curator groups and unreadable World edges" `Quick test_curator_and_corrupt_world
       ] ]

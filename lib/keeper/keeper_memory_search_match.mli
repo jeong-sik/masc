@@ -4,6 +4,7 @@ type coverage = Complete | Index_unavailable
 
 type 'a t =
   { whole : 'a list
+  ; all_terms : 'a list
   ; fragments : 'a list
   ; coverage : coverage
   }
@@ -15,10 +16,11 @@ val select :
   ?file_path_of:('a -> string option) ->
   rank:(unit -> ((int * float) list, Keeper_memory_search_index.error) result) ->
   claim_of:('a -> string) -> query:string -> 'a list -> 'a t
-(** Whole-query hits keep store order. Ranked fragments follow, admitting
-    exact file locators as well as lexical hits. On index failure a literal
-    scan keeps matches on any term, in store order. This scan cannot certify
-    the index's Unicode matches or ranking and returns [Index_unavailable]. *)
+(** Whole-query hits keep store order. Within the remaining lexical hits,
+    those containing every literal term precede partial hits. An exact file
+    path or basename can supply a term. The order in each group is the index
+    order, or store order after an index failure. A fallback scan cannot
+    certify Unicode matches or ranking and returns [Index_unavailable]. *)
 
 val search :
   ?file_path_of:('a -> string option) ->

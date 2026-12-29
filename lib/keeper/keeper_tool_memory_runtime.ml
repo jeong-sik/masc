@@ -75,11 +75,12 @@ type fact_identity =
    empty query admits every fact unfiltered. A fragment-tier fact holds query
    terms: the index ranked it, its file path matched, or a literal scan found
    a term when the index could not answer. *)
-type lexical_match = Unfiltered | Whole_query | Query_terms
+type lexical_match = Unfiltered | Whole_query | All_terms | Query_terms
 
 let lexical_match_to_string = function
   | Unfiltered -> "unfiltered"
   | Whole_query -> "whole_query"
+  | All_terms -> "all_terms"
   | Query_terms -> "query_terms"
 ;;
 
@@ -174,8 +175,7 @@ let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_mat
 ;;
 
 (* The keeper's current facts that answer the query ({!Query_match.select}): ordinary
-   then source-bound facts holding the whole query, then ordinary then
-   source-bound facts holding its fragments. *)
+   then source-bound within each tier: whole query, all terms, partial hits. *)
 let search_durable_facts
       ~(config : Workspace.config)
       ~(keepers_dir : string)
@@ -208,7 +208,7 @@ let search_durable_facts
   with
   | Error _ as error -> error
   | Ok (source_projection, source_selection) ->
-  let source_whole = source_selection.whole and source_fragments = source_selection.fragments in
+  let selected_sources = Query_match.items source_selection in
   (* A retained claim is not a verified search result. Recall exposes only
      deferred source identities until this read boundary can validate bytes. *)
   let unverified_paths = StringSet.of_list source_projection.unverified_paths in
@@ -239,7 +239,7 @@ let search_durable_facts
         match StringMap.find_opt fact.source.path current_by_path with
         | Some current when current.source = fact.source && StringSet.mem fact.source.path unverified_paths ->
           Some fact.source
-        | Some _ | None -> None) (source_whole @ source_fragments) in
+        | Some _ | None -> None) selected_sources in
   (* A selected row that is neither current nor waiting on verification was
      changed or removed when its source was read again. *)
   let changed_sources =
@@ -247,10 +247,11 @@ let search_durable_facts
       (List.filter
          (fun (fact : Keeper_memory_source_current.fact) ->
             not (still_current fact) && not (StringSet.mem fact.source.path unverified_paths))
-         (source_whole @ source_fragments))
+         selected_sources)
   in
-  let source_whole = List.filter still_current source_whole in
-  let source_fragments = List.filter still_current source_fragments in
+  let source_whole = List.filter still_current source_selection.whole in
+  let source_all = List.filter still_current source_selection.all_terms in
+  let source_fragments = List.filter still_current source_selection.fragments in
   let source_match lexical_match (fact : Keeper_memory_source_current.fact) : fact_match =
     { identity = File_source fact.source
     ; claim = fact.claim
@@ -272,6 +273,8 @@ let search_durable_facts
       (StringSet.empty, [], 0)
       (List.map (ordinary_match whole_match) ordinary.whole
        @ List.map (source_match whole_match) source_whole
+       @ List.map (ordinary_match All_terms) ordinary.all_terms
+       @ List.map (source_match All_terms) source_all
        @ List.map (ordinary_match Query_terms) ordinary.fragments
        @ List.map (source_match Query_terms) source_fragments)
   in
@@ -905,11 +908,11 @@ let keeper_memory_search_with_outcome
              List.fold_left
                (fun ids (m : fact_match) ->
                   match m.identity with
-                  | Ordinary_memory_id { memory_id; _ }
-                    when String_util.contains_query_term_ci (fact_match_lookup_text m) query
-                         || String_util.contains_all_query_terms_ci (fact_match_lookup_text m) query ->
-                    StringSet.add memory_id ids
-                  | Ordinary_memory_id _ | File_source _ -> ids)
+                  | Ordinary_memory_id { memory_id; _ } ->
+                    (match m.lexical_match with
+                     | Whole_query | All_terms -> StringSet.add memory_id ids
+                     | Unfiltered | Query_terms -> ids)
+                  | File_source _ -> ids)
                StringSet.empty
                fact_matches
            in

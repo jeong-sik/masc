@@ -47,6 +47,7 @@ let test_slot_input_budget () =
   let slot_id = "openrouter.probe" in
   let target = admitted_target ~max_context:3 () in
   let context = Result.get_ok (Budget.resolve_context_limit (Exact.projection_target target).config) in
+  check int "the deployment narrows the model's window" 3 context;
   let observation : Runtime_exact_output_registry.runtime_observation =
     { candidate = Runtime_candidate_backpressure.create_candidate ~binding:(Http_binding_unavailable slot_id)
     ; quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:slot_id None

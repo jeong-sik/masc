@@ -8,10 +8,10 @@ import { worldMemoryReplyHref } from '../src/routes/world-memory-link.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
-import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
+import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 
-export async function checkWorld({ page, origin, size, capture }) {
+export async function checkWorld({ page, origin, size, capture, notify }) {
   const instant = Date.now()
   const ago = mins => new Date(instant - mins * 60_000).toISOString()
   const log = fakeWorldLog([
@@ -20,6 +20,7 @@ export async function checkWorld({ page, origin, size, capture }) {
     claimChange({ at: ago(10), claimId: 'pier', seq: 47, revision: 2, actor: 'tide',
       previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인' }),
   ], ago(0))
+  const claims = [{ claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 }]
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
     priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
@@ -33,7 +34,7 @@ export async function checkWorld({ page, origin, size, capture }) {
     switch (request?.op) {
       case 'MemoryTabWorldMemoryQuery':
         return route.fulfill({ json: worldMemoryGraphqlBody({
-          claims: [{ claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 }],
+          claims,
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
       case 'WorldMemoryDiffReadsQuery': {
@@ -123,8 +124,9 @@ export async function checkWorld({ page, origin, size, capture }) {
   await hit('지금 해설')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
-  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'),
-    worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 }))
+  const selectedLink = () => world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
+  const earlier = worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 })
+  assert.equal(await selectedLink(), earlier)
   await capture(page, size + '-world-history')
   await hit('이후 변화 비교')
   await hit('변화 해설')
@@ -134,8 +136,41 @@ export async function checkWorld({ page, origin, size, capture }) {
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()
   await capture(page, size + '-world-compare')
+  // A real notice on the open observer stream must update both reads, yet
+  // leave this comparison alone. Nobody clicks refresh or opens a new page.
+  const oldRule = '야간 입항을 잠시 멈춘다.'
+  const newRule = '등불이 켜진 뒤에는 입항할 수 있다.'
+  claims.push({ claimId: 'night', claim: newRule, revision: 1 })
+  const lights = Array.from({ length: 7 }, (_, i) => {
+    const claimId = 'lamp-' + i
+    const claim = '동쪽 등불 ' + (i + 1) + '호 점검 완료'
+    claims.push({ claimId, claim, revision: 1 })
+    return claimChange({ seq: 50 + i, claimId, claim, at: ago(6 - i), kind: 'ADDED', actor: 'dawn', summary: '점검' })
+  })
+  log.changes = [...log.changes,
+    claimChange({ seq: 48, at: ago(8), claimId: 'pause', claim: oldRule, revision: 2,
+      kind: 'RETRACTED', actor: 'rain', summary: '입항 규정 교체' }),
+    addedEdge({ seq: 49, at: ago(7), fromFactId: 'night',
+      replacement: { predecessorFactId: 'pause', predecessorClaim: oldRule, successorClaim: newRule } }),
+    ...lights,
+  ]
+  log.observedRev = 56
+  notify({ dataset: 'world_memory' })
+  await world.getByRole('button', { name: /· 월드 메모리 · 11건/ }).waitFor()
+  assert.equal(await selectedLink(), earlier)
+  assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await hit('최신 기록 따라가기')
-  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'), later)
+  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
+  const search = world.getByRole('searchbox', { name: '변경 목록 검색' })
+  await search.fill('r48')
+  await world.getByRole('button', { name: /r48 · 철회/ }).click()
+  await hit('후속 기억 · ' + newRule)
+  const record = world.getByRole('article')
+  await record.getByRole('heading', { name: newRule }).waitFor()
+  assert.equal(await record.getByText(oldRule, { exact: true }).count(), 1)
+  await record.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-search')
+  assert.deepEqual(log.faults, [])
   assert.equal(questions.length, 3)
-  console.info(size, 'World followed a Keeper, cited a Goal, compared two changes and resumed the latest record')
+  console.info(size, 'World followed a Keeper, cited a Goal, kept both revisions on SSE and found a replacement')
 }

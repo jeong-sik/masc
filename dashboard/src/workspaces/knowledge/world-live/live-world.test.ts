@@ -17,7 +17,7 @@ import { graphqlOperation } from '../../../test-support/graphql-request'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../../../test-support/keepers-graphql'
 import { renderInShell } from '../../../test-support/relay-shell'
 import { RoutedScreen } from '../../../test-support/routed-screen'
-import { claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
+import { addedEdge, claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
 import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
 import { MemoryTab } from '../memory-tab'
 import { evidence } from './narration'
@@ -242,6 +242,49 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
     .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
   expect(host.requests).toHaveLength(2)
+  expect(log.faults).toEqual([])
+})
+
+it('finds a change beyond the first page and crosses claim ids only for a recorded replacement', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  const edge = (seq: number, id: string, successor: string) => addedEdge({
+    seq, at: `2026-12-02T09:0${seq}:00Z`, fromFactId: `new-${id}`,
+    replacement: { predecessorFactId: id, predecessorClaim: '부두 폐쇄', successorClaim: successor },
+  })
+  log.changes = [
+    ...log.changes,
+    claimChange({ seq: 3, revision: 2, claimId: 'pier', at: '2026-12-02T09:03:00Z',
+      kind: 'RETRACTED', claim: '부두 폐쇄', actor: '정비반' }),
+    edge(4, 'pier', '동쪽 문 개방'), edge(5, 'other', '다른 항구'),
+    ...Array.from({ length: 8 }, (_, i) => claimChange({
+      seq: 6 + i, claimId: `extra-${i}`, at: `2026-12-02T09:1${i}:00Z`, claim: `일지 ${i}`,
+    })),
+  ]
+  log.observedRev = host.revision = 13
+  click('다시 읽기')
+  const search = await view.findByRole('searchbox', { name: '변경 목록 검색' })
+  const find = (value: string) => fireEvent.change(search, { target: { value } })
+  expect(view.queryByRole('button', { name: /정비반/ })).toBeNull()
+  find('R1')
+  const first = within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')
+  expect(first).toHaveLength(1)
+  expect(first[0]?.textContent).toContain('부두 공사')
+  find('정비반'.normalize('NFD'))
+  click(/부두 폐쇄.*r3/)
+  expect(view.queryByRole('button', { name: /후속 기억 · 다른 항구/ })).toBeNull()
+  find('외부로 나가지 않을 검색어')
+  expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
+  expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 3 }))
+  click('후속 기억 · 동쪽 문 개방')
+  expect(host.requests).toHaveLength(0)
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toEqual([{
+    kind: 'memory', text: expect.stringMatching(/동쪽 문 개방.*부두 폐쇄/),
+  }])
+  expect(JSON.stringify(host.requests)).not.toMatch(/검색어|다른 항구/)
   expect(log.faults).toEqual([])
 })
 

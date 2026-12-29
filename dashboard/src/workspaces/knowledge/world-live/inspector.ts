@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState, type ChangeEvent } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
+import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { choose, namesFor, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
@@ -34,7 +35,19 @@ function Digest({ scene, select }: View) {
   </section>`
 }
 
-function Selected({ scene, row, select }: Pick<View, 'scene' | 'select'> & { row: RecordView }) {
+type Reading = Pick<View, 'scene' | 'select'> & { row: RecordView }
+
+function Replacements({ scene, row, select }: Reading) {
+  const claim = row.memory
+  if (!claim?.retracted) return null
+  // Only a replacement explicitly identified by this reader's log can carry
+  // the visitor across claim ids. Never join on text, author, or proximity.
+  const links = scene.memory.records.filter(item => item.replaces === claim.factId)
+  return links.map(link => html`<button type="button" className="btn-ghost btn-sm" key=${link.key}
+    onClick=${() => select(choose(link))}>후속 기억 · ${link.title}</button>`)
+}
+
+function Selected({ scene, row, select }: Reading) {
   const [, ...links] = trail(scene, row)
   const group = participants(scene, row)
   return html`<article className="wl-selected">
@@ -45,6 +58,7 @@ function Selected({ scene, row, select }: Pick<View, 'scene' | 'select'> & { row
     ${row.detail && html`<p>${row.detail}</p>`}
     <div className="wl-actions">
       <a href=${row.href}>${PLACES[row.place]}에서 열기 →</a>
+      <${Replacements} scene=${scene} row=${row} select=${select} />
       ${links.map(link => html`<button type="button" key=${link.key} className="btn-ghost btn-sm"
         onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
     </div>
@@ -56,9 +70,46 @@ function Selected({ scene, row, select }: Pick<View, 'scene' | 'select'> & { row
   </article>`
 }
 
+// Filtering only changes this list. It never changes the records an open
+// question is about, and the search text never travels to the guide.
+function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
+  rows: readonly RecordView[]; focus: RecordView | null; history: boolean
+}) {
+  const [count, setCount] = useState(PAGE)
+  const [filter, setFilter] = useState('')
+  const term = filter.trim().normalize()
+  const found = useMemo(() => {
+    if (!term) return rows
+    if (/^r\d+$/i.test(term)) return rows.filter(row => row.key === 'memory:' + term.slice(1))
+    return rows.filter(row => matchesSearchQuery(term,
+      [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
+  }, [rows, term])
+  if (rows.length === 0) return null
+  return html`<div>
+    ${history && (rows.length > PAGE || filter) && html`<div className="wl-flex">
+      <input type="search" aria-label="변경 목록 검색" data-shortcut-search="true"
+        placeholder="내용, Keeper, 기록 번호로 찾기" value=${filter}
+        onChange=${(event: ChangeEvent<HTMLInputElement>) => {
+          setFilter(event.currentTarget.value)
+          setCount(PAGE)
+        }} />
+      <small role="status">${term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>
+    </div>`}
+    ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
+      ${found.slice(0, count).map(row => html`<li key=${row.key}>
+        <button type="button" aria-pressed=${focus === row} onClick=${() => select(choose(row))}>
+          <span>${row.title}</span>
+          <small>${row.line} ${timestamp(row)}</small>
+        </button>
+      </li>`)}
+    </ol>`}
+    ${count < found.length && html`<button type="button" className="btn-ghost btn-sm"
+      onClick=${() => setCount(count + PAGE)}>기록 더 보기</button>`}
+  </div>`
+}
+
 export function Inspector(props: View) {
   const { scene, picture, pick, select } = props
-  const [count, setCount] = useState(PAGE)
   if (!pick) return html`<${Digest} ...${props} />`
   const { place } = pick
   const district = scene[place]
@@ -100,17 +151,11 @@ export function Inspector(props: View) {
     ${pick.compareTo && focus && (later ? html`<div className="wl-selected">
       <small>같은 기억의 후속 변경 · ${later.line} ${timestamp(later)}</small>
       <h3>${later.title}</h3>
-      <a href=${later.href}>후속 변경 원문 →</a>
+      <div className="wl-actions">
+        <a href=${later.href}>후속 변경 원문 →</a>
+        <${Replacements} scene=${scene} row=${later} select=${select} />
+      </div>
     </div>` : html`<p role="status">비교하던 후속 변경을 이 기간에 확인할 수 없습니다.</p>`)}
-    ${(rows.length > 1 || (!focus && rows.length > 0)) && html`<ol className="wl-queue">
-      ${rows.slice(0, count).map(row => html`<li key=${row.key}>
-        <button type="button" aria-pressed=${focus === row} onClick=${() => select(choose(row))}>
-          <span>${row.title}</span>
-          <small>${row.line} ${timestamp(row)}</small>
-        </button>
-      </li>`)}
-    </ol>`}
-    ${count < rows.length && html`<button type="button" className="btn-ghost btn-sm"
-      onClick=${() => setCount(count + PAGE)}>기록 더 보기</button>`}
+    <${RecordQueue} rows=${rows} focus=${focus} select=${select} history=${history} />
   </section>`
 }

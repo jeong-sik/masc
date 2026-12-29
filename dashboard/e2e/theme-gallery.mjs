@@ -193,7 +193,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
-    if (journey === 'world') return await checkWorld({ page, origin, size, capture })
+    if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })

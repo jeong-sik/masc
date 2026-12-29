@@ -51,24 +51,21 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 
 ### D2. 도는 곳은 출처 없는 틀 하나다
 
-`workshop_frame` 을 두 화면이 함께 쓰는 틀로 옮긴다. 틀은 두 겹이다.
+`workshop_frame` 을 두 화면이 함께 쓰는 틀로 옮긴다. 틀은 한 겹이다. 서버가 주는 고정된 문서가 통로로 산출물을 한 번 받고, `document.write` 로 그 산출물이 된다. 문서가 바뀌어도 응답의 정책은 남는다.
 
-| 겹 | 하는 일 |
-|---|---|
-| 바깥 | 서버가 주는 고정된 문서. CSP 는 `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; webrtc 'block'` 이다. 대시보드가 여는 틀에는 `frame-ancestors 'self'` 가 더 붙는다. 응답에 `Connection-Allowlist: ()` 를 함께 보낸다 |
-| 안쪽 | 산출물. `sandbox="allow-scripts"` 인 `srcdoc`. 바깥의 정책을 물려받는다 |
-
+- **정책:** CSP 는 `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; webrtc 'block'` 이다. 대시보드가 여는 틀에는 `frame-ancestors 'self'` 가 더 붙는다. 응답에 `Connection-Allowlist: ()` 를 함께 보낸다.
+- **`srcdoc` 틀을 안에 두지 않는다.** Chromium 156 은 `Connection-Allowlist` 를 물려받기만 한 문서가 WebRTC 연결을 만들면 그 프로세스를 끝낸다. 대시보드가 같은 프로세스에 있으면 함께 죽는다. 응답을 직접 받은 문서는 연결만 막히고 계속 돈다(2026-12-29, 화면 없는 Chromium 156.0.8078.159).
 - `allow-same-origin` 을 주지 않는다. 페이지는 이름 없는 출처에서 돈다. 쿠키와 저장소를 읽지 못하고, 대시보드의 문서와 API 에 닿지 못한다.
-- 안쪽 페이지가 다른 주소로 옮겨 가며 정보를 내보내는 길은 바깥의 `frame-src 'none'` 이 막는다.
+- 페이지가 다른 주소로 옮겨 가며 정보를 내보내는 길은 대시보드 페이지의 `frame-src` 가 막는다. 이 틀의 주소 하나만 허용한다.
 - 새 창, 내려받기, 알림창, 맨 위 창 옮기기는 허용하지 않는다. 바깥 링크도 틀 안에서는 열리지 않는다.
 - 그림, 글꼴, 소리는 파일 안에 든 것(`data:`)만 쓴다. 지금 틀의 정책에는 `media-src` 가 없어 소리가 막힌다. 위 정책은 `media-src data:` 를 더했다.
 
-**공유 링크.** 공유 화면은 맨 위 창이라 페이지를 넘겨 줄 부모가 없다. 그래서 공유 화면 자체가 바깥 겹이 된다.
+**공유 링크.** 공유 화면은 맨 위 창이라 페이지를 넘겨 줄 부모가 없다. 그래서 공유 화면은 고정된 문서 안에 틀을 하나 둔다.
 
 - 서버가 같은 정책과 헤더로 고정된 문서를 답한다. 산출물의 본문은 `<iframe sandbox="" srcdoc="…">` 의 속성 값으로 이스케이프해 담는다. 부모와 통로는 쓰지 않는다. 읽는 사람의 브라우저가 스크립트를 꺼 두어도 멈춘 모습은 보인다.
 - 본문에 `</script>` 나 따옴표가 있어도 속성 밖으로 나오지 않아야 한다. 이 경계를 시험으로 확인한다.
 - 「움직이기」 단추와 안내는 이 고정된 문서가 그린다. 정책의 `sandbox` 때문에 이 문서도 이름 없는 출처에서 돈다. 대시보드와 출처가 같지 않다.
-- 누르면 처음의 안쪽 틀을 버리고, 같은 본문으로 `sandbox="allow-scripts"` 인 틀을 새로 만든다.
+- 누르면 처음의 틀을 버리고, 같은 본문으로 `sandbox="allow-scripts"` 인 틀을 새로 만든다. 이 틀은 정책을 물려받으므로 WebRTC 를 부르면 공유 화면 탭이 끝날 수 있다. 3단계에서 재고 모양을 정한다.
 - `html` 산출물의 공유 화면은 바뀌지 않는다. 주소와 권한도 그대로다.
 
 대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/workspaces/runtime/addon-workshop-preview.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
@@ -142,7 +139,7 @@ PDF 와 문서로 내보낼 때는 스크립트를 돌리지 않는다. 터미�
 | 쿠키, 저장소, 대시보드 문서 읽기 | 막힌다 | 출처 없는 틀 |
 | 대시보드 API 부르기 | 막힌다 | `connect-src 'none'` |
 | `fetch`, `WebSocket`, 외부 그림·글꼴·스크립트 | 막힌다 | `default-src 'none'` |
-| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, `frame-src 'none'` |
+| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, 대시보드 페이지의 `frame-src` |
 | 새 창 열기, 맨 위 창 옮기기 | 막힌다 | `sandbox` |
 | WebRTC 로 밖에 연결하기 | Chromium 에서는 막힌다. **Firefox 와 Safari 에서는 남는다** | `Connection-Allowlist` |
 | 함께 보는 구성원에게 말 보내기(D5) | **모든 브라우저에서 된다.** D5 를 켠 산출물만 | 따로 켜기, 「움직이기」, 읽을 권한 |
@@ -156,7 +153,7 @@ Chromium 에는 다른 응답 헤더 `Connection-Allowlist` 가 있다. Chrome �
 
 - 기본으로 켜져 있다([features.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/services/network/public/cpp/features.cc#325)).
 - 정책이 있으면 `RTCPeerConnection` 은 연결 후보를 쓰지 못한다. 따로 허용하지 않는 한 막는 쪽이 기본이다([rtc_peer_connection.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc#335), [connection_allowlist.h](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/services/network/public/cpp/connection_allowlist.h)).
-- `about:srcdoc` 문서는 부모의 정책 묶음을 그대로 이어받는다. 이 정책도 그 묶음에 들어 있다([navigation_policy_container_builder.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/content/browser/renderer_host/navigation_policy_container_builder.cc#269)). 그래서 안쪽 겹에도 걸린다.
+- `about:srcdoc` 문서는 부모의 정책 묶음을 그대로 이어받는다. 이 정책도 그 묶음에 들어 있다([navigation_policy_container_builder.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/content/browser/renderer_host/navigation_policy_container_builder.cc#269)). 그래서 페이지가 만든 틀에도 걸린다. 다만 D2 에 적은 대로, 물려받은 문서가 연결을 만들면 그 프로세스가 끝난다.
 
 Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Firefox 는 취지에 찬성하지만 헤더의 모양은 논의하고 있다([standards-positions 1322](https://github.com/mozilla/standards-positions/issues/1322)). 표준이 정해지면서 문법이 바뀔 수 있다. 두 브라우저까지 묶어 「외부 접속을 모두 막는다」고 약속할 수 없다. CSP 의 `webrtc` 지시어도 함께 넣는다. 브라우저가 구현하면 그때부터 막힌다.
 

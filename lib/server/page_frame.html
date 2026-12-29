@@ -1,17 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>페이지 미리보기</title>
-<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0}</style>
 <body><script>
 if (window.parent !== window && /^#[0-9a-f-]{36}$/.test(location.hash)) {
   const {port1, port2} = new MessageChannel();
   port1.onmessage = event => {
     port1.close();
     if (typeof event.data !== 'string' || !event.data) return;
-    const frame = document.createElement('iframe');
-    frame.title = '페이지 내용';
-    frame.sandbox = 'allow-scripts';
-    frame.referrerPolicy = 'no-referrer';
-    frame.srcdoc = event.data;
-    document.body.append(frame);
+    document.open();
+    document.write(event.data);
+    document.close();
   };
   parent.postMessage({kind:'masc-page-frame-v1', id:location.hash.slice(1)},
     new URL(location.href).origin, [port2]);

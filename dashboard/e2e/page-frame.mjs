@@ -91,6 +91,12 @@ else setTimeout(async () => {
 }, 500)
 </script>`
 
+/** The same call from a frame that the page makes for itself. */
+const nested = port => `<!doctype html><body><script>
+document.body.append(Object.assign(document.createElement('iframe'), {
+  srcdoc: ${JSON.stringify(call(port)).replaceAll('<', '\\u003c')} }))
+</script>`
+
 const loop = '<!doctype html><body><script>setTimeout(() => { for (;;) {} }, 500)</script>'
 
 /** The dashboard's side, as in src/components/common/page-frame.ts. */
@@ -115,6 +121,7 @@ const base = `http://127.0.0.1:${outside.address().port}`
 const pages = new Map([
   ['/framed/requests', host(requests('framed', base))],
   ['/framed/webrtc', host(call(sockets.framed.address().port))],
+  ['/framed/nested', host(nested(sockets.framed.address().port))],
   ['/framed/loop', host(loop)],
   ['/open/requests', requests('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
@@ -124,7 +131,12 @@ const inside = createServer((request, response) => {
   if (request.url === '/dashboard/page-frame') {
     response.writeHead(200, { ...type, 'content-security-policy': policy, 'connection-allowlist': '()' })
     response.end(frameDocument)
-  } else if (pages.has(request.url)) response.writeHead(200, type).end(pages.get(request.url))
+  } else if (pages.has(request.url)) {
+    // The dashboard page admits this one frame address (Server_account_console).
+    const framing = request.url.startsWith('/framed/')
+      ? { 'content-security-policy': `frame-src http://${request.headers.host}/dashboard/page-frame` } : {}
+    response.writeHead(200, { ...type, ...framing }).end(pages.get(request.url))
+  }
   else response.writeHead(404).end()
 })
 inside.listen(0, '127.0.0.1')
@@ -146,8 +158,8 @@ async function open(path) {
 // The full browser and not the headless shell: readers use the former.
 const browser = await engine.launch(values.browser === 'chromium' ? { channel: 'chromium' } : {})
 try {
-  const [asked, called, looped] = await Promise.all(
-    ['/framed/requests', '/framed/webrtc', '/framed/loop', '/open/requests', '/open/webrtc'].map(open))
+  const [asked, called, inner, looped] = await Promise.all(
+    ['/framed/requests', '/framed/webrtc', '/framed/nested', '/framed/loop', '/open/requests', '/open/webrtc'].map(open))
   const left = [...arrived.framed].sort()
   console.log(JSON.stringify({
     browser: `${values.browser} ${browser.version()}`,
@@ -155,6 +167,7 @@ try {
     'left through the frame': left,
     'what the page met': asked.heard,
     'WebRTC in the frame': called,
+    'WebRTC in a frame of the page': inner,
     'the dashboard beside an endless loop': looped.dashboard,
   }, null, 2))
 

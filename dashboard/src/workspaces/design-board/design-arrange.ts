@@ -160,7 +160,7 @@ export function MoveHandle({ arrangement, shot, at, scale }: { arrangement: Arra
     </span>`
 }
 
-/** The selection is explicit because the pin itself still identifies the innermost hit. */
+/** Whoever reads this sees the path of the element. The word itself has its mark. */
 function suggested({ target, parents }: Pick<Arrangement, 'target' | 'parents'>, change: Proposal): string {
   const requests: string[] = []
   if (change.x) requests.push(`${change.x > 0 ? '오른쪽' : '왼쪽'} ${Math.abs(change.x)}px`)

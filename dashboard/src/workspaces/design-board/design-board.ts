@@ -20,6 +20,7 @@ import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
 import { openCounter, type Counter } from './design-hand-in'
 import { openLine, type Line } from './design-line'
+import { openMail, type Mail } from './design-mail'
 import { openShelf, type Shelf } from './design-pictures'
 import { openPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
@@ -37,6 +38,7 @@ export interface Board {
   readonly store: DesignStore
   readonly shelf: Shelf
   readonly counter: Counter
+  readonly mail: Mail
   readonly pins: Pins
   /** Reads the studio again, and fetches the pictures that failed once more. */
   refresh(): void
@@ -85,11 +87,18 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   const marksScope = JSON.stringify(session.kind === 'signed_in'
     ? [session.workspaceId, session.accountId, installationId]
     : [epoch, installationId])
-  const pins = openPins(marksScope, line, store)
+  const available = () => board.use !== 'closed' && epoch === currentSessionEpoch()
+  const counter = openCounter(installationId, marksScope, store, available, {
+    async unsent(design, left) {
+      await board.pins.still(design.design)
+      return await mail.unsent(design, left)
+    },
+    settle: (design, left) => board.pins.settle(design, left),
+  })
+  const mail: Mail = openMail(store, counter, available)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, pins,
-    counter: openCounter(installationId, marksScope, store.refresh,
-      () => board.use !== 'closed' && epoch === currentSessionEpoch()),
+    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, counter, mail,
+    pins: openPins(marksScope, line, store, mail.tell),
     refresh() { store.refresh(); shelf.retry() },
   }
   opened = board

@@ -34,8 +34,8 @@ function requestOf(board: Board, design: string, draft: number): Signal<Revision
 const trimmed = (value: string | undefined) => value?.trim() ?? ''
 
 /** Element and text target recorded with a pin, formatted for both checkbox labels and Keeper prompts. */
-export function pinContext(pin: Pick<Pin, 'mark' | 'on'>): string {
-  const mark = trimmed(pin.mark)
+export function pinContext(pin: Pick<Pin, 'mark' | 'picked' | 'on'>): string {
+  const mark = trimmed(pin.mark ?? pin.picked)
   const on = trimmed(pin.on)
   if (mark !== '' && on !== '') return `${mark} 「${on}」`
   if (mark !== '') return mark
@@ -43,7 +43,7 @@ export function pinContext(pin: Pick<Pin, 'mark' | 'on'>): string {
   return ''
 }
 
-export function pinLabel(pin: Pick<Pin, 'frame' | 'mark' | 'on' | 'say'>): string {
+export function pinLabel(pin: Pick<Pin, 'frame' | 'mark' | 'picked' | 'on' | 'say'>): string {
   const context = pinContext(pin)
   return context === '' ? `${pin.frame} · ${pin.say}` : `${pin.frame} · ${context} · ${pin.say}`
 }

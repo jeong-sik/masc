@@ -8,8 +8,10 @@ import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../runtime/addon-asks-re
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../runtime/types'
 import { answersOf, NO_ANSWER, type AskAnswerDraft, type AskAnswers } from '../work/ask-answer'
 import type { AskQuestionItem } from '../work/types'
-import type { Round } from './design-answers'
+import type { Pin, Round } from './design-answers'
 import { forgetMarks, marksOn, saysSomething, type Marks, type Which } from './design-marks'
+import { troubleIn, type Design, type DesignStore } from './design-store'
+import { placeOf } from './design-pins'
 
 export type HandIn =
   | { readonly kind: 'idle' }
@@ -34,12 +36,24 @@ const SKIPPED: AskAnswerDraft = { ...NO_ANSWER, isSkipped: true }
 
 const choiceOf = (round: Round, which: Which) => (which.kind === 'this' ? `${round.design}/${which.draft}` : which.kind)
 
+/** What was left on the pictures of this round since it was asked. The Keeper hears of it with the answer. */
+function leftOn(design: Design, { order, at }: Round): readonly Pin[] {
+  return design.pins.filter(pin => order.includes(pin.draft) && pin.at >= at)
+}
+
 /**
  * The answer to every question that the host asks about this round. A question without a mark is answered as skipped:
  * the host takes nothing less than all of them. A question that this board does not show is not answered for the person.
  */
-export function answersFor(round: Round, questions: readonly AskQuestionItem[], marks: Marks): Result<AskAnswers, string> {
-  const words = marks.words.trim()
+export function answersFor(
+  round: Round, questions: readonly AskQuestionItem[], marks: Marks, left: readonly Pin[],
+): Result<AskAnswers, string> {
+  const words = [
+    marks.words.trim(),
+    left.length > 0
+      ? ['그림에 남긴 말입니다.', ...left.map(pin => `- ${placeOf(round.design, pin)}: ${pin.say.replaceAll('\n', '\n  ')}`)].join('\n')
+      : '',
+  ].filter(Boolean).join('\n\n')
   const given = new Map<string, AskAnswerDraft>()
   given.set(WHICH, marks.which === null
     ? { ...NO_ANSWER, text: words }
@@ -59,11 +73,23 @@ export function answersFor(round: Round, questions: readonly AskQuestionItem[], 
     : err('이 물음은 여기에서 답할 수 없습니다. 플러그인 화면에서 답해 주세요.')
 }
 
+/** The words that people left on the pictures, for an answer that brings them along. */
+export interface LeftWords {
+  /** Those of them that nothing else brings to a Keeper. */
+  unsent(design: Design, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
+  /** They went with an answer, and nothing else is to bring them. */
+  settle(design: string, pins: readonly Pin[]): void
+}
+
+interface Answering { readonly answers: AskAnswers; readonly left: readonly Pin[] }
+
 export interface Counter {
   /** How handing in the answer to this question goes. */
   of(round: Round): ReadonlySignal<HandIn>
   /** Whether the host still waits for the answer. The worker, which keeps the rounds, hears of one a moment later. */
   waits(round: Round): boolean
+  /** Whether what is left on its pictures now would still go along with the answer. */
+  takes(round: Round): boolean
   /** Who hears of the answer, for whoever is about to hand it in. */
   recipient(round: Round): string
   /** Reads what the host asks about the questions that wait, so that an answer can leave at once. */
@@ -73,10 +99,12 @@ export interface Counter {
 }
 
 /**
- * `reread` reads the rounds again: they say what became of an answer. `available` says whether this board still takes one:
- * not when its installation was taken away or another person signed in, however long an answer took to leave.
+ * `available` says whether this board still takes an answer: not when its installation was taken away or another person
+ * signed in, however long an answer took to leave.
  */
-export function openCounter(installationId: string, marksScope: string, reread: () => void, available: () => boolean): Counter {
+export function openCounter(
+  installationId: string, marksScope: string, store: DesignStore, available: () => boolean, words: LeftWords,
+): Counter {
   const states = new Map<string, Signal<HandIn>>()
   function stateOf(round: Round): Signal<HandIn> {
     const had = states.get(round.ask)
@@ -92,21 +120,39 @@ export function openCounter(installationId: string, marksScope: string, reread: 
       : undefined
   }
 
-  async function send(round: Round, marks: Marks): Promise<HandIn> {
+  /** The whole answer, with the words that it brings along. Nothing has left for the host yet. */
+  async function answering(round: Round, marks: Marks): Promise<Result<Answering, string>> {
+    await store.readDesign(round.design)
+    const known = store.design(round.design).peek()
+    const trouble = troubleIn(known)
+    if (known.kind !== 'known' || !known.whole || trouble !== undefined) {
+      return err(`그림에 남긴 말을 읽지 못해 맡기지 못했습니다. ${trouble ?? '다시 맡겨 주세요.'}`)
+    }
+    const nobody = err('이 보드에 더 이상 답할 수 없습니다.')
+    if (!available()) return nobody
+    const left = await words.unsent(known.value, leftOn(known.value, round))
+    if (!left.ok) return left
+
     let ask = askedIn(resourceCache.peek<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY), round)
     if (ask === undefined) {
       const asks = await readLaneAddonAsks('manual')
-      if (asks.kind !== 'value') return { kind: 'refused', say: '서버와 이어지지 않아 보내지 못했습니다.' }
+      if (asks.kind !== 'value') return err('서버와 이어지지 않아 보내지 못했습니다.')
       ask = askedIn(asks, round)
-      if (ask === undefined) return { kind: 'refused', say: '서버가 모르는 물음이거나 이미 닫힌 물음입니다.' }
+      if (ask === undefined) return err('서버가 모르는 물음이거나 이미 닫힌 물음입니다.')
     }
-    if (!available()) return { kind: 'refused', say: '이 보드에 더 이상 답할 수 없습니다.' }
-    const answers = answersFor(round, ask.questions, marks)
-    if (!answers.ok) return { kind: 'refused', say: answers.error }
+    if (!available()) return nobody
+    const answers = answersFor(round, ask.questions, marks, left.value)
+    return answers.ok ? ok({ answers: answers.value, left: left.value }) : answers
+  }
+
+  async function send(round: Round, marks: Marks, { answers, left }: Answering): Promise<HandIn> {
     const sent = await answerLaneAddonAsk(
-      { declaration_id: installationId, ask_id: round.ask }, answers.value, { timeoutMs: ANSWER_WITHIN_MS },
+      { declaration_id: installationId, ask_id: round.ask }, answers, { timeoutMs: ANSWER_WITHIN_MS },
     )
-    if (sent.ok) return { kind: 'recorded', marks, told: sent.value }
+    if (sent.ok) {
+      words.settle(round.design, left)
+      return { kind: 'recorded', marks, told: sent.value }
+    }
     switch (sent.error.kind) {
       case 'conflict_cas': return { kind: 'closed' }
       case 'validation':
@@ -128,6 +174,10 @@ export function openCounter(installationId: string, marksScope: string, reread: 
   return {
     of: stateOf,
     waits: round => waits(stateOf(round).value),
+    takes(round) {
+      const { kind } = stateOf(round).value
+      return kind === 'idle' || kind === 'refused'
+    },
     recipient(round) {
       const asks = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
       const ask = askedIn(asks, round)
@@ -144,12 +194,18 @@ export function openCounter(installationId: string, marksScope: string, reread: 
       const state = stateOf(round)
       if (!available()) return
       const marks = marksOn(marksScope, round)
-      if (state.peek().kind === 'sending' || !waits(state.peek()) || !saysSomething(marks)) return
+      const before = state.peek()
+      if (before.kind === 'sending' || !waits(before) || !saysSomething(marks)) return
+      // What is left from now on goes by itself.
       state.value = { kind: 'sending' }
-      const became = await send(round, marks)
+      const ready = await answering(round, marks)
+      const became: HandIn = ready.ok ? await send(round, marks, ready.value)
+        // That nothing leaves this time does not say that no earlier answer is there.
+        : before.kind === 'unsure' ? before : { kind: 'refused', say: ready.error }
       state.value = became
       if (became.kind === 'recorded') forgetMarks(marksScope, round)
-      reread()
+      // The rounds say what became of the answer.
+      store.refresh()
     },
   }
 }

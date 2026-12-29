@@ -181,6 +181,9 @@ let place ~facts ~x ~y =
   question Reading "place" [ "facts", string facts; "x", `Int x; "y", `Int y ]
     Shape.(closed (let+ mark = may "mark" text and+ say = need "say" any_text in mark, say))
 
+let named ~facts mark =
+  question Reading "named" [ "facts", string facts; "mark", string mark ] Shape.(closed (need "say" any_text))
+
 (* Only the measured boxes, never a draft's source, style rules or arbitrary attributes. *)
 let inspection : (string list * Yojson.Safe.t) Shape.t = Shape.(
     let length = checked (fun value -> if value >= 0. then Ok value else Error "must not be negative") number in

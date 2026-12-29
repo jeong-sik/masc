@@ -179,12 +179,13 @@ let front (kit : Kit.t) ~from =
 
 (* -- One design. -- *)
 
-let pin ({ id; place = { draft; frame; x; y }; picture; say; at; there; design = _ } : Pins.t) : Yojson.Safe.t =
+let pin ({ id; place = { draft; frame; x; y }; picture; picked; say; at; there; design = _ } : Pins.t) : Yojson.Safe.t =
+  let may key = Option.fold ~none:[] ~some:(fun text -> [ key, `String text ]) in
   let on = match there with
     | Some { mark = Some mark; words } -> [ "mark", `String mark; "on", `String words ]
     | Some { mark = None; words = _ } | None -> [] in
   `Assoc ([ "id", `Int id; "draft", `Int draft; "frame", `String frame; "x", `Int x; "y", `Int y; "say", `String say;
-            "at", `Float at ] @ Option.fold ~none:[] ~some:(fun sha -> [ "picture", `String sha ]) picture @ on)
+            "at", `Float at ] @ may "picture" picture @ may "picked" picked @ on)
 
 let design (kit : Kit.t) (design : Designs.t) ~from =
   let+ drafts, rounds, pins, releases, readers, links = Store.read kit.store (fun db ->

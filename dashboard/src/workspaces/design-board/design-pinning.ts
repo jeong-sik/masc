@@ -11,8 +11,10 @@ import { arrange, ArrangeOptions, ArrangeToggle, MoveHandle, type Arrangement } 
 import type { Board } from './design-board'
 import { shotOf, type Lot } from './design-frames'
 import { ElementProperties, SelectionBox, useInspection, type Inspection } from './design-inspect'
+import { hearerOf, useStanding } from './design-mail'
 import { PinInHand } from './design-pin-handle'
 import type { Left } from './design-pins'
+import { conversation } from './design-request'
 
 /** The words that lie ready, each with the glass of its pin's head. */
 const READY = [
@@ -30,18 +32,21 @@ type Place = Omit<Word, 'say'> & Pick<Shot, 'picture'>
 export type Pointed = { readonly kind: 'place'; readonly place: Place } | { readonly kind: 'word'; readonly word: Left }
 
 export interface Pinning {
+  readonly board: Board
+  readonly design: string
   readonly words: readonly Left[]
   readonly pointed: Pointed | null
   readonly details: ReadonlySignal<{ inspection: Inspection; arrangement: Arrangement | null }>
   point(at: Pointed | null): void
-  /** Leaves this word where the person points. */
+  /** Leaves this word where the person points, about the element that they chose there. */
   leave(say: string): void
   takeBack(word: Left): Promise<string | null>
   /** Sends once more what did not get there. */
   send(): void
 }
 
-export function usePinning({ pins, line }: Board, lot: Lot, frame: string): Pinning {
+export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
+  const { pins, line, mail } = board
   const { design } = lot
   const [at, point] = useState<Pointed | null>(null)
   useEffect(() => { void pins.send(design) }, [pins, design])
@@ -74,13 +79,20 @@ export function usePinning({ pins, line }: Board, lot: Lot, frame: string): Pinn
   }, [pointing])
 
   return {
-    words, pointed, point, details,
+    board, design, words, pointed, point, details,
     leave(say) {
-      if (at?.kind !== 'place' || reading.peek()?.kind === 'changed') return
-      pins.leave(design, { ...at.place, say })
+      const inspection = reading.peek()
+      if (at?.kind !== 'place' || inspection?.kind === 'changed') return
+      // The place itself points at the innermost one.
+      const picked = inspection?.kind === 'found' && inspection.item !== inspection.path.at(-1) ? inspection.item.mark : undefined
+      pins.leave(design, { ...at.place, picked, say })
       point(null)
     },
-    takeBack: word => pins.takeBack(design, word),
+    async takeBack(word) {
+      const trouble = await pins.takeBack(design, word)
+      if (trouble === null && word.way.kind === 'kept') void mail.takeBack(design, word.way.pin)
+      return trouble
+    },
     send: () => { void pins.send(design) },
   }
 }
@@ -160,8 +172,11 @@ function Close({ onClose }: { onClose: () => void }) {
     </button>`
 }
 
-function NewWord({ inspection, arrangement, onSay, onClose }: {
-  inspection: Inspection; arrangement: Arrangement | null; onSay: (say: string) => void; onClose: () => void
+function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
+  inspection: Inspection; arrangement: Arrangement | null
+  /** The Keeper that gets it at once. */
+  hearer: string | null
+  onSay: (say: string) => void; onClose: () => void
 }) {
   const [own, setOwn] = useState('')
   const change = arrangement && arrangement.open.value
@@ -186,7 +201,8 @@ function NewWord({ inspection, arrangement, onSay, onClose }: {
       </div>`}
       <div className="db-say">
         <textarea
-          className="db-words" rows="1" aria-label="직접 쓰기" placeholder=${change ? '추가 메모' : '직접 쓰기'} enterKeyHint="send" value=${own}
+          className="db-words" rows="1" aria-label="직접 쓰기" enterKeyHint="send" value=${own}
+          placeholder=${change ? '추가 메모' : hearer === null ? '직접 쓰기' : `${hearer}에게 할 말`}
           onInput=${(event: { currentTarget: HTMLTextAreaElement }) => setOwn(event.currentTarget.value)}
           onKeyDown=${(event: KeyboardEvent) => {
             if (event.key !== 'Enter' || !isUnmodifiedKeyDown(event)) return
@@ -200,9 +216,11 @@ function NewWord({ inspection, arrangement, onSay, onClose }: {
     </div>`
 }
 
-function LeftWord({ word: { say, way }, inspection, onTakeBack, onSend, onClose }: {
-  word: Left; inspection: Inspection; onTakeBack: () => Promise<string | null>; onSend: () => void; onClose: () => void
+function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
+  pinning: Pinning; word: Left; inspection: Inspection; onClose: () => void
 }) {
+  const { say, way } = word
+  const standing = useStanding(board, design, way.kind === 'kept' ? way.pin : null)
   const [leaving, setLeaving] = useState(false)
   const [stayed, setStayed] = useState<string | null>(null)
   const words = useRef<HTMLDivElement>(null)
@@ -214,14 +232,14 @@ function LeftWord({ word: { say, way }, inspection, onTakeBack, onSend, onClose 
   }, [])
   const takeBack = async () => {
     setLeaving(true)
-    setStayed(await onTakeBack())
+    setStayed(await onTakeBack(word))
     setLeaving(false)
   }
   const trouble = stayed !== null ? `빼지 못했습니다. ${stayed}`
-    : way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}` : null
+    : way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}` : standing.say
   return html`
     <div ref=${words} className="db-hand db-said" role="group" aria-label="남긴 말" tabIndex=${-1}>
-      <${ElementProperties} inspection=${inspection} />
+      <${ElementProperties} inspection=${inspection} word=${word} />
       <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
       ${inspection && inspection.kind !== 'found' && inspection.kind !== 'changed'
         && way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
@@ -229,6 +247,9 @@ function LeftWord({ word: { say, way }, inspection, onTakeBack, onSend, onClose 
       <p className="db-note" role="status">${trouble}</p>
       <div className="db-next">
         ${way.kind === 'lost' && html`<button type="button" className="db-key" onClick=${onSend}>다시 보내기</button>`}
+        ${standing.offer && html`
+          <button type="button" className="db-key" onClick=${standing.offer.send}>${standing.offer.keeper}에게 보내기</button>`}
+        ${standing.heardBy !== undefined && conversation(standing.heardBy)}
         <button type="button" className="db-key db-soft" disabled=${leaving || way.kind === 'sending'} onClick=${takeBack}>
           ${leaving ? '빼는 중' : '빼기'}
         </button>
@@ -239,16 +260,14 @@ function LeftWord({ word: { say, way }, inspection, onTakeBack, onSend, onClose 
 
 /** What the beam offers for the place pointed at. */
 export function DesignWord({ pinning }: { pinning: Pinning }) {
-  const { pointed, point, leave, takeBack, send } = pinning
+  const { board, design, pointed, point, leave } = pinning
   const { inspection, arrangement } = pinning.details.value
   const close = () => point(null)
   switch (pointed?.kind) {
     case undefined: return null
-    case 'place': return html`<${NewWord} inspection=${inspection} arrangement=${arrangement} onSay=${leave} onClose=${close} />`
-    case 'word': {
-      const { word } = pointed
-      return html`<${LeftWord} key=${word.key} word=${word} inspection=${inspection}
-        onTakeBack=${() => takeBack(word)} onSend=${send} onClose=${close} />`
-    }
+    case 'place': return html`<${NewWord} inspection=${inspection} arrangement=${arrangement}
+      hearer=${hearerOf(board, design, pointed.place.draft)} onSay=${leave} onClose=${close} />`
+    case 'word': return html`<${LeftWord} key=${pointed.word.key} pinning=${pinning} word=${pointed.word}
+      inspection=${inspection} onClose=${close} />`
   }
 }

@@ -104,6 +104,9 @@ val differ : before:string list -> after:string list -> marks:(string * string) 
 val place : facts:string -> x:int -> y:int -> (string option * string) question
 (** The mark of the element that lies there, and what to say of it. *)
 
+val named : facts:string -> string -> string question
+(** What to say of the element with this mark. Refused with [No_place] where the drawing has none. *)
+
 val inspection : (string list * Yojson.Safe.t) Argument_shape.t
 val inspect : facts:string -> x:int -> y:int -> (string list * Yojson.Safe.t) question
 (** The measured boxes from the outside to the element a pin would name. *)

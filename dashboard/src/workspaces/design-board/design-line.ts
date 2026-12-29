@@ -40,7 +40,7 @@ export interface Readings {
   /** Also the archive of a release, or `most` bytes of it. */
   readonly pictures: { readonly of: readonly { readonly sha: string; readonly from: number; readonly most?: number }[] }
   readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
-  readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
+  readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say' | 'picked'>
   readonly element_sources: { readonly design: string; readonly draft: number; readonly mark: string }
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }

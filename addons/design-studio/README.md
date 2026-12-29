@@ -169,8 +169,10 @@ heard the answer somewhere else takes the question back and says what it heard.
 The dashboard reads designs, questions, pictures and the files of releases
 through `lane_operator`, which masc lets only the operator call. There the
 operator also lets Keepers in to a design, and leaves words at a place of a
-picture. `design_read` tells them to the Keepers of the design, each with the
-element that lies there, until the operator takes them away.
+picture, about the element that they pick there. The board sends them to the
+Keeper that drew the draft as a message of the operator, or with the answer
+while a question about that draft waits for one. `design_read` tells them to the
+Keepers of the design, each with its element, until the operator takes them away.
 
 ## Sharing an interaction
 

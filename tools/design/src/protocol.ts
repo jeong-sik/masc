@@ -145,6 +145,8 @@ export interface Differ {
 
 /** What lies at a place of a drawing that somebody pointed at. */
 export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
+/** An element of a drawing that somebody picked, by its mark. */
+export interface Named { readonly ask: 'named'; readonly facts: Sha; readonly mark: string }
 /** The same point as a pin, without leaving one. */
 export interface Inspect { readonly ask: 'inspect'; readonly facts: Sha; readonly x: number; readonly y: number }
 
@@ -209,7 +211,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Inspect | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Named | Inspect | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -225,7 +227,7 @@ export interface Shown {
   readonly glance: Sha
   /** The drawing in words. */
   readonly outline: Sha
-  /** What `differ` compares and `place` looks into. */
+  /** What `differ` compares, and `place` and `named` look into. */
   readonly facts: Sha
 }
 
@@ -330,6 +332,8 @@ export interface Answers {
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
   /** Nothing is there on an empty ground. */
   readonly place: { readonly mark?: string; readonly say: string }
+  /** What to say of it, as `place` does. */
+  readonly named: { readonly say: string }
   /** From the outermost measured box to the element under the pointer, empty off the page content. */
   readonly inspect: { readonly path: readonly MeasuredElement[] }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }

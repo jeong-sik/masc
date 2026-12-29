@@ -125,8 +125,11 @@ THEN
 - design_show puts one to five drafts before a person, who decides one thing: the look, the build, the
   parts, the words, or whether it is ready. Choose which before the second draft, and change the first in
   that alone. Builds differ in what comes first; one page in three colours is one choice. The answer comes
-  as that person's message. Then read the design: they may have left words at places of the pictures, too.
-  After a no without a reason, ask them for one before you draw again.
+  as that person's message, with the words that they left at places of the pictures meanwhile. After a no
+  without a reason, ask them for one before you draw again.
+- Words that a person leaves on a draft while no question waits come as a message of their own. Each has the
+  address of what it is about, such as slow-bread/4#e12, as the tools take it.
+  design_read {"of":"slow-bread","what":"pins"} has all that still lie on the pictures.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
   components, pictures and fonts. They say when somebody chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you

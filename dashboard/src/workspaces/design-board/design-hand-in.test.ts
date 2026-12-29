@@ -13,8 +13,8 @@ it('sends nothing when the host asks something that the board does not show, or 
   const marks = { which: { kind: 'this' as const, draft: 4 }, because: [], words: '' }
   const which = question('which', ['slow-bread/4', 'slow-bread/2', 'alike', 'none'])
 
-  expect(answersFor(round, [which, question('words', [])], marks).ok).toBe(true)
-  expect(answersFor(round, [which, question('size', ['large', 'small'])], marks).ok).toBe(false)
-  expect(answersFor(round, [question('which', ['slow-bread/2', 'none'])], marks).ok).toBe(false)
-  expect(answersFor(round, [which], { ...marks, because: ['colour'] }).ok).toBe(false)
+  expect(answersFor(round, [which, question('words', [])], marks, []).ok).toBe(true)
+  expect(answersFor(round, [which, question('size', ['large', 'small'])], marks, []).ok).toBe(false)
+  expect(answersFor(round, [question('which', ['slow-bread/2', 'none'])], marks, []).ok).toBe(false)
+  expect(answersFor(round, [which], { ...marks, because: ['colour'] }, []).ok).toBe(false)
 })

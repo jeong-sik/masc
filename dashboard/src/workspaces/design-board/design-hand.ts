@@ -179,7 +179,7 @@ export function DesignSaid({ round, said, told, left, children }: {
           <${Reasons} said=${said} />
           ${toldLine(told)}`
         : html`<p className="db-verdict">거둔 물음입니다</p><p className="db-quote">${round.withdrawn}</p>`}
-      ${left !== '' && left !== said?.words.trim() && html`<p className="db-quote db-left"><small>맡기지 않은 말</small>${left}</p>`}
+      ${left !== '' && !said?.words.includes(left) && html`<p className="db-quote db-left"><small>맡기지 않은 말</small>${left}</p>`}
       <div className="db-next">${children}</div>
     </div>`
 }

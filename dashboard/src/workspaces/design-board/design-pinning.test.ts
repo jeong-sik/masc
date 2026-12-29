@@ -280,7 +280,7 @@ it('keeps a group move separate from the original pin and discards a cancelled c
   expect(sentPins()).toHaveLength(0)
   await press('제안 남기기')
   await waitFor(() => expect(sentPins()).toMatchObject([{
-    draft: 4, frame: '390', picture: shot(4)[0]!.picture, x: 195, y: 550,
+    draft: 4, frame: '390', picture: shot(4)[0]!.picture, picked: answers.inspect.path[0]!.mark, x: 195, y: 550,
     say: '「화면」 오른쪽 12px · 다시 쓸 수 있는 부품으로 만들기\n여백을 두세요',
   }]))
   expect(readings).toHaveLength(1)

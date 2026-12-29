@@ -75,6 +75,7 @@ let knows ~kept ~drawn { ask; question; _ } =
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
   | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
+  | "named" -> Answers (`Assoc [ "say", string "section" ])
   | "look" | "beside" ->
     let picture = string (ok (Bytes.put drawn "a picture")) in
     Answers (`Assoc ([ "picture", picture; "width", `Int 390; "height", `Int 865 ]

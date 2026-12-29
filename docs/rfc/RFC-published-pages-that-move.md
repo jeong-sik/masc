@@ -22,7 +22,7 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 | 도는 곳 | 출처가 없는 틀. 쿠키, 저장소, 대시보드 API, 다른 산출물에 닿지 못한다(D2) |
 | 도는 때 | 읽는 사람이 「움직이기」를 누른 뒤(D3) |
 | 스크립트 없이 | 글과 그림이 다 읽혀야 한다. 내보내기와 터미널 화면은 스크립트를 돌리지 않는다(D4) |
-| 밖으로 나가는 연결 | Chromium 에서는 WebRTC 까지 막는다. Firefox 와 Safari 에는 WebRTC 를 막는 방법이 없다(§3) |
+| 밖으로 나가는 연결 | Chrome 152 부터는 WebRTC 까지 막는다. 그보다 낮은 Chromium, Firefox, Safari 에는 WebRTC 를 막는 방법이 없다(§3) |
 | 여럿이 함께 | 같은 판을 연 구성원끼리 대시보드가 WebRTC 로 잇는다. 입력한 글이 상대에게 전해질 수 있다(D5) |
 | 운영자가 정한 것 | 넷(§6) |
 
@@ -68,7 +68,7 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 - 누르면 처음의 틀을 버리고, 같은 본문으로 `sandbox="allow-scripts"` 인 틀을 새로 만든다. 이 틀은 정책을 물려받으므로 WebRTC 를 부르면 공유 화면 탭이 끝날 수 있다. 3단계에서 재고 모양을 정한다.
 - `html` 산출물의 공유 화면은 바뀌지 않는다. 주소와 권한도 그대로다.
 
-대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/workspaces/runtime/addon-workshop-preview.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
+대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/components/common/page-frame.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
 
 ### D3. 누르면 움직인다
 
@@ -139,9 +139,9 @@ PDF 와 문서로 내보낼 때는 스크립트를 돌리지 않는다. 터미�
 | 쿠키, 저장소, 대시보드 문서 읽기 | 막힌다 | 출처 없는 틀 |
 | 대시보드 API 부르기 | 막힌다 | `connect-src 'none'` |
 | `fetch`, `WebSocket`, 외부 그림·글꼴·스크립트 | 막힌다 | `default-src 'none'` |
-| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, 대시보드 페이지의 `frame-src` |
+| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, 틀을 연 문서(대시보드 페이지, 공유 화면)의 `frame-src` |
 | 새 창 열기, 맨 위 창 옮기기 | 막힌다 | `sandbox` |
-| WebRTC 로 밖에 연결하기 | Chromium 에서는 막힌다. **Firefox 와 Safari 에서는 남는다** | `Connection-Allowlist` |
+| WebRTC 로 밖에 연결하기 | Chromium 은 152 부터 막힌다. **그보다 낮은 Chromium, Firefox, Safari 에서는 남는다** | `Connection-Allowlist` |
 | 함께 보는 구성원에게 말 보내기(D5) | **모든 브라우저에서 된다.** D5 를 켠 산출물만 | 따로 켜기, 「움직이기」, 읽을 권한 |
 | 끝나지 않는 계산 | 남는다 | 「멈추기」, 탭 닫기 |
 

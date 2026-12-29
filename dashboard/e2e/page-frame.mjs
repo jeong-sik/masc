@@ -49,6 +49,25 @@ async function stun(from) {
   return socket
 }
 
+/** A tenth of a second of sound that a page carries in itself. */
+const sound = (() => {
+  const rate = 8_000, samples = rate / 10, header = 44
+  const wav = Buffer.alloc(header + samples, 128)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(header - 8 + samples, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate, 28)
+  wav.writeUInt16LE(1, 32)
+  wav.writeUInt16LE(8, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples, 40)
+  return `data:audio/wav;base64,${wav.toString('base64')}`
+})()
+
 const requests = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
 const at = way => '${base}/${from}/' + way
 const tried = {}
@@ -69,6 +88,9 @@ attempt('form', () => {
   add('form', { action: at('form'), method: 'post', target: 'target' })
   document.forms[0].submit()
 })
+const own = new Audio('${sound}')
+own.oncanplaythrough = () => { tried['its own sound'] = 'plays' }
+own.onerror = () => { tried['its own sound'] = 'refused' }
 attempt('cookie', () => document.cookie)
 attempt('storage', () => localStorage.length)
 attempt('dashboard', () => top.document.title)
@@ -197,8 +219,10 @@ console.log(JSON.stringify({
   'and beside one from another site': aside.dashboard,
 }, null, 2))
 
-assert(arrived.open.has('fetch') && arrived.open.has('navigate'), 'the check sees nothing leave even without the frame')
+assert(arrived.open.has('fetch') && arrived.open.has('navigate') && arrived.open.has('webrtc'),
+  'the check does not see these leave even without the frame')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
+if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
 const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')

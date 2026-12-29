@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactElement } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, type ReactElement } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
@@ -13,7 +13,8 @@ const FRAME_WAIT_MS = 20_000
  * A srcdoc frame would inherit the dashboard's ban on inline scripts, so the
  * server answers a separate document without an origin (Server_page_frame) and
  * the page goes to it once, through a port. The page is never part of the
- * frame's address or of this document.
+ * frame's address or of this document. A frame takes one page, so another page
+ * gets a frame of its own.
  */
 export function PageFrame({ page, title, className, allowed, failed }: {
   readonly page: string
@@ -24,6 +25,8 @@ export function PageFrame({ page, title, className, allowed, failed }: {
   readonly failed: () => void
 }): ReactElement {
   const frame = useRef<HTMLIFrameElement>(null)
+  const mayDeliver = useEffectEvent(allowed)
+  const fail = useEffectEvent(failed)
   useLayoutEffect(() => {
     const node = frame.current!
     const id = randomUuid()
@@ -36,21 +39,21 @@ export function PageFrame({ page, title, className, allowed, failed }: {
     const receive = (event: MessageEvent<unknown>) => {
       if (event.source !== node.contentWindow || event.origin !== 'null' ||
         !isRecord(event.data) || event.data.kind !== FRAME_READY ||
-        event.data.id !== id || event.ports.length !== 1 || !allowed()) return
+        event.data.id !== id || event.ports.length !== 1 || !mayDeliver()) return
       disconnect()
       const port = event.ports[0]!
       try { port.postMessage(page) }
-      catch { failed() }
+      catch { fail() }
       finally { port.close() }
     }
     const timer = window.setTimeout(() => {
       disconnect()
-      if (allowed()) failed()
+      if (mayDeliver()) fail()
     }, FRAME_WAIT_MS)
     window.addEventListener('message', receive)
     node.src = url.href
     return disconnect
-  }, [page, allowed, failed])
-  return html`<iframe className=${className} title=${title} sandbox="allow-scripts"
+  }, [page])
+  return html`<iframe key=${page} className=${className} title=${title} sandbox="allow-scripts"
     ref=${frame} referrerPolicy="no-referrer"></iframe>` as ReactElement
 }

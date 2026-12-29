@@ -1979,7 +1979,8 @@ describe('workspaces/runtime', () => {
         } else if (server.holdRead !== null) {
           await server.holdRead
         }
-        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [] })
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [],
+          ...(body.operation === 'save' && { write: { published: true, durability: 'durable', detail: null } }) })
       }
       if (url.startsWith('/api/v1/lane-addons/declaration')) return jsonResponse({
         file_name: 'documents.toml', source_path: '/cfg/lane-addons/documents.toml', source_text: server.declaration.text,

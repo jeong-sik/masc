@@ -345,7 +345,7 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(inspections).toBe(2)
   })
 
-  it('prevents a stale subscription save from unlocking or overwriting a newer save after same-epoch access toggle', async () => {
+  it.each(['durable', 'unconfirmed'])('keeps the newest save locked through its reread (%s)', async durability => {
     const pendingSaves: Array<(res: Response) => void> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -394,11 +394,16 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(shellToasts.value).toEqual([])
 
-    // Request 2 completes cleanly, announces success, and unlocks controls after reload.
+    // The visible write is always reread. Only a durable one announces success.
     await act(async () => {
-      pendingSaves[1]!(json(inspectAnswer()))
+      pendingSaves[1]!(json({ ...inspectAnswer(), write: { published: true, durability } }))
     })
     await waitFor(() => expect(removeBtn2.disabled).toBe(false))
-    expect(shellToasts.value.at(-1)?.tone).toBe('success')
+    if (durability === 'durable') expect(shellToasts.value.at(-1)?.tone).toBe('success')
+    else {
+      expect(shellToasts.value).toEqual([])
+      expect(screen.getByRole('alert')).toBeTruthy()
+    }
+    expect(pendingSaves).toHaveLength(2)
   })
 })

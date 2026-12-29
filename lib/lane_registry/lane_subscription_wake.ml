@@ -314,6 +314,7 @@ module For_testing = struct
     | Already_enqueued of string
     | Cancelled_stale of string
     | Skipped_unregistered of string
+    | Withdrawn of string
     | Failed of string * string
 
   let cancel_stale_request ~config (req : Schedule_domain.schedule_request) =
@@ -402,7 +403,11 @@ module For_testing = struct
                  | Schedule_domain.Scheduled | Schedule_domain.Due ->
                    if List.mem sub_key active_keys
                    then None
-                   else cancel_stale_request ~config req
+                   else (
+                     match Sub.with_wake_choice ~config ~subscription_key:sub_key
+                         (fun ~active -> if active then None else cancel_stale_request ~config req) with
+                     | Ok outcome -> outcome
+                     | Error detail -> Some (Failed (req.schedule_id, detail)))
                  | Schedule_domain.Running
                  | Schedule_domain.Succeeded
                  | Schedule_domain.Failed
@@ -445,7 +450,7 @@ module For_testing = struct
                | Ok payload ->
                  let actor = wake_actor s in
                  let coalesced_id = ref None in
-                 let write_request () =
+                 let insert () =
                    match Schedule_store.read_state_result config with
                    | Error read_err ->
                      Error
@@ -488,13 +493,22 @@ module For_testing = struct
                           ~recurrence:Schedule_domain.One_shot
                           ())
                  in
+                 let write_request () =
+                   (* Scanning and registration can yield to a save. Once admitted,
+                      check the current decision and keep it through insertion. *)
+                   match Sub.with_wake_choice ~config ~subscription_key:(Sub.key s)
+                       (fun ~active -> if active then Result.map Option.some (insert ()) else Ok None) with
+                   | Ok result -> result
+                   | Error detail -> Error (Schedule_service.Creation_rejected detail)
+                 in
                  (match
                     Keeper_schedule_creation_admission.run
                       config
                       ~keeper_name:s.keeper_name
                       write_request
                   with
-                  | Ok (_ : Schedule_domain.schedule_request) -> Enqueued !chosen_id
+                  | Ok None -> Withdrawn default_id
+                  | Ok (Some (_ : Schedule_domain.schedule_request)) -> Enqueued !chosen_id
                   | Error ((Schedule_service.Store_error store_err) as err) ->
                     (match store_err with
                      | Schedule_store.Schedule_already_exists ->
@@ -564,7 +578,8 @@ let enqueue_due_wakes ~config =
           | For_testing.Enqueued _
           | For_testing.Already_enqueued _
           | For_testing.Cancelled_stale _
-          | For_testing.Skipped_unregistered _ -> ()
+          | For_testing.Skipped_unregistered _
+          | For_testing.Withdrawn _ -> ()
           | For_testing.Failed (schedule_id, detail) ->
             Log.Keeper.warn
               "lane subscription wake enqueue failed schedule_id=%s error=%s"

@@ -24,6 +24,7 @@ type wake_candidate = {
   latest_sequence : int;
 }
 type operation = Inspect | Save | Read | Acknowledge
+type publication = Durable | Unconfirmed of string
 type error =
   | Policy_rejected of string
   | Request_rejected of string
@@ -51,11 +52,12 @@ val dispatch : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
 val add : access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config ->
-  caller:string -> replaces:subscription option -> subscription -> (bool, error) result
+  caller:string -> replaces:subscription option -> subscription -> (publication option, error) result
 (** {!dispatch} with [Save] of the rows [Inspect] shows this caller and this
-    one, in place of the row of the same {!key}. [Ok false]: that row is not
+    one, in place of the row of the same {!key}. [Ok None]: that row is not
     [replaces], and nothing was saved. A file that changes in between is a
-    revision conflict. *)
+    revision conflict. [Some (Unconfirmed reason)] means the new document
+    was published, but the sync of its parent directory failed. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
 (** Subscriptions with [wake = true] that have an unread observation selecting
@@ -81,6 +83,13 @@ val active_wake_subscription_keys : config:Workspace.config -> (string list, str
     subscription is removed, or Keeper authority is revoked. [Error] when
     nobody's access can be judged ({!Authorization_unread}), which withdraws
     none. *)
+val with_wake_choice :
+  config:Workspace.config -> subscription_key:string -> (active:bool -> 'a) -> ('a, string) result
+(** Check the saved choice and the Keeper's own turn authority at the point
+    of a schedule change. Saves wait for the callback and vice versa. The
+    callback must not save subscriptions or wait for a Keeper intake.
+    An unreadable decision runs no callback. *)
+
 val configured : config:Workspace.config -> (subscription list, string) result
 (** The saved subscriptions, in the file's order, for a screen that shows who
     subscribes to what. It reads the subscription file and nothing else: no
@@ -89,8 +98,8 @@ val configured : config:Workspace.config -> (subscription list, string) result
     read as subscriptions. It says nothing about whether a row's Keeper may
     read its producer; {!dispatch} with [Inspect] answers that. *)
 val install_save_observer : (config:Workspace.config -> unit) -> unit
-(** Register a post-commit callback invoked after a durable [Save] releases the
-    subscription mutex. *)
+(** Invoked after a published [Save] releases both locks. A visible but
+    unsynced document also changes the desired wake settings. *)
 val render : (Yojson.Safe.t, string) result -> string option
 val handle : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
 val handle_attributed : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t ->
@@ -101,7 +110,7 @@ module For_testing : sig
   val handle :
     ?access:Lane_addon_sources.access ->
     keeper_caller:Keeper_access.caller ->
-    replace_cursor_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
+    replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
     sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
     config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
   val observe : sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->

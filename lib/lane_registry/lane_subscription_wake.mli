@@ -2,7 +2,9 @@
     subscriptions opted into [wake = true] whose rows changed since their Keeper
     last acknowledged them ({!Lane_addon_subscription.unread_wake_candidates}),
     and cancels pending wakes when [wake] is turned off, a subscription is
-    removed, or its Keeper loses read authority.
+    removed, or its Keeper loses read authority. The saved choice is read
+    again after entering the Keeper intake. A concurrent save and the
+    final insertion or cancellation are serialized through publication.
 
     At most one non-terminal ([Scheduled], [Due], or [Running]) wake exists per
     subscription key at a time: rapid observation bursts (e.g. sequences
@@ -80,6 +82,7 @@ module For_testing : sig
     | Already_enqueued of string
     | Cancelled_stale of string
     | Skipped_unregistered of string
+    | Withdrawn of string
     | Failed of string * string
 
   val enqueue_due_wakes_detailed :

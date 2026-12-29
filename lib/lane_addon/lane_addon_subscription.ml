@@ -25,6 +25,7 @@ let compare_subscription (a : subscription) (b : subscription) =
 let same_subscription_row (a : subscription) (b : subscription) =
   compare_subscription a b = 0 && Bool.equal a.wake b.wake
 type operation = Inspect | Save | Read | Acknowledge
+type publication = Durable | Unconfirmed of string
 type error =
   | Policy_rejected of string
   | Request_rejected of string
@@ -37,6 +38,10 @@ let request_error result =
 type reader_request = Reading | Acknowledging of Yojson.Safe.t
 open Result.Syntax
 let mutex = Mutex.create ()
+(* Order: Keeper intake, publication, schedule ledger. A save releases
+   publication before it invokes its observer, which enters the intake.
+   Turn readers never wait for schedule I/O under [mutex]. *)
+let publication = Cross_context_mutex.create ()
 let protect f = try f () with
   | Sys_error error -> Error error
   | Unix.Unix_error (error,fn,_) -> Error (fn ^ ": " ^ Unix.error_message error)
@@ -93,11 +98,8 @@ let filename = "lane-subscriptions.toml"
 let config_path config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
   Filename.concat resolution.config_root.path filename
-let bytes_if_exists path =
-  try let _ = Unix.lstat path in Ok (Some (Fs_compat.load_file path)) with
-  | Unix.Unix_error (Unix.ENOENT,_,_) -> Ok None
 let load config =
-  let* bytes = bytes_if_exists (config_path config) in
+  let* bytes = Store.read_retained_record_bytes (config_path config) in
   match bytes with
   | None -> Ok ([],None)
   | Some bytes ->
@@ -127,9 +129,18 @@ let load config =
       let* rows = loop rows in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows)
       then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.digest_string bytes))
-let write path bytes =
+let publish replace path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
-  Fs_compat.save_file_atomic_strict path bytes
+  match replace path bytes with
+  | Ok () -> Ok Durable
+  | Error (failure : Fs_compat.atomic_replace_failure) ->
+      match failure.exception_ with
+      | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
+      | _ ->
+          let detail = Fs_compat.atomic_replace_failure_to_string failure in
+          match failure.stage with
+          | Before_rename -> Error (Request_rejected detail)
+          | After_rename -> Ok (Unconfirmed detail)
 let key s = Agent_core_sha256.hex (Yojson.Safe.to_string (identity_json s))
 let cursors_directory = "subscriptions"
 let cursor_path config s = Filename.concat (Filename.concat (root config) cursors_directory) (key s ^ ".json")
@@ -178,15 +189,15 @@ let prune_unreferenced_cursors config rows =
                       ())))
             entries)
      | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> ())
-type cursor_io = {
-  replace_cursor_file : string -> string -> (unit, Fs_compat.atomic_replace_failure) result;
+type subscription_io = {
+  replace_file : string -> string -> (unit, Fs_compat.atomic_replace_failure) result;
   sync_file : Unix.file_descr -> unit;
   sync_parent : Unix.file_descr -> unit;
 }
-let real_cursor_io = {replace_cursor_file=Fs_compat.save_file_atomic_strict_staged;
+let real_io = {replace_file=Fs_compat.save_file_atomic_strict_staged;
   sync_file=Unix.fsync;sync_parent=Unix.fsync}
 type cursor = {instance_id:string;sequence:int;receipt:Yojson.Safe.t}
-type cursor_verification = Visible | Durable
+type cursor_verification = Visible | Sync_cursor
 let cursor_payload s bytes =
   let value=Yojson.Safe.from_string bytes in
   let* _ = Json_decode_fields.object_fields ~context:"subscription cursor"
@@ -227,7 +238,7 @@ let cursor ~io ~verification config s =
       let* ()=if parent_stat.Unix.st_kind=Unix.S_DIR then Ok () else Error "cursor parent is not a directory" in
       (match verification with
        | Visible -> ()
-       | Durable -> io.sync_file fd;io.sync_parent parent_fd);
+       | Sync_cursor -> io.sync_file fd;io.sync_parent parent_fd);
       ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
       let* verified_bytes=bytes_from_fd fd stat in
       let* ()=if verified_bytes=bytes then Ok () else Error "cursor bytes changed during durability verification" in
@@ -293,6 +304,18 @@ let readable_by_own_turn subscriptions =
   filter_map_ok (fun s -> own_turn_reader s |> Result.map (Option.map (fun caller -> s, caller)))
     subscriptions
   |> Result.map_error error_to_string
+let with_wake_choice ~config ~subscription_key apply =
+  Cross_context_mutex.with_durable_lock publication (fun () ->
+    let* active = Eio_guard.run_in_systhread ~label:"lane-subscription-admit" (fun () ->
+      protect (fun () ->
+        let* rows, _ = load config in
+        match List.find_opt (fun s -> s.wake && String.equal (key s) subscription_key) rows with
+        | None -> Ok false
+        | Some s ->
+            let* reader = own_turn_reader s |> Result.map_error error_to_string in
+            Ok (Option.is_some reader))) in
+    Ok (apply ~active))
+
 let mem_sub target list =
   List.exists (fun item -> compare_subscription item target = 0) list
 (* Index one snapshot for every subscription. The instance index includes
@@ -387,7 +410,7 @@ let producer ~keeper_caller ~access bindings s =
   | [] -> Error "subscribed installation unavailable"
   | _ -> Error "subscribed installation has multiple owners"
 let notice ~io ~keeper_caller ~access config bindings s =
-  match producer ~keeper_caller ~access bindings s,protect (fun () -> cursor ~io ~verification:Durable config s) with
+  match producer ~keeper_caller ~access bindings s,protect (fun () -> cursor ~io ~verification:Sync_cursor config s) with
   | Ok (instance,latest,_,_),Ok prior ->
       let after,replaced = match prior with
         | None -> 0,false | Some prior when prior.instance_id=instance -> prior.sequence,false
@@ -396,7 +419,13 @@ let notice ~io ~keeper_caller ~access config bindings s =
       else Ok (`Assoc ["subscription",json s;"instance_id",`String instance;
         "after_sequence",`Int after;"latest_sequence",`Int latest;"new_observations",`Bool (latest>after);
         "replaced",`Bool replaced])
-  | Error error,_ | _,Error error -> Ok (`Assoc ["subscription",json s;"unavailable",`String error])
+  | Error error,_ | _,Error error -> Error error
+
+let reader_state s resolve =
+  match protect resolve with
+  | Ok value -> value
+  | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]
+
 let observe_with ~io ~config ~keeper_name =
   Eio_guard.run_in_systhread ~label:"lane-subscription-observe" (fun () ->
   protect (fun () -> Mutex.protect mutex (fun () ->
@@ -406,9 +435,8 @@ let observe_with ~io ~config ~keeper_name =
     | [] -> Ok (Producers.empty ())
     | _ -> Producers.load (Store.of_config config) in
   let keeper_caller = Keeper_access.caller_of_keeper_turn keeper_name in
-  let rec loop = function [] -> Ok [] | s::rest ->
-    let* value=notice ~io ~keeper_caller ~access:(Lane_addon_sources.Keeper keeper_name) config bindings s in let* rest=loop rest in Ok(value::rest) in
-  let* notices=loop subscriptions in
+  let notices = List.map (fun s -> reader_state s (fun () ->
+    notice ~io ~keeper_caller ~access:(Lane_addon_sources.Keeper keeper_name) config bindings s)) subscriptions in
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
     | _ -> false) notices)))))
@@ -483,7 +511,7 @@ let unread_wake_candidates_with ~io ~config =
     Ok (List.filter_map (fun (s, keeper_caller) ->
       match
         producer ~keeper_caller ~access:(Lane_addon_sources.Keeper s.keeper_name) bindings s,
-        protect (fun () -> cursor ~io ~verification:Durable config s)
+        protect (fun () -> cursor ~io ~verification:Sync_cursor config s)
       with
       | Ok (instance_id, latest_sequence, selection, max_bytes), Ok prior ->
         let after_sequence = match prior with
@@ -514,7 +542,7 @@ let unread_wake_candidates_with ~io ~config =
     ([], Subscriptions.empty) unread in
   Mutex.protect compared_mutex (fun () -> Hashtbl.replace compared root kept);
   Ok (List.rev changed)))
-let unread_wake_candidates ~config = unread_wake_candidates_with ~io:real_cursor_io ~config
+let unread_wake_candidates ~config = unread_wake_candidates_with ~io:real_io ~config
 let active_wake_subscription_keys ~config =
   Eio_guard.run_in_systhread ~label:"lane-subscription-active-wake-keys" (fun () ->
   protect (fun () -> Mutex.protect mutex (fun () ->
@@ -560,19 +588,24 @@ let visible_subscriptions ~keeper_caller ~access ~caller subscriptions =
         | Lane_addon_sources.Keeper keeper -> readable (of_keeper keeper)
         | Lane_addon_sources.Operator_configuration
         | Lane_addon_sources.Unauthenticated -> readable subscriptions))
-let configuration_snapshot ~io ~keeper_caller ~access config ~visible:subscriptions revision =
+let configuration_snapshot ~io ~keeper_caller ~access config ~visible:subscriptions revision published =
   let bindings = match subscriptions with [] -> Ok (Producers.empty ())
     | _ -> Producers.load (Store.of_config config) in
-  let reader_states = List.map (fun s ->
-    match protect (fun () -> let* bindings=bindings in notice ~io ~keeper_caller ~access config bindings s) with
-    | Ok value -> value
-    | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]) subscriptions in
-  `Assoc ["source_path",`String (config_path config);
+  let reader_states = List.map (fun s -> reader_state s (fun () ->
+    let* bindings = bindings in notice ~io ~keeper_caller ~access config bindings s)) subscriptions in
+  let write = match published with
+    | None -> []
+    | Some durability ->
+        let status, detail = match durability with
+          | Durable -> "durable", `Null
+          | Unconfirmed detail -> "unconfirmed", `String detail in
+        ["write", `Assoc ["published", `Bool true; "durability", `String status; "detail", detail]] in
+  `Assoc (write @ ["source_path",`String (config_path config);
     "source_revision",(match revision with None->`Null|Some value->`String (Agent_core_sha256.to_hex value));
-    "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
+    "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states])
 
 let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_caller ~config ~caller ~operation args =
-  let result =
+  let execute () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
   Eio_guard.run_in_systhread ~label:"lane-subscription-dispatch" (fun () ->
   protect_error (fun () -> Mutex.protect mutex (fun () ->
@@ -651,7 +684,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
     let* bindings=Producers.load store |> request_error in
     let* instance,latest,selection,max_bytes=
       producer ~keeper_caller ~access bindings s |> request_error in
-    let* prior=cursor ~io ~verification:Durable config s |> request_error in
+    let* prior=cursor ~io ~verification:Sync_cursor config s |> request_error in
     let after=match prior with Some prior when prior.instance_id=instance -> prior.sequence | _ -> 0 in
     let* request=request () in
     let equal a b=Yojson.Safe.sort a=Yojson.Safe.sort b in
@@ -661,7 +694,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
     let* sequence=match retry with
       | Some prior when prior.sequence<=latest -> Ok prior.sequence
       | Some _ -> Error (Request_rejected "subscription cursor exceeds retained producer sequence")
-      | None when after>=latest -> Error (Request_rejected "no unread completed observation")
+      | None when after>latest -> Error (Request_rejected "subscription cursor exceeds retained producer sequence")
+      | None when after=latest -> Error (Request_rejected "no unread completed observation")
       | None -> Ok (after+1) in
     let* output=Store.read_observation ~instance_id:instance ~seq:sequence ~max_bytes store |> request_error in
     let selected=Types.select_output ~instance_id:instance selection output in
@@ -678,7 +712,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
         else (
           let path=cursor_path config s in
           Fs_compat.mkdir_p (Filename.dirname path);
-          match io.replace_cursor_file path (Yojson.Safe.to_string receipt) with
+          match io.replace_file path (Yojson.Safe.to_string receipt) with
           | Ok () -> acknowledged ()
           | Error failure ->
             match failure.Fs_compat.stage with
@@ -701,10 +735,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
                    "durability",`String "unconfirmed";"receipt",receipt;
                    "detail",`String detail],None)))
   in
+  let reading response = Result.map (fun value -> value, None) response in
   match operation with
   | Inspect -> let* _=Json_decode_fields.object_fields ~context:"subscription inspection" ~required:[] args |> request_error in
       let* visible = visible_subscriptions ~keeper_caller ~access ~caller subscriptions in
-      Ok (configuration_snapshot ~io ~keeper_caller ~access config ~visible revision,None)
+      Ok ((configuration_snapshot ~io ~keeper_caller ~access config ~visible revision None, None), None)
   | Save ->
       let* fields=Json_decode_fields.object_fields ~context:"subscription save" ~required:["subscriptions"]
         ~optional:["expected_source_revision"] args |> request_error in
@@ -815,27 +850,34 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       (* Before the write, so that an error still means nothing was saved. *)
       let* visible = visible_subscriptions ~keeper_caller ~access ~caller rows in
-      let* ()=write (config_path config) bytes |> request_error in
-      prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller ~access config ~visible (Some (Agent_core_sha256.digest_string bytes)),None)
+      let* status = publish io.replace_file (config_path config) bytes in
+      (* Keep the old readers' evidence until the configuration removing them
+         is durable. A later durable save owns the next pruning pass. *)
+      (match status with Durable -> prune_unreferenced_cursors config rows | Unconfirmed _ -> ());
+      let revision = Some (Agent_core_sha256.digest_string bytes) in
+      let saved = Some status in
+      Ok ((configuration_snapshot ~io ~keeper_caller ~access config ~visible revision saved, None), saved)
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
-        ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
+        ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading) |> reading
   | Acknowledge ->
       reader ~scope:Keeper_access_scope.Private_mutate
         ~required:["run_id";"installation_id";"output_id";"receipt"]
         ~request:(fun () ->
-          field "receipt" args |> request_error |> Result.map (fun receipt -> Acknowledging receipt))))))
+          field "receipt" args |> request_error |> Result.map (fun receipt -> Acknowledging receipt)) |> reading))))
   in
+  let result = match operation with
+    | Save -> Cross_context_mutex.with_durable_lock publication execute
+    | Inspect | Read | Acknowledge -> execute () in
   (* On the calling fiber: the observer waits for a Keeper's intake, whose
      holder may need a worker of the pool. *)
-  (match operation, result with
-   | Save, Ok _ -> notify_save_observer ~config
-   | Save, Error _ | (Inspect | Read | Acknowledge), _ -> ());
+  (match result with
+   | Ok (_, Some _) -> notify_save_observer ~config
+   | Ok (_, None) | Error _ -> ());
   result
 let dispatch ?access ~keeper_caller ~config ~caller ~operation args =
-  dispatch_with ~io:real_cursor_io ?access ~keeper_caller ~config ~caller ~operation args
-  |> Result.map fst
+  dispatch_with ~io:real_io ?access ~keeper_caller ~config ~caller ~operation args
+  |> Result.map (fun ((response, _), _) -> response)
 let add ~access ~keeper_caller ~config ~caller ~replaces subscription =
   let ask operation args = dispatch ~access ~keeper_caller ~config ~caller ~operation args in
   let* snapshot = ask Inspect (`Assoc []) in
@@ -845,12 +887,12 @@ let add ~access ~keeper_caller ~config ~caller ~replaces subscription =
     List.partition (fun row -> String.equal (key row) (key subscription)) rows
   in
   if there <> Option.to_list replaces
-  then Ok false
+  then Ok None
   else
-    ask Save (`Assoc ["expected_source_revision", revision;
+    dispatch_with ~io:real_io ~access ~keeper_caller ~config ~caller ~operation:Save (`Assoc ["expected_source_revision", revision;
       "subscriptions", `List (List.map json (others @ [subscription]))])
-    |> Result.map (fun (_ : Yojson.Safe.t) -> true)
-let observe = observe_with ~io:real_cursor_io
+    |> Result.map snd
+let observe = observe_with ~io:real_io
 let operation_of_args args = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save
     | `String "read" -> Ok Read | `String "acknowledge" -> Ok Acknowledge
@@ -859,17 +901,18 @@ let handle_with ~io ?access ~keeper_caller ~config ~caller args =
   let* operation = operation_of_args args |> request_error in
   let* fields = object_ args |> request_error in
   dispatch_with ~io ?access ~keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
+  |> Result.map fst
 
 let handle_attributed ?access ~keeper_caller ~config ~caller args =
-  handle_with ~io:real_cursor_io ?access ~keeper_caller ~config ~caller args
+  handle_with ~io:real_io ?access ~keeper_caller ~config ~caller args
 let handle ?access ~keeper_caller ~config ~caller args =
   Result.map fst (handle_attributed ?access ~keeper_caller ~config ~caller args)
 module For_testing = struct
-  let handle ?access ~keeper_caller ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
-    handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ~keeper_caller ~config ~caller args
+  let handle ?access ~keeper_caller ~replace_file ~sync_file ~sync_parent ~config ~caller args =
+    handle_with ~io:{replace_file;sync_file;sync_parent} ?access ~keeper_caller ~config ~caller args
     |> Result.map fst
   let observe ~sync_file ~sync_parent =
-    observe_with ~io:{real_cursor_io with sync_file;sync_parent}
+    observe_with ~io:{real_io with sync_file;sync_parent}
   let unread_wake_candidates ~sync_parent =
-    unread_wake_candidates_with ~io:{real_cursor_io with sync_parent}
+    unread_wake_candidates_with ~io:{real_io with sync_parent}
 end

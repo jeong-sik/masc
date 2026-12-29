@@ -4,6 +4,7 @@
 val run
   :  Workspace.config
   -> keeper_name:string
-  -> (unit ->
-      (Schedule_domain.schedule_request, Schedule_service.service_error) result)
-  -> (Schedule_domain.schedule_request, Schedule_service.service_error) result
+  -> (unit -> ('a, Schedule_service.service_error) result)
+  -> ('a, Schedule_service.service_error) result
+(** The callback may decline creation after admission, for instance when
+    a subscription has been withdrawn while waiting for the intake. *)

@@ -65,8 +65,10 @@ const keys = [currentKey, ...TIME_WINDOWS.map(historyKey)]
  * No update to a hidden graph, question or writer panel can publish to them. */
 export function useWorldReader(
   current: (signal: AbortSignal) => Promise<Result<CurrentReading, ApiError>>,
+  requested?: Reading['scope'],
 ): LiveWorldProps {
-  const [scope, setScope] = useState<Reading['scope']>('changes')
+  const [userScope, setScope] = useState<Reading['scope']>('changes')
+  const scope = requested ?? userScope
   const period = timeWindow.value
   const key = scope === 'current' ? currentKey : historyKey(period)
   const observation = resourceCache.observe<Reading>(key).value

@@ -1,26 +1,38 @@
+import { useMemo } from 'react'
 import type { WorldEdgeKind } from '../memory-graph-model'
 import type { WorldMemoryNow } from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
-import { ready, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
+import { archive, ready, unread, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
+import type { LiveWorldProps } from './use-scene'
+
+export function useMemoryDistrict({ memory, current, scope, lastRead }: LiveWorldProps): District {
+  const onlyAdditions = !!lastRead
+  return useMemo(() => {
+    const snapshot = scope === 'current'
+      ? typeof current === 'string' ? { ...unread(current), memoryScope: scope } : currentMemory(current)
+      : typeof memory === 'string' ? unread(memory) : archive(memory)
+    return onlyAdditions ? { ...snapshot, onlyAdditions } : snapshot
+  }, [memory, current, scope, onlyAdditions])
+}
 
 /** The current shared claims are a separate read from the period's log.
  * Show direct relationships only if both ends are in this reader's map. */
 export function currentMemory(now: WorldMemoryNow): District {
   const peers = new Map<string, MemoryPeer[]>()
   const key = (id: string) => `claim:${id}`
-  function connect(from: string, to: string, kind: WorldEdgeKind, seq: number, fromHere: boolean) {
+  function connect(from: string, to: string, kind: WorldEdgeKind, seq: number, reason: string, fromHere: boolean) {
     const revision = now.claims.get(to)?.revision
     if (revision == null || revision < 1) return
     let list = peers.get(from)
     if (!list) { list = []; peers.set(from, list) }
     // A question is about the linked wording too, even if only the
     // neighbour was edited and the relation itself stayed in place.
-    list.push({ key: key(to), revision, kind, seq, fromHere })
+    list.push({ key: key(to), revision, kind, seq, reason, fromHere })
   }
-  for (const [seq, { fromFactId: from, toFactId: to, kind }] of now.edges) {
+  for (const [seq, { fromFactId: from, toFactId: to, kind, reason }] of now.edges) {
     if (from === to || !now.claims.has(from) || !now.claims.has(to)) continue
-    connect(from, to, kind, seq, true)
-    connect(to, from, kind, seq, false)
+    connect(from, to, kind, seq, reason, true)
+    connect(to, from, kind, seq, reason, false)
   }
   const records: RecordView[] = []
   const recent = [...now.claims.values()].sort((a, b) => (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0))

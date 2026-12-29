@@ -59,6 +59,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   let nextShift = false
   let heldTurns
   let heldLog
+  let heldMap
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
     priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
@@ -79,6 +80,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
       case 'MemoryTabWorldMemoryQuery':
         mapReads++
         lastMapWriters = request.vars.includeWriters
+        if (heldMap) await heldMap.promise
         return route.fulfill({ json: worldMemoryGraphqlBody({
           claims,
           edges: [{ fromFactId: 'west-tide-limit', toFactId: 'west-tide', kind: 'CONTRADICTS', createdSeq: 45 }],
@@ -171,13 +173,68 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
       selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
     } })
   })
+  await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
+  const desk = page.getByRole('region', { name: '공유 기억', exact: true })
+  const index = desk.getByRole('list', { name: '기록 목록' })
+  const searchNow = desk.getByRole('searchbox', { name: '현재 기억 검색' })
+  const tide = index.getByRole('button', { name: /썰물 때도 서쪽/ })
+  const headline = desk.getByRole('heading', { name: '썰물 때도 서쪽 부두를 쓴다.', exact: true })
+  await tide.waitFor()
+  assert.equal(lastMapWriters, false)
+  assert.deepEqual(log.operations, [])
+  assert.equal(await desk.getByRole('textbox').count(), 0)
+  assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await capture(page, size + '-memory-list')
+  await searchNow.fill('mist')
+  await tide.click()
+  await headline.waitFor()
+  const paperNow = desk.getByRole('region', { name: '기억 본문' })
+  assert(await paperNow.evaluate(el => el.scrollWidth <= el.clientWidth))
+  if (size === 'phone') {
+    assert(await searchNow.isHidden())
+    assert(await paperNow.evaluate(el => el === document.activeElement))
+  } else assert(await searchNow.isVisible())
+  await capture(page, size + '-memory-statement')
+  const titleNode = await headline.elementHandle()
+  const top = await titleNode.evaluate(el => el.getBoundingClientRect().top)
+  heldMap = Promise.withResolvers()
+  try {
+    await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'MemoryTabWorldMemoryQuery')
+    await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+    assert(await titleNode.evaluate((el, y) => el.isConnected && el.getClientRects().length > 0
+      && Math.abs(el.getBoundingClientRect().top - y) <= 1, top))
+  } finally {
+    heldMap.resolve()
+    heldMap = undefined
+  }
+  await desk.getByText('조회 완료', { exact: true }).waitFor()
+  assert(await titleNode.evaluate((el, y) => el.isConnected && Math.abs(el.getBoundingClientRect().top - y) <= 1, top))
+  if (size === 'phone') {
+    await desk.getByRole('button', { name: '← 목록으로' }).click()
+    assert(await headline.isHidden())
+    assert(await tide.evaluate(el => document.activeElement === el))
+  }
+  assert.equal(await searchNow.inputValue(), 'mist')
+  await desk.getByRole('link', { name: '충돌 검토' }).click()
+  await desk.getByRole('button', { name: '분류 읽기' }).waitFor()
+  assert.equal(await index.getByRole('button').count(), 2)
+  assert.equal(curatorReads, 0)
+  assert.deepEqual(proposalReads, [])
+  assert.equal(questions.length, 0)
+  assert.deepEqual(log.operations, [])
+  await capture(page, size + '-memory-contradictions')
+  await desk.getByRole('link', { name: '변경 이력' }).click()
+  await index.getByRole('button', { name: /r47 ·/ }).waitFor()
+  assert.deepEqual(log.operations, ['WorldReaderQuery'])
+  await capture(page, size + '-memory-changes')
+  console.info(size, 'Shared memory held the same heading during and after a delayed read, with no unsolicited source or model request')
   if (size === 'desktop') {
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
     await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
     await page.getByRole('button', { name: '그림 선택' }).click()
     await page.getByTestId('lanes-look-city').click()
     await page.getByTestId('lanes-look').locator('.lk-stage canvas').first().waitFor()
-  } else await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
+  }
   await page.getByRole('link', { name: '세계 보기', exact: true }).click()
   const world = page.getByRole('region', { name: '세계 보기', exact: true })
   const hit = name => world.getByRole('button', { name, exact: true }).click()

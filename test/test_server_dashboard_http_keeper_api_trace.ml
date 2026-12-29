@@ -842,6 +842,21 @@ let test_prompt_capture_after_settlement () =
     (read () |> snd |> member "state" |> to_string);
   prepare "다시 준비";
   check string "a new preparation replaces the same turn" "다시 준비" (fst (read ()));
+  let body_read () =
+    let sha256 = Agent_core_sha256.digest_string "다시 준비" in
+    match Tool_blob_store.probe_touch ~sha256 with
+    | Touched mark -> mark.read
+    | Untouched -> false
+    | Ledger_evicted -> fail "blob read evidence lost"
+  in
+  check bool "the new preparation was read from the blob store" true (body_read ());
+  (* The test process keeps marks for two generations. Observe only reads
+     made after the preparation has been cached. *)
+  Tool_blob_store.rotate_touches ();
+  Tool_blob_store.rotate_touches ();
+  append (`Assoc (Keeper_metrics_record.fields Heartbeat));
+  check string "a heartbeat carries no settlement" "unreported"
+    (read () |> snd |> member "state" |> to_string);
   let observation : R.sample =
     { input_tokens = 120; cache_read_input_tokens = Some 90; output_tokens = 8
     ; cache_creation_input_tokens = Some 20; cost_usd = None }
@@ -855,6 +870,7 @@ let test_prompt_capture_after_settlement () =
       ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json resolution ]));
   let text, usage = read () in
   check string "settlement preserves the selected preparation" "다시 준비" text;
+  check bool "heartbeat and settlement reuse the hydrated body" false (body_read ());
   check string "the new reading is a client turn" "client_turn" (usage |> member "scope" |> to_string);
   check int "inclusive input" 120 (usage |> member "input_tokens" |> to_int);
   check int "only reads contribute to hits" 90 (usage |> member "cache_read_input_tokens" |> to_int)

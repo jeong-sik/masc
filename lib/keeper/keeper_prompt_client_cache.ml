@@ -5,6 +5,7 @@ type basis = Client_turn | Conversation_delta
 type t =
   | Unreported
   | Unreadable
+  | Unresolved of Resolution.status
   | Measured of
       { basis : basis
       ; runtime_id : string
@@ -36,7 +37,12 @@ let of_turn row =
   | Some json ->
     (match Resolution.of_json json with
      | Error _ -> Unreadable
-     | Ok { delta = None; _ } -> Unreported
+     | Ok { delta = None; status; _ } ->
+       (match status with
+        | Usage_missing -> Unreported
+        | Baseline_missing | Counter_regressed | Invalid_observation | Scope_unavailable ->
+          Unresolved status
+        | Exact | Exact_cost_unavailable -> Unreadable)
      | Ok { delta = Some sample; basis; _ } ->
        match runtime_id, Json_util.assoc_string_opt "usage_trust" row with
        | Some runtime_id, Some trust
@@ -54,7 +60,7 @@ let of_turn row =
          else Unreadable)
 ;;
 
-let read ~store ~keeper ~turn_ref =
+let read ~store ~keeper ~turn_ref ~captured_at =
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let turn = Ids.Turn_ref.absolute_turn turn_ref in
   (* A damaged line may hide the requested reading. Continue looking for
@@ -74,17 +80,39 @@ let read ~store ~keeper ~turn_ref =
          | Some _ | None -> None)
       | Some (Turn | Heartbeat) | None -> None
   in
-  match Dated_jsonl.find_latest_entry_result store select with
-  | Ok (Some reading) -> reading
-  | Ok None -> !gap
-  | Error _ -> Unreadable
+  (* A new trace need not have any settled turns. Bound even that search
+     by the capture day. A heartbeat's timestamp may predate its append,
+     so it cannot be used as a stopping point within those files. *)
+  let rec visit = function
+    | [] -> !gap
+    | path :: older ->
+      (match Dated_jsonl.find_latest_entry_in_file_result path select with
+       | Ok (Some reading) -> reading
+       | Ok None -> visit older
+       | Error _ -> Unreadable)
+  in
+  let now = Time_compat.now () in
+  if captured_at > now then Unreadable
+  else
+    match
+      Dated_jsonl.range_day_file_paths_result store
+        ~since:(Jsonl_writer.day_key ~ts:captured_at)
+        ~until:(Jsonl_writer.day_key ~ts:now)
+    with
+    | Ok paths -> visit (List.rev paths)
+    | Error _ -> Unreadable
 ;;
 
-let readable = function Unreadable -> false | Unreported | Measured _ -> true
+let readable = function
+  | Unreadable -> false
+  | Unreported | Unresolved _ | Measured _ -> true
+;;
 
 let to_json = function
   | Unreported -> `Assoc [ "state", `String "unreported" ]
   | Unreadable -> `Assoc [ "state", `String "unreadable" ]
+  | Unresolved status ->
+    `Assoc [ "state", `String "unresolved"; "reason", `String (Resolution.status_to_string status) ]
   | Measured { basis; runtime_id; input; read } ->
     let scope = match basis with
       | Client_turn -> "client_turn"

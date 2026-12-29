@@ -28,7 +28,7 @@ const captures = turns.entries.map(({ record }) => {
       client_cache: latest ? {
         state: 'measured', scope: 'conversation_delta', runtime_id: record.runtime_profile,
         input_tokens: 3_077_585, cache_read_input_tokens: 3_049_233,
-      } : { state: 'unreported' },
+      } : { state: 'unresolved', reason: 'baseline_missing' },
     },
   }
 })
@@ -73,7 +73,10 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   if (size === 'phone') await older.tap()
   else await page.getByTestId('keeper-prompt-timeline').press('ArrowRight')
   await panel.locator('[role="meter"][aria-valuenow="0"]').waitFor()
+  await panel.getByRole('note').waitFor()
   assert.equal(await delta.count(), 0)
+  await panel.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-zero-read')
   await page.getByTestId('keeper-prompt-block').locator('summary').click()
   assert.equal(await page.getByTestId('keeper-prompt-block').locator('pre').innerText(), captures[1].body.assembled)
 }

@@ -56,6 +56,10 @@ const PromptBlockSchema = Schema.Struct({
 const ClientCacheSchema = Schema.Union(
   Schema.Struct({ state: Schema.Literal('unreported', 'unreadable') }),
   Schema.Struct({
+    state: Schema.Literal('unresolved'),
+    reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
+  }),
+  Schema.Struct({
     state: Schema.Literal('measured'),
     scope: Schema.Literal('client_turn', 'conversation_delta'),
     runtime_id: Schema.String,

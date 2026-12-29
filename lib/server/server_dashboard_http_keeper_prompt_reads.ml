@@ -32,11 +32,12 @@ let turn_cache_key ~config ~keeper ~turn_ref =
     [ Workspace.masc_dir config; keeper; Ids.Turn_ref.to_string turn_ref ]
 ;;
 
-(* Each answer is kept while the newest day file of its store(s) is the same
+(* Each answer is kept while the newest day file of its store is the same
    one, of the same size and times. *)
 let provider_input_manifest_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_captures_index_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
 let prompt_capture_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
+let prompt_client_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_diff_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let cache_outcome_cache = Read_cache.create ~max_entries:64 ~ttl_s:15.0
 
@@ -70,6 +71,14 @@ let cache_outcome_is_settled (reading : Keeper_cache_outcome_reading.reading) =
       } -> false
 ;;
 
+let with_response_field name value = function
+  | `Assoc fields -> `Assoc ((name, value) :: fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
+    json
+;;
+
+let with_dashboard_surface surface = with_response_field "dashboard_surface" (`String surface)
+
 (* The doors onto one exact turn of one Keeper. Each runs its read on the
    pool: finding a turn decodes store rows newest first, and a live
    provider-input store holds 79-231 MB of them. *)
@@ -94,14 +103,9 @@ let handle_turn_get state req reqd ~name ~surface ~read ~error_status ~error_to_
           with
           | Error detail -> bad_request detail
           | Ok job ->
-            let with_surface = function
-              | `Assoc fields ->
-                `Assoc (("dashboard_surface", `String surface) :: fields)
-              | json -> json
-            in
             (match
                Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                 Result.map with_surface (job ()))
+                 Result.map (with_dashboard_surface surface) (job ()))
              with
              | Ok json ->
                Http.Response.json_value ~compress:true ~request:req json reqd
@@ -142,12 +146,6 @@ let prompt_capture_error_status = function
   | Keeper_prompt_capture.Store_read_failed _
   | Keeper_prompt_capture.Malformed _
   | Keeper_prompt_capture.Artifact_unreadable _ -> `Service_unavailable
-;;
-
-let with_dashboard_surface surface = function
-  | `Assoc fields -> `Assoc (("dashboard_surface", `String surface) :: fields)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
-    json
 ;;
 
 let handle_prompt_captures_get state req reqd name =
@@ -195,10 +193,28 @@ let handle_prompt_captures_get state req reqd name =
            reqd))
 ;;
 
-let combined_store_stamp first second () =
-  match latest_store_file_stamp first, latest_store_file_stamp second with
-  | Some a, Some b -> Some (a ^ "\000" ^ b)
-  | None, _ | Some _, None -> None
+(* A heartbeat changes the metrics file without changing a single prompt
+   byte. Keep the hydrated text and its digests on the capture stamp alone.
+   A new preparation can change the earliest day for a reading. *)
+let read_capture_with_usage ~config ~keeper ~turn_ref () =
+  let open Result.Syntax in
+  let key = turn_cache_key ~config ~keeper ~turn_ref in
+  let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
+  let* captured_at, body =
+    Read_cache.read prompt_capture_cache ~key
+      ~stamp:(fun () -> latest_store_file_stamp store)
+      (fun () ->
+        let+ capture = Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref in
+        capture.captured_at, Keeper_prompt_capture.capture_response_to_json ~keeper capture)
+  in
+  let metrics = Keeper_types_support.keeper_metrics_store config keeper in
+  let+ usage =
+    Read_cache.read prompt_client_cache ~key:(Printf.sprintf "%s\000%h" key captured_at)
+      ~stamp:(fun () -> latest_store_file_stamp metrics)
+      ~settled:Keeper_prompt_client_cache.readable
+      (fun () -> Ok (Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref ~captured_at))
+  in
+  with_response_field "client_cache" (Keeper_prompt_client_cache.to_json usage) body
 ;;
 
 let handle_prompt_capture_get state req reqd name =
@@ -210,23 +226,7 @@ let handle_prompt_capture_get state req reqd name =
     ~surface:("/api/v1/keepers/:name" ^ Types.keeper_suffix_prompt_capture)
     ~error_status:prompt_capture_error_status
     ~error_to_string:Keeper_prompt_capture.read_error_to_string
-    ~read:(fun ~config ~keeper ~turn_ref ->
-      Ok
-        (fun () ->
-          let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
-          let metrics = Keeper_types_support.keeper_metrics_store config keeper in
-          Read_cache.read
-            prompt_capture_cache
-            ~key:(turn_cache_key ~config ~keeper ~turn_ref)
-            ~stamp:(combined_store_stamp store metrics)
-            ~settled:(fun (_, usage) -> Keeper_prompt_client_cache.readable usage)
-            (fun () ->
-              Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref
-              |> Result.map (fun capture ->
-                let client_cache = Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref in
-                Keeper_prompt_capture.capture_response_to_json ~keeper ~client_cache capture,
-                client_cache))
-          |> Result.map fst))
+    ~read:(fun ~config ~keeper ~turn_ref -> Ok (read_capture_with_usage ~config ~keeper ~turn_ref))
 ;;
 
 let handle_prompt_diff_get state req reqd name =

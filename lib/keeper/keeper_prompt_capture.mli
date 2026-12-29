@@ -243,9 +243,8 @@ val capture_schema : string
 val diff_schema : string
 
 (** Versioned wire response JSON ([masc.prompt-capture.v1]) with [turn_ref],
-    per-block [sha256], [destination] and the separate client reading. *)
-val capture_response_to_json :
-  keeper:string -> client_cache:Keeper_prompt_client_cache.t -> capture -> Yojson.Safe.t
+    per-block [sha256] and [destination]. The HTTP layer adds client usage. *)
+val capture_response_to_json : keeper:string -> capture -> Yojson.Safe.t
 
 (** Versioned index response JSON ([masc.prompt-capture-index.v1]). *)
 val index_page_to_json : index_page -> Yojson.Safe.t

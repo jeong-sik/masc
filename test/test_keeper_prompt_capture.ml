@@ -200,9 +200,7 @@ let test_multi_turn_history_and_read_turn () =
      | Error error -> Alcotest.failf "read_turn 2 failed: %s" (Capture.read_error_to_string error)
      | Ok c2 ->
        Alcotest.(check int) "turn 2 has two blocks" 2 (List.length c2.blocks);
-       let store = Masc.Keeper_types_support.keeper_metrics_store config keeper in
-       let client_cache = Client_cache.read ~store ~keeper ~turn_ref:ref_2 in
-       let wire = Capture.capture_response_to_json ~keeper ~client_cache c2 in
+       let wire = Capture.capture_response_to_json ~keeper c2 in
        Alcotest.(check string) "capture response schema" Capture.capture_schema
          (Yojson.Safe.Util.(wire |> member "schema" |> to_string)));
     (match Capture.read_turn ~config ~keeper ~turn_ref:ref_missing with
@@ -242,15 +240,18 @@ let test_captured_client_cache () =
     let store = Masc.Keeper_types_support.keeper_metrics_store config keeper in
     let trace_id = "trace-captured" and runtime_id = "client" and conversation_id = "session-a" in
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
-    let read () = Client_cache.read ~store ~keeper ~turn_ref |> Client_cache.to_json in
+    let captured_at = Time_compat.now () in
+    let read ?(since = captured_at) () =
+      Client_cache.read ~store ~keeper ~turn_ref ~captured_at:since |> Client_cache.to_json
+    in
     let sample input_tokens cache_read_input_tokens : R.sample =
       { input_tokens; cache_read_input_tokens; output_tokens = 1
       ; cache_creation_input_tokens = None; cost_usd = None }
     in
-    let append ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
+    let append ?(at = captured_at) ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
         ?(trust = "trusted") ?(runtime = runtime_id) ?cursor basis observation =
       let resolution, _ = R.resolve ~cursor ~basis ~observation:(Some observation) ~observed_at:1. in
-      Dated_jsonl.append store
+      Dated_jsonl.append_at store ~ts:at
         (`Assoc (Metrics.fields Turn @
           [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
           ; "runtime", `Assoc [ "runtime_id", `String runtime ]
@@ -261,14 +262,29 @@ let test_captured_client_cache () =
     let cursor : R.cursor = { runtime_id; conversation_id; cumulative = sample 900 (Some 850) } in
     let total = sample 1000 (Some 925) in
     let open Yojson.Safe.Util in
-    append basis total;
-    Alcotest.(check string) "a missing baseline cannot supply a denominator"
+    let previous_day = captured_at -. Masc_time_constants.day in
+    append ~at:previous_day R.Turn_total (sample 50 (Some 40));
+    Alcotest.(check string) "a prior day cannot supply a new preparation's reading"
       "unreported" (read () |> member "state" |> to_string);
+    let check_unresolved reason =
+      let reading = read () in
+      Alcotest.(check string) "why this counter cannot supply a denominator"
+        reason (reading |> member "reason" |> to_string);
+      Alcotest.(check bool) "no input count is inferred" true (member "input_tokens" reading = `Null)
+    in
+    append basis total;
+    check_unresolved "baseline_missing";
+    append ~cursor basis (sample 800 (Some 750));
+    check_unresolved "counter_regressed";
+    append R.Turn_total (sample (-1) None);
+    check_unresolved "invalid_observation";
+    append R.Unavailable total;
+    check_unresolved "scope_unavailable";
     append ~cursor basis total;
     append ~trace:"other-trace" R.Turn_total (sample 123 (Some 5));
     append ~name:"other-keeper" R.Turn_total (sample 124 (Some 6));
     append ~turn:8 R.Turn_total (sample 125 (Some 7));
-    Dated_jsonl.append store (`Assoc (Metrics.fields Heartbeat));
+    Dated_jsonl.append_at store ~ts:captured_at (`Assoc (Metrics.fields Heartbeat));
     let reading = read () in
     Alcotest.(check string) "the reading names its scope"
       "conversation_delta" (reading |> member "scope" |> to_string);
@@ -276,6 +292,8 @@ let test_captured_client_cache () =
       100 (reading |> member "input_tokens" |> to_int);
     Alcotest.(check int) "paired reads from the same increment"
       75 (reading |> member "cache_read_input_tokens" |> to_int);
+    Alcotest.(check int) "settlement after the capture day wins across midnight"
+      75 (read ~since:previous_day () |> member "cache_read_input_tokens" |> to_int);
     append ~cursor ~runtime:"other-client" basis total;
     Alcotest.(check string) "a cursor from another client cannot supply this reading"
       "unreadable" (read () |> member "state" |> to_string);
@@ -297,7 +315,7 @@ let test_captured_client_cache () =
     (match Fs_compat.save_file_atomic (latest_store_file store) "{broken\n" with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
-    let damaged = Client_cache.read ~store ~keeper ~turn_ref in
+    let damaged = Client_cache.read ~store ~keeper ~turn_ref ~captured_at in
     Alcotest.(check bool) "a damaged ledger is not cached as a missing measurement"
       false (Client_cache.readable damaged);
     append ~cursor basis total;

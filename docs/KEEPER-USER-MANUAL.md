@@ -1430,8 +1430,9 @@ absolute turn together — rather than joining nearby timestamps.
   when the first request changed substantially. For the selected turn,
   `client_cache` can also supply the increase in one session's counters
   (세션 증가분) or the sum for one client turn (클라이언트 턴 합계). Each
-  excludes other attempts. An unknown hit rate means the records lack a
-  usable pair of counts. Only a measured zero read with positive input gives 0%.
+  excludes other attempts. If the client lacks a previous count or a counter
+  goes backwards, the panel explains why a session increase is unavailable.
+  Only a measured zero read with positive input gives 0%.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

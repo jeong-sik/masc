@@ -45,10 +45,20 @@ function CacheInputBar({ hit }: { readonly hit: TurnCacheHitMetric }) {
   `
 }
 
+const unresolvedReasons = {
+  baseline_missing: '세션의 직전 누적값이 없어 증가분을 계산할 수 없습니다.',
+  counter_regressed: '세션 누적값이 줄어 증가분을 계산할 수 없습니다.',
+  invalid_observation: '클라이언트가 보고한 사용량을 검증하지 못했습니다.',
+  scope_unavailable: '클라이언트 사용량의 집계 범위를 알 수 없습니다.',
+}
+
 function ClientReading({ record, reading }: {
   readonly record: TurnRecordEntry
   readonly reading: PromptCapture['client_cache']
 }) {
+  if (reading?.state === 'unresolved') {
+    return html`<span role="note" className="kpt-note-muted kpt-client-reading">${unresolvedReasons[reading.reason]}</span>`
+  }
   if (reading?.state !== 'measured') {
     return reading?.state === 'unreadable'
       ? html`<span className="kpt-note-muted">클라이언트 사용량을 확인할 수 없습니다.</span>`

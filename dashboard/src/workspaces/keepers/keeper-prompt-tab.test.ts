@@ -364,17 +364,19 @@ describe('Keeper → Prompt Time-Machine', () => {
         client_cache: settled ? {
           state: 'measured', scope: 'client_turn', runtime_id: final.runtime_profile,
           input_tokens: 988_277, cache_read_input_tokens: 67_893,
-        } : { state: 'unreported' },
+        } : { state: 'unresolved', reason: 'counter_regressed' },
       })),
     })
     mount()
-    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const note = () => container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')
+    await waitFor(() => expect(note()).not.toBeNull())
     expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
     settled = true
     click('.refresh-btn')
     await waitFor(() => {
       const client = container.querySelector<HTMLDataElement>('[data-testid="keeper-cache-panel"] data')
       expect(Number(client?.value)).toBeCloseTo(6.869835, 5)
+      expect(note()).toBeNull()
       const meter = container.querySelector('[role="meter"]')
       expect(Number(meter?.getAttribute('aria-valuemax'))).toBe(51_906)
       expect(Number(meter?.getAttribute('aria-valuenow'))).toBe(51_175)

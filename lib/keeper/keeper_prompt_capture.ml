@@ -1005,7 +1005,7 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
 
 (* --- Public JSON Projections --- *)
 
-let capture_response_to_json ~keeper ~client_cache capture =
+let capture_response_to_json ~keeper capture =
   let turn_ref =
     Ids.Turn_ref.make ~trace_id:capture.trace_id ~absolute_turn:capture.absolute_turn
   in
@@ -1027,7 +1027,6 @@ let capture_response_to_json ~keeper ~client_cache capture =
     ; "trace_id", `String capture.trace_id
     ; "absolute_turn", `Int capture.absolute_turn
     ; "captured_at", `Float capture.captured_at
-    ; "client_cache", Keeper_prompt_client_cache.to_json client_cache
     ; "blocks", `List (List.map rich_block_to_json capture.blocks)
     ; ( "assembled"
       , match capture.assembled with

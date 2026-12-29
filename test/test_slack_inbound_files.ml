@@ -676,11 +676,14 @@ let test_historical_upload_reads_the_actual_file () =
      Bot_app "B1"; Unknown_writer];
   check int "no download on an ambiguous share" 0 !transfers;
   writer := W.Standing Outside_text_laws.Stranger;
+  let channel_id = "11" in
   let route = Result.get_ok (Keeper_continuation_channel.discord ~guild_id:None
-      ~channel_id:"11" ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
+      ~channel_id ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
       ~user_id:"17" ()) in
-  let discord ?(channel_id = "11") ?(route = Some route) identity =
-    read ~source:(Discord {channel_id; route}) ~identity "text/csv" csv in
+  let discord_source ?(channel_id = channel_id) ?(route = Some route) () =
+    Content.Discord {channel_id; route} in
+  let discord ?channel_id ?route identity =
+    read ~source:(discord_source ?channel_id ?route ()) ~identity "text/csv" csv in
   let account = Outside_text_laws.Discord_account "17" in
   List.iter (fun blocked ->
     check string "metadata only outside the admitted Discord message" "metadata_only" (status blocked))
@@ -725,7 +728,7 @@ let test_historical_upload_reads_the_actual_file () =
   let frame = read ~presentation "video/mp4" tiny_mp4 in
   check string "a still frame is not playback" "poster" (status frame);
   check_png frame;
-  let discord_frame = read ~presentation ~source:(Discord {channel_id; route}) ~identity:account
+  let discord_frame = read ~presentation ~source:(discord_source ()) ~identity:account
       "video/mp4" tiny_mp4 in
   check string "same Discord video projection" "poster" (status discord_frame);
   check_png discord_frame;

@@ -167,6 +167,7 @@ describe('a look on the Lanes screen', () => {
       expect(document.activeElement).toBe(trigger)
       fireEvent.click(screen.getByRole('button', { name: '그림 필터 초기화' }))
       await waitFor(() => expect(new Set(ids())).toEqual(new Set(['press', 'news'])))
+      expect(document.activeElement).toBe(trigger)
       expect(drawn.at(-1)).toBe(stage)
       expect(room.savePatch).not.toHaveBeenCalled()
     } finally { room.leave() }

@@ -10,6 +10,13 @@ import type { LookFilters } from './look-filters'
 
 type Person = { readonly name: string; readonly group?: string | null }
 
+/** Only assigned, open work can put a Keeper in a Goal's picture without a line. */
+export function heldGoal(task: TaskItem) {
+  const name = task.assignee?.trim()
+  return name && task.goalId !== null && task.status !== 'Done' && task.status !== 'Cancelled'
+    ? { name, id: task.goalId } : null
+}
+
 /** A specific source or when-filter identifies the traffic. Otherwise a line can serve several Goals,
  * through a condition or either end. A shared Keeper does not extend a Goal to every line in the patch. */
 export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]) {
@@ -48,10 +55,12 @@ export function pictureScope(
   const selected = new Set(filters.keepers)
   const groups = new Set(filters.groups)
   const narrow = working || selected.size > 0 || groups.size > 0
-  const keepers = people.filter(k => (!working || k.activity === 'turning')
+  const keepers = !narrow ? people : people.filter(k => (!working || k.activity === 'turning')
     && (selected.size + groups.size === 0 || selected.has(k.name) || (k.group !== null && groups.has(k.group))))
   const names = new Set(keepers.map(k => k.name))
   const groupIds = new Set(keepers.flatMap(k => k.group ?? []))
+  // The group itself can receive a signal even when it has no member to take it.
+  if (!working) for (const id of groups) groupIds.add(id)
   const touches = (end: ParsedModuleAddr | null) => end?.kind === 'keeper' ? names.has(end.name)
     : end?.kind === 'group' && groupIds.has(end.id)
   const hasGoal = selectionOf(goals)
@@ -60,6 +69,7 @@ export function pictureScope(
 
   function cablesFor(patch: PatchbayPatch) {
     if (!hasFlow([patch.id])) return null
+    if (!narrow && links === null) return patch.cables
     const cables = patch.cables.filter(c => hasGoal(links?.get(c) ?? [])
       && (!narrow || touches(senderOf(c.fromJack)) || touches(receiverOf(c.toJack))))
     if (cables.length === 0 && (patch.cables.length > 0 || narrow || !hasGoal([]))) return null
@@ -74,8 +84,8 @@ export function pictureScope(
     const reached = new Set(visible?.flatMap(flow => flow.lines.flatMap(line => [...line.from.keepers, ...line.to.keepers])))
     if (focusGoal && !focusFlow) {
       for (const task of tasks) {
-        if (task.assignee !== null && task.goalId !== null && hasGoal([task.goalId])
-          && task.status !== 'Done' && task.status !== 'Cancelled') reached.add(task.assignee.trim())
+        const goal = heldGoal(task)
+        if (goal !== null && hasGoal([goal.id])) reached.add(goal.name)
       }
     }
     return keepers.filter(k => reached.has(k.name))

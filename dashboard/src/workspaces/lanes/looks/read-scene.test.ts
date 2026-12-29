@@ -401,6 +401,18 @@ describe('filtered pictures', () => {
     expect(read({ ...input, patches: null }).flows).toBeNull()
   })
 
+  it('keeps deliveries to a selected empty group in view until the reader asks for running members', () => {
+    const input = {
+      keepers: [keeper('ash')],
+      patches: patches([patch('unclaimed', [busy(2, { toJack: 'group:team.in.broadcast' })])], { groups: [group('team', 'Team')] }),
+    }
+    const filters = { ...ALL_VISIBLE, groups: ['team'] }
+    const empty = read({ ...input, filters })
+    expect(empty.keepers).toEqual([])
+    expect(empty.flows?.[0]?.receivers[0]).toMatchObject({ delivered: 2, end: { key: 'group:team', keepers: [] } })
+    expect(read({ ...input, filters: { ...filters, working: true } }, empty).flows).toEqual([])
+  })
+
   it('can focus an assigned Goal without wiring and leaves unrelated work on the same Keeper when hiding it', () => {
     const task = (id: string, goalId: string | null): TaskItem => ({
       id, title: id, status: 'InProgress', goalId, assignee: 'ash', priority: 1, description: null, verificationId: null,

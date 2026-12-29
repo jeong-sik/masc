@@ -240,7 +240,10 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
       ${filtered && now.flows !== null && (now.flows.length === 0 || now.keepers.length === 0) && html`
         <p className="lk-newer lk-filter-empty" role="status">
           ${now.flows.length === 0 ? '필터에 맞는 흐름이 없습니다.' : '필터에 맞는 Keeper가 없습니다.'}
-          <button type="button" className="lk-quiet" onClick=${() => filters.change(ALL_VISIBLE)}>전체 보기</button>
+          <button type="button" className="lk-quiet" onClick=${() => {
+            filters.change(ALL_VISIBLE)
+            frame.current?.focus({ preventScroll: true })
+          }}>전체 보기</button>
         </p>
       `}
       ${reached.value !== null && !hangs && html`<${ReachedRing} stage=${stage} boxOf=${() => boxOf(reached.peek())} />`}

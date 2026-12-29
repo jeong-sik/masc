@@ -506,10 +506,12 @@ function WorkflowsTabLookChoices(props: {
   readonly relayStoreRev: number
   readonly flowRead: FlowRead
 }) {
-  const { goals } = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
+  const { goals, goalsKnown, retainedWarnings } = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
   const { roster } = readKeeperRosterSources()
   const tasks = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
   return html`<${LookFilterChoices} control=${props.control} goals=${goals}
+    goalNotice=${!goalsKnown ? '이름을 확인할 수 없는 Goal은 ID로 표시합니다.'
+      : retainedWarnings.length > 0 ? '마지막으로 읽은 Goal 이름입니다.' : null}
     keepers=${roster.kind === 'value' ? roster.data.rows : []}
     tasks=${tasks.kind === 'value' ? tasks.data.tasks : EMPTY_TASKS}
     snapshot=${props.flowRead.kind === 'value' ? props.flowRead.snapshot : null} />`

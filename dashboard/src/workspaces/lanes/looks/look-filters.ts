@@ -1,20 +1,22 @@
 /** A personal selection for pictures. Only identifiers and choices go into browser storage. */
 import { signal } from '@preact/signals-react'
-import { array, boolean, nonEmpty, picklist, pipe, safeParse, strictObject, string, type InferOutput } from 'valibot'
+import { isNonBlank, isRecord, isStringArray } from '../../../lib/type-guards'
 
-const ids = array(pipe(string(), nonEmpty()))
-const selection = strictObject({ mode: picklist(['hide', 'only']), ids })
-const schema = strictObject({
-  flows: selection,
-  goals: selection,
-  keepers: ids,
-  groups: ids,
-  working: boolean(),
-  hideQuiet: boolean(),
-})
+export type FlowChoice = 'hide' | 'only'
 
-export type LookFilters = Readonly<InferOutput<typeof schema>>
-export type FlowChoice = LookFilters['flows']['mode']
+interface Choice {
+  readonly mode: FlowChoice
+  readonly ids: readonly string[]
+}
+
+export interface LookFilters {
+  readonly flows: Choice
+  readonly goals: Choice
+  readonly keepers: readonly string[]
+  readonly groups: readonly string[]
+  readonly working: boolean
+  readonly hideQuiet: boolean
+}
 
 export const ALL_VISIBLE: LookFilters = {
   flows: { mode: 'hide', ids: [] },
@@ -31,12 +33,29 @@ interface Selection {
   readonly warning: string | null
 }
 
+const ids = (value: unknown): value is readonly string[] =>
+  isStringArray(value) && value.every(isNonBlank) && new Set(value).size === value.length
+
+function choice(value: unknown): Choice | null {
+  if (!isRecord(value) || (value.mode !== 'hide' && value.mode !== 'only') || !ids(value.ids)) return null
+  return { mode: value.mode, ids: value.ids }
+}
+
+function decode(value: unknown): LookFilters | null {
+  if (!isRecord(value)) return null
+  const flows = choice(value.flows), goals = choice(value.goals)
+  const { keepers, groups, working, hideQuiet } = value
+  if (flows === null || goals === null || !ids(keepers) || !ids(groups)
+    || typeof working !== 'boolean' || typeof hideQuiet !== 'boolean') return null
+  return { flows, goals, keepers, groups, working, hideQuiet }
+}
+
 function stored(key: string): Selection {
   try {
     const raw = window.localStorage.getItem(key)
     if (raw === null) return { filters: ALL_VISIBLE, warning: null }
-    const result = safeParse(schema, JSON.parse(raw))
-    if (result.success) return { filters: result.output, warning: null }
+    const filters = decode(JSON.parse(raw))
+    if (filters !== null) return { filters, warning: null }
   } catch {
     // A damaged record or a browser denying storage must leave the picture usable.
   }

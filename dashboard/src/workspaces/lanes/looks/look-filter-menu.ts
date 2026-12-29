@@ -1,6 +1,6 @@
 /** Personal controls next to the picture picker. The menu always lists the unfiltered sources. */
 import { ListFilter, X } from 'lucide-react'
-import { useMemo, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { PopoverMenu, type PopoverMenuControls } from '../../../components/primitives/popover-menu'
 import { html } from '../../../lib/html'
 import { keeperGroupName } from '../../../lib/keeper-group'
@@ -10,15 +10,16 @@ import type { KeeperRosterItem } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
 import type { LanesGoal } from '../lanes-model'
 import { ALL_VISIBLE, filterCount, type LookFilters, type PictureFilters } from './look-filters'
-import { cableGoals } from './look-scope'
+import { cableGoals, heldGoal } from './look-scope'
 import './look-filter-menu.css'
 
 export function LookFilterMenu({ control, children }: { readonly control: PictureFilters; readonly children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null)
   const { filters, warning } = control.state.value
   const count = filterCount(filters)
   const label = count === 0 ? '필터' : `필터 ${count}`
   return html`
-    <div className="lk-filter-bar">
+    <div className="lk-filter-bar" ref=${bar}>
       <${PopoverMenu}
         role="dialog" fitViewport=${true} ariaLabel=${label}
         triggerClassName="ln-view-btn" triggerPressed=${count > 0} triggerTestId="lanes-look-filter"
@@ -28,7 +29,7 @@ export function LookFilterMenu({ control, children }: { readonly control: Pictur
         ${({ close }: PopoverMenuControls) => html`
           <header>
             <strong>그림 필터</strong>
-            <button type="button" className="ln-view-btn" onClick=${() => control.change(ALL_VISIBLE)}>전체 초기화</button>
+            <button type="button" className="ln-view-btn" onClick=${() => { control.change(ALL_VISIBLE); close() }}>전체 초기화</button>
             <button type="button" className="ln-view-btn" aria-label="필터 닫기" onClick=${close}><${X} size=${16} /></button>
           </header>
           <div className="lk-filter-flags">
@@ -38,12 +39,16 @@ export function LookFilterMenu({ control, children }: { readonly control: Pictur
               onChange=${() => control.change({ ...filters, hideQuiet: !filters.hideQuiet })} />조용한 흐름 숨기기</label>
           </div>
           ${children}
-          <p>이 브라우저의 내 계정에 저장됩니다. 질문은 계속 표시됩니다.</p>
+          <p>${warning ?? '이 브라우저의 내 계정에 저장됩니다.'} 질문은 계속 표시됩니다.
+            ${count > 0 && '배선은 패치베이에서 편집하세요.'}</p>
         `}
       <//>
       ${count > 0 && html`
         <button type="button" aria-label="그림 필터 초기화" title="그림 필터 초기화" className="ln-view-btn"
-          onClick=${() => control.change(ALL_VISIBLE)}><${X} size=${14} /></button>
+          onClick=${() => {
+            control.change(ALL_VISIBLE)
+            bar.current?.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')?.focus()
+          }}><${X} size=${14} /></button>
       `}
       ${warning !== null && html`<span role="status">${warning}</span>`}
     </div>
@@ -74,7 +79,8 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
     for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) linked.add(id)
   }
   for (const task of tasks) {
-    if (task.goalId !== null && task.assignee !== null && task.status !== 'Done' && task.status !== 'Cancelled') linked.add(task.goalId)
+    const held = heldGoal(task)
+    if (held !== null) linked.add(held.id)
   }
   const titles = new Map(goals.map(g => [g.id, g.title]))
   return {
@@ -85,7 +91,7 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
   }
 }
 
-export function LookFilterChoices(props: Sources & { readonly control: PictureFilters }) {
+export function LookFilterChoices(props: Sources & { readonly control: PictureFilters; readonly goalNotice: string | null }) {
   const { control, snapshot, keepers, tasks, goals } = props
   const { filters } = control.state.value
   const [facet, setFacet] = useState<Facet>(() => facets.find(field => idsOf(filters, field).length > 0) ?? 'flows')
@@ -118,7 +124,10 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
         `)}
       </div>
     `}
-    ${facet === 'goals' && html`<p>연결과 진행 중인 작업 기준입니다. 다른 Goal과 공유하는 연결은 함께 숨겨야 사라집니다.</p>`}
+    ${facet === 'goals' && html`
+      <p>연결이나 담당자가 있는 작업에서 선택합니다. 공유 연결은 관련 Goal을 모두 숨길 때 사라집니다.</p>
+      ${props.goalNotice !== null && html`<p role="status">${props.goalNotice}</p>`}
+    `}
     <input className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}
       aria-label=${labels[facet] + ' 검색'} value=${query} autoComplete="off"
       onChange=${(e: ChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />

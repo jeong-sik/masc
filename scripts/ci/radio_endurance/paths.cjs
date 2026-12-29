@@ -37,14 +37,16 @@ async function monitor(browser,base){
     window.peers=()=>[...ids.keys()].map(x=>x.connectionState);
     window.sampleSignal=async id=>{
       const item=document.getElementById(id);
-      const c=new AudioContext();
+      const c=new AudioContext({sampleRate:48000});
       await c.resume();
       const stream=item.captureStream();
       const source=c.createMediaStreamSource(stream);
       const analyser=c.createAnalyser();
-      analyser.fftSize=8192;
+      analyser.fftSize=16384;
+      analyser.smoothingTimeConstant=0;
       source.connect(analyser);
       try {
+        const windows=[];
         const until=performance.now()+3500;
         let hz=0,rms=0;
         while(performance.now()<until){
@@ -58,9 +60,16 @@ async function monitor(browser,base){
           }
           hz=crossings*c.sampleRate/wave.length;
           rms=Math.sqrt(energy/wave.length);
-          if(rms>.005)break;
+          const bins=new Float32Array(analyser.frequencyBinCount);
+          analyser.getFloatFrequencyData(bins);
+          let index=0;
+          for(let j=1;j<bins.length;j++)if(bins[j]>bins[index])index=j;
+          windows.push({crossings:hz,frequency:index*c.sampleRate/analyser.fftSize,rms});
+          if(windows.length===6)break;
         }
-        return {hz,rms,at:item.currentTime,rate:c.sampleRate,muted:item.muted};
+        const stable=windows.slice(1);
+        hz=stable.map(w=>w.frequency).sort((a,b)=>a-b)[2];
+        return {hz,rms,at:item.currentTime,rate:c.sampleRate,muted:item.muted,playbackRate:item.playbackRate,windows};
       } finally {
         stream.getTracks().forEach(t=>t.stop());
         await c.close();
@@ -124,12 +133,22 @@ async function stage(page){
       rendered:el.getVideoPlaybackQuality().totalVideoFrames};
   });
   observations.first=await image();
+  observations.top=await page.locator("#vault-video").evaluate(v=>v.getBoundingClientRect().top+scrollY);
+  observations.featured=await page.locator("#stage-jump").isVisible();
+  await page.screenshot({path:path.join(out,"stage-receiver.png")});
   observations.stage=await page.evaluate(()=>sampleSignal("vault-video"));
   await page.waitForFunction(at=>document.getElementById("vault-video").currentTime>at+.5,observations.first.at);
   observations.next=await image();
   await page.locator("#vault-video").screenshot({path:path.join(out,"stage.png")});
   assert(observations.next.pixels!==observations.first.pixels&&observations.next.rendered>observations.first.rendered);
-  assert(Math.abs(observations.stage.hz-750)<12&&observations.stage.rms>0);
+  if(observations.featured){
+    assert(observations.top<200);
+    assert(await page.isHidden("#studio-screen"));
+    await page.click("#picture-fullscreen");
+    await page.waitForFunction(()=>document.fullscreenElement===document.getElementById("broadcast-stage"));
+    await page.screenshot({path:path.join(out,"stage-full.png")});
+    await page.evaluate(()=>document.exitFullscreen());
+  }
   await page.click("#replay-card > summary");
   await page.click("#replay-list .replay-rows button");
   await page.waitForFunction(()=>document.getElementById("replay-audio").currentTime>.1);
@@ -139,7 +158,8 @@ async function stage(page){
   await page.screenshot({path:path.join(out,"replay.png")});
   assert(observations.stagePaused&&Math.abs(observations.replay.hz-500)<12);
   await page.click("#replay-close");
-  await page.waitForSelector("#studio-screen[aria-label]:visible");
+  if(observations.featured)await page.waitForSelector("#stage-jump:visible");
+  else await page.waitForSelector("#studio-screen[aria-label]:visible");
   await page.waitForFunction(at=>{
     const v=document.getElementById("vault-video");
     return !v.paused&&v.currentTime>at;
@@ -147,6 +167,8 @@ async function stage(page){
   observations.returned=await image();
   observations.final=await page.evaluate(()=>sampleSignal("vault-video"));
   assert(Math.abs(observations.final.hz-750)<12&&await page.isHidden("#replay"));
+  assert(Math.abs(observations.stage.hz-750)<12&&observations.stage.rms>0);
+  assert(observations.featured,"The media must be visible in the primary picture position");
 }
 async function run(){
   const browser=await chromium.launch();

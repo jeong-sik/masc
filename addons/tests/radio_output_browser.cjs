@@ -241,6 +241,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         assert.equal((await publicPage.request.get(publicOrigin + asset.pathname)).status(), 404);
       }
     }
+    await desk.waitForSelector("#hls-interval:visible");
     const recording = command("record");
     await capture(desk, "simulcast");
     await expectTone(publicPage, 2000);
@@ -264,6 +265,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
     assert(steady.largest_jpeg_bytes > 0 && steady.largest_jpeg_bytes <= steady.jpeg_limit_bytes);
     assert(Math.max(...Object.values(report.jpegByScene)) >= steady.largest_jpeg_bytes);
+    const interval = steady.output.last_interval;
+    assert(interval.end_frame > ready.output.frames);
+    assert.equal(interval.fresh + interval.held + interval.slate, interval.seconds * steady.output.fps);
     assert(steady.output.silent_blocks > 0);
     assert.equal(steady.output.slate_frames, 0, "Unexpected colour bars in the programme");
     assert(steady.output.max_silent_ms > 3500, "Console did not detect the interruption");
@@ -276,6 +280,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal((await desk.request.get(origin + links.tv)).status(), 404);
     assert.equal((await desk.request.get(origin + links.radio)).status(), 404);
     await desk.waitForSelector("#hls-state[data-state=revoked]");
+    assert(await desk.isHidden("#hls-interval"));
     assert(await monitor.isVisible("#studio-screen"));
     // The revoke response can arrive before the next JPEG even at
     // 24 fps. Observe two new browser paints and the first one's ACK.

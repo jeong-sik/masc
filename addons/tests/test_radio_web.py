@@ -1250,6 +1250,7 @@ async function runAppTest() {
   song = { ...makeOnAir("bridge", "Interval"), continuity: true };
   await onAirIntervalFn();
   assert.strictEqual(els.get("live-state").textContent, "ON AIR");
+  assert.ok(els.get("np-kind").textContent.startsWith("BACKUP"), "the item names its source");
   assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a break names no programme on air");
 
   // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
@@ -1257,6 +1258,7 @@ async function runAppTest() {
   song.playing = { id: "song-C", kind: "track", duration: 180, elapsed: 12,
     track: { audio_url: "/track/local:sample01" } };
   await onAirIntervalFn();
+  assert.ok(!els.get("np-kind").textContent.includes("BACKUP"), "the producer is back");
   const playing = syncCalls.length;
   const stops = stopCalls;
   unavailable = 503;

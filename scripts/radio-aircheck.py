@@ -154,7 +154,7 @@ def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
 
 def measure(file: Path, seconds: int, *, video: bool) -> dict:
     streams = json.loads(subprocess.check_output([
-        "ffprobe", "-loglevel", "error", "-count_frames", "-show_entries",
+        "ffprobe", "-loglevel", "error", "-threads", "1", "-count_frames", "-show_entries",
         "stream=codec_type,codec_name,width,height,sample_rate,channels,start_time,duration,avg_frame_rate,nb_read_frames",
         "-of", "json", str(file),
     ]))["streams"]

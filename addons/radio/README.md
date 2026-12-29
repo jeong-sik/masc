@@ -833,8 +833,9 @@ or closes that cue. When the stage closes,
 the automatic picture resumes if it was on. Switching the picture never
 creates another player or starts a second audio source.
 
-If the public receiver takes over during a station restart, **Backup**
-identifies its transmission. The picture follows the item the relay can
+If the public receiver takes over during a station restart, the station
+stays **On air**. **Backup** identifies the source beside the current
+item and on the picture. The picture follows the item the relay can
 still play or its approved station break. It clears expired credits even
 while reconnecting. A new or returning listener can keep the picture on.
 The relay cannot attach to a local studio.
@@ -933,7 +934,10 @@ seconds) from observation before falling back to colour bars and silence.
 This wait may use at most half of the time left before the six-second
 write deadline, leaving time to send the fallback. The wait leaves
 the studio screens and station clock running. The console counts
-repeats, colour bars and silent blocks separately.
+repeats, colour bars and silent blocks separately. It also breaks down
+the last complete two seconds of encoder input. A new JPEG may show
+the same scene. These figures measure the submitted frames, not pixel
+motion or the time a viewer saw the picture.
 The meter measures the current block's input peak before AAC encoding. It
 shows elapsed digital silence when all samples in the block are zero.
 
@@ -963,7 +967,8 @@ integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
 container timestamps. The counters under `while_recording` cover the wall
 time of the capture. The first recorded frames can predate that interval
-because the player opens an existing live window. Open `index.html` in the same directory for an
+because the player opens an existing live window.
+Open `index.html` in the same directory for an
 offline review with seek buttons. The report flags digital quiet below
 −60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
 −60 dB for 2 s. An intentional still or pause can also meet these criteria.
@@ -971,8 +976,8 @@ The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#sil
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
 
-To measure the actual picture and sound transition, run the disposable station with a cleared test speech MP3 of at least
-15 seconds. Two calibration tones exercise approval, mute, recovery and
+To measure the picture and sound transition, run the disposable station
+with a cleared test speech MP3 of at least 15 seconds. Two calibration tones exercise approval, mute, recovery and
 replacement of a local track. Set `--profile studio` for the smaller format
 or `--profile full-hd --stereo` to verify an HD master panned hard left
 after centred speech. The rehearsal compares the decoded samples on both

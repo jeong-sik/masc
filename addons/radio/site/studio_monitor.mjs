@@ -85,7 +85,16 @@ export function outputMonitor(t) {
     audio.textContent = links ? sound(output.sound) : "";
     if (links) audio.dataset.sound = output.sound;
     else delete audio.dataset.sound;
-    $("hls-stats").textContent = size(output) + " · " + output.frames + t(" frames", "프레임")
+    const interval = $("hls-interval");
+    const last = output.last_interval;
+    interval.hidden = !links || !last;
+    if (links && last) {
+      const text = t("Last ", "직전 ") + last.seconds + t(" s · new ", "초 · 새 화면 ") + last.fresh
+        + t(" · repeated ", " · 반복 ") + last.held + t(" · colour bars ", " · 컬러바 ") + last.slate
+        + t(" · silent blocks ", " · 무음 블록 ") + last.silent;
+      if (interval.textContent !== text) interval.textContent = text;
+    }
+    $("hls-stats").textContent = size(output) + t(" · total ", " · 누적 ") + output.frames + t(" frames", "프레임")
       + t(" · repeated ", " · 반복 ") + output.held_frames
       + (output.frames ? " (" + (100 * output.held_frames / output.frames).toFixed(1) + "%)" : "")
       + t(" · late input (now / max) ", " · 입력 지연(현재 / 최대) ")

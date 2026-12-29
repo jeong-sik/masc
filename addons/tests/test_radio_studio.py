@@ -379,6 +379,30 @@ class LocalStudio(receiver.StationCase):
             with self.subTest(following=following.segment, delay=delay):
                 await exercise(following, delay)
 
+    async def test_completed_input_intervals_keep_silence_separate_from_picture_loss(self) -> None:
+        output, permit = self.grant(b"local")
+        room = Transmission(lambda: Programme({}, None), self.air.clock)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        quiet = stream.sound.silence
+        sound = b"\x00\x40" * (len(quiet) // 2)
+        self.assertIsNone(stream.report()["last_interval"])
+        previous = None
+        for n, number in enumerate([*range(1, 13), *([12] * 8), *([None] * 4)]):
+            stream._delivered(number, previous, sound if n < 18 else quiet)
+            previous = number
+        first = {"seconds": 2, "end_frame": 24, "fresh": 12, "held": 8, "slate": 4, "silent": 6}
+        self.assertEqual(stream.report()["last_interval"], first)
+        for number in range(13, 37):
+            self.assertEqual(stream.report()["last_interval"], first)
+            stream._delivered(number, previous, sound)
+            previous = number
+        report = stream.report()
+        self.assertEqual(report["last_interval"],
+                         {"seconds": 2, "end_frame": 48, "fresh": 24, "held": 0, "slate": 0, "silent": 0})
+        self.assertEqual((report["held_frames"], report["slate_frames"], report["silent_blocks"]), (8, 4, 6))
+        self.assertEqual((report["pcm_peak_dbfs"], report["silent_ms"], report["max_silent_ms"]), (-6.0, 0, 500))
+
     async def test_overdue_cut_without_a_picture_can_still_send_silence_and_resume(self) -> None:
         output, permit = self.grant(b"local")
         next_show = Programme({}, None)

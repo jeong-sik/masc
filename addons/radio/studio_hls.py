@@ -114,6 +114,8 @@ class Simulcast:
         self.silent_blocks = 0
         self.silent_run = 0
         self.max_silent_run = 0
+        self.last_interval: dict[str, int] | None = None
+        self._at_interval = (0, 0, 0)
         self.peak_dbfs: float | None = None
         self.task: asyncio.Task[None] | None = None
 
@@ -132,6 +134,7 @@ class Simulcast:
             "encoder_late_ms": round(self.encoder_late * 1000, 1),
             "max_encoder_late_ms": round(self.max_encoder_late * 1000, 1),
             "slate_frames": self.slate_frames, "silent_blocks": self.silent_blocks,
+            "last_interval": self.last_interval,
             "playlists": {name.split(".")[0]: self.base + name for name in PLAYLISTS}
             if self.state == State.LIVE else None,
         }
@@ -150,6 +153,27 @@ class Simulcast:
                 samples.byteswap()
             self.peak_dbfs = round(20 * math.log10(max(max(samples), -min(samples)) / 32768), 1)
             self.silent_run = 0
+
+    def _delivered(self, number: int | None, previous: int | None, block: bytes) -> None:
+        # Count only complete pairs passed to the encoder. A new input
+        # means the console submitted another JPEG, even for a still.
+        if number is None:
+            self.slate_frames += 1
+        elif number == previous:
+            self.held_frames += 1
+        self._meter(block)
+        self.frames += 1
+        length = SEGMENT_SECONDS * self.picture.fps
+        if self.frames % length == 0:
+            old_held, old_slate, old_silent = self._at_interval
+            held = self.held_frames - old_held
+            slate = self.slate_frames - old_slate
+            self.last_interval = {
+                "seconds": SEGMENT_SECONDS, "end_frame": self.frames,
+                "fresh": length - held - slate, "held": held, "slate": slate,
+                "silent": self.silent_blocks - old_silent,
+            }
+            self._at_interval = self.held_frames, self.slate_frames, self.silent_blocks
 
     async def close(self) -> None:
         self.state = State.CLOSED
@@ -265,16 +289,12 @@ class Simulcast:
                 if self.state not in (State.STARTING, State.LIVE):
                     return
                 slate = current is None
-                if current is None:
-                    self.slate_frames += 1
-                elif current.number == previous:
-                    self.held_frames += 1
-                previous = current.number if current else None
                 process.stdin.write(current.jpeg if current else bars)
                 await process.stdin.drain()
                 await loop.sock_sendall(sender, block)
-                self._meter(block)
-                self.frames += 1
+                number = current.number if current else None
+                self._delivered(number, previous, block)
+                previous = number
                 self.encoder_late = max(0.0, loop.time() - (started + self.frames / self.picture.fps))
                 self.max_encoder_late = max(self.max_encoder_late, self.encoder_late)
                 if self.state == State.STARTING and all((folder / name).is_file() for name in PLAYLISTS):

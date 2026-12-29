@@ -1104,7 +1104,7 @@
     pill.classList.toggle("is-waiting", data.state === "waiting");
     pill.classList.toggle("is-off-schedule", data.state === "off_schedule");
     stateEl.textContent = data.state === "live"
-      ? (data.continuity ? requestText("BACKUP", "예비 방송") : requestText("ON AIR", "방송 중"))
+      ? requestText("ON AIR", "방송 중")
       : (data.state === "off_schedule"
         ? requestText("OFF SCHEDULE", "쉬는 시간")
         : (data.state === "waiting" ? requestText("STANDBY", "준비 중") : requestText("OFF AIR", "방송 멈춤")));
@@ -1156,7 +1156,10 @@
         track: (seg.track && srcLabelMap[seg.track.source]) || requestText("MUSIC", "노래"),
         spot: speech,
       };
-      npKindEl.textContent = kindMap[seg.kind] || requestText("LIVE", "방송 중");
+      // A relay break is still on air. Identify the source alongside
+      // the item, independently of the station's live status.
+      const kind = kindMap[seg.kind] || requestText("LIVE", "방송 중");
+      npKindEl.textContent = data.continuity ? requestText("BACKUP · ", "예비 방송 · ") + kind : kind;
       if (npKindEl && npKindEl.classList) {
         npKindEl.classList.toggle("is-panel", Boolean(seg.is_panel));
         npKindEl.classList.toggle("is-standby", Boolean(seg.is_standby));

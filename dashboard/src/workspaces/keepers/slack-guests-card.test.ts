@@ -6,6 +6,7 @@ import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { keeperPath, patchbayPath } from '../../routes/paths'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { pendingGateApprovals, resetShellStateForTests, shellToasts, type PendingGateItem } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
@@ -109,6 +110,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     vi.restoreAllMocks()
     resetAuthStateForTests()
     resetShellStateForTests()
+    resetRouterForTests()
   })
 
   it('keeps each invited account visible when its name is absent or unreadable', async () => {
@@ -165,22 +167,25 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     }) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     const status = () => view.getByTestId('slack-guest-status')
-    const link = () => view.container.querySelector('[data-action="open-approvals"]')
+    const openChat = () => button(view.container, 'open-approvals')
     await waitFor(() => expect(status().dataset.tone).toBe('ok'))
     // Another Keeper's wait, and one that the Auto Judge still reads, hold no work of this Keeper for a person.
     act(() => { pendingGateApprovals.value = [wait('other', { keeper: 'desk' }), wait('judged', { phase: 'judging' })] })
     expect(status().dataset.tone).toBe('ok')
-    expect(link()).toBeNull()
+    expect(openChat()).toBeNull()
 
     act(() => { pendingGateApprovals.value = [wait('later', { requestedAt: Date.now() / 1000 - 60 }), wait('first')] })
     expect(status().dataset.tone).toBe('warn')
     expect(status().textContent).toContain('2건')
     expect(status().textContent).toContain('35분')
-    expect(link()?.getAttribute('href')).toBe(`#${keeperPath('sangsu', 'chat')}`)
+    // A person's Keeper opens by the id and the query of its own page.
+    act(() => { navigate(`${keeperPath('my-sangsu', 'config')}?scope=personal`) })
+    fireEvent.click(openChat()!)
+    expect(currentRoute.value).toMatchObject({ path: keeperPath('my-sangsu', 'chat'), query: { scope: 'personal' } })
 
     act(() => { pendingGateApprovals.value = [] })
     expect(status().dataset.tone).toBe('ok')
-    expect(link()).toBeNull()
+    expect(openChat()).toBeNull()
   })
 
   it('shows which calls wait for a person and whether answers are reviewed', async () => {

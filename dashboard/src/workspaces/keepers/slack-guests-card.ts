@@ -9,7 +9,7 @@ import { formatDuration } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { patchbayPath, settingsConnectorsPath } from '../../routes/paths'
-import { currentRoute, keeperTabAddress } from '../../routes/router'
+import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import { pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
 import { chatApprovalsOf } from './keeper-chat-approvals'
 import {
@@ -65,10 +65,10 @@ function HeldFor({ since }: { readonly since: number }) {
   return html`<p className="kp-wrap-text">${words.heldFor(formatDuration(Math.max(0, nowSecondsSignal.value - since)))}</p>`
 }
 
-/** The page's own id when there is one: a person's Keeper is addressed by it and by its roster. */
-function chatAddress(keeperName: string): string {
-  const { workspace, entityId, query } = currentRoute.value
-  return keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat')
+/** Keeps the page's own id and query: a person's Keeper is addressed by them. */
+function openChat(keeperName: string): void {
+  const { workspace, entityId, query } = currentRoute.peek()
+  navigate(keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat'))
 }
 
 /** What a guest's request meets between the Keeper and the answer. */
@@ -438,7 +438,9 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
           ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
           ${held && html`
-            <a className="btn-primary btn-sm" data-action="open-approvals" href=${`#${chatAddress(keeperName)}`}>${words.openApprovals}</a>
+            <button type="button" className="btn-primary btn-sm" data-action="open-approvals" onClick=${() => openChat(keeperName)}>
+              ${words.openApprovals}
+            </button>
           `}
           ${pathShut && patchbayLink}
         </div>

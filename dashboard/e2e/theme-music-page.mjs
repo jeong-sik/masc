@@ -65,6 +65,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  page.on('console', msg => {
+    if (['warning','error'].includes(msg.type())) console.log('MUSIC_HINT', msg.text().slice(0,280))
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {

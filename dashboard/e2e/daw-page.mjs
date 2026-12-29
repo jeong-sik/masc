@@ -65,6 +65,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory, trial
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  page.on('console', msg => {
+    if (['warning','error'].includes(msg.type())) console.log('AUDIO_HINT', trial.name, msg.text().slice(0,280))
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -248,6 +251,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, trial
     assert.deepEqual(await reported.jsonValue(), [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
+    console.log('STUDIO_MESSAGE', trial.name, await page.locator('[data-el="message"], [data-el="play"]').allTextContents().catch(()=>[]))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })
     throw error
   } finally { await context.close() }

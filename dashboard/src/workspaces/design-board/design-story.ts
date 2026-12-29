@@ -235,19 +235,23 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   // Revisiting a design shows its last reading while the next one arrives.
   // Changes to the status and toolbar leave the cards and their links alone.
   // Each thumbnail and each answer still follows its own signal.
-  const story = useMemo(() => {
-    if (!design) return []
+  const rows = useMemo(() => {
+    if (!design) return
     const index = indexStory(design.drafts, words ?? [], width)
-    return storyOf(design).map(event => {
-      // Leaving the history closes questions, file readers and downloads.
-      if (!shown && event.kind !== 'draft') return null
+    const events = storyOf(design)
+    const all = events.map(event => {
       switch (event.kind) {
         case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} card=${cardFor(event.draft, index)} />`
         case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
         case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
       }
     })
-  }, [board, design, name, width, words, shown])
+    // Close questions, file readers and downloads when leaving. Keep
+    // the very same draft elements without rebuilding their index.
+    const cards = events.length === design.drafts.length ? all : all.filter((_, i) => events[i]?.kind === 'draft')
+    return { all, cards }
+  }, [board, design, name, width, words])
+  const story = (shown ? rows?.all : rows?.cards) ?? []
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
 

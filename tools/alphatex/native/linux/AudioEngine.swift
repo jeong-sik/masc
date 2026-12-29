@@ -18,6 +18,9 @@ final class AVAudioTime {
     init(sampleTime: AVAudioFramePosition, atRate rate: Double) {
         hostTime = 0; self.sampleTime = sampleTime; sampleRate = rate; isHostTimeValid = false; isSampleTimeValid = true
     }
+    init(hostTime: UInt64, sampleTime: AVAudioFramePosition, atRate rate: Double) {
+        self.hostTime = hostTime; self.sampleTime = sampleTime; sampleRate = rate; isHostTimeValid = true; isSampleTimeValid = true
+    }
     static func seconds(forHostTime host: UInt64) -> Double { Double(host) / 1e9 }
     static func hostTime(forSeconds seconds: Double) -> UInt64 { UInt64((seconds * 1e9).rounded()) }
 }
@@ -58,8 +61,8 @@ class AVAudioNode {
     fileprivate(set) weak var engine: AVAudioEngine?
     // nil while the engine is not rendering.
     var lastRenderTime: AVAudioTime? { engine?.lastRender }
-    fileprivate func connect(_ format: AVAudioFormat) throws {}
-    fileprivate func render(_ block: RenderBlock) {}
+    func connect(_ format: AVAudioFormat) throws {}
+    func render(_ block: RenderBlock) {}
     // The device played nothing for a while; time went on.
     // `frames` from `start` on were not heard.
     fileprivate func skip(_ frames: Int, from start: Int64, rate: Double) {}
@@ -83,14 +86,14 @@ final class AVAudioSourceNode: AVAudioNode {
     fileprivate let fill: (Int, UInt64?, UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>) -> Bool
     private var buffer: AVAudioPCMBuffer?
     fileprivate init(_ fill: @escaping (Int, UInt64?, UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>) -> Bool) { self.fill = fill }
-    fileprivate override func connect(_ format: AVAudioFormat) throws {
+    override func connect(_ format: AVAudioFormat) throws {
         guard let playback = engine?.outputNode.playback, format.sampleRate == playback.rate, format.channelCount == 2,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(playback.period)) else {
             throw AudioFailure("a live source plays stereo at the output rate")
         }
         self.buffer = buffer
     }
-    fileprivate override func render(_ block: RenderBlock) {
+    override func render(_ block: RenderBlock) {
         guard let samples = buffer?.floatChannelData, !fill(block.frames, block.host, samples[0], samples[1]) else { return }
         block.add(samples, channels: 2, at: 0, frames: block.frames)
     }
@@ -126,7 +129,7 @@ final class AVAudioPlayerNode: AVAudioNode {
     private var rendered: Double? // source position of the last block
 
     var isPlaying: Bool { lock.withLock { playing } }
-    fileprivate override func connect(_ format: AVAudioFormat) throws {
+    override func connect(_ format: AVAudioFormat) throws {
         guard let playback = engine?.outputNode.playback, let outputFormat = AVAudioFormat(standardFormatWithSampleRate: playback.rate, channels: format.channelCount),
               let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: UInt32(playback.period)),
               let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { throw AudioFailure("cannot allocate audio player buffers") }
@@ -163,7 +166,7 @@ final class AVAudioPlayerNode: AVAudioNode {
         }
     }
 
-    fileprivate override func render(_ block: RenderBlock) {
+    override func render(_ block: RenderBlock) {
         lock.withLock {
             guard playing, let format, let resampler, let output, let samples = output.floatChannelData else { return }
             var offset = 0

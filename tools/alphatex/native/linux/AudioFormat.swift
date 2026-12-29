@@ -28,6 +28,7 @@ final class AVAudioFormat: Equatable {
     let sampleRate: Double
     let channelCount: AVAudioChannelCount
     let channelLayout: AVAudioChannelLayout?
+    let commonFormat = AVAudioCommonFormat.pcmFormatFloat32, isInterleaved = false
     var settings: [String: Any] { ["AVSampleRateKey": sampleRate, "AVNumberOfChannelsKey": channelCount] }
     init(standardFormatWithSampleRate rate: Double, channelLayout layout: AVAudioChannelLayout) {
         sampleRate = rate; channelCount = layout.channelCount; channelLayout = layout

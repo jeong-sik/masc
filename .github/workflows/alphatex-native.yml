@@ -80,6 +80,9 @@ jobs:
       - name: Audio programs on an ALSA loopback card
         if: steps.scope.outputs.web_only != 'true'
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-audio.mjs "$RUNNER_TEMP/alphatex-programs"
+      - name: Recorder on the loopback cards
+        if: steps.scope.outputs.web_only != 'true'
+        run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-recorder.mjs "$RUNNER_TEMP/alphatex-programs"
 
   native:
     name: Compile and run the alphatex native harnesses

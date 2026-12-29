@@ -10,7 +10,7 @@ import './settings-save-dock.css'
 type FocusRef = RefObject<HTMLElement | null>
 
 const warnings = (result: ConfigPatchResult) => result.validation_warnings.length > 0 && html`
-  <div className="ap-error sev-warn">
+  <div className="ap-error sev-warn" role="status">
     ${result.validation_warnings.map((warning, i) => html`<div key=${i}>${warning}</div>`)}
   </div>
 `

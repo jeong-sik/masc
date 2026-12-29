@@ -5702,6 +5702,65 @@ describe('workspaces/runtime', () => {
     })
   })
 
+  it('ToolsTab MCP clients cycles aria-sort (none -> ascending -> descending -> none) on the sortable header and reorders rows', async () => {
+    const baseClient = makeMcpClientsPayload().data.mcpClients.clients[0]!
+    const clients = [
+      { ...baseClient, id: 'TWNwQ2xpZW50OmJldGE=', name: 'beta-client' },
+      { ...baseClient, id: 'TWNwQ2xpZW50OmFscGhh', name: 'alpha-client' },
+      { ...baseClient, id: 'TWNwQ2xpZW50OmdhbW1h', name: 'gamma-client' },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
+        return jsonResponse({
+          data: {
+            mcpClients: {
+              generatedAt: '2026-12-07T11:00:00Z',
+              readFailures: [],
+              clients,
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    fireEvent.click(
+      Array.from(container.querySelectorAll('button[role="tab"]'))
+        .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
+    )
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="mcp-client-row"]')).toHaveLength(3)
+    })
+
+    const table = container.querySelector('[data-testid="mcp-clients-table"]')!
+    const headers = [...table.querySelectorAll<HTMLTableCellElement>('thead th[scope="col"]')]
+    const sortHeader = headers[0]!
+    const sortBtn = sortHeader.querySelector<HTMLButtonElement>('.dtable-sort-btn')!
+    const rowNames = () => [...table.querySelectorAll('[data-testid="mcp-client-row"] td:first-child')].map((td) => td.textContent?.trim())
+
+    expect(headers.slice(1).map((th) => th.getAttribute('aria-sort'))).toEqual([null, null, null])
+    expect(sortHeader.getAttribute('aria-sort')).toBe('none')
+    expect(rowNames()).toEqual(['beta-client', 'alpha-client', 'gamma-client'])
+
+    fireEvent.click(sortBtn)
+    expect(sortHeader.getAttribute('aria-sort')).toBe('ascending')
+    expect(rowNames()).toEqual(['alpha-client', 'beta-client', 'gamma-client'])
+
+    fireEvent.click(sortBtn)
+    expect(sortHeader.getAttribute('aria-sort')).toBe('descending')
+    expect(rowNames()).toEqual(['gamma-client', 'beta-client', 'alpha-client'])
+
+    fireEvent.click(sortBtn)
+    expect(sortHeader.getAttribute('aria-sort')).toBe('none')
+    expect(rowNames()).toEqual(['beta-client', 'alpha-client', 'gamma-client'])
+  })
+
   it('ToolsTab enters on default catalog with 0 mcpClients requests, then catalog -> clients -> catalog -> clients reads again only once the TTL has passed', async () => {
     const clock = startClock()
     try {

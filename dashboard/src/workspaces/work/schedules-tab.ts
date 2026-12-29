@@ -352,6 +352,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           </select>
           <input
             type="search"
+            enterKeyHint="search"
             data-shortcut-search="true"
             data-testid="schedules-search"
             className="wk-input wk-filter-search"
@@ -363,7 +364,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             onKeyDown=${handleSearchKeyDown}
           />
           ${normalizedSearch !== '' && html`
-            <span className="mono tnum" data-testid="schedules-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+            <span className="mono tnum" data-testid="schedules-filter-count" aria-live="polite" aria-atomic="true" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
               ${filteredRows.length} / ${rows.length}
             </span>
           `}

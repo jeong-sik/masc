@@ -347,6 +347,7 @@ function TokensBody(props: {
         <div className="qo-tokens-filter" data-testid="qo-tokens-filter">
           <input
             type="search"
+            enterKeyHint="search"
             className="ap-input qo-tokens-search"
             data-shortcut-search="true"
             data-testid="qo-tokens-search"
@@ -365,7 +366,7 @@ function TokensBody(props: {
             onClick=${() => setErrorsOnly((v) => !v)}
           >오류 있음 (${errorRuntimeCount})</button>
           ${isFiltering && html`
-            <span className="qo-note mono tnum" data-testid="qo-tokens-filter-count">${filteredRuntimes.length} / ${allRuntimes.length}</span>
+            <span className="qo-note mono tnum" aria-live="polite" aria-atomic="true" data-testid="qo-tokens-filter-count">${filteredRuntimes.length} / ${allRuntimes.length}</span>
           `}
         </div>
         ${isFiltering

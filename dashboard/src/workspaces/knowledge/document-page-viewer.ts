@@ -55,6 +55,7 @@ import {
 } from '../../core/auth'
 import { useBackdropPress } from '../../lib/backdrop-press'
 import { tCommon } from '../../lib/copy'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -895,6 +896,7 @@ function DocumentPageSlot({
             className="dpv-page-img"
             src=${loadState.url}
             alt=${`${attachment.filename ?? '문서'} ${pageNumber}쪽`}
+            decoding="async"
           />
         `}
         ${loadState.kind === 'loading' && html`
@@ -965,15 +967,7 @@ export function DocumentPageViewerModal({
 
   useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
 
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialogRef.current?.focus()
-    return () => {
-      if (previousFocus && previousFocus.isConnected) {
-        previousFocus.focus()
-      }
-    }
-  }, [])
+  useFocusScope({ containerRef: dialogRef, active: true, initialFocus: 'container' })
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

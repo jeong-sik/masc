@@ -408,6 +408,11 @@
   .ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] { animation: none; }
 }
 
+:root[data-reduce-motion="on"] .ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
+:root[data-reduce-motion="on"] .ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] {
+  animation: none;
+}
+
 /* A chip that is a button: the chip's look, with no button border. */
 .ln-pill--interactive {
   border: 0;

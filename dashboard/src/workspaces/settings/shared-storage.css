@@ -252,11 +252,13 @@
 
 .storage-volume-total {
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .storage-volume-pct {
   font-weight: 600;
   color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .storage-volume-pct[data-tone="ok"] { color: var(--ok-fg); }

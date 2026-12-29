@@ -446,6 +446,37 @@ describe('design-board UX interactions', () => {
     fireEvent.change(search, { target: { value: 'court' } })
     expect(screen.getByText('game-time')).toBeTruthy()
     expect(screen.queryByText('slow-bread')).toBeNull()
+
+    // Escape clears search unless composing IME, restoring all cards.
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect((search as HTMLInputElement).value).toBe('court')
+    fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 })
+    expect((search as HTMLInputElement).value).toBe('court')
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: false })
+    expect((search as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('slow-bread')).toBeTruthy()
+
+    // Roving tabIndex + Arrow/End/Home wrap navigation on db-filter-tabs.
+    const allTab = screen.getByRole('tab', { name: '전체' }) as HTMLButtonElement
+    const waitingTab = screen.getByRole('tab', { name: '선택 대기' }) as HTMLButtonElement
+    const drawingTab = screen.getByRole('tab', { name: '그리는 중' }) as HTMLButtonElement
+    expect(allTab.tabIndex).toBe(0)
+    expect(waitingTab.tabIndex).toBe(-1)
+    expect(drawingTab.tabIndex).toBe(-1)
+
+    allTab.focus()
+    fireEvent.keyDown(allTab, { key: 'ArrowRight', altKey: true })
+    expect(document.activeElement).toBe(allTab)
+    fireEvent.keyDown(allTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(drawingTab)
+    fireEvent.keyDown(drawingTab, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(allTab)
+    fireEvent.keyDown(allTab, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(waitingTab)
+    fireEvent.keyDown(waitingTab, { key: 'End' })
+    expect(document.activeElement).toBe(drawingTab)
+    fireEvent.keyDown(drawingTab, { key: 'Home' })
+    expect(document.activeElement).toBe(allTab)
   })
 
   it('renders clickable pin jumps and branching compare links on DesignStory', async () => {

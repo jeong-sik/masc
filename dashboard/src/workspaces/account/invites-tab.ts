@@ -191,7 +191,7 @@ export function InvitesTab(): ReactElement {
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
-          ? html`<p className="ap-muted">초대 목록을 불러오는 중…</p>`
+          ? html`<p className="ap-muted" role="status">초대 목록을 불러오는 중…</p>`
           : invites.length === 0
             ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급된 초대가 없습니다.</p>`)
             : html`

@@ -1456,7 +1456,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }, [])
 
   const handleCanvasKey = (event: ReactKeyboardEvent) => {
-    if (event.key === 'Escape' && selectedNodeId !== null) {
+    if (isDismissEscape(event) && selectedNodeId !== null) {
       event.preventDefault()
       selectNode(null)
       return
@@ -1770,6 +1770,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             ${!isAtlas && html`<div className="mg-node-search">
               <input
                 type="search"
+                enterKeyHint="search"
                 className="mg-search-input"
                 data-testid="mg-node-search"
                 placeholder="노드 찾기…"
@@ -1793,7 +1794,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 }}
               />
               ${nodeQuery.trim() !== '' && html`
-                <span className="mg-seg-count" data-testid="mg-search-count">
+                <span className="mg-seg-count" data-testid="mg-search-count" aria-live="polite" aria-atomic="true">
                   ${searchMatches.length > 0
                     ? (matchCursor === null ? `${searchMatches.length}건` : `${Math.min(matchCursor + 1, searchMatches.length)}/${searchMatches.length}`)
                     : '0'}

@@ -328,3 +328,13 @@
   padding-top: var(--sp-1);
   border-top: 1px dashed var(--line-1);
 }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .kp-chat-toolbar .btn-ghost,
+  .kp-chat-toolbar .btn-ghost.kp-toggle-btn,
+  .kp-toggle-btn,
+  .btn-ghost.kp-toggle-btn {
+    height: auto;
+    min-height: var(--mobile-touch-target-min);
+  }
+}

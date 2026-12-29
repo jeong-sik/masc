@@ -336,3 +336,12 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   .la-facts dd { text-align: right; font-size: var(--fs-14); }
   .la-facts small { grid-column: 1 / -1; }
 }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .la-views .btn-ghost,
+  .la-detail .la-package .btn-ghost,
+  .la-toolbar > button,
+  .la-detail .la-toolbar > button {
+    min-height: var(--mobile-touch-target-min);
+  }
+}

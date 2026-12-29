@@ -1,7 +1,8 @@
 /** The pieces more than one step of the trigger wizard draws. */
 
-import { useEffect, useEffectEvent, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { TriggerDirection } from './patchbay-wizard-draft'
 
 /** The browser can keep a page it left. `forget` empties what must not be found in it. */
@@ -35,10 +36,34 @@ export function WizardSteps(props: { readonly current: 1 | 2 | 3 }) {
 
 interface ChipProps {
   readonly active: boolean
+  readonly tabbable?: boolean
   readonly disabled: boolean
   readonly onPick: () => void
   readonly testId?: string
   readonly children?: ReactNode
+}
+
+const RADIO_SELECTOR = '[role="radio"]:not(:disabled)'
+
+/** Move focus and selection across a radio group's enabled buttons (WAI-ARIA APG radiogroup). */
+export function handleRadioGroupKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
+  if (!isUnmodifiedKeyDown(event)) return
+  if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLElement)) return
+  if (!event.target.matches(RADIO_SELECTOR)) return
+  const radios = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(RADIO_SELECTOR))
+  const idx = radios.indexOf(event.target)
+  if (idx < 0 || radios.length === 0) return
+  let next: number | null = null
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (idx + 1) % radios.length
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (idx - 1 + radios.length) % radios.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = radios.length - 1
+  if (next === null) return
+  event.preventDefault()
+  const target = radios[next]
+  if (!target) return
+  target.focus()
+  if (next !== idx || target.getAttribute('aria-checked') !== 'true') target.click()
 }
 
 /** One of several answers of a radio group. */
@@ -48,6 +73,7 @@ export function RadioChip(props: ChipProps) {
       type="button"
       role="radio"
       aria-checked=${props.active}
+      tabIndex=${(props.tabbable ?? props.active) ? 0 : -1}
       className="pb-wh-tab"
       data-active=${props.active ? 'true' : 'false'}
       data-testid=${props.testId}

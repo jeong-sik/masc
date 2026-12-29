@@ -236,11 +236,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .db-flow-paper[data-motion="fade"] {
+  :root:not([data-reduce-motion="on"]) .db-flow-paper[data-motion="fade"] {
     animation: db-flow-fade 220ms ease-out;
   }
 
-  .db-flow-paper[data-motion="slide"] {
+  :root:not([data-reduce-motion="on"]) .db-flow-paper[data-motion="slide"] {
     animation: db-flow-slide 220ms ease-out;
   }
 

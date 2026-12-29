@@ -979,6 +979,10 @@ body[data-resizing="row"] {
 @media (prefers-reduced-motion: reduce) {
   .rack-module[data-lamp="busy"] .rack-lamp, .rack-facts[data-lamp="busy"] .rack-lamp { animation: none; }
 }
+:root[data-reduce-motion="on"] .rack-module[data-lamp="busy"] .rack-lamp,
+:root[data-reduce-motion="on"] .rack-facts[data-lamp="busy"] .rack-lamp {
+  animation: none;
+}
 .rack-module-top { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
 .rack-module-ask { margin-left: auto; color: var(--warn-fg); }
 .rack-module-title { font-size: var(--fs-13); font-weight: 600; overflow-wrap: anywhere; }

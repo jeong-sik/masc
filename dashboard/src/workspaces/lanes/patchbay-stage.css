@@ -677,3 +677,8 @@
     animation: none;
   }
 }
+
+:root[data-reduce-motion="on"] :is(.pb-stage-wire, .pb-stage-wire-line, .pb-stage-wire-glow) {
+  transition: none;
+  animation: none;
+}

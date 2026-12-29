@@ -252,6 +252,8 @@ export function S3BucketPlace({
                   aria-label="리전"
                   placeholder=${provider === 'AWS_S3' ? 'ap-northeast-2' : 'us-east-1'}
                   autoComplete="off"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   disabled=${blocked}
                   value=${region}
                   ...${bindText(setRegion)}
@@ -266,6 +268,8 @@ export function S3BucketPlace({
                 aria-label="버킷 이름"
                 placeholder="예: studio-assets"
                 autoComplete="off"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${blocked}
                 value=${bucket}
                 ...${bindText(setBucket)}
@@ -279,6 +283,8 @@ export function S3BucketPlace({
                 aria-label="버킷 안 경로 (선택)"
                 placeholder="예: masc/team"
                 autoComplete="off"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${blocked}
                 value=${prefix}
                 ...${bindText(setPrefix)}
@@ -305,6 +311,8 @@ export function S3BucketPlace({
                 className="ap-input"
                 aria-label="Access Key ID"
                 autoComplete="off"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${blocked}
                 value=${accessKeyId}
                 ...${bindText(setAccessKeyId)}

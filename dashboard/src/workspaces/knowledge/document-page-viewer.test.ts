@@ -371,6 +371,67 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     })
   })
 
+  it('traps Tab/Shift+Tab inside the viewer dialog and restores focus to the trigger on Escape', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              status: 'unavailable',
+              unavailable: { kind: 'image_missing', setup_command: DOCUMENT_RENDERER_SETUP_COMMAND },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    )
+
+    const view = render(html`
+      <div>
+        <button type="button" data-testid="dpv-bg-before">이전 배경 버튼</button>
+        <button type="button" data-testid="dpv-trigger" onClick=${() => openDocumentPageViewer(makeDocAttachment())}>
+          열기
+        </button>
+        <button type="button" data-testid="dpv-bg-after">다음 배경 버튼</button>
+        <${DocumentPageViewerHost} />
+      </div>
+    `)
+
+    const trigger = view.getByTestId('dpv-trigger') as HTMLButtonElement
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.click(trigger)
+    const dialog = await view.findByTestId('document-page-viewer-dialog')
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog)
+    })
+    await view.findByRole('button', { name: '명령 복사' })
+
+    const tabbables = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    expect(tabbables.length).toBeGreaterThanOrEqual(2)
+    const first = tabbables[0]!
+    const last = tabbables[tabbables.length - 1]!
+
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(view.queryByTestId('document-page-viewer-dialog')).toBeNull()
+    })
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('recovers extracted text drawer cleanly after modal reload retry', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     let renditionAttempt = 0

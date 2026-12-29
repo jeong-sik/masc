@@ -253,4 +253,103 @@ describe('the trigger wizard', () => {
     expect(view.getByTestId('pb-trigger-wizard-step2')).not.toBeNull()
     expect(mutated).toEqual([])
   })
+
+  it('supports roving tabIndex and keyboard navigation on category tabs and target radiogroups', async () => {
+    const nineKeepers = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9']
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${nineKeepers}
+        groups=${[]}
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    // Step 1: pb-wiz-cats roving tabIndex + Arrow/Home/End wrap (ignoring modified/IME keys)
+    const catTabs = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.pb-wiz-cats [role="tab"]'))
+    expect(catTabs.length).toBeGreaterThanOrEqual(3)
+    const firstTab = catTabs[0]!
+    const secondTab = catTabs[1]!
+    const lastTab = catTabs[catTabs.length - 1]!
+    expect(firstTab.tabIndex).toBe(0)
+    expect(secondTab.tabIndex).toBe(-1)
+    expect(lastTab.tabIndex).toBe(-1)
+
+    firstTab.focus()
+    fireEvent.keyDown(firstTab, { key: 'ArrowRight', ctrlKey: true })
+    expect(document.activeElement).toBe(firstTab)
+    fireEvent.keyDown(firstTab, { key: 'ArrowRight', isComposing: true })
+    expect(document.activeElement).toBe(firstTab)
+
+    fireEvent.keyDown(firstTab, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(secondTab)
+    fireEvent.keyDown(secondTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(firstTab)
+    fireEvent.keyDown(firstTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(lastTab)
+    fireEvent.keyDown(lastTab, { key: 'Home' })
+    expect(document.activeElement).toBe(firstTab)
+    fireEvent.keyDown(firstTab, { key: 'End' })
+    expect(document.activeElement).toBe(lastTab)
+
+    // Step 2: target radiogroup arrow-key selection + filtered fallback tabIndex on pb-wiz-target-none.
+    // With 9 keepers and no preferredKeeper, defaultTarget starts on 'none'.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github')) })
+    const noneRadio = view.getByTestId('pb-wiz-target-none') as HTMLButtonElement
+    const k1Radio = view.getByTestId('pb-wiz-target-keeper-k1') as HTMLButtonElement
+    const k2Radio = view.getByTestId('pb-wiz-target-keeper-k2') as HTMLButtonElement
+    const k9Radio = view.getByTestId('pb-wiz-target-keeper-k9') as HTMLButtonElement
+    expect(noneRadio.getAttribute('aria-checked')).toBe('true')
+    expect(noneRadio.tabIndex).toBe(0)
+    expect(k1Radio.getAttribute('aria-checked')).toBe('false')
+    expect(k1Radio.tabIndex).toBe(-1)
+
+    noneRadio.focus()
+    await act(async () => { fireEvent.keyDown(noneRadio, { key: 'ArrowRight', ctrlKey: true }) })
+    expect(document.activeElement).toBe(noneRadio)
+    expect(noneRadio.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.keyDown(noneRadio, { key: 'ArrowRight', isComposing: true }) })
+    expect(document.activeElement).toBe(noneRadio)
+    expect(noneRadio.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { fireEvent.keyDown(noneRadio, { key: 'ArrowRight' }) })
+    expect(document.activeElement).toBe(k1Radio)
+    expect(k1Radio.getAttribute('aria-checked')).toBe('true')
+    expect(k1Radio.tabIndex).toBe(0)
+    expect(noneRadio.tabIndex).toBe(-1)
+
+    await act(async () => { fireEvent.keyDown(k1Radio, { key: 'ArrowDown' }) })
+    expect(document.activeElement).toBe(k2Radio)
+    expect(k2Radio.getAttribute('aria-checked')).toBe('true')
+    expect(k2Radio.tabIndex).toBe(0)
+    expect(k1Radio.tabIndex).toBe(-1)
+
+    await act(async () => { fireEvent.keyDown(k2Radio, { key: 'End' }) })
+    expect(document.activeElement).toBe(k9Radio)
+    expect(k9Radio.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.keyDown(k9Radio, { key: 'ArrowRight' }) })
+    expect(document.activeElement).toBe(noneRadio)
+    expect(noneRadio.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.keyDown(noneRadio, { key: 'ArrowLeft' }) })
+    expect(document.activeElement).toBe(k9Radio)
+    expect(k9Radio.getAttribute('aria-checked')).toBe('true')
+
+    // Filtering out the selected Keeper falls back tabIndex=0 onto pb-wiz-target-none so focus is never stranded.
+    const targetSearch = view.getByTestId('pb-wiz-target-search') as HTMLInputElement
+    await act(async () => { fireEvent.input(targetSearch, { target: { value: 'k7' } }) })
+    expect(view.queryByTestId('pb-wiz-target-keeper-k9')).toBeNull()
+    const filteredNone = view.getByTestId('pb-wiz-target-none') as HTMLButtonElement
+    const k7Radio = view.getByTestId('pb-wiz-target-keeper-k7') as HTMLButtonElement
+    expect(filteredNone.tabIndex).toBe(0)
+    expect(k7Radio.tabIndex).toBe(-1)
+
+    filteredNone.focus()
+    await act(async () => { fireEvent.keyDown(filteredNone, { key: 'ArrowRight' }) })
+    expect(document.activeElement).toBe(k7Radio)
+    expect(k7Radio.getAttribute('aria-checked')).toBe('true')
+    expect(k7Radio.tabIndex).toBe(0)
+    expect(filteredNone.tabIndex).toBe(-1)
+  })
 })

@@ -146,6 +146,20 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
     expect(question()?.textContent).not.toContain(TOKEN_NAME)
   })
 
+  it('scopes role="alert" on the inline confirm warning text without wrapping confirm or cancel buttons', async () => {
+    await openWith({ now: { pats: [PAT] } })
+    await press(endButton('data-pat-id', 'p-1'))
+    const panel = question()!
+    expect(panel.getAttribute('role')).toBeNull()
+    const alertEl = panel.querySelector('[role="alert"]')
+    expect(alertEl?.tagName).toBe('SPAN')
+    expect(alertEl?.textContent).toContain(TOKEN_NAME)
+    const confirmBtn = panel.querySelector('[data-action="confirm-end"]')!
+    const cancelBtn = panel.querySelector('[data-action="cancel-end"]')!
+    expect(confirmBtn.closest('[role="alert"]')).toBeNull()
+    expect(cancelBtn.closest('[role="alert"]')).toBeNull()
+  })
+
   it('keeps what it has read when it cannot be read again, and says why', async () => {
     await openWith({ now: { pats: [PAT] } })
     answering({ 'GET /api/v1/auth/credentials': () => answer({ error: 'the server is away' }, 503) })

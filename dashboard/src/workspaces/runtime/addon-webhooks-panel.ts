@@ -693,6 +693,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                         type="text"
                         className="mono"
                         aria-label=${`${binding.id} 찌르기 JSON 페이로드`}
+                        spellCheck=${false}
+                        autoCapitalize="off"
                         placeholder="비워 두면 기본 call_poke 페이로드 전송"
                         value=${pokePayloadText}
                         disabled=${pokeBusy}
@@ -813,6 +815,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               <input
                 type="text"
                 className="mono"
+                spellCheck=${false}
+                autoCapitalize="off"
                 value=${draft.id}
                 placeholder="예: github-pr"
                 disabled=${formBusy || formMode === 'edit'}
@@ -858,6 +862,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                       type="text"
                       className="mono"
                       list=${portListId}
+                      spellCheck=${false}
+                      autoCapitalize="off"
                       value=${draft.port}
                       placeholder=${draft.direction === 'inbound' ? '예: github_pr' : '예: notify_slack'}
                       disabled=${formBusy}
@@ -924,6 +930,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                 <input
                   type="text"
                   className="mono"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   value=${draft.keeperName}
                   placeholder="예: maker"
                   disabled=${formBusy}
@@ -936,6 +944,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               <input
                 type="text"
                 className="mono"
+                spellCheck=${false}
+                autoCapitalize="off"
                 value=${draft.secretName}
                 placeholder="예: github_pr_key"
                 disabled=${formBusy}
@@ -976,6 +986,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                 <input
                   type="url"
                   className="mono"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   value=${draft.destination}
                   placeholder=${draftProtocolInfo.destinationPlaceholder}
                   disabled=${formBusy}

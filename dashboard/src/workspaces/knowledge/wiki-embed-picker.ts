@@ -306,7 +306,7 @@ export function WikiEmbedPicker({
     }
     switch (wikiPages.kind) {
       case 'loading':
-        return html`<span className="dtable-absent">Wiki 목록 불러오는 중…</span>`
+        return html`<span className="dtable-absent" role="status">Wiki 목록 불러오는 중…</span>`
       case 'failed':
         return html`
           <${RetryNotice}
@@ -359,7 +359,7 @@ export function WikiEmbedPicker({
       `
     }
     if (artifactsObs.kind === 'loading') {
-      return html`<span className="dtable-absent">산출물 목록 불러오는 중…</span>`
+      return html`<span className="dtable-absent" role="status">산출물 목록 불러오는 중…</span>`
     }
     if (filteredArtifacts.length === 0) {
       return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 산출물이 없습니다.</span></div>`
@@ -452,6 +452,7 @@ export function WikiEmbedPicker({
           >
             <input
               type="search"
+              enterKeyHint="search"
               className="kn-input"
               placeholder=${tab === 'wiki' ? 'Wiki 제목, slug, 태그 검색…' : '산출물 제목, ID 검색…'}
               value=${query}

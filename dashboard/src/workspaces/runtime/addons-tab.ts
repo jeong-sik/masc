@@ -1338,6 +1338,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         >
           <input
             type="search"
+            enterKeyHint="search"
             className="ap-input"
             data-shortcut-search="true"
             data-testid="addon-filter-input"
@@ -1764,6 +1765,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       className="mono"
                       list=${createManifestListId}
                       aria-label="매니페스트 경로"
+                      spellCheck=${false}
+                      autoCapitalize="off"
                       placeholder="/path/to/lane.toml"
                       value=${createDraft.source.manifestPath}
                       disabled=${createBusy}
@@ -1809,6 +1812,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 type="text"
                 className="mono"
                 aria-label="설치 id"
+                spellCheck=${false}
+                autoCapitalize="off"
                 placeholder="my-addon"
                 value=${createDraft.id}
                 disabled=${createBusy}
@@ -1830,6 +1835,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 type="text"
                 className="mono"
                 aria-label="선언 파일 이름"
+                spellCheck=${false}
+                autoCapitalize="off"
                 placeholder="my-addon.toml"
                 value=${createDraft.fileName}
                 disabled=${createBusy}
@@ -1848,6 +1855,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 className="mono"
                 list=${createRunListId}
                 aria-label="묶음 run_id"
+                spellCheck=${false}
+                autoCapitalize="off"
                 placeholder=${DEFAULT_RUN_ID}
                 value=${declarationInput(createDraft).runId}
                 disabled=${createBusy}

@@ -619,7 +619,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     }
   }
   const matchCount = query.trim() !== '' && count !== null && html`
-    <div className="mono tnum" data-testid="personal-keeper-match-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+    <div className="mono tnum" data-testid="personal-keeper-match-count" aria-live="polite" aria-atomic="true" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
       ${filteredKeepers.length} / ${count}
     </div>
   `

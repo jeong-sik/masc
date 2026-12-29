@@ -346,7 +346,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     }
   }
   const matchCount = query.trim() !== '' && count !== null && html`
-    <div className="mono tnum" data-testid="keeper-roster-match-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+    <div className="mono tnum" data-testid="keeper-roster-match-count" aria-live="polite" aria-atomic="true" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
       ${visible.length} / ${count}
     </div>
   `
@@ -423,6 +423,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 type="button"
                 className="btn-ghost btn-sm btn-icon"
                 data-testid="keeper-roster-collapse-btn"
+                aria-expanded=${true}
                 aria-label="목록 접기 (Alt+B)"
                 title="목록 접기 (Alt+B)"
                 onClick=${props.onCollapseRoster}

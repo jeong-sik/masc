@@ -1421,18 +1421,23 @@ let test_the_audit_keeps_the_host_from_a_member () =
         Masc_test_deps.non_runtime_publication_recovery_provider
     }
   in
-  let audit cookie =
+  let call cookie args =
     let caller =
       session_caller ~trusted ~fx
         ~access:(Route_access.Permission Masc_domain.CanReadState) cookie
     in
     match
       Keeper_tool_surface.dispatch ~keeper_caller:(Keeper_access.Caller caller) ctx
-        ~name:"masc_keeper_audit" ~args:(`Assoc [])
+        ~name:"masc_keeper_audit" ~args:(`Assoc args)
     with
-    | Some result when Tool_result.is_success result -> Tool_result.data result
-    | Some result -> failf "masc_keeper_audit failed: %s" (Tool_result.message result)
+    | Some result -> result
     | None -> fail "masc_keeper_audit is not a Keeper tool"
+  in
+  let audit ?(args = []) cookie =
+    let result = call cookie args in
+    if not (Tool_result.is_success result) then
+      failf "masc_keeper_audit failed: %s" (Tool_result.message result);
+    Tool_result.data result
   in
   let open Yojson.Safe.Util in
   let whole = audit fx.admin_session in
@@ -1451,6 +1456,34 @@ let test_the_audit_keeps_the_host_from_a_member () =
   in
   check_withheld "the answer" whole cut;
   let rows json = assoc_list "items" json in
+  let names json = row_names (rows json) in
+  let selected =
+    audit ~args:[ "name", `String "alpha"; "names", `List [`String "gamma"; `String "alpha"];
+              "limit", `Int 1 ] fx.worker_session
+  in
+  check (list string) "every distinct requested name is audited" [ "alpha"; "gamma" ]
+    (names selected);
+  let issues =
+    audit ~args:[ "names", `List [`String "alpha"; `String "gamma"];
+              "limit", `Int 1; "include_ok", `Bool false ] fx.worker_session
+  in
+  check int "filtering does not change the audited scope" 2
+    (issues |> member "summary" |> member "total" |> to_int);
+  check bool "an issue past the discovery limit is returned" true
+    (List.mem "gamma" (names issues));
+  let first = audit ~args:[ "limit", `Int 1; "include_ok", `Bool false ] fx.worker_session in
+  check int "records names not inspected" (List.length seeded_names - 1)
+    (first |> member "remaining_count" |> to_int);
+  let after = member "next_after" first in
+  let rest = audit ~args:[ "after", after ] fx.worker_session in
+  check (list string) "discovery resumes after the last inspected name"
+    seeded_names (to_string after :: names rest);
+  check bool "the last page has no cursor" true (member "next_after" rest = `Null);
+  List.iter (fun args ->
+      check bool "a bad selection never becomes a fleet audit" true
+        (Tool_result.is_failed (call fx.worker_session args)))
+    [ [ "name", `String " " ]; [ "names", `List [`String "alpha"; `Int 2] ];
+      [ "names", `List [] ]; [ "name", `String "alpha"; "after", after ] ];
   check (list string) "the Member gets the row of every Keeper" (row_names (rows whole))
     (row_names (rows cut));
   List.iter2
@@ -1465,7 +1498,16 @@ let test_the_audit_keeps_the_host_from_a_member () =
   check (list string) "the owner of beta gets the files of beta alone" [ "beta" ]
     (audit fx.worker_session |> rows
      |> List.filter (fun row -> member "runtime_meta" row <> `Null)
-     |> row_names)
+     |> row_names);
+  let dir = Workspace.keepers_runtime_dir config in
+  let saved = dir ^ ".saved" in
+  Unix.rename dir saved;
+  Fun.protect ~finally:(fun () -> Sys.remove dir; Unix.rename saved dir) (fun () ->
+    write_file dir "blocked";
+    let failed = call fx.worker_session [] in
+    check bool "discovery cannot certify an unreadable store" true (Tool_result.is_failed failed);
+    check bool "a storage failure keeps the host path private" false
+      (mentions ~sub:config.base_path (Tool_result.message failed)))
 
 (* --- Keeper.activeTurn ---------------------------------------------------- *)
 

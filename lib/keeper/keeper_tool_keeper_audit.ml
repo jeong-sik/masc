@@ -3,7 +3,6 @@ open Keeper_meta_contract
 open Keeper_meta_store
 open Keeper_types_profile
 
-
 let existing_path_json ?(candidates = []) path_opt =
   let exists =
     match path_opt with
@@ -17,34 +16,99 @@ let existing_path_json ?(candidates = []) path_opt =
       ("candidates", `List (List.map (fun path -> `String path) candidates));
     ]
 
-let dedupe_sorted_strings values =
-  values
-  |> List.map String.trim
-  |> List.filter (fun value -> not (String.equal value ""))
-  |> List.sort_uniq String.compare
+type selection = Named of string list | Discover of { after : string option; limit : int }
 
-let requested_names ~(config : Workspace.config) args =
-  let explicit_names =
-    let names = get_string_list args "names" in
-    (match get_string_opt args "name" with
-     | Some name -> name :: names
-     | None -> names)
-    |> dedupe_sorted_strings
-  in
-  if Stdlib.List.length explicit_names > 0 then explicit_names
-  else
-    let registry_names =
-      Keeper_registry.all ~base_path:config.base_path ()
-      |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
+let ( let* ) = Result.bind
+
+let selection (args : Yojson.Safe.t) =
+  let surface = "masc_keeper_audit" in
+  match args with
+  | `Assoc fields ->
+    let* () =
+      Json_util.reject_unknown_fields ~surface
+        ~allowed:[ "name"; "names"; "limit"; "after"; "include_ok" ] fields
     in
-    registry_names
-    @ configured_keeper_names config
-    @ (match keeper_names_result config with
-       | Ok names -> names
-       | Error detail ->
-         Log.Keeper.warn "keeper_audit: keeper names unread: %s" detail;
-         [])
-    |> dedupe_sorted_strings
+    let* names =
+      if List.mem_assoc "names" fields
+      then Json_util.require_field_string_list ~surface "names" fields
+      else Ok []
+    in
+    let* names =
+      if List.mem_assoc "name" fields then
+        let* name = Json_util.require_field_string ~surface "name" fields in
+        Ok (name :: names)
+      else Ok names
+    in
+    let* include_ok =
+      match List.assoc_opt "include_ok" fields with
+      | None -> Ok true
+      | Some (`Bool include_ok) -> Ok include_ok
+      | Some _ -> Error "include_ok must be a boolean"
+    in
+    let* selected =
+      match names with
+      | _ :: _ ->
+        let names = List.map String.trim names |> List.sort_uniq String.compare in
+        if List.mem_assoc "after" fields then Error "after is only for discovery"
+        else if List.for_all validate_name names then Ok (Named names)
+        else Error "invalid keeper name in name or names"
+      | [] when List.mem_assoc "names" fields -> Error "names must specify a keeper"
+      | [] ->
+        let* after =
+          match List.assoc_opt "after" fields with
+          | None -> Ok None
+          | Some (`String name) when validate_name (String.trim name) -> Ok (Some (String.trim name))
+          | Some _ -> Error "after must be a keeper name"
+        in
+        let* limit =
+          match List.assoc_opt "limit" fields with
+          | None -> Ok 100
+          | Some (`Int n) -> Ok (min 500 (max 0 n))
+          | Some _ -> Error "limit must be an integer"
+        in
+        Ok (Discover { after; limit })
+    in
+    Ok (selected, include_ok)
+  | _ -> Error "expected keeper audit arguments"
+
+let discover (config : Workspace.config) =
+  let* stored = keeper_names_result config in
+  let* declared =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+    let dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+    let open Keeper_types_profile_toml in
+    match keeper_toml_files dir with
+    | Error Directory_missing -> Ok []
+    | Error ((Not_a_directory | Directory_unread _) as e) ->
+      Error (keeper_directory_error_to_string ~dir e)
+    | Ok paths ->
+      Ok (List.filter_map (fun path ->
+          keeper_toml_discovery_name (discover_keeper_toml_path path)
+          |> Option.map Keeper_id.Keeper_name.to_string) paths)
+  in
+  let registered =
+    Keeper_registry.all ~base_path:config.base_path ()
+    |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
+  in
+  Ok (List.sort_uniq String.compare (registered @ stored @ declared))
+
+let requested_names config = function
+  | Named names -> Ok (names, 0, None)
+  | Discover { after; limit } ->
+    let* all =
+      try discover config with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> Error (Printexc.to_string exn)
+    in
+    let candidates =
+      match after with
+      | None -> all
+      | Some cursor -> List.filter (fun name -> String.compare name cursor > 0) all
+    in
+    let page = List.take limit candidates in
+    let remaining = List.length candidates - List.length page in
+    let next = if remaining = 0 then None else List.nth_opt (List.rev page) 0 in
+    Ok (page, remaining, next)
 
 let status ~(config : Workspace.config) (meta : keeper_meta) =
   let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading config meta in
@@ -269,58 +333,58 @@ let summary items =
     ]
 
 let handle ~caller ~(config : Workspace.config) args : tool_result =
-  let names = requested_names ~config args in
-  let invalid_names = List.filter (fun name -> not (validate_name name)) names in
-  if Stdlib.List.length invalid_names > 0 then
+  match selection args with
+  | Error message ->
     tool_result_error_data ~class_:Tool_result.Policy_rejection
       (error_assoc
          [ "error_code", `String (error_code_to_string Validation_error)
-         ; ( "message"
-           , `String
-               (Printf.sprintf
-                  "invalid keeper name(s): %s"
-                  (String.concat ", " invalid_names)) )
-         ])
-  else
-    let limit = get_int args "limit" 100 |> max 0 |> min 500 in
-    let include_ok = get_bool args "include_ok" true in
-    let audited_items = names |> List.take limit |> List.map (item ~caller ~config) in
-    let returned_items =
-      if include_ok then audited_items
-      else
-        List.filter
-          (fun item ->
-            match Option.value ~default:(`Null) (Json_util.assoc_member_opt "ok" item) with
-            | `Bool true -> false
-            | _ -> true)
-          audited_items
-    in
-    let resolution =
-      Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path
-    in
-    (* Where the workspace and its settings are on this computer belongs to no
-       Keeper. *)
-    let roots =
-      [
-        ( "roots",
-          `Assoc
-            [
-              ("base_path", `String config.base_path);
-              ("masc_root", `String (Workspace.masc_dir config));
-              ("config_resolution", Config_dir_resolver.to_json resolution);
-            ] );
-      ]
-    in
-    let shown_roots, left_out =
-      if Keeper_access.holds_admin ~caller then roots, [] else [], [ withheld roots ]
-    in
-    let base_fields =
-      (("tool", `String "masc_keeper_audit") :: shown_roots)
-      @ [
-          ("summary", summary audited_items);
-          ("returned_count", `Int (List.length returned_items));
-          ("items", `List returned_items);
-        ]
-      @ left_out
-    in
-    tool_result_ok_data (ok_assoc base_fields)
+         ; "message", `String message ])
+  | Ok (selected, include_ok) ->
+    (match requested_names config selected with
+     | Error detail ->
+       Log.Keeper.warn "keeper_audit: keeper names unread: %s" detail;
+       tool_result_error ~class_:Tool_result.Dependency_unavailable
+         "Cannot enumerate keepers for the audit"
+     | Ok (names, remaining, next) ->
+       let audited_items = List.map (item ~caller ~config) names in
+       let returned_items =
+         if include_ok then audited_items
+         else
+           List.filter
+             (fun item ->
+               match Option.value ~default:(`Null) (Json_util.assoc_member_opt "ok" item) with
+               | `Bool true -> false
+               | _ -> true)
+             audited_items
+       in
+       let resolution =
+         Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path
+       in
+       (* Where the workspace and its settings are on this computer belongs to no
+          Keeper. *)
+       let roots =
+         [
+           ( "roots",
+             `Assoc
+               [
+                 ("base_path", `String config.base_path);
+                 ("masc_root", `String (Workspace.masc_dir config));
+                 ("config_resolution", Config_dir_resolver.to_json resolution);
+               ] );
+         ]
+       in
+       let shown_roots, left_out =
+         if Keeper_access.holds_admin ~caller then roots, [] else [], [ withheld roots ]
+       in
+       let base_fields =
+         (("tool", `String "masc_keeper_audit") :: shown_roots)
+         @ [
+             ("summary", summary audited_items);
+             ("remaining_count", `Int remaining);
+             ("next_after", Json_encode.string_opt next);
+             ("returned_count", `Int (List.length returned_items));
+             ("items", `List returned_items);
+           ]
+         @ left_out
+       in
+       tool_result_ok_data (ok_assoc base_fields))

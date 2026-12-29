@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { serveWithTiming } from './open-clocks.mjs'
 import { trial } from './track-timing.mjs'
 import { project as longScore } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
@@ -55,14 +56,17 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  const file = longScore('Track timing', 152)
-  const initial = project({ name: file.name, data: file.buffer.toString('base64') }, 'preview')
-  for (const [iteration,mode] of ['base','observe','observe','base','observe','base','base','observe'].entries()) {
-    await studioSession(parent, { ...options, initial, mode }, (page,app,folder)=>trial(page,app,folder,mode,iteration))
+  const sources = new Map()
+  for (const [iteration,bars] of [64,152,152,64,152,64,64,152].entries()) {
+    if (!sources.has(bars)) {
+      const file = longScore('Timing', bars)
+      sources.set(bars,project({ name:file.name,data:file.buffer.toString('base64') }, 'preview'))
+    }
+    await studioSession(parent,{ ...options,initial:sources.get(bars) },(page,app,folder)=>trial(page,app,folder,bars,iteration))
   }
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1512, height: 982 }, acceptDownloads: true,
   })
@@ -81,11 +85,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
-    let served = false
-    if (mode === 'observe') {
-      const replacement = await readFile(new URL('./observed-tracks.mjs', import.meta.url))
-      await page.route(url + 'studio-web/track-panel.mjs', route => { served = true; return route.fulfill({ body: replacement, contentType: 'text/javascript' }) })
-    }
+    await serveWithTiming(page,url)
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')
@@ -129,7 +129,6 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
       await page.locator('.rt-music-studio .music-studio').waitFor()
-      assert.equal(served, mode === 'observe')
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert.equal(fonts.length,0,'Toggling tracks does not play notes')
       assert.deepEqual(errors, [])

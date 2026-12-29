@@ -73,7 +73,7 @@ let base_observation : WO.world_observation =
     scheduled_automation = WO.empty_scheduled_automation_observation;
     approval_authority =
       { revision = 1; state = WO.Approval_authority_complete; pending = [] };
-    backlog_revision = Some { version = 1; claimed = 0; in_progress = 0; awaiting_verification = 0 };
+    backlog_revision = Some { version = 1; assignments = Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 } };
     running_keeper_fiber_count = 0;
     connected_surfaces = [];
     connected_surface_failures = [];
@@ -1456,14 +1456,17 @@ let test_task_identities_are_parsed_once_per_backlog_list () =
   let second = Inputs.tasks_with_identities_memoized tasks in
   check bool "the same list is answered from the memo" true (first == second);
   (match first with
-   | Ok identities -> check int "every task keeps its identity" 2 (List.length identities)
+   | Ok index ->
+     check (list string) "each candidate keeps the id of its own Task"
+       (List.map (fun (task : Masc_domain.task) -> task.id) tasks)
+       (List.map (fun (_, id) -> Keeper_id.Task_id.to_string id) index.claim_candidates)
    | Error reason -> fail reason);
-  let changed = List.tl tasks in
+  let changed = { (List.hd tasks) with id = "not an id" } :: List.tl tasks in
   let third = Inputs.tasks_with_identities_memoized changed in
   check bool "a different list is parsed afresh" false (third == first);
   match third with
-  | Ok identities -> check int "and answers for that list" 1 (List.length identities)
-  | Error reason -> fail reason
+  | Error _ -> ()
+  | Ok _ -> fail "the changed list must be validated before its index can be used"
 
 let test_autonomous_turn_recovers_task_free_work_from_history () =
   Eio_main.run @@ fun env ->

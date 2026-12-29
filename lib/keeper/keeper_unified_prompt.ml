@@ -2231,15 +2231,19 @@ let prepare_prompt
                  Prompt_names.keeper_world_namespace_state_backlog_revision
                  [ "revision", string_of_int revision.version ]
                ^ "\n");
-            Buffer.add_string
-              ubuf
-              (render_fragment
-                 Prompt_names.keeper_world_namespace_state_assignments
-                 [ "claimed", string_of_int revision.claimed
-                 ; "in_progress", string_of_int revision.in_progress
-                 ; "awaiting_verification", string_of_int revision.awaiting_verification
-                 ]
-               ^ "\n"));
+            let assignments =
+              match revision.assignments with
+              | Conflicting_rows ->
+                render_fragment Prompt_names.keeper_world_namespace_state_assignment_conflict []
+              | Counts counts ->
+                render_fragment
+                  Prompt_names.keeper_world_namespace_state_assignments
+                  [ "claimed", string_of_int counts.claimed
+                  ; "in_progress", string_of_int counts.in_progress
+                  ; "awaiting_verification", string_of_int counts.awaiting_verification
+                  ]
+            in
+            Buffer.add_string ubuf (assignments ^ "\n"));
          if observation.unclaimed_task_count > 0
          then
            Buffer.add_string
@@ -2326,9 +2330,8 @@ let prepare_prompt
                 Prompt_names.keeper_world_namespace_state_claimable
                 [ "count", "0" ]
               ^ "\n");
-         (* The difference is exactly one thing: a Todo task still holding a
-           verification verdict. No goal, tool, or keeper scope narrows the
-           claim pool. *)
+         (* A Todo row whose ID is ambiguous is still present, but it
+            cannot be the unique target of a claim. *)
          let unclaimed_not_offered =
            max 0 (observation.unclaimed_task_count - claimable_task_count)
          in

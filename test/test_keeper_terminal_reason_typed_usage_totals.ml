@@ -54,7 +54,7 @@ let addressed_board_post : Masc.Keeper_world_observation.world_observation =
         ; state = Masc.Keeper_world_observation.Approval_authority_complete
         ; pending = []
         }
-    ; backlog_revision = Some { version = 1; claimed = 0; in_progress = 0; awaiting_verification = 0 }
+    ; backlog_revision = Some { version = 1; assignments = Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 } }
     ; running_keeper_fiber_count = 0
     ; connected_surfaces = []
     ; connected_surface_failures = []

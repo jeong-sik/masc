@@ -51,14 +51,23 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
-type backlog_revision =
-  { version : int
-  ; claimed : int
+type assignment_counts =
+  { claimed : int
   ; in_progress : int
   ; awaiting_verification : int
   }
-(** This Keeper's assignments on a primary backlog read. The last count is
-    submitted work awaiting a verdict, separate from work the Keeper holds. *)
+
+type assignments =
+  | Counts of assignment_counts
+  | Conflicting_rows
+(** A repeated ID on one of this Keeper's assignments prevents a reliable
+    count, even if the other row belongs to someone else or is terminal. *)
+
+type backlog_revision =
+  { version : int
+  ; assignments : assignments
+  }
+(** This Keeper's assignments and the version of the same primary read. *)
 
 type backlog_snapshot =
   { unclaimed_count : int
@@ -90,13 +99,18 @@ val read_backlog_snapshot
     primary link registry is read here, only when a Task is claimable and a
     Goal is in progress. *)
 
+type task_index = private
+  { todo_count : int
+  ; claim_candidates : (Masc_domain.task * Keeper_id.Task_id.t) list
+  ; assignments_for : string -> assignments
+  }
+
 val tasks_with_identities_memoized
   :  Masc_domain.task list
-  -> ((Masc_domain.task * Keeper_id.Task_id.t) list, string) result
-(** Typed identities for [tasks], answered from a one-entry memo when [tasks]
-    is physically the list last seen. The backlog store returns the same
-    decoded record while the file is unchanged, so repeated observations of an
-    unchanged backlog do not validate every task id again. *)
+  -> (task_index, string) result
+(** Unambiguous candidate rows and assignment counts by exact owner. The backlog store
+    shares the immutable task list while unchanged, so observations across
+    Keepers can reuse its index. Times, Goal links and the version are fresh. *)
 
 val read_current_task
   :  config:Workspace.config

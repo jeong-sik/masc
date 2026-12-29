@@ -37,11 +37,19 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
-type backlog_revision =
-  { version : int
-  ; claimed : int
+type assignment_counts =
+  { claimed : int
   ; in_progress : int
   ; awaiting_verification : int
+  }
+
+type assignments =
+  | Counts of assignment_counts
+  | Conflicting_rows
+
+type backlog_revision =
+  { version : int
+  ; assignments : assignments
   }
 
 type backlog_snapshot =
@@ -57,15 +65,70 @@ let empty_backlog_snapshot =
   }
 ;;
 
-let rec tasks_with_identities = function
-  | [] -> Ok []
-  | (task : Masc_domain.task) :: rest ->
-    (match Keeper_id.Task_id.of_string task.id with
-     | Error reason -> Error reason
-     | Ok task_id ->
-       Result.map
-         (fun tasks -> (task, task_id) :: tasks)
-         (tasks_with_identities rest))
+(* Task owners are exact persisted actor names, as in
+   Workspace_task_classify.same_task_actor. No name aliases. *)
+module Assignees = Map.Make (String)
+
+type task_index =
+  { todo_count : int
+  ; claim_candidates : (Masc_domain.task * Keeper_id.Task_id.t) list
+  ; assignments_for : string -> assignments
+  }
+
+let assignments_for by_assignee name =
+  match Assignees.find_opt name by_assignee with
+  | Some assignments -> assignments
+  | None -> Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 }
+;;
+
+(* Check identities once per decoded list, including terminal rows. A
+   duplicate invalidates counts for the owners it touches, in either order.
+   Only the immutable projection is shared across observation domains. *)
+let index_tasks tasks =
+  let repeated = Hashtbl.create 0 in
+  (* The claim path requires a unique target. Restore the original order
+     while leaving out IDs that collide with any other status. *)
+  let unique_candidate acc (((task : Masc_domain.task), _) as row) =
+    if Hashtbl.find repeated task.id then acc else row :: acc
+  in
+  let rec collect todo_count candidates assigned = function
+    | [] -> Ok (todo_count, List.fold_left unique_candidate [] candidates, assigned)
+    | (task : Masc_domain.task) :: rest ->
+      let open Result.Syntax in
+      let* task_id = Keeper_id.Task_id.of_string task.id in
+      Hashtbl.replace repeated task.id (Hashtbl.mem repeated task.id);
+      let assign assignee increment =
+        collect todo_count candidates ((task.id, assignee, increment) :: assigned) rest
+      in
+      (match task.task_status with
+       | Todo ->
+         let candidates =
+           if Workspace_task_schedule.task_is_claim_pool_candidate task
+           then (task, task_id) :: candidates
+           else candidates
+         in
+         collect (todo_count + 1) candidates assigned rest
+       | Claimed { assignee; _ } ->
+         assign assignee (fun c -> { c with claimed = c.claimed + 1 })
+       | InProgress { assignee; _ } ->
+         assign assignee (fun c -> { c with in_progress = c.in_progress + 1 })
+       | AwaitingVerification { assignee; _ } ->
+         assign assignee (fun c -> { c with awaiting_verification = c.awaiting_verification + 1 })
+       | Done _ | Cancelled _ -> collect todo_count candidates assigned rest)
+  in
+  let count by_assignee (id, assignee, increment) =
+    let assignments =
+      match assignments_for by_assignee assignee with
+      | Conflicting_rows -> Conflicting_rows
+      | Counts c ->
+        if Hashtbl.find repeated id then Conflicting_rows else Counts (increment c)
+    in
+    Assignees.add assignee assignments by_assignee
+  in
+  let open Result.Syntax in
+  let* todo_count, claim_candidates, assigned = collect 0 [] [] tasks in
+  let by_assignee = List.fold_left count Assignees.empty assigned in
+  Ok { todo_count; claim_candidates; assignments_for = assignments_for by_assignee }
 ;;
 
 (* The backlog store hands back the same decoded record while the file is
@@ -76,10 +139,7 @@ let rec tasks_with_identities = function
    last list seen and what it parsed to. A different list, which is what a
    changed backlog produces, is parsed afresh. *)
 let identities_memo
-  : (Masc_domain.task list
-     * ((Masc_domain.task * Keeper_id.Task_id.t) list, string) result)
-      option
-      Atomic.t
+  : (Masc_domain.task list * (task_index, string) result) option Atomic.t
   =
   Atomic.make None
 ;;
@@ -90,7 +150,9 @@ let tasks_with_identities_memoized tasks =
   | Some _ | None ->
     (* A changed backlog: parse every task id again, on the domain pool when
        one is installed, so the regex per task does not run on the fiber. *)
-    let result = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> tasks_with_identities tasks) in
+    let result =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> index_tasks tasks)
+    in
     Atomic.set identities_memo (Some (tasks, result));
     result
 ;;
@@ -196,29 +258,6 @@ let claimable_rows ~(config : Workspace.config) ~keeper_name ~active_goals ~now 
     |> List.map snd
 ;;
 
-(* Count assignments during the existing scan for unclaimed work. A missing
-   current_task_id alone proves nothing about unselected or submitted tasks. *)
-let backlog_rows ~config ~keeper_name ~version tasks =
-  let mine assignee = Workspace_task_classify.same_task_actor config assignee keeper_name in
-  let rec collect (counts : backlog_revision) unclaimed = function
-    | [] -> counts, List.rev unclaimed
-    | (((task : Masc_domain.task), _) as row) :: rest ->
-      (match task.task_status with
-       | Todo -> collect counts (row :: unclaimed) rest
-       | Claimed { assignee; _ } when mine assignee ->
-         collect { counts with claimed = counts.claimed + 1 } unclaimed rest
-       | InProgress { assignee; _ } when mine assignee ->
-         collect { counts with in_progress = counts.in_progress + 1 } unclaimed rest
-       | AwaitingVerification { assignee; _ } when mine assignee ->
-         collect
-           { counts with awaiting_verification = counts.awaiting_verification + 1 }
-           unclaimed rest
-       | Claimed _ | InProgress _ | AwaitingVerification _ | Done _ | Cancelled _ ->
-         collect counts unclaimed rest)
-  in
-  collect { version; claimed = 0; in_progress = 0; awaiting_verification = 0 } [] tasks
-;;
-
 (** Read one authoritative backlog snapshot. Counts, claimable rows, and
     revision are projected from the same primary read. *)
 let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~active_goals
@@ -262,25 +301,19 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
          "read_backlog_snapshot: invalid task identity: %s"
          reason;
        empty_backlog_snapshot
-     | Ok tasks_with_ids ->
-       let revision, unclaimed_tasks =
-         backlog_rows ~config ~keeper_name:meta.name ~version:backlog.version tasks_with_ids
-       in
-       let unclaimed = List.length unclaimed_tasks in
+     | Ok index ->
+       let assignments = index.assignments_for meta.name in
        let claimable_tasks =
          claimable_rows
            ~config
            ~keeper_name:meta.name
            ~active_goals
            ~now:(Time_compat.now ())
-           (List.filter
-              (fun ((task : Masc_domain.task), _) ->
-                 Workspace_task_schedule.task_is_claim_pool_candidate task)
-              unclaimed_tasks)
+           index.claim_candidates
        in
-       { unclaimed_count = unclaimed
+       { unclaimed_count = index.todo_count
        ; claimable_tasks
-       ; revision = Some revision
+       ; revision = Some { version = backlog.version; assignments }
        })
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

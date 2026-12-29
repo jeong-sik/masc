@@ -225,6 +225,13 @@ let test_the_frame_states_the_backlog_revision () =
         (Some line))
 ;;
 
+let ids rows =
+  List.map
+    (fun (row : Keeper_world_observation_inputs.claimable_task_identity) ->
+       Keeper_id.Task_id.to_string row.task_id)
+    rows
+;;
+
 (* Read the values the model receives without tying the test to English prose.
    A recovery read must not tell the Keeper that it has zero assignments. *)
 let test_assignments_reach_the_turn () =
@@ -242,15 +249,15 @@ let test_assignments_reach_the_turn () =
       ~finally:(fun () ->
         match previous with Some value -> set value | None -> Prompt_registry.clear_prompt_override key)
     @@ fun () ->
-    let read () =
-      String.split_on_char '\n' (frame config meta)
+    let read keeper =
+      String.split_on_char '\n' (frame config keeper)
       |> List.find_map (fun line ->
         match Yojson.Safe.from_string line with
         | `List [ `Int held; `Int doing; `Int pending ] -> Some (held, doing, pending)
         | _ | exception Yojson.Json_error _ -> None)
     in
     let counts = option (triple int int int) in
-    check counts "a primary with no work" (Some (0, 0, 0)) (read ());
+    check counts "a primary with no work" (Some (0, 0, 0)) (read meta);
     let now = D.now_iso () in
     let active assignee = D.InProgress { assignee; started_at = now } in
     let waiting verification_id =
@@ -274,10 +281,40 @@ let test_assignments_reach_the_turn () =
     in
     Workspace.write_backlog config { backlog with tasks };
     check counts "assigned, running and submitted work stay distinct"
-      (Some (1, 2, 3)) (read ());
+      (Some (1, 2, 3)) (read meta);
+    let other = { meta with name = "other" } in
+    check counts "a second Keeper sees only its own work in the same list"
+      (Some (0, 1, 0)) (read other);
+    (* The same ID appears on an active assignment and a terminal or
+       unclaimed row. Another Keeper's unrelated work remains readable. *)
+    let assigned = List.hd tasks in
+    let todo = List.find (fun (t : D.task) -> t.task_status = D.Todo) tasks in
+    let ended =
+      { assigned with task_status =
+          D.Done { assignee = other.name; completed_at = now; notes = None } }
+    in
+    List.iter (fun colliding ->
+      Workspace.write_backlog config { backlog with tasks = colliding };
+      check counts "ambiguous assignment counts do not reach the Keeper" None (read meta);
+      check counts "an unrelated owner still sees their own assignments"
+        (Some (0, 1, 0)) (read other);
+      let observed = snapshot config meta in
+      check (list string) "only the unique Todo remains claimable"
+        [ todo.id ] (ids observed.claimable_tasks);
+      match observed.revision with
+      | Some { assignments = Conflicting_rows; _ } -> ()
+      | Some { assignments = Counts _; _ } | None ->
+        fail "an ambiguous owner still has a readable backlog revision")
+      [ ended :: tasks
+      ; List.rev (ended :: tasks)
+      ; { assigned with task_status = D.Todo } :: tasks
+      ];
+    Workspace.write_backlog config { backlog with tasks = List.tl tasks };
+    check counts "a changed backlog replaces the ambiguous observation"
+      (Some (0, 2, 3)) (read meta);
     Workspace.write_json config (Workspace.backlog_path config)
       (`Assoc [ "tasks", `String "corrupt" ]);
-    check counts "recovery cannot establish absence" None (read ()))
+    check counts "recovery cannot establish absence" None (read meta))
 ;;
 
 let test_the_stated_revision_moves_with_the_backlog () =
@@ -293,13 +330,6 @@ let test_the_stated_revision_moves_with_the_backlog () =
       "the two turns do not state the same revision"
       false
       (Option.equal String.equal before after))
-;;
-
-let ids rows =
-  List.map
-    (fun (row : Keeper_world_observation_inputs.claimable_task_identity) ->
-       Keeper_id.Task_id.to_string row.task_id)
-    rows
 ;;
 
 (* The claimable row of [task_id] in a rendered frame, decoded: rows are the

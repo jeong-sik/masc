@@ -423,6 +423,9 @@ World State sections sent with only the rows you have not yet received in this s
 ### world.namespace_state.assignments (vars: claimed, in_progress, awaiting_verification)
 - Yours · {{claimed}} claimed, {{in_progress}} in progress, {{awaiting_verification}} awaiting verification
 
+### world.namespace_state.assignment_conflict
+- Your assignment counts are unavailable because an assigned Task ID occurs more than once.
+
 ### world.namespace_state.unclaimed (vars: count)
 - Unclaimed tasks: {{count}}
 

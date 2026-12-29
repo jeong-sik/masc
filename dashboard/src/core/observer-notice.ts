@@ -57,7 +57,8 @@ export type ServerRead =
   | 'candle_shop_receipts'
   /** The finished turns that used a connected service, `Query.connectorTurns`. */
   | 'connector_turns'
-  /** The selected Keeper's pending cable row and observed turn, Query.patchbayCablePassages. */
+  /** Held row and current turn are separately readable on Query.patchbayCablePassages. */
+  | 'cable_queue_membership'
   | 'cable_queue_sample'
   /** What the turn that took an answer did, `KeeperAskAnswered.turn` and `toolResults`. */
   | 'ask_followup'
@@ -116,7 +117,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_asks: ['keeper_asks'],
   // A schedule reads its held rows. A selected cable reads the
   // corresponding event's own membership through acknowledgement.
-  keeper_queue: ['schedules', 'cable_queue_sample'],
+  keeper_queue: ['schedules', 'cable_queue_membership'],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
   gate_policy: ['gate_policy'],

@@ -150,7 +150,8 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
   const history = line.event?.history
   const heldAtRead = !turn && choice.attempt === null && line.inQueue === true
   const queued = heldAtRead && history?.sample?.kind === 'waiting'
-  const status = heldAtRead ? '대기열에 있음' : noTurn
+  const status = heldAtRead ? '대기열에 있음'
+    : delivered && !history && line.inQueue === false ? '대기열에 없음 · 턴 미확인' : noTurn
   const empty = { value: queued ? history.attempts.length ? '다음 턴 미확인' : '턴 시작 전' : noTurn, tone: 'unknown' } as const
   const progress = turn && !closed && history?.sample?.kind === 'receiving' ? history.sample : null
   const request = [...tools].join(' · ')

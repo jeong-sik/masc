@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { err, ok } from '../../lib/result'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -113,7 +114,10 @@ describe('following a saved Keeper input to its own turn', () => {
       .mockResolvedValueOnce(scope === 'keeper'
         ? ok({ ...page, newest: [{ ...queued, event: { ...queued.event!, history: null } }] })
         : err({ kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }))
-      .mockResolvedValueOnce(ok(page))
+    if (scope === 'keeper') read.mockResolvedValueOnce(ok({
+      ...page, newest: [{ ...queued, inQueue: false, event: { ...queued.event!, history: null } }],
+    }))
+    read.mockResolvedValueOnce(ok(page))
     const base = snapshot()
     const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue({ entries: [], gap: false, reversed: false, truncated: false })
     const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue({ rows: [], partial: false, queueRead: true, windowMinutes: 10 })
@@ -144,11 +148,82 @@ describe('following a saved Keeper input to its own turn', () => {
     await reconnect()
     await waitFor(() => expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull())
     if (scope === 'cable') expect(log.queryByRole('region', { name: '실행 기록' })).toBeNull()
+    const before = approvals.mock.calls.length
     await reconnect()
-    expect(read.mock.calls.slice(1).map(c => c[7]?.page?.cursor)).toEqual(Array(5).fill('pinned'))
+    if (scope === 'keeper') {
+      await waitFor(() => expect(log.getByTestId('pb-cable-passage').dataset.queued).toBe('false'))
+      expect(read.mock.calls.at(-1)?.[6]).toBeUndefined()
+      expect(read.mock.calls.at(-1)?.[7]?.pinnedKeeper).toBeUndefined()
+      expect(log.queryByRole('list', { name: '승인과 도구의 시간순 기록' })).toBeNull()
+      await reconnect()
+    }
+    expect(approvals).toHaveBeenCalledTimes(before)
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls.slice(1).map(c => c[7]?.page?.cursor)).toEqual(Array(scope === 'keeper' ? 6 : 5).fill('pinned'))
     await press(log.getByTestId('pb-cable-passages-reread'))
     await log.findByRole('region', { name: '실행 기록' })
+    expect(read.mock.calls.at(-1)?.[6]).toBe(event)
     expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull()
+  })
+
+  it.each([true, false])('refreshes only queue membership and then checks a selected peer, mid-read=%s', async midRead => {
+    const waiting: CablePassageLine = { at, subjectKey: 'broadcast', keeperName: keeper, channelId: null,
+      outcome: { kind: 'delivered' }, inQueue: true, event: { ref: event, verificationId: null, history: null } }
+    const peer: CablePassageLine = { ...waiting, keeperName: 'peer', inQueue: false }
+    const page = { kind: 'lines' as const, total: 2, currentCursor: 'anchor', waiting: null, unreadQueues: [] }
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
+      .mockResolvedValueOnce(ok({ ...page, newest: [waiting, peer] }))
+      .mockResolvedValueOnce(ok({ ...page, newest: [waiting, peer] }))
+      .mockImplementationOnce(async () => {
+        if (midRead) await held
+        return ok({ ...page, newest: [{ ...waiting, inQueue: false }, peer] })
+      })
+      .mockResolvedValueOnce(ok({ ...page, newest: [waiting, { ...peer, event: { ...peer.event!, history: {
+        keeper: 'peer', boundary: 'LOG_START', running: null, attempts: [attempt],
+      } } }] }))
+    const source = snapshot('group:builders.in.broadcast')
+    const patch = source.patches[0]!
+    const base = { ...source, patches: [{ ...patch, cables: [{ ...patch.cables[0]!,
+      fromJack: 'domain:tasks.out.task_submitted', whenFilter: 'any' }] }] }
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
+    const { send } = await mountListening(base, { current: base }, undefined,
+      { cablePassages: read, passageEvidence: { calls, approvals } })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    await press(await rack.findByRole('button', { name: 'broadcast', description: /imp/ }))
+    const trace = within(await rack.findByRole('region', { name: '실행 기록' }))
+    const notify = (topic: string, target = keeper) => send({ ...patchbayChanged(), data: {
+      type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+      topic, scope: topic === 'gate_queue' ? 'workspace' : ['keeper', target], ts_unix: at,
+    } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const drain = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS) }) }
+    try {
+      await notify('keeper_queue', 'peer')
+      await notify('keeper_runtime_trace')
+      await notify('keeper_turns')
+      await notify('gate_queue')
+      await drain()
+      expect(read).toHaveBeenCalledTimes(2)
+      await notify('keeper_queue')
+      await notify('keeper_queue')
+      await drain()
+    } finally { vi.useRealTimers() }
+    expect(read.mock.calls.map(args => args[6])).toEqual([undefined, event, undefined])
+    expect(read.mock.calls[2]?.[7]?.page?.cursor).toBe('anchor')
+    expect(calls).not.toHaveBeenCalled()
+    expect(approvals).not.toHaveBeenCalled()
+    expect(rack.getAllByTestId('pb-cable-passage')[0]?.dataset.queued).toBe(String(midRead))
+    await act(async () => { fireEvent.change(trace.getByRole('combobox'), { target: { value: '1' } }) })
+    await waitFor(() => expect(approvals.mock.calls.map(args => args.slice(0, 2))).toEqual([['peer', attempt.ref]]))
+    expect(read.mock.calls.at(-1)?.[6]).toBe(event)
+    if (midRead) expect(read.mock.calls[2]?.[5].aborted).toBe(true)
+    await act(async () => release())
+    expect(calls.mock.calls.map(args => args[0])).toEqual(['peer'])
+    expect(rack.getByRole('list', { name: '승인과 도구의 시간순 기록' })).toBeTruthy()
   })
 
   it('checks the pinned Keeper on the existing page read when selecting another recipient', async () => {

@@ -135,7 +135,7 @@ function queuedNotes(outcome: CablePassageLines): readonly string[] {
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string }
+  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string; readonly membershipPage?: boolean }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CablePassageLogProps {
@@ -166,12 +166,12 @@ type Selection = ReturnType<typeof passageChoice>
 
 type Load =
   | { readonly kind: 'open'; readonly cursor?: string | null }
-  | { readonly kind: 'follow'; readonly cursor: string }
+  | { readonly kind: 'follow'; readonly cursor: string; readonly scope: 'membership' | 'history' }
   | { readonly kind: 'older'; readonly lines: CablePassageLines; readonly line: CablePassageLine }
 
 // A Gate request may be the first notice after receipt. Recheck the
 // queued event on the same coalesced read before looking up approvals.
-const turnReads = ['connector_turns', 'patchbay', 'gate_queue', 'cable_queue_sample'] as const
+const turnReads = ['connector_turns', 'patchbay', 'gate_queue', 'cable_queue_sample', 'cable_queue_membership'] as const
 const noSelection = [] as const
 
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
@@ -229,8 +229,11 @@ export function CablePassageLog(props: CablePassageLogProps) {
     const controller = new AbortController()
     pending.current = controller
     const args = [patchId, cableId, fromJack, toJack, CABLE_PASSAGES_SHOWN, controller.signal] as const
-    const reading = request ? read(...args, selection?.event, request)
-      : selection ? read(...args, selection.event) : read(...args)
+    // A cable can be visible without this recipient's turn history.
+    // Omitting historyForEvent makes the server skip every turn log.
+    const receipt = load.kind === 'follow' && load.scope === 'membership' ? undefined : selection?.event
+    const reading = request ? read(...args, receipt, request)
+      : receipt ? read(...args, receipt) : read(...args)
     void reading.then(res => {
       if (controller.signal.aborted) return
       pending.current = null
@@ -258,14 +261,16 @@ export function CablePassageLog(props: CablePassageLogProps) {
       }
       const stale = load.kind === 'older' && outcome === load.lines
         ? '이전 턴을 읽지 못했습니다. 확인된 구간은 유지했습니다. 이전 턴 더 찾기로 다시 시도할 수 있습니다.' : undefined
-      setState({ kind: 'read', outcome, stale })
+      setState({ kind: 'read', outcome, stale, membershipPage: load.kind === 'follow' && load.scope === 'membership' })
     })
   }, [read, patchId, cableId, fromJack, toJack, pin])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
   const anchor = page.cursors.at(-1) ?? current?.currentCursor
-  const waiting = choice && current?.newest.some(line => line.event?.ref === choice.event
-    && line.keeperName === choice.keeper && line.at === choice.at && line.inQueue === true && line.event.history)
+  const selected = choice && current?.newest.find(line => line.event?.ref === choice.event
+    && line.keeperName === choice.keeper && line.at === choice.at && line.outcome.kind === choice.kind)
+  const waiting = selected?.inQueue === true
+  const membershipOnly = selected?.keeperName != null && selected.outcome.kind === 'delivered' && !selected.event?.history
   // Keep the page pinned across appends. A burst during an in-flight read
   // needs one trailing read, not a stream of aborts or a lost close.
   const follow = useCallback(() => {
@@ -273,9 +278,10 @@ export function CablePassageLog(props: CablePassageLogProps) {
     if (pending.current) { dirty.current = true; return }
     if (!waiting) { dirty.current = false; return }
     if (document.visibilityState === 'hidden') dirty.current = true
-    else readNow(choice, page, { kind: 'follow', cursor: anchor })
-  }, [live, choice, anchor, waiting, readNow, page])
-  useFollowedReads(live && choice?.keeper ? turnReads : noSelection, follow, choice?.keeper)
+    else readNow(choice, page, { kind: 'follow', cursor: anchor, scope: membershipOnly ? 'membership' : 'history' })
+  }, [live, choice, anchor, waiting, membershipOnly, readNow, page])
+  useFollowedReads(live && choice?.keeper ? turnReads : noSelection, follow, choice?.keeper,
+    due => !membershipOnly || due.includes('cable_queue_membership') || due.includes('patchbay'))
   useEffect(() => {
     if (dirty.current) follow()
     const resume = () => { if (dirty.current && document.visibilityState !== 'hidden') follow() }
@@ -283,6 +289,15 @@ export function CablePassageLog(props: CablePassageLogProps) {
     return () => document.removeEventListener('visibilitychange', resume)
   }, [follow, state])
 
+  const selectReceipt = (next: Selection) => {
+    // A membership-only page has no histories, including for readable
+    // peers. A deliberate recipient switch can ask for them again and
+    // cancels any public page still arriving for the previous recipient.
+    if (next && choice && (next.keeper !== choice.keeper || next.at !== choice.at || next.kind !== choice.kind)
+      && ((state.kind === 'read' && state.membershipPage) || (membershipOnly && pending.current))) {
+      readNow(next, page, { kind: 'open', cursor: anchor })
+    } else choose(next)
+  }
   const openPage = (next: PassagePage) => readNow(null, next)
   const toggle = () => state.kind === 'closed' ? readNow() : close()
   const reload = () => readNow(choice, page, { kind: 'open', cursor: choice && anchor })
@@ -368,6 +383,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
               ${reread}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
+                : membershipOnly ? html`<span role="status">${waiting && live && anchor
+                  ? '대기열 상태만 자동 갱신합니다. 턴 이력은 ‘다시 불러오기’로 확인하세요.'
+                  : '턴 이력을 확인할 수 없습니다. 대기열 상태만으로 처리 결과를 알 수 없습니다.'}</span>`
                 : html`<span>대기 시간은 마지막 조회 기준입니다. 이 사건을 받은 턴의 승인 요청과 판정은 6단계에서 확인합니다.</span>`}
               <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
@@ -377,7 +395,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           `}
           ${props.evidence && choice && visible.length > 0 && html`
             <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
-              choice=${choice} choose=${choose} live=${live} board=${{ pinned, pin }}
+              choice=${choice} choose=${selectReceipt} live=${live} board=${{ pinned, pin }}
               earlier=${anchor ? (line: CablePassageLine) => readNow(choice, page, { kind: 'older', lines: outcome, line }) : undefined}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}

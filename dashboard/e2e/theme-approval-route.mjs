@@ -29,13 +29,16 @@ function prompt(key, effective, templateVariables = []) {
   }
 }
 
-export async function checkApprovalRoute({ page, origin, size, capture, choose }) {
+export async function checkApprovalRoute({ page, origin, size, capture, choose, notify }) {
   const phone = size === 'phone'
   let invalidMode = phone
   let readCatalog = false
   const passageReads = []
   const gateReads = []
-  let stage = 'queued'
+  let stage = 'membership'
+  const changed = topic => notify({
+    dataset: 'dashboard_observation', topic, scope: ['keeper', keeper], ts_unix: Date.now() / 1000,
+  })
   const eventRef = 'a'.repeat(64)
   const approvalRef = 'c'.repeat(64)
   const turnRef = 'sample#7'
@@ -149,7 +152,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           },
         }],
       } })
-      const queued = stage === 'queued'
+      const queued = stage === 'queued' || stage === 'membership'
       const active = stage === 'active'
       const queueSample = queued ? { observedAt: 1782522094, current: {
         turnRef: 'sample#6', startedAt: 1782522084, wakeSource: 'QUEUED_INPUT', pendingTools: 2,
@@ -163,7 +166,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           channelId: older && found ? channel.mappingId : null, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: queueSample !== null, eventRef,
           verificationId: null,
-          turnHistory: vars.historyForEvent !== eventRef ? null : {
+          turnHistory: stage === 'membership' || vars.historyForEvent !== eventRef ? null : {
             boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: active ? 1782522102 : null,
             runningRef: active ? turnRef : null, before: null, queueSample,
             overlaps: [
@@ -356,7 +359,24 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const reread = log.getByTestId('pb-cable-passages-reread')
   const fit = () => trace.evaluate(root => [...root.querySelectorAll('section, header, li'), root]
     .every(el => el.scrollWidth <= el.clientWidth + 1))
+  await log.getByRole('status').filter({ hasText: '대기열 상태만 자동 갱신' }).waitFor()
+  assert.equal(passageReads.at(-1).historyForEvent, eventRef)
+  stage = 'departed'
+  changed('keeper_queue')
+  await trace.locator('[data-stage="start"]').getByText('대기열에 없음 · 턴 미확인').waitFor()
+  assert.ok(await fit(), 'The public receipt fits without access to a turn')
+  assert.equal(passageReads.at(-1).page.cursor, 'older')
+  assert.equal(passageReads.at(-1).historyForEvent ?? null, null)
+  assert.equal(await progress.count(), 0)
+  assert.equal(await events.count(), 0)
+  assert.deepEqual([gateReads, callReads], [[], []])
+  await reveal(phone ? log.locator('.pb-passage-selection') : log)
+  await capture(page, size + '-run-membership')
+  // The same event is queued again, with turn access restored.
+  stage = 'queued'
+  await reread.click()
   await occupant.waitFor()
+  assert.equal(passageReads.at(-1).historyForEvent, eventRef)
   assert.deepEqual([gateReads, callReads], [[], []], 'The other turn never supplies approvals or results')
   assert.equal(await events.count(), 0)
   assert.equal(await progress.locator('time').getAttribute('datetime'), new Date(1782522094 * 1000).toISOString())
@@ -367,7 +387,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await reveal(phone ? progress : trace)
   await capture(page, size + '-run-queued')
   stage = 'active'
-  await reread.click()
+  changed('keeper_runtime_trace')
   await events.getByRole('link').waitFor()
   assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes('checked'))
   assert.equal(await occupant.count(), 0)
@@ -377,7 +397,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await reveal(phone ? trace.locator('[data-stage="request"]') : trace)
   await capture(page, size + '-run-active')
   stage = 'closed'
-  await reread.click()
+  changed('keeper_queue')
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
   assert.equal(await progress.locator('time').count(), 0, 'Closing the event retires the queue sample')
   await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()

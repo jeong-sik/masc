@@ -1,52 +1,60 @@
 import assert from 'node:assert/strict'
-import { observeGesture } from './studio-gesture.mjs'
-
-export async function sweep(target,where){
-  await target.waitFor()
-  await target.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest'}))
-  for(const moving of [false,true]){
-    const data=await target.evaluate(async(el,moving)=>{
-      await document.fonts.ready
-      el.scrollTop=0
-      for(let k=0;k<8;k++)await new Promise(requestAnimationFrame)
-      const end=el.scrollHeight-el.clientHeight, step=Math.min(end,36)
-      const intervals=[],elapsed=[]
-      let count=0
-      const note=()=>count++
-      el.addEventListener('scroll',note,{passive:true})
-      const t0=await new Promise(requestAnimationFrame)
-      let at=t0, last=performance.now(),wanted=0
-      for(let n=1;n<=(moving?120:24);n++){
-        if(moving&&end>0){
-          wanted=end-Math.abs(n*step%(2*end)-end)
-          el.scrollTop=wanted
-        }
-        const t=await new Promise(requestAnimationFrame)
-        const now=performance.now()
-        intervals.push(+(t-at).toFixed(2))
-        elapsed.push(+(now-last).toFixed(2))
-        at=t;last=now
-      }
-      await new Promise(requestAnimationFrame)
-      el.removeEventListener('scroll',note)
-      return {moving,count,step,end,view:el.clientHeight,wanted,top:el.scrollTop,visible:document.visibilityState,intervals,elapsed}
-    },moving)
-    console.info('SCROLL_120 '+JSON.stringify({where,...data}))
-    assert.equal(data.visible,'visible')
-    assert(data.view>0&&data.intervals.length===(moving?120:24))
-    if(data.end<=0){console.info('SCROLL_FITS '+where);break}
-    if(moving)assert(data.count>0)
-    assert(Math.abs(data.wanted-data.top)<=2)
-  }
-  await target.evaluate(node=>{node.scrollTop=0})
-}
-
 export async function musicStream(page,app,mode){
  const el=name=>app.locator('[data-el="'+name+'"]')
  await el('recent').getByRole('button').first().click()
- await el('score').locator('svg').first().waitFor()
+ const view=el('score')
+ await view.locator('svg path').first().waitFor({state:'attached'})
  await page.waitForFunction(()=>!document.querySelector('[data-el=document][aria-busy=true]'))
- const frames=async()=>page.evaluate(async()=>{for(let k=0;k<6;k++)await new Promise(requestAnimationFrame)})
- await frames()
- await sweep(el('score'),mode)
+ await view.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest'}))
+ const trip=await view.evaluate(async node=>{
+   await document.fonts.ready
+   const wait=async count=>{for(let j=0;j<count;j++)await new Promise(requestAnimationFrame)}
+   await wait(10)
+   const end=node.scrollHeight-node.clientHeight
+   const pieces=()=>[...node.querySelectorAll(':scope > svg')]
+   const ready=()=>pieces().filter(s=>s.childNodes.length>0).length
+   const runs=[]
+   for(const phase of ['first','again']){
+     node.scrollTop=0
+     await wait(8)
+     const before=ready(),total=pieces().length
+     let watching=0,begin
+     const entry=[],time=[],now=[],cost=[],visible=[]
+     const observe=new MutationObserver(records=>{
+       for(const r of records)if(r.target.localName==='svg'&&r.addedNodes.length>0&&r.target.parentNode===node)
+         visible[watching]=(visible[watching]??0)+1
+     })
+     observe.observe(node,{childList:true,subtree:true})
+     const start=()=>{begin=performance.now()}
+     const finish=()=>{entry[watching]=(entry[watching]??0)+1;cost[watching]=+(performance.now()-begin).toFixed(2)}
+     node.addEventListener('scroll',start,{passive:true,capture:true})
+     node.addEventListener('scroll',finish,{passive:true})
+     let last=await new Promise(requestAnimationFrame),epoch=performance.now()
+     for(let n=1;n<=120;n++){
+        watching=n-1
+        visible[watching]=0;entry[watching]=0;cost[watching]=0
+        node.scrollTop=end-Math.abs((36*n)%(end*2)-end)
+        const point=await new Promise(requestAnimationFrame)
+        const actual=performance.now()
+        time.push(+(point-last).toFixed(2));now.push(+(actual-epoch).toFixed(2))
+        last=point;epoch=actual
+     }
+     node.removeEventListener('scroll',start,true)
+     node.removeEventListener('scroll',finish)
+     observe.disconnect()
+     await wait(3)
+     runs.push({phase,before,after:ready(),total,end,top:node.scrollTop,visible,entry,time,now,cost})
+   }
+   return runs
+ })
+ console.info('SOURCE_FRAMES '+JSON.stringify({mode,trip}))
+ const [first,again]=trip
+ assert(first.end>0&&first.end<=120*36)
+ assert(first.before<first.after)
+ assert.equal(first.total,first.after)
+ assert.equal(first.after-first.before,first.visible.reduce((a,b)=>a+b,0))
+ assert.equal(again.before,again.total)
+ assert.equal(again.after,again.total)
+ assert.equal(again.visible.reduce((a,b)=>a+b,0),0)
+ assert.equal(again.top,first.top)
 }

@@ -76,6 +76,14 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 | `vst-phrase` | `host_process`, `masc-addon-worker vst-phrase` | `addons/vst-phrase/lane.toml` |
 | `music-studio` | `host_process`, `masc-addon-worker music-studio` | `addons/music-studio/lane.toml` |
 | `design-studio` | `host_process`, `masc-addon-worker design-studio` | `addons/design-studio/lane.toml`, `skills/` 아래 `.md` 파일, `engine/` 아래 파일. `engine/`은 `scripts/build-design-studio.sh`가 빌드 전에 만든다 |
+| `theme-studio` | `host_process`, `masc-addon-worker theme-studio` | `addons/theme-studio/lane.toml`, `bases.json`, `prompts/palette.md`와 `schemas/` 아래 `.json` 파일 |
+
+[Theme Studio](../examples/lane-addons/theme-studio.toml)는 `[binding]`에 `sources = []`와
+`records = []`가 모두 있어야 한다. [VST Phrase](../examples/lane-addons/vst-phrase.toml)는
+`source_id = "vst-phrase"`, `kind = "snapshot_file"`인 입력에 해당 호스트의 스냅샷 경로를
+적는다. 상대 경로의 기준은 선언 파일이 있는 폴더다. `~`는 홈 폴더로 확장되지 않는다.
+[Compute](../../addons/compute/README.md)는 별도 설치한 매니페스트를 `manifest_path`로
+지정하고 Linux 워커 접속 설정과 워커 ID를 인자로 전달한다.
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.

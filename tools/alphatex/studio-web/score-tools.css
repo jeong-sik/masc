@@ -135,3 +135,13 @@
     font-size: 22px;
   }
 }
+/* The lesson stays in view under the score, whatever is scrolled. */
+.ms-lesson:not([hidden]) {
+  order: 4; position: sticky; bottom: 0; z-index: 3;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px;
+  padding: 9px 14px; font-size: 13px; line-height: 1.55;
+  background: var(--bg-2); border-top: 2px solid var(--brass-1);
+}
+.ms-lesson > [role=status] { flex: 1 1 20rem; color: var(--fg-1) }
+.ms-lesson strong { color: var(--brass-1); margin-inline-end: 6px }
+.music-studio .is-lesson-target { outline: 2px solid var(--brass-1); outline-offset: 2px }

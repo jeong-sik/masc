@@ -3,6 +3,7 @@ import { midiSourceFromTracks } from '../../../../tools/alphatex/midi-source.mjs
 import { describePerformance } from '../../../../tools/alphatex/studio-performance.mjs'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
 import { scorePage, staffY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scoreLesson } from '../../../../tools/alphatex/studio-web/score-lesson.mjs'
 import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
 import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
 
@@ -306,4 +307,104 @@ it('plays a scale over and over in time, lights the fret that sounds, and stops 
   expect(player.stop).toHaveBeenCalled()
   expect(lit()).toEqual([])
   expect(drill('run').textContent).toBe('따라 치기')
+})
+
+it('teaches one edit at a time on the practice score, and goes on only when it has been done', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const listeners = []
+  const createPlayer = listener => {
+    listeners.push(listener)
+    return { play() { listener.began() }, change() {}, move() {}, stop() {}, close() {} }
+  }
+  const { host, field, edit, bar, choose, command } = await studio([lead([]), second([])], { createPlayer })
+  const lesson = name => host.querySelector('[data-lesson=' + name + ']')
+  const at = () => Number(lesson('title').textContent.match(/(\d+)\/\d+/)?.[1])
+  const marked = () => [...host.querySelectorAll('.is-lesson-target')]
+  field('learn').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  expect(command.mock.calls.some(([request]) => request.op === 'new' && request.instrument === 'guitar')).toBe(true)
+  field('insert').click()
+  expect(at()).toBe(1)
+  field('insert').click()
+  expect(at()).toBe(2)
+  expect(marked()).toEqual([edit('longer')])
+  // A change that was not asked for does not count.
+  const first = () => host.querySelector('[data-el=paper] [data-note-id] rect')
+  const pick = () => {
+    first().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+    field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  }
+  pick()
+  edit('up').click()
+  expect(at()).toBe(2)
+  edit('longer').click()
+  expect(at()).toBe(3)
+  field('undo').click()
+  expect(at()).toBe(4)
+  pick()
+  for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
+  expect(at()).toBe(5)
+  // The note over the bar line is cut in two by the bar that goes between.
+  bar(1)
+  edit('after').click()
+  expect(at()).toBe(6)
+  bar(1)
+  edit('copy').click()
+  choose('Second')
+  bar(2)
+  expect(at()).toBe(6)
+  edit('paste').click()
+  expect(at()).toBe(7)
+  edit('beats').value = '3'
+  edit('unit').value = '4'
+  edit('meterForm').requestSubmit()
+  expect(at()).toBe(8)
+  edit('sign').value = 'G major'
+  edit('signForm').requestSubmit()
+  expect(at()).toBe(9)
+  field('play').click()
+  expect(at()).toBe(10)
+  field('scales').click()
+  host.querySelector('[data-scale=run]').click()
+  expect(lesson('skip').hidden).toBe(true)
+  expect(marked()).toEqual([])
+  lesson('close').click()
+  expect(field('lesson').hidden).toBe(true)
+  expect(host.querySelector('[data-scale=run]').textContent).toBe('따라 치기')
+  // The same practice score opens the next time.
+  command.mockClear()
+  field('learn').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  const operations = command.mock.calls.map(([request]) => request.op)
+  expect([operations.includes('open'), operations.includes('new')]).toEqual([true, false])
+  expect(at()).toBe(1)
+})
+
+it('has something to change in a practice score that is in 3/4 and G already, and marks nothing in another song', () => {
+  const bar = document.createElement('section'), root = document.createElement('div')
+  root.innerHTML = '<button data-el="play"></button>'
+  document.body.append(root, bar)
+  const lesson = scoreLesson(bar, root, { closed() {} })
+  const state = { numerator: 3, tonic: 'G', id: 'practice', playing: false }
+  const show = next => {
+    const { numerator, tonic, id, playing } = Object.assign(state, next)
+    lesson.update({ song: { id, ppq: 480, meters: [{ tick: 0, numerator, denominator: 4 }],
+      sheet: { sections: [{ startTick: 0, endTick: 3840, tonic, scale: 'major', chord: null }] } },
+      track: { id: 'solo', notes: [] }, songEnd: 3840, undone: 0, playing })
+  }
+  const at = () => Number(bar.querySelector('[data-lesson=title]').textContent.match(/(\d+)\/\d+/)?.[1])
+  show()
+  lesson.start('practice')
+  for (let step = 1; step < 7; step++) bar.querySelector('[data-lesson=skip]').click()
+  show()
+  expect(at()).toBe(7)
+  show({ numerator: 4 })
+  expect(at()).toBe(8)
+  show({ tonic: 'D' })
+  expect(at()).toBe(9)
+  expect(root.querySelectorAll('.is-lesson-target').length).toBe(1)
+  show({ id: 'other', playing: true })
+  expect([bar.hidden, root.querySelectorAll('.is-lesson-target').length]).toEqual([true, 0])
+  show({ id: 'practice' })
+  expect(at()).toBe(10)
 })

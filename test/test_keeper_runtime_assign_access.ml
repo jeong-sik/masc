@@ -208,41 +208,75 @@ let test_every_other_caller_is_refused_and_nothing_is_written () =
   let refused label ~bearer arguments =
     let result = call ~bearer arguments in
     Alcotest.(check bool) (label ^ " is refused") false (Tool_result.is_success result);
-    Alcotest.(check string) (label ^ " leaves runtime.toml as it was") before (Fs_compat.load_file path)
+    Alcotest.(check string) (label ^ " leaves runtime.toml as it was") before (Fs_compat.load_file path);
+    Tool_result.message result
+  in
+  let denied label denial ~bearer arguments =
+    Alcotest.(check string)
+      (label ^ " is told why")
+      (Keeper_access.denial_to_string denial)
+      (refused label ~bearer arguments)
   in
   let admin = bearer ~role:Masc_domain.Admin in
-  refused
+  denied
     "a PAT whose scope is all (it does not name manage_operator_keeper)"
+    Keeper_access.Denied_pat_lacks_operator_keeper
     ~bearer:(admin pat_with_scope_all)
     (args operator_keeper);
-  refused
+  denied
     "a PAT without manage_operator_keeper"
+    Keeper_access.Denied_pat_lacks_operator_keeper
     ~bearer:(admin (pat_naming Authz_types.Effect.[ Use_tool; Manage_own_keeper ]))
     (args operator_keeper);
-  refused
+  denied
     "a PAT without manage_own_keeper"
+    Keeper_access.Denied_pat_lacks_own_keeper
     ~bearer:(admin (pat_naming Authz_types.Effect.[ Use_tool; Manage_operator_keeper ]))
     (args operator_keeper);
-  refused
-    "a PAT without use_tool"
-    ~bearer:(admin (pat_naming Authz_types.Effect.[ Manage_operator_keeper; Manage_own_keeper ]))
+  denied
+    "a PAT without either"
+    Keeper_access.Denied_pat_lacks_operator_and_own_keeper
+    ~bearer:(admin (pat_naming Authz_types.Effect.[ Read_state; Use_tool ]))
     (args operator_keeper);
-  refused
+  denied
     "a PAT whose owner is not an Admin"
+    Keeper_access.Denied_access
     ~bearer:(bearer ~role:Masc_domain.Worker (pat_naming operator_effects))
     (args operator_keeper);
-  refused
+  denied
     "a person's Keeper, even for the operator's PAT"
+    Keeper_access.Denied_access
     ~bearer:(admin (pat_naming operator_effects))
     (args person_keeper);
-  refused
+  denied
     "an unregistered name"
+    Keeper_access.Denied_access
     ~bearer:(admin (pat_naming operator_effects))
     (args "nobody-keeper");
-  refused
-    "a call without a name"
-    ~bearer:(admin (pat_naming operator_effects))
-    (`Assoc [ "runtime_id", `String "two" ])
+  denied
+    "a person's Keeper, for a PAT without manage_operator_keeper"
+    Keeper_access.Denied_access
+    ~bearer:(admin (pat_naming Authz_types.Effect.[ Use_tool; Manage_own_keeper ]))
+    (args person_keeper);
+  (* The tool's own permission is asked before the Keeper, so this one is told of
+     [use_tool] whichever Keeper it names. *)
+  let without_use_tool =
+    admin (pat_naming Authz_types.Effect.[ Manage_operator_keeper; Manage_own_keeper ])
+  in
+  Alcotest.(check string)
+    "a PAT without use_tool hears the same on a person's Keeper"
+    (refused "a PAT without use_tool" ~bearer:without_use_tool (args operator_keeper))
+    (refused
+       "a PAT without use_tool, on a person's Keeper"
+       ~bearer:without_use_tool
+       (args person_keeper));
+  let (_ : string) =
+    refused
+      "a call without a name"
+      ~bearer:(admin (pat_naming operator_effects))
+      (`Assoc [ "runtime_id", `String "two" ])
+  in
+  ()
 ;;
 
 let test_the_handler_writes_nothing_without_a_judged_keeper () =

@@ -9,6 +9,14 @@ type caller =
   | Unresolved_turn
   | Slack_linked_person of Authz_types.User_id.t
 
+type denial =
+  | Denied_access
+  | Denied_pat_lacks_operator_keeper
+  | Denied_pat_lacks_own_keeper
+  | Denied_pat_lacks_operator_and_own_keeper
+
+let allowed_if permitted = if permitted then Ok () else Error Denied_access
+
 (* Who asks, as the rules below read them: the fields of an
    [Auth_gate.authenticated] but the binding, which no rule reads. A session
    or a PAT carries them. A person a Slack link names asks with the role and
@@ -117,29 +125,47 @@ let operates (caller : asker) =
 ;;
 
 (* On an Operator Keeper every scope but [Private_read] changes the Keeper or
-   reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
-   judgment asks it, not the route: a turn over chat/stream or an AG-UI run
-   does not look at the method. *)
+   reads its sandbox, so a PAT that operates also needs [Manage_own_keeper]
+   there. The judgment asks it, not the route: a turn over chat/stream or an
+   AG-UI run does not look at the method. Only the PAT of an Admin is told of
+   an effect: it gives nobody else the Keeper. *)
 let check_authenticated_operator ~(caller : asker) ~scope =
-  let operates = operates caller in
-  match scope with
-  | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
-  | Private_mutate | Sandbox_or_stop | Operator_admin ->
-    operates && pat_of_allows_keeper_mutation caller
+  let reads_the_pool () = operator_keepers_shared () && holds_read_state caller in
+  match caller.role, caller.pat_binding with
+  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> Ok ()
+  | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
+    (match scope, pat_operates_operator_keepers caller, pat_of_allows_keeper_mutation caller with
+     | Private_read, true, (true | false)
+     | (Private_mutate | Sandbox_or_stop | Operator_admin), true, true -> Ok ()
+     | Private_read, false, (true | false) ->
+       if reads_the_pool () then Ok () else Error Denied_pat_lacks_operator_keeper
+     | (Private_mutate | Sandbox_or_stop | Operator_admin), false, true ->
+       Error Denied_pat_lacks_operator_keeper
+     | (Private_mutate | Sandbox_or_stop | Operator_admin), true, false ->
+       Error Denied_pat_lacks_own_keeper
+     | (Private_mutate | Sandbox_or_stop | Operator_admin), false, false ->
+       Error Denied_pat_lacks_operator_and_own_keeper)
+  | (Masc_domain.Worker | Masc_domain.Player),
+    (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ->
+    (match scope with
+     | Private_read -> allowed_if (reads_the_pool ())
+     | Private_mutate | Sandbox_or_stop | Operator_admin -> Error Denied_access)
 ;;
 
+(* A Person Keeper refuses like a name nobody registered. *)
 let check_authenticated ~state ~(caller : asker) ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
   | Some Authz_keeper_state.Operator -> check_authenticated_operator ~caller ~scope
   | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
-    (match scope with
-     | Private_read ->
-       caller_owns_person_keeper caller owner
-       || (shared_by_its_owner ~state ~owner ~keeper_id && holds_read_state caller)
-     | Private_mutate -> caller_owns_person_keeper caller owner
-     | Sandbox_or_stop -> admin_session_of caller || caller_owns_person_keeper caller owner
-     | Operator_admin -> false)
-  | None -> false
+    allowed_if
+      (match scope with
+       | Private_read ->
+         caller_owns_person_keeper caller owner
+         || (shared_by_its_owner ~state ~owner ~keeper_id && holds_read_state caller)
+       | Private_mutate -> caller_owns_person_keeper caller owner
+       | Sandbox_or_stop -> admin_session_of caller || caller_owns_person_keeper caller owner
+       | Operator_admin -> false)
+  | None -> Error Denied_access
 ;;
 
 (* RFC keeper-events-reach-their-readers D7: a Person Keeper's turn asks as its
@@ -194,19 +220,23 @@ let check_operator_turn ~state ~scope ~keeper =
 let is_admin_session caller = admin_session_of (asker_of_authenticated caller)
 let pat_allows_keeper_mutation caller = pat_of_allows_keeper_mutation (asker_of_authenticated caller)
 
-let check ~state ~caller ~scope ~keeper =
+let checked ~state ~caller ~scope ~keeper =
   match caller with
   | Caller authenticated ->
     check_authenticated ~state ~caller:(asker_of_authenticated authenticated) ~scope ~keeper
-  | Person_keeper_turn turn_keeper -> check_person_turn ~state ~turn_keeper ~scope ~keeper
-  | Operator_keeper_turn -> check_operator_turn ~state ~scope ~keeper
-  | Unresolved_turn -> false
+  | Person_keeper_turn turn_keeper ->
+    allowed_if (check_person_turn ~state ~turn_keeper ~scope ~keeper)
+  | Operator_keeper_turn -> allowed_if (check_operator_turn ~state ~scope ~keeper)
+  | Unresolved_turn -> Error Denied_access
   | Slack_linked_person person ->
     (* A session of a person who does not act is refused before any route
        ([Authz_browser_session.authenticate]). *)
-    Authz_state.acts state person
-    && check_authenticated ~state ~caller:(asker_of_person state person) ~scope ~keeper
+    if Authz_state.acts state person
+    then check_authenticated ~state ~caller:(asker_of_person state person) ~scope ~keeper
+    else Error Denied_access
 ;;
+
+let check ~state ~caller ~scope ~keeper = Result.is_ok (checked ~state ~caller ~scope ~keeper)
 
 let gate_decider ~state ~(caller : Auth_gate.authenticated) ~keeper =
   match caller.binding, caller.principal with
@@ -233,16 +263,17 @@ let check_test_operator ~caller ~scope =
   match caller with
   | Caller authenticated ->
     check_authenticated_operator ~caller:(asker_of_authenticated authenticated) ~scope
-  | Operator_keeper_turn -> true
+  | Operator_keeper_turn -> Ok ()
   | Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Unresolved_turn
-  | Slack_linked_person (_ : Authz_types.User_id.t) -> false
+  | Slack_linked_person (_ : Authz_types.User_id.t) -> Error Denied_access
 ;;
 
 let check_in_process ~caller ~scope ~keeper =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.No_keeper_access -> false
-  | Runtime_account_access.Test_operator_access -> check_test_operator ~caller ~scope
+  | Runtime_account_access.Test_operator_access ->
+    Result.is_ok (check_test_operator ~caller ~scope)
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> false
@@ -314,14 +345,19 @@ let board_reader_in_process caller =
      | Some state -> visible_keeper_names ~state caller)
 ;;
 
-type denial =
-  | Denied_access
-  | Denied_pat_lacks_own_keeper
-
 let denial_to_string = function
   | Denied_access -> "caller is not authorized for this Keeper"
+  | Denied_pat_lacks_operator_keeper ->
+    Printf.sprintf
+      "the scope of the PAT does not name %s, which an Operator Keeper needs"
+      (Authz_types.Effect.to_string Authz_types.Effect.Manage_operator_keeper)
   | Denied_pat_lacks_own_keeper ->
     Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper
+  | Denied_pat_lacks_operator_and_own_keeper ->
+    Printf.sprintf
+      "the scope of the PAT names neither %s nor %s, and an Operator Keeper needs both here"
+      (Authz_types.Effect.to_string Authz_types.Effect.Manage_operator_keeper)
+      (Authz_types.Effect.to_string Authz_types.Effect.Manage_own_keeper)
 ;;
 
 let caller_lacks_own_keeper_pat ~caller ~scope =
@@ -336,15 +372,17 @@ let caller_lacks_own_keeper_pat ~caller ~scope =
     , (Private_read | Private_mutate | Sandbox_or_stop | Operator_admin) ) -> false
 ;;
 
-let judged ~caller ~scope permitted =
-  if not permitted
-  then Error Denied_access
-  else if caller_lacks_own_keeper_pat ~caller ~scope
-  then Error Denied_pat_lacks_own_keeper
-  else Ok ()
+let judged ~caller ~scope = function
+  | Error (_ : denial) as refused -> refused
+  | Ok () ->
+    if caller_lacks_own_keeper_pat ~caller ~scope
+    then Error Denied_pat_lacks_own_keeper
+    else Ok ()
 ;;
 
-let judge ~state ~caller ~scope ~keeper = judged ~caller ~scope (check ~state ~caller ~scope ~keeper)
+let judge ~state ~caller ~scope ~keeper =
+  judged ~caller ~scope (checked ~state ~caller ~scope ~keeper)
+;;
 
 type refusal =
   | Denied of denial
@@ -381,7 +419,7 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
        let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
         | None when allow_unregistered_for_admin ->
-          answer (judged ~caller ~scope (holds_admin ~caller))
+          answer (judged ~caller ~scope (allowed_if (holds_admin ~caller)))
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
           answer (judge ~state ~caller ~scope ~keeper)))
 ;;

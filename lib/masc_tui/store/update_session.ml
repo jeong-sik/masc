@@ -118,7 +118,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
              && Rbac.is_allowed session Rbac.Workspace_write -> m.runtime.addon_pending_actions
       | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Auth_unavailable _) ->
           m.runtime.addon_pending_actions
-      | _, _ -> [] in
+      | Some _, (Rbac.Signed_in _ | Rbac.Signed_out _) | None, _ -> [] in
     let r1 =
       if Rbac.can_admin session then
         {

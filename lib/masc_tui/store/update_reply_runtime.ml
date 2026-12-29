@@ -123,10 +123,11 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   (* A foreground submission needs its own read to decide whether to post. *)
   if background && foreground then m, [] else
   let pending = List.find_opt matches m.runtime.addon_pending_actions in
-  let result = match pending, result with
-    | Some item, Ok receipt when not (Agent_core_sha256.equal item.input receipt.action_digest) ->
+  let result = Result.bind result (fun receipt ->
+    match pending with
+    | Some item when not (Agent_core_sha256.equal item.input receipt.action_digest) ->
         Error (Msg.Decode_error "The Add-on receipt identifies different input")
-    | _, answer -> answer in
+    | None | Some _ -> Ok receipt) in
   let own_form = match m.inline_modal with
     | Some modal -> modal.submitting && Int.equal modal.submission_id submission_id
     | None -> false in
@@ -137,10 +138,13 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
   (* A refusal of a retry cannot settle the original attempt. Keep the
      strongest known state even if the first POST reply arrived late. *)
-  let refused = match intent, result with
-    | Some Runtime_state.Submit_action, Error (Msg.Http_error { status = (400 | 401 | 403 | 404 | 409 | 422); _ }) ->
-        operation = `Post
-    | _ -> false in
+  let status = match result with
+    | Error (Msg.Http_error { status; _ }) -> Some status
+    | Error (Msg.Decode_error _ | Msg.Transport _ | Msg.Workspace_mismatch _) | Ok _ -> None in
+  let refused = match intent with
+    | Some Runtime_state.Submit_action ->
+        operation = `Post && Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
+    | Some (Recover_action | Check_action | Repeat_action _) | None -> false in
   let settle (item : Runtime_state.pending_action) =
     if not (matches item) then Some item else
     match result with
@@ -160,13 +164,16 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         let post request =
           let modal = if from_form then m.inline_modal else None in
           Some (Update_submit_addons.post_action ?modal ~instance_id ~expected_incarnation ~request action { m with runtime }) in
-        (match previous.progress, item.progress, result with
-         | Acknowledged, Acknowledged, Ok { state = (Confirmed | Failed_before_effect); _ } -> post `New
-         | Awaiting_receipt, Awaiting_receipt, Error (Msg.Http_error { status = 400; _ }) ->
+        (match previous.progress with
+         | Acknowledged when item.progress = Acknowledged ->
+             (match result with
+              | Ok { state = (Confirmed | Failed_before_effect); _ } -> post `New
+              | Ok { state = (Queued | Running | Outcome_unknown); _ } | Error _ -> None)
+         | Awaiting_receipt when item.progress = Awaiting_receipt && status = Some 400 ->
              (* A 400 does not prove absence. Let admission check the same ID. *)
              post (`Recover item)
-         | _ -> None)
-    | _ -> None in
+         | Acknowledged | Awaiting_receipt | Uncertain_result -> None)
+    | (Some (Repeat_action _ | Submit_action | Recover_action | Check_action) | None), _, _ -> None in
   let finish m error =
     if not own_form then m else
     match error, m.Model.inline_modal with

@@ -42,7 +42,7 @@ export function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
       handled = true
       if (!isEpochCurrent(startEpoch)) return
       if (!mountedRef.current) {
-        if (answer.kind === 'removed' || answer.kind === 'not_there') onLook()
+        if (answer.kind !== 'failed') onLook()
         return
       }
       switch (answer.kind) {

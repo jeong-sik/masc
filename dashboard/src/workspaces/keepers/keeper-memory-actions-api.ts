@@ -105,7 +105,11 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
     case 'conflict_cas':
       return { kind: 'refused', invalidInput: false, text: `저장하지 못했습니다: ${error.message}` }
     case 'validation':
-      return { kind: 'refused', invalidInput: true, text: `저장하지 못했습니다: ${error.message}` }
+      return {
+        kind: 'refused',
+        invalidInput: error.status === 400 && error.code === 'invalid_request',
+        text: `저장하지 못했습니다: ${error.message}`,
+      }
   }
 }
 

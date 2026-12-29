@@ -308,7 +308,16 @@ describe('correcting a memory', () => {
 
   it('sets aria-invalid only on invalid-input refusals and clears on edit, while keeping aria-describedby for operational/server refusals', async () => {
     const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
-    let mode: 'unanswered' | 'not_current' | 'keeper_not_registered' | 'forbidden' | 'snapshot_unreadable' | 'rests_on_fact' | 'invalid_request' = 'unanswered'
+    let mode:
+      | 'unanswered'
+      | 'not_current'
+      | 'keeper_not_registered'
+      | 'forbidden'
+      | 'snapshot_unreadable'
+      | 'rate_limited'
+      | 'invalid_keeper_name'
+      | 'rests_on_fact'
+      | 'invalid_request' = 'unanswered'
     serve(memory, () => {
       switch (mode) {
         case 'unanswered': throw new TypeError('connection reset')
@@ -320,13 +329,18 @@ describe('correcting a memory', () => {
           }, 503)
         case 'forbidden': return json({ error: 'admin required' }, 403)
         case 'snapshot_unreadable': return json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503)
+        case 'rate_limited': return json({ error: 'too many requests', code: 'rate_limited' }, 429)
+        case 'invalid_keeper_name': return json({ error: 'invalid keeper name', code: 'invalid_keeper_name' }, 400)
         case 'rests_on_fact': return json({ error: 'claim rests on fact', code: 'memory_claim_rests_on_fact' }, 409)
         case 'invalid_request': return json({ error: 'claim is rejected', code: 'invalid_request' }, 400)
       }
     })
 
-    // Non-input errors keep aria-describedby alert without marking the textarea aria-invalid
-    for (const nonInputMode of ['unanswered', 'not_current', 'keeper_not_registered', 'forbidden', 'snapshot_unreadable'] as const) {
+    // Non-input errors keep aria-describedby alert without marking the textarea aria-invalid or clearing on edit
+    for (const nonInputMode of [
+      'unanswered', 'not_current', 'keeper_not_registered', 'forbidden', 'snapshot_unreadable',
+      'rate_limited', 'invalid_keeper_name',
+    ] as const) {
       mode = nonInputMode
       const page = await openForm('The key is in the vault.')
       page.type(`Draft for ${nonInputMode}.`)
@@ -334,6 +348,13 @@ describe('correcting a memory', () => {
       const alert = await page.form().findByRole('alert')
       expect(page.field().getAttribute('aria-invalid')).toBeNull()
       expect(page.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert.id)
+
+      if (nonInputMode === 'rate_limited' || nonInputMode === 'invalid_keeper_name') {
+        page.type(`Edited after ${nonInputMode}.`)
+        expect(page.field().getAttribute('aria-invalid')).toBeNull()
+        expect(page.form().getByRole('alert').id).toBe(alert.id)
+      }
+
       fireEvent.click(page.button('그만두기'))
       await page.closed()
       cleanup()
@@ -390,6 +411,8 @@ describe('the answer to a correction', () => {
       }, 503), false],
       [json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503), false],
       [json({ error: 'forbidden' }, 403), false],
+      [json({ error: 'too many requests', code: 'rate_limited' }, 429), false],
+      [json({ error: 'invalid keeper name', code: 'invalid_keeper_name' }, 400), false],
       [json({ error: 'claim is the text this memory already has', code: 'invalid_request' }, 400), true],
       [json({ error: 'claim rests on fact', code: 'memory_claim_rests_on_fact' }, 409), true],
     ] as const) {

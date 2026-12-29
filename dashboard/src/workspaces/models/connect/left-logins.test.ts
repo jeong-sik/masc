@@ -223,3 +223,43 @@ it('refreshes LeftLogins after row collapse unmount, and avoids zombie fetches a
   expect(unusedReads).toBe(unusedBefore)
   expect(fetchConnectionsMock.mock.calls.length).toBe(connBefore)
 })
+
+it('calls onLook after row unmount for in_use and unheard, and skips onLook for failed or stale epoch', async () => {
+  type Settle = { readonly ok: true; readonly response: Response } | { readonly ok: false; readonly error: Error }
+  const cases: readonly { readonly label: string; readonly outcome: Settle; readonly bumpEpoch?: boolean; readonly expectsLook: boolean }[] = [
+    { label: '409 in_use', outcome: { ok: true, response: json({ error: 'in use' }, 409) }, expectsLook: true },
+    { label: 'network unheard', outcome: { ok: false, error: new TypeError('Failed to fetch') }, expectsLook: true },
+    { label: '403 failed', outcome: { ok: true, response: json({ error: 'forbidden' }, 403) }, expectsLook: false },
+    { label: '409 in_use after epoch bump', outcome: { ok: true, response: json({ error: 'in use' }, 409) }, bumpEpoch: true, expectsLook: false },
+  ]
+
+  for (const testCase of cases) {
+    let settle: ((outcome: Settle) => void) | null = null
+    vi.stubGlobal('fetch', vi.fn(async () => await new Promise<Response>((resolve, reject) => {
+      settle = (outcome) => (outcome.ok ? resolve(outcome.response) : reject(outcome.error))
+    })))
+    const onRemoved = vi.fn()
+    const onLook = vi.fn()
+    function CaseHarness() {
+      const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+      return html`<${ModelsContext.Provider} value=${view}>
+        <${LoginRemoval} found=${offered} id=${testCase.label} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
+      <//>`
+    }
+    const rendered = render(html`<${CaseHarness} />`)
+    fireEvent.click(screen.getByRole('button', { name: /^삭제/ }))
+    await waitFor(() => expect(settle).not.toBeNull())
+    rendered.unmount()
+    if (testCase.bumpEpoch) bumpSessionEpoch()
+    await act(async () => {
+      settle!(testCase.outcome)
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    if (testCase.expectsLook) {
+      await waitFor(() => expect(onLook).toHaveBeenCalledTimes(1))
+    } else {
+      expect(onLook).not.toHaveBeenCalled()
+    }
+    expect(onRemoved).not.toHaveBeenCalled()
+  }
+})

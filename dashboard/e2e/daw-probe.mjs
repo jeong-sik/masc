@@ -204,6 +204,7 @@ export async function trialPage(page,app,trial){
       keyHeight:(roll.height-83)/(keys?.getAttribute('aria-pressed')==='true'?13:25),properties,
       fit:properties.every(field=>field.bottom<=doc.bottom+1 && field.valid)}
   })
+  const flag=async name=>el(name).inputValue().then(Number)
   const start=await dimensions()
   if(trial.n<2)await capture(page,trial,'layout')
   if(trial.touch){
@@ -238,7 +239,6 @@ export async function trialPage(page,app,trial){
   }
   const tracks=el('tracks').locator('.ms-track-row')
   const key=async name=>page.keyboard.press(name)
-  const flag=async name=>el(name).inputValue().then(Number)
   const trackSamples=[]
   for(const [n,t] of [[11,'Part 12'],[9,'Drums'],[0,'Keys']]){
     const row=tracks.nth(n)

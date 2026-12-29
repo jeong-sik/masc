@@ -132,6 +132,28 @@ async function exercise(browser,name,width,height) {
     assert.equal(log.minutes.length,rows.length)
     log.minutes.forEach(([n,file,w,h,end,start,c],i)=>assert(n===i+1 && file===rows[i].screen && w>0 && h>0 && end===(i===rows.length-1) && start===(i===0) && c))
     await bounds()
+    const native=fs.existsSync(path.join(root,"data","native-pair.json"))
+    assert.equal(await pg.locator("#native").isVisible(),native)
+    log.original=[]
+    if(native){
+      for(const mode of ["rtmp","srt"]){
+        await pg.click('[data-original="'+mode+'"]')
+        const block=await pg.locator("#native").evaluate(el=>({
+          chosen:el.querySelector('[aria-pressed=true]').dataset.original,
+          counts:el.querySelector("#native-count").textContent.match(/[0-9][0-9,]*/g).map(x=>Number(x.replaceAll(",",""))),
+          timing:el.querySelector("#native-time").textContent.match(/[0-9][0-9,]*/g).map(x=>Number(x.replaceAll(",",""))),
+          links:[...el.querySelectorAll("a")].map(a=>a.getAttribute("href"))
+        }))
+        assert.equal(block.chosen,mode)
+        assert.deepEqual(block.links,["data/"+mode+"-check.json","data/"+mode+"-sent.json","data/native-pair.json"])
+        const result=getJson(block.links[0]), row=result.receivers[0]
+        assert(row.verified&&result.verified&&result.reference.sha256===getJson(block.links[1]).sent.sha256)
+        assert.deepEqual(block.counts,[row.width,row.height,row.video.matched_in_order,row.audio.matched_in_order])
+        assert.deepEqual(block.timing,[row.video.max_time_error_us,row.audio.max_time_error_us])
+        log.original.push(block)
+        await bounds()
+      }
+    }
     const video=pg.locator("#test")
     for(const lane of ["SRT","RTMP","HLS"]){
       await pg.click('[data-lane="'+lane+'"]')

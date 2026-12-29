@@ -18,6 +18,9 @@ expected={
     "negative":("radio-rolling","rolling","c35c13486f4e3ebbbbf738589e53cadab8ba8e21"),
     "positive":("radio-rolling-mac","rolling","c35c13486f4e3ebbbbf738589e53cadab8ba8e21"),
 }
+if "native" in runs:
+    assert str(runs["native"])==os.environ["AIR_RUN"]
+    expected["native"]=("radio-shift","native-receipt",source)
 assert set(runs)==set(expected)
 record={}
 def fetch(key,identifier,title,prefix,sha):
@@ -33,5 +36,5 @@ def fetch(key,identifier,title,prefix,sha):
     print(key,record[key],flush=True)
 fetch("studio",os.environ["AIR_RUN"],["radio-trial","radio-shift"],"shift",source)
 for key,(title,prefix,sha) in expected.items():
-    fetch(key,runs[key],[title],prefix,sha)
+    fetch(key,runs[key],[title,"radio-trial"] if key=="native" else [title],prefix,sha)
 item.write_text(json.dumps(record,indent=2)+"\n")

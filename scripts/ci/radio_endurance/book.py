@@ -71,6 +71,33 @@ for kind in ("video","aac"):
         assert row["reference"]["sequence_sha256"]==hashes[kind]["source"]
         hashes[kind][k]=dict(count=len(check)//32,sha256=row["sequence_sha256"],offset=n//32)
 save(raw/"reopened.json",hashes)
+native={}
+if "native" in sources:
+    assert sources["studio"] == sources["native"]
+    native_folder=root/"native"
+    pairs=read(native_folder/"pair.json")
+    assert set(pairs)=={"srt","rtmp"}
+    for key in ("srt","rtmp"):
+        base=native_folder if key=="srt" else native_folder/key
+        matrix=read(base/"check.json")
+        tx=read(base/"sent.json")["sent"]
+        stream=transports[key]
+        pair=pairs[key]
+        rx,=matrix["receivers"]
+        assert rx["verified"] and matrix["verified"] and tx["protocol"]==key
+        assert tx["seconds"]==stream["seconds"] and matrix["reference"]["protocol"]==key
+        assert tx["sha256"]==matrix["reference"]["sha256"]==pair["reference"]==stream["result"]["reference_sha256"]
+        assert rx["sha256"]==pair["received"]==stream["mp4_sha256"] and pair["received"]!=tx["sha256"]
+        assert (rx["width"],rx["height"],rx["channels"])==(1920,1080,2)
+        assert pair["elapsed"]==float((base/"duration.txt").read_text())
+        for kind,track in (("video","video"),("audio","aac")):
+            assert rx[kind]==pair[kind] and pair[kind]["verified"]
+            assert rx[kind]["matched_in_order"]==rx[kind]["expected"]==rx[kind]["received"]==hashes[track][key]["count"]
+            assert rx[kind]["max_time_error_us"]<=matrix["tolerance_us"]
+        native[key]=dict(run=matrix,seconds=pair["elapsed"])
+        for what in ("sent","check"):
+            shutil.copyfile(base/(what+".json"),raw/(key+"-"+what+".json"))
+    shutil.copyfile(native_folder/"pair.json",raw/"native-pair.json")
 storage=read(root/"storage"/"summary.json")
 assert storage["air_run"]==sources["studio"]["run"] and storage["sha"]==sources["studio"]["sha"]
 assert storage["air_driver"]==sources["studio"]["driver"] and storage["minutes"]==count
@@ -235,7 +262,7 @@ totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in per
             preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
             ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)
 save(raw/"combined.json",totals)
-data=dict(quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+data=dict(native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
 (out/"index.html").write_text(body)
 print("evidence",totals,len(media),hashes,negative,flush=True)

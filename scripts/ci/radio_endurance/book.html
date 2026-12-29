@@ -256,6 +256,24 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     <p class="prose">각 수신 파일의 모든 영상을 64 × 36 크기로 디코딩한 뒤 프레임 해시를 순서대로 대조했습니다. 오디오는 압축된 AAC 패킷을 하나씩 비교했습니다. 아래 두 수신 경로는 같은 기기의 루프백입니다.</p>
     <table class="log"><thead><tr><th scope="col">수신</th><th scope="col">수신 시간</th><th scope="col">영상 일치</th><th scope="col">AAC 일치</th></tr></thead><tbody id="relay"></tbody></table>
     <p class="details" id="receiver-note"></p>
+    <section class="block" style="margin:1.25rem 0" id="native" hidden aria-labelledby="native-title">
+      <div class="between">
+        <h3 id="native-title">원래 해상도로 한 번 더 대조했습니다</h3>
+        <div class="keys" role="group" aria-label="원본 대조 경로">
+          <button type="button" data-original="srt" aria-pressed="true">SRT</button>
+          <button type="button" data-original="rtmp" aria-pressed="false">RTMP</button>
+        </div>
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <p id="native-count" class="metric"></p>
+        <p id="native-time"></p>
+        <p id="native-extra" class="details"></p>
+      </div>
+      <p class="details">각 송신기가 전송과 동시에 보관한 파일과 수신기 파일을 대조했습니다. 두 파일의 첫 영상 시각을 맞춰 같은 차이를 소리에도 적용했습니다. 아래 오차는 두 녹화의 재생 시각 차이입니다. 네트워크 지연은 따로 측정해야 합니다.</p>
+      <div class="links">
+        <a id="native-check">수신 검사 결과</a><a id="native-sent">송신 기록</a><a id="native-pair">두 경로 원본 대조</a>
+      </div>
+    </section>
     <div class="lanes reverse">
       <div><video id="test" playsinline controls muted preload="metadata" aria-label="선택한 경로의 시험 수신 파일"></video>
         <p class="warning">반복되는 기준음입니다. 음소거로 시작합니다. 음량을 낮춘 뒤 소리를 켜세요.</p></div>
@@ -518,6 +536,21 @@ for (const lane of ["srt","rtmp"]){
 }
 const errors=Object.values(d.bridges).filter(k=>k.receiver_error).length
 put("receiver-note",errors?"수신기 "+errors+"곳의 FFmpeg 로그에는 연결이 끝나며 입출력 오류가 남았습니다. 수신기의 종료 코드, 저장된 분량과 전체 대조 결과는 송수신 기록에서 확인하세요.":"두 수신기의 표준 오류 출력은 비어 있었습니다.")
+if(d.native.srt && d.native.rtmp){
+  const present=key=>{
+    const label=key.toUpperCase(), record=d.native[key], row=record.run.receivers[0]
+    const v=row.video, a=row.audio
+    put("native-count",label+"　/　"+fmt(row.width)+" × "+fmt(row.height)+"　/　영상 "+fmt(v.matched_in_order)+"장 · AAC "+fmt(a.matched_in_order)+"개 일치")
+    put("native-time","영상 최대 오차 "+fmt(v.max_time_error_us)+" µs　·　음성 최대 오차 "+fmt(a.max_time_error_us)+" µs")
+    put("native-extra","허용치 "+fmt(record.run.tolerance_us)+" µs　·　방송 후 검사 시간 "+fmt(record.seconds)+"초")
+    el("native-check").href="data/"+key+"-check.json"
+    el("native-sent").href="data/"+key+"-sent.json"
+    el("native-pair").href="data/native-pair.json"
+  }
+  bindGroup("original",present)
+  present("srt")
+  el("native").hidden=false
+}
 const select=el("sample")
 function showClip(){
   const m=d.clips[+select.value]
@@ -622,7 +655,7 @@ function showDelay(key){
 }
 bindGroup("delay",showDelay)
 showDelay("200")
-const names={ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const names={native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

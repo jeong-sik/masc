@@ -351,7 +351,8 @@ describe('AddonsTab subscription reads and saves', () => {
     const visible = 'b'.repeat(64)
     const payload = rackPayload()
     const worker = payload.instances[0]!
-    const active = { ...payload, instances: [{ ...worker, package: { ...worker.package, action_tool: 'lane_act',
+    const inspected = vi.fn()
+    const active = { ...payload, instances: [{ ...worker, stopping: false, package: { ...worker.package, action_tool: 'lane_act',
       contributions: ['observe', 'act'] }, action_schema: { type: 'object', title: '문서 내보내기',
         properties: { kind: { type: 'string', const: 'export' } }, required: ['kind'] } }] }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -376,7 +377,7 @@ describe('AddonsTab subscription reads and saves', () => {
       return json(inspectAnswer({ source_revision: mode === 'moved' ? 'c'.repeat(64) : visible,
         subscriptions: saves[0]!.subscriptions, reader_states: [] }))
     }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${inspected} />`)
     fireEvent.click(await screen.findByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' }))
     await waitFor(() => expect(reads).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' })).toBeNull())
@@ -390,8 +391,14 @@ describe('AddonsTab subscription reads and saves', () => {
       const form = await screen.findByTestId('addon-action-form')
       const fold = form.closest('details')!
       if (!fold.open) fireEvent.click(fold.querySelector('summary')!)
-      fireEvent.click(await screen.findByRole('button', { name: '문서 내보내기' }))
-      await screen.findByRole('button', { name: '영수증 보기' })
+      const send = await screen.findByRole('button', { name: '문서 내보내기' }) as HTMLButtonElement
+      expect(send.disabled).toBe(false)
+      fireEvent.click(send)
+      await waitFor(() => expect(inspected).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'addon_action_receipt', data: expect.objectContaining({
+          state: 'confirmed', instance_id: worker.instance_id, action: { kind: 'export' },
+        }),
+      })))
       expect(retry()?.disabled).toBe(false)
       expect(saves).toHaveLength(1)
       fireEvent.click(retry()!)

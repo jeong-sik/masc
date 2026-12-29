@@ -851,6 +851,22 @@ let test_task_history_changed_selection () =
   | Ok _ -> Alcotest.fail "a second invalidation must be visible"
 ;;
 
+let ask_history ~config ~task_id ?verification_id limit =
+  let exact = match verification_id with
+    | None -> []
+    | Some id -> [ "verification_id", `String id ]
+  in
+  match
+    Task.Tool.dispatch
+      { config; agent_name = "reader"; sw = None }
+      ~name:"masc_task_history"
+      ~args:(`Assoc (("task_id", `String task_id) :: ("limit", `Int limit) :: exact))
+  with
+  | Some result when Tool_result.is_success result -> Tool_result.data result
+  | Some result -> Alcotest.fail (Tool_result.message result)
+  | None -> Alcotest.fail "masc_task_history has no route"
+;;
+
 (* A Keeper and the screen read one history. *)
 let test_task_history_tool () =
   let open Yojson.Safe.Util in
@@ -870,17 +886,7 @@ let test_task_history_tool () =
            ])
        ()
      : Activity_graph.event);
-  let ask limit =
-    match
-      Task.Tool.dispatch
-        { config; agent_name = "reader"; sw = None }
-        ~name:"masc_task_history"
-        ~args:(`Assoc [ "task_id", `String task_id; "limit", `Int limit ])
-    with
-    | Some result when Tool_result.is_success result -> Tool_result.data result
-    | Some result -> Alcotest.fail (Tool_result.message result)
-    | None -> Alcotest.fail "masc_task_history has no route"
-  in
+  let ask limit = ask_history ~config ~task_id limit in
   let changes answer = answer |> member "changes" |> to_list |> List.map change_number in
   let screen = history_changes (history_page ~config ~task_id 100) in
   Alcotest.(check (list int)) "only the ledger's changes" [ 4; 3; 2; 1 ] screen;
@@ -888,6 +894,100 @@ let test_task_history_tool () =
   let newest = ask 3 in
   Alcotest.(check (list int)) "the newest three" [ 4; 3; 2 ] (changes newest);
   Alcotest.(check int) "and how many are older" 1 (newest |> member "older_changes" |> to_int)
+;;
+
+let test_verification_read_after_replay () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task_id = add_history_task config in
+  let submit id =
+    Printf.sprintf
+      {|{"task":"%s","type":"task_transition","ts":"2026-11-03T12:01:00Z","from_status":"in_progress","to_status":"awaiting_verification","verification_id":"%s"}|}
+      task_id id
+  in
+  let decide ~id ~verdict ~after ~details =
+    Printf.sprintf
+      {|{"task_id":"%s","type":"task_completion_verdict","ts":"2026-11-03T12:02:00Z","from_status":"awaiting_verification","to_status":"%s","verification_id":"%s","verdict":"%s","authority_actor":"operator-1","authority_kind":"human_operator",%s}|}
+      task_id after id verdict details
+  in
+  let verdict = decide ~id:"v1" ~verdict:"rejected" ~after:"in_progress"
+      ~details:{|"reason":"the earlier table omits two sources"|} in
+  let approved = decide ~id:"v1" ~verdict:"approved" ~after:"done" ~details:{|"notes":"read"|} in
+  let ask verification_id = ask_history ~config ~task_id ~verification_id 0 in
+  let state page = page |> member "verification" |> member "state" |> to_string in
+  let path = ledger_day_path config ~day:3 in
+  write_ledger_day config ~day:3 [verdict; "{torn"];
+  let partial = ask "v1" in
+  Alcotest.(check string) "a retained decision stands alone" "rejected" (state partial);
+  Alcotest.(check int) "the unreadable part is still reported" 1
+    (partial |> member "unreadable_rows" |> to_int);
+  Alcotest.(check bool) "no submission time was invented" true
+    (partial |> member "verification" |> member "submitted_at" = `Null);
+  List.iter (append_line path) [submit "v1"; verdict; submit "v2"];
+  let replayed = ask "v1" in
+  Alcotest.(check string) "append order and identical replay leave the verdict intact"
+    "rejected" (state replayed);
+  Alcotest.(check int) "replayed rows still count" 3
+    (replayed |> member "older_changes" |> to_int);
+  Alcotest.(check bool) "a later submission alone cannot establish a correction" true
+    (replayed |> member "verification" |> member "followed_by_verification_id" = `Null);
+  let detailed = ask_history ~config ~task_id ~verification_id:"v1" 1 in
+  Alcotest.(check string) "the reason is available on an explicit detail read"
+    "the earlier table omits two sources"
+    (detailed |> member "changes" |> index 0 |> member "reason" |> to_string);
+  append_line path approved;
+  let conflict = ask "v1" in
+  Alcotest.(check string) "a conflicting verdict never wins by being last"
+    "indeterminate" (state conflict);
+  Alcotest.(check bool) "no winner in a conflicting history" true
+    (conflict |> member "verification" |> member "authority_actor" = `Null);
+  append_line path
+    (decide ~id:"v2" ~verdict:"approved" ~after:"done" ~details:{|"verdict":"rejected"|});
+  Alcotest.(check string) "a verdict with two meanings is unusable" "indeterminate"
+    (state (ask "v2"));
+  (* The two kinds of direct successor have different prerequisites. *)
+  let link ~id ~origin ~kind =
+    append_line path
+      (Printf.sprintf
+         {|{"task":"%s","type":"task_transition","ts":"2026-11-03T12:03:00Z","from_status":"%s","to_status":"awaiting_verification","verification_id":"next-%s","%s":"%s"}|}
+         task_id origin id kind id)
+  in
+  List.iter (fun id ->
+    append_line path (submit id);
+    append_line path (decide ~id ~verdict:"approved" ~after:"done" ~details:{|"notes":"read"|}))
+    ["v3"; "v4"];
+  link ~id:"v3" ~origin:"awaiting_verification" ~kind:"supersedes_verification_id";
+  link ~id:"v4" ~origin:"in_progress" ~kind:"follows_rejected_verification_id";
+  Alcotest.(check string) "a version cannot be approved and replaced while pending"
+    "indeterminate" (state (ask "v3"));
+  Alcotest.(check string) "a correction cannot name an approval as a rejection"
+    "indeterminate" (state (ask "v4"));
+  (* After an interruption either successor can be visible first. Neither
+     link supplies the unobserved submission time or a judge's decision. *)
+  link ~id:"v5" ~origin:"awaiting_verification" ~kind:"supersedes_verification_id";
+  link ~id:"v6" ~origin:"in_progress" ~kind:"follows_rejected_verification_id";
+  let linked id expected key =
+    let page = ask id in
+    let info = member "verification" page in
+    Alcotest.(check (pair string string)) "the known edge outlives its predecessor's body"
+      (expected, "next-" ^ id) (state page, member key info |> to_string);
+    Alcotest.(check int) "the successor never contributes an original change" 0
+      (member "older_changes" page |> to_int);
+    Alcotest.(check bool) "the link supplies neither timestamp nor authority" true
+      (List.for_all (fun k -> member k info = `Null)
+         ["submitted_at"; "decided_at"; "authority_actor"])
+  in
+  linked "v5" "superseded" "superseded_by_verification_id";
+  linked "v6" "indeterminate" "followed_by_verification_id";
+  List.iter (append_line path)
+    [submit "v5"; submit "v6";
+     decide ~id:"v6" ~verdict:"rejected" ~after:"in_progress" ~details:{|"reason":"revise"|}];
+  Alcotest.(check string) "late original stays superseded" "superseded" (state (ask "v5"));
+  let corrected = ask_history ~config ~task_id ~verification_id:"v6" (-1) in
+  Alcotest.(check (pair string int)) "only the delayed verdict confirms rejection"
+    ("rejected", 2) (state corrected, member "older_changes" corrected |> to_int);
+  Alcotest.(check bool) "a Task-only read never guesses which submission to inspect" true
+    (ask_history ~config ~task_id 0 |> member "verification" = `Null)
 ;;
 
 let () =
@@ -923,6 +1023,8 @@ let () =
             test_task_history_changed_selection
         ; Alcotest.test_case "the tool answers with the same changes" `Quick
             test_task_history_tool
+        ; Alcotest.test_case "verification reads survive delayed and conflicting ledger writes"
+            `Quick test_verification_read_after_replay
         ] )
     ]
 ;;

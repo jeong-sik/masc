@@ -52,17 +52,13 @@ let with_selection read =
   | (Ok _ | Error _) as result -> result
 ;;
 
-let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~project =
+let scan ?(keep = Fun.const true) (config : Workspace_core.config) ~task_id ~on_file ~project =
   let open Result.Syntax in
   let ledger = Dated_jsonl.open_store (Workspace_core.task_ledger config) in
   let previous = Atomic.get last_scan in
   let key = Hashtbl.hash task_id in
   let changes = ref [] in
-  let visit row =
-    match verification_id with
-    | Some id when Safe_ops.json_string_opt "verification_id" row <> Some id -> ()
-    | Some _ | None -> changes := project row :: !changes
-  in
+  let visit row = if keep row then changes := project row :: !changes in
   let file (next, unreadable) path =
     on_file path;
     let* index =
@@ -81,8 +77,13 @@ let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~pr
 ;;
 
 let read ?verification_id config ~task_id =
+  let keep row =
+    match verification_id with
+    | None -> true
+    | Some id -> Safe_ops.json_string_opt "verification_id" row = Some id
+  in
   with_selection (fun () ->
-    scan ?verification_id config ~task_id ~on_file:ignore ~project:Fun.id)
+    scan ~keep config ~task_id ~on_file:ignore ~project:Fun.id)
   |> Result.map (fun (changes, unreadable_rows) ->
     let changes =
       match verification_id with
@@ -98,6 +99,32 @@ let read ?verification_id config ~task_id =
         verdicts @ submissions
     in
     { changes; unreadable_rows })
+;;
+
+let page ?verification_id config ~task_id ~limit =
+  let open Result.Syntax in
+  let limit = max 0 limit in
+  let response fields changes older unreadable =
+    `Assoc
+      (fields @
+       [ "changes", `List changes
+       ; "older_changes", `Int older
+       ; "unreadable_rows", `Int unreadable
+       ])
+  in
+  match verification_id with
+  | Some id when limit = 0 ->
+      let module Summary = Task_verification_summary in
+      let keep = Summary.related ~verification_id:id in
+      let+ rows, unreadable =
+        with_selection (fun () -> scan ~keep config ~task_id ~on_file:ignore ~project:Fun.id)
+      in
+      let summary = Summary.of_rows ~task_id ~verification_id:id rows in
+      response [ "verification", Summary.to_yojson summary ] []
+        (Summary.matching_changes summary) unreadable
+  | Some _ | None ->
+      let+ { changes; unreadable_rows } = read ?verification_id config ~task_id in
+      response [] (List.take limit changes) (max 0 (List.length changes - limit)) unreadable_rows
 ;;
 
 let read_with_positions config ~task_id =

@@ -27,3 +27,10 @@ name = "limit"
 type = "integer"
 description = "Most changes to return (default: 50)"
 default = 50
+
+[help]
+when_to_use = """
+Use task_id and verification_id together. For just the decision, use limit=0 \
+and inspect verification.state. submission_only leaves the verdict unknown. \
+For the reason after a decision, use limit=1. For the handoff, request both rows."""
+doc_refs = ["docs/guides/KEEPER-TASK-QUERIES.md#follow-one-submission-across-turns"]

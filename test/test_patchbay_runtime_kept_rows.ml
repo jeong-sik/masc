@@ -538,6 +538,19 @@ let test_recovered_submissions_resolve_their_own_handoffs
       | Some None | None -> Alcotest.failf "unknown submission event %s" event_id)
     queued;
   let changes = exact_verification_history ~config in
+  let replaced = verification_summary ~config ~task_id ~expected:"superseded" ~matched:1 first in
+  Alcotest.(check string) "a delayed reader can find the replacement" final
+    (replaced |> member "superseded_by_verification_id" |> to_string);
+  Alcotest.(check bool) "the old version never borrows the new decision" true
+    (member "decided_at" replaced = `Null && member "authority_actor" replaced = `Null);
+  let latest = verification_summary ~config ~task_id ~expected:"approved" ~matched:2 final in
+  Alcotest.(check string) "the approved replacement names the version it replaced" first
+    (latest |> member "supersedes_verification_id" |> to_string);
+  let unknown =
+    verification_summary ~config ~task_id:unrelated ~expected:"not_observed" ~matched:0 final
+  in
+  Alcotest.(check bool) "the wrong Task learns no related verification" true
+    (member "supersedes_verification_id" unknown = `Null && member "decided_at" unknown = `Null);
   let check_handoff expected row =
     let handoff = row |> member "handoff_context" in
     Alcotest.(check string) "the handoff summary is valid UTF-8"
@@ -613,7 +626,12 @@ exclude_actor = false
            Alcotest.(check bool) "each submission arrives before its verdict" true
              (List.exists (fun (d : Replay.delivery) ->
                   String.equal task_id d.task_id && String.equal verification d.verification)
-                (Replay.deliveries ~config))
+                (Replay.deliveries ~config));
+           let seen =
+             verification_summary ~config ~task_id ~expected:"submission_only" ~matched:1 verification
+           in
+           Alcotest.(check bool) "an early wake has no recorded verdict yet" true
+             (member "decided_at" seen = `Null && member "authority_actor" seen = `Null)
        | Blocked_queue -> ());
       let rejected = revision < rejections in
       let verdict = if rejected then Masc_domain.Verdict_rejected { reason; flaws = None }
@@ -659,11 +677,21 @@ exclude_actor = false
   Alcotest.(check (list (pair string string))) "restarting after ACK never re-delivers"
     committed (delivered ());
   let unanswered = Hashtbl.create 4 in
+  let bytes row = String.length (Yojson.Safe.to_string row) in
   let check_history (task_id, id, rejected, evidence) =
-    match exact_verification_history ~config ~task_id id with
+    let expected = if rejected then "rejected" else "approved" in
+    let both = verification_page ~config ~task_id id in
+    let compact = verification_page ~limit:0 ~config ~task_id id in
+    let summary = check_verification_summary ~task_id ~expected ~matched:2 id compact in
+    let first = verification_page ~limit:1 ~config ~task_id id in
+    Alcotest.(check string) "the same verdict is available on a one-row read" expected
+      (first |> member "changes" |> index 0 |> member "verdict" |> to_string);
+    Printf.printf "verification read bytes: %s summary=%d verdict=%d both=%d\n%!"
+      expected (bytes compact) (bytes first) (bytes both);
+    match both |> member "changes" |> to_list with
     | [verdict; submission] ->
         Alcotest.(check (pair string string)) "the wake's verification has its own verdict"
-          (id, if rejected then "rejected" else "approved")
+          (id, expected)
           (verdict |> member "verification_id" |> to_string,
            verdict |> member "verdict" |> to_string);
         Alcotest.(check (list string)) "the wake's submission has its own evidence"
@@ -671,11 +699,25 @@ exclude_actor = false
           (submission |> member "handoff_context" |> member "evidence_refs" |> to_list
            |> List.map to_string);
         let previous = member "follows_rejected_verification_id" submission |> to_string_option in
+        Alcotest.(check (option string)) "compact read follows the same rejection" previous
+          (member "follows_rejected_verification_id" summary |> to_string_option);
+        let stored source key = source |> member key |> to_string in
+        Alcotest.(check (triple string string string)) "both times and the judge survive restart"
+          (stored submission "ts", stored verdict "ts", stored verdict "authority_actor")
+          (stored summary "submitted_at", stored summary "decided_at", stored summary "authority_actor");
+        Alcotest.(check bool) "the short read excludes evidence and review bodies" true
+          (List.for_all (fun field -> member field summary = `Null)
+             ["notes"; "reason"; "handoff_context"; "evidence_reads"]);
         Alcotest.(check (option string)) "the correction names its own immediate predecessor"
           (Hashtbl.find_opt unanswered task_id) previous;
         Alcotest.(check bool) "a decided request was not superseded" true
           (member "supersedes_verification_id" submission = `Null);
         Option.iter (fun rejected_id ->
+          let old =
+            verification_summary ~config ~task_id ~expected:"rejected" ~matched:2 rejected_id
+          in
+          Alcotest.(check string) "the rejection leads to the immediate correction" id
+            (old |> member "followed_by_verification_id" |> to_string);
           match exact_verification_history ~config ~task_id rejected_id with
           | [earlier; _] ->
             Alcotest.(check (pair string string)) "follow the link back to the exact review"
